@@ -2162,15 +2162,20 @@ impl Panes {
                     holder.pid
                 )));
             }
-            write_client(&mut stream, &ClientMessage::Terminate)
-                .map_err(|error| NotAsked::Refused(error.to_string()))?;
-            stream.set_deadline(deadline);
-            let answer = loop {
-                match read_holder(&mut stream) {
-                    Ok(HolderMessage::Closed(closed)) => break asked_to_end(closed.reason),
-                    Ok(_) => {}
-                    Err(error) => break dropped_connection(error),
+            let answer = match write_client(&mut stream, &ClientMessage::Terminate) {
+                Ok(()) => {
+                    stream.set_deadline(deadline);
+                    loop {
+                        match read_holder(&mut stream) {
+                            Ok(HolderMessage::Closed(closed)) => {
+                                break asked_to_end(closed.reason);
+                            }
+                            Ok(_) => {}
+                            Err(error) => break dropped_connection(error),
+                        }
+                    }
                 }
+                Err(error) => dropped_connection(FrameError::Io(error)),
             };
             let why = match answer {
                 Asked::Ended(reason) => return Ok(reason.name().to_owned()),
@@ -2325,10 +2330,16 @@ fn asked_to_end(reason: CloseReason) -> Asked {
 /// A holder closes a connection whose output it could not hand over with no
 /// `Closed`, and a `Terminate` it had not read yet goes with that connection:
 /// one that still runs is asked again on a new connection until the bound.
+/// The same close is an end of the stream to a read, a broken pipe to the
+/// write of a `Terminate` that came after it, and a reset where the holder
+/// left that `Terminate` unread (with-hide/hide#3489).
 /// Any other failure is the ask's.
 fn dropped_connection(error: FrameError) -> Asked {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
     match error {
-        FrameError::Io(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+        FrameError::Io(error)
+            if matches!(error.kind(), UnexpectedEof | BrokenPipe | ConnectionReset) =>
+        {
             Asked::Again(error.to_string())
         }
         error => Asked::Refused(error.to_string()),
@@ -3009,10 +3020,16 @@ mod tests {
     /// goes again, and a failure that says anything else does not.
     #[test]
     fn a_dropped_connection_asks_again_and_any_other_failure_does_not() {
-        assert!(matches!(
-            dropped_connection(FrameError::Io(std::io::ErrorKind::UnexpectedEof.into())),
-            Asked::Again(_)
-        ));
+        use std::io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
+        for closed in [UnexpectedEof, BrokenPipe, ConnectionReset] {
+            assert!(
+                matches!(
+                    dropped_connection(FrameError::Io(closed.into())),
+                    Asked::Again(_)
+                ),
+                "{closed:?}"
+            );
+        }
         assert!(matches!(
             dropped_connection(FrameError::Malformed("not this build's".to_owned())),
             Asked::Refused(_)

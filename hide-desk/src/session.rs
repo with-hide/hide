@@ -43,6 +43,8 @@ pub struct Opened {
     /// A resume was asked for and the agent could not load it.
     pub resume_failed: bool,
     pub choices: Choices,
+    /// The agent takes a message into the turn it is running ([`steer`]).
+    pub steers: bool,
     /// The context window of each model the session lists, which only Grok
     /// names ([`crate::context`]).
     pub windows: Windows,
@@ -113,6 +115,7 @@ pub fn open(
         .pointer("/agentCapabilities/loadSession")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let steers = steers(&initialized);
     let params = new_session_params(cwd);
     let mut resume_failed = resume.is_some() && !can_load;
     let mut opened = None;
@@ -147,6 +150,7 @@ pub fn open(
         resumed,
         resume_failed,
         choices: choices(&answer),
+        steers,
         windows: answer.get("models").map(Windows::read).unwrap_or_default(),
         prelude: answer
             .pointer("/_meta/piAcp/startupInfo")
@@ -252,6 +256,71 @@ pub fn prompt(
         json!({"sessionId": session_id, "prompt": [{"type": "text", "text": text}]}),
         tag,
     )
+}
+
+/// Whether an agent's `initialize` answer says it takes a message into its
+/// running turn (`_meta.steering.supported`), the one sign Desk goes by,
+/// never the agent's name.
+pub fn steers(initialized: &Value) -> bool {
+    initialized
+        .pointer("/_meta/steering/supported")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// What became of a message given to the running turn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Steered {
+    /// The turn has it.
+    Taken,
+    /// The agent never took it: no turn of a prompt ran any more, or it
+    /// refused the request before it read it. It is Hide's to send still.
+    NotTaken,
+    /// No answer says whether it did.
+    Unknown,
+}
+
+/// How long the agent may take to say whether it took a message.
+pub const STEER_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Gives `text` to the turn under way and waits for the agent's word on it.
+/// `promptRequired` keeps a turn that just ended from starting another on
+/// its own, so the message stays Hide's.
+pub fn steer(connection: &Connection, session_id: &str, text: &str) -> Steered {
+    let answer = connection.call(
+        "_session/steering",
+        json!({
+            "sessionId": session_id,
+            "prompt": [{"type": "text", "text": text}],
+            "_meta": {"steering": {"idleBehavior": "promptRequired"}},
+        }),
+        STEER_TIMEOUT,
+    );
+    steered(&answer)
+}
+
+fn steered(answer: &Result<Value, CallError>) -> Steered {
+    match answer {
+        Ok(answer) => match answer.get("outcome").and_then(Value::as_str) {
+            Some("injected") => Steered::Taken,
+            // codex-acp says `failed` for a message Codex refused.
+            Some("promptRequired" | "failed") => Steered::NotTaken,
+            _ => Steered::Unknown,
+        },
+        // Refusals of the request itself: JSON-RPC's own (no such method,
+        // params it does not read) and ACP's for a session it does not
+        // hold. An internal error can come after the agent took the message.
+        Err(CallError::Rejected(rejected)) if matches!(rejected.code, -32602..=-32600 | -32002) => {
+            Steered::NotTaken
+        }
+        // claude-agent-acp says so before it hands the message on; reworded,
+        // it reads as unknown, which sends nothing by itself.
+        Err(CallError::Rejected(rejected)) if rejected.message.contains("session has ended") => {
+            Steered::NotTaken
+        }
+        Err(CallError::Busy) => Steered::NotTaken,
+        Err(_) => Steered::Unknown,
+    }
 }
 
 /// Ends the turn under way; its prompt answers `cancelled`.
@@ -704,6 +773,98 @@ pub fn stop_reason(answer: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::adapter::AdapterId;
+
+    #[test]
+    fn an_agent_takes_a_message_mid_turn_only_when_it_says_so_and_only_its_word_settles_it() {
+        assert!(steers(&json!({"_meta": {"steering": {"supported": true}}})));
+        for silent in [
+            json!({}),
+            json!({"_meta": null}),
+            json!({"_meta": {"steering": {"supported": false}}}),
+        ] {
+            assert!(!steers(&silent), "{silent}");
+        }
+        let refused = |code| {
+            Err(CallError::Rejected(crate::rpc::RpcError {
+                code,
+                message: String::new(),
+            }))
+        };
+        for (answer, becomes) in [
+            (Ok(json!({"outcome": "injected"})), Steered::Taken),
+            (
+                Ok(json!({"outcome": "promptRequired", "reason": "noRunningTurn"})),
+                Steered::NotTaken,
+            ),
+            (Ok(json!({"outcome": "startedNewTurn"})), Steered::Unknown),
+            (refused(-32601), Steered::NotTaken),
+            (Ok(json!({"outcome": "failed"})), Steered::NotTaken),
+            (refused(-32002), Steered::NotTaken),
+            (refused(-32603), Steered::Unknown),
+            (
+                Err(CallError::Rejected(crate::rpc::RpcError {
+                    code: -32603,
+                    message: "Internal error: The Claude Agent session has ended. Please start a new session.".into(),
+                })),
+                Steered::NotTaken,
+            ),
+            (Err(CallError::Unanswered), Steered::Unknown),
+            (Err(CallError::Closed("ended".into())), Steered::Unknown),
+        ] {
+            assert_eq!(steered(&answer), becomes, "{answer:?}");
+        }
+    }
+
+    /// The request as claude-agent-acp 0.99.1 and codex-acp 2.5.0 read it:
+    /// without `idleBehavior` a turn that just ended would start another.
+    #[test]
+    fn a_message_mid_turn_asks_the_agent_to_start_no_turn_of_its_own() {
+        use std::io::{Read, Write};
+        use std::sync::{Arc, mpsc};
+        struct Out(mpsc::Sender<Vec<u8>>);
+        impl Write for Out {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                let _ = self.0.send(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        /// One answer, then the stream's end.
+        struct In(mpsc::Receiver<Vec<u8>>);
+        impl Read for In {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Ok(bytes) = self.0.recv() else {
+                    return Ok(0);
+                };
+                buf[..bytes.len()].copy_from_slice(&bytes);
+                Ok(bytes.len())
+            }
+        }
+        let (written, asked) = mpsc::channel();
+        let (answers, reads) = mpsc::channel();
+        let (connection, _reader) =
+            Connection::start(In(reads), Out(written), Arc::new(|_| {})).unwrap();
+        let steering = std::thread::spawn(move || steer(&connection, "s-1", "둘째"));
+        let line = asked.recv().unwrap();
+        answers
+            .send(
+                b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"outcome\":\"injected\"}}\n".to_vec(),
+            )
+            .unwrap();
+        assert_eq!(steering.join().unwrap(), Steered::Taken);
+        let request: Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(request["method"], "_session/steering");
+        assert_eq!(
+            request["params"],
+            json!({
+                "sessionId": "s-1",
+                "prompt": [{"type": "text", "text": "둘째"}],
+                "_meta": {"steering": {"idleBehavior": "promptRequired"}},
+            })
+        );
+    }
 
     #[test]
     fn model_and_effort_choices_are_read_by_category() {

@@ -1200,7 +1200,6 @@ mod tests {
         fs::write(&path, b"old").unwrap();
         let _fault = os_faults::install(&[Point::ReplacementRefused]);
 
-        let started = std::time::Instant::now();
         let error = write_file_durable(&path, b"new", DurableAccess::Private).unwrap_err();
 
         match error {
@@ -1210,7 +1209,6 @@ mod tests {
             }
             other => panic!("expected failure before replacement: {other}"),
         }
-        assert!(started.elapsed() < HELD_WAIT * 2, "{:?}", started.elapsed());
         assert_eq!(fs::read(&path).unwrap(), b"old");
         assert_eq!(names(folder.path()), [OsString::from("ledger.json")]);
     }

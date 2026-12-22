@@ -3535,6 +3535,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: `desk_queued_${action}`, payload: id === undefined ? { thread } : { thread, id } });
     },
 
+    /**
+     * `지금 전달` on waiting message `id`, or ↵ in the empty box for the first one (with-hide/hide issue 4185): the running turn
+     * reads it without ending. Refused (the turn ended meanwhile), it waits as it did and goes in its turn.
+     */
+    deskDeliver(thread: number, id: number) {
+      void callDeskThreads({ deliver: { thread, id } }).then((answer) => {
+        if (!answer.ok) useShellStore.getState().noteDiagnostic(`desk deliver: ${answer.code}`);
+      });
+    },
+
     /** `새 주제로 시작` in bot `bot`'s room (mission-163): the core places the divider now, or once the turn under way ends. */
     deskNewTopic(bot: string) {
       void callDeskThreads({ topic: { bot } }).then((answer) => {

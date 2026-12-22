@@ -691,6 +691,7 @@ mod tests {
                 session_id: session.into(),
                 resume_failed: false,
                 choices,
+                steers: false,
                 grant,
             },
         );

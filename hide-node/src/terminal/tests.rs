@@ -3446,6 +3446,18 @@ fn a_key_the_holder_answered_with_output_is_not_told_after_an_unanswered_release
     let first = harness.controlling("w1:p1");
     harness.key("w1:p1", b"ls\r");
     assert_eq!(input_bytes(&first, 3), b"ls\r");
+    // The stand-in shows the bytes before the write of them returns, and
+    // only a key whose write returned is answered by what comes after it.
+    let written = || {
+        let inner = harness.service.shared.lock();
+        let session = inner.panes["w1:p1"].session.as_ref().unwrap();
+        session.life().typed_is_written()
+    };
+    let started = Instant::now();
+    while !written() {
+        assert!(started.elapsed() < WAIT, "the key's write never returned");
+        thread::yield_now();
+    }
     first.frame(SIZE, true, b"ls");
     harness.wait_written(1);
     harness.service.control(TerminalControl::Attach {

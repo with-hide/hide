@@ -1286,9 +1286,20 @@ fn read_lenient(path: &Path) -> PaneFile {
 }
 
 /// Writes a pane's file in place, private to the account, under a held lock.
+///
+/// The file is cut to its first byte before it is written, never emptied:
+/// ext4 sends a file that was emptied and written again to the disk as it is
+/// closed (`auto_da_alloc`), and the next update waits for that write. Eight
+/// updates took 0.3 s that way beside sixteen programs that sync, so events
+/// of one pane ran out of [`LOCK_WAIT`] and lost their counts
+/// (with-hide/hide#3292). What an update cut off part way leaves is still
+/// the start of a record and nothing of the earlier one, which no event
+/// reads and the next one starts over ([`read_lenient`]).
 fn write_file(path: &Path, file: &PaneFile) -> io::Result<()> {
     let mut handle = hide_platform::fs::private::open_or_create_file(path)?;
-    handle.set_len(0)?;
+    if handle.metadata()?.len() > 1 {
+        handle.set_len(1)?;
+    }
     handle.write_all(&serde_json::to_vec(file)?)
 }
 
@@ -1767,6 +1778,71 @@ mod tests {
             thread.join().unwrap();
         }
         assert_eq!(read(&root, pane).working, 8);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// with-hide/hide#3292: a record emptied before it is written goes to the
+    /// disk as it is closed on ext4, and the next event waits for that. No
+    /// moment of an update leaves the file empty, a reader that takes the
+    /// lock sees one whole record or the next, and a record that got shorter
+    /// keeps nothing of the longer one.
+    #[test]
+    fn an_update_never_empties_the_record_and_a_reader_sees_one_whole() {
+        let root = home("in-place");
+        let pane = "w7B:pM";
+        let long = "a-subagent-with-a-long-name-".repeat(4);
+        change(&root, pane, Change::Started(Some("a")), WHO).unwrap();
+        let path = record_path(&root, pane).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let looks = scope.spawn(|| {
+                let mut emptied = 0;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    emptied += usize::from(fs::metadata(&path).unwrap().len() == 0);
+                }
+                emptied
+            });
+            let reads = scope.spawn(|| {
+                let mut torn = 0;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    torn += usize::from(!(1..=2).contains(&read(&root, pane).working));
+                }
+                torn
+            });
+            let ended = Change::Ended {
+                ids: std::slice::from_ref(&long),
+            };
+            let updated = (0..100).try_for_each(|_| {
+                change(&root, pane, Change::Started(Some(long.as_str())), WHO)?;
+                change(&root, pane, ended, WHO).map(drop)
+            });
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            updated.unwrap();
+            assert_eq!(looks.join().unwrap(), 0, "an update emptied the record");
+            assert_eq!(reads.join().unwrap(), 0, "a reader saw no whole record");
+        });
+        let kept = fs::read(&path).unwrap();
+        assert!(!String::from_utf8(kept).unwrap().contains(&long));
+        assert_eq!(read(&root, pane).working, 1);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An update ended part way leaves the start of a record: the next event
+    /// of the pane starts it over rather than failing on it.
+    #[test]
+    fn a_record_an_ended_update_left_part_written_is_started_over() {
+        let root = home("cut-off");
+        let pane = "w7B:pM";
+        change(&root, pane, Change::Started(Some("a")), WHO).unwrap();
+        let path = record_path(&root, pane).unwrap();
+        let whole = fs::read(&path).unwrap();
+        for left in [1, whole.len() / 2, whole.len() - 1] {
+            fs::write(&path, &whole[..left]).unwrap();
+            assert_eq!(read(&root, pane), PaneCounters::default(), "{left} bytes");
+            let next = change(&root, pane, Change::Started(Some("b")), WHO).unwrap();
+            assert_eq!(next.working, 1, "{left} bytes");
+            assert_eq!(read(&root, pane).working, 1, "{left} bytes");
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 

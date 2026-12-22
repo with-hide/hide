@@ -54,6 +54,15 @@ pub(super) enum SeatOrder {
     /// follows for the same thread, agent, profile and bot finds it open,
     /// and a new post's thread takes a process its bot's box opened.
     Open(Box<Open>),
+    /// Gives a waiting message to the turn under way ([`session::steer`]),
+    /// answered by [`SeatReport::Handed`].
+    Hand(Box<Hand>),
+    /// What the agent of the process that took `grant` said of `message`.
+    Handed {
+        grant: u64,
+        message: u64,
+        steered: session::Steered,
+    },
     /// Ends the turn under way.
     Cancel,
     /// Answers a permission request with `outcome`.
@@ -101,6 +110,34 @@ pub(super) enum SeatOrder {
     Shutdown,
 }
 
+/// A waiting message for the running turn.
+pub(super) struct Hand {
+    pub(super) message: u64,
+    pub(super) grant: u64,
+    pub(super) text: String,
+    pub(super) files: Vec<String>,
+    pub(super) node: Arc<dyn crate::node_access::NodeLink>,
+    /// The thread's file with the message marked as given, which is on disk
+    /// before the agent gets it, so a restart never sends it a second time.
+    pub(super) receipt: Option<crate::latest_file::Written>,
+}
+
+impl Hand {
+    /// Gives it to the turn of session `session_id`, once its mark is on
+    /// disk; one that is not, or whose file is gone, is given to nobody and
+    /// waits for a turn of its own, which says why.
+    fn give(&self, connection: &hide_desk::rpc::Connection, session_id: &str) -> session::Steered {
+        let marked = self
+            .receipt
+            .as_ref()
+            .is_none_or(|written| written.wait(crate::latest_file::DISK_WAIT).is_ok());
+        if !marked || !self.files.is_empty() && files_gone(self.node.as_ref(), &self.files) {
+            return session::Steered::NotTaken;
+        }
+        session::steer(connection, session_id, &self.text)
+    }
+}
+
 /// What a seat's runner tells the runtime of its process.
 ///
 /// Each report names what it answers: a turn (its tag) or a process (its
@@ -127,7 +164,15 @@ pub(super) enum SeatReport {
         session_id: String,
         resume_failed: bool,
         choices: Choices,
+        /// The agent takes a message into its running turn.
+        steers: bool,
         grant: u64,
+    },
+    /// What became of a message given to the turn under way.
+    Handed {
+        grant: u64,
+        message: u64,
+        steered: session::Steered,
     },
     /// The session did not open, or the agent refused it for its sign-in.
     /// `turn` is the turn whose message the agent never took, which ends
@@ -608,6 +653,7 @@ impl SeatReport {
             | SeatReport::Choice { grant, .. }
             | SeatReport::Running { grant, .. }
             | SeatReport::OwnTurn { grant, .. }
+            | SeatReport::Handed { grant, .. }
             | SeatReport::Ended { grant, .. } => Some(Answers::Process(*grant)),
             _ => None,
         }
@@ -750,6 +796,8 @@ struct Running {
     /// default bot.
     made: Option<String>,
     session_id: String,
+    /// Its agent takes a message into the running turn ([`session::steers`]).
+    steers: bool,
     credential: DeskCredential,
     /// The tool calls the session announced, by id.
     announced: HashMap<String, Value>,
@@ -816,6 +864,16 @@ impl SeatWorker {
                     self.ready(&open);
                 }
             }
+            SeatOrder::Hand(hand) => self.hand(*hand),
+            SeatOrder::Handed {
+                grant,
+                message,
+                steered,
+            } => self.tell(SeatReport::Handed {
+                grant,
+                message,
+                steered,
+            }),
             SeatOrder::Cancel => {
                 if let Some(running) = &self.running
                     && running.turn.running().is_some()
@@ -1002,6 +1060,49 @@ impl SeatWorker {
         }
     }
 
+    /// Gives a waiting message to the turn under way. Its mark reaching the
+    /// disk, the look at its files and the agent's word can each take a
+    /// while, so a thread of its own waits for them (one per seat at most,
+    /// each wait bounded) while the turn's messages, a stop and a card's
+    /// answer still go through here.
+    fn hand(&mut self, hand: Hand) {
+        let ready = self
+            .running
+            .as_ref()
+            .filter(|running| running.grant == hand.grant)
+            .filter(|running| running.turn.running().is_some() && running.turn.own().is_none());
+        let not_taken = SeatOrder::Handed {
+            grant: hand.grant,
+            message: hand.message,
+            steered: session::Steered::NotTaken,
+        };
+        let Some(running) = ready else {
+            let _ = self.orders.send(not_taken);
+            return;
+        };
+        let connection = Arc::clone(running.host.connection());
+        let session_id = running.session_id.clone();
+        let orders = self.orders.clone();
+        let started = std::thread::Builder::new()
+            .name("hide-desk-steer".into())
+            .spawn(move || {
+                let steered = hand.give(&connection, &session_id);
+                let _ = orders.send(SeatOrder::Handed {
+                    grant: hand.grant,
+                    message: hand.message,
+                    steered,
+                });
+            });
+        if let Err(error) = started {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.steer_unstarted",
+                "error": error.to_string(),
+            }));
+            let _ = self.orders.send(not_taken);
+        }
+    }
+
     /// Makes a process run for `open`, as its first message or ahead of it;
     /// whether one does. A process runs one thread's session of one agent
     /// in one profile for one bot; it never deletes a session, so the
@@ -1066,6 +1167,7 @@ impl SeatWorker {
             session_id: running.session_id.clone(),
             resume_failed,
             choices,
+            steers: running.steers,
             grant: running.grant,
         });
         self.open
@@ -1210,6 +1312,7 @@ impl SeatWorker {
                 thread: send.thread,
                 made: send.bot.made.clone(),
                 session_id: opened.session_id,
+                steers: opened.steers,
                 credential,
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
@@ -2042,6 +2145,7 @@ pub(super) mod tests {
                 thread: Some(1),
                 made: None,
                 session_id: "s1".into(),
+                steers: false,
                 credential: DeskCredential {
                     reference: PathBuf::new(),
                     nonce: String::new(),
