@@ -554,6 +554,11 @@ pub fn open_or_create_file(path: &Path) -> io::Result<fs::File> {
     sys::open_file(path, false)
 }
 
+/// How many times [`open_own_file`] opens a name again whose file was
+/// replaced as it was opened. Each takes another replacement in that moment,
+/// so the bound is for a filesystem that names no link of any file.
+const REPLACED_TURNS: u32 = 8;
+
 /// Opens the account's own file `path` for reading, and for writing too when
 /// `create` asks for it to be made, private, if it is not there. The name
 /// itself is opened, never what a symbolic link at it leads to, and only a
@@ -561,14 +566,24 @@ pub fn open_or_create_file(path: &Path) -> io::Result<fs::File> {
 /// accepted (`PermissionDenied` otherwise): the file may sit in a folder
 /// other accounts write, where a planted link would have its target written
 /// or read, or a planted pipe would block.
+///
+/// A file that lost its name between the open and the look at it was
+/// replaced by a whole-file write ([`super::atomic`]) or removed: what is at
+/// `path` now is opened instead (with-hide/hide#3542), up to
+/// [`REPLACED_TURNS`] times.
 pub fn open_own_file(path: &Path, create: bool) -> io::Result<fs::File> {
-    let file = sys::open_own(path, create)?;
+    let mut file = sys::open_own(path, create)?;
+    let mut names = super::identity::link_count(&file)?;
+    for _ in 0..REPLACED_TURNS {
+        if names > 0 {
+            break;
+        }
+        file = sys::open_own(path, create)?;
+        names = super::identity::link_count(&file)?;
+    }
     // A second name would be another account's hard link to one of this
     // account's files, planted where the caller looks.
-    if !file.metadata()?.is_file()
-        || !handle_owned_by_current_user(&file)?
-        || super::identity::link_count(&file)? != 1
-    {
+    if !file.metadata()?.is_file() || !handle_owned_by_current_user(&file)? || names != 1 {
         let why = if sys::owned_by_administrators(&file)? {
             // Only a token that is not elevated refuses what its account's
             // elevated processes made, which the Administrators group owns.

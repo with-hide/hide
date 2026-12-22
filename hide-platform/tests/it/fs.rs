@@ -2299,6 +2299,35 @@ fn an_own_file_is_made_private_keeps_what_it_holds_and_must_exist_to_be_read() {
     assert_eq!(held, "held");
 }
 
+/// with-hide/hide#3542: a whole-file write gives the name another file, and
+/// one opened just before has no name left; that is not a file of another
+/// account's to refuse.
+#[cfg(unix)]
+#[test]
+fn an_own_file_replaced_as_it_is_opened_is_opened_as_the_one_now_there() {
+    let outer = folder();
+    let path = outer.path().join("record.json");
+    fs::write(&path, "whole").unwrap();
+    let done = AtomicBool::new(false);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let next = outer.path().join("next");
+            while !done.load(Ordering::Relaxed) {
+                fs::write(&next, "whole").unwrap();
+                fs::rename(&next, &path).unwrap();
+            }
+        });
+        let opened = (0..20_000).try_for_each(|_| {
+            let mut held = String::new();
+            private::open_own_file(&path, false)?.read_to_string(&mut held)?;
+            assert_eq!(held, "whole");
+            std::io::Result::Ok(())
+        });
+        done.store(true, Ordering::Relaxed);
+        opened.unwrap();
+    });
+}
+
 #[test]
 fn a_link_planted_at_an_own_files_name_is_neither_followed_nor_accepted() {
     let outer = folder();
