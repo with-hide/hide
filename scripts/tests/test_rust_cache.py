@@ -24,9 +24,10 @@ MANIFEST = "hashFiles('Cargo.toml')"
 SAVERS = {
     'workspace': {
         ('rust.yml', 'build'): ON_MAIN,
-        # The Windows test build, the most any Windows job builds and the
-        # lane's longest job; `compile` beside it only restores.
-        ('windows-check.yml', 'tests'): ON_MAIN,
+        # The Windows build of every member's tests but hide-core's, the most
+        # any Windows job builds; hide-core's beside it only restores.
+        ('windows-check.yml', 'build'):
+            "${{ github.ref == 'refs/heads/main' && matrix.part == 'other' }}",
         # The one macOS build of a desktop e2e lane with shards; the shards
         # build nothing, and a lone shard only restores.
         ('desktop-e2e.yml', 'build'):

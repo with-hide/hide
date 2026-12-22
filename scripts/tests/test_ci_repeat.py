@@ -1596,7 +1596,7 @@ class IgnoredPreparation(unittest.TestCase):
         self.assertIn("fetch-conpty.py", script)
 
     def test_both_lanes_prepare_ignored_tests_with_that_script_and_nothing_of_their_own(self):
-        windows = self.workflow("windows-check.yml")["tests"]
+        windows = self.workflow("windows-check.yml")["prepared"]
         rust = self.workflow("rust.yml")["prepared"]
         repeat = self.workflow("repeat-run.yml")["rust"]
         for job, lane in ((rust, "rust"), (windows, "windows-check"), (repeat, "rust")):
