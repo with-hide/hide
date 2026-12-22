@@ -6788,7 +6788,12 @@ mod tests {
         line.say(json!({"type": "open", "device_id": "test-node", "pane_id": "w1:p1", "view": "terminal"}))
             .await;
         line.until(|frame| frame["type"] == "ask").await;
-        let mut told = Vec::new();
+        let told = std::cell::RefCell::new(Vec::new());
+        let keep = |frame: &Value| {
+            if frame["type"] == "input_lost" {
+                told.borrow_mut().push(frame.clone());
+            }
+        };
         for (at, pane, kind) in [
             (2, "w1:p9", "terminal.input_discarded"),
             (3, "w1:p1", "terminal.close_pending"),
@@ -6798,17 +6803,17 @@ mod tests {
             lost(pane, kind, at);
             line.say(json!({"type": "ping", "id": at})).await;
             line.until(|frame| {
-                told.extend((frame["type"] == "input_lost").then(|| frame.clone()));
+                keep(frame);
                 frame["type"] == "pong"
             })
             .await;
         }
         // The last of them may leave behind the answer to its ping.
         while let Some(frame) = line.next().await {
-            told.extend((frame["type"] == "input_lost").then_some(frame));
+            keep(&frame);
         }
         assert_eq!(
-            told,
+            told.into_inner(),
             [json!({
                 "type": "input_lost", "device_id": "test-node", "pane_id": "w1:p1",
                 "kind": "terminal.input_overflow",
