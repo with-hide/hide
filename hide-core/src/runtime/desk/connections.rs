@@ -778,7 +778,7 @@ mod tests {
 
     /// ⌘K's 이어서 lists by the operator's own last word: a message in the
     /// room is the conversation's, a post placed there with ⌘↵ its
-    /// thread's alone, and a program's message moves nothing.
+    /// thread's alone, and a connected program's message moves nothing.
     #[test]
     fn a_threads_operator_time_moves_with_the_operators_own_words_alone() {
         let root = tempfile::tempdir().unwrap();
@@ -814,22 +814,24 @@ mod tests {
         assert!(at(&mut runtime, thread) > Some(1));
         assert_eq!(at(&mut runtime, room), Some(1));
 
-        past(&mut runtime, thread);
         let tool = bot_connection(&mut runtime, "hide");
-        talk(
-            &mut runtime,
-            &tool,
-            json!({"text":"a program's words","thread":thread}),
-        )
-        .unwrap();
-        assert_eq!(at(&mut runtime, thread), Some(1));
-
+        let posted = talk(&mut runtime, &tool, json!({"text":"a program's post"})).unwrap();
+        let thread = posted["thread"].as_u64().unwrap();
+        assert_eq!(at(&mut runtime, thread), None);
         call(
             &mut runtime,
             json!({"send":{"thread":thread,"text":"my words"}}),
         )
         .unwrap();
         assert!(at(&mut runtime, thread) > Some(1));
+        past(&mut runtime, thread);
+        talk(
+            &mut runtime,
+            &tool,
+            json!({"text":"more of the program's","thread":thread}),
+        )
+        .unwrap();
+        assert_eq!(at(&mut runtime, thread), Some(1));
     }
 
     #[test]
