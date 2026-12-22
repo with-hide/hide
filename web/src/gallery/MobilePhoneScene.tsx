@@ -26,6 +26,7 @@ import type { PhoneBot, PhoneBotAsk, PhoneThreadPage, PhoneThreadRow, StartCatal
 import type { DeskAgent, DeskItem } from "../snapshot";
 import { DEVICE_BOT_MOMENTS, deviceMoment } from "./deviceBotData";
 import { noticeItem } from "../noticeStandIn";
+import type { Away } from "../mobile/link";
 import { patch, usePhone, type BotDraft, type BotPage } from "../mobile/store";
 import "../mobile/mobile.css";
 import { PRESETS_MISSION, RELEASE_MISSION, phoneMissions } from "./mobilePhoneMissionsData";
@@ -193,8 +194,11 @@ const CUT = { agents: 37, missions: 3 };
 
 const noop = () => {};
 
-/** `offline` draws the last content dimmed under the unreachable line (B45). */
-export function MobilePhoneScene({ state, language, theme, scale, offline }: { state: PhoneSceneState; language: string; theme: string; scale: number; offline: boolean }) {
+/** The steps of a lost connection a scene is drawn at (`&link=`). */
+export const PHONE_LINKS: readonly Away[] = ["retrying", "reconnecting", "unreachable"];
+
+/** `link` draws the last content while the computer is out of reach: `retrying` with the dot beside the title alone, the other two dimmed under their line (`link.ts`). */
+export function MobilePhoneScene({ state, language, theme, scale, link }: { state: PhoneSceneState; language: string; theme: string; scale: number; link: "connected" | Away }) {
   // The gathered view's phone is paired with four computers besides this one (PRD device-connect-iroh B55, B62).
   const gatheredScene = state === "phone-gathered";
   const [ready] = useState(() => { seedPairedMac(gatheredScene); return true; });
@@ -219,7 +223,7 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
     const prKey = PR_PAGE[state] ?? null;
     const page = prKey ? prs.items.find((candidate) => candidate.key === prKey) ?? null : null;
     patch({
-      screen: "app", connected: !offline, unreachable: offline, macName: PHONE_MAC, otherPhones: 0, groups, devices: phoneDevices(groups), childrenOpen: {}, foldsOpen: {}, listScope: "all", deviceConnect: gatheredScene,
+      screen: "app", connected: link === "connected", ...(link === "connected" ? {} : { away: link }), macName: PHONE_MAC, otherPhones: 0, groups, devices: phoneDevices(groups), childrenOpen: {}, foldsOpen: {}, listScope: "all", deviceConnect: gatheredScene,
       otherMachines: state === "phone-add-hint" ? ADD_HINT_MACHINES : [],
       detail: leftover ? phoneLeftoverDetail() : conversation ? phoneConversationDetail(language, state === "phone-conversation-notices" ? "notices" : state === "phone-conversation-rail") : look ? phoneLookDetail(look) : null,
       agentsOmitted: cut ? CUT.agents : 0,
@@ -289,7 +293,7 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
       usePhone.setState(before, true);
       document.documentElement.style.removeProperty("--interface-scale");
     };
-  }, [state, theme, scale, look, leftover, conversation, language, offline, cut, opened, net]);
+  }, [state, theme, scale, look, leftover, conversation, language, link, cut, opened, net]);
   return (
     <TooltipProvider>
       <TalkBots.Provider value={PHONE_TALK_BOTS}>

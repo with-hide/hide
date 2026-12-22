@@ -37,7 +37,7 @@ import { ConnectionLine } from "./OfflineText";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
 import { readMoreRows, useRoomRows } from "./roomRows";
 import { useMissionWords } from "./rowMissions";
-import { closeOverTalk, openMission, openThread, useOwnRows, usePhone } from "./store";
+import { closeOverTalk, openMission, openThread, outOfReach, useOwnRows, usePhone } from "./store";
 import { PhoneAutomationsTab } from "./botAutomations";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 
@@ -139,7 +139,7 @@ function ListOfThreads({ bot, words, tab, ...field }: { bot: PhoneBot; tab: List
     onMore: () => parts.forEach((one) => one.onMore()),
     onRetry: () => parts.forEach((one) => { if (one.state === "failed") one.onRetry(); }),
   };
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const onScroll = useReadOn(field.list, pages);
   const listed: Listed = {
     rows: pages.rows, hits: pages.hits, places: finding ? [] : placesOf(outside.rows, bot), placesMore: bot.outside_more ?? 0,
@@ -148,7 +148,7 @@ function ListOfThreads({ bot, words, tab, ...field }: { bot: PhoneBot; tab: List
       : pages.state === "failed" ? (
         <div role="status" className="flex items-center justify-center gap-sm px-lg text-body text-warning" data-phone-bot-more-failed="true">
           {t("desk.list.readFailed")}
-          <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={!connected} onClick={pages.onRetry} data-phone-bot-more="true">{t("common.retry")}</Button>
+          <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={away} onClick={pages.onRetry} data-phone-bot-more="true">{t("common.retry")}</Button>
         </div>
       ) : pages.unreadable > 0 ? <p role="status" className="px-lg text-center text-body text-warning" data-phone-bot-unreadable={pages.unreadable}>{t("desk.threads.unreadable", { count: pages.unreadable })}</p> : null,
   };
@@ -212,7 +212,7 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
           </TabsList>
         </Tabs>
       </PageHead>
-      <ConnectionLine dim={dim} waiting={false} />
+      <ConnectionLine />
       {tab === "automations" ? (
         <div className={cn("phone-safe-bottom flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain py-md", dim && "opacity-(--opacity-dimmed)")}>
           <PhoneAutomationsTab bot={bot.id} name={bot.name} />

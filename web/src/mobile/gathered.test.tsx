@@ -220,8 +220,8 @@ it("watches the other computers only while 모두 is on screen and the page is v
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&one=1`);
 });
 
-// Switching in place keeps this view on screen: what the others said before it is read again, as a load of the page would.
-it("starts the other computers over when another one is opened, and watches each again once", async () => {
+// Switching in place keeps this view on screen: each other computer is asked again, its last list standing until it answers.
+it("keeps the other computers' last lists when another one is opened, and watches each again once", async () => {
   pair(MAC, MINI, PC);
   const { watch, opened, tell } = watcher();
   await render(watch);
@@ -230,8 +230,10 @@ it("starts the other computers over when another one is opened, and watches each
   opened.length = 0;
   await act(async () => { patch({ room: PC.room }); root.render(<ListScreen hosted gathered={{ room: PC.room, watch }} />); });
   await act(async () => { await Promise.resolve(); });
+  expect(rows().map(chip)).toContain("맥미니");
+  expect(line(MINI.room)).toBeNull();
+  await tell(MINI.room, { online: true, lastSeen: 2, gathered: [] });
   expect(rows().map(chip)).not.toContain("맥미니");
-  expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
   expect([...opened].sort()).toEqual(["MacBook", "맥미니"].sort());
 });
 
@@ -336,7 +338,7 @@ it("shows and keeps the name another computer's hello gives it", async () => {
 // to whether it offers connections between two Hides; its own line says it is out of reach.
 it("gathers the other computers on a page opened while its own computer is off", async () => {
   localStorage.setItem(HOSTS_KEY, JSON.stringify([MAC, MINI].map((host) => ({ ...host, noiseKey: "k".repeat(43), credential: `credential-${host.name}`, protocol: 5, lastSeen: 1, deviceConnect: true }))));
-  patch({ connected: false, unreachable: true, groups: null, deviceConnect: null });
+  patch({ connected: false, away: "unreachable", groups: null, deviceConnect: null });
   const { watch, watched, tell } = watcher();
   await render(watch);
   expect([...watched.keys()]).toEqual([MINI.room]);
@@ -345,7 +347,7 @@ it("gathers the other computers on a page opened while its own computer is off",
   expect(rows().map(chip)).toEqual([undefined]);
   expect(line(MINI.room)).toBeNull();
   // Before it is out of reach, this computer is still connecting.
-  await act(async () => patch({ unreachable: false }));
+  await act(async () => patch({ away: "retrying" }));
   expect(line(MAC.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
   // Its hello on this page is the answer from then on.
   await act(async () => patch({ deviceConnect: false }));
@@ -355,7 +357,7 @@ it("gathers the other computers on a page opened while its own computer is off",
 // A computer whose saved record has no answer, as one paired before the gathered view, waits for its hello.
 it("waits for the open computer's hello when its saved record has no answer", async () => {
   pair(MAC, MINI);
-  patch({ connected: false, unreachable: true, groups: null, deviceConnect: null });
+  patch({ connected: false, away: "unreachable", groups: null, deviceConnect: null });
   const { watch, opened } = watcher();
   await render(watch);
   expect(container.querySelector("[data-phone-computers]")).toBeNull();

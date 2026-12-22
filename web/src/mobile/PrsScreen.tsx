@@ -3,12 +3,11 @@
 // four groups of `prModel.ts`, each row with its state mark, number, title and
 // the one line the desktop list says for it (the core's reason and the
 // approvals). While GitHub cannot be read the last list stays, dimmed, under
-// one line; while the Mac cannot be reached it stays under the unreachable
+// one line; while the Mac cannot be reached it stays under the connection
 // line. What the groups, the line and the reading are is `prModel.ts` and the
 // desktop's own rules; this draws them.
 
 import { pullLabel, pullWords } from "../codeHost";
-import { Loader2Icon } from "lucide-react";
 import { RowButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
@@ -16,22 +15,20 @@ import { PR_LOOK } from "../prMark";
 import { ReasonLine } from "../prReason";
 import { ApprovalCount } from "../PrReviewers";
 import { approvalCount, prReview } from "../prReview";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
 import { openCount, groupPrs, projectTag, prsReading, prsStatusLines, type PrEntry, type PrGroup } from "./prModel";
 import { blockedLines } from "../prWork";
 import { openPrPage } from "./connection";
 import { SettingsButton, TabBar } from "./TabBar";
 import { ScreenHead } from "./layout";
-import { usePhone } from "./store";
+import { outOfReach, usePhone } from "./store";
 
 export function PrsScreen() {
   const { t } = useInterfaceTranslation();
   const prs = usePhone((s) => s.prs);
-  const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
-  // The last list stays, dimmed, under the unreachable line (B45).
-  const offline = unreachable && !connected;
+  // The last list stays, dimmed, under the line (B45).
+  const offline = usePhone(outOfReach);
   const groups = prs ? groupPrs(prs.items, prs.projects) : [];
   const reading = prs ? prsReading(prs.projects, Date.now()) : null;
   const count = openCount(groups);
@@ -53,12 +50,7 @@ export function PrsScreen() {
         ) : null}
         action={<SettingsButton />}
       />
-      {offline ? (
-        <div role="status" className="flex items-center gap-sm px-xl py-sm text-body text-subtle-foreground" data-phone-unreachable="true">
-          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-          <span><OfflineText /></span>
-        </div>
-      ) : statusLines.length > 0 ? (
+      {offline ? <ConnectionLine /> : statusLines.length > 0 ? (
         <p role="status" className="px-xl py-sm text-body text-subtle-foreground" data-phone-prs-state={stale ? "stale" : "hosts"}>{statusLines.join(" · ")}</p>
       ) : null}
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>

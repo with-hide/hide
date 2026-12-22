@@ -13,6 +13,7 @@ import { Textarea } from "../components/ui/textarea";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { WorkingOwl } from "../WorkingOwl";
+import { LinkDot } from "./OfflineText";
 
 /** The column a row's second line starts in: under the title, after the lead column. */
 export const ROW_INSET = "pl-[calc(var(--size-agent-mark)+var(--spacing-sm))]";
@@ -21,13 +22,17 @@ type DataProps = Record<`data-${string}`, string | number | boolean | undefined>
 
 /**
  * A list screen's head (Doop 01, 13, 15): the big title with its action at the right, and one line under them the head's width, so
- * what folds open there (the device line, mission-131) spans the screen.
+ * what folds open there (the device line, mission-131) spans the screen. Beside the title stands `LinkDot`: `retrying` says it for more
+ * than the open computer, and `ownDot` leaves it to a title that has the connection's dot in it (`HostPicker`).
  */
-export function ScreenHead({ title, line, action, ...data }: { title: ReactNode; line?: ReactNode; action?: ReactNode } & DataProps) {
+export function ScreenHead({ title, line, action, retrying, ownDot = false, ...data }: { title: ReactNode; line?: ReactNode; action?: ReactNode; retrying?: boolean; ownDot?: boolean } & DataProps) {
   return (
     <header className="phone-safe-top min-w-0 px-xl pb-sm" {...data}>
       <div className="flex min-w-0 items-start gap-md">
-        <h1 className="min-w-0 flex-1 break-keep pt-lg text-headline font-semibold text-foreground">{title}</h1>
+        <div className="flex min-w-0 flex-1 items-center gap-sm pt-lg">
+          <h1 className="min-w-0 break-keep text-headline font-semibold text-foreground">{title}</h1>
+          {ownDot ? null : <LinkDot on={retrying} />}
+        </div>
         {action ? <div className="flex shrink-0 items-center pt-md">{action}</div> : null}
       </div>
       {line ? <div className="mt-xxs min-w-0 text-subhead text-muted-foreground">{line}</div> : null}
@@ -57,7 +62,7 @@ const HEAD_INSET = "pl-[calc(var(--size-touch-target)-var(--spacing-md)-var(--sp
  * that lead the title (`lead`, an agent's status mark and logo), the title on one line cut with `…`, and an action at the right;
  * on the second, from under the marks, one line (`line`, an agent's project · branch) and then what never shrinks after it
  * (`titleEnd`, an agent's chips); what the page keeps under its head (tabs, cells, buttons) comes as `children`, a third line only
- * where a page has one. `back.tag` marks the back press for tests and names the list it returns to.
+ * where a page has one. `LinkDot` stands beside the title. `back.tag` marks the back press for tests and names the list it returns to.
  */
 export function PageHead({ back, lead, title, titleEnd, line, action, children, ...data }: { back: { label: string; onClick: () => void; tag: string }; lead?: ReactNode; title: ReactNode; titleEnd?: ReactNode; line?: ReactNode; action?: ReactNode; children?: ReactNode } & DataProps) {
   return (
@@ -67,7 +72,10 @@ export function PageHead({ back, lead, title, titleEnd, line, action, children, 
           <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
         </Button>
         {lead ? <span className="flex shrink-0 items-center gap-xs text-title" data-phone-head-lead="">{lead}</span> : null}
-        <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground" data-phone-head-title="">{title}</h1>
+        <div className="flex min-w-0 flex-1 items-center gap-sm">
+          <h1 className="min-w-0 truncate text-title font-semibold text-foreground" data-phone-head-title="">{title}</h1>
+          <LinkDot />
+        </div>
         {action ? <div className="shrink-0">{action}</div> : null}
       </div>
       {line || titleEnd ? (

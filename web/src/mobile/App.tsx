@@ -37,7 +37,7 @@ import {
 import { closeStaleNotifications } from "./push";
 import { useAppNotices } from "./useAppNotices";
 import { drawnGroups, ownLinesOf, turnBeyond } from "./gather";
-import { closeSettings, ownListed, patch, useOwnRows, usePhone } from "./store";
+import { automationOf, closeSettings, heardLists, missionOf, outOfReach, ownListed, patch, useOwnRows, usePhone } from "./store";
 import { appHost } from "./appHost";
 import { hostedPhone, PHONE_PROTOCOL } from "./relayRuntime";
 import { HostPicker } from "./HostPicker";
@@ -84,7 +84,7 @@ export function App() {
  * a conversation has open large (`PicturePreview`), which a session's and a bot thread's messages open theirs in.
  */
 function Shared({ children }: { children: ReactNode }) {
-  const sends = usePhone((s) => s.sentFiles && s.connected);
+  const sends = usePhone((s) => s.sentFiles && !outOfReach(s));
   return (
     <TooltipProvider>
       <StillReaderContext.Provider value={phoneStillSource}>
@@ -125,8 +125,8 @@ function Screens() {
   const tab = usePhone((s) => s.tab);
   const settingsOpen = usePhone((s) => s.settingsOpen);
   const missionOpen = usePhone((s) => s.missionOpen);
-  const missionsRead = usePhone((s) => s.missions !== null);
-  const automationsRead = usePhone((s) => s.automations !== null);
+  const missionHere = usePhone((s) => missionOf(s.missions, s.missionOpen) !== null);
+  const automationHere = usePhone((s) => automationOf(s.automations, s.automationOpen) !== null);
   const prOpen = usePhone((s) => s.prOpen);
   const automationOpen = usePhone((s) => s.automationOpen);
   const bot = usePhone((s) => s.bots?.bots.find((one) => one.id === s.botOpen) ?? null);
@@ -134,13 +134,13 @@ function Screens() {
   const start = usePhone((s) => s.startOpen);
   const threads = usePhone((s) => s.threadsOpen);
   const pendingOpen = usePhone((s) => s.pendingOpen);
-  const unreachable = usePhone((s) => s.unreachable);
+  const away = usePhone(outOfReach);
   const relayError = usePhone((s) => s.relayError);
   // A notification that opens the app opens the detail, not the list that happens to arrive before it. An offline or refused
   // connection still exposes its normal recovery controls rather than leaving a steady surface forever. Once the page has drawn a
   // computer's screen, another computer switched to on an agent keeps its head and tabs while the agent waits for the new list.
   const drawn = useRef(false);
-  const waiting = appHost() && pendingOpen !== null && !detail && !unreachable && !relayError && !drawn.current;
+  const waiting = appHost() && pendingOpen !== null && !detail && !away && !relayError && !drawn.current;
   useEffect(() => { if (screen === "app" && !waiting) drawn.current = true; });
   if (screen === "starting") return <main className="min-h-full" />;
   if (screen === "version") return <VersionScreen t={t} name={name} protocol={deviceProtocol} app={String(PHONE_PROTOCOL)} />;
@@ -152,11 +152,11 @@ function Screens() {
   if (detail) return <Detail onBack={closeDetail} />;
   // Settings opens from the button at the top of every list (PRD Hide Bot 2 B35), over whichever tab it was pressed on.
   if (settingsOpen) return <SettingsScreen onBack={closeSettings} />;
-  // A page asked for before its computer's list came waits on that list's screen, head and tabs drawn.
-  if (tab === "missions") return missionOpen && missionsRead ? <MissionDetail /> : <MissionsScreen />;
+  // A page asked for before its computer's list came, or one the kept list is from before, waits on that list's screen, head and tabs drawn.
+  if (tab === "missions") return missionOpen && missionHere ? <MissionDetail /> : <MissionsScreen />;
   if (tab === "prs") return prOpen ? <PrDetail /> : <PrsScreen />;
   // An automation's page and a bot's room open over the 에이전트 tab, whose bot section leads its list (mission-131).
-  if (automationOpen && automationsRead) return <AutomationDetail />;
+  if (automationOpen && automationHere) return <AutomationDetail />;
   // One page of the bot at a time, over its conversation (contract B21).
   if (bot) {
     if (thread !== null) return <BotThread bot={bot} thread={thread} />;
@@ -171,7 +171,7 @@ function PairScreen() {
   const { t } = useInterfaceTranslation();
   const macName = usePhone((s) => s.macName);
   const [pairing, setPairing] = useState(false);
-  const unreachable = usePhone((s) => s.unreachable);
+  const away = usePhone(outOfReach);
   return (
     <Landing note={<>{hostedPhone() ? <>{t("mobile.relay.encrypted")}<br /></> : null}{t("mobile.pair.expiry")}</>}>
       <DeviceIdentity name={macName || t("mobile.mac")} large />
@@ -185,7 +185,7 @@ function PairScreen() {
       >
         {t("mobile.pair.connect")}
       </Button>
-      {unreachable && hostedPhone() ? <p role="status" className="text-body text-muted-foreground"><OfflineText /></p> : null}
+      {away && hostedPhone() ? <p role="status" className="text-body text-muted-foreground"><OfflineText /></p> : null}
     </Landing>
   );
 }
@@ -223,7 +223,6 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const macName = usePhone((s) => s.macName);
   const otherPhones = usePhone((s) => s.otherPhones);
   const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
   const groups = usePhone((s) => s.groups);
   const omitted = usePhone((s) => s.agentsOmitted);
   const devices = usePhone((s) => s.devices);
@@ -240,14 +239,15 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const bots = usePhone((s) => s.bots);
   const usage = usePhone((s) => s.usage);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
-  const { hosts, computers, activeRoom, presence, line: deviceLine } = useDeviceLine(hosted, gathered);
+  const { hosts, computers, activeRoom, presence, retrying, line: deviceLine } = useDeviceLine(hosted, gathered);
   // A notice of a line that is no agent's stands while its own frame lists it whole (PRD Hide Bot 2 B37, mission-126), and an
   // agent's while the list left agents out.
   const listed = usePhone((s) => JSON.stringify(ownListed(s)));
+  const heard = usePhone(heardLists);
   useEffect(() => {
-    if (groups && connected) void closeStaleNotifications(groups, JSON.parse(listed) as OwnListed, omitted === 0);
-  }, [groups, connected, listed, omitted]);
-  const dim = unreachable && !connected;
+    if (groups && heard) void closeStaleNotifications(groups, JSON.parse(listed) as OwnListed, omitted === 0);
+  }, [groups, heard, listed, omitted]);
+  const dim = usePhone(outOfReach);
   // The 에이전트 tab's number follows the list shown: one computer's list hands it back to that computer's own count.
   const gatheredView = Boolean(computers && activeRoom && scope === "all");
   useEffect(() => {
@@ -257,6 +257,8 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
     <main className="flex min-h-full flex-col">
       {/* The computer's name is the screen's title (Doop 01); on the hosted phone it opens the device sheet. */}
       <ScreenHead
+        retrying={retrying}
+        ownDot={hosted && !(computers && activeRoom)}
         data-phone-connected={connected ? "true" : "false"}
         data-phone-header={!hosted && macName ? headerLine(t, macName, otherPhones, devices) : undefined}
         title={computers && activeRoom ? t("mobile.tab.agents") : hosted ? <HostPicker name={macName} activeRoom={picker?.room} defaultOpen={picker?.open} /> : <span className="block truncate pr-xs">{macName ? machinesName(macName, devices) : "hide"}</span>}
@@ -274,8 +276,8 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
           </>
         }
       />
-      {/* Out of reach, or before the computer's first list (a page just opened, another computer just switched to): one line says which. */}
-      <ConnectionLine dim={dim} waiting={groups === null && !(computers && activeRoom && scope === "all")} className="mt-md" />
+      {/* Out of reach, or with nothing of the computer to draw yet (its first opening): one line says which. */}
+      <ConnectionLine waiting={groups === null && !(computers && activeRoom && scope === "all")} className="mt-md" />
       <KeptLooks />
       {relayError === "storage" || relayError === "loadError" ? <p role="alert" className="px-lg text-warning">{t(`mobile.relay.${relayError}`)}</p> : null}
       {installHint && !standalone() ? <InstallHint /> : null}

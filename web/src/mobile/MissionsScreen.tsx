@@ -28,17 +28,15 @@ import type { PhoneMission } from "./protocol";
 import type { Notices } from "../notices";
 import { SettingsButton, TabBar } from "./TabBar";
 import { ScreenHead } from "./layout";
-import { openMission, setMissionFold, usePhone } from "./store";
+import { openMission, outOfReach, setMissionFold, usePhone } from "./store";
 
 export function MissionsScreen() {
   const { t } = useInterfaceTranslation();
   const entries = useMissionEntries();
   const failed = usePhone((s) => s.missionsFailed);
   const omitted = usePhone((s) => s.missionsOmitted);
-  const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
-  // The last record stays, dimmed, under the unreachable line (B45).
-  const dim = unreachable && !connected;
+  // The last record stays, dimmed, under the line (B45).
+  const dim = usePhone(outOfReach);
   return (
     <main className="flex min-h-full flex-col" data-phone-missions="true">
       <ScreenHead
@@ -46,7 +44,7 @@ export function MissionsScreen() {
         line={entries && entries.length > 0 ? <span data-phone-missions-open={openCount(entries)}>{t("mobile.missions.running", { count: openCount(entries) })}</span> : null}
         action={<SettingsButton />}
       />
-      <ConnectionLine dim={dim} waiting={entries === null && !failed} />
+      <ConnectionLine waiting={entries === null && !failed} />
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {failed ? (
           // The reason is in the core's log; the operator can do nothing with it here (design principle 13).

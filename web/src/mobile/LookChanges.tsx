@@ -12,7 +12,7 @@ import { openLookFile } from "./connection";
 import { countState, diffRows, splitPath, type DiffRow, type LookContent } from "./lookContent";
 import { useOpensAgain } from "./Looks";
 import type { LookFile } from "./protocol";
-import { usePhone } from "./store";
+import { outOfReach, usePhone } from "./store";
 
 type Changes = Extract<LookContent, { state: "changes" }>;
 
@@ -110,7 +110,7 @@ export const LINES_AT_ONCE = 400;
 /** An open file's lines, asked for as it opens and again when the list was read anew (`list`); or why there are none. */
 function FileLines({ file, code, list }: { file: number; code: LookContent | undefined; list: string }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const again = useOpensAgain(code?.state === "budget_spent" ? code.opensAt : null);
   const missing = code === undefined;
   useEffect(() => {
@@ -139,7 +139,7 @@ function FileLines({ file, code, list }: { file: number; code: LookContent | und
       return (
         <div className="flex items-center justify-between gap-md px-lg pb-md" data-phone-look-lines="failed">
           <p role="alert" className="min-w-0 text-body text-muted-foreground">{t("mobile.look.failed")}</p>
-          <Button variant="secondary" size="sm" className="min-h-(--size-touch-target) shrink-0" disabled={!connected} data-phone-look-lines-retry="true" onClick={() => openLookFile(file)}>{t("mobile.look.retry")}</Button>
+          <Button variant="secondary" size="sm" className="min-h-(--size-touch-target) shrink-0" disabled={away} data-phone-look-lines-retry="true" onClick={() => openLookFile(file)}>{t("mobile.look.retry")}</Button>
         </div>
       );
   }

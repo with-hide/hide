@@ -357,7 +357,7 @@ it("says a View is not open any more, and a failed read starts over under a new 
     await serve({ type: "look_result", request_id: first, view_id: "v3", state: "failed" });
     // Away from the Mac there is nothing to ask again: 다시 waits for the connection.
     const { patch } = await import("./store");
-    await act(async () => patch({ connected: false }));
+    await act(async () => patch({ connected: false, away: "reconnecting" }));
     expect(container.querySelector<HTMLButtonElement>("[data-phone-look-retry]")!.disabled).toBe(true);
     await act(async () => patch({ connected: true }));
     await press("[data-phone-look-retry]");
@@ -551,7 +551,7 @@ it("says a page's screen cannot be taken with its address alone, keeps refresh p
     expect(refresh().disabled).toBe(false);
 
     const { patch } = await import("./store");
-    await act(async () => patch({ connected: false }));
+    await act(async () => patch({ connected: false, away: "reconnecting" }));
     expect(refresh().disabled).toBe(true);
     await act(async () => patch({ connected: true }));
 
@@ -919,7 +919,7 @@ describe("a View this phone kept", () => {
     const { container, press, body, copy, settle, socket, unmount } = await kept();
     const { patch, usePhone } = await import("./store");
     try {
-      await act(async () => patch({ connected: false, unreachable: true }));
+      await act(async () => patch({ connected: false, away: "unreachable" }));
       const asked = socket.sent.length;
       await press('[data-phone-look="v1"]');
       await settle(() => expect(body()).toBe("Kept words"));
@@ -962,14 +962,14 @@ describe("a View this phone kept", () => {
     const { body, settle, last, socket, unmount } = await kept();
     const { patch } = await import("./store");
     try {
-      await act(async () => patch({ connected: false, unreachable: true }));
+      await act(async () => patch({ connected: false, away: "unreachable" }));
       const before = last("look_open").request_id;
       await act(async () => {
         const row = ROWS[0]!;
         const { openLook } = await import("./connection");
         openLook(row);
         // Back before the phone's own storage answers.
-        patch({ connected: true, unreachable: false });
+        patch({ connected: true });
       });
       await settle(() => expect(body()).toBe("Kept words"));
       expect(last("look_open").request_id).not.toBe(before);
@@ -1023,7 +1023,7 @@ describe("a View this phone kept", () => {
     const { container, press, body, settle, serve, by, listKept, unmount } = await kept();
     const { patch } = await import("./store");
     try {
-      await act(async () => patch({ detail: null, groups: null, connected: false, unreachable: true, installHint: false }));
+      await act(async () => patch({ detail: null, groups: null, connected: false, away: "unreachable", installHint: false }));
       await settle(() => expect(container.querySelector("[data-phone-kept-looks]")).not.toBeNull());
       await press('[data-phone-kept-looks] [data-phone-look="v1"]');
       await settle(() => expect(body()).toBe("Kept words"));

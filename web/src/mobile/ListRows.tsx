@@ -33,7 +33,7 @@ import { AgentLead, AgentTitle, DeviceTag, MissionRowChip, PhoneChip, PhoneHuman
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
 import { TreeChipFace } from "../components/tree-chip";
 import { agentSince, agentWorking, keyTag, rowOpens, type AgentGroup, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
-import { foldKey, openFold, openThread, setChildrenOpen, usePhone } from "./store";
+import { foldKey, openFold, openThread, outOfReach, setChildrenOpen, usePhone } from "./store";
 
 /**
  * A group's rows: the first few, then the folded ones once "더 보기" opened them (B7), with this computer's own lines (`own`) stood
@@ -354,7 +354,7 @@ function agentDetail(t: ReturnType<typeof useInterfaceTranslation>["t"], agent: 
 /** `computer` is the gathered view's: the open computer's name, under the row while the list mixes computers (`computerChip`). */
 export function SleepingRow({ session, computer }: { session: PhoneSleepingSession; computer?: string }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((state) => state.connected);
+  const away = usePhone(outOfReach);
   const action = usePhone((state) => state.sleepAction);
   const pending = action?.sleepId === session.sleep_id && !!action.requestId;
   const uncertain = session.phase === "close_unknown" || session.phase === "wake_unknown";
@@ -380,7 +380,7 @@ export function SleepingRow({ session, computer }: { session: PhoneSleepingSessi
         <Button
           variant="ghost"
           className="my-xxs min-h-(--size-touch-target) shrink-0 text-body"
-          disabled={!connected || !!action?.requestId || session.checking}
+          disabled={away || !!action?.requestId || session.checking}
           data-phone-sleep-action={session.wake_available ? "wake" : "check"}
           onClick={() => actOnSleepingSession(session.sleep_id, session.wake_available ? "wake_sleeping_session" : "check_sleeping_session")}
         >
@@ -395,13 +395,13 @@ export function SleepingRow({ session, computer }: { session: PhoneSleepingSessi
  * A row of the gathered view (`gather.ts`, PRD device-connect-iroh B55): the row's head, the computer it came from and its line,
  * read-only. A press opens it where it lives: the open computer's detail here, another computer's through the start page, which
  * opens that computer's bundle on the agent as a notification does. A sleeping conversation of another computer opens that
- * computer's own list, where its wake is. `dim` is the open computer's unreachable list, which dims only its own rows.
+ * computer's own list, where its wake is. `dim` while the row's own computer is out of reach.
  */
 export function GatheredRowItem({ item, dim, computer }: { item: GatheredRow; dim: boolean; computer: string | undefined }) {
   const { row } = item;
   if (row.kind === "sleeping" && item.here) return <SleepingRow session={row} computer={computer} />;
   return (
-    <li className={item.here && dim ? "opacity-(--opacity-dimmed)" : undefined} data-phone-gathered={`${item.host.room}|${rowKey(row)}`}>
+    <li className={dim ? "opacity-(--opacity-dimmed)" : undefined} data-phone-gathered={`${item.host.room}|${rowKey(row)}`}>
       {row.kind === "agent" ? <GatheredAgentRow agent={row} item={item} computer={computer} /> : <GatheredSleepingRow session={row} item={item} computer={computer} />}
     </li>
   );

@@ -63,7 +63,7 @@ import {
   type PhoneAgent,
   agentSince,
 } from "./protocol";
-import { agentOf, openMission, usePhone } from "./store";
+import { agentOf, openMission, outOfReach, usePhone } from "./store";
 import { agentLinks, progress } from "./missionModel";
 import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
 import { chipWords, missionStalled, missionToneOf } from "../missions";
@@ -109,8 +109,6 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const detail = usePhone((s) => s.detail);
   const groups = usePhone((s) => s.groups);
   const folded = usePhone((s) => s.folded);
-  const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
   const agent = agentOf(groups, detail?.key ?? null, folded);
   const rows = detail?.rows ?? null;
   const conversation = detail?.conversation ?? null;
@@ -133,7 +131,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const rowsNote = onTerminal && rows ? rowsProblem(rows.state) : null;
   const unlisted = gone && !onTerminal;
   const note = rowsNote ?? (unlisted ? AGENT_UNLISTED : gone && !rows ? rowsProblem("gone") : null);
-  const offline = unreachable && !connected;
+  const offline = usePhone(outOfReach);
   const open = detail ? `${detail.key.device_id}|${detail.key.pane_id}` : null;
   const answers = question !== null && question.agent === open && showsConversation ? question : null;
   const answerQuestion = (ask: AskLine | null) => {
@@ -147,7 +145,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
       setText={setText}
       answers={answers}
       onAnswers={answerQuestion}
-      disabled={gone || !connected || sleep !== null}
+      disabled={gone || offline || sleep !== null}
       about={viewing ? { name: viewing.row.name, kind: viewing.row.kind } : null}
       offline={offline}
       keys={onTerminal}
@@ -231,7 +229,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
       ) : !showsConversation ? (
         <Scrollback text={rows?.text ?? ""} more={rows?.more ?? false} lines={rows?.lines ?? 0} loading={!rows} alternateScreen={rows?.alternateScreen ?? false} conversation={hasConversation} />
       ) : conversation ? (
-        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={composing ? null : (detail?.ask ?? null)} disabled={gone || !connected || sleep !== null} bar={bar} />
+        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={composing ? null : (detail?.ask ?? null)} disabled={gone || offline || sleep !== null} bar={bar} />
       ) : (
         <div className="min-h-0 flex-1 bg-background px-lg py-md">
           <p className="text-body text-muted-foreground">{t("mobile.loading")}</p>
@@ -314,10 +312,10 @@ const STRIP_TONE: Partial<Record<PhoneAgent["mark"], string>> = {
  */
 function SleepState({ sleep, agentKey }: { sleep: AgentSleep; agentKey: AgentKey }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const action = usePhone((s) => s.sleepAction);
   const mine = action?.sleepId === sleepTarget(agentKey) ? action : null;
-  const blocked = !connected || !!mine?.requestId;
+  const blocked = away || !!mine?.requestId;
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-sm bg-background px-lg text-center" data-phone-sleep={sleep.state}>
       {sleep.state === "failed" ? (

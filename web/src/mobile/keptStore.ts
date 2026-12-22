@@ -1,10 +1,12 @@
-// The Views this phone keeps after a look, so one opens at once and still opens while its computer is out of reach (mission-177,
-// docs/ui-behavior/phone-app.md, What was looked at; docs/adr/0059-mobile-companion/files-and-input.md, What the phone keeps).
+// What this phone keeps of a computer (mission-177, docs/adr/0059-mobile-companion/files-and-input.md, What the phone keeps): the Views
+// after a look, so one opens at once and still opens while its computer is out of reach, and the last list it sent (`keptList.ts`), so the
+// app opens on it.
 //
 // Each is encrypted with AES-256-GCM under keys derived from the pairing's own credential, which stands where the pairing does (the
 // app's Keychain or Keystore, a browser's storage), so no key is written here and the copies cannot be read once the pairing is gone.
 // Their records say only a computer's room, a size and a time; names, scopes and View ids stand under a keyed hash.
-// At most `KEPT_BYTES` over every computer and `KEPT_MS` old, the oldest going first.
+// At most `KEPT_BYTES` of Views over every computer and `KEPT_MS` old, the oldest going first; a computer's list is one record per kind of
+// frame, each at most one relay message, replaced as the next comes, and as old at most.
 
 import type { LookContent } from "./lookContent";
 import type { LookRow } from "./protocol";
@@ -16,6 +18,7 @@ export const KEPT_MS = 7 * 24 * 60 * 60_000;
 const DATABASE = "hide-phone-looks";
 const HEADS = "heads";
 const BODIES = "bodies";
+const LISTS = "lists";
 
 /** The pairing a kept View belongs to: the computer's room and the credential it let this phone in with. */
 export type KeptBy = { room: string; credential: string };
@@ -28,16 +31,20 @@ type Sealed = { iv: Uint8Array; data: ArrayBuffer };
 /** `id` and `scope` are keyed hashes; `head` is the sealed `KeptRow`, `bytes` what the record and its body take together. */
 type Head = { id: string; room: string; scope: string; at: number; bytes: number; head: Sealed };
 type Body = { id: string; body: Sealed };
+/** One frame of a computer's last list; `id` is the keyed hash of its type. */
+type List = { id: string; room: string; at: number; list: Sealed };
 type Keys = { seal: CryptoKey; name: CryptoKey };
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-let derived: { by: KeptBy; keys: Promise<Keys> } | null = null;
+/** The keys of each computer used on this page, by room: as many as the computers a phone keeps. */
+const derived = new Map<string, { by: KeptBy; keys: Promise<Keys> }>();
 
 /** The two keys of a pairing: one seals, one names. The same credential always gives the same two. */
 function keysOf(by: KeptBy): Promise<Keys> {
-  if (derived?.by.room === by.room && derived.by.credential === by.credential) return derived.keys;
+  const known = derived.get(by.room);
+  if (known?.by.credential === by.credential) return known.keys;
   const keys = (async () => {
     const secret = await crypto.subtle.importKey("raw", encoder.encode(by.credential), "HKDF", false, ["deriveKey"]);
     const from = (info: string) => ({ name: "HKDF", hash: "SHA-256", salt: encoder.encode(by.room), info: encoder.encode(info) });
@@ -48,9 +55,9 @@ function keysOf(by: KeptBy): Promise<Keys> {
     return { seal, name };
   })();
   const held = { by, keys };
-  derived = held;
+  derived.set(by.room, held);
   // A derivation that failed is tried again on the next ask.
-  keys.catch(() => { if (derived === held) derived = null; });
+  keys.catch(() => { if (derived.get(by.room) === held) derived.delete(by.room); });
   return keys;
 }
 
@@ -62,7 +69,7 @@ async function named(keys: Keys, words: string): Promise<string> {
 const scopeWords = (scope: LookScope) => ("thread" in scope ? `thread\n${scope.thread}` : `pane\n${scope.device_id}\n${scope.pane_id}`);
 
 /** What a sealed piece is bound to, so a record moved under another name or time does not open. */
-const boundTo = (part: "head" | "body", record: Pick<Head, "id" | "room" | "at">) => encoder.encode(JSON.stringify([part, record.room, record.id, record.at]));
+const boundTo = (part: "head" | "body" | "list", record: Pick<Head, "id" | "room" | "at">) => encoder.encode(JSON.stringify([part, record.room, record.id, record.at]));
 
 async function seal(keys: Keys, bound: Uint8Array, plain: Uint8Array): Promise<Sealed> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -130,10 +137,9 @@ const able = () => typeof indexedDB !== "undefined" && typeof crypto !== "undefi
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
+    const request = indexedDB.open(DATABASE, 2);
     request.onupgradeneeded = () => {
-      request.result.createObjectStore(HEADS, { keyPath: "id" });
-      request.result.createObjectStore(BODIES, { keyPath: "id" });
+      for (const store of [HEADS, BODIES, LISTS]) if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store, { keyPath: "id" });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("looks_open_failed"));
@@ -141,16 +147,16 @@ function open(): Promise<IDBDatabase> {
   });
 }
 
-/** Runs `work` in one transaction over both stores, which lands whole or not at all; the value is what `work` left in `answer`. */
-async function within<T>(mode: IDBTransactionMode, work: (heads: IDBObjectStore, bodies: IDBObjectStore, answer: (value: T) => void) => void): Promise<T | undefined> {
+/** Runs `work` in one transaction over every store, which lands whole or not at all; the value is what `work` left in `answer`. */
+async function within<T>(mode: IDBTransactionMode, work: (heads: IDBObjectStore, bodies: IDBObjectStore, answer: (value: T) => void, lists: IDBObjectStore) => void): Promise<T | undefined> {
   const database = await open();
   try {
     return await new Promise<T | undefined>((resolve, reject) => {
-      const transaction = database.transaction([HEADS, BODIES], mode);
+      const transaction = database.transaction([HEADS, BODIES, LISTS], mode);
       let value: T | undefined;
       transaction.oncomplete = () => resolve(value);
       transaction.onabort = () => reject(transaction.error ?? new Error("looks_write_failed"));
-      work(transaction.objectStore(HEADS), transaction.objectStore(BODIES), (answer) => { value = answer; });
+      work(transaction.objectStore(HEADS), transaction.objectStore(BODIES), (answer) => { value = answer; }, transaction.objectStore(LISTS));
     });
   } finally {
     database.close();
@@ -162,8 +168,8 @@ let tail: Promise<unknown> = Promise.resolve();
 function inTurn<T>(work: () => Promise<T>, otherwise: T): Promise<T> {
   if (!able()) return Promise.resolve(otherwise);
   const run = tail.then(work).catch((error: unknown) => {
-    // Not the operator's to act on: the View is read from its computer as if none were kept. No name or address is logged.
-    console.warn("phone.kept_look_failed", { reason: error instanceof Error ? error.name : "unknown" });
+    // Not the operator's to act on: what is asked for is read from its computer as if none were kept. No name or address is logged.
+    console.warn("phone.kept_failed", { reason: error instanceof Error ? error.name : "unknown" });
     return otherwise;
   });
   tail = run;
@@ -270,11 +276,48 @@ export function listKept(by: KeptBy): Promise<KeptRow[]> {
 const readHeads = async (): Promise<Head[]> =>
   (await within<Head[]>("readonly", (heads, _bodies, answer) => { heads.getAll().onsuccess = (event) => answer((event.target as IDBRequest<Head[]>).result); })) ?? [];
 
-function removeWhere(gone: (head: Head) => boolean): Promise<void | undefined> {
-  return within<void>("readwrite", (heads, bodies) => {
+/** Keeps each frame of a computer's list under its type, sealed, in place of the one before it. */
+export function keepList(by: KeptBy, frames: readonly { type: string; text: string }[]): Promise<void> {
+  const at = Date.now();
+  return inTurn(async () => {
+    if (ended.has(by.room)) return;
+    const keys = await keysOf(by);
+    const records = await Promise.all(frames.map(async ({ type, text }): Promise<List> => {
+      const record = { id: await named(keys, `list\n${type}`), room: by.room, at };
+      return { ...record, list: await seal(keys, boundTo("list", record), encoder.encode(text)) };
+    }));
+    await within<void>("readwrite", (_heads, _bodies, _answer, lists) => { for (const record of records) lists.put(record); });
+  }, undefined);
+}
+
+/** The frames kept of a computer's last list, in no order; none past the age, nor any sealed under a pairing that is gone. */
+export function readList(by: KeptBy): Promise<string[]> {
+  return inTurn<string[]>(async () => {
+    const keys = await keysOf(by);
+    const all = await within<List[]>("readonly", (_heads, _bodies, answer, lists) => { lists.getAll().onsuccess = (event) => answer((event.target as IDBRequest<List[]>).result); });
+    const texts: string[] = [];
+    for (const record of all ?? []) {
+      if (record.room !== by.room || Date.now() - record.at >= KEPT_MS) continue;
+      // One an earlier pairing sealed does not open; the next sweep or its age takes it.
+      try { texts.push(decoder.decode(await unseal(keys, boundTo("list", record), record.list))); } catch { continue; }
+    }
+    return texts;
+  }, []);
+}
+
+/** Drops the lists `gone` names, in the transaction it is called in. */
+function dropLists(lists: IDBObjectStore, gone: (list: List) => boolean): void {
+  lists.getAll().onsuccess = (event) => {
+    for (const list of (event.target as IDBRequest<List[]>).result) if (gone(list)) lists.delete(list.id);
+  };
+}
+
+function removeWhere(gone: (head: Head) => boolean, goneList?: (list: List) => boolean): Promise<void | undefined> {
+  return within<void>("readwrite", (heads, bodies, _answer, lists) => {
     heads.getAll().onsuccess = (event) => {
       for (const head of (event.target as IDBRequest<Head[]>).result) if (gone(head)) remove(heads, bodies, head.id);
     };
+    if (goneList) dropLists(lists, goneList);
   });
 }
 
@@ -300,8 +343,9 @@ export function dropUnlisted(by: KeptBy, scope: LookScope, listed: readonly stri
 /** The pairing with a computer went (removed here, refused by it): everything kept of it goes, and nothing of it is kept again. */
 export function forgetKept(room: string): Promise<void> {
   ended.add(room);
-  if (derived?.by.room === room) derived = null;
-  return inTurn(async () => { await removeWhere((head) => head.room === room); }, undefined);
+  derived.delete(room);
+  const its = (one: { room: string }) => one.room === room;
+  return inTurn(async () => { await removeWhere(its, its); }, undefined);
 }
 
 /** A computer paired: what an earlier pairing with it kept opens no more, so it goes, and this one may keep. */
@@ -315,6 +359,7 @@ export function sweepKept(rooms: readonly string[]): Promise<void> {
   return inTurn(async () => {
     const saved = new Set(rooms);
     const gone = new Set(overLimit(await readHeads(), Date.now()));
-    await removeWhere((head) => !saved.has(head.room) || gone.has(head.id));
+    const now = Date.now();
+    await removeWhere((head) => !saved.has(head.room) || gone.has(head.id), (list) => !saved.has(list.room) || now - list.at >= KEPT_MS);
   }, undefined);
 }

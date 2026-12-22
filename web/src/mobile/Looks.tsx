@@ -20,7 +20,7 @@ import { OfflineText } from "./OfflineText";
 import { PageHead } from "./layout";
 import { renderMarkdown } from "./markdown";
 import { deviceNameOf, splitLooks, type LookKind, type LookRow } from "./protocol";
-import { usePhone, type LookCopy, type Looks, type Viewing } from "./store";
+import { outOfReach, quietRetry, usePhone, type LookCopy, type Looks, type Viewing } from "./store";
 import type { DeskOutput, DeskOutputKind } from "../snapshot";
 import { closeSentFile, openSentFile } from "./stills";
 
@@ -133,9 +133,11 @@ function Pager({ place }: { place: LookPlace }) {
  */
 function CopyLine({ copy, renewing }: { copy: LookCopy; renewing: boolean }) {
   const { t } = useInterfaceTranslation();
-  const offline = usePhone((s) => s.unreachable && !s.connected);
+  const offline = usePhone(outOfReach);
+  // A kept copy opened before the connection is up again is read anew the moment it is.
+  const retrying = usePhone(quietRetry);
   const elapsed = useElapsed(copy.receivedAt);
-  if (!offline && (!copy.kept || renewing)) return null;
+  if (!offline && (!copy.kept || renewing || retrying)) return null;
   return (
     <div className="flex shrink-0 items-start gap-sm bg-secondary px-lg py-sm text-subhead text-subtle-foreground" data-phone-look-copy={copy.kept ? "kept" : "read"} data-phone-unreachable={offline ? "true" : undefined}>
       <span aria-hidden="true" className="flex h-lh shrink-0 items-center"><span className="size-(--spacing-sm) rounded-full bg-warning" /></span>
@@ -278,7 +280,7 @@ function Tile({ row }: { row: LookRow }) {
 export function LookViewer({ row, content, refreshing, onRetry = retryLook, onPage }: { row: Pick<LookRow, "name" | "kind" | "url" | "public" | "outside">; content: LookContent; refreshing: boolean; onRetry?: () => void; onPage?: (page: PdfPage | null) => void }) {
   const { t } = useInterfaceTranslation();
   const word = useKindWord()(row);
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   switch (content.state) {
     case "loading":
       return <Loading />;
@@ -378,7 +380,7 @@ export function LookViewer({ row, content, refreshing, onRetry = retryLook, onPa
           <p role="alert" className="text-title text-foreground">
             {t("mobile.look.failed")}
           </p>
-          <Button variant="secondary" className="h-(--size-touch-target) px-lg text-title" data-phone-look-retry="true" disabled={!connected} onClick={onRetry}>
+          <Button variant="secondary" className="h-(--size-touch-target) px-lg text-title" data-phone-look-retry="true" disabled={away} onClick={onRetry}>
             {t("mobile.look.retry")}
           </Button>
         </Centered>
@@ -455,7 +457,7 @@ export function useOpensAgain(opensAt: number | null): string | null {
 /** A page's address with the button that takes its screen again; the button waits for a connection and for the screen in flight (B20, B45). */
 function PageAddress({ address, refreshing }: { address: string; refreshing: boolean }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   return (
     <div className="flex shrink-0 items-center gap-sm pb-sm">
       <span className="flex min-h-(--size-touch-target) min-w-0 flex-1 items-center rounded-md bg-secondary px-md" data-phone-look-address="true">
@@ -468,7 +470,7 @@ function PageAddress({ address, refreshing }: { address: string; refreshing: boo
         aria-label={t("mobile.look.refresh")}
         aria-busy={refreshing}
         data-phone-look-refresh="true"
-        disabled={!connected || refreshing}
+        disabled={away || refreshing}
         onClick={refreshLook}
       >
         {refreshing ? <Loader2Icon aria-hidden="true" className="size-(--size-icon) animate-spin" /> : <RefreshCwIcon aria-hidden="true" className="size-(--size-icon)" />}

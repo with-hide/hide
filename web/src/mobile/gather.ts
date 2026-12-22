@@ -90,14 +90,15 @@ export function gatherGroups(sources: readonly GatherSource[]): GatheredGroup[] 
 }
 
 /**
- * Another computer's state in the view: null once its list arrived (its rows say the rest), else the one line it shows. A computer
- * not heard from yet is connecting; one whose relay announced another phone protocol needs an update, whatever its socket does next.
+ * Another computer's state in the view: null while its rows say the rest, through a short loss too (`link.ts`), else the one line it
+ * shows. A computer not heard from yet is connecting, as one lost for longer is; one whose relay announced another phone protocol needs
+ * an update, whatever its socket does next.
  */
 export function hostLine(presence: Presence | undefined): HostLine | null {
   if (!presence) return "connecting";
   if (presence.protocolMismatch !== undefined) return "update";
-  if (!presence.online) return "offline";
-  return presence.gathered ? null : "connecting";
+  if (!presence.online && (presence.away === undefined || presence.away === "unreachable")) return "offline";
+  return presence.gathered && presence.away !== "reconnecting" ? null : "connecting";
 }
 
 /** An automation of another computer that stopped for a person: what its row in 내 차례 says, and which page it opens. */

@@ -25,10 +25,11 @@ import { openAddress } from "./connection";
 import { ADD_DEVICE_LINK, automationLink, botLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { OtherRowMissions } from "./rowMissions";
-import { watchHost, type Presence } from "./presence";
+import { keptFrames } from "./keptList";
+import { keptPresence, overLast, watchHost, type Presence } from "./presence";
 import { botAskTag, GROUP_TITLE, keyTag, ownCount, type GroupId, type PhoneNotices } from "./protocol";
 import { SectionHead } from "./layout";
-import { patch, setListScope, useOwnRows, usePhone } from "./store";
+import { patch, quietRetry, setListScope, useOwnRows, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
 export type ConnectableHost = PairedHost & { credential: string };
@@ -141,9 +142,11 @@ export function useDeviceLine(hosted: boolean, gathered?: GatheredStage) {
   const computers = offered && hosted && open && activeRoom && hosts && hosts.length > 1 ? hosts : null;
   const presence = usePresences(computers ?? [], activeRoom ?? "", gathered?.watch, computers !== null && scope === "all");
   const needs: Record<string, number> = {};
-  for (const [one, seen] of Object.entries(presence)) if (seen.online && seen.notices) needs[one] = seen.notices.needs_you;
+  for (const [one, seen] of Object.entries(presence)) if (seen.notices) needs[one] = seen.notices.needs_you;
   if (activeRoom && local !== undefined) needs[activeRoom] = local;
-  return { hosts, computers, activeRoom, presence, needs, line: computers && activeRoom ? <DeviceFold hosts={computers} activeRoom={activeRoom} needs={needs} /> : null };
+  // The head's dot (`LinkDot`) speaks for every computer whose rows the list draws.
+  const retrying = usePhone(quietRetry) || (scope === "all" && Object.values(presence).some((seen) => !seen.online && seen.away === "retrying" && seen.gathered));
+  return { hosts, computers, activeRoom, presence, needs, retrying, line: computers && activeRoom ? <DeviceFold hosts={computers} activeRoom={activeRoom} needs={needs} /> : null };
 }
 
 /** What a watcher connects with: a change to anything else of a computer, such as its name, keeps its watcher as it is. */
@@ -152,7 +155,8 @@ const linkOf = (host: ConnectableHost) => JSON.stringify([host.room, host.noiseK
 /**
  * Watches every other computer while the view is on screen and the page is visible, each on its own connection; a computer that
  * refused this phone is dropped from the phone as the device list does, and is not watched again. A computer whose hello gives
- * it another name is saved by that name, which every list on screen then reads (`onHostsChanged`).
+ * it another name is saved by that name, which every list on screen then reads (`onHostsChanged`). Each starts from the list this
+ * phone kept of it, and what it last said stands through a short loss (`overLast`).
  */
 export function usePresences(hosts: readonly ConnectableHost[], activeRoom: string, watch: Watch = watchHost, enabled = true): Record<string, Presence> {
   const [presence, setPresence] = useState<Record<string, Presence>>({});
@@ -160,16 +164,26 @@ export function usePresences(hosts: readonly ConnectableHost[], activeRoom: stri
   useEffect(() => { latest.current = hosts; });
   const links = hosts.map(linkOf).join("\n");
   useEffect(() => {
-    const hosts = latest.current;
-    // Another computer is open: what the others last said before it is not what they say now.
-    setPresence({});
+    const others = latest.current.filter((host) => host.room !== activeRoom);
+    let live = true;
+    // What they last said is not what they say now: it stands as a kept list does until each says its own.
+    setPresence((all) => Object.fromEntries(others.flatMap((host) => {
+      const last = all[host.room];
+      return last?.gathered ? [[host.room, { ...last, online: false, away: "retrying" as const }]] : [];
+    })));
+    for (const host of others) {
+      if (enabled) void keptFrames(host).then((frames) => {
+        const kept = keptPresence(host, frames);
+        if (live && kept) setPresence((all) => ({ ...all, [host.room]: all[host.room] ? overLast(kept, all[host.room]!) : kept }));
+      });
+    }
     let stops: (() => void)[] = [];
     const renamed = new Set<string>();
     const stop = () => { for (const close of stops) close(); stops = []; };
     const follow = () => {
       stop();
       if (document.hidden || !enabled) return;
-      stops = hosts.filter((host) => host.room !== activeRoom).map((host) => watch(host, (next) => {
+      stops = others.map((host) => watch(host, (next) => {
         if (next.revoked) {
           void hostStore().revoke(host.room).catch((error: unknown) => console.warn("phone.revoke_failed", { room: host.room, error: String(error) }));
           void dropHostPush(host.room);
@@ -178,12 +192,12 @@ export function usePresences(hosts: readonly ConnectableHost[], activeRoom: stri
           renamed.add(host.room);
           void hostStore().save({ ...host, name: next.name }).catch((error: unknown) => console.warn("phone.rename_failed", { room: host.room, error: String(error) }));
         }
-        setPresence((all) => ({ ...all, [host.room]: next }));
+        setPresence((all) => ({ ...all, [host.room]: overLast(all[host.room], next) }));
       }));
     };
     follow();
     document.addEventListener("visibilitychange", follow);
-    return () => { stop(); document.removeEventListener("visibilitychange", follow); };
+    return () => { live = false; stop(); document.removeEventListener("visibilitychange", follow); };
   }, [links, activeRoom, watch, enabled]);
   return presence;
 }
@@ -203,7 +217,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
   const rowsHere = useOwnRows();
   const noticesHere = usePhone((s) => s.notices);
   const omittedHere = usePhone((s) => s.agentsOmitted);
-  const unreachable = usePhone((s) => s.unreachable);
+  const unreachable = usePhone((s) => !s.connected && s.away === "unreachable");
   const here = hosts.find((host) => host.room === activeRoom);
   const others = hosts.filter((host) => host.room !== activeRoom && !presence[host.room]?.revoked);
   const listed = others.filter((host) => presence[host.room]?.gathered);
@@ -233,6 +247,12 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
     patch({ gatheredNeedsYou: needsYou });
   }, [needsYou]);
   // Whether rows carry their computer's chip is the whole list's (`computerChip`), whichever tab is on screen.
+  // A computer's rows are dimmed as the open one's are, once its loss has lasted (`link.ts`).
+  const dimmed = (host: GatheredHost): boolean => {
+    if (host.room === activeRoom) return dim;
+    const seen = presence[host.room];
+    return seen?.online === false && seen.away !== "retrying";
+  };
   const chip = computerChip([
     ...gathered.flatMap((group) => [...group.rows, ...group.more]),
     ...allRows.filter(({ own }) => own.rows.length > 0),
@@ -265,7 +285,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
           const group = gathered.find((one) => one.group === id);
           const own = ownCount(ownLines, id) + (id === "needs_you" ? beyondCount : 0);
           const beyondLines = id === "needs_you" ? beyond.map(({ host, count }) => <TurnBeyondLine key={host.room} name={host.name} count={count} />) : null;
-          return <GatheredSection key={id} group={group ?? { group: id, count: 0, rows: [], more: [], moreAsleep: 0 }} own={own} owns={allRows.filter(({ own }) => own.group === id)} dim={dim} chip={chip} beyond={beyondLines} />;
+          return <GatheredSection key={id} group={group ?? { group: id, count: 0, rows: [], more: [], moreAsleep: 0 }} own={own} owns={allRows.filter(({ own }) => own.group === id)} dimmed={dimmed} chip={chip} beyond={beyondLines} />;
         })}
         {gathered.length === 0 && ownLines.every((line) => line.count === 0) && beyondCount === 0 && (groups || listed.length > 0) ? (
           <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-gathered-empty="">{t("mobile.noAgents")}</p>
@@ -357,7 +377,7 @@ function GatheredHead({ group, count }: { group: GroupId; count: number }) {
  * `own` and `owns`: the lines with no agent row the core counts in the group, 내 차례's asks or 읽을 것's once automation results,
  * stood among the rows drawn as the desktop's 태스크 list stands them (`groupLines`).
  */
-function GatheredSection({ group, own, owns, dim, chip, beyond }: { group: GatheredGroup; own: number; owns: readonly HostRows[]; dim: boolean; chip: Chip; beyond: React.ReactNode }) {
+function GatheredSection({ group, own, owns, dimmed, chip, beyond }: { group: GatheredGroup; own: number; owns: readonly HostRows[]; dimmed: (host: GatheredHost) => boolean; chip: Chip; beyond: React.ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [opened, setOpened] = useState(false);
   const id = group.group;
@@ -368,7 +388,7 @@ function GatheredSection({ group, own, owns, dim, chip, beyond }: { group: Gathe
       <GatheredHead group={id} count={group.count + own} />
       {runs.map((run) => ("rows" in run ? (
         <ul key={rowKey(run.rows[0]!)} className="divide-y divide-border border-b border-border">
-          {run.rows.map((item) => <GatheredRowItem key={rowKey(item)} item={item} dim={dim} computer={chip(item.host)} />)}
+          {run.rows.map((item) => <GatheredRowItem key={rowKey(item)} item={item} dim={dimmed(item.host)} computer={chip(item.host)} />)}
         </ul>
       ) : <OwnLineRun key={`${run.own.host.room}|${ownRunKey(run.own.own)}`} run={run.own} chip={chip} />))}
       {folded > 0 ? (
