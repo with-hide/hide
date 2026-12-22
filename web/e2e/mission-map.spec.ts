@@ -149,7 +149,8 @@ test("the Conductor's first plan shows on its pane, and the mission's card besid
     await expect(panel).toBeVisible();
     // Its finish lines are counted in the panel, not on the card (mission-node-simple B4): the one the plan gave and the mission's check command, none passed yet.
     await expect(panel.locator('[data-panel-part="criteria"] h4')).toHaveText(/ 0\/2$/);
-    await expect(panel.locator("[data-panel-meta] [data-run]")).toHaveAttribute("title", "opus (planned)");
+    await expect(panel.locator('[data-panel-session="work"] [data-run]')).toHaveAttribute("title", "opus (planned)");
+    await panel.locator("[data-panel-details-toggle]").click();
     await panel.locator("[data-panel-events-toggle]").click();
     await expect(panel.locator('[data-panel-event="node"]').first()).toBeVisible();
     // Escape lets the pick go and leaves the lane open (B30).
@@ -239,7 +240,7 @@ test("the mission's card closes and opens again from the sidebar, the screen kee
   }
 });
 
-test("the screen's 터미널로 이동 brings a node's worker forward, and once that terminal closed says so on the screen instead of doing nothing (with-hide/hide#2505)", async ({ page }) => {
+test("a node's session line on the screen brings its worker forward, and once that terminal closed says so on the screen instead of doing nothing (with-hide/hide#2505)", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const fixture = await startFixture({ family: true });
   let daemon: Daemon | null = null;
@@ -258,7 +259,7 @@ test("the screen's 터미널로 이동 brings a node's worker forward, and once 
       await page.locator("[data-sidebar-missions]").click();
       await screen.locator('[data-slot="row-overlay-button"]').first().click();
       await screen.locator('[data-mission-screen-detail] [data-mission-node="api"]').click();
-      return screen.locator('[data-mission-panel="api"] [data-node-terminal]');
+      return screen.locator('[data-mission-panel="api"] [data-session-open="work"]');
     };
 
     // The worker's pane is not the one in front, so the press moves the Workspace to it.
@@ -393,7 +394,8 @@ test("a mission whose nodes work in two repositories names each node's repositor
     await expect(map.locator('[data-mission-destination-repo="fe-a"]')).toHaveAttribute("data-mission-destination", "develop");
     // A node's panel names its repository before its branch, and its pull request by it.
     await map.locator('[data-mission-node="login"]').click();
-    const panel = page.locator('[data-panel-part="head"]');
+    const panel = page.locator("[data-mission-detail]");
+    await panel.locator("[data-panel-details-toggle]").click();
     await expect(panel.locator("[data-panel-repo]")).toHaveText("fe-a");
     await expect(panel.locator("[data-panel-branch]")).toHaveText("m160/login");
     await expect(panel.locator("[data-node-pr-card]")).toHaveAttribute("aria-label", /fe-a #12/);

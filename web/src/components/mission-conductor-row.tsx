@@ -1,4 +1,5 @@
 import { MissionTakeOver } from "../MissionTakeOver";
+import { SquareTerminalIcon } from "lucide-react";
 import { useMemo } from "react";
 import type { Actions } from "../actions";
 import type { MessageKey } from "../i18n/catalogs";
@@ -14,10 +15,11 @@ import { allAgents, agentsByPane } from "../paneAgents";
 import type { Mission } from "../snapshot";
 import { useShellStore } from "../store";
 import { Button } from "./ui/button";
+import { Hint } from "./ui/tooltip";
 
 // The mission's Conductor under the map's head (PRD mission-tool D-04, B12,
 // B13): its agent's mark, `Conductor`, the model its pane was launched with,
-// its state, and `터미널로 ›`, which brings its pane forward with the keyboard
+// its state, and the terminal icon, which brings its pane forward with the keyboard
 // in it, on whichever device it runs. An open mission no Conductor holds
 // shows `Conductor 없음` and `지휘 다시 열기` instead, unless raises stand:
 // the safety net card under it then says both. No record button: the task
@@ -92,15 +94,17 @@ function PaneConductor({ mission, actions }: { mission: Mission; actions: Action
         {/* The decision's word stays in the operator's colour only while they owe the answer; once answered it is grey (B3). */}
         {word ? <span className={cn("shrink-0", state === "deciding" && decisionAnswered(mission) ? "text-muted-foreground" : STATE_TONE[state])} data-mission-conductor-state={state}>{word}</span> : null}
       </span>
-      <Button
-        size="sm"
-        variant="ghost"
-        aria-label={[terminal, t("mission.conductor"), run?.text, word].filter(Boolean).join(" · ")}
-        onClick={() => actions.openAgent(mission.conductor.pane_id)}
-        data-mission-conductor-terminal="true"
-      >
-        {terminal}
-      </Button>
+      <Hint label={terminal}>
+        <Button
+          size="icon-sm"
+          variant="secondary"
+          aria-label={[terminal, t("mission.conductor"), run?.text, word].filter(Boolean).join(" · ")}
+          onClick={() => actions.openAgent(mission.conductor.pane_id)}
+          data-mission-conductor-terminal="true"
+        >
+          <SquareTerminalIcon aria-hidden="true" />
+        </Button>
+      </Hint>
     </div>
   );
 }

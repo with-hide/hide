@@ -566,11 +566,16 @@ it("offers no 지휘 다시 열기 while a Conductor holds the mission, even onc
   try {
     const row = map.q("[data-mission-conductor]")!;
     expect(row.dataset.missionConductor).toBe("resting");
-    expect([...row.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Go to terminal"]);
+    expect([...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")?.split(" · ")[0])).toEqual(["Go to terminal"]);
     expect(map.q("[data-mission-takeover]")).toBeNull();
     expect(map.q('[data-mission-turn-item="attention"] [data-attention-choice="leave"]')).not.toBeNull();
   } finally { await map.unmount(); }
 });
+
+/** Unfolds `자세히` on the panel now open, where the node's time, branch, connections, events and brief are. */
+async function openDetails(map: Awaited<ReturnType<typeof mount>>) {
+  await act(async () => map.q('[data-panel-details="folded"] [data-panel-details-toggle]')?.click());
+}
 
 it("names the Conductor under the head with its model and state, and 터미널로 brings its pane forward (PRD mission-tool B12)", async () => {
   const conductor = (mark: AgentRow["mark"]) => [{ pane_id: "p1", mark } as AgentRow];
@@ -582,7 +587,7 @@ it("names the Conductor under the head with its model and state, and 터미널�
     expect(row.querySelector("[data-run]")?.textContent).toBe("opus·high");
     expect(row.querySelector("[data-mission-conductor-state]")?.textContent).toBe("Working");
     // One button, no record.
-    expect([...row.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Go to terminal"]);
+    expect([...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")?.split(" · ")[0])).toEqual(["Go to terminal"]);
     await act(async () => row.querySelector<HTMLElement>("[data-mission-conductor-terminal]")!.click());
     expect(map.events.find((event) => event.kind === "focus_pane")?.payload).toMatchObject({ pane_id: "p1" });
   } finally { await map.unmount(); }
@@ -715,11 +720,11 @@ it("draws each card as its border and title, Hide's mark when Hide changed it, i
     // The title is one line ending in an ellipsis with no native hover of its own: the whole of it is the card's hover and its name (B30).
     expect(card(map, "core").querySelector(".truncate")?.textContent).toBe("제안 core: 기록·공책·점수·반영");
     expect(card(map, "core").querySelector("[title='제안 core: 기록·공책·점수·반영']")).toBeNull();
-    // The panel's head names the run as before: the launch kept, else nothing.
+    // The panel's session line names the run: the launch kept, else nothing.
     await act(async () => card(map, "ran").click());
-    expect([map.q('[data-mission-detail="ran"] [data-panel-meta] [data-run]')?.textContent, map.q('[data-mission-detail="ran"] [data-panel-meta] [data-agent-mark]')?.getAttribute("data-agent-mark")]).toEqual(["Sonnet 5.5·low", "codex"]);
+    expect([map.q('[data-mission-detail="ran"] [data-panel-session="work"] [data-run]')?.textContent, map.q('[data-mission-detail="ran"] [data-panel-session="work"] [data-agent-mark]')?.getAttribute("data-agent-mark")]).toEqual(["Sonnet 5.5·low", "codex"]);
     await act(async () => card(map, "ran-unknown").click());
-    expect(map.q('[data-mission-detail="ran-unknown"] [data-panel-meta] [data-run], [data-mission-detail="ran-unknown"] [data-panel-meta] [data-agent-mark]')).toBeNull();
+    expect(map.q('[data-mission-detail="ran-unknown"] [data-panel-session="work"] [data-run], [data-mission-detail="ran-unknown"] [data-panel-session="work"] [data-agent-mark]')).toBeNull();
     // Its times, its finish lines, its line and its badges are the panel's (D-07).
     expect(card(map, "core").querySelector("[data-node-criteria], [data-node-line-text], [data-node-stage], [data-node-time], [data-node-reopened], [data-node-changed], [data-node-landing], [data-node-pr]")).toBeNull();
     // The operator's turn wears 내 차례's word and mark in the decision colour's border; one waiting on the Conductor names it quietly in its own border (B2).
@@ -1069,6 +1074,7 @@ it("shows on the card and in the panel how long a node took from its first start
   ];
   const facts = async (map: Awaited<ReturnType<typeof mount>>, key: string) => {
     await act(async () => card(map, key).click());
+    await openDetails(map);
     return map.q("[data-panel-fact]")?.textContent ?? null;
   };
   const map = await mount({ items: [mission({ nodes })] });
@@ -1094,7 +1100,7 @@ it("shows on the card and in the panel how long a node took from its first start
   } finally { await stale.unmount(); }
 });
 
-it("says in the panel's head where a node's time went, work, review and CI, and the wait before it, in place of its total (mission-82)", async () => {
+it("says in the panel's details where a node's time went, work, review and CI, and the wait before it, in place of its total (mission-82)", async () => {
   const now = Math.floor(Date.now() / 60_000) * 60_000;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
@@ -1109,6 +1115,7 @@ it("says in the panel's head where a node's time went, work, review and CI, and 
   const events = [move(600, "a", "working"), move(90, "b", "working"), move(30, "b", "done")];
   const facts = async (map: Awaited<ReturnType<typeof mount>>, key: string) => {
     await act(async () => card(map, key).click());
+    await openDetails(map);
     return map.q("[data-panel-fact]")?.textContent ?? null;
   };
   const map = await mount({ items: [mission({ nodes })] }, [], [], { mission_events: { mission: "mission-1", events, dropped: 0 } });
@@ -1150,7 +1157,7 @@ it("lights a picked card and the cards one edge away and dims the rest, and the 
   } finally { await map.unmount(); }
 });
 
-it("opens the picked node's panel: its head, where it is, what it made, its finish lines as one list, its connections that pick, its ways out and its folded events (B31-B33)", async () => {
+it("opens the picked node's panel: its head, where it is, the sessions and pull requests that open by a press, its finish lines, and its connections and events under 자세히 (B31-B33; operator decision 2026-12-22)", async () => {
   // Held, as in the B28 test: the panel reads the clock again when it draws.
   const minute = Math.floor(Date.now() / 60_000) * 60_000;
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -1163,7 +1170,7 @@ it("opens the picked node's panel: its head, where it is, what it made, its fini
   const nodes = [
     node("core", { title: "Core", pr: 1703, pr_state: "merged", status: "done" }),
     node("engine", {
-      title: "조사 에이전트: Hide가 실행하는 명령 읽기", status: "working", depends_on: ["core"], pr: 1704, base_pr: 1703, pr_state: "mergeable", pr_url: "https://github.com/o/r/pull/1704", branch: "hide-ai-engine", plan, attempts: 2, started_at_unix_ms: Math.floor(Date.now() / 60_000) * 60_000 - 60_000,
+      title: "조사 에이전트: Hide가 실행하는 명령 읽기", status: "working", depends_on: ["core"], pr: 1704, base_pr: 1703, pr_state: "mergeable", pr_url: "https://github.com/o/r/pull/1704", branch: "hide-ai-engine", plan, pane_id: "p2", attempts: 2, started_at_unix_ms: Math.floor(Date.now() / 60_000) * 60_000 - 60_000,
       worker: { agent: "claude", model: "opus", effort: "xhigh", effort_auto: false },
       criteria: [line("c1", "own", { text: "명령 읽기가 cat/rg 잡음을 걸러낸다", state: "pass" }), line("c2", "own", { text: "실제 세션 50개 replay", state: "skipped", skip: { reason: "세션이 31개뿐" } }), line("check", "check", { state: "fail", summary: "3 tests fail", evidence: "cargo nextest: 3 failed, 120 passed" }), line("ci", "ci", { state: "pass", reruns: 1 }), line("review", "review", { checkers: [checker("codex")] })],
       criteria_met: 3, criteria_skipped: 1,
@@ -1175,36 +1182,29 @@ it("opens the picked node's panel: its head, where it is, what it made, its fini
   try {
     await act(async () => card(map, "engine").click());
     const panel = map.q('[data-mission-detail="engine"]')!;
-    expect([...panel.querySelectorAll<HTMLElement>("[data-panel-part]")].map((part) => part.dataset.panelPart)).toEqual(["head", "now", "plan", "result", "criteria", "links", "events"]);
-    // The head holds the ways to the worker's terminal and record, beside ✕, so they stay in reach while the panel scrolls.
+    expect([...panel.querySelectorAll<HTMLElement>("[data-panel-part]")].map((part) => part.dataset.panelPart)).toEqual(["head", "sessions", "pulls", "criteria", "plan", "details"]);
     const head = panel.querySelector('[data-panel-part="head"]')!;
     expect(head.className).toContain("sticky");
-    expect([head.querySelector("[data-node-terminal]")?.textContent, head.querySelector("[data-node-terminal]")?.getAttribute("aria-label"), head.querySelector("[data-node-record]")?.textContent]).toEqual(["Terminal", "Go to terminal", "Record"]);
-    // Its current pull request is the head's first way: its mark in its state, opening its PR card; a change says no kind.
-    const prCard = head.querySelector<HTMLElement>("[data-node-pr-card]")!;
-    expect([prCard.dataset.nodePrCard, prCard.getAttribute("aria-label"), prCard.querySelector("[data-pr-mark]")?.getAttribute("data-pr-mark"), prCard.textContent]).toEqual(["1704", `PR card · ${"#"}1704`, "mergeable", `${"#"}1704`]);
-    expect(head.querySelector("[data-panel-kind]")).toBeNull();
     expect(panel.querySelector("[data-panel-title]")?.textContent).toBe("조사 에이전트: Hide가 실행하는 명령 읽기");
-    // No launch recorded for its pane: the plan's model and effort, marked planned.
-    expect(panel.querySelector("[data-panel-meta] [data-run]")?.getAttribute("title")).toBe("opus·xhigh (planned)");
-    expect([panel.querySelector("[data-panel-meta] [data-run-words]")?.textContent, panel.querySelector("[data-panel-meta] [data-run-planned]")?.textContent]).toEqual(["opus·xhigh", "(planned)"]);
-    // One line of facts: no state or kind word, which the mark already says, and the branch at its end.
-    expect([...panel.querySelectorAll("[data-panel-fact]")].map((fact) => fact.textContent)).toEqual(["work 1m", "Attempt 2"]);
-    expect(panel.querySelector("[data-panel-meta]")?.textContent).not.toContain("Working");
-    expect(panel.querySelector("[data-panel-meta] [data-panel-branch]")?.textContent).toBe("hide-ai-engine");
+    // A change with nothing replanned and no issue leaves the head its title alone.
+    expect(head.querySelector("[data-panel-meta]")).toBeNull();
+    // Its sessions, its worker first: the role, the run (no launch recorded, so the plan's, marked planned) and where it stands; one with no pane is not pressed.
+    expect([...panel.querySelectorAll<HTMLElement>("[data-panel-session]")].map((row) => row.textContent)).toEqual(["Workopus·xhigh(planned)In progress", "Reviewhigh(planned)review to start"]);
+    expect([panel.querySelector('[data-session-open="work"]')?.getAttribute("aria-label"), panel.querySelector('[data-session-open="review"]')]).toEqual(["Open the Work session", null]);
+    await act(async () => panel.querySelector<HTMLElement>('[data-session-open="work"]')!.click());
+    expect(map.events.find((event) => event.kind === "focus_pane")?.payload).toMatchObject({ pane_id: "p2" });
+    // Its current pull request: its mark in its state, the base it stacks on and its CI, opening its card.
+    const pull = panel.querySelector<HTMLElement>('[data-panel-pull="1704"]')!;
+    expect([pull.querySelector("[data-pr-mark]")?.getAttribute("data-pr-mark"), pull.querySelector("[data-panel-base]")?.textContent, pull.querySelector("[data-panel-ci]")?.textContent, pull.querySelector("[data-node-pr-card]")?.getAttribute("aria-label")]).toEqual(["mergeable", `on ${"#"}1703`, "CI ✓rerun 1 time", `PR card · ${"#"}1704`]);
     // The worker's plan: its count and checklist, no `Now:` line, and `Larger ›` opening its map as the pane chip does.
     expect(panel.querySelector('[data-panel-plan="open"] [data-panel-plan-count]')?.textContent).toBe("0/1");
     expect([...panel.querySelectorAll<HTMLElement>("[data-plan-row]")].map((row) => row.dataset.planRow)).toEqual(["parse"]);
     expect(panel.textContent).not.toContain("Now:");
     await act(async () => panel.querySelector<HTMLElement>("[data-panel-plan-large]")!.click());
     expect(map.events.filter((event) => event.kind === "detail_open").map((event) => event.payload)).toEqual([{ item: { kind: "plan", session: plan.session } }]);
-    // What it made: no second mark of the head's PR, the base it stacks on and the CI line.
-    expect(panel.querySelector('[data-panel-part="result"] [data-pr-mark]')).toBeNull();
-    expect(panel.querySelector("[data-panel-base]")?.textContent).toBe(`on ${"#"}1703`);
-    expect(panel.querySelector('[data-panel-part="result"]')?.textContent).toContain("✓rerun 1 time");
-    // One list of ✓ ○ ⤳ ✕, each with a tag of who decides it, on one line with the whole text on hover; the review ends in its checker's chip.
+    // One list of ✓ ○ ⤳ ✕, each with a tag of who decides it, on one line with the whole text on hover; a passed CI and an open review stand on their own lines above and are not said twice.
     const lines = [...panel.querySelectorAll<HTMLElement>("[data-panel-line]")].map((row) => row.textContent);
-    expect(lines).toEqual(["✓Work명령 읽기가 cat/rg 잡음을 걸러낸다", "⤳Work실제 세션 50개 replay", "✕CheckCheck command passes", "✓CICI passesrerun 1 time", "○Reviewcodex reviewreview to start"]);
+    expect(lines).toEqual(["✓Work명령 읽기가 cat/rg 잡음을 걸러낸다", "⤳Work실제 세션 50개 replay", "✕CheckCheck command passes"]);
     expect(panel.querySelector('[data-panel-line="check"] [title]')?.getAttribute("title")).toBe("Check command passes\n\ncargo nextest: 3 failed, 120 passed");
     expect(panel.querySelector("[data-criteria-group]")).toBeNull();
     // A skipped line carries its reason and a failed one its short reason, the full text folded.
@@ -1212,18 +1212,14 @@ it("opens the picked node's panel: its head, where it is, what it made, its fini
       ["skipped", "Skipped세션이 31개뿐"],
       ["fail", "Failed3 tests failFull text"],
     ]);
-    // The review names its checker by a chip that opens its answer.
-    const chip = panel.querySelector<HTMLElement>('[data-panel-checker="codex"]')!;
-    expect(chip.dataset.checkerState).toBe("waiting");
-    await act(async () => chip.click());
-    expect(document.querySelector('[data-checker-popover="codex"]')).not.toBeNull();
-    expect(document.querySelector("[data-checker-node]")).toBeNull();
-    await act(async () => chip.click());
-    // The CI result and every line name their state with one mark's word.
-    const named = (scope: string) => [...panel.querySelectorAll(`${scope} [data-criterion-mark]`)].map((mark) => mark.getAttribute("aria-label"));
-    expect(named('[data-panel-part="result"]')).toEqual(["passed"]);
-    expect(named("[data-panel-line]")).toEqual(["passed", "skipped", "failed", "passed", "not yet"]);
+    const named = [...panel.querySelectorAll("[data-panel-line] [data-criterion-mark]")].map((mark) => mark.getAttribute("aria-label"));
+    expect(named).toEqual(["passed", "skipped", "failed"]);
     expect(panel.querySelector('[data-panel-part="criteria"] h4')?.textContent).toBe("Done when 2/5");
+    // Under 자세히: how long, its attempts and its branch, then the connections and events.
+    expect(panel.querySelector("[data-panel-flow]")).toBeNull();
+    await openDetails(map);
+    expect([...panel.querySelectorAll("[data-panel-fact]")].map((fact) => fact.textContent)).toEqual(["work 1m", "Attempt 2"]);
+    expect(panel.querySelector("[data-panel-branch]")?.textContent).toBe("hide-ai-engine");
     // The connections are one line of flow: before → this node → after, each side named for a screen reader.
     expect(panel.querySelector("[data-panel-flow]")?.textContent).toBe(`Core${"#"}1703This node세 PR 함께 확인`);
     expect(panel.querySelector('[data-panel-link="core"]')?.getAttribute("aria-label")).toBe("Waits on · Core");
@@ -1234,12 +1230,13 @@ it("opens the picked node's panel: its head, where it is, what it made, its fini
     // A kind other than a change leads the facts line, a general node by its preset's icon and name (PRD node-presets D-08).
     const kind = map.q('[data-mission-detail="verify"] [data-panel-meta] [data-panel-kind]');
     expect([kind?.textContent, kind?.dataset.panelPreset, kind?.querySelector("svg") != null]).toEqual(["Verify", "verify", true]);
+    await openDetails(map);
     await act(async () => (map.q('[data-panel-link="engine"]') as HTMLElement).click());
     const back = map.q('[data-mission-detail="engine"]')!;
-    expect(back.querySelector('[data-panel-part="head"] [data-node-pr-card]')).not.toBeNull();
     expect(back.querySelector('[data-panel-part="ways"]')).toBeNull();
-    expect(back.querySelector("[data-node-terminal]")).not.toBeNull();
-    expect(back.querySelector("[data-node-record]")).not.toBeNull();
+    // Another node's details open folded.
+    expect(back.querySelector("[data-panel-events-toggle]")).toBeNull();
+    await openDetails(map);
     expect(back.querySelector("[data-panel-events-toggle]")?.textContent).toBe("2 events");
     expect(back.querySelector("[data-panel-event]")).toBeNull();
     await act(async () => (back.querySelector("[data-panel-events-toggle]") as HTMLElement).click());
@@ -1278,8 +1275,8 @@ it("draws a worker's plan as one bar of cells on its card with the step being wo
     expect(live.querySelector("[data-panel-meta]")?.textContent).toContain("Replanned");
     await act(async () => card(map, "over").click());
     const over = map.q('[data-mission-detail="over"]')!;
-    // Its current pull request is the head's; the earlier one stays in what it made. Research says its kind first.
-    expect([over.querySelector('[data-panel-part="head"] [data-node-pr-card]')?.getAttribute("data-node-pr-card"), over.querySelector("[data-panel-prs]")?.getAttribute("data-panel-prs")]).toEqual(["1602", "1601"]);
+    // Its pull requests, the current one first. Research says its kind first.
+    expect([over.querySelector("[data-panel-prs]")?.getAttribute("data-panel-prs")]).toEqual(["1602 1601"]);
     expect(over.querySelector("[data-panel-meta]")?.firstElementChild?.textContent).toBe("Research");
     // Finished: the plan its worker left, folded under its count.
     expect([over.querySelector("[data-panel-plan]")?.getAttribute("data-panel-plan"), over.querySelector("[data-panel-plan-count]")?.textContent, over.querySelector("[data-plan-row]")]).toEqual(["folded", "4/4", null]);
@@ -1324,9 +1321,10 @@ it("shows the steps the Conductor planned before a worker starts, marks a worker
     await act(async () => card(map, "fix").click());
     const fix = map.q('[data-mission-detail="fix"]')!;
     expect([...fix.querySelectorAll("[data-plan-row]")].map((row) => [row.getAttribute("data-plan-row"), row.querySelector("[data-step-differs]") !== null])).toEqual([["a", false], ["b", true], ["c", false]]);
-    // The brief is the panel's last part, folded with its size; opening asks the core once and shows the text.
+    // The brief is the details' last part, folded with its size; opening asks the core once and shows the text.
+    await openDetails(map);
     const brief = fix.querySelector('[data-panel-part="brief"]')!;
-    expect(fix.lastElementChild).toBe(brief);
+    expect(fix.querySelector('[data-panel-part="details"]')!.lastElementChild).toBe(brief);
     expect([brief.getAttribute("data-panel-brief"), brief.querySelector("[data-panel-brief-toggle]")?.textContent, brief.querySelector("[data-panel-brief-text]")]).toEqual(["folded", "Instructions· 2.4 KB", null]);
     await act(async () => brief.querySelector<HTMLElement>("[data-panel-brief-toggle]")!.click());
     expect(map.events.filter((event) => event.kind === "mission_brief_read").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "fix" }]);
@@ -1623,9 +1621,9 @@ it("puts in a node's panel what waits on whom with its choices, the worker's lif
     await act(async () => card(map, "ended").click());
     const panel = map.q('[data-mission-detail="ended"]')!;
     // No connections and nothing to resume or open as a card: neither part is drawn.
-    expect([...panel.querySelectorAll<HTMLElement>("[data-panel-part]")].map((part) => part.dataset.panelPart)).toEqual(["head", "attention", "now", "hide", "events"]);
+    expect([...panel.querySelectorAll<HTMLElement>("[data-panel-part]")].map((part) => part.dataset.panelPart)).toEqual(["head", "attention", "now", "sessions", "details"]);
     expect(panel.querySelector("[data-panel-attention]")?.textContent).toBe("! Conductor's turn · Worker ended with work left");
-    expect(panel.querySelector("[data-panel-worker-life]")?.textContent).toBe("Worker ended");
+    expect(panel.querySelector('[data-panel-session="work"] [data-session-status]')?.textContent).toBe("Worker ended");
     // The operator may settle it before the Conductor does (B17); a press away from 빼기 확인 puts it back.
     const drop = panel.querySelector<HTMLButtonElement>('[data-attention-choice="drop"]')!;
     await act(async () => drop.click());
@@ -1637,6 +1635,7 @@ it("puts in a node's panel what waits on whom with its choices, the worker's lif
     expect(map.events.filter((event) => event.kind === "mission_attention").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "ended", action: "drop", since_unix_ms: expect.any(Number) }]);
     // The Conductor's line stays readable, dimmed, once Hide raised the node after it.
     expect(panel.querySelector("[data-panel-line-behind]")?.textContent).toBe("fixing the review");
+    await openDetails(map);
     expect([...panel.querySelectorAll<HTMLElement>("[data-panel-hide-event]")].map((row) => row.textContent)).toEqual([expect.stringContaining("Conductor's turn · Worker ended with work left")]);
     // A raise to the Conductor is the Conductor's work, so its record carries no operator's `!` (B1).
     expect(panel.querySelector("[data-panel-hide-event]")?.textContent).not.toContain("! Conductor's turn");
@@ -1646,6 +1645,7 @@ it("puts in a node's panel what waits on whom with its choices, the worker's lif
     expect(done.querySelector("[data-panel-worktree]")).toBeNull();
     // Finished work keeps the Conductor's last line, dimmed since Hide finished it after (B4).
     expect(done.querySelector("[data-panel-line-behind]")?.textContent).toBe("waiting on CI");
+    await openDetails(map);
     expect([...done.querySelectorAll<HTMLElement>("[data-panel-hide-event]")].map((row) => row.textContent?.replace(/^.*?Hide/, "Hide"))).toEqual(["Hide · Marked done"]);
     await act(async () => done.querySelector<HTMLElement>("[data-node-resume]")!.click());
     await act(async () => done.querySelector<HTMLElement>("[data-node-resume]")!.click());
@@ -1818,25 +1818,28 @@ it("opens the map at 맞춤 and steps it with − and + between 40% and 200%, �
   } finally { await map.unmount(); }
 });
 
-it("lights a device worker's Terminal and opens its pane there by the address its row has (hide-private issue 679)", async () => {
+it("lights a device worker's session line and its card's icon, and opens its pane there by the address its row has (hide-private issue 679)", async () => {
   const pane = "remote:mini:pane:h15:p3";
   const remote = [{ target_id: "mini", state: "connected", message: null, session: { workspaces: [], agents: [{ pane_id: pane, mark: "going", activity: "working" }], active_tab_ids: {}, focused_workspace_id: null, focused_checkout_id: null, focused_tab_id: null, focused_pane_id: null, pane_layouts: [] } }];
   const nodes = [node("cpu", { status: "working", agent_id: "agent-27621", pane_id: pane, machine: "mini", work: { state: "working" } })];
   const map = await mount({ items: [mission({ nodes })] }, remote);
   try {
     await act(async () => card(map, "cpu").click());
-    const terminal = map.q('[data-mission-detail="cpu"] [data-node-terminal]') as HTMLButtonElement;
-    expect(terminal.disabled).toBe(false);
-    await act(async () => terminal.click());
-    expect(map.events.find((event) => event.kind === "focus_pane")?.payload).toMatchObject({ pane_id: pane });
-    // Off Hide Bot's desk the summary has no 대화: its worker's conversation is its own pane's.
-    expect(map.q('[data-mission-detail="cpu"] [data-node-conversation]')).toBeNull();
+    const opened = () => map.events.filter((event) => event.kind === "focus_pane").map((event) => (event.payload as { pane_id: string }).pane_id);
+    await act(async () => map.q('[data-mission-detail="cpu"] [data-session-open="work"]')!.click());
+    expect(opened()).toEqual([pane]);
+    // Off Hide Bot's desk a line has the one way: the worker's conversation is its own pane's.
+    expect(map.q('[data-mission-detail="cpu"] [data-session-terminal]')).toBeNull();
+    // The card's icon goes straight there and picks nothing: the panel stays as it was.
+    await act(async () => map.q("[data-node-session]")!.click());
+    expect(opened()).toEqual([pane, pane]);
+    expect(map.q("[data-mission-panel]")?.getAttribute("data-mission-panel")).toBe("cpu");
   } finally { await map.unmount(); }
 });
 
 // Operator decision 2026-12-09 (thread #66): on Hide Bot's desk a node pressed on the map opens only its summary; its
-// 대화 and 터미널 open the worker at the room's left, the thread staying at the right, never its pane in the Workspace.
-it("opens only a node's summary on Hide Bot's desk, and its worker at the room's left from the summary's 대화 and 터미널", async () => {
+// session line and that line's terminal icon open the worker at the room's left, the thread staying at the right, never its pane in the Workspace.
+it("opens only a node's summary on Hide Bot's desk, and its worker at the room's left from its session line and that line's terminal icon", async () => {
   const nodes = [node("cpu", { status: "working", agent_id: "agent-1", pane_id: "w1:p7", work: { state: "working" } })];
   const map = await mount({ items: [mission({ nodes })] }, [], [], {}, [], undefined, true);
   try {
@@ -1845,9 +1848,9 @@ it("opens only a node's summary on Hide Bot's desk, and its worker at the room's
     await act(async () => card(map, "cpu").click());
     expect(map.q('[data-mission-detail="cpu"]')).not.toBeNull();
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: null });
-    await act(async () => (map.q('[data-mission-detail="cpu"] [data-node-conversation]') as HTMLButtonElement).click());
+    await act(async () => (map.q('[data-mission-detail="cpu"] [data-session-open="work"]') as HTMLButtonElement).click());
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: { session: { pane: "w1:p7", terminal: false } } });
-    await act(async () => (map.q('[data-mission-detail="cpu"] [data-node-terminal]') as HTMLButtonElement).click());
+    await act(async () => (map.q('[data-mission-detail="cpu"] [data-session-terminal="work"]') as HTMLButtonElement).click());
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: { session: { pane: "w1:p7", terminal: true } } });
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
     expect(map.events.filter((event) => event.kind === "focus_pane")).toEqual([]);
@@ -1953,7 +1956,7 @@ it("starts a done node's panel with its result: the conclusion, the documents it
   try {
     await act(async () => card(map, "s2").click());
     const panel = map.q('[data-mission-detail="s2"]')!;
-    // Its result comes first, then its finish lines, and its plan after them.
+    // Its result comes first, then its finish lines, and its plan after them; a finished node with no launch on record lists no worker.
     expect([...panel.querySelectorAll<HTMLElement>("[data-panel-part]")].map((part) => part.dataset.panelPart).slice(0, 4)).toEqual(["head", "result", "criteria", "plan"]);
     // With no line from the Conductor, the worker's report says the conclusion.
     const conclusion = panel.querySelector<HTMLElement>("[data-panel-conclusion]")!;
@@ -1981,14 +1984,14 @@ it("starts a done node's panel with its result: the conclusion, the documents it
     expect(panel.textContent?.split("Guest nodes work")).toHaveLength(2);
     expect(panel.querySelector("[data-panel-documents]")).toBeNull();
   } finally { await lined.unmount(); }
-  // A node not done shows neither, and keeps its plan before what it made.
+  // A node not done shows neither; its finish lines come before its plan too.
   const working = await mount({ items: [mission({ nodes: [{ ...s2, status: "working" }] })] });
   try {
     await act(async () => card(working, "s2").click());
     const panel = working.q('[data-mission-detail="s2"]')!;
     expect(panel.querySelector("[data-panel-conclusion], [data-panel-documents]")).toBeNull();
     const parts = [...panel.querySelectorAll<HTMLElement>("[data-panel-part]")].map((part) => part.dataset.panelPart);
-    expect(parts.indexOf("plan")).toBeLessThan(parts.indexOf("criteria"));
+    expect(parts.indexOf("criteria")).toBeLessThan(parts.indexOf("plan"));
   } finally { await working.unmount(); }
 });
 
@@ -2080,7 +2083,7 @@ it("writes each change request a mission names as its host does: `!n` on gitlab.
       await act(async () => card(map, "guard").click());
       expect(map.q("[data-panel-base]")?.textContent, `${host}`).toBe(base);
       await act(async () => card(map, "moved").click());
-      expect(map.q("[data-panel-prs]")?.textContent, `${host}`).toBe(waited);
+      expect(map.q("[data-panel-prs] [data-pr-mark]")?.textContent, `${host}`).toBe(waited);
     } finally { await map.unmount(); }
   }
 });

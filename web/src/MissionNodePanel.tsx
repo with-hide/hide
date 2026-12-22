@@ -1,4 +1,5 @@
-import { ArrowRightIcon, CheckIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, GitBranchIcon, HistoryIcon, HourglassIcon, MessageSquareIcon, ScrollTextIcon, SquareTerminalIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, GitBranchIcon, HistoryIcon, HourglassIcon, MessageSquareIcon, SquareTerminalIcon } from "lucide-react";
+import type { TFunction } from "i18next";
 import { useContext, useMemo, useState, type ReactNode } from "react";
 import { CardOnDesk } from "./deskFront";
 import type { Actions } from "./actions";
@@ -15,7 +16,11 @@ import { MissionNodeMark } from "./components/mission-node-mark";
 import { MissionPrMark } from "./components/mission-pr";
 import { nodeDestination, nodeRepoName, repoName } from "./missionRepos";
 import { Badge } from "./components/ui/badge";
+import { satelliteLines } from "./components/mission-satellites";
+import { CHECKER_SESSION_TONE, SessionLine, useSessionRole, type SessionRole, type SessionTone } from "./components/mission-session-line";
+import { PR_LOOK } from "./prMark";
 import { Button } from "./components/ui/button";
+import { RowOverlayButton } from "./components/ui/row-button";
 import { Hint } from "./components/ui/tooltip";
 import { LinkedViewDocuments } from "./components/linked-view";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -23,8 +28,8 @@ import { formatDateTime } from "./i18n/format";
 import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
 import { useNodeTimes } from "./components/mission-node-card";
-import { CheckerRow, markWord, MissionDevice, RunText, useMissionDeviceName, useNodeRun, useNodeSpans, useWorkerRow } from "./missionParts";
-import { attentionWords, cardLine, checkerState, criteriaTally, criterionName, criterionNote, dependencyNodes, eventWords, gateWaitedLong, hideWords, landingLeft, lineOutrun, mainCommit, missionOpen, type MissionPulls, nodeLook, nodePace, nodeQuestion, nodeResumable, nodeSteps, openAttention, missionPull, missionPullCard, pullKey, nodeRepo, ownCriteria, pullRefs, shortCommit } from "./missions";
+import { lookWord, markWord, MissionDevice, RunText, useMissionDeviceName, useNodeRun, useNodeSpans, useRunWords, useWorkerRow, type RunLabel } from "./missionParts";
+import { attentionWords, cardLine, checkerState, criteriaTally, criterionName, criterionNote, dependencyNodes, eventWords, gateWaitedLong, hideWords, landingLeft, lineOutrun, mainCommit, missionOpen, type MissionPulls, nodeLook, nodeWorkWords, nodePace, nodeQuestion, nodeResumable, nodeSteps, openAttention, missionPull, missionPullCard, pullKey, nodeRepo, ownCriteria, pullRefs, shortCommit } from "./missions";
 import { AttentionChoices } from "./components/mission-attention";
 import { PILL_TONE, ProgressCells } from "./components/mission-tone";
 import { PlanChecklist, PlannedSteps } from "./components/plan-checklist";
@@ -39,35 +44,35 @@ import { useShellStore } from "./store";
 import { pullLabel } from "./codeHost";
 
 // The node the operator picked on a mission's map (PRD mission-map-git-criteria
-// D-01, D-10, B31-B33), read top down: a head that stays while the panel
-// scrolls (its mark, title, the ways to its worker's terminal and record, and
-// one line of who works it, how long it took and its branch), what waits on
-// someone, its worker's plan, what it made, its finish lines as one list, the
-// nodes before and after it as one line, and its events folded. A done node
-// starts with what it made and its finish lines, its result first
-// (issue 2637), and its plan follows as history.
+// D-01, D-10, B31-B33; operator decision 2026-12-22, `노드에서 세션으로`), read
+// top down: a head that stays while the panel scrolls, what waits on someone
+// or where it is, the sessions that work and check it, each opened by a press
+// on its line, its pull requests, its finish lines, its worker's plan, and the
+// rest folded under `자세히`. A done node starts with what it made (issue 2637).
 
 export function MissionNodePanel({ mission, node, events, end, onSelect, onClose, actions }: { mission: Mission; node: MissionNode; events: MissionEvent[] | null; end: number; onSelect: (key: string) => void; onClose: () => void; actions: Actions }) {
   const done = node.status === "done";
   const made = <Made mission={mission} node={node} events={events} actions={actions} />;
-  const criteria = <Criteria mission={mission} node={node} actions={actions} />;
   return (
     <MapPanel data={{ "data-mission-detail": node.key }}>
-      <Head mission={mission} node={node} end={end} onClose={onClose} actions={actions} />
+      <Head mission={mission} node={node} onClose={onClose} actions={actions} />
       {done ? made : null}
-      {done ? criteria : null}
       <Gate mission={mission} node={node} />
       <Attention mission={mission} node={node} actions={actions} />
       <Now mission={mission} node={node} events={events} />
       <RunWait node={node} />
+      {/* Who works it and its pull requests beside its finish lines once the panel is wide, over them while it is narrow. */}
+      <div className="flex min-w-0 flex-col gap-md empty:hidden mission-panel-words:flex-row mission-panel-words:gap-xl [&>*]:min-w-0 [&>*]:flex-1">
+        <div className="flex flex-col gap-md empty:hidden">
+          <Sessions mission={mission} node={node} actions={actions} />
+          <Pulls mission={mission} node={node} actions={actions} />
+        </div>
+        <Criteria mission={mission} node={node} actions={actions} />
+      </div>
       <Plan mission={mission} node={node} actions={actions} />
       {done ? null : made}
-      {done ? null : criteria}
-      <Links mission={mission} node={node} onSelect={onSelect} />
       <Ways mission={mission} node={node} actions={actions} />
-      <HideRecord mission={mission} node={node} events={events} />
-      <Events node={node} events={events} pulls={pullRefs(mission.nodes)} />
-      <Brief key={node.key} mission={mission} node={node} actions={actions} />
+      <Details key={node.key} mission={mission} node={node} events={events} end={end} onSelect={onSelect} actions={actions} />
     </MapPanel>
   );
 }
@@ -75,40 +80,21 @@ export function MissionNodePanel({ mission, node, events, end, onSelect, onClose
 /**
  * The panel's head, which stays at the top while the panel scrolls: the
  * node's mark (its state word on hover and in its name), its title (a field
- * while it is renamed), `터미널`, `기록` and ⋯ beside ✕, and one line of facts:
- * the worker's agent mark, model and effort, how long it took, its attempt,
- * how often a defect reopened it, `↻ 재계획` with the replan's reason on
- * hover, the worker's sleep or end, the issues it works on as links, and its
- * branch, after its repository's name in a mission that works in several.
+ * while it is renamed) and ⋯ beside ✕, and under it only what the parts below
+ * do not say: a general or waiting node's kind, `↻ 재계획` with the replan's
+ * reason on hover, and the issues it works on as links.
  */
-function Head({ mission, node, end, onClose, actions }: { mission: Mission; node: MissionNode; end: number; onClose: () => void; actions: Actions }) {
+function Head({ mission, node, onClose, actions }: { mission: Mission; node: MissionNode; onClose: () => void; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   // ⋯ › 이름 바꾸기…, here or on the card's right-click, turns the title into its field (issue 3465).
   const rename = useMissionRenaming(mission.id, node.key);
   const look = nodeLook(mission, node);
-  const worker = useNodeRun(mission, node);
-  const device = useMissionDeviceName(node.machine);
-  const times = useNodeTimes(mission, node, end);
-  // Where its time went (mission-82): work, review and CI, and the wait before it, in place of the one total; a node the record cannot split keeps the total.
-  const spans = useNodeSpans(mission, node, end);
-  const facts = [
-    ...(spans ? [spans] : times?.took ? [t("mission.elapsed.total", { elapsed: times.took })] : []),
-    ...(node.attempts >= 2 ? [t("mission.badge.attempts", { count: node.attempts })] : []),
-    ...(node.reopened > 0 ? [t("mission.badge.reopened", { count: node.reopened })] : []),
-  ];
   const replan = node.change && missionOpen(mission) ? `${t("mission.changed")} · ${node.change}` : null;
-  // The worker's life beside its model (B4): asleep or ended, as `hide agent show` says it.
-  const life = node.agent_runtime === "asleep" || node.agent_runtime === "ended" ? t(node.agent_runtime === "asleep" ? "mission.worker.asleep" : "mission.worker.ended") : null;
-  const branch = node.branch ?? (node.external && "branch" in node.external ? node.external.branch : null);
-  const repo = nodeRepoName(mission, node);
   // A general node's preset by its icon and name, a waiting node by its hourglass, as its card draws them (PRD node-presets D-08, D-13); a change, the usual kind, says nothing.
   const kind = node.kind === "change" ? null : nodeKindWord(node);
   const KindIcon = node.kind === "wait" ? HourglassIcon : presetIcon(node.preset);
   const parts: ReactNode[] = [
     ...(kind ? [<span key="kind" className="flex shrink-0 items-center gap-xxs font-semibold text-subtle-foreground" data-panel-kind={node.kind} data-panel-preset={node.kind === "general" ? (node.preset ?? "general") : undefined}><KindIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />{t(kind)}</span>] : []),
-    ...(worker ? [<span key="run" className="flex min-w-0 items-center gap-xxs">{worker.agent ? <AgentMark kind={worker.agent} profile={worker.run.profile} /> : null}<RunText run={worker.run} /></span>] : []),
-    ...(device ? [<MissionDevice key="device" name={device} />] : []),
-    ...facts.map((fact) => <span key={fact} className="shrink-0 tabular-nums" data-panel-fact="true">{fact}</span>),
     ...(replan
       ? [
           <Hint key="replan" label={replan}>
@@ -119,33 +105,15 @@ function Head({ mission, node, end, onClose, actions }: { mission: Mission; node
           </Hint>,
         ]
       : []),
-    ...(life ? [<span key="life" className="shrink-0" data-panel-worker-life={node.agent_runtime}>{life}</span>] : []),
     // The issues it works on, each opening its page (issue 3466).
     ...(node.issues?.length ? [<NodeIssueLinks key="issues" issues={node.issues} onOpen={(url, modifier) => actions.openClickedLink(url, modifier)} />] : []),
-    ...(branch
-      ? [
-          <span key="branch" className="flex min-w-0 items-center gap-xxs font-mono" title={repo ? `${repo} · ${branch}` : branch}>
-            {/* The repository it works in, before its branch, once the mission works in several (PRD mission-multi-repo D-18). */}
-            {repo ? <span className="min-w-0 max-w-(--size-mission-repo-name) shrink-0 truncate font-sans font-semibold text-foreground" data-panel-repo={repo}>{repo}</span> : null}
-            <GitBranchIcon aria-hidden="true" className="size-(--size-pr-icon) shrink-0" />
-            <span className="min-w-0 truncate" data-panel-branch={branch}>{branch}</span>
-          </span>,
-        ]
-      : repo
-        ? [<span key="repo" className="min-w-0 max-w-(--size-mission-repo-name) shrink-0 truncate font-semibold text-foreground" title={repo} data-panel-repo={repo}>{repo}</span>]
-        : []),
   ];
   return (
     <MapPanelHead
       mark={<MissionNodeMark look={look} label={markWord(node, look, t)} pace={nodePace(mission, node)} />}
       title={node.title}
       titleField={rename.renaming ? <MissionTitleField mission={mission} node={node} onDone={rename.end} actions={actions} className="text-subhead font-semibold" /> : undefined}
-      ways={
-        <>
-          <WorkerWays mission={mission} node={node} actions={actions} />
-          <NodeMore title={node.title} onRename={rename.start} />
-        </>
-      }
+      ways={<NodeMore node={node} onRename={rename.start} actions={actions} />}
       close={t("mission.panel.close")}
       onClose={onClose}
       facts={parts.length > 0 ? parts : null}
@@ -154,15 +122,25 @@ function Head({ mission, node, end, onClose, actions }: { mission: Mission; node
 }
 
 
-/** The node's ⋯ before ✕: 이름 바꾸기…, the one thing a person changes on a node from its map (issue 3465). */
-function NodeMore({ title, onRename }: { title: string; onRename: () => void }) {
+/** The node's ⋯ before ✕: its worker's record while Hide holds its row, and 이름 바꾸기…, the one thing a person changes on a node from its map (issue 3465). */
+function NodeMore({ node, onRename, actions }: { node: MissionNode; onRename: () => void; actions: Actions }) {
   const { t } = useInterfaceTranslation();
+  const row = useWorkerRow(node);
+  // Derived outside the selector: it builds a new session each call, which a selector must not return.
+  const rest = useShellStore((s) => s.rest);
+  const session = useMemo(() => (row ? sessionOfAgent(row) : null), [row, rest]);
   return (
     <EntryDropdown
       label={t("mission.node.more")}
-      title={title}
-      items={[{ id: "rename", label: t("mission.rename.menu"), unavailable: null }]}
-      onSelect={onRename}
+      title={node.title}
+      items={[
+        ...(session ? [{ id: "record" as const, label: t("mission.record"), unavailable: null }] : []),
+        { id: "rename" as const, label: t("mission.rename.menu"), unavailable: null },
+      ]}
+      onSelect={(id) => {
+        if (id === "rename") onRename();
+        else if (session) actions.openChildRecord(session);
+      }}
       data-node-more-menu="true"
       trigger={
         <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("mission.node.more")} data-node-more="true">
@@ -174,56 +152,178 @@ function NodeMore({ title, onRename }: { title: string; onRename: () => void }) 
 }
 
 /**
- * The head's ways out (B31): the node's current pull request as its PR mark
- * (state icon and `#n`), which opens its PR card, then `터미널` (the worker's
- * terminal while its row is shown) and `기록`, their icons alone in a panel
- * narrower than `--size-mission-panel-words` so a long title keeps its room;
- * an outside node has none.
+ * The sessions that worked the node, first its worker and then each reviewer
+ * and verifier (operator decision 2026-12-22): one line each with its agent,
+ * its role, what it runs and where it stands, and a press anywhere on the
+ * line opens that session. On Hide Bot's desk a line opens the conversation
+ * at the room's left and its terminal icon the terminal there, the thread
+ * staying at the right (operator decision 2026-12-09, thread #66); anywhere
+ * else the line goes to the session's own pane.
  */
-/**
- * The node's ways to its work: its pull request's card, its worker, and the worker's record. On Hide Bot's desk the
- * worker opens at the room's left, on its conversation (`대화`) or its terminal (`터미널`), the thread staying at the
- * right (operator decision 2026-12-09, thread #66); anywhere else `터미널` goes to the worker's own pane.
- */
-function WorkerWays({ mission, node, actions }: { mission: Mission; node: MissionNode; actions: Actions }) {
+function Sessions({ mission, node, actions }: { mission: Mission; node: MissionNode; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const worker = useNodeRun(mission, node);
+  const device = useMissionDeviceName(node.machine);
+  const checkers = satelliteLines(node.criteria);
+  // A finished node with no launch on record names no worker, as its card does.
+  const works = node.kind !== "wait" && (worker !== null || node.pane_id != null || node.agent_id != null);
+  if (!works && checkers.length === 0) return null;
+  const stand = workerStand(node, t);
+  return (
+    <Part title={t("mission.panel.sessions")} part="sessions">
+      <ul className="-mx-xs flex min-w-0 flex-col" data-panel-sessions={(works ? 1 : 0) + checkers.length}>
+        {works ? (
+          <SessionRow role="work" pane={node.pane_id ?? null} actions={actions}>
+            {(end) => <SessionLine agent={worker?.agent ?? null} profile={worker?.run.profile} role="work" run={<SessionRun run={worker?.run ?? null} device={device} />} status={stand.word} tone={stand.tone} end={end} />}
+          </SessionRow>
+        ) : null}
+        {checkers.map(({ kind, checker }, index) => <CheckerSession key={index} mission={mission} kind={kind} checker={checker} actions={actions} />)}
+      </ul>
+    </Part>
+  );
+}
+
+function CheckerSession({ mission, kind, checker, actions }: { mission: Mission; kind: "review" | "verify"; checker: MissionChecker; actions: Actions }) {
+  const run = useRunWords(mission, checker.pane_id, checker.machine, checker.worker, checker.worker.agent);
+  const device = useMissionDeviceName(checker.machine);
+  const status = useCheckerStatus(kind, checker);
+  return (
+    <SessionRow role={kind} pane={checker.pane_id ?? null} actions={actions}>
+      {(end) => <SessionLine agent={checker.worker.agent} profile={run?.profile} role={kind} run={<SessionRun run={run} device={device} />} status={status} tone={CHECKER_SESSION_TONE[checkerState(checker.state, !!checker.agent_id)]} end={end} />}
+    </SessionRow>
+  );
+}
+
+function SessionRun({ run, device }: { run: RunLabel | null; device: string | null }) {
+  return (
+    <span className="flex min-w-0 items-center gap-xs">
+      {run ? <RunText run={run} /> : null}
+      <MissionDevice name={device} />
+    </span>
+  );
+}
+
+/** One session's line as a press that opens it; a session with no pane yet is not pressed. */
+function SessionRow({ role, pane, actions, children }: { role: SessionRole; pane: string | null; actions: Actions; children: (end: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   const onDesk = useContext(CardOnDesk);
-  const row = useWorkerRow(node);
-  // Derived outside the selector: it builds a new session each call, which a selector must not return.
-  const rest = useShellStore((s) => s.rest);
-  const session = useMemo(() => (row ? sessionOfAgent(row) : null), [row, rest]);
-  if (node.kind === "wait") return null;
-  const card = node.pr != null ? `${t("mission.prCard")} · ${[nodeRepoName(mission, node), pullLabel({ number: node.pr, reference: node.pr_reference })].filter(Boolean).join(" ")}` : null;
+  const name = useSessionRole(role);
+  const open = t("mission.session.open", { role: name });
+  const terminal = t("mission.session.terminal", { role: name });
+  const icon = "size-(--size-icon) shrink-0 text-muted-foreground";
+  const end = !pane ? <span aria-hidden="true" className="size-(--size-icon) shrink-0" /> : onDesk ? (
+    <span className="flex shrink-0 items-center gap-xxs">
+      <MessageSquareIcon aria-hidden="true" className={icon} />
+      <Hint label={terminal}>
+        <Button variant="row-action" size="icon-xs" className="pointer-events-auto" aria-label={terminal} onClick={() => actions.openDeskSession(pane, { terminal: true })} data-session-terminal={role}>
+          <SquareTerminalIcon aria-hidden="true" />
+        </Button>
+      </Hint>
+    </span>
+  ) : <SquareTerminalIcon aria-hidden="true" className={cn(icon, "group-hover/session:text-foreground")} />;
   return (
-    <>
-      {node.pr != null && card ? (
-        <Hint label={card}>
-          <Button size="sm" variant="secondary" className="shrink-0 px-xs" aria-label={card} disabled={!node.pr_url} onClick={() => { const pull = missionPullCard(mission, node, { number: node.pr!, repo: nodeRepo(node), url: node.pr_url, reference: node.pr_reference ?? null }); if (pull && "url" in pull) actions.openSessionPullRequest(pull.url, "here"); }} data-node-pr-card={node.pr}>
-            <MissionPrMark number={node.pr} reference={node.pr_reference} state={node.pr_state} repo={nodeRepoName(mission, node)} stale={mission.github_stale} />
-          </Button>
-        </Hint>
+    <li className="group/session relative flex min-h-(--size-control) min-w-0 items-center px-xs py-xxs" data-panel-session={role}>
+      {pane ? <RowOverlayButton aria-label={open} onClick={() => (onDesk ? actions.openDeskSession(pane, { terminal: false }) : actions.openAgent(pane))} data-session-open={role} /> : null}
+      <span className="pointer-events-none relative flex min-w-0 flex-1">{children(end)}</span>
+    </li>
+  );
+}
+
+/** Where the node's worker stands, in the words its card and mark say it. */
+function workerStand(node: MissionNode, t: TFunction<"translation">): { word: string; tone: SessionTone } {
+  if (node.agent_runtime === "asleep" || node.agent_runtime === "ended") return { word: t(node.agent_runtime === "asleep" ? "mission.worker.asleep" : "mission.worker.ended"), tone: "quiet" };
+  if (node.status === "working" && node.work) return { word: nodeWorkWords(node.work, t), tone: node.work.state === "working" ? "going" : node.work.state === "stopped" || node.work.state === "no_worker" ? "stopped" : "quiet" };
+  if (node.status === "planned") return { word: t("mission.steps.notStarted"), tone: "quiet" };
+  return { word: lookWord(node.status === "done" ? "done" : node.status === "dropped" ? "dropped" : "working", t), tone: node.status === "working" ? "going" : "quiet" };
+}
+
+/**
+ * The node's pull requests, its current one first with its CI and the base it
+ * stacks on: one line each, its mark in its state's colour and the state's
+ * word, and a press opens its card. An outside node's is the one it watches.
+ */
+function Pulls({ mission, node, actions }: { mission: Mission; node: MissionNode; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const outside = node.external && "pr" in node.external ? [{ number: node.external.pr, state: node.pr_state, url: node.pr_url, reference: node.outside?.reference ?? null }] : [];
+  const held = node.prs.length > 0 ? node.prs : outside;
+  const pulls = [...held.filter((pr) => pr.number === node.pr), ...held.filter((pr) => pr.number !== node.pr)];
+  if (pulls.length === 0) return null;
+  const ci = node.criteria.find((line) => line.kind === "ci");
+  return (
+    <Part title={t("mission.field.pr")} part="pulls">
+      <ul className="-mx-xs flex min-w-0 flex-col" data-panel-prs={pulls.map((pr) => pr.number).join(" ")}>
+        {pulls.map((pr) => {
+          const repo = "repo" in pr && pr.repo ? pr.repo : nodeRepo(node);
+          const current = pr.number === node.pr;
+          const card = node.kind === "wait" ? null : missionPullCard(mission, node, { number: pr.number, repo, url: pr.url ?? (current ? node.pr_url : null) ?? null, reference: pr.reference ?? null });
+          const url = card && "url" in card ? card.url : null;
+          const state = pr.state ?? (current ? node.pr_state : null);
+          const name = [repoName(mission, repo), pullLabel({ number: pr.number, reference: pr.reference })].filter(Boolean).join(" ");
+          return (
+            <li key={pullKey(repo, pr.number)} className="group/pull relative flex min-h-(--size-control) min-w-0 items-center px-xs py-xxs" data-panel-pull={pr.number}>
+              {url ? <RowOverlayButton aria-label={`${t("mission.prCard")} · ${name}`} onClick={() => actions.openSessionPullRequest(url, "here")} data-node-pr-card={pr.number} /> : null}
+              <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs">
+                <MissionPrMark number={pr.number} reference={pr.reference} state={state} repo={repoName(mission, repo)} stale={mission.github_stale} />
+                {current && node.base_pr != null ? <span className="min-w-0 truncate text-caption text-muted-foreground" data-panel-base={node.base_pr}>{t("mission.panel.base", { label: [nodeRepoName(mission, node), pullLabel({ number: node.base_pr, reference: node.base_reference ?? missionPull(node.base_pr, pullRefs(mission.nodes), nodeRepo(node)).reference })].filter(Boolean).join(" ") })}</span> : null}
+                <span className="ml-auto flex shrink-0 items-center gap-xs text-caption text-muted-foreground">
+                  {current && ci && state !== "merged" && state !== "closed" ? <span className="flex items-center gap-xxs" data-panel-ci={ci.state}>{t("mission.panel.ci")} <LineState mission={mission} line={ci} /></span> : state ? t(PR_LOOK[state].word) : null}
+                </span>
+                {url ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground group-hover/pull:text-foreground" /> : null}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </Part>
+  );
+}
+
+/**
+ * What the panel keeps out of the way until asked, under `자세히`: how long the
+ * node took and where that went, its attempts and branch, the nodes around it,
+ * what Hide did to it, its events and the brief its worker started on.
+ */
+function Details({ mission, node, events, end, onSelect, actions }: { mission: Mission; node: MissionNode; events: MissionEvent[] | null; end: number; onSelect: (key: string) => void; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const [open, setOpen] = useState(false);
+  const times = useNodeTimes(mission, node, end);
+  // Where its time went (mission-82): work, review and CI, and the wait before it, in place of the one total; a node the record cannot split keeps the total.
+  const spans = useNodeSpans(mission, node, end);
+  const facts = [
+    ...(spans ? [spans] : times?.took ? [t("mission.elapsed.total", { elapsed: times.took })] : []),
+    ...(node.attempts >= 2 ? [t("mission.badge.attempts", { count: node.attempts })] : []),
+    ...(node.reopened > 0 ? [t("mission.badge.reopened", { count: node.reopened })] : []),
+  ];
+  const branch = node.branch ?? (node.external && "branch" in node.external ? node.external.branch : null);
+  const repo = nodeRepoName(mission, node);
+  return (
+    <section className="flex min-w-0 flex-col gap-md" data-panel-part="details" data-panel-details={open ? "open" : "folded"}>
+      <Button variant="text" size="inline" className="w-fit text-caption" aria-expanded={open} onClick={() => setOpen(!open)} data-panel-details-toggle="true">
+        {t("mission.panel.details")}
+        <ChevronRightIcon aria-hidden="true" className={cn("size-(--size-icon-sm) transition-transform", open && "rotate-90")} />
+      </Button>
+      {open ? (
+        <>
+          {facts.length > 0 || branch || repo ? (
+            <p className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption text-muted-foreground" data-panel-facts="true">
+              {facts.map((fact) => <span key={fact} className="tabular-nums" data-panel-fact="true">{fact}</span>)}
+              {/* The repository it works in, before its branch, once the mission works in several (PRD mission-multi-repo D-18). */}
+              {repo ? <span className="min-w-0 max-w-(--size-mission-repo-name) truncate font-semibold text-foreground" title={repo} data-panel-repo={repo}>{repo}</span> : null}
+              {branch ? (
+                <span className="flex min-w-0 items-center gap-xxs font-mono" title={repo ? `${repo} · ${branch}` : branch}>
+                  <GitBranchIcon aria-hidden="true" className="size-(--size-pr-icon) shrink-0" />
+                  <span className="min-w-0 truncate" data-panel-branch={branch}>{branch}</span>
+                </span>
+              ) : null}
+            </p>
+          ) : null}
+          <Links mission={mission} node={node} onSelect={onSelect} />
+          <HideRecord mission={mission} node={node} events={events} />
+          <Events node={node} events={events} pulls={pullRefs(mission.nodes)} />
+          <Brief mission={mission} node={node} actions={actions} />
+        </>
       ) : null}
-      {onDesk ? (
-        <Hint label={t("mission.toConversation")}>
-          <Button size="sm" variant="secondary" className="shrink-0 px-xs mission-panel-words:px-sm" aria-label={t("mission.toConversation")} disabled={!node.pane_id} onClick={() => node.pane_id && actions.openDeskSession(node.pane_id, { terminal: false })} data-node-conversation="true">
-            <MessageSquareIcon aria-hidden="true" className="mission-panel-words:hidden" />
-            <span className="hidden mission-panel-words:inline">{t("mission.panel.conversation")}</span>
-          </Button>
-        </Hint>
-      ) : null}
-      <Hint label={t("mission.toTerminal")}>
-        <Button size="sm" variant="secondary" className="shrink-0 px-xs mission-panel-words:px-sm" aria-label={t("mission.toTerminal")} disabled={!node.pane_id} onClick={() => node.pane_id && (onDesk ? actions.openDeskSession(node.pane_id, { terminal: true }) : actions.openAgent(node.pane_id))} data-node-terminal="true">
-          <SquareTerminalIcon aria-hidden="true" className="mission-panel-words:hidden" />
-          <span className="hidden mission-panel-words:inline">{t("mission.panel.terminal")}</span>
-        </Button>
-      </Hint>
-      <Hint label={t("mission.record")}>
-        <Button size="sm" variant="secondary" className="shrink-0 px-xs mission-panel-words:px-sm" aria-label={t("mission.record")} disabled={!session} onClick={() => session && actions.openChildRecord(session)} data-node-record="true">
-          <ScrollTextIcon aria-hidden="true" className="mission-panel-words:hidden" />
-          <span className="hidden mission-panel-words:inline">{t("mission.record")}</span>
-        </Button>
-      </Hint>
-    </>
+    </section>
   );
 }
 
@@ -320,8 +420,8 @@ function Attention({ mission, node, actions }: { mission: Mission; node: Mission
 
 /**
  * Where the node is now (B4, B31), under no heading of its own: the
- * decision's question and choices while it names the node, its checkers at
- * work, else what it waits on; and the Conductor's last line beside a
+ * decision's question and choices while it names the node, else what it waits
+ * on; and the Conductor's last line beside a
  * question, finished work and a dropped or cancelled node too, dimmed once
  * Hide's facts moved past it (PRD mission-node-simple B4). A worker's plan
  * says where it is, so beside one the Conductor's line is left to the record.
@@ -332,11 +432,10 @@ function Now({ mission, node, events }: { mission: Mission; node: MissionNode; e
   const ended = look === "cancelled" || look === "dropped";
   const question = ended ? null : nodeQuestion(mission, node);
   const options = question ? (mission.question?.options ?? []) : [];
-  const checks = ended || question || look === "done" ? [] : node.criteria.filter((line) => (line.kind === "review" || line.kind === "verify") && line.state === "open" && (line.checkers?.length ?? 0) > 0);
   // Beside a question or an ended node only the Conductor's own line is left to say; a done node's line is its conclusion, which the result part shows.
   const own = node.line && !node.plan && look !== "done" ? { text: node.line, attention: false } : null;
   const line = ended || question || look === "done" || node.plan ? own : cardLine(mission, node, null, t);
-  if (!question && !line && checks.length === 0) return null;
+  if (!question && !line) return null;
   // The Conductor's line is its own word; once Hide's facts moved past it, it stays readable but dimmed (B4).
   const behind = line !== null && line.text === node.line && lineOutrun(node, events);
   return (
@@ -357,11 +456,6 @@ function Now({ mission, node, events }: { mission: Mission; node: MissionNode; e
           {line.text}
         </p>
       ) : null}
-      {checks.map((check) => (
-        <div key={check.key} className="flex min-w-0 flex-col gap-xxs text-caption" data-panel-checkers={check.kind}>
-          {(check.checkers ?? []).map((checker, index) => <CheckerRow key={index} mission={mission} kind={check.kind as "review" | "verify"} checker={checker} />)}
-        </div>
-      ))}
     </section>
   );
 }
@@ -431,14 +525,12 @@ function PlanPart({ plan, planned, folded, actions }: { plan: PlanView; planned:
  * What the node made (B31): a done node's conclusion, the Conductor's line or
  * else the first line of its worker's last report, and the documents its
  * worker left, each opening with one press (issue 2637), the pages with a kept
- * picture as thumbnails and the rest as rows (`LinkedViewDocuments`); its earlier
- * pull requests with their states and the base its current one stacks on, the
- * CI line, its commit on main and a general node's verdict; its current pull
- * request and its branch are the head's. Nothing the record does not hold.
+ * picture as thumbnails and the rest as rows (`LinkedViewDocuments`), its commit
+ * on main and a general node's verdict. Its pull requests and their CI are
+ * their own part. Nothing the record does not hold.
  */
 function Made({ mission, node, events, actions }: { mission: Mission; node: MissionNode; events: MissionEvent[] | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const ci = node.criteria.find((line) => line.kind === "ci");
   const rows: [string, ReactNode][] = [];
   const done = node.status === "done";
   const conclusion = done ? (node.line ?? node.reported ?? null) : null;
@@ -459,22 +551,6 @@ function Made({ mission, node, events, actions }: { mission: Mission; node: Miss
       </div>,
     ]);
   }
-  const outside = node.external && "pr" in node.external ? [{ number: node.external.pr, state: node.pr_state, url: node.pr_url, reference: node.outside?.reference ?? null }] : [];
-  // The current pull request is the head's button; the earlier ones and the base it stacks on stay here. An outside node has no head button.
-  const prs = node.prs.length > 0 ? node.prs.filter((pr) => node.kind === "wait" || pr.number !== node.pr) : outside;
-  if (prs.length > 0 || node.base_pr != null) {
-    rows.push([
-      t("mission.field.pr"),
-      <span key="pr" className="flex min-w-0 flex-wrap items-center gap-xs" data-panel-prs={prs.map((pr) => pr.number).join(" ")}>
-        {prs.map((pr) => {
-          const repo = "repo" in pr && pr.repo ? pr.repo : nodeRepo(node);
-          return <MissionPrMark key={pullKey(repo, pr.number)} number={pr.number} reference={pr.reference} state={pr.state} repo={repoName(mission, repo)} stale={mission.github_stale} />;
-        })}
-        {node.base_pr != null ? <span className="text-caption text-muted-foreground" data-panel-base={node.base_pr}>{t("mission.panel.base", { label: [nodeRepoName(mission, node), pullLabel({ number: node.base_pr, reference: node.base_reference ?? missionPull(node.base_pr, pullRefs(mission.nodes), nodeRepo(node)).reference })].filter(Boolean).join(" ") })}</span> : null}
-      </span>,
-    ]);
-  }
-  if (ci) rows.push([t("mission.panel.ci"), <LineState key="ci" mission={mission} line={ci} />]);
   const commit = mainCommit(node);
   // What a finished change still waits on before main, as the core decides it (B27): the card leaves it to the panel (D-07).
   const left = landingLeft(node);
@@ -555,13 +631,21 @@ function Criteria({ mission, node, actions }: { mission: Mission; node: MissionN
   }
   const tally = criteriaTally(mission, node);
   if (!tally) return null;
+  const lines = node.criteria.filter((line) => !toldAbove(node, line));
   return (
     <Part title={<>{t("mission.field.criteria")} <span className="ml-xs font-mono tabular-nums">{tally.passed}/{tally.total}</span></>} part="criteria">
       <ul className="flex min-w-0 flex-col gap-xxs" data-panel-criteria={node.criteria.map((line) => `${line.key}:${line.state}`).join(" ")}>
-        {node.criteria.map((line) => <CriterionLine key={line.key} mission={mission} line={line} actions={actions} />)}
+        {lines.map((line) => <CriterionLine key={line.key} mission={mission} line={line} actions={actions} />)}
       </ul>
     </Part>
   );
+}
+
+/** Whether a line's state already stands over the list: a review or verification on its checkers' session lines, a CI on the pull request's. One that failed or was skipped keeps its line, which carries why. */
+function toldAbove(node: MissionNode, line: MissionCriterion): boolean {
+  if (line.state === "fail" || line.state === "skipped") return false;
+  if (line.kind === "review" || line.kind === "verify") return (line.checkers?.length ?? 0) > 0;
+  return line.kind === "ci" && node.prs.some((pr) => pr.number === node.pr);
 }
 
 function CriterionLine({ mission, line, actions }: { mission: Mission; line: MissionCriterion; actions: Actions }) {
