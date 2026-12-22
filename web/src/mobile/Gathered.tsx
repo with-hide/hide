@@ -39,15 +39,18 @@ const told = (hosts: readonly ConnectableHost[]) => JSON.stringify(hosts.map((ho
 
 /** What was last read of them: a list screen come back to starts as it was left, not as one computer's list until they are read again. */
 let lastRead: ConnectableHost[] | null = null;
+/** A change was saved since, so a list opened before it is read again starts from nothing rather than from a computer removed. */
+let stale = false;
 
 /** Forgets what was read of them, for tests. */
 export function forgetReadHosts(): void {
   lastRead = null;
+  stale = false;
 }
 
 /** The computers this phone keeps that can connect, in the order it keeps them; null until they were read or when they cannot be. */
 export function useConnectableHosts(): ConnectableHost[] | null {
-  const [hosts, setHosts] = useState(lastRead);
+  const [hosts, setHosts] = useState(() => (stale ? null : lastRead));
   // Read again for each computer the page opens on and after every change saved since, such as the name a hello gave a computer.
   const room = usePhone((s) => s.room);
   useEffect(() => {
@@ -59,13 +62,13 @@ export function useConnectableHosts(): ConnectableHost[] | null {
         // The same list again keeps its identity, so reading it again reconnects no watched computer.
         const same = lastRead && told(lastRead) === told(next) ? lastRead : next;
         lastRead = same;
+        stale = false;
         setHosts(same);
       },
       () => { if (live) { lastRead = null; setHosts(null); } },
     );
     read();
-    // A computer removed since is not drawn from memory while the list is read again.
-    const stop = onHostsChanged(() => { lastRead = null; read(); });
+    const stop = onHostsChanged(() => { stale = true; read(); });
     return () => { live = false; stop(); };
   }, [room]);
   return hosts;
