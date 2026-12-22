@@ -55,7 +55,7 @@ export function SectionHead({ title, count, warning = false, end = false, fold }
       {fold ? (
         // As tall as a finger without making this head taller than the others.
         <Button variant="text" size="inline" aria-expanded={fold.open} className="-my-sm ml-auto min-h-(--size-touch-target) min-w-(--size-touch-target) justify-end text-body" data-phone-fold={fold.tag} onClick={fold.onToggle}>
-          {t(fold.open ? "missionScreen.fewer" : "mobile.mission.unfold")}
+          {t(fold.open ? "taskLens.fold.close" : "mobile.mission.unfold")}
         </Button>
       ) : null}
     </h2>

@@ -65,10 +65,10 @@ After the task name come the pull requests that name the agent, which never shri
 A task the operator starred to revisit wears the desktop's ★: in the mark's place in 다시 볼 것, and small after the name anywhere else; the phone cannot star or unstar, and a Mac that predates the star sends none, so its rows show no ★.
 A group's title counts its top rows, folded ones too.
 Inside a group the rows of this Mac and of its connected devices are mixed in the 태스크 list's order: 내 차례 the newest ask first, 다시 볼 것 the longest waiting first, 쉬는 중 by the time each row shows, and the rest by last activity, newest first, so an agent that just moved on the Mac mini stands above an older row of this Mac.
-Every group lists every row, 쉬는 중 with its sleeping rows among them, where the desktop folds it (operator decision 2026-12-22).
+Every group lists every row, 쉬는 중 with its sleeping rows among them, where the desktop folds it (operator decision 2026-12-22); a group other than 쉬는 중 that a computer from before the task rule sends folded shows its first rows and `더 보기 N`.
 `접기` at the end of 쉬는 중's title folds all of its rows and `펴기` in its place brings them back; the title keeps its count.
 This phone keeps the last state for every computer's list and 모든 기기 (`hide.phone.resting` in the browser's storage), so another screen, another computer and the app opened again find it as it was.
-A list screen (에이전트, 미션, PR) comes back to where it was read after an agent, a mission or a pull request opened from it, 모든 기기 too when the row pressed was another computer's; the app opened again starts at the top (`web/src/mobile/keptTop.ts`).
+A list screen (에이전트, 미션, PR) comes back to where it was read from anything opened over it and from another tab, 모든 기기 too when the row pressed was another computer's; from then on only the person moves it, and the app opened again starts at the top (`web/src/mobile/keptTop.ts`).
 A delegated child is not a row of its group.
 It hangs under its parent as an indented row behind a vertical rail, two levels deep at most, with its own status mark, title, elapsed time and request or news line, in the sidebar's child order.
 A parent leads its second line with the desktop pane header's children chip, `≡ ● 2 · • 3 ⌄` (the first child's mark, the children count, then the subagents), or `≡ • 3 ⌄` with only subagents; pressing it opens or folds the children, and the rest of the parent row opens the parent's detail.

@@ -40,7 +40,7 @@ export function PrsScreen() {
   const stale = reading?.state === "stale";
   const dim = offline || stale;
   const names = prs && prs.projects.length === 1 ? projectTag(prs.projects[0]!) : null;
-  const screen = useKeptTop(`prs:${usePhone((s) => s.room) ?? ""}`);
+  const screen = useKeptTop(`prs:${usePhone((s) => s.room) ?? ""}`, { whole: prs !== null });
   return (
     <main ref={screen} className="flex min-h-full flex-col" data-phone-prs="true">
       <ScreenHead

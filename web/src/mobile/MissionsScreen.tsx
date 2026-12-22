@@ -38,7 +38,7 @@ export function MissionsScreen() {
   const omitted = usePhone((s) => s.missionsOmitted);
   // The last record stays, dimmed, under the line (B45).
   const dim = usePhone(outOfReach);
-  const screen = useKeptTop(`missions:${usePhone((s) => s.room) ?? ""}`);
+  const screen = useKeptTop(`missions:${usePhone((s) => s.room) ?? ""}`, { whole: entries !== null });
   return (
     <main ref={screen} className="flex min-h-full flex-col" data-phone-missions="true">
       <ScreenHead
