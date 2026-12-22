@@ -4624,8 +4624,13 @@ export type DeskThreadListPage = { rows: DeskThreadRow[]; more: boolean };
 /** A waiting post taken back (`desk_thread_call` `cancel`); its files are held 10 minutes for the box. */
 export type DeskThreadCancelled = { text: string; mentions: DeskMention[]; kept: DeskAttachment[] };
 
-/** ■ on a thread's turn (`desk_thread_call` `stop`): the operator's message that began it, given back when the agent had done nothing yet, its files held 10 minutes for the box; null otherwise (mission-135). */
-export type DeskThreadStopped = { back: DeskThreadCancelled | null };
+/**
+ * ■ on a thread's turn (`desk_thread_call` `stop`): the operator's message that began it, given back when the agent had done
+ * nothing but think, its files held 10 minutes for the box; null otherwise. It leaves the thread once the window says its
+ * box holds it (`stop_taken` with `item`); absent `item` is an older core, which keeps the message. `thread_leaves`: the
+ * thread holds nothing else and leaves with it; absent otherwise.
+ */
+export type DeskThreadStopped = { back: DeskThreadCancelled | null; item?: number; thread_leaves?: boolean };
 
 /** The `suggestions` section: absent until the Hide AI tool opens a Project. */
 export type SuggestionsSection = { project: ProjectSuggestions | null };
