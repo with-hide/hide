@@ -3,6 +3,7 @@
 // to the core, so the snapshot is where they are observed; the engine holds none of them.
 
 import type { Page } from "@playwright/test";
+import { onRest } from "./rest-frames";
 
 type Counts = { working?: number | null; done?: number | null };
 
@@ -28,15 +29,9 @@ function paneCounts(node: unknown, pane: string): Counts | undefined {
 /** `pane`'s subagent counts, as the last snapshot frame the page received that names it says. */
 export function snapshotCounts(page: Page, pane: string): () => { working: number | null; done: number | null } | undefined {
   let last: { working: number | null; done: number | null } | undefined;
-  page.on("websocket", (ws) => ws.on("framereceived", (frame) => {
-    const text = String(frame.payload);
-    if (!text.includes('"subagents"') || !text.includes(pane)) return;
-    try {
-      const found = paneCounts(JSON.parse(text), pane);
-      if (found !== undefined) last = { working: found.working ?? null, done: found.done ?? null };
-    } catch {
-      /* not a JSON frame */
-    }
-  }));
+  onRest(page, (rest) => {
+    const found = paneCounts(rest, pane);
+    if (found !== undefined) last = { working: found.working ?? null, done: found.done ?? null };
+  });
   return () => last;
 }

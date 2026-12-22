@@ -370,10 +370,10 @@ enum Command {
         thread: u64,
         reply: Sender<Result<Option<hide_core::LookViews>, String>>,
     },
-    /// The account a pane's agent runs in, for a phone's conversation.
-    PaneAccount {
+    /// Where a pane's agent's conversation is read, for a phone's.
+    PaneConversation {
         pane_id: String,
-        reply: Sender<Option<hide_agent_adapter::AccountKey>>,
+        reply: Sender<Option<hide_core::PaneConversation>>,
     },
     /// Where the sessions a page of a thread names run, for a phone's
     /// conversation, with its parts as the core addressed them.
@@ -1905,13 +1905,13 @@ impl CoreHandle {
             .map_err(|_| "core owner thread dropped the looks reply".to_owned())?
     }
 
-    /// The account the agent in this machine's pane `pane_id` runs in;
-    /// see `Core::pane_account`. `None` while no row shows an agent there,
-    /// or when the owner thread is gone.
-    pub fn pane_account(&self, pane_id: &str) -> Option<hide_agent_adapter::AccountKey> {
+    /// Where the conversation of the agent in this machine's pane `pane_id`
+    /// is read; see `Core::pane_conversation`. `None` while no row shows an
+    /// agent there, or when the owner thread is gone.
+    pub fn pane_conversation(&self, pane_id: &str) -> Option<hide_core::PaneConversation> {
         let (reply, rx) = mpsc::channel();
         self.commands
-            .send(Command::PaneAccount {
+            .send(Command::PaneConversation {
                 pane_id: pane_id.to_owned(),
                 reply,
             })
@@ -2926,8 +2926,8 @@ fn owner_loop(
             Command::ThreadLooks { thread, reply } => {
                 let _ = reply.send(core.thread_looks(thread));
             }
-            Command::PaneAccount { pane_id, reply } => {
-                let _ = reply.send(core.pane_account(&pane_id));
+            Command::PaneConversation { pane_id, reply } => {
+                let _ = reply.send(core.pane_conversation(&pane_id));
             }
             Command::ThreadSessions {
                 session,

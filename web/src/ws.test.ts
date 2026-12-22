@@ -336,3 +336,30 @@ it("a window_call naming a thread opens it where the page opens rooms, and nowhe
   expect(() => other.frame({ type: "window_call", payload: { desk_thread: { thread: 7, bot: null } } })).not.toThrow();
   quiet.close();
 });
+
+it("drops a patch that does not follow what it holds and comes back for the whole state", async () => {
+  const shell = connectShell({ onChunks: () => {}, onCopy: () => {} });
+  const first = made(0);
+  first.open();
+  expect(first.handshake()).toMatchObject({ snapshot_format: "semantic-rest-v1", rest_patch: true });
+  const agent = (n: number) => ({ pane_id: "p1", mark: "going", n });
+  first.frame({ type: "snapshot", payload: { revision: 5, rest_format: "semantic-rest-v1", rest: { navigator: { agents: [agent(1)] } } } });
+  const to = (n: number, base: number, revision: number) => ({ type: "delta", payload: { revision, rest_format: "semantic-rest-v1", rest: {}, rest_patch: { base, navigator: { agents: { key: "pane_id", rows: { p1: { in: { n: { to: n } } } } } } } } });
+  first.frame(to(2, 5, 6));
+  const shown = () => useShellStore.getState().rest?.navigator?.agents as unknown;
+  expect(shown()).toEqual([agent(2)]);
+
+  // The frame that led from 6 to 8 never arrived.
+  const closed = vi.spyOn(first, "close");
+  first.frame(to(4, 8, 9));
+  expect(closed).toHaveBeenCalledOnce();
+  expect(shown()).toEqual([agent(2)]);
+  first.closeWith(1005, "");
+  await vi.advanceTimersByTimeAsync(nextBackoff(BACKOFF_START_MS));
+  const second = made(1);
+  second.open();
+  expect(second.handshake().have_revision).toBe(0);
+  second.frame({ type: "snapshot", payload: { revision: 9, rest_format: "semantic-rest-v1", rest: { navigator: { agents: [agent(4)] } } } });
+  expect(shown()).toEqual([agent(4)]);
+  shell.close();
+});

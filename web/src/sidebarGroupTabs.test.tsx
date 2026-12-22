@@ -149,6 +149,8 @@ it("names a terminal tab by what its focused pane runs, and Terminal, numbered f
     expect(line("server")?.textContent).toBe("node");
     expect(line("server")?.getAttribute("data-sidebar-tab-program")).toBe("node");
     expect(line("second")?.textContent).toBe("Terminal 2");
+    const mark = (tab: string) => container.querySelector(`[data-sidebar-tab-line="${tab}"] [data-sidebar-tab-mark]`)?.getAttribute("data-sidebar-tab-mark");
+    expect([mark("idle"), mark("server"), mark("second")]).toEqual(["quiet", "waiting", "quiet"]);
   } finally {
     await act(async () => root.unmount()); container.remove();
     useShellStore.setState(shell, true); useUiStore.setState(ui, true); vi.unstubAllGlobals();

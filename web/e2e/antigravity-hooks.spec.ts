@@ -14,6 +14,7 @@ import { startFixture, type AgentFixture } from "./engine-fixture";
 import { agentPane } from "./agent-pane";
 import { hookRecords, startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot } from "./wire";
+import { onRest } from "./rest-frames";
 
 // The kit writes POSIX hook commands; Windows' `cmd /c` form is the Rust Windows lane's.
 test.skip(process.platform === "win32", "the kit installs POSIX hooks");
@@ -81,13 +82,7 @@ function watchHook(page: Page) {
     }
     Object.values(row).forEach(visit);
   };
-  page.on("websocket", (socket) =>
-    socket.on("framereceived", ({ payload }) => {
-      if (typeof payload !== "string") return;
-      const frame = JSON.parse(payload) as { type?: string; payload?: unknown };
-      if (frame.type === "snapshot" || frame.type === "delta") visit(frame.payload);
-    }),
-  );
+  onRest(page, visit);
   return () => piece?.state;
 }
 

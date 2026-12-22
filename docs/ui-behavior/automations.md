@@ -31,6 +31,7 @@ The core reads it back as `12-02(수) 09:00 한 번 · 7일 뒤 · 이 기계 �
 What the core refuses (a cron that runs two times closer than five minutes or is unreadable, a week with no day, a once time already past or more than 366 days ahead, a date that is no date, an empty task, a name taken) is a red line under its field, and [만들기] is off (B7); an empty name or task has its line once the field is left.
 An edit of a done once automation that keeps its passed date is no refusal: the line reads `11-25(수) 18:56 한 번 · 끝남` and [저장] stays on, so its name or task can be fixed; a date the operator moves is read again and refused when past (S-3).
 [만들기] opens the new automation's detail, and [만들고 지금 실행] opens the manual run it started (B8), waiting for the snapshot that holds them when the answer comes first; an answer after the form was cancelled moves nothing, and back on the table the keys are on its first row.
+A field not changed in an open edit follows the automation, so an agent's `hide automation edit` or another window's save meanwhile shows there and stays.
 An edit sends only what changed: the worktree choice is sent only when the folder or the box moved.
 The preview, the make, the edit and a run's reopen are one `automation_call` each, answered to that window alone by an `automation_result` frame; every other press is a window event whose result the snapshot shows.
 

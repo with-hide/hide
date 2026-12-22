@@ -197,8 +197,9 @@ fn asked(
 fn open_calls(mobile: &Mobile, key: &AgentKey) -> Option<Calls> {
     let engine = mobile.engine(mobile.node().as_str()).ok()?;
     let source = conversation::source(&engine, key.engine_pane_id()).ok()??;
-    let account = mobile.core().pane_account(key.engine_pane_id())?;
-    follow_calls(mobile, &source, &account, None, true)
+    let read = mobile.core().pane_conversation(key.engine_pane_id())?;
+    let source = source.read_in(read.continued_in);
+    follow_calls(mobile, &source, &read.account, None, true)
 }
 
 /// The agent list as the core holds it now.
