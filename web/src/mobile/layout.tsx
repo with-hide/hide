@@ -30,7 +30,7 @@ export function ScreenHead({ title, line, action, retrying, ownDot = false, ...d
     <header className="phone-safe-top min-w-0 px-xl pb-sm" {...data}>
       <div className="flex min-w-0 items-start gap-md">
         <div className="flex min-w-0 flex-1 items-center gap-sm pt-lg">
-          <h1 className="min-w-0 break-keep text-headline font-semibold text-foreground">{title}</h1>
+          <h1 className={cn("min-w-0 break-keep text-headline font-semibold text-foreground", ownDot && "flex-1")}>{title}</h1>
           {ownDot ? null : <LinkDot on={retrying} />}
         </div>
         {action ? <div className="flex shrink-0 items-center pt-md">{action}</div> : null}

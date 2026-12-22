@@ -60,7 +60,10 @@ test("the app opens on its last list with a dot alone, and the computer's answer
 
 test("a drop that ends at once draws a dot and no line, on the list and over a conversation's keyboard", async ({ page, relay }) => {
   const seen = await watchStates(page);
+  relay.state.macName = "맥북 프로";
   await pairRelay(page, relay);
+  // The dot's place beside the title takes no room from a name that fits.
+  expect(await page.locator("[data-phone-host-picker] .truncate").evaluate((name) => name.scrollWidth - name.clientWidth)).toBe(0);
   const again = async () => {
     const greeted = relay.received.filter((frame) => frame.client_kind === "phone").length;
     seen.length = 0;
