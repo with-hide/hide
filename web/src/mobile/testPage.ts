@@ -6,6 +6,8 @@
 // computer of its own (mission-127: every phone pairs with the relay QR on the app's origin), so what the app holds or keeps
 // by computer is never the last test's. The session socket is the test's own `WebSocket` stand-in, spoken to in plain JSON: what
 // is under test is the app above the session; the session's roads and cipher are relaySocket.test.ts's and hide-relay-protocol's.
+//
+// A test of what one load of the app leaves for the next, `keptList.test.tsx`, resets the modules instead, as a load does.
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

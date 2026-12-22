@@ -6,7 +6,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { freshPage, importAppFirst } from "./testPage";
+import { importAppFirst } from "./testPage";
 import { PHONE_PROTOCOL } from "./phoneVersion";
 import type { PhoneAgent } from "./protocol";
 
@@ -81,17 +81,15 @@ async function leave(): Promise<void> {
 
 afterEach(async () => {
   await leave();
-  // A computer refused in this test is one the next test's page keeps again.
-  const { startKeeping } = await import("./keptStore");
-  await Promise.all([A, B].map(startKeeping));
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
+  vi.resetModules();
 });
 
 /** A load of the page: its own modules, the app drawn from its first moment. */
 async function load() {
-  await freshPage();
+  vi.resetModules();
   const connection = await import("./connection");
   const store = await import("./store");
   const { App } = await import("./App");
