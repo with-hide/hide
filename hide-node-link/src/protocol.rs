@@ -507,7 +507,13 @@ use crate::error::HostError;
 /// on a lane of its own (`Call::is_run`), and ends one its wait let go of
 /// (`RunStop`); a helper on 112 does not know the calls, so it is refused at
 /// Hello and upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 113;
+/// 114: a screen's wheel reaches the pane's node without the core's word on
+/// whether the pane is attached, so the node holds one that comes before the
+/// pane's session (`TerminalControl::Scroll`) and no longer reports a
+/// session's first frame, which only the core's own hold waited for; a node on
+/// 113 would refuse that wheel, so it is refused at Hello and upgraded with
+/// its core.
+pub const PROTOCOL_VERSION: u32 = 114;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.

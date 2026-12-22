@@ -40,7 +40,7 @@ it("opens a notification on the conversation without drawing guidance or the age
 it("shows connection recovery when the notification's computer is offline, and leaves the browser list available", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("location", { ...window.location, protocol: "capacitor:" });
-  patch({ screen: "app", pendingOpen: { device_id: "computer", pane_id: "agent" }, unreachable: true });
+  patch({ screen: "app", pendingOpen: { device_id: "computer", pane_id: "agent" }, away: "unreachable" });
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () => root.render(<App />));
@@ -48,7 +48,7 @@ it("shows connection recovery when the notification's computer is offline, and l
     expect(container.querySelector('[data-phone-connected="false"]')).not.toBeNull();
     await act(async () => {
       vi.stubGlobal("location", { ...window.location, protocol: "https:" });
-      patch({ unreachable: false });
+      patch({ away: "retrying" });
     });
     expect(container.querySelector('[data-phone-connected="false"]')).not.toBeNull();
   } finally { await act(async () => root.unmount()); }

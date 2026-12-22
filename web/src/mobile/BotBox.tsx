@@ -31,7 +31,7 @@ import { Composer } from "./layout";
 import { BotPicks } from "./BotPicks";
 import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskThreadBlocked, ThreadChoice } from "../snapshot";
 import type { PhoneBot } from "./protocol";
-import { setBotDraft, usePhone } from "./store";
+import { outOfReach, setBotDraft, usePhone } from "./store";
 import { removeFile, retryFile, useBoxFiles } from "./uploads";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
@@ -178,7 +178,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const sending = usePhone((s) => s.botSending?.box === key);
   const busy = usePhone((s) => s.botSending !== null);
   const refusal = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : null));
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   // A computer that takes a bot's files offers the `+` on a message's box; a card's answer is words alone.
   const takesFiles = usePhone((s) => s.takesFiles && s.sentFiles) && box.kind !== "answer";
   const { files, notice: fileNotice } = useBoxFiles(key);
@@ -238,11 +238,12 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           onSubmit={() => sendBot(box, words, draft, next)}
           lines
           placeholder={stuck ? t("desk.talk.blockedWrite") : quote?.asks !== undefined ? t("desk.asks.write") : placeholder}
-          disabled={!connected}
-          lead={takesFiles ? <AttachButton disabled={!connected} onPick={() => { void pickFiles().then((picked) => attachPicked(key, picked)); }} /> : undefined}
-          sendDisabled={!connected || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
+          disabled={false}
+          away={away}
+          lead={takesFiles ? <AttachButton disabled={away} onPick={() => { void pickFiles().then((picked) => attachPicked(key, picked)); }} /> : undefined}
+          sendDisabled={away || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
           trail={dictation ? <VoiceButton size="phone" chord={null} on={false} downloading={null} onPress={dictation.press} /> : undefined}
-          sendPlace={dictation?.talks && !says && !stuck && connected && sends ? <TalkButton size="phone" chord={null} onPress={dictation.talkPress} /> : undefined}
+          sendPlace={dictation?.talks && !says && !stuck && !away && sends ? <TalkButton size="phone" chord={null} onPress={dictation.talkPress} /> : undefined}
           input={{
             "aria-label": label,
             "aria-invalid": tooLong || undefined,

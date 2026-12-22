@@ -1595,11 +1595,6 @@ pub struct Runtime {
     /// What the window drawing each pane measured with its grid, which the
     /// pane floor judges by (`pane_floor`).
     floor_reports: pane_floor::FloorReports,
-    /// Wheel lines that arrived before the pane had a session to take them
-    /// (no size reported yet, or its attach still starting after a tab
-    /// switch), summed per pane and sent at the pane's first frame through
-    /// whichever mode it attached in.
-    wheel_before_attach: HashMap<String, i32>,
     /// The tabs that have been on screen, most recent first. An attach lives
     /// for as long as its tab is in this window; every other pane's session is
     /// released. A pane's holder serves one attach at a time, so an attach
@@ -2766,7 +2761,6 @@ impl Runtime {
             tab_cells: HashMap::new(),
             relocation_retries_looked_ms: 0,
             floor_reports: pane_floor::FloorReports::default(),
-            wheel_before_attach: HashMap::new(),
             pane_relocations_in_flight: BTreeMap::new(),
             pane_hook_tokens: BTreeMap::new(),
             hook_diagnosis: None,

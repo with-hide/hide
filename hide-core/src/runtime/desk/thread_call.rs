@@ -1735,7 +1735,7 @@ pub(super) mod tests {
     use serde_json::{Value, json};
 
     use super::super::seat::{EndCause, SeatOrder, SeatReport, TurnOutcome};
-    use super::super::tests::{event, opened, sent, stop};
+    use super::super::tests::{event, opened, opened_in, sent, stop};
     use super::super::worker::{Order, Report};
     use crate::desk::AdapterId;
     use crate::model::{DESK_KEPT_MAX, DESK_QUEUED_MAX, DeskThreadCommand};
@@ -4165,18 +4165,30 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         call(&mut runtime, json!({"send": {"text": "다른 글"}})).unwrap();
-        sent(&received);
+        let other = sent(&received);
         let ask = json!({"send": {"text": "고유한낱말 질문", "source": "hotkey", "context": "screen secret"}});
         assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 2);
         // The context waits in the line behind the other thread's turn, where a read would show it.
         let page = call(&mut runtime, json!({"read": {"thread": 2}})).unwrap();
         assert!(!page.to_string().contains("screen secret"), "{page}");
-        let line = runtime.desk.threads.line_mut(2).unwrap();
-        line.last_reply = Some(9);
-        line.last_reply_to_read = Some(9);
-        line.seen = 0;
+        let answers = |runtime: &mut Runtime, turn: super::super::seat::Send| {
+            let seat = runtime.desk.seats.of(turn.thread).unwrap();
+            opened_in(runtime, seat, turn.adapter);
+            let tag = turn.tag;
+            let text = "봤어요".into();
+            let outcome = TurnOutcome::Done;
+            runtime.desk_report(Report::Seat(seat, SeatReport::Text { tag, text }));
+            runtime.desk_report(Report::Seat(seat, SeatReport::TurnEnded { tag, outcome }));
+            runtime.desk_dispatch();
+        };
+        answers(&mut runtime, other);
+        event(&mut runtime, "desk_thread_seen", json!({"thread": 1}));
+        let asked = sent(&received);
+        assert_eq!(asked.thread, 2);
+        answers(&mut runtime, asked);
         runtime.compose_desk_threads();
         let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        assert_eq!(section.reads, [2]);
         let hide = section.bots.iter().find(|bot| bot.bot == "hide").unwrap();
         assert!(hide.unread, "its bot's dot says the unread answer");
         let place = crate::model::BotConversation::Room("hide".into());

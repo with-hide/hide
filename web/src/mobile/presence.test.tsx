@@ -212,9 +212,22 @@ it("asks the computer it watches to pace its list and confirms every message onc
   paced!.onmessage!({ data: JSON.stringify({ type: "meta", push_mode: "app_closed", other_phones: 0 }) });
   older!.onmessage!({ data: JSON.stringify({ type: "hello" }) });
   older!.onmessage!({ data: JSON.stringify({ type: "meta", push_mode: "app_closed", other_phones: 0 }) });
-  expect(sent(paced).slice(1)).toEqual([{ type: "ack", received: 1 }, { type: "ack", received: 2 }]);
-  expect(sent(older).slice(1)).toEqual([]);
+  expect(sent(paced).slice(1).filter((message) => message.type !== "ping")).toEqual([{ type: "ack", received: 1 }, { type: "ack", received: 2 }]);
+  expect(sent(older).slice(1).filter((message) => message.type !== "ping")).toEqual([]);
   for (const stop of stops) stop();
+});
+
+it("says a watched computer has sent all its first lists once the ping behind its hello is answered", () => {
+  const seen: Record<string, unknown>[] = [];
+  const stop = watchHost(MINI, (presence) => seen.push(presence));
+  const send = (frame: unknown) => sockets[0]!.onmessage!({ data: JSON.stringify(frame) });
+  send({ type: "hello" });
+  expect(sockets[0]!.sent.map((text) => JSON.parse(text) as object)).toContainEqual({ type: "ping", id: 0 });
+  send({ type: "agents", groups: [], devices: [] });
+  expect(seen.at(-1)).not.toHaveProperty("whole");
+  send({ type: "pong", id: 0 });
+  expect(seen.at(-1)).toMatchObject({ online: true, whole: true, gathered: [] });
+  stop();
 });
 
 it("keeps the usage a watched computer sends for its place in the gathered view, and none from one that sends none", () => {
@@ -223,7 +236,8 @@ it("keeps the usage a watched computer sends for its place in the gathered view,
   const send = (frame: unknown) => sockets[0]!.onmessage!({ data: JSON.stringify(frame) });
   send({ type: "hello" });
   send({ type: "agents", groups: [], devices: [] });
-  expect(seen.at(-1)).not.toHaveProperty("usage");
+  expect(seen.at(-1), "a computer from before it").toMatchObject({ usage: null });
+  send({ type: "hello", look_code: true });
   const usage = { preferences: { pinned: [], hidden: [] }, agents: [{ agent: "codex", limits: { state: "loading" } }] };
   send({ type: "usage", ...usage });
   expect(seen.at(-1)).toMatchObject({ online: true, usage });

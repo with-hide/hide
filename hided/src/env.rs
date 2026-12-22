@@ -933,6 +933,38 @@ pub(crate) fn product_analytics_token() -> Option<String> {
     }
 }
 
+/// The environment a `hide` whose state folder is `directory` runs with.
+#[cfg(test)]
+pub(crate) fn env_at(directory: &std::path::Path) -> Env {
+    Env {
+        home: directory.to_path_buf(),
+        state_dir: directory.to_path_buf(),
+        legacy_state_dir: None,
+        account_state_folder: false,
+        keep_alive: true,
+        vite_origin: None,
+        bind: "127.0.0.1:0".parse().unwrap(),
+        idle_secs: 600,
+        build: None,
+        starter_program: None,
+        open_command: None,
+        host_helper_root: None,
+        host_cli_dir: None,
+        pane_id: None,
+        install: None,
+        access: None,
+        tailscale_bin: Some(directory.join("no-tailscale")),
+        relay_url: "ws://127.0.0.1:9/ws".to_owned(),
+        direct_check_loopback: false,
+        peer_direct: None,
+        peer_relay: None,
+        peer_relay_only: false,
+        search_path: None,
+        screen_net_hosts: std::collections::HashMap::new(),
+        voice_test_model: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

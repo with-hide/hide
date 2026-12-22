@@ -23,6 +23,7 @@ import { GLANCE_ROW, GlanceSlot } from "./glance-panel";
 import { ThreadAutos, ThreadFace, useFaceAction, useThreadFacts, type FaceAction, type ThreadFacts } from "./thread-face";
 import { talkAbout } from "../../ask/ask";
 import { ThreadMark } from "./thread-mark";
+import { unsaidTurn } from "./working-line";
 import { AgentMark } from "../../AgentMark";
 import { placeName } from "./glance-connections";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
@@ -52,13 +53,14 @@ export function ThreadRowView({ number, title, mark, logo = null, face = null, w
   size?: "desktop" | "phone";
   onOpen: () => void;
 }) {
+  const { t } = useInterfaceTranslation();
   const phone = size === "phone";
   const small = phone ? "text-body" : "text-caption";
   // A Hide & Peek conversation names what it was about, its first picture's name, where projects stand.
   const about = row?.source === "hotkey" ? talkAbout(row) : null;
   return (
     <div className={cn("relative rounded-xs py-xs hover:bg-accent", phone ? "min-h-(--size-touch-target) px-lg" : GLANCE_ROW)} data-desk-thread-row={number} data-desk-thread-row-tone={words.tone}>
-      <RowOverlayButton hover={false} aria-label={[title, found?.text ?? words.text].filter(Boolean).join(", ")} onClick={onOpen} data-desk-thread-row-open="true" />
+      <RowOverlayButton hover={false} aria-label={[title, found?.text ?? words.text, unsaidTurn(t, words)].filter(Boolean).join(", ")} onClick={onOpen} data-desk-thread-row-open="true" />
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         <ThreadFace
           name="desk-thread-row" place={phone ? "phone" : "row"} mark={<GlanceSlot className="h-lh">{mark}</GlanceSlot>} logo={face ?? (phone ? null : logo)} title={title}
@@ -100,10 +102,10 @@ export function ThreadRow({ thread, row, ask: asked = null, jobs, numbered = tru
 /**
  * A row's line led by where its thread was opened when that is not the room (mission-168 frame 11): `Hermes에서 · …` for
  * talk from outside, the hotkey's and a terminal's by those names, and `자동화가 열었어요 · …` for an automation's. A line
- * that shows the turn its agent runs keeps the turn alone.
+ * that says the turn its agent runs says the turn alone.
  */
 function openedWords(row: DeskThreadRow, words: LineWords, t: ReturnType<typeof useInterfaceTranslation>["t"], resting: string | null, marked: boolean): LineWords {
-  if (words.turn !== null || row.source === "conversation") return words;
+  if ((words.turn !== null && words.text === null) || row.source === "conversation") return words;
   // An automation's thread at rest says when it wakes next (S17, `쉬는 중 · 다음 10:00`).
   if (resting !== null && words.tone !== "ask" && words.tone !== "stop") return { ...words, text: words.text ? `${resting} · ${words.text}` : resting };
   const named = row.opener.kind === "connection" ? row.opener.name : row.opener.kind === "operator" ? row.opener.from : undefined;

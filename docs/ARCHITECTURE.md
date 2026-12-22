@@ -53,7 +53,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0045. Switching a helper device to its machine's own Hide](adr/0045-helper-to-own-hide.md) | `hide-core/src/runtime/device_switch.rs`, `hided/src/core_install/`, `web/src/settings/DeviceSwitch.tsx` |
 | [0046. Device catalogs](adr/0046-device-catalogs.md) | `hide-core/src/device_catalog.rs`, `hide-core/src/runtime/device_catalog.rs` |
 | [0047. Device file hosts and document saves](adr/0047-device-file-hosts.md) | `hide-host/`, `hide-core/src/node_access.rs`, `hide-core/src/files.rs`, `hide-core/src/runtime/documents.rs` |
-| [0048. Panes, tabs and the attach window in the web shell](adr/0048-web-panes-tabs-attach.md) | `web/src/terminals.ts`, `web/src/PaneGrid.tsx`, `web/src/terminalView.ts`, `web/src/ws.ts` |
+| [0048. Panes, tabs and the attach window in the web shell](adr/0048-web-panes-tabs-attach.md) | `web/src/terminals.ts`, `web/src/lastScreens.ts`, `web/src/PaneGrid.tsx`, `web/src/terminalView.ts`, `web/src/ws.ts` |
 | [0049. Settings and workspace management in the web shell](adr/0049-web-settings-workspace-mgmt.md) | `web/src/SettingsSheet.tsx`, `web/src/settings/`, `web/src/settings.ts`, `hide-core/src/runtime/guardrails.rs`, `hide-core/src/project_settings.rs` |
 | [0050. Workspaces in the web shell](adr/0050-web-workspaces.md) | `web/src/WorkspaceScreen.tsx`, `web/src/workspace.ts`, `web/src/Overview.tsx`, `hide-core/src/tasks.rs` |
 | [0051. The shortcut registry](adr/0051-shortcut-registry.md) | `web/src/shortcuts.ts`, `web/src/keyboard.ts`, `desktop/src/main/menu.ts` |

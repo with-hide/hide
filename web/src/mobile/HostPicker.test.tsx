@@ -27,7 +27,11 @@ it("draws the home head on one line with the name, the dot and +N for the device
     expect(head.textContent).toBe("hoyeonui-MacBookPro+1");
     expect(head.querySelector("[data-phone-head-dot]")?.getAttribute("data-phone-head-dot")).toBe("on");
     expect(document.getElementById(head.getAttribute("aria-describedby")!)?.textContent).toBe("Connected");
-    await act(async () => patch({ connected: false, devices: devices.slice(0, 1) }));
+    // Being reached again, the one dot of the head breathes in the connection dot's place.
+    await act(async () => patch({ connected: false, away: "retrying" }));
+    expect(head.querySelectorAll("[data-phone-head-dot], [data-phone-link-dot]")).toHaveLength(1);
+    expect(head.querySelector("[data-phone-link-dot]")).not.toBeNull();
+    await act(async () => patch({ away: "reconnecting", devices: devices.slice(0, 1) }));
     expect(head.querySelector("[data-phone-head-dot]")?.getAttribute("data-phone-head-dot")).toBe("off");
     expect(head.querySelector("[data-phone-head-through]")).toBeNull();
   } finally {

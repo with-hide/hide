@@ -128,6 +128,12 @@ describe("hostLine", () => {
     expect(hostLine({ online: false, lastSeen: null, protocolMismatch: 6 })).toBe("update");
     expect(hostLine({ online: true, lastSeen: 1, gathered: [] })).toBeNull();
   });
+
+  it("says nothing of a short loss whose rows still stand, and then what the open computer's own line says", () => {
+    const lost = (away: "retrying" | "reconnecting" | "unreachable") => hostLine({ online: false, lastSeen: 1, away, gathered: [] });
+    expect([lost("retrying"), lost("reconnecting"), lost("unreachable")]).toEqual([null, "connecting", "offline"]);
+    expect(hostLine({ online: false, lastSeen: 1, away: "retrying" })).toBe("connecting");
+  });
 });
 
 describe("listScopeOf", () => {

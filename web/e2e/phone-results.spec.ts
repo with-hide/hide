@@ -2,7 +2,7 @@
 // drawn by its reader under the app's own content policy, the reader's place kept across the viewer, and what the phone keeps of a
 // View on its disk, opened again in a page that never reached the computer and gone with the pairing.
 import { expect, type Page } from "@playwright/test";
-import { pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { keptOnDisk, pairRelay, relayTest as test } from "./phone-relay-fixture";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 import { unchangedForFrames } from "./wait";
 import { screenshot } from "./wire";
@@ -96,21 +96,17 @@ test("a change opens with the agent's own file unfolded and in view at the end o
 
   // Opened again on another file: the copy this phone kept stands first, and the newer list's own file takes over from it.
   relay.state.look = { ...relay.state.look, changes: { files, opened: 20, count: 22, added: 60, removed: 0 }, hunks };
+  let answer = () => {};
+  relay.state.lookHeld = new Promise((resolve) => { answer = resolve; });
   await page.locator('[data-phone-back="looks"]').tap();
   await page.locator('[data-phone-look="v-diff"]').tap();
+  await expect.poll(async () => Math.abs(await top("src/checkout/discount.ts"))).toBeLessThan(3);
+  // Painted: only then does the browser hold on to a line of the copy as the new list changes what is over it.
+  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+  answer();
   await expect(file("src/checkout/cart.ts").locator('[data-phone-look-line="added"]')).toHaveCount(30);
   await expect(file("src/checkout/discount.ts").locator("[data-phone-look-fold]")).toHaveAttribute("aria-expanded", "false");
   await expect.poll(async () => Math.abs(await top("src/checkout/cart.ts"))).toBeLessThan(3);
-});
-
-/** Every word of the phone's own copies on disk, so one left in the clear anywhere is found. */
-const onDisk = (page: Page) => page.evaluate(async () => {
-  const database = await new Promise<IDBDatabase>((resolve, reject) => { const open = indexedDB.open("hide-phone-looks"); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });
-  const names = [...database.objectStoreNames];
-  const rows = (await Promise.all(names.map((name) => new Promise<unknown[]>((resolve) => { const read = database.transaction(name).objectStore(name).getAll(); read.onsuccess = () => resolve(read.result); })))).flat();
-  database.close();
-  const words = (value: unknown): string => value instanceof ArrayBuffer || value instanceof Uint8Array ? new TextDecoder("latin1").decode(value) : value && typeof value === "object" ? Object.values(value).map(words).join("\n") : String(value);
-  return { rows: rows.length, words: words(rows) };
 });
 
 test("a View looked at opens again in a page that cannot reach the computer, is unreadable on disk, and goes with the pairing", async ({ page, relay }) => {
@@ -120,14 +116,17 @@ test("a View looked at opens again in a page that cannot reach the computer, is 
   await page.locator('[data-phone-view="looks"]').tap();
   await page.locator('[data-phone-look="v-report"]').tap();
   await expect(page.locator('[data-phone-look-state="markdown"]')).toContainText("private-words-of-the-report");
-  await expect.poll(async () => (await onDisk(page)).rows).toBe(2);
-  const { words } = await onDisk(page);
+  await expect.poll(async () => (await keptOnDisk(page)).looks).toBe(2);
+  const { words } = await keptOnDisk(page);
   for (const secret of ["private-words", "report-name", "v-report", "pane-one", relay.credential]) expect(words).not.toContain(secret);
 
-  // The computer goes to sleep and the app is opened anew: no list comes, and the View is still here.
+  // The computer goes to sleep and the app is opened anew: only its last list is there, and the View stands over it once the loss lasts.
+  await page.clock.install();
   relay.state.offline = true;
   relay.disconnect();
   await page.reload();
+  await expect(page.locator("header [data-phone-link-dot]")).toBeVisible();
+  await page.clock.fastForward(5_000);
   const kept = page.locator("[data-phone-kept-looks]");
   await expect(kept).toBeVisible();
   await kept.locator('[data-phone-look="v-report"]').tap();
@@ -138,5 +137,6 @@ test("a View looked at opens again in a page that cannot reach the computer, is 
   // It wakes, and lets this phone go: the copy goes with the pairing.
   relay.state.offline = false;
   relay.state.refusal = "revoked";
-  await expect.poll(async () => (await onDisk(page)).rows).toBe(0);
+  await page.clock.fastForward(15_000);
+  await expect.poll(async () => { const { looks, lists } = await keptOnDisk(page); return looks + lists; }).toBe(0);
 });

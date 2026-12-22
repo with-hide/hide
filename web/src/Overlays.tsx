@@ -63,6 +63,7 @@ function cycleDetail(detail: CycleDetail, t: TFunction<"translation">): string {
     case "desk":
       // Under the bot's name, what it is, so the row keeps its two lines as every other row does; under a thread's
       // title, its bot, as its row in ⌘K names it.
+      if (detail.opens) return detail.opens;
       if (detail.unread) return t("desk.list.unread");
       return detail.thread ? t("shell.recentThread", { bot: detail.bot?.name ?? t("desk.name") }) : t("desk.name");
     case "view":
@@ -139,6 +140,8 @@ function cycleRowId(item: CycleItem): string {
       return item.target.automationId;
     case "desk":
       return item.target.thread === null ? `desk:${item.target.bot}` : `desk:${item.target.bot}:${item.target.thread}`;
+    case "bot":
+      return `desk:${item.target.bot}`;
     case "thread": {
       const { item: one } = item.target;
       return one.kind === "session" ? one.pane : one.displayId;

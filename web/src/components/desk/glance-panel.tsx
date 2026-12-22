@@ -9,7 +9,7 @@ import { Hint } from "../ui/tooltip";
 
 /**
  * 개요, the first tab of a bot room's panel (mission-168, Doop frame 17, option A), parted by space: what goes on now, the
- * bot's threads in 내 차례, 읽을 것 and 작업 중 as one list under `지금 n` (`now`, none while none does); `다음 자동화`, the next
+ * bot's threads in 내 차례, 읽을 것 and 작업 중 as one list under `지금 n`, or `최근 스레드` while none does (`now`); `다음 자동화`, the next
  * automation to run as its card with the way to the 자동화 tab (`automation`); `바깥에서 온 대화`, one row per place the
  * talk from outside came from (`outside`, none on a core before many bots); and the `최근 7일` row at its foot (`week`).
  * Projects and files are the 파일 tab's; the bot's sessions and missions are its threads'.

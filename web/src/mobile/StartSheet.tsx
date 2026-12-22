@@ -11,23 +11,23 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
 import { closeStartSheet, editStartSheet, submitStart } from "./connection";
 import { noticeText } from "./protocol";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 import { selectionOf, startFailure, startProblem } from "./start";
 import { WhereWords, WhoWords } from "./StartWords";
-import { usePhone } from "./store";
+import { outOfReach, usePhone } from "./store";
 
 export function StartSheet() {
   const { t } = useInterfaceTranslation();
   const sheet = usePhone((s) => s.startSheet);
   const catalog = usePhone((s) => s.startCatalog);
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const selection = selectionOf(catalog, sheet.choice);
   const problem = startProblem(sheet.text);
   const tooLong = problem === "too_long";
   const shown = tooLong ? startFailure("too_long") : sheet.error;
   const pending = sheet.pending !== null;
   const text = useRef<HTMLTextAreaElement>(null);
-  const ready = connected && !pending && problem === null && selection.target !== null;
+  const ready = !away && !pending && problem === null && selection.target !== null;
   return (
     <Sheet open={sheet.open} onOpenChange={(open) => !open && closeStartSheet()}>
       <SheetContent side="bottom" className="phone-safe-bottom max-h-full gap-md overflow-y-auto rounded-t-xl px-lg pt-lg pb-lg" data-phone-start-sheet="true" onOpenAutoFocus={(event) => {
@@ -37,12 +37,7 @@ export function StartSheet() {
       }}>
         <SheetTitle className="text-headline">{t("mobile.start.title")}</SheetTitle>
         <SheetDescription className="sr-only">{t("mobile.start.description")}</SheetDescription>
-        {!connected ? (
-          <p role="status" className="flex items-center gap-md rounded-lg bg-secondary px-md py-sm text-subhead text-subtle-foreground" data-phone-start-unreachable="true">
-            <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-            <span><OfflineText /></span>
-          </p>
-        ) : null}
+        <ConnectionLine box />
         <WhereWords catalog={catalog} selection={selection} choice={sheet.choice} disabled={pending} onChange={(choice) => editStartSheet({ choice })} />
         <textarea
           ref={text}

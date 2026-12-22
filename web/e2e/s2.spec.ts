@@ -620,6 +620,8 @@ test("starting a terminal in a sixth tab keeps the four retained tabs, and two r
         shown.push(tab);
         await expect.poll(() => attachedPanes(page)).toEqual(lastFiveShown(shown, tabPanes));
         await expect.poll(() => liveTerminals(page)).toEqual(lastFiveShown(shown, tabPanes));
+        // The text is the engine's own frame's, not the last screen the window kept (`terminal-last-screen.spec.ts`).
+        await expect(page.locator("[data-last-screen]")).toHaveCount(0);
         for (const paneId of tabPanes.get(tab)!) {
           if (typed.has(paneId)) await expect.poll(() => paneText(page, paneId)).toContain(typed.get(paneId)!);
         }
