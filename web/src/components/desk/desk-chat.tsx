@@ -1763,13 +1763,12 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
     <ChatSize.Provider value={size}>
     <BotWordNames.Provider value={botWords}>
     <PicturePreview>
-    <ol ref={list} className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col", inWindow ? "text-body" : "py-sm text-subhead", near && "relative shrink-0")} onPointerDownCapture={near?.onTouch} onFocusCapture={near?.onTouch} aria-label={t("desk.name")} data-desk-chat={items.length}>
+    <ol ref={list} className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col", inWindow ? "text-body" : "py-sm text-subhead", near && "shrink-0")} onPointerDownCapture={near?.onTouch} onFocusCapture={near?.onTouch} aria-label={t("desk.name")} data-desk-chat={items.length}>
       {top}
       {near ? (
-        <>
-          <li ref={near.field} role="none" className="shrink-0" style={{ height: near.height }} data-desk-chat-field="true" />
-          {near.drawn.map(({ index, place }) => rows[index]!.draw(place))}
-        </>
+        <li ref={near.field} role="none" className="relative shrink-0" style={{ height: near.height }} data-desk-chat-field="true">
+          <ol role="none">{near.drawn.map(({ index, place }) => rows[index]!.draw(place))}</ol>
+        </li>
       ) : rows.map((row) => row.draw(undefined))}
     </ol>
     </PicturePreview>
@@ -1792,9 +1791,9 @@ function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: 
   // The rows' heights and places are laid out again only when the rows themselves changed, not each time they are drawn.
   const shape = given.map((row) => `${row.key} ${row.estimate} ${row.aliases ?? ""}`).join("\n");
   const rows = useMemo(() => (on ? given : NO_CHAT_ROWS), [on, shape]);
-  // The room the rows stand in, under what heads them, and where it starts in the list and in the scroll box.
+  // The room the rows stand in, under what heads them, and where it starts in the scroll box. They stand from its own top, so
+  // what heads them growing or going moves them in the same layout a page's change does, before the reader's place is put back.
   const field = useRef<HTMLLIElement>(null);
-  const [under, setUnder] = useState(0);
   const [margin, setMargin] = useState(0);
   const box = () => list.current?.parentElement ?? null;
   const holder = useRef<ReturnType<typeof useDrawnRows> | null>(null);
@@ -1802,10 +1801,9 @@ function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: 
   // where the box is about to stand, so the first paint draws the rows seen there.
   useLayoutEffect(() => {
     const scroller = box();
-    if (!on || !scroller || !list.current || !field.current) return;
-    // The box is positioned, so these stand from its content's top wherever it is scrolled.
-    const top = list.current.offsetTop + field.current.offsetTop;
-    setUnder(field.current.offsetTop);
+    if (!on || !scroller || !field.current) return;
+    // The box is positioned, so this stands from its content's top wherever it is scrolled.
+    const top = field.current.offsetTop;
     setMargin(top);
     const { virtualizer, rowIndex } = holder.current!;
     if (virtualizer.scrollElement) {
@@ -1829,7 +1827,7 @@ function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: 
   };
   const drawn = virtualizer.getVirtualItems().map(({ index, start }) => ({
     index,
-    place: { ref: virtualizer.measureElement, "data-index": index, "aria-posinset": above + index + 1, "aria-setsize": above + rows.length, className: "absolute inset-x-0", style: { top: start - margin + under } } satisfies RowPlace,
+    place: { ref: virtualizer.measureElement, "data-index": index, "aria-posinset": above + index + 1, "aria-setsize": above + rows.length, className: "absolute inset-x-0", style: { top: start - margin } } satisfies RowPlace,
   }));
   return { field, height: virtualizer.getTotalSize(), drawn, onTouch };
 }

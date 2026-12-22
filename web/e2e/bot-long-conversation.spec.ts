@@ -54,6 +54,16 @@ const inView = (box: Locator) => box.evaluate(async (element) => {
   return { drawn: all.length, holes, covered: shown.length > 0 && shown[0]!.from <= 0 && shown.at(-1)!.to >= element.clientHeight - 16, at: Object.fromEntries(shown.map((one) => [one.item, Math.round(one.from)])) };
 });
 
+/** Waits until message `item` stands where it was brought: it is brought to the middle again while the ones around it are measured. */
+const still = (box: Locator, item: number) => message(box, item).evaluate(async (row) => {
+  for (let same = 0, last = Number.NaN; same < 6; ) {
+    await new Promise<void>((done) => requestAnimationFrame(() => done()));
+    const top = row.getBoundingClientRect().top;
+    same = top === last ? same + 1 : 0;
+    last = top;
+  }
+});
+
 /** Wheels `box` by `delta` and answers once it moved. */
 async function wheel(page: Page, box: Locator, delta: number) {
   const before = await box.evaluate((element) => element.scrollTop);
@@ -68,7 +78,7 @@ test("a long bot conversation draws the messages near the view, and reading up i
   try {
     const held = box.locator("[data-desk-chat]");
     await expect(held).toHaveAttribute("data-desk-chat", "100");
-    expect(await footDistance(box)).toBeLessThanOrEqual(1);
+    await expect.poll(() => footDistance(box)).toBeLessThanOrEqual(1);
     expect((await inView(box)).drawn).toBeLessThan(40);
 
     // One small move up leaves the foot, though the messages it draws above are measured taller than they were taken to be.
@@ -112,6 +122,8 @@ test("a long bot conversation goes to a quoted message it had not drawn, keeps a
     await expect(message(box, QUOTED)).toBeInViewport();
     await expect(message(box, QUOTED)).toHaveAttribute("data-desk-quoted", "true");
 
+    await still(box, QUOTED);
+
     // A drag from that message down to the last one selects every message between, drawn before or not.
     const from = (await message(box, QUOTED).getByText(`${QUOTED}번 질문이에요`).boundingBox())!;
     await page.mouse.move(from.x + 1, from.y + from.height / 2);
@@ -119,6 +131,7 @@ test("a long bot conversation goes to a quoted message it had not drawn, keeps a
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2, { steps: 4 });
     await box.evaluate((element) => { element.scrollTop = element.scrollHeight; });
     await expect(fold).toHaveAttribute("data-folded-words", "open");
+    await still(box, LAST);
     const to = (await message(box, LAST).getByText("이걸 다시 봐 줘").boundingBox())!;
     await page.mouse.move(to.x + to.width - 1, to.y + to.height / 2, { steps: 4 });
     await page.mouse.up();

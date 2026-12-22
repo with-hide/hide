@@ -2,7 +2,8 @@
 // conversation (`useThreadList`) and a Hide Bot conversation (`DeskChat`) draw by this one rule (issue 3101); how each follows
 // its foot and brings the reader back is its own.
 
-import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 
 /** How near an end of the conversation still counts as at it, in pixels. */
@@ -48,7 +49,10 @@ export function useSelectedRows(box: RefObject<HTMLElement | null>): RowSpan | n
 }
 
 /** Whether a row's change of height moves the scroll by as much (`useDrawnRows`). */
-function keepsReadingPlace(item: VirtualItem, instance: Virtualizer<HTMLElement, Element>): boolean {
+function keepsReadingPlace({ index }: VirtualItem, instance: Virtualizer<HTMLElement, Element>): boolean {
+  // Rows measured together are drawn once, so where this one stands is read after the ones measured before it.
+  instance.getTotalSize();
+  const item = instance.measurementsCache[index]!;
   const top = (instance.scrollOffset ?? 0) + instance.scrollAdjustments;
   return instance.itemSizeCache.has(item.key) ? item.end <= top : item.start < top;
 }
@@ -98,7 +102,21 @@ export function useDrawnRows({ enabled = true, scroller, rows, estimate, keep, h
     if (drawn.length === 0) return defaultRangeExtractor(range);
     return [...new Set([...defaultRangeExtractor(range), ...drawn])].sort((a, b) => a - b);
   }, [drawn]);
+  // The library draws the list again for each row it measures; rows drawn together, a selection's or a scroll's, are measured
+  // together and drawn once, still before they are painted.
+  const redraw = useReducer((times: number) => times + 1, 0)[1];
+  const waiting = useRef(false);
+  const onChange = useCallback((_: unknown, now: boolean) => {
+    if (!now || waiting.current) return;
+    waiting.current = true;
+    queueMicrotask(() => {
+      waiting.current = false;
+      flushSync(redraw);
+    });
+  }, []);
   const virtualizer = useVirtualizer<HTMLElement, Element>({
+    useFlushSync: false,
+    onChange,
     enabled,
     count: rows.length,
     getScrollElement: scroller,

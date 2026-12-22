@@ -20,7 +20,7 @@ import { clientI18n } from "./i18n/translator";
 import { useTalkStore } from "./voice/talk";
 import type { DeskAgent, DeskBot, DeskJob, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 import { useShellStore } from "./store";
-import { layOutConversation } from "./components/desk/thread-test-layout";
+import { layOutConversation, watchResizes } from "./components/desk/thread-test-layout";
 import { keySystem } from "./host";
 import { useUiStore } from "./ui";
 
@@ -836,6 +836,27 @@ describe("a bot's lasting conversation", () => {
     await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, seek: { thread: TALK, item: 10, exact: true, at: 1 } }) as typeof now));
     await settle();
     expect(find(`${CENTRE} li[data-scroll-anchor="10"]`)?.dataset.deskQuoted).toBe("true");
+  });
+
+  it("draws the messages measured together once, however many they are", async () => {
+    let tall = 40;
+    layOutConversation({ viewport: 400, row: () => tall });
+    const { laidOut } = watchResizes();
+    talk = Array.from({ length: 80 }, (_, at) => (at % 2 ? bot(at + 1, `답 ${at + 1}`) : me(at + 1, `물음 ${at + 1}`)));
+    await open();
+    await laidOut();
+    const field = find(`${CENTRE} [data-desk-chat-field]`)!;
+    const drawn = document.body.querySelectorAll(`${CENTRE} li[data-index]`).length;
+    const heights = new Set<string>();
+    const watch = new MutationObserver(() => heights.add(field.style.height));
+    watch.observe(field, { attributes: true, attributeFilter: ["style"] });
+    const before = Number.parseFloat(field.style.height);
+    tall = 41;
+    await laidOut();
+    watch.disconnect();
+    // One height, all the drawn messages' growth in it, never one after another.
+    expect(drawn).toBeGreaterThan(5);
+    expect(Number.parseFloat([...heights][0]!)).toBe(before + drawn);
   });
 
   it("leaves the messages being read where they are as a line comes in under the first one, far above them", async () => {
