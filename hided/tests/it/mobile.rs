@@ -110,6 +110,8 @@ pub(crate) async fn next_frame(socket: &mut impl Frames) -> Option<Value> {
 pub(crate) struct Phone {
     socket: Socket,
     session: Session,
+    /// The messages it read, which an `ack` counts.
+    received: u64,
 }
 
 impl Phone {
@@ -165,7 +167,18 @@ impl Phone {
             panic!("the Noise response");
         };
         session.read_handshake(&bytes).unwrap();
-        Self { socket, session }
+        Self {
+            socket,
+            session,
+            received: 0,
+        }
+    }
+
+    /// Confirms every message read so far, as the phone app does once it was
+    /// refused.
+    pub(crate) async fn confirm(&mut self) {
+        let ack = json!({"type": "ack", "received": self.received});
+        self.try_send(ack).await.unwrap();
     }
 
     async fn try_send(&mut self, message: Value) -> Result<(), String> {
@@ -189,6 +202,7 @@ impl Frames for Phone {
             match tokio::time::timeout(Duration::from_secs(15), self.socket.next()).await {
                 Ok(Some(Ok(Message::Binary(bytes)))) => {
                     if let Some(plain) = self.session.recv_message(&bytes, 0).ok()? {
+                        self.received += 1;
                         return serde_json::from_slice(&plain).ok();
                     }
                 }
@@ -648,9 +662,10 @@ async fn the_door_opens_on_its_port_and_a_phone_runs_its_session_there() {
         }
     };
     assert_eq!(revoked, json!({"type": "refused", "reason": "revoked"}));
-    // The phone closes its end once it read that, as its app does, so nobody
-    // is left to be told.
-    drop(socket);
+    // The phone says it read that, as its app does, so nobody is left to be
+    // told, and the computer closes its end.
+    socket.confirm().await;
+    assert_eq!(next_frame(&mut socket).await, None);
     // With no phone left the door closes with the relay link.
     door_closed(port).await;
     daemon.running.mobile.reconcile().await;
@@ -1156,6 +1171,7 @@ async fn phones_are_capped_and_revoked() {
     while let Some(frame) = next_frame(&mut socket).await {
         if frame["type"] == "refused" {
             revoked = Some(frame);
+            socket.confirm().await;
         }
     }
     assert_eq!(

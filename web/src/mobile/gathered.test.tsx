@@ -262,7 +262,6 @@ it("offers no gathered view on a computer whose build offers no connections betw
   expect(opened).toEqual([]);
 });
 
-// B56, D-57: a phone paired with one computer opens as it did, with no computer row and no other connection.
 // Operator 2026-12-22: a computer that let the phone go is not one that is switched off.
 it("keeps a line for a computer that let this phone go, with the press that pairs it again, on 모든 기기 and under the one list left", async () => {
   pair(MAC, MINI, PC);
@@ -280,8 +279,12 @@ it("keeps a line for a computer that let this phone go, with the press that pair
   expect([...container.querySelectorAll("[data-phone-host-line]")].map((one) => one.getAttribute("data-phone-host-room"))).toEqual([MINI.room, PC.room]);
   await act(async () => container.querySelector<HTMLElement>(`[data-phone-host-reconnect="${MINI.room}"]`)!.click());
   expect(assign).toHaveBeenCalledWith("/?add=1");
+  // The sample's screens are of no computer of this phone.
+  await act(async () => patch({ demo: true }));
+  expect(container.querySelector("[data-phone-host-line]")).toBeNull();
 });
 
+// B56, D-57: a phone paired with one computer opens as it did, with no computer row and no other connection.
 it("keeps a phone paired with one computer on that computer's own list", async () => {
   pair(MAC);
   const { watch, opened } = watcher();

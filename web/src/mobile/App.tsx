@@ -239,6 +239,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const scope = usePhone((s) => s.listScope);
   const bots = usePhone((s) => s.bots);
   const usage = usePhone((s) => s.usage);
+  const demo = usePhone((s) => s.demo);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
   const { hosts, computers, revoked, activeRoom, presence, retrying, line: deviceLine } = useDeviceLine(hosted, gathered);
   // A notice of a line that is no agent's stands while its own frame lists it whole (PRD Hide Bot 2 B37, mission-126), and an
@@ -312,9 +313,9 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
         {groups && omitted > 0 ? (
           <p className="px-xl py-md text-body text-muted-foreground" data-phone-agents-omitted={omitted}>{t("mobile.omitted", { count: omitted })}</p>
         ) : null}
-        {/* The last computer left to gather from shows its own list; the one that let this phone go still says so under it. */}
-        {hosted && !computers ? <HostLines lines={revoked.map((host) => ({ host, line: "revoked" }))} /> : null}
       </div>}
+      {/* The last computer left to gather from shows its own list; the one that let this phone go still says so under it. */}
+      {hosted && !demo && !computers ? <HostLines lines={revoked.map((host) => ({ host, line: "revoked" }))} /> : null}
       <TabBar active="agents" />
       <StartSheet />
     </main>

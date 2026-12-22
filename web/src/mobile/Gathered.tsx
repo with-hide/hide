@@ -248,7 +248,9 @@ export function GatheredList({ hosts, revoked, activeRoom, dim, presence }: { ho
   const omittedHere = usePhone((s) => s.agentsOmitted);
   const unreachable = usePhone((s) => !s.connected && s.away === "unreachable");
   const here = hosts.find((host) => host.room === activeRoom);
+  // One that just said it let this phone go is still among `hosts` until its credential is gone from the phone.
   const others = hosts.filter((host) => host.room !== activeRoom && !presence[host.room]?.revoked);
+  const letGo = [...hosts.filter((host) => presence[host.room]?.revoked), ...revoked];
   const listed = others.filter((host) => presence[host.room]?.gathered);
   const gathered = gatherGroups([
     ...(here && groups ? [{ host: here, here: true, groups }] : []),
@@ -293,7 +295,7 @@ export function GatheredList({ hosts, revoked, activeRoom, dim, presence }: { ho
       const line = hostLine(presence[host.room]);
       return line ? [{ host, line }] : [];
     }),
-    ...revoked.map((host) => ({ host, line: "revoked" as const })),
+    ...letGo.map((host) => ({ host, line: "revoked" as const })),
   ];
   // 내 차례 counts what every computer's core counts there; what a computer's frames did not carry stands as one dim line of its own.
   const beyond = [

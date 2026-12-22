@@ -283,7 +283,13 @@ impl Phones {
                 }),
         );
         let over = ended.len().saturating_sub(MAX_ENDED);
-        ended.drain(..over);
+        if over > 0 {
+            ended.drain(..over);
+            hide_core::diagnostic!(serde_json::json!({
+                "component": "mobile_phone", "kind": "phone.revoke_untold", "reason": "ended_limit",
+                "count": over,
+            }));
+        }
     }
 
     /// The first start after an older build, which let phones go without
@@ -308,8 +314,8 @@ impl Phones {
         self.forget_ended(|ended| ended.id == id)
     }
 
-    /// The phone that dialed with this credential was refused, and so heard.
-    pub fn refused_credential(&mut self, credential: &str) -> bool {
+    /// The same of the phone that dialed with this credential.
+    pub fn credential_heard_goodbye(&mut self, credential: &str) -> bool {
         let offered = credential_hash(credential);
         self.forget_ended(|ended| {
             ended
@@ -320,8 +326,20 @@ impl Phones {
     }
 
     /// Drops the ended phones whose seven days to be told are over. True when
-    /// any was, since the relay link may have run for it alone.
+    /// any was, since the relay link may have run for it alone. One ended
+    /// later than now was written by a clock since put back: its seven days
+    /// start now, or the link would wait until that clock's time came.
     pub fn drop_late_goodbyes(&mut self, now_ms: u64) -> bool {
+        let mut ahead = false;
+        for ended in self.file.ended.iter_mut().flatten() {
+            if ended.ended_at_ms > now_ms {
+                ended.ended_at_ms = now_ms;
+                ahead = true;
+            }
+        }
+        if ahead {
+            self.save();
+        }
         self.forget_ended(|ended| !waits(ended, now_ms))
     }
 
@@ -815,9 +833,9 @@ mod tests {
         for credential in [&credential, &late] {
             assert!(phones.authenticate(credential).is_none());
         }
-        assert!(!phones.refused_credential("no phone of this computer"));
-        assert!(phones.refused_credential(&credential));
-        assert!(!phones.refused_credential(&credential));
+        assert!(!phones.credential_heard_goodbye("no phone of this computer"));
+        assert!(phones.credential_heard_goodbye(&credential));
+        assert!(!phones.credential_heard_goodbye(&credential));
         // The other one is still waited for, until its own week is over.
         let over = INACTIVE_REVOKE_MS + GOODBYE_MS;
         assert!(phones.owes_goodbye(over - 1));
@@ -826,6 +844,28 @@ mod tests {
         assert!(phones.drop_late_goodbyes(over));
         let file = std::fs::read_to_string(store::phones_path(dir.path())).unwrap();
         assert!(!file.contains(&credential_hash(&late)));
+    }
+
+    /// The newest sixteen are waited for; the one let go longest ago is
+    /// forgotten first. A wait written by a clock since put back ends a week
+    /// from now, not from that clock's time.
+    #[test]
+    fn who_is_waited_for_is_bounded_in_number_and_in_time() {
+        let (_dir, mut phones) = phones();
+        let ahead = 1000 * GOODBYE_MS;
+        let mut credentials = Vec::new();
+        for _ in 0..=MAX_ENDED {
+            let (code, _) = phones.new_code(0);
+            let (phone, credential) = phones.pair(&code, UA, 0).unwrap();
+            phones.revoke(&phone.id, ahead);
+            credentials.push(credential);
+        }
+        assert!(!phones.credential_heard_goodbye(&credentials[0]));
+        assert!(phones.credential_heard_goodbye(&credentials[1]));
+        assert!(!phones.drop_late_goodbyes(5));
+        assert!(phones.owes_goodbye(5 + GOODBYE_MS - 1));
+        assert!(phones.drop_late_goodbyes(5 + GOODBYE_MS));
+        assert!(!phones.credential_heard_goodbye(&credentials[2]));
     }
 
     /// An older build kept no record of the phones it let go: a computer that
@@ -843,7 +883,7 @@ mod tests {
         assert!(!phones.owes_goodbye(0), "no relay identity a phone knows");
         phones.owe_older_goodbyes(true, 10);
         assert!(phones.owes_goodbye(10));
-        assert!(!phones.refused_credential("anyone"));
+        assert!(!phones.credential_heard_goodbye("anyone"));
         let mut again = Phones::load(path);
         again.owe_older_goodbyes(true, 10 + GOODBYE_MS);
         assert!(!again.owes_goodbye(10 + GOODBYE_MS));

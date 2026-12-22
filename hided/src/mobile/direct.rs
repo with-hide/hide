@@ -211,10 +211,7 @@ pub async fn serve(mut socket: WebSocket, mobile: Arc<Mobile>) {
                     }
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-                _ => {
-                    mobile.peer_left(Road::Direct.connection_id(connection));
-                    break;
-                }
+                _ => break,
             },
             sent = output.recv() => match sent {
                 Some(relay::Output::Frame { bytes, .. }) => {

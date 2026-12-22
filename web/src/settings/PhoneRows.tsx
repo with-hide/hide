@@ -46,8 +46,8 @@ export function PhoneGroup({ actions, pairing, onPair, onPairingClose }: { actio
       </Group>
     );
   }
-  // With no phone the link may still run, for a bot connection or to tell a revoked phone so: its trouble is no phone's.
-  const problem = mobile.phones.length > 0 ? phoneProblem(mobile, t) : null;
+  // With no phone that can connect the link may still run, for a bot connection or to tell a revoked phone so: its trouble is no phone's.
+  const problem = mobile.phones.some((row) => !row.rescan) ? phoneProblem(mobile, t) : null;
   const phone = (id: string | null) => (id === null ? null : (mobile.phones.find((row) => row.id === id) ?? null));
   const renamed = phone(renaming);
   const shown = phone(details);

@@ -582,7 +582,6 @@ async fn serve_link(
                             }
                         }
                         ServerMessage::PeerLeft { connection } => {
-                            mobile.peer_left(Road::Relay.connection_id(connection));
                             if let Some(peer) = peers.remove(&connection) { peer.task.abort(); }
                             None
                         }

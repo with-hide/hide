@@ -32,7 +32,7 @@ The default transport is `mobile/relay.rs`: one outbound WebSocket to `wss://rel
 The supervisor owns that socket and at most eight peer tasks; the link ends once its last peer task has closed and the relay is no longer wanted (no paired phone, QR window closed, no relay-joined bot connection or live bot invite remaining, and no revoked phone left to tell), and closing the move gate or shutting down cancels it and joins its peer tasks.
 The relay state the shell reads is the link's own (off, connecting, connected, retrying, refused, or keys that could not be made), never whether it is wanted: a link decides to end and turns off under the one lock a QR request reads (`Mobile::release_relay`), so a QR window opened again while the link it kept up still runs gets its code on that link.
 Each peer has eight inbound frames, and the link has a shared 32-frame outbound queue; a full queue closes the affected peer with a content-free diagnostic.
-Encrypted data and its routing close share that queue so the final refusal always precedes close.
+Encrypted data and its routing close share that queue so the final refusal always precedes close, and a refused phone has up to three seconds to confirm it read why before that close is sent, since the relay closes a phone ahead of what it still holds for it.
 Admission and sends have ten-second deadlines; each phone has one ten-second budget from arrival through Noise and its first credential message, and an unauthenticated connection never takes a paired-phone slot.
 The link pings every twenty seconds and closes after sixty seconds without a response.
 Each Noise receiver polls `check_timeout` once per second even without input; a ciphertext authentication failure, replay or unfinished chunk assembly closes only that phone and logs no content.
@@ -145,7 +145,8 @@ A phone an older build paired through the `/m/` page can no longer connect, sinc
 A phone keeps at most two connections, the oldest closed first, a connection that answers no ping for 45 seconds is closed and recorded as `phone.silent`, and one whose frame cannot leave within ten seconds is closed and recorded as `phone.stalled`.
 A phone away for seven days is revoked at start, by an hourly sweep and when it next connects, and a revoke, manual or automatic, drops the credential and the subscription in one write and closes that phone's connection.
 A revoked phone that has not heard it is kept as its id, credential hash and end time (`ended` in `phones.json`, at most sixteen, `Phones::owes_goodbye`), and the relay socket stays wanted for it for up to seven days, since a device absent from its room reads to the phone as switched off.
-It is dropped when the phone dials with that credential and the refusal left, or when a phone revoked while connected closes its end within three seconds of the refusal; it lets nothing in, opens no direct door and does not keep `hided` running.
+It is dropped once the phone says it read the refusal, on the dial it was refused at or on the connection it was revoked on (`phone::refuse`, [Who paces what](../../relay-protocol/routing.md#who-paces-what)); a socket that merely closed proves nothing and the wait goes on.
+It lets nothing in, opens no direct door and does not keep `hided` running.
 A computer whose `phones.json` an older build wrote kept no such record: with relay keys and no phone left it waits seven days once, for whoever they were.
 The wait is bounded because each link takes one of the relay's 1,536 connections; a phone that stays away longer reads the computer as 연결 안 됨 until it is paired again or removed.
 
