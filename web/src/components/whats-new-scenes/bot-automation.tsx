@@ -111,7 +111,7 @@ export function BotAutomationScene({ at }: SceneProps) {
     id: `desk:${thread.number}:${thread.ask.item}`, thread: thread.number, title: name, since_unix_ms: thread.ask.at_ms, automation: true, folds: true,
     what: { kind: "question", question: thread.ask.question, choices: thread.ask.choices ?? [], writes: false },
   } satisfies DeskCheck] : [])), [automations]);
-  const tray = useChecksTray({ checks, folded: false, onToggle: noop, answering: null, presses: NO_CHECK_PRESSES });
+  const tray = useChecksTray({ checks, conversation: TALK, folded: false, onToggle: noop, answering: null, presses: NO_CHECK_PRESSES });
   const night = at >= NIGHT && at < MORNING;
   return (
     <div className="relative flex aspect-[2/1] flex-col overflow-hidden bg-background text-foreground" data-whats-new-scene="bot-automation" data-scene-beat={beatOf(at)} aria-hidden inert>

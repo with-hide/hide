@@ -235,7 +235,7 @@ function useChecks(botId: string, conversation: number | null, last: number | nu
     },
   };
   const tray = useChecksTray({
-    checks, folded, onToggle: () => actions.deskChecksFold(botId, !folded), answering, presses,
+    checks, conversation, folded, onToggle: () => actions.deskChecksFold(botId, !folded), answering, presses,
     missionCard: (mission, thread) => <MissionCheckCard id={mission} thread={thread} actions={room.parts} />,
   });
   return {

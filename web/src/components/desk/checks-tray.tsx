@@ -50,8 +50,10 @@ const MOST = "max-h-[min(calc(12lh+var(--spacing-lg)),40dvh)]";
 const TOUCH = "min-h-(--size-touch-target)";
 
 /** The part as the tray over the box holds it (`ThreadAsks`' `over`); null with nothing waiting and nothing just put away. */
-export function useChecksTray({ checks, folded, onToggle, answering, missionCard, presses, size = "desk" }: {
+export function useChecksTray({ checks, conversation, folded, onToggle, answering, missionCard, presses, size = "desk" }: {
   checks: readonly DeskCheck[];
+  /** The main conversation itself, whose own questions go by the bot's name and no number. */
+  conversation: number | null;
   folded: boolean;
   onToggle: () => void;
   /** The check the box answers now, by id. */
@@ -89,8 +91,8 @@ export function useChecksTray({ checks, folded, onToggle, answering, missionCard
             return (
               <li key={line.id} className="min-w-0 not-first:border-t not-first:border-hairline">
                 {isAway(line.id) ? <AwayCheck text={line.text} phone={phone} onBack={() => bringBack(line.id)} />
-                  : check && line === shown ? <OpenCheck check={check} answering={answering === check.id} missionCard={missionCard} presses={presses} phone={phone} onAway={presses.onFold && check.folds ? () => putAway(line) : null} />
-                    : check ? <CheckRow check={check} text={line.text} phone={phone} onPress={() => setPicked(line.id)} /> : null}
+                  : check && line === shown ? <OpenCheck check={check} own={check.thread === conversation} answering={answering === check.id} missionCard={missionCard} presses={presses} phone={phone} onAway={presses.onFold && check.folds ? () => putAway(line) : null} />
+                    : check ? <CheckRow check={check} own={check.thread === conversation} text={line.text} phone={phone} onPress={() => setPicked(line.id)} /> : null}
               </li>
             );
           })}
@@ -112,18 +114,18 @@ function AwayCheck({ text, phone, onBack }: { text: string; phone: boolean; onBa
 }
 
 /** One of the rest: its question on one line, two on the phone, which a press opens. */
-function CheckRow({ check, text, phone, onPress }: { check: DeskCheck; text: string; phone: boolean; onPress: () => void }) {
+function CheckRow({ check, own, text, phone, onPress }: { check: DeskCheck; own: boolean; text: string; phone: boolean; onPress: () => void }) {
   const thread = checkThread(check);
   return (
     <RowButton className={cn("items-center gap-sm rounded-none px-md py-xs text-body", phone && TOUCH)} aria-expanded={false} onClick={onPress} data-desk-check-row={check.id}>
       <span aria-hidden="true" className="size-(--size-tab-status-dot) shrink-0 rounded-full bg-warning" />
       <span className={cn("min-w-0 flex-1 text-foreground", phone ? "line-clamp-2" : "truncate")}>{text}</span>
-      {thread !== null ? <span className="shrink-0 text-caption text-muted-foreground">#{thread}</span> : null}
+      {thread !== null && !own ? <span className="shrink-0 text-caption text-muted-foreground">#{thread}</span> : null}
     </RowButton>
   );
 }
 
-function OpenCheck({ check, answering, missionCard, presses, phone, onAway }: { check: DeskCheck; answering: boolean; missionCard?: (mission: string, thread: number) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
+function OpenCheck({ check, own, answering, missionCard, presses, phone, onAway }: { check: DeskCheck; own: boolean; answering: boolean; missionCard?: (mission: string, thread: number) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
   const { t, i18n } = useInterfaceTranslation();
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -174,7 +176,7 @@ function OpenCheck({ check, answering, missionCard, presses, phone, onAway }: { 
       <div className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
         {check.automation ? <AutoLineMark className="text-warning" /> : null}
         <Button variant="text-link" size="inline" className="min-w-0 gap-xxs text-caption" onClick={goes} disabled={thread === null && what.kind !== "automation_stopped"} data-desk-check-open={thread ?? "none"}>
-          <span className="min-w-0 truncate">{thread === null ? check.title : `#${thread} ${check.title}`}</span>
+          <span className="min-w-0 truncate">{thread === null || own ? check.title : `#${thread} ${check.title}`}</span>
           <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
         </Button>
         <span className="flex-1" />

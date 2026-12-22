@@ -1092,6 +1092,7 @@ describe("a bot's lasting conversation", () => {
     await open();
     await waits(question(TALK, 3, "어느 요일이 좋아요?"), question(TALK, 4, "누가 쓸까요?"));
     expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-ask-card]")].map((card) => card.dataset.deskAskCard)).toEqual(["over", "over"]);
+    expect(find("[data-desk-checks]")?.textContent, "the conversation's number is Hide's own").not.toContain(`#${TALK}`);
     await press(`[data-desk-check-row='desk:${TALK}:4']`);
     await press("[data-desk-check-act='write']");
     await type(CENTRE, "내가 쓸게");

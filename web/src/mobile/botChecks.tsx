@@ -97,6 +97,6 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
       foldAsk(id, status);
     } : undefined,
   };
-  const tray = useChecksTray({ checks, folded: !open, onToggle: toggle, answering, presses, size: "phone" });
+  const tray = useChecksTray({ checks, conversation, folded: !open, onToggle: toggle, answering, presses, size: "phone" });
   return { tray, own, answered: answered.length > 0 ? <div className="flex min-w-0 flex-col gap-sm px-lg pt-md pb-sm"><AnsweredHereMessages answered={answered} onThread={(thread) => openThread(bot.id, thread)} /></div> : null };
 }

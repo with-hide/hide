@@ -1531,7 +1531,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   const writers = built.rows.map((row, index) => {
     const by = writerOf(row);
     // A message after another's lines heads itself, so the lines never read as its own.
-    return by && index > 0 && under[index - 1] !== null && by.message === undefined ? { ...by, apart: true } : by;
+    // So does one that names the threads whose results it tells.
+    return by && index > 0 && ((under[index - 1] !== null && by.message === undefined) || over[index] !== null) ? { ...by, apart: true } : by;
   });
   const groups = messageGroups(writers, (one) => one);
   // The time a day's line stands by, over the first row of a message written on another day than the message before it.
@@ -1692,7 +1693,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         // A talk that used its count up asks in its starting bot's name, `3번 더` on its newest question (PRD bot-to-bot-talk 4).
       {
         if (asked.has(item.id) && !item.answer && !item.replaced && !questionFolded(item, actions.questionFold)) {
-          return <div className="px-lg py-xs"><BotAskOver question={item.screen === undefined ? item.question : askedParts(item.question).line} size={size === "phone" ? "touch" : "compact"} /></div>;
+          return <div className="py-xs"><BotAskOver question={item.screen === undefined ? item.question : askedParts(item.question).line} size={size === "phone" ? "touch" : "compact"} /></div>;
         }
         const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={askedBy(item) || bot?.name || posts?.bot || undefined} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
         // Standing alone between messages, it takes the messages' inset.
