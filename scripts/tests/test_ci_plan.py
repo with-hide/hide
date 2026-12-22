@@ -1126,13 +1126,18 @@ def pr_jobs():
 INCLUDE_MACOS = r"include-macos: \$\{\{ needs\.plan\.outputs\.macos == 'true' \}\}"
 
 
+def matrix_runners(jobs):
+    """How many runners each of a called workflow's jobs takes: one for each entry of its matrix."""
+    matrices = {name: job.get("strategy", {}).get("matrix", {}) for name, job in jobs.items()}
+    return {name: len(matrix.get("shard") or matrix.get("include") or [None]) for name, matrix in matrices.items()}
+
+
 def runner_jobs(block):
     """How many runner jobs one `pr.yml` job starts: a reusable workflow starts its own."""
     called = re.search(r"uses: \./\.github/workflows/((?:rust|windows-check)\.yml)", block)
     if called:
         # The builds, their test shards and prepared tests, and what runs beside them.
-        matrices = [job.get("strategy", {}).get("matrix", {}) for job in workflow_jobs(called.group(1)).values()]
-        return sum(len(matrix.get("shard") or matrix.get("include") or [None]) for matrix in matrices)
+        return sum(matrix_runners(workflow_jobs(called.group(1))).values())
     if "uses: ./.github/workflows/web-e2e.yml" in block:
         shards = int(re.search(r"\n      shards: (\d+)", block).group(1))
         # Parallel daemon and web builds precede more than one shard, unless
@@ -1402,10 +1407,9 @@ class Workflows(unittest.TestCase):
         held = {}
         for name, job in chosen.items():
             held[name] = runner_jobs(blocks[name])
-            if job.get("uses") == "./.github/workflows/rust.yml":
-                called = workflow_jobs("rust.yml")
-                held[name] = widest(called, {one: len(body.get("strategy", {}).get("matrix", {}).get("shard", [None]))
-                                             for one, body in called.items()})
+            if name in ("rust", "windows-check"):
+                called = workflow_jobs(PurePosixPath(job["uses"]).name)
+                held[name] = widest(called, matrix_runners(called))
             elif job.get("uses") == "./.github/workflows/repeat-run.yml":
                 # Each leg runs only for what changed, the web specs on every
                 # shard a plan may take; the verdict waits for them all.
@@ -1702,6 +1706,8 @@ class WindowsCheckLane(unittest.TestCase):
         self.assertEqual([re.search(r"/(\w+)\.tar\.zst", step["run"])[1] for step in runs], list(parts))
         for step in runs:
             self.assertIn("--partition 'slice:${{ matrix.shard }}/%d'" % len(shards), step["run"])
+        # Beside the unit suites' two; the runners are every pull request's.
+        self.assertEqual(widest(self.jobs, matrix_runners(self.jobs)), 7)
         # The second archive's tests run whatever the first's answered.
         self.assertEqual(runs[1]["if"], "${{ !cancelled() && steps.fetch.outcome == 'success' }}")
 
