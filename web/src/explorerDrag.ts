@@ -15,7 +15,10 @@ export function beginExplorerDrag(item: ExplorerDrag, source: HTMLElement): void
   }, { once: true });
 }
 
-/** The same quoted spelling as terminal file attachments, without Enter. */
+/**
+ * The text a dragged path types into a terminal, a space after it and no Enter: the spelling every attached file's path has,
+ * whose one rule is `typed_path` in `hide-shell/src/quote.rs`.
+ */
 export function terminalPathText(path: string): string {
   const control = Array.from(path).some((character) => {
     const code = character.codePointAt(0)!;
@@ -23,6 +26,9 @@ export function terminalPathText(path: string): string {
   });
   if (path.length > 4096 || !/^(?:\/|[A-Za-z]:\/)/.test(path) || control) {
     throw new Error("invalid_path");
+  }
+  if (/^(?:\/\/|[A-Za-z]:)/.test(path)) {
+    return /["$`\u201C-\u201E]/.test(path) ? `'${path.replace(/['\u2018-\u201B]/g, "$&$&")}' ` : `"${path}" `;
   }
   return `"${path.replace(/[\\"$`]/g, "\\$&")}" `;
 }

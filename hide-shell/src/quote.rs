@@ -12,7 +12,8 @@
 //! commands (`hide-agent-hooks`), the core's own engine's start and resume
 //! lines (`hide-core`, `engine/own/shell_line.rs`) and the notice a node's
 //! pane prints before its shell (`hide-node`), and the word of a Windows
-//! command line a program run directly reads back (`windows_argument`).
+//! command line a program run directly reads back (`windows_argument`), and
+//! the path of a file typed into a pane, whoever reads it ([`typed_path`]).
 //! Whether a word may stay bare is each caller's own rule; the escaping
 //! inside the quotes is decided here.
 
@@ -88,9 +89,57 @@ pub fn windows_argument(value: &str) -> String {
     quoted
 }
 
+/// `path`, an absolute path, as Hide types it into a pane, in quotes. Who
+/// reads it is not known: a shell, or an agent whose input takes the text as
+/// it is. So the quotes are picked by the path alone, for the system that
+/// spells it, a device's included.
+///
+/// A Windows path stands as it is in double quotes: `\` escapes nothing for
+/// PowerShell, cmd.exe or an agent, and Git Bash keeps it before a letter
+/// (only a share's leading `\\\\` reads there as one). One that holds a
+/// character PowerShell or Git Bash reads inside double quotes (`$`,
+/// `` ` ``, a typographic quote) stands in single quotes, so nothing in a
+/// file's name ever runs; cmd.exe alone has no such quotes. A path that
+/// starts with one `/` is a POSIX shell's double-quoted word.
+///
+/// The Explorer's drag writes the same text in the page
+/// (`terminalPathText` in `web/src/explorerDrag.ts`), and a conversation
+/// reads the files of a message back from it (`attachedOf` in
+/// `web/src/deskComposer.ts`).
+pub fn typed_path(path: &str) -> String {
+    if is_windows_path(path) {
+        return if path
+            .chars()
+            .any(|ch| matches!(ch, '$' | '`') || POWERSHELL_DOUBLE_QUOTES.contains(&ch))
+        {
+            crate::Syntax::PowerShell.single_quoted(path)
+        } else {
+            format!("\"{path}\"")
+        };
+    }
+    let mut quoted = String::from("\"");
+    for ch in path.chars() {
+        if matches!(ch, '\\' | '"' | '$' | '`') {
+            quoted.push('\\');
+        }
+        quoted.push(ch);
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// Whether an absolute path is a Windows one, on a drive or a share, in
+/// either separator.
+fn is_windows_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with(r"\\")
+        || path.starts_with("//")
+        || (bytes.first().is_some_and(u8::is_ascii_alphabetic) && bytes.get(1) == Some(&b':'))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::windows_argument;
+    use super::{typed_path, windows_argument};
     use crate::Syntax;
 
     #[test]
@@ -103,6 +152,31 @@ mod tests {
         assert_eq!(windows_argument("dir\\ x\\"), "\"dir\\ x\\\\\"");
         assert_eq!(windows_argument("C:\\no space\\"), "\"C:\\no space\\\\\"");
         assert_eq!(windows_argument("C:\\x\\"), "C:\\x\\");
+    }
+
+    /// with-hide/hide#4376: the same cases are held for the page's copy in
+    /// `web/src/explorerDrag.test.ts`.
+    #[test]
+    fn a_windows_path_is_typed_as_windows_spells_it_and_nothing_in_a_name_runs() {
+        for (path, typed) in [
+            (r"C:\Users\RUNNER~1\한글 it's.png", r#""C:\Users\RUNNER~1\한글 it's.png""#),
+            ("C:/work/한글 파일.txt", r#""C:/work/한글 파일.txt""#),
+            (r"\\server\share\a b.txt", r#""\\server\share\a b.txt""#),
+            (r"C:\a\$(calc) `x`.png", r"'C:\a\$(calc) `x`.png'"),
+            (r"C:\a\it's $5.png", r"'C:\a\it''s $5.png'"),
+            ("C:/a/\u{201C}b\u{201D}.png", "'C:/a/\u{201C}b\u{201D}.png'"),
+            ("//wsl$/Ubuntu/a.txt", "'//wsl$/Ubuntu/a.txt'"),
+        ] {
+            assert_eq!(typed_path(path), typed);
+        }
+    }
+
+    #[test]
+    fn a_path_from_the_root_is_a_posix_double_quoted_word() {
+        assert_eq!(
+            typed_path("/tmp/한글's $HOME `echo` \\\".png"),
+            "\"/tmp/한글's \\$HOME \\`echo\\` \\\\\\\".png\""
+        );
     }
 
     #[test]

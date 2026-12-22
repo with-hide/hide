@@ -107,11 +107,12 @@ pub(crate) fn remove_staged(link: &dyn crate::node_access::NodeLink, request_id:
 /// One 20 MiB file across a device's link.
 const STAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The staged files as a terminal receives them, one shell-quoted path each,
-/// in file order. The pane's node pastes each one to the pane's holder, which
-/// alone knows whether the program turned bracketed paste on. A destination
-/// on a device is that device's path, spelled with `/` whatever system the
-/// core runs on; a local one is this machine's own.
+/// The staged files as a terminal receives them, one quoted path each
+/// (`hide_shell::quote::typed_path`), in file order. The pane's node pastes
+/// each one to the pane's holder, which alone knows whether the program
+/// turned bracketed paste on. A destination on a device is that device's
+/// path, spelled with `/` whatever system the core runs on; a local one is
+/// this machine's own.
 pub(crate) fn quoted_paths(paths: &[String], on_device: bool) -> Result<Vec<String>, String> {
     if paths.is_empty() || paths.len() > MAX_FILES {
         return Err("Choose between 1 and 8 regular files.".to_owned());
@@ -128,15 +129,7 @@ pub(crate) fn quoted_paths(paths: &[String], on_device: bool) -> Result<Vec<Stri
         {
             return Err("The attachment destination is not a safe absolute path.".to_owned());
         }
-        let mut value = String::from("\"");
-        for character in path.chars() {
-            if "\\\"$`".contains(character) {
-                value.push('\\');
-            }
-            value.push(character);
-        }
-        value.push('"');
-        quoted.push(value);
+        quoted.push(hide_shell::quote::typed_path(path));
     }
     Ok(quoted)
 }
