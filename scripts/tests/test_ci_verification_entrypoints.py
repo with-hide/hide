@@ -185,8 +185,15 @@ if name == 'playwright' and '--list' in args:
         lane = yaml.safe_load((ROOT / ".github/workflows/windows-check.yml").read_text())["jobs"]
         steps = [step for job in lane.values() for step in job["steps"]]
         # The web shell suite is dealt over the job's two shards (issue #3458).
-        for package, name, args in (("web", "Web shell unit suite", ["run", "--shard=1/2"]),
-                                    ("desktop", "Desktop app unit suite", ["run"])):
+        # The JUnit report is what the job's own report steps read, and the web
+        # suite keeps the reporters its config names.
+        config = (ROOT / "web/vite.config.ts").read_text()
+        self.assertIn('reporters: ["default", "./e2e/unit-failure-reporter.ts"],', config)
+        junit = ["--reporter=junit", "--outputFile.junit=unit-report.xml"]
+        for package, name, args in (
+                ("web", "Web shell unit suite",
+                 ["run", "--shard=1/2", "--reporter=default", "--reporter=./e2e/unit-failure-reporter.ts", *junit]),
+                ("desktop", "Desktop app unit suite", ["run", "--reporter=default", *junit])):
             with self.subTest(package=package):
                 self.record.unlink(missing_ok=True)
                 result = self.workflow_step("windows-check.yml", "web", name, WEB_UNIT_SHARD="1/2")

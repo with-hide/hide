@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
 """Turn one CI run's test outcomes into GitHub issues.
 
-Playwright and cargo-nextest retry a failed test once in CI. Each lane's report
-step reads its tool's own report (Playwright's JSON, nextest's JUnit):
+Playwright and cargo-nextest retry a failed test once in CI; Vitest retries
+nothing. Each lane's report step reads its tool's own report (Playwright's
+JSON, nextest's or Vitest's JUnit):
 
 - a test that passes the retry is flaky, and the run passes. The step files it
   as an issue labelled `quarantine` with a seven-day deadline, or adds the run
   to the open issue that already tracks it;
 - a test that fails the retry too failed the lane. The step writes it on the
   job as an error annotation titled `Failed test`, with the test's file and
-  line and its name on the first line of the message, and files nothing: the
-  annotations are the record the nightly report reads, and the run's summary
-  page shows the names.
+  line and its name on the first line of the message: the annotations are the
+  record the nightly report reads, and the run's summary page shows the names.
+  On main's push run it also files the test as a flaky one is filed, since no
+  pull request is there to answer for it; on any other run it files nothing.
+
+An excerpt says what the test was doing, not only how it ended: a timed-out
+Playwright test's carries every error and the last steps its trace kept, and a
+JUnit case that names no message carries the end of the test's own output.
 
     ci-flaky-report.py --suite web --playwright web/e2e-report.json
+    ci-flaky-report.py --suite web --junit web/unit-report.xml
     ci-flaky-report.py --suite rust --junit target/nextest/ci/junit.xml
 
 The nightly performance lane has no tests and no retry: its judge, in
@@ -62,7 +69,7 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 import sys
@@ -80,6 +87,10 @@ FLAKE_GUIDANCE = (
     "Fix the cause or show why coverage is preserved or no longer needed. "
     "If unsure, keep the check in its required lane and record what remains unresolved."
 )
+# A lane whose run on main failed more tests than this broke as a whole: one
+# issue lists them. In the 60 red push runs of 2026-12-13 to 22 no job named
+# more than three.
+MAIN_FAILURES = 3
 # A run with more flaky tests than this is a broken environment, not flakiness;
 # the rest are counted in the log, not filed.
 MAX_PER_RUN = 20
@@ -102,6 +113,15 @@ MATCH_PREFIX = 20
 # goes to a public page. (The literals are split so the workstation-identity
 # check does not read this line as one.)
 HOME = re.compile(r"(/Users" r"/|/home" r"/|[A-Za-z]:\\Users" r"\\)[^/\\\s]+")
+# An excerpt keeps this much of a longer text, HEAD of it from its start, where
+# an error says what failed, and the rest from its end, where a test's output
+# and its last steps say what it was doing.
+EXCERPT = 2000
+HEAD = 600
+CUT = "\n[...]\n"
+LAST_STEPS = 6
+# A trace's list of steps past this is not read.
+TRACE_BYTES = 16 * 1024 * 1024
 TOKEN = re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
 
 # The annotation a lane writes for a test that failed its retry too, and the
@@ -171,6 +191,50 @@ INFRA_STEP = re.compile(
 RUNNER_STEP = "(runner)"
 
 
+def last_steps(attachments):
+    """The last steps a timed-out test started, from the trace its attempt kept.
+
+    A trace is a zip whose `test.trace` holds one JSON event a line: `before`
+    and `after` for each step, times in milliseconds on one clock, and `error`
+    where the test ran out of time. What starts after that is teardown.
+    """
+    path = next((item.get("path") for item in attachments if item.get("name") == "trace"), None)
+    if not path or not Path(path).is_file():
+        return ""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            if archive.getinfo("test.trace").file_size > TRACE_BYTES:
+                return "(the trace is too large to read its last steps)"
+            events = [json.loads(line) for line in archive.read("test.trace").decode("utf-8").splitlines()]
+        start = next(event["monotonicTime"] for event in events if event["type"] == "context-options")
+        steps, ended = [], set()
+        for event in events:
+            if event["type"] == "error":
+                break
+            if event["type"] == "before":
+                steps.append(event)
+            elif event["type"] == "after":
+                ended.add(event["callId"])
+        lines = []
+        for step in steps[-LAST_STEPS:]:
+            line = " ".join(f"{(step['startTime'] - start) / 1000:.1f}s {step['title']} {step.get('subtitle') or ''}".split())
+            for called in (step.get("stack") or [])[:1]:
+                # A Windows runner writes its paths with backslashes.
+                line += f" ({PureWindowsPath(called['file']).name}:{called['line']})"
+            lines.append(line if step["callId"] in ended else f"{line}, unfinished")
+    except (OSError, KeyError, ValueError, StopIteration, zipfile.BadZipFile) as error:
+        return f"(the trace could not be read: {type(error).__name__}: {error})"
+    return "Last steps:\n" + "\n".join(lines)
+
+
+def playwright_error(result):
+    """Every error of an attempt; a test out of time names the pending action in its second, or none."""
+    errors = [error.get("message", "") for error in result.get("errors") or [result.get("error") or {}]]
+    if result.get("status") == "timedOut":
+        errors.append(last_steps(result.get("attachments") or []))
+    return "\n\n".join(filter(None, errors))
+
+
 def playwright_tests(report, suite, status):
     found = []
 
@@ -187,7 +251,7 @@ def playwright_tests(report, suite, status):
                     "file": f"{suite}/e2e/{spec['file']}",
                     "line": spec.get("line"),
                     "name": " > ".join(trail + [spec["title"]]),
-                    "error": (result.get("error") or {}).get("message", ""),
+                    "error": playwright_error(result),
                 })
         for child in node.get("suites", []):
             walk(child, trail + [child["title"]])
@@ -205,10 +269,21 @@ def playwright_failed(report, suite):
     return playwright_tests(report, suite, "unexpected")
 
 
-def nextest_error(node):
-    # A hang ended by the profile's slow-timeout has no text or message, only
-    # its type ("test timeout").
-    return (node.text or "").strip() or node.get("message") or node.get("type") or ""
+def junit_error(node, case):
+    """What a failed attempt said, with its own output when it said only how it ended.
+
+    nextest writes a hang ended by the profile's slow-timeout, or an exit whose
+    output it found no message in, as a type alone ("test timeout"), and Vitest
+    a hang as the timeout it reached. The output of an attempt that a retry
+    followed is inside it; the case's own is the last attempt's.
+    """
+    error = (node.text or "").strip() or node.get("message") or node.get("type") or ""
+    if error != node.get("type") and "Test timed out in " not in error.partition("\n")[0]:
+        return error
+    attempt = case if node.tag in ("failure", "error") else node
+    outputs = ((label, (attempt.findtext(name) or "").strip())
+               for name, label in (("system-out", "Its output"), ("system-err", "Its error output")))
+    return "\n\n".join([error, *(f"{label}:\n{output}" for label, output in outputs if output)])
 
 
 def nextest_name(binary, test):
@@ -229,11 +304,12 @@ def nextest_flaky(root):
         if flake is None:
             flake = case.find("flakyError")
         if flake is not None:
-            found.append({"file": None, "name": nextest_name(case.get("classname"), case.get("name")), "error": nextest_error(flake)})
+            found.append({"file": None, "name": nextest_name(case.get("classname"), case.get("name")), "error": junit_error(flake, case)})
     return found
 
 
-def nextest_failed(root):
+def junit_failed(root, suite):
+    """Each failed test of a nextest report, or of a web or desktop unit suite's Vitest one."""
     found = []
     for case in root.iter("testcase"):
         failure = case.find("failure")
@@ -242,16 +318,12 @@ def nextest_failed(root):
         if failure is None:
             continue
         classname = case.get("classname") or ""
-        error = nextest_error(failure)
-        if error == failure.get("type"):
-            error = (case.findtext("system-err") or "").strip() or error
-        found.append({
+        if suite == "rust":
             # The crate's folder: nextest names a test by crate and binary, not file.
-            "file": classname.split("::")[0] or None,
-            "line": None,
-            "name": nextest_name(classname, case.get("name")),
-            "error": error,
-        })
+            where = {"file": classname.split("::")[0] or None, "name": nextest_name(classname, case.get("name"))}
+        else:
+            where = {"file": f"{suite}/{classname}", "name": plain(case.get("name"))}
+        found.append({**where, "line": None, "error": junit_error(failure, case)})
     return found
 
 
@@ -261,8 +333,11 @@ def plain(text):
 
 
 def clean(text):
-    text = HOME.sub(r"\1~", plain(text))
-    return TOKEN.sub("***", text).strip()[:600] or "(no message)"
+    """`text` as a public page may show it, inside a code block."""
+    text = TOKEN.sub("***", HOME.sub(r"\1~", plain(text))).replace("```", "'''").strip()
+    if len(text) > EXCERPT:
+        text = text[:HEAD] + CUT + text[HEAD + len(CUT) - EXCERPT:]
+    return text or "(no message)"
 
 
 def escape_data(text):
@@ -334,22 +409,40 @@ def label_of(test):
     return f"`{test['file']}` \"{test['name']}\"" if test["file"] else f"`{test['name']}`"
 
 
+def on_main(env):
+    """Whether this is main's push run. The nightly runs on main too, and its own report files its failures."""
+    return env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_REF") == "refs/heads/main"
+
+
+def main_failures(failed, suite):
+    """The failed tests of a lane's run on main as `report` files them, or the lane when it broke as a whole."""
+    # An issue names a nextest test without the crate's folder its annotation points at (`tracks`).
+    found = [{**test, "file": None if suite == "rust" else test["file"], "failed": True} for test in failed]
+    if len(found) <= MAIN_FAILURES:
+        return found
+    listed = "\n".join([f"{len(found)} tests failed:", *(label_of(test) for test in found)])
+    return [{"file": None, "name": f"{suite} suite: more than {MAIN_FAILURES} tests failed in one job", "error": listed, "failed": True}]
+
+
 def new_issue(test, system, facts, today):
+    failed = test.get("failed")
+    first = "The" if failed else "First attempt's"
     expires = (today + timedelta(days=EXPIRY_DAYS)).isoformat()
     return {
-        "title": f"Flaky test: {test['name']}"[:200],
+        "title": f"{'Fails on main' if failed else 'Flaky test'}: {test['name']}"[:200],
         "labels": [LABEL, "bug"],
         "body": (
             f"{test.get('marker', facts['marker'])}\n"
             + ("CI found this test flaky across job attempts at the same tested commit.\n\n" if test.get("history") else
+               "Main's push run failed on this test and passed no retry of it: a flaky test or a break a merge brought.\n\n" if failed else
                "CI found this test flaky: it failed, then passed on the one retry in the same job, so the run passed.\n\n")
             + f"- Test: {label_of(test)}\n- System: {system}\n"
             f"- First seen: {facts['run']} ({facts['change']}, commit {facts['sha']})\n- Expires: {expires}\n\n"
-            f"First attempt's failure:\n\n```\n{clean(test['error'])}\n```\n\n"
+            f"{first} failure:\n\n```\n{clean(test['error'])}\n```\n\n"
             f"{test.get('history', '')}"
             f"Record a decision by the expiry date. {FLAKE_GUIDANCE} "
             "A longer timeout, more retries or a lower expectation does not end this issue. "
-            "Each later flaky run adds a comment here.\n"
+            "Each later run it fails in adds a comment here.\n"
         ),
     }
 
@@ -357,7 +450,7 @@ def new_issue(test, system, facts, today):
 def comment(test, system, facts, expired):
     late = f"\n\nThis issue is past its expiry date. {FLAKE_GUIDANCE}" if expired else ""
     return (
-        f"{test.get('marker', facts['marker'])}\nFlaky again on {system}: {facts['run']} ({facts['change']}, commit {facts['sha']}).\n\n"
+        f"{test.get('marker', facts['marker'])}\n{'Failed on main, on' if test.get('failed') else 'Flaky again on'} {system}: {facts['run']} ({facts['change']}, commit {facts['sha']}).\n\n"
         f"```\n{clean(test['error'])}\n```\n\n{test.get('history', '')}{late}"
     )
 
@@ -417,9 +510,9 @@ def report(tests, system, env, call=gh, today=None, issues=ISSUE_REPOSITORY):
     today = today or date.today()
     facts = run_facts(env)
     if len(tests) > MAX_PER_RUN:
-        print(f"::warning::{len(tests)} flaky tests in one run; filing the first {MAX_PER_RUN}")
+        print(f"::warning::{len(tests)} tests to file in one run; filing the first {MAX_PER_RUN}")
     tracked = open_issues(issues, call)
-    lines = [f"### Flaky tests ({system})", ""]
+    lines = [f"### Tests filed ({system})", ""]
     for test in tests[:MAX_PER_RUN]:
         facts = {**facts, "sha": test.get("tested_sha", env.get("GITHUB_SHA", "unknown")[:12])}
         issue = tracking(tracked, test)
@@ -1118,7 +1211,7 @@ def main(argv=None):
     parser.add_argument("--suite", choices=("web", "desktop", "rust"))
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--playwright", type=Path, help="a Playwright JSON report")
-    source.add_argument("--junit", type=Path, nargs="+", help="cargo-nextest JUnit reports (a lane writes one per nextest run)")
+    source.add_argument("--junit", type=Path, nargs="+", help="JUnit reports: cargo-nextest's for the rust suite (a lane writes one per nextest run), Vitest's for web or desktop")
     source.add_argument("--measurement", type=Path, help="a performance lane's record, whose failures are annotated")
     parser.add_argument("--system", default=os.environ.get("RUNNER_OS", "unknown"))
     parser.add_argument("--history-record", type=Path, help="keep this job's checkout provenance and Playwright JSON")
@@ -1190,20 +1283,23 @@ def main(argv=None):
     else:
         roots = [ET.parse(path).getroot() for path in paths]
         tests = [test for root in roots for test in nextest_flaky(root)]
-        failed = [test for root in roots for test in nextest_failed(root)]
+        failed = [test for root in roots for test in junit_failed(root, args.suite)]
     annotate(failed)
     if not tests:
         print("no flaky test in this run")
-        return int(history_error)
-    if os.environ.get("GITHUB_OUTPUT"):
+    elif os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write("flaky=true\n")
+    if on_main(os.environ):
+        tests += main_failures(failed, args.suite)
+    if not tests:
+        return int(history_error)
     try:
         report(tests, args.system, os.environ, issues=args.issues_repo)
     except (RuntimeError, KeyError, ValueError) as error:
-        # The lane has passed and stays passed, so the unfiled tests go where a
-        # reader of the run sees them: the annotation and the job summary.
-        print(f"::warning::the flaky report failed, so {len(tests)} flaky test(s) are not filed: {error}")
+        # The lane's own result stands, so the unfiled tests go where a reader
+        # of the run sees them: the annotation and the job summary.
+        print(f"::warning::the flaky report failed, so {len(tests)} test(s) are not filed: {error}")
         summary(["### Flaky tests that were not filed", "", f"Filing failed: {error}", ""]
                 + [f"- {label_of(test)} ({args.system})" for test in tests])
         return 1

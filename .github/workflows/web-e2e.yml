@@ -504,11 +504,11 @@ jobs:
       - name: Keep the e2e run's logs
         # The daemon and PTY input logs behind a failed flow
         # (with the screenshots the specs take, under the same directory),
-        # and Playwright's own test-results: with no screenshot or trace
-        # option set that is the error-context page snapshot. The wire trace
-        # is on the step's stdout. A screen assertion alone cannot say which
-        # side moved. A flaky run keeps them too: its first attempt failed,
-        # and its issue has no other evidence of why.
+        # and Playwright's own test-results: a failed attempt's trace and its
+        # error-context page snapshot. The wire trace is on the step's
+        # stdout. A screen assertion alone cannot say which side moved. A
+        # flaky run keeps them too: its first attempt failed, and its issue
+        # has no other evidence of why.
         if: ${{ failure() || steps.flaky.outputs.flaky == 'true' }}
         uses: actions/upload-artifact@v7
         with:

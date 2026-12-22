@@ -95,7 +95,7 @@ Pull requests run no macOS job unless they change a macOS path (operator decisio
 So main's push run and the nightly are where a macOS-only or a Windows-only break first shows, and the operator accepted that it does.
 The failed jobs must all be jobs of one of those systems and checks that only aggregate their results: for macOS, `desktop e2e`, `os contract (macOS)`, or a `(macos)` leg of `vt`, `omp SDK` or `package`; for Windows, `windows check`, `windows e2e`, `windows desktop`, `windows wsl`, `agy contract (windows)`, or a `(windows)` leg of `relay protocol`, `os contract`, `vt`, `holder restart`, `omp SDK`, `agent journey`, `agent CLIs` or `package`.
 A Linux job failing in the same run keeps the freeze, and so does a run where both macOS and Windows jobs failed.
-Whoever merges records the failed run and opens a development issue for it (`gh issue create --repo with-hide/hide --label development`), and the fix, a revert or a forward fix as above, lands before the next release.
+CI files an issue for each test that failed the run ([docs/TESTING.md](../../docs/TESTING.md#flaky-tests)); whoever merges records the failed run and, for a failure that names no test, opens a development issue (`gh issue create --repo with-hide/hide --label development`), and the fix, a revert or a forward fix as above, lands before the next release.
 Windows and macOS checks keep running on main, and their failures remain failures for the owner to resolve.
 
 Before a stable or preview release, the exact tagged commit's full push/main `verify` must pass, Windows and macOS included, and all [release gates](#releases) must pass.
