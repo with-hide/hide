@@ -128,6 +128,9 @@ What it answers: someone who has the phone's files and not its credential, such 
 What it does not: an unlocked phone in another's hand opens what its owner could, as it opens the conversation; a revoke reaches a phone when it next connects, so one kept offline keeps its copies until they are seven days old; in a browser the credential stands beside the copies, so the seal there holds against no one who can read the site's whole storage; and a page the agent wrote runs in a frame of another origin, which reaches none of it.
 A phone that cannot store or has no `crypto.subtle` keeps nothing, and reads each View from its computer.
 
+The words of a Hide Bot box that ■ took out of a conversation are kept the same way, under the same keys, age and end of pairing (`web/src/mobile/keptBoxes.ts`), because after `stop_taken` they stand nowhere else and a phone's page is loaded again without its person asking.
+They are written before `stop_taken` is sent, which a write that fails holds back, and again as the box changes, one small record a change in a box that holds such words; no View takes their room, and they go once the box is sent or cleared.
+
 ## Questions, terminal rows and input
 
 While a detail is open hided also sends `{type: "ask", device_id, pane_id, ask}` when what the agent asks changes, `null` once it asks nothing (`mobile/ask.rs`); the list frame never carries it.
