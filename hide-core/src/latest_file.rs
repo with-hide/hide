@@ -870,7 +870,16 @@ pub(crate) fn read_within(path: &Path, cap: u64) -> Capped {
     };
     let file = match hide_platform::fs::atomic::open_when_free(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Capped::Missing,
+        // A file standing where the folder would be holds none of its files,
+        // as Windows answers it.
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Capped::Missing;
+        }
         Err(error) => return failed(format!("could not be opened: {error}"), 0),
     };
     let length = match file.metadata() {
