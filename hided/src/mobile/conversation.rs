@@ -226,9 +226,21 @@ pub struct Source {
     agent: Agent,
     identity: SessionIdentity,
     cwd: Option<String>,
+    /// The background session the conversation went on in, which is read in
+    /// place of the session its agent reports.
+    continued_in: Option<String>,
 }
 
 impl Source {
+    /// The same session, its conversation read where the core says it went
+    /// on (`hide_core::PaneConversation`).
+    pub fn read_in(self, background: Option<String>) -> Self {
+        Self {
+            continued_in: background,
+            ..self
+        }
+    }
+
     /// The session as its agent reported it, the native session its
     /// registration keeps: whose letters the conversation's replies are.
     pub fn session(&self) -> String {
@@ -240,9 +252,9 @@ impl Source {
 
     /// The thread of this session, read in `account`.
     pub fn thread_request(&self, account: AccountKey) -> ThreadRequest {
-        let (reference_kind, reference_value) = match &self.identity {
-            SessionIdentity::Id(id) => ("id", id.clone()),
-            SessionIdentity::Path(path) => ("path", path.to_string_lossy().into_owned()),
+        let (reference_kind, reference_value) = match (&self.continued_in, &self.identity) {
+            (Some(id), _) | (None, SessionIdentity::Id(id)) => ("id", id.clone()),
+            (None, SessionIdentity::Path(path)) => ("path", path.to_string_lossy().into_owned()),
         };
         ThreadRequest {
             agent: self.agent,
@@ -283,6 +295,7 @@ pub fn source(engine: &EngineHandle, pane_id: &str) -> Result<Option<Source>, Pa
         agent,
         identity,
         cwd,
+        continued_in: None,
     }))
 }
 
@@ -2005,6 +2018,7 @@ mod tests {
                     None => SessionIdentity::path(self.path.clone()),
                 },
                 cwd: Some(self.cwd.to_str().unwrap().to_owned()),
+                continued_in: None,
             }
         }
 

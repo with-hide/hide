@@ -50,6 +50,10 @@ impl Runtime {
         caller: &str,
     ) -> (Option<String>, Option<String>) {
         let key = (context.device_id.clone(), context.checkout_path.clone());
+        let caller = match Caller::parse(caller).proved() {
+            Caller::Pane(pane) => pane,
+            _ => caller,
+        };
         let session = self
             .machine_agents(&context.device_id)
             .iter()
@@ -512,6 +516,10 @@ impl Runtime {
             return cached;
         }
         let key = (context.device_id.clone(), context.checkout_path.clone());
+        // The context is the proved caller's; the View is its agent's.
+        let viewer = self
+            .view_caller(device_id, &context.checkout_path, pane_id)
+            .into_owned();
         // A file read releases the owner lock, so its named area may have
         // gone since prepare. A browser capability may also name a display
         // moved since its query. Check both under this commit's owner lock,
@@ -538,7 +546,7 @@ impl Runtime {
                 } => self
                     .area_place(&key, area)
                     .unwrap_or_else(|| self.front_place(&key)),
-                _ => self.control_place(&key, pane_id),
+                _ => self.control_place(&key, &viewer),
             };
             if self.open_adds_view(
                 &key,
@@ -558,9 +566,9 @@ impl Runtime {
             let in_view = match &place {
                 Place::Tray(tab) => {
                     self.ui_attached
-                        && self.watched_caller(&key, pane_id)
+                        && self.watched_caller(&key, &viewer)
                         && (self.tray_in_view(&key, tab)
-                            || self.pair_left_of(&key, tab).as_deref() == Some(pane_id))
+                            || self.pair_left_of(&key, tab).as_deref() == Some(viewer.as_str()))
                 }
                 Place::Shelf | Place::Desk => false,
             };
@@ -570,7 +578,7 @@ impl Runtime {
             let run_desk = matches!(&place, Place::Tray(tab) if self.viewed_run_tab(&key, tab));
             let calls_lane = in_view && lane_call(&action) && !run_desk;
             let mut applied = self.apply_workspace_action(
-                &key, &place, &context, pane_id, request_id, &action, material,
+                &key, &place, &context, &viewer, request_id, &action, material,
             );
             if let Ok(done) = &mut applied
                 && calls_lane
@@ -588,7 +596,7 @@ impl Runtime {
             // event, and one put back behind is not (PRD unseen-agent-views
             // B5, B14).
             if let Ok(done) = &applied {
-                self.stamp_control_opener(&key, pane_id, &action, &done.view_id);
+                self.stamp_control_opener(&key, &viewer, &action, &done.view_id);
             }
             applied
         })();
@@ -1184,6 +1192,7 @@ impl Runtime {
         device_id: &str,
         caller: Caller<'_>,
     ) -> Result<Context, Refusal> {
+        let caller = caller.proved();
         if matches!(caller, Caller::Desk { .. }) {
             return Err(DESK_REFUSAL);
         }
@@ -1192,7 +1201,7 @@ impl Runtime {
         let folder = match caller {
             Caller::Checkout { path, .. } => Some(path),
             Caller::Access { path, .. } => path,
-            Caller::Pane(_) | Caller::Desk { .. } => None,
+            Caller::Pane(_) | Caller::Desk { .. } | Caller::Background { .. } => None,
         };
         let mut found: Option<Context> = None;
         for workspace in self.catalog_workspaces() {
@@ -1249,14 +1258,14 @@ impl Runtime {
                             _ => found = Some(context()),
                         }
                     }
-                    // Refused before the loop.
-                    Caller::Desk { .. } => {}
+                    // Refused before the loop, or read as the caller it proves.
+                    Caller::Desk { .. } | Caller::Background { .. } => {}
                 }
             }
         }
         found.ok_or(match caller {
             Caller::Desk { .. } => DESK_REFUSAL,
-            Caller::Pane(_) => Refusal {
+            Caller::Pane(_) | Caller::Background { .. } => Refusal {
                 reason: "pane_not_connected",
                 next_action: "Reconnect the pane in Hide and run hide checkout show again",
             },
@@ -1292,9 +1301,13 @@ impl Runtime {
             .map(|view| view.layouts().collect())
             .unwrap_or_else(|| vec![(self.front_place(&key), &empty)]);
         let front = self.front_place(&key);
-        let caller_session = match Caller::parse(pane_id) {
+        let viewer = self.view_caller(device_id, &context.checkout_path, pane_id);
+        let caller_session = match Caller::parse(&viewer) {
             Caller::Pane(pane) => self.session_scope_of_pane(pane),
-            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Desk { .. } => None,
+            Caller::Checkout { .. }
+            | Caller::Access { .. }
+            | Caller::Desk { .. }
+            | Caller::Background { .. } => None,
         };
         // Every View of the checkout, on a tray or not (D-19); the area in
         // use is the tray in front's.
@@ -1393,7 +1406,7 @@ impl Runtime {
         ];
         capabilities.extend(crate::workspace_control::BROWSER_PAGE_CAPABILITIES);
         // Delivery acts as one agent, which only a pane-bound caller names.
-        if matches!(Caller::parse(pane_id), Caller::Pane(_)) {
+        if matches!(Caller::parse(pane_id).proved(), Caller::Pane(_)) {
             capabilities.extend([
                 "request.send",
                 "request.reply",
@@ -1450,9 +1463,9 @@ pub(super) const DESK_REFUSAL: Refusal = Refusal {
 /// The refusal for a caller whose checkout membership no longer matches what
 /// its capability recorded.
 fn caller_changed(caller_id: &str) -> Refusal {
-    match Caller::parse(caller_id) {
+    match Caller::parse(caller_id).proved() {
         Caller::Desk { .. } => DESK_REFUSAL,
-        Caller::Pane(_) => Refusal {
+        Caller::Pane(_) | Caller::Background { .. } => Refusal {
             reason: "pane_changed",
             next_action: "Reconnect the pane and run hide checkout show again",
         },

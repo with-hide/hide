@@ -691,6 +691,21 @@ pub fn browser_connect(
     credential.run(|path, after| request_query(path, "browser_connect", display_id, after))
 }
 
+/// The field of a Workspace command's request that names the background
+/// session the command ran in.
+pub(crate) const BACKGROUND_SESSION: &str = "background_session";
+
+/// A Workspace command's request, with the background session that runs the
+/// command when one does (`hide_agent_hooks::pane::background_session`): the
+/// pane its process is proved to descend from is the one that started the
+/// session's supervisor, so whose the command's Views are is read from it.
+fn view_request(mut request: Value) -> Value {
+    if let Some(session) = hide_agent_hooks::pane::background_session() {
+        request[BACKGROUND_SESSION] = session.into();
+    }
+    request
+}
+
 fn request_query(
     path: &Path,
     query: &str,
@@ -702,7 +717,9 @@ fn request_query(
     run_exchange(
         path,
         &reference,
-        json!({"type":"workspace_query","request_id":request_id,"query":query,"display_id":display_id}),
+        view_request(
+            json!({"type":"workspace_query","request_id":request_id,"query":query,"display_id":display_id}),
+        ),
         &request_id,
         false,
         after,
@@ -1480,7 +1497,9 @@ async fn relay_once(
 ) -> Result<(WorkspaceSocket, bool, Option<String>), (String, Option<String>)> {
     let reference = read_reference(path).map_err(|reason| (reason, None))?;
     let request_id = fresh_request_id().map_err(|reason| (reason, None))?;
-    let payload = json!({"type":"browser_relay","request_id":request_id,"display_id":display_id});
+    let payload = view_request(
+        json!({"type":"browser_relay","request_id":request_id,"display_id":display_id}),
+    );
     let (answer, mut socket) =
         tokio::time::timeout(TIMEOUT, exchange_response(&reference, payload, &request_id))
             .await
@@ -1569,7 +1588,9 @@ pub fn request_action(
         run_exchange(
             path,
             &reference,
-            json!({"type":"workspace_action","request_id":request_id,"command":&action}),
+            view_request(
+                json!({"type":"workspace_action","request_id":request_id,"command":&action}),
+            ),
             request_id,
             true,
             after,

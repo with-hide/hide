@@ -2678,6 +2678,10 @@ async fn scoped_client_loop(
                         let screen_notes = Arc::clone(&state.screen_notes);
                         let query_token = token.clone();
                         let command_request_id = request_id.clone();
+                        let background_session =
+                            value[crate::workspace_cli::BACKGROUND_SESSION]
+                                .as_str()
+                                .map(str::to_owned);
                         let caller_node = source.as_ref().map(|(node, _)| node.clone());
                         let command_relay = Arc::clone(&chosen);
                         let roots = Arc::clone(&state.roots);
@@ -2731,6 +2735,7 @@ async fn scoped_client_loop(
                                     return Err(("renderer_unavailable".to_owned(), NO_SCREEN));
                                 }
                                 let desktop_renderers = &screens.desktop_renderers;
+                                let viewer = cap.view_caller(background_session.as_deref());
                                 let result = match command {
                                     ScopedRequest::BrowserConnect(display_id) => {
                                         if desktop_renderers.load(Ordering::SeqCst) == 0 {
@@ -2742,7 +2747,7 @@ async fn scoped_client_loop(
                                         let result = core
                                             .workspace_query(
                                                 &cap.context.device_id,
-                                                &cap.pane_id,
+                                                &viewer,
                                                 hide_core::workspace_control::Query::ViewList,
                                             )
                                             .map_err(|refusal| {
@@ -2773,7 +2778,7 @@ async fn scoped_client_loop(
                                         let result = core
                                             .workspace_query(
                                                 &cap.context.device_id,
-                                                &cap.pane_id,
+                                                &viewer,
                                                 hide_core::workspace_control::Query::ViewList,
                                             )
                                             .map_err(|refusal| {
@@ -3135,7 +3140,7 @@ async fn scoped_client_loop(
                                         let mut result = core
                                             .workspace_query(
                                                 &cap.context.device_id,
-                                                &cap.pane_id,
+                                                &viewer,
                                                 query,
                                             )
                                             .map_err(|refusal| {
@@ -3209,7 +3214,7 @@ async fn scoped_client_loop(
                                         let preparation = core
                                             .workspace_prepare_action(
                                                 &cap.context.device_id,
-                                                &cap.pane_id,
+                                                &viewer,
                                                 &cap.context,
                                                 &command_request_id,
                                                 &action,
@@ -3232,7 +3237,7 @@ async fn scoped_client_loop(
                                         let result = core
                                             .workspace_action(
                                                 &cap.context.device_id,
-                                                &cap.pane_id,
+                                                &viewer,
                                                 &cap.context,
                                                 &command_request_id,
                                                 action,

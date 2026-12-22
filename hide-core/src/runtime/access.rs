@@ -639,7 +639,9 @@ impl Runtime {
                 crate::access::admit_seat(need)?;
                 Ok(actor)
             }
-            Caller::Pane(_) | Caller::Checkout { .. } => Err("broad_caller_required".into()),
+            Caller::Pane(_) | Caller::Checkout { .. } | Caller::Background { .. } => {
+                Err("broad_caller_required".into())
+            }
         }
     }
 }

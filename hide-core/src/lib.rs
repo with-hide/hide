@@ -139,7 +139,7 @@ pub use handle::{Core, DESK_ASK_SAVED_WITHIN, DeskThreadAnswer, ExecAsk, Prepare
 pub use model::ThreadSession;
 pub use model::{
     ChangedFileStatus, CopiedDefinitionSnapshot, LookChange, LookChanges, LookView, LookViews,
-    RemoteFileListSnapshot, RemoteSessionSnapshot, RemoteStatusSnapshot, RestSections,
+    PaneConversation, RemoteFileListSnapshot, RemoteSessionSnapshot, RemoteStatusSnapshot, RestSections,
     RightPanelSection, SnapshotDeltaWire, ThreadInputState,
 };
 pub use model::{

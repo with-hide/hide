@@ -143,6 +143,19 @@ impl Capability {
         matches!(self.binding, Binding::Desk { .. })
     }
 
+    /// The caller id a Workspace command runs under: the proved one, with
+    /// the background session `named` by the command that ran it
+    /// (`hide_core::workspace_control::background_caller_id`). Desk and a
+    /// connection are their own identity, which no session adds to.
+    pub(crate) fn view_caller(&self, named: Option<&str>) -> String {
+        match (&self.binding, named) {
+            (Binding::Pane { .. } | Binding::Checkout, Some(session)) => {
+                hide_core::workspace_control::background_caller_id(session, &self.pane_id)
+            }
+            _ => self.pane_id.clone(),
+        }
+    }
+
     /// The shell a pane-bound credential was proved against; none for any
     /// other binding.
     fn pane_shell(&self) -> Option<i32> {
@@ -947,7 +960,7 @@ fn attest_bootstrap(
     // holds in the future.
     if matches!(
         Caller::parse(&request.pane_id),
-        Caller::Checkout { .. } | Caller::Access { .. }
+        Caller::Checkout { .. } | Caller::Access { .. } | Caller::Background { .. }
     ) {
         return Err("invalid_request".into());
     }

@@ -517,7 +517,8 @@ impl Runtime {
         self.spawn_thread_read(
             (generation, epoch),
             &device,
-            reference.request(hit.read()),
+            &reference,
+            hit.read(),
             kind,
         );
         changed

@@ -1095,11 +1095,17 @@ async fn conversation_step(
                 return (transcript, calls, None);
             }
         };
-        // The core says which account the pane's agent runs in; until a row
-        // shows the agent, there is nothing to open yet.
-        let Some(account) = reader.core().pane_account(&pane_id) else {
+        // The core says which account the pane's agent runs in and where its
+        // conversation went on; until a row shows the agent, there is
+        // nothing to open yet.
+        let Some(hide_core::PaneConversation {
+            account,
+            continued_in,
+        }) = reader.core().pane_conversation(&pane_id)
+        else {
             return (None, None, None);
         };
+        let source = source.read_in(continued_in);
         let calls = follow_calls(&reader, &source, &account, calls, follow);
         let session = source.session();
         let held = transcript.filter(|open| open.source() == &source && open.form() == form);
