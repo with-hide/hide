@@ -1289,7 +1289,7 @@ function dispatchKey(instance: Instance, payload: ReturnType<typeof keyPayload>,
   });
 }
 
-/** Input waits behind xterm's own composition commit or earlier held input. */
+/** Input waits behind composed text about to go out, or earlier held input. */
 function sendKey(instance: Instance, payload: ReturnType<typeof takeKeyPayload>, paste = false) {
   if (payload) afterComposition(instance, () => dispatchKey(instance, payload, paste));
 }

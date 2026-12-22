@@ -1,6 +1,6 @@
 # Terminal lines, links and image attachments
 
-- Code: `web/src/terminals.ts`, `web/src/lastScreens.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
+- Code: `web/src/terminals.ts`, `web/src/lastScreens.ts`, `web/src/composedText.ts`, `web/src/afterComposition.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ### Input while a device is offline
@@ -10,7 +10,7 @@ The band says “{{device}} is not connected. Showing the last state it reported
 A pane already shown as offline accepts no new key, text paste, clipboard or file drop at the page, before reading or staging files, so those actions create no downstream hold or second refusal notice.
 The three desktop key sources share one typed entrance; a creation request uses the local core's new pane rather than the old terminal that still holds focus.
 Input accepted before the page learned of the disconnect, including a key waiting behind an IME composition or a clipboard read, keeps its original target and order and receives the downstream outcome even if the terminal is disposed.
-The composed text goes first, followed in typed order by every waiting input, whether xterm sends an ordinary key or the shell sends a chord, paste or typed text; xterm's composition commit stays direct, and the followers share the existing one-task hold.
+The composed text goes first, followed in typed order by every waiting input, whether xterm sends an ordinary key or the shell sends a chord, paste or typed text; the composed text itself is never held, and the followers share the existing one-task hold.
 A new local pane's creation request accepts text even while the old device pane still holds browser focus and is offline.
 The link-drop window and command input still require the node's existing holds and refusals.
 The phone retains its existing offline input error because it does not show this device-canvas band.
@@ -23,11 +23,20 @@ That screen has no cursor, its links do not light up, nothing on it can be selec
 A terminal whose size changed since it was left starts empty as a new one does, since its rows would stand elsewhere, and so does one that ended, was replaced, or is on a device that is not connected.
 The window keeps the last 32 such screens in memory only and never writes one to a file; how it does so is in [ADR 0048](../adr/0048-web-panes-tabs-attach.md#panes-tabs-and-the-attach-window-in-the-web-shell).
 
+### Text an input method composes
+
+A syllable still being composed is never lost: it reaches the pane it was typed in, once, before the keyboard leaves that pane and before any input of the next one.
+That holds for a press on another tab, split, project or the bot's room, for a shortcut that moves the keyboard, for a window that loses it, and for a terminal taken off the screen, with every language an input method composes; what is sent is the text as it stands, as a text field would keep it.
+A syllable begun before ⌘T goes to the pane it was typed in and one begun after it to the new tab, and a pane that closes takes its unfinished syllable with it.
+`web/src/composedText.ts` sends all composed text, each composition once: one task after it ends, or sooner, before a key that ends it or the loss of the keyboard.
+xterm's own reads of it are dropped, since they come a task later: by then the textarea was already empty after a press elsewhere, and on a busy page they read a syllable twice or only the last of several before an Enter.
+On macOS a press or a shortcut ends the composition and then takes the keyboard, while a window that loses the keyboard ends no composition at all and gets no late text from the input method when it comes back.
+
 ### Text an input method changes outside a composition
 
 A key an input method takes with no composition open (keyCode 229) reaches the program as the keys that make its change: a DEL, the byte Backspace sends, for each character it took away, then the characters it wrote.
 Right after an input source switch the macOS Korean input method commits the first jamo on its own and replaces it with the syllable on the next key, so `ㄹ` then `로` reaches the program as `ㄹ`, DEL, `로`, never the line typed so far again (with-hide/hide issue 3788).
-`web/src/inputMethodEdits.ts` takes such a key from xterm, whose own read of it sent the whole hidden textarea when a change was not an addition; a composition stays xterm's to send, with what a key adds right after it.
+`web/src/inputMethodEdits.ts` takes such a key from xterm, whose own read of it sent the whole hidden textarea when a change was not an addition; a composition is `web/src/composedText.ts`'s to send, with what a key adds right after it.
 
 ### The doorbell's lines in a terminal
 

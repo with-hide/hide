@@ -88,6 +88,7 @@ export function followComposition<Target>(
       return state.commitPending && area.value.includes(data);
     },
     leave() {
+      if (unsent.length === 0) return;
       flush();
       area.value = "";
       sentTo = 0;
