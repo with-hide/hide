@@ -180,9 +180,9 @@ pub struct HolderRecovery {
     /// Those of `closed` whose program ended with no node asking for it, each
     /// with the record a restart of it replaces. The pane of an agent is not
     /// finished by that: with no node there nobody could type `exit`, so
-    /// whatever ended its shell cut the agent. No exit code says it, since a
-    /// shell the system ends at a shutdown answers a code of its own on
-    /// Windows and in some Unix shells. An older node names none.
+    /// whatever ended its shell cut the agent. No exit code says it: Windows
+    /// has no signal, only a code a program could have given itself, and some
+    /// Unix shells answer a hangup with one. An older node names none.
     #[serde(default)]
     pub exited: Vec<RecoverablePane>,
     /// Panes whose holders ended under them while no node ran (the machine
