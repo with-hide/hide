@@ -116,6 +116,37 @@ it.each([false, true])("applies the shared bot ask read state in the phone (nati
   }
 });
 
+// Operator 2026-12-22, option A: the phone's one line and its list's row say the mission's work in place of the bot's step,
+// and keep a question the operator read, a session's too, which the mission's words say nothing of.
+it("says a thread's mission in place of its bot's step on its line and in the list, and a question read over both", async () => {
+  const { q, serve, click, unmount } = await connect();
+  try {
+    const busy = row(12, { state: "thinking", mark: "going", working_line: "Running a command", missions: ["m7"] });
+    await serve({ type: "missions", items: [MADE_MISSION], failed: false });
+    await serve({ ...BOTS, rows: [{ ...busy, missions: [] }], asks: [] });
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    const words = () => q('[data-desk-line="12"] [data-desk-line-words]')?.textContent;
+    expect(words()).toBe("Running a command");
+    await serve({ ...BOTS, rows: [busy], asks: [] });
+    expect(words()).toMatch(/^Mission/);
+    expect(q('[data-desk-line="12"] [data-desk-line-open]')!.getAttribute("aria-label")).toMatch(/, Running a command$/);
+    const read: PhoneBotAsk = { ...ASK, ask: { kind: "session", name: "Signing", line: "Which key?" } };
+    const resting = { ...BOTS, rows: [{ ...busy, state: "asking", mark: "turn", mark_read: true }], asks: [], resting: [read] } as ServerFrame;
+    await serve(resting);
+    expect(words()).toContain("Which key?");
+
+    await click("[data-desk-head-now]");
+    const listed = () => q('[data-phone-bot-item="12"] [data-desk-thread-row-words]')?.textContent;
+    expect(listed()).toContain("Which key?");
+    await serve({ ...BOTS, rows: [busy], asks: [] });
+    expect(listed()).toMatch(/^Mission/);
+    expect(q('[data-phone-bot-item="12"] [data-desk-thread-row-open]')!.getAttribute("aria-label")).toMatch(/, Running a command$/);
+  } finally {
+    await unmount();
+  }
+});
+
 // mission-175 d1, the desktop's test of the same name in `DeskScreen.test.tsx`: the phone reads the same two lists.
 it.each([
   { from: "another device", asker: { id: "core:mini:bot:b2", name: "Build" }, on: { device_id: "mini", device: "Mac mini" }, line: "Build on Mac mini" },

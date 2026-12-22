@@ -84,8 +84,8 @@ describe("a bot's lasting conversation", () => {
       scroller.dispatchEvent(new Event("scroll"));
     });
   };
-  const draw = async (asks: DeskThreadAsk[] = [], live: Record<string, DeskLiveTurn> = {}) => {
-    await act(async () => useShellStore.setState({ deskThreads: section(asks), deskLive: { threads: live } }));
+  const draw = async (asks: DeskThreadAsk[] = [], live: Record<string, DeskLiveTurn> = {}, resting: DeskThreadAsk[] = []) => {
+    await act(async () => useShellStore.setState({ deskThreads: { ...section(asks), resting }, deskLive: { threads: live } }));
     await settle();
   };
   const open = async () => {
@@ -192,6 +192,51 @@ describe("a bot's lasting conversation", () => {
       expect(scroller.scrollTop, "the scroll stays where it was read").toBe(900);
       expect([right(), useUiStore.getState().deskRoom.thread], "nothing opens at the right by itself").toEqual([stood, null]);
       expect(box(botBox(BOT))?.draft.text).toBe("사람들이 제일 궁금해하는 게");
+    });
+
+    // Operator 2026-12-22, option A: the bot's step and its session's name in one grey read as two owners.
+    it("says its session's work in place of its bot's step, whose dot, time and name stay, and the step again once the session rests", async () => {
+      const turn = { 7: { text: "", started_at_ms: Date.now() - 125_000, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } };
+      const busy = { state: "thinking", mark: "going", working_line: "명령 실행 중" } as const;
+      const session = { job: "j1", pane_id: "w1:p1", title: "코드 리뷰", agent_kind: "claude", mark: "going", started_at_unix_ms: 1 } as const;
+      const name = () => find("[data-desk-line='7'] [data-desk-line-open]")?.getAttribute("aria-label");
+      rows = [row(7, "첫 장면 정하기", { ...busy, child_work: { sessions: [session] } })];
+      await open();
+      await draw([], turn);
+      expect(find("[data-desk-line='7'] [data-desk-line-words]")).toBeNull();
+      expect(find("[data-desk-line='7'] [data-desk-thread-child-name]")?.textContent).toBe("코드 리뷰");
+      expect(find("[data-desk-line='7'] [data-desk-line-mark]")?.getAttribute("data-desk-line-mark")).toBe("going");
+      expect(find("[data-desk-line='7'] [data-desk-line-end='worked']")?.textContent).toBe("2분");
+      expect(name()).toBe("#7 첫 장면 정하기, 명령 실행 중");
+
+      rows = [row(7, "첫 장면 정하기", { ...busy, rev: 2 })];
+      await draw([], turn);
+      expect(find("[data-desk-line='7'] [data-desk-line-words]")?.textContent).toBe("명령 실행 중");
+      expect(name()).toBe("#7 첫 장면 정하기");
+    });
+
+    it("leaves a session's read question to that session's line, and nothing else the thread says", async () => {
+      const session = { job: "j1", pane_id: "w1:p1", title: "코드 리뷰", agent_kind: "claude", mark: "turn", started_at_unix_ms: 1, ask: "question" } as const;
+      const asks = (id: string, ask: DeskThreadAsk["ask"]): DeskThreadAsk => ({ id, thread: 7, bot: BOT, title: "첫 장면 정하기", since_unix_ms: 1, ask });
+      const read = asks("desk:7:3", { kind: "session", name: "코드 리뷰", pane_id: "w1:p1", line: "어느 파일부터 볼까요?" });
+      const words = () => find("[data-desk-line='7'] [data-desk-line-words]")?.textContent;
+      const held: Partial<DeskThreadRow> = { state: "asking", mark: "turn", mark_read: true, child_work: { sessions: [session] } };
+      rows = [row(7, "첫 장면 정하기", held)];
+      await open();
+      await draw([], {}, [read]);
+      expect(words()).toBeUndefined();
+      expect(find("[data-desk-line='7'] [data-desk-thread-child-hold]")?.textContent).toBe("· 답 기다림");
+      // Another question of the thread waits meanwhile.
+      await draw([asks("desk:7:5", { kind: "bot", line: "제목은 이대로 갈까요?" })], {}, [read]);
+      expect(words()).toBe("제목은 이대로 갈까요?");
+      // Its bot's device dropped.
+      rows = [row(7, "첫 장면 정하기", { ...held, rev: 2, device_bots: [{ id: BOT, name: "마케팅", device_id: "mini", device: "맥미니", unreachable: "not_connected" }], reconnecting: { device_id: "mini", device: "맥미니" } })];
+      await draw([], {}, [read]);
+      expect(words()).toContain("맥미니");
+      // The session's line gone, the question stands again.
+      rows = [row(7, "첫 장면 정하기", { ...held, rev: 3, child_work: undefined })];
+      await draw([], {}, [read]);
+      expect(words()).toContain("어느 파일부터 볼까요?");
     });
 
     it("keeps the two boxes as they stand when the thread open beside it asks or ends", async () => {
