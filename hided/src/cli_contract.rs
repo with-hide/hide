@@ -1987,11 +1987,11 @@ pub const COMMANDS: &[Spec] = &[
             "device_files_open",
         ],
     },
-    // The desktop app that once ran on an SSH device, or here beside a Hide
-    // that runs without it, is gone: its command and hooks come off
+    // What a desktop app that once ran on an SSH device, or here beside a
+    // Hide that runs without it, left on the account: its command and hooks
     // (with-hide/hide#3848).
     Spec {
-        words: &["device", "retire-app"],
+        words: &["device", "app", "show"],
         arguments: &[Arg {
             name: "device",
             value: Key,
@@ -2002,7 +2002,28 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[switch("--json")],
         rest: None,
-        answers: &["device_app_retired"],
+        answers: &["device_app"],
+        refusals: &[
+            "machine_not_permitted",
+            "device_unknown",
+            "machine_unavailable",
+            "device_keeps_its_own",
+            "device_app_own",
+        ],
+    },
+    Spec {
+        words: &["device", "app", "remove"],
+        arguments: &[Arg {
+            name: "device",
+            value: Key,
+            required: false,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &["device_app_removed"],
         refusals: &[
             "machine_not_permitted",
             "device_unknown",
@@ -4437,7 +4458,7 @@ pub const COMMANDS: &[Spec] = &[
 ];
 
 /// A topic inside a topic: its next word is the command's verb.
-const SUBTOPICS: &[&[&str]] = &[&["agent", "profile"]];
+const SUBTOPICS: &[&[&str]] = &[&["agent", "profile"], &["device", "app"]];
 
 /// What each verb of the table means, one line each: a command's verb is
 /// the word after its topic (`SUBTOPICS`). A new verb adds its line here,
@@ -4565,10 +4586,6 @@ pub const VERBS: &[(&str, &str)] = &[
     ("report", "tell how one run of an automation ended"),
     ("request", "ask to be let in"),
     ("resume", "start again what pause stopped"),
-    (
-        "retire-app",
-        "take off what a desktop app that is gone left on a device's account",
-    ),
     ("retry", "try a failed connection again now"),
     ("run", "run an automation now"),
     (
@@ -5282,8 +5299,12 @@ fn core_answers() -> Value {
     map.insert("device_added".into(), shape(&["device", "next_action"]));
     map.insert("device_removed".into(), shape(&["device_id"]));
     map.insert(
-        "device_app_retired".into(),
-        shape(&["device_id", "removed", "failed"]),
+        "device_app".into(),
+        shape(&["device_id", "running", "pieces"]),
+    );
+    map.insert(
+        "device_app_removed".into(),
+        shape(&["device_id", "removed", "kept", "failed"]),
     );
     map.insert("device_shared".into(), shape(&["link", "expires_unix_ms"]));
     map.insert("device_joined".into(), shape(&["host", "name", "phase"]));

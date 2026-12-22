@@ -65,7 +65,8 @@ pub use cli::stands_in_for;
 pub use coordination_retirement::preflight as retirement_preflight;
 pub use current::CURRENT;
 pub use device::{
-    app_folders, device_target, guest_target, kept_elsewhere_target, remove_guest, retire_app,
+    AppPiece, app_folders, app_pieces, device_target, guest_target, kept_elsewhere_target,
+    remove_app, remove_guest,
 };
 pub use legacy::{BuildPlace, build_of, is_build_name};
 pub use local::{STANDALONE_REASON, bundled_kit_dir, holds_package_runtime, local_target};

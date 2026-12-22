@@ -1739,8 +1739,8 @@ impl Call {
 /// What a `kit` request does. `apply` and `reinstall` answer a
 /// `hide_kit::KitReport`, `status` answers one without changing anything,
 /// `store` answers a `hide_kit::store::StoreReport`, `follow_store` one or
-/// `null`, `store_export` a `hide_kit::store::StoreExport`, `retire_app`
-/// an [`AppRetired`], and `remove` answers a [`KitRemoved`].
+/// `null`, `store_export` a `hide_kit::store::StoreExport`, `app`
+/// an [`AppBeside`], and `remove` answers a [`KitRemoved`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum KitAction {
@@ -1781,24 +1781,31 @@ pub enum KitAction {
     /// none of it.
     StoreExport,
     Status,
-    /// The person said the desktop app on this machine is gone: what its
-    /// installation put on the account comes off (`hide_kit::retire_app`),
-    /// answered with an [`AppRetired`].
-    RetireApp,
+    /// What the desktop app's installation beside this one left on the
+    /// account (`hide_kit::app_pieces`), taken off when `remove` says so,
+    /// the person having said the app is gone (`hide_kit::remove_app`);
+    /// answered with an [`AppBeside`].
+    App {
+        remove: bool,
+    },
     /// The device is being removed from Hide: Hide's parts come off, then
     /// the helper root.
     Remove,
 }
 
-/// What retiring the desktop app beside this installation did.
+/// The desktop app beside this installation, as [`KitAction::App`] found it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "app", rename_all = "snake_case")]
-pub enum AppRetired {
-    Retired(hide_kit::RemoveReport),
-    /// The app's Hide still runs here, so nothing was taken.
-    Running,
+pub enum AppBeside {
+    /// What it left, and whether its Hide still runs here, while which
+    /// nothing is taken off.
+    Left {
+        running: bool,
+        pieces: Vec<hide_kit::AppPiece>,
+    },
+    Removed(hide_kit::RemoveReport),
     /// This installation is the app's own, or keeps nothing of its own on
-    /// the account, so it has no other app to take off.
+    /// the account, so it has no other app beside it.
     Own,
 }
 

@@ -709,11 +709,12 @@ fn entries_an_agent_switched_off_took_with_its_own_are_put_back_by_their_owner()
 
 /// The desktop app once ran on a computer that is a device now
 /// (with-hide/hide#3848): its hooks and its `hide` command stay beside the
-/// device's own as long as its files do, whatever pass runs. Retiring it
-/// takes off what it put there and nothing else, gives the device's own
-/// `hide` the name, and an app opened again puts its own back.
+/// device's own as long as its files do, whatever pass runs. What it left is
+/// listed first; taking it off leaves an entry changed by hand and
+/// everything that is not the app's, gives the device's own `hide` the name,
+/// finds nothing the second time, and an app opened again is back.
 #[test]
-fn an_app_that_is_gone_is_retired_by_the_installation_beside_it() {
+fn an_app_that_is_gone_is_taken_off_by_the_installation_beside_it() {
     let fixture = Fixture::new();
     let package = fixture.root.join("Hide.app/Contents/Resources");
     kit_program(&package, "hide");
@@ -756,31 +757,61 @@ fn an_app_that_is_gone_is_retired_by_the_installation_beside_it() {
             .map(|(_, outcome)| outcome.clone())
             .unwrap()
     };
-    let retired = crate::retire_app(&device);
-    for part in [ComponentId::Cli, ComponentId::ClaudeCodeHook] {
-        assert_eq!(
-            outcome(&retired, part),
-            crate::RemoveOutcome::Removed,
-            "{retired:?}"
-        );
-    }
-    assert_eq!(entries_of(&package), 0, "{}", fixture.settings());
+    // Someone made one of the app's entries log what it does.
+    let settings = fixture.home().join(".claude/settings.json");
+    let mut document: Value = serde_json::from_str(&fixture.settings()).unwrap();
+    let mine = document["hooks"]["Stop"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .flat_map(|group| group["hooks"].as_array_mut().unwrap())
+        .find(|hook| hook.to_string().contains("Hide.app"))
+        .unwrap();
+    let slot = if cfg!(windows) {
+        &mut mine["args"][3]
+    } else {
+        &mut mine["command"]
+    };
+    *slot = Value::from(format!("echo stopping; {}", slot.as_str().unwrap()));
+    std::fs::write(&settings, document.to_string()).unwrap();
+
+    let before = fixture.settings();
+    let left: Vec<String> = crate::app_pieces(&device)
+        .into_iter()
+        .map(|piece| piece.piece)
+        .collect();
+    assert_eq!(left[..2], ["cli", "claude_code_hook"], "{left:?}");
+    assert_eq!(fixture.settings(), before, "a list changes nothing");
+    let retired = crate::remove_app(&device);
+    assert!(
+        matches!(
+            outcome(&retired, ComponentId::ClaudeCodeHook),
+            crate::RemoveOutcome::Kept { .. }
+        ),
+        "{retired:?}"
+    );
+    assert_eq!(
+        outcome(&retired, ComponentId::Cli),
+        crate::RemoveOutcome::Removed
+    );
+    // Its path stands twice in the one entry left, the changed one.
+    assert_eq!(entries_of(&package), 2, "{}", fixture.settings());
+    assert!(fixture.settings().contains("echo stopping"));
     assert_eq!(entries_of(&helper_kit), own);
     assert!(fixture.settings().contains("/opt/other/notify.sh"));
     assert_eq!(
         state(&status(&device), ComponentId::Cli),
         ComponentState::Installed
     );
-    assert!(crate::app_folders(fixture.home()).is_empty());
-    assert!(package.join("hide-agent-hooks").exists() || cfg!(windows));
 
-    // Asked again, nothing of the app is left to take.
-    let again = crate::retire_app(&device);
+    // Asked again, there is nothing more to take.
+    let after = fixture.settings();
+    let again = crate::remove_app(&device);
     assert_eq!(
-        outcome(&again, ComponentId::ClaudeCodeHook),
+        outcome(&again, ComponentId::Cli),
         crate::RemoveOutcome::Absent
     );
-    assert_eq!(entries_of(&helper_kit), own);
+    assert_eq!(fixture.settings(), after);
     assert_eq!(
         state(&status(&device), ComponentId::Cli),
         ComponentState::Installed

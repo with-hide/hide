@@ -824,7 +824,7 @@ fn the_default_model_is_the_one_the_accounts_settings_run() {
         assert!(default(catalog).is_empty());
     });
     assert!(
-        ClaudeCliBackend::default_model_arguments()
+        ClaudeCliBackend::models_arguments()
             .iter()
             .any(|arg| arg.contains(r#""disableAllHooks":true"#))
     );

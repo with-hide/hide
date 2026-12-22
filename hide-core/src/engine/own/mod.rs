@@ -1057,6 +1057,12 @@ impl OwnEngine<'_> {
         if settled == Settled::Failed {
             self.changed();
         }
+        if let Err(error) = &started {
+            crate::diagnostic!(serde_json::json!({
+                "component": "own_engine", "kind": "pane.start_failed",
+                "pane_id": pane, "message": error.to_string(),
+            }));
+        }
         started
     }
 

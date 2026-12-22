@@ -106,6 +106,9 @@ pub struct RemoveOutcome {
     pub changed: bool,
     pub removed_entries: usize,
     pub preserved_entries: usize,
+    /// This installation's entries [`remove_unedited`] left because someone
+    /// changed them.
+    pub edited_entries: usize,
 }
 
 /// The `hooks` object every runtime keeps at the top level of its file.
@@ -247,7 +250,7 @@ pub fn install_with<'a, 'h>(
         // Remove this installation's own entries first so a second install
         // converges on one entry per event rather than appending another
         // (engineering rule 11, PRD B25); another installation's stay.
-        strip_owned(groups, helper.install(), &mut taken);
+        strip_owned(groups, helper.install(), &mut taken, |_| false);
         preserved += groups.len();
         groups.push(hook_group(helper, runtime, event));
     }
@@ -377,26 +380,56 @@ pub fn remove_with<'h>(
     install: Option<&str>,
     before_write: impl FnOnce(&Taken) -> Result<(), String>,
 ) -> Result<RemoveOutcome, InstallFailure> {
+    remove_but(runtime, at.into(), install, before_write, |_| false)
+}
+
+/// [`remove_with`] for an installation that leaves an account another one
+/// keeps: an entry someone changed ([`edited`]) stays, counted in
+/// [`RemoveOutcome::edited_entries`].
+pub fn remove_unedited<'h>(
+    runtime: AgentRuntime,
+    at: impl Into<AccountAt<'h>>,
+    install: Option<&str>,
+    before_write: impl FnOnce(&Taken) -> Result<(), String>,
+) -> Result<RemoveOutcome, InstallFailure> {
+    remove_but(runtime, at.into(), install, before_write, edited)
+}
+
+fn remove_but(
+    runtime: AgentRuntime,
+    at: AccountAt<'_>,
+    install: Option<&str>,
+    before_write: impl FnOnce(&Taken) -> Result<(), String>,
+    spare: fn(&Value) -> bool,
+) -> Result<RemoveOutcome, InstallFailure> {
     let path = runtime.config_path(at);
     let Some(mut document) = read_document(&path)? else {
         return Ok(RemoveOutcome {
             changed: false,
             removed_entries: 0,
             preserved_entries: 0,
+            edited_entries: 0,
         });
     };
     let hooks = hooks_object_mut(&mut document, &path)?;
     let mut removed = 0usize;
     let mut preserved = 0usize;
+    let mut left = 0usize;
     let mut emptied = Vec::new();
     let mut others = Taken::new();
     for (event, value) in hooks.iter_mut() {
         let Some(groups) = value.as_array_mut() else {
             continue;
         };
-        let taken = strip_owned(groups, install, &mut others);
+        let taken = strip_owned(groups, install, &mut others, spare);
         removed += taken;
         preserved += groups.len();
+        left += groups
+            .iter()
+            .filter_map(|group| group.get("hooks").and_then(Value::as_array))
+            .flatten()
+            .filter(|hook| hook_is_mine(hook, install))
+            .count();
         if taken != 0 && groups.is_empty() {
             emptied.push(event.clone());
         }
@@ -413,6 +446,7 @@ pub fn remove_with<'h>(
             changed: false,
             removed_entries: 0,
             preserved_entries: preserved,
+            edited_entries: left,
         });
     }
     if !others.is_empty() {
@@ -426,6 +460,7 @@ pub fn remove_with<'h>(
         changed: true,
         removed_entries: removed,
         preserved_entries: preserved,
+        edited_entries: left,
     })
 }
 
@@ -757,6 +792,41 @@ pub(crate) fn hook_is_mine(hook: &Value, install: Option<&str>) -> bool {
     })
 }
 
+/// Whether someone changed the command of a Hide entry: it names its
+/// installation, as every entry since 2026-11 does, and is not the guard
+/// around the helper's own arguments that every such build writes. A command
+/// wrapped, extended or pointed elsewhere is that person's to keep or drop.
+/// An entry from before names is not judged.
+pub(crate) fn edited(hook: &Value) -> bool {
+    if hook_install(hook).is_none() {
+        return false;
+    }
+    !hook_texts(hook).any(|text| {
+        let Some(helper) = first_quoted(NATIVE, text) else {
+            return false;
+        };
+        let quoted = NATIVE.single_quoted(&helper);
+        let (start, end) = if cfg!(windows) {
+            (
+                format!("if ({}) {{ & {quoted} hook ", helper_exists(&quoted)),
+                " }",
+            )
+        } else {
+            (
+                format!("if [ -x {quoted} ]; then exec {quoted} hook "),
+                "; fi",
+            )
+        };
+        text.strip_prefix(&start)
+            .and_then(|rest| rest.strip_suffix(end))
+            .is_some_and(|arguments| {
+                arguments
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " -_@.".contains(c))
+            })
+    })
+}
+
 /// The installation an entry names, when it names one.
 fn hook_install(hook: &Value) -> Option<String> {
     hook_texts(hook)
@@ -767,7 +837,13 @@ fn hook_install(hook: &Value) -> Option<String> {
 /// A group can belong to several writers. Only a marked command of the
 /// installation `install` ([`hook_is_mine`]) is taken; the name of another
 /// installation whose entry is taken with them goes into `taken`.
-fn strip_owned(groups: &mut Vec<Value>, install: Option<&str>, taken: &mut Taken) -> usize {
+/// One `spare` says true of stays.
+fn strip_owned(
+    groups: &mut Vec<Value>,
+    install: Option<&str>,
+    taken: &mut Taken,
+    spare: fn(&Value) -> bool,
+) -> usize {
     let mut removed = 0;
     groups.retain_mut(|group| {
         let Some(hooks) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
@@ -775,7 +851,7 @@ fn strip_owned(groups: &mut Vec<Value>, install: Option<&str>, taken: &mut Taken
         };
         let before = hooks.len();
         hooks.retain(|hook| {
-            if !hook_is_mine(hook, install) {
+            if !hook_is_mine(hook, install) || spare(hook) {
                 return true;
             }
             if let Some(other) =

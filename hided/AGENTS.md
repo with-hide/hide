@@ -14,7 +14,7 @@ Do not copy those contracts here.
 | Thing | Word | Not, for a new command or option |
 | --- | --- | --- |
 | A machine that runs panes | topic `device`, option `--device <device id>`, printed as `device_id` | `--machine`, retired on every command that took it; `device accept-ssh --device` is the asking machine's id, a key another Hide sends |
-| A Hide app that once ran on a machine and no longer does | `device retire-app [<device>]`, the machine that runs Hide without a name | `device remove`, which forgets the device |
+| What a Hide app that once ran on a machine left on its account | topic `device app` (`show`, `remove`), its `<device>` left out for the machine that runs Hide | `device remove`, which forgets the device; topic `app`, which is another program's window |
 | The position returned for the next search page | `--cursor <cursor>` on `thread search` | `--after`, which names an item on a thread read |
 | Direct talk with Hide Bot or a connection made in a bot overview | topic `bot` (`hide bot list\|send\|reply\|read` and the connection's own `join\|status\|leave`), variable `HIDE_BOT` | `access` and `HIDE_ACCESS` still work. The old `bot request` prints guidance. `connection` is no topic. |
 | A program name shown beside the operator on a local post or reply | `--from <name>` on `bot send` and `bot reply`, with the same naming rules as a new bot connection | `--name`. On `session read`, `--from` is a position and keeps its existing type. |
@@ -33,7 +33,7 @@ Do not copy those contracts here.
 
 ## Shape
 
-- A command is `hide <topic> <verb> [<subject>] [options]`: the topic is a noun and the verb comes second (`agent profile` is a topic inside a topic, `SUBTOPICS` in `cli_contract.rs`).
+- A command is `hide <topic> <verb> [<subject>] [options]`: the topic is a noun and the verb comes second (`agent profile` and `device app` are topics inside a topic, `SUBTOPICS` in `cli_contract.rs`).
   A bare top-level word is for a person at a terminal (`status`, `stop`, `version`, `ps`, `guide`).
 - Every new top-level word hides a folder of the same name from `hide <path>`, so add one only for a new topic, and say it in the pull request.
 - A verb comes from the verb registry `VERBS` in `cli_contract.rs`, one line of meaning each.
@@ -68,7 +68,7 @@ Do not copy those contracts here.
 - `hide help <topic> …` is read as `hide <topic> … --help` by the same parser, so the two print the same text; a retired topic word prints the help of the topic it is now, and a word that names no topic is refused with `hide --help`.
 - Usage text and the contract table hold each other: every command and option of the table is in its topic's `--help`, and every `hide` line and `--option` in a usage is in the table.
   A test fails either way, so change both in the same commit.
-- `hide <topic> <verb> --help` prints the usage of the parser that reads the command (`command_usage` in `cli.rs`), which for `agent profile` is not the `agent` topic's own.
+- `hide <topic> <verb> --help` prints the usage of the parser that reads the command (`command_usage` in `cli.rs`), which for `agent profile` and `device app` is not the outer topic's own.
 - The site's CLI reference reads the topics and their groups from the first screen (a topic its last lines name, `guide`, joins the last group) and each topic's commands from its `--help` (`scripts/docs/cli-reference.mjs`), so a command added to a topic's help needs its note in `site/src/data/cli-notes.json`.
 
 ## Commands a program calls

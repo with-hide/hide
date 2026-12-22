@@ -341,12 +341,13 @@ fn remove_guidance(
     agent: GuidanceAgent,
     before_write: impl FnMut(&hide_agent_hooks::Taken) -> Result<(), String>,
 ) -> RemoveOutcome {
-    match hide_agent_hooks::guidance::remove_with(
-        agent,
-        &target.home,
-        Some(&target.install),
-        before_write,
-    ) {
+    let (home, install) = (&target.home, Some(target.install.as_str()));
+    let removed = if target.hooks_only() {
+        hide_agent_hooks::guidance::remove_entries(agent, home, install, before_write)
+    } else {
+        hide_agent_hooks::guidance::remove_with(agent, home, install, before_write)
+    };
+    match removed {
         Ok(outcome) if outcome.removed_entries > 0 => RemoveOutcome::Removed,
         Ok(_) => RemoveOutcome::Absent,
         Err(failure) => RemoveOutcome::Failed {

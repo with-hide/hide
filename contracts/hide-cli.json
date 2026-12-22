@@ -1993,12 +1993,34 @@
             ],
             "type": "object"
         },
-        "device_app_retired": {
+        "device_app": {
+            "properties": {
+                "device_id": {
+                    "type": "object"
+                },
+                "pieces": {
+                    "type": "object"
+                },
+                "running": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "device_id",
+                "running",
+                "pieces"
+            ],
+            "type": "object"
+        },
+        "device_app_removed": {
             "properties": {
                 "device_id": {
                     "type": "object"
                 },
                 "failed": {
+                    "type": "object"
+                },
+                "kept": {
                     "type": "object"
                 },
                 "removed": {
@@ -2008,6 +2030,7 @@
             "required": [
                 "device_id",
                 "removed",
+                "kept",
                 "failed"
             ],
             "type": "object"
@@ -8422,7 +8445,7 @@
         },
         {
             "answers": [
-                "device_app_retired"
+                "device_app"
             ],
             "arguments": [
                 {
@@ -8433,7 +8456,39 @@
                     }
                 }
             ],
-            "command": "device retire-app",
+            "command": "device app show",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "device_not_permitted",
+                "device_unknown",
+                "device_unavailable",
+                "device_keeps_its_own",
+                "device_app_own"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "device_app_removed"
+            ],
+            "arguments": [
+                {
+                    "name": "device",
+                    "required": false,
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "device app remove",
             "options": [
                 {
                     "name": "--json",
@@ -15389,7 +15444,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:557fe2728615e934c2b6860197f52b528144011301de1c34804eda742e99c560",
+    "digest": "sha256:1369e92a0054566f8770cf80734e20604178afabc5598c5d2048132afb0036ca",
     "envelopes": {
         "access": {
             "answer": "value",

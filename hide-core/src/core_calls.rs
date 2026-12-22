@@ -403,65 +403,84 @@ pub enum Catalog {
 /// command names.
 pub enum DeviceAnswer {
     Answer(Value),
-    Asked(AppRetireAsk),
+    Asked(DeviceAppAsk),
 }
 
-/// `hide device retire-app`, asked of the node of the machine it names:
+/// `hide device app`, asked of the node of the machine it names:
 /// [`Self::run`] asks it off the core's lock, and the node's own lock on the
 /// account's kit orders it with any pass under way there.
-pub struct AppRetireAsk {
+pub struct DeviceAppAsk {
     pub(crate) node: std::sync::Arc<dyn crate::node_access::NodeLink>,
     pub(crate) device: String,
     pub(crate) cli_dir: String,
+    pub(crate) remove: bool,
 }
 
-impl AppRetireAsk {
-    /// What came off that account and what could not, by the kit's piece
-    /// names, or the refusal's code.
+impl DeviceAppAsk {
+    /// What the app left there, or what came off, what was left on purpose
+    /// and what could not come off, by the kit's piece names; or the
+    /// refusal's code.
     pub fn run(self) -> Result<Value, String> {
         use hide_kit::RemoveOutcome;
-        use hide_node_link::protocol::{AppRetired, Call, KitAction};
-        let answer = crate::node_access::call_as::<AppRetired>(
+        use hide_node_link::protocol::{AppBeside, Call, KitAction};
+        let answer = crate::node_access::call_as::<AppBeside>(
             self.node.as_ref(),
             Call::Kit {
-                action: KitAction::RetireApp,
+                action: KitAction::App {
+                    remove: self.remove,
+                },
                 cli_dir: self.cli_dir,
                 retirement_projects: Vec::new(),
             },
             crate::kit::KIT_TIMEOUT,
         );
         let report = match answer {
-            Ok(AppRetired::Retired(report)) => report,
-            Ok(AppRetired::Running) => return Err("device_app_running".into()),
-            Ok(AppRetired::Own) => return Err("device_app_own".into()),
+            Ok(AppBeside::Left { running, .. }) if self.remove && running => {
+                return Err("device_app_running".into());
+            }
+            Ok(AppBeside::Left { running, pieces }) => {
+                return Ok(serde_json::json!({
+                    "device_id": self.device, "running": running, "pieces": pieces,
+                }));
+            }
+            Ok(AppBeside::Removed(report)) => report,
+            Ok(AppBeside::Own) => return Err("device_app_own".into()),
             Err(error) => {
                 crate::diagnostic!(serde_json::json!({
-                    "component": "kit", "kind": "device.app_retire_failed",
-                    "device_id": self.device, "reason": error.to_string(),
+                    "component": "kit", "kind": "device.app_unread",
+                    "device_id": self.device, "remove": self.remove,
+                    "reason": error.to_string(),
                 }));
                 return Err("machine_unavailable".into());
             }
         };
-        let (mut removed, mut failed) = (Vec::new(), Vec::new());
+        let (mut removed, mut kept, mut failed) = (Vec::new(), Vec::new(), Vec::new());
         let pieces = report
             .components
             .into_iter()
+            // The old coordination's folders are no part of the app's.
+            .filter(|(id, _)| *id != hide_kit::ComponentId::CoordinationRetirement)
             .map(|(id, outcome)| (id.code().to_owned(), outcome))
-            .chain(report.agents);
+            .chain(
+                report
+                    .agents
+                    .into_iter()
+                    .filter(|(piece, _)| piece != "store"),
+            );
         for (piece, outcome) in pieces {
+            let why = |reason| serde_json::json!({ "piece": piece, "reason": reason });
             match outcome {
                 RemoveOutcome::Removed => removed.push(piece),
-                RemoveOutcome::Failed { reason } => {
-                    failed.push(serde_json::json!({ "piece": piece, "reason": reason }));
-                }
-                RemoveOutcome::Absent | RemoveOutcome::Kept { .. } => {}
+                RemoveOutcome::Kept { reason } => kept.push(why(reason)),
+                RemoveOutcome::Failed { reason } => failed.push(why(reason)),
+                RemoveOutcome::Absent => {}
             }
         }
         let value = serde_json::json!({
-            "device_id": self.device, "removed": removed, "failed": failed,
+            "device_id": self.device, "removed": removed, "kept": kept, "failed": failed,
         });
         crate::diagnostic!(serde_json::json!({
-            "component": "kit", "kind": "device.app_retired", "answer": value,
+            "component": "kit", "kind": "device.app_removed", "answer": value,
         }));
         Ok(value)
     }

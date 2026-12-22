@@ -31,8 +31,7 @@ pub(crate) enum CodexHome {
     /// session ends. The credential file itself is only referenced, never
     /// read.
     Private(PathBuf),
-    /// The account's own folder, taken to read the model it is configured
-    /// with ([`Self::account`]), and for requests only when this account may not make
+    /// The account's own folder, taken only when this account may not make
     /// a link to a file (Windows without Developer Mode or the privilege to
     /// create symbolic links, error 1314; with-hide/hide#2531). The
     /// app-server then reads the user's `config.toml`, so the session
@@ -67,14 +66,6 @@ impl CodexHome {
             Err(error) if link::needs_privilege(&error) => Ok(Self::Account(account)),
             Err(error) => Err(home_unavailable("symlink", error.kind())),
         }
-    }
-
-    /// The own folder of the account `variable` names, for reading what the
-    /// user configured there.
-    pub(crate) fn account(variable: Variable<'_>) -> Result<Self, AiError> {
-        source_codex_dir(variable)
-            .map(Self::Account)
-            .map_err(|kind| home_unavailable("account", kind))
     }
 
     /// The folder the app-server is given as `CODEX_HOME`.
@@ -274,6 +265,27 @@ fn source_codex_dir(variable: Variable<'_>) -> Result<PathBuf, std::io::ErrorKin
                 .expect("Codex declares its own folder")
                 .to_path_buf()
         })
+}
+
+/// The model the configuration of the account `variable` names gives a
+/// session started with none: its `config.toml`'s `model`, or the one of the
+/// `profile` it selects. `None` when it names none or there is no file; an
+/// error when the file cannot be read as Codex's.
+pub(crate) fn configured_model(
+    variable: Variable<'_>,
+) -> Result<Option<String>, std::io::ErrorKind> {
+    let text = match std::fs::read_to_string(source_codex_dir(variable)?.join("config.toml")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.kind()),
+    };
+    let config: toml::Table = text.parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let of = |table: &toml::Table| Some(table.get("model")?.as_str()?.to_owned());
+    let selected = config
+        .get("profile")
+        .and_then(toml::Value::as_str)
+        .and_then(|name| config.get("profiles")?.get(name)?.as_table());
+    Ok(selected.and_then(of).or_else(|| of(&config)))
 }
 
 fn unique_suffix() -> u128 {

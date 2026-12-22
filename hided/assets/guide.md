@@ -224,7 +224,8 @@ hide device update <device> [--json]
 hide device address <device> <ip:port> [--json]
 hide device rename <device> <name> [--json]
 hide device retry <device> [--wait] [--json]
-hide device retire-app [<device>] [--json]
+hide device app show [<device>] [--json]
+hide device app remove [<device>] [--json]
 hide device switch <device> [--install] [--json]
 ```
 
@@ -235,7 +236,7 @@ hide device switch <device> [--install] [--json]
 - `list` gives each device's id, its machine's own id once it has connected, and its SSH alias; `--device`, `remove` and `retry` take either, an alias two devices share being refused with their ids. It also gives its `state` (`connected`, `connecting`, `operator_turn`, `failed`), what it `waits_on` from the operator (`allow_and_install`, `sign_in` with its `input`, `host_key`, `browser` with its `url`, or nothing), its `failure` (`action` `sign_in`, `check_host_key`, `reopen_hide` when an update replaced the running Hide and only quitting and opening it again connects, or `retry`, the finer `cause`, and for a retry ssh's last line as `detail`) and its `next_action`.
 - `retry` starts the attempt the row's Retry starts, which may ask the operator; with `--wait` it answers once the device is connected, it is the operator's turn, the attempt failed, or five minutes passed (`device_wait_timeout`). A device that is connected, connecting or waiting on the operator gets no new attempt; the answer says where it is.
 - When it is the operator's turn, ask them for what `next_action` names. No command answers what ssh asks, trusts a server key or allows the helper: those are the operator's, on the device's row, and you never see what they type.
-- `retire-app` is for a computer that once ran the Hide app and no longer does: it takes that app's `hide` command and agent hooks off the account, and the app's own files stay. Run it only when the operator says the app there is gone. It is refused with `device_app_running` while that app's Hide still runs. A paired computer runs its own Hide, so the command is run there, with no device (`device_keeps_its_own`).
+- `app` is for a computer that once ran the Hide app and no longer does: `show` lists what that app left on the account, its `hide` command and agent hooks, and `remove` takes them off. An entry someone changed by hand and the app's own files stay. Show the operator the list and remove only when they say the app there is gone. `remove` is refused with `device_app_running` while that app's Hide still runs. A paired computer runs its own Hide, so the command is run there, with no device (`device_keeps_its_own`).
 - `remove` forgets a device, takes Hide's kit off it when its helper was allowed, and leaves its panes, agents and files running there.
 
 ## Bots

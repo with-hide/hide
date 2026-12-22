@@ -998,16 +998,16 @@ fn a_device_is_renamed_by_the_operator_and_a_paired_one_by_its_pairing() {
     assert_eq!(device(&runtime, "mini").label.as_deref(), Some("거실 Mac"));
 }
 
-/// `hide device retire-app` asks the machine it names, by the kit its own
+/// `hide device app` asks the machine it names, by the kit its own
 /// node runs there (with-hide/hide#3848). Only the core's machine may ask,
 /// and a device that cannot be asked is refused before anything is: one that
 /// is not connected, and a paired machine, whose own Hide keeps its account.
 #[test]
-fn retiring_an_app_asks_only_a_connected_device_this_core_runs() {
+fn a_devices_app_is_asked_only_of_a_connected_device_this_core_runs() {
     let mut runtime = runtime();
     let core = crate::node::TEST_NODE;
     let refused = |runtime: &Runtime, caller: &str, named: Option<&str>| {
-        runtime.app_retire_ask(caller, named).err()
+        runtime.device_app_ask(caller, named, true).err()
     };
     assert_eq!(
         refused(&runtime, "studio", None).as_deref(),
@@ -1030,7 +1030,7 @@ fn retiring_an_app_asks_only_a_connected_device_this_core_runs() {
         refused(&runtime, core, Some("studio")).as_deref(),
         Some("device_keeps_its_own")
     );
-    let here = runtime.app_retire_ask(core, None).unwrap();
+    let here = runtime.device_app_ask(core, None, false).unwrap();
     assert_eq!(here.device, core);
 }
 

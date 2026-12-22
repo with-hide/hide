@@ -28,7 +28,7 @@ use std::sync::atomic::AtomicBool;
 use serde_json::Value;
 
 use crate::error::{ErrorCode, HostError, HostResult};
-use crate::protocol::{AppRetired, KitAction, KitRemoved};
+use crate::protocol::{AppBeside, KitAction, KitRemoved};
 use crate::serve::{Env, KitPlace};
 
 pub use hide_kit::is_build_name;
@@ -198,7 +198,7 @@ fn bundled(
         KitAction::FollowStore => return to_value(hide_kit::follow_store(&target)),
         KitAction::StoreExport => return to_value(hide_kit::export_store(&target)),
         KitAction::Status => hide_kit::status(&target),
-        KitAction::RetireApp => return to_value(AppRetired::Own),
+        KitAction::App { .. } => return to_value(AppBeside::Own),
         KitAction::Remove => return Err(not_removed()),
     };
     if let Some(refusal) = report.refused.as_mut() {
@@ -247,7 +247,7 @@ pub fn run_build(
         KitAction::FollowStore => to_value(hide_kit::follow_store(&target)),
         KitAction::StoreExport => to_value(hide_kit::export_store(&target)),
         KitAction::Status => to_value(hide_kit::status(&target)),
-        KitAction::RetireApp => retire_app(&target),
+        KitAction::App { remove } => app_beside(&target, remove),
         KitAction::Remove => Err(not_removed()),
     }
 }
@@ -279,7 +279,7 @@ pub fn run_guest(
             ))
         }
         KitAction::Status => to_value(hide_kit::status(&target)),
-        KitAction::RetireApp => to_value(AppRetired::Own),
+        KitAction::App { .. } => to_value(AppBeside::Own),
         KitAction::Remove => Err(not_removed()),
     }
 }
@@ -303,7 +303,7 @@ fn run_kept_by_account(home: &Path, action: KitAction, env: &Env) -> HostResult<
             ))
         }
         KitAction::Status => to_value(hide_kit::status(&target)),
-        KitAction::RetireApp => to_value(AppRetired::Own),
+        KitAction::App { .. } => to_value(AppBeside::Own),
         KitAction::Remove => Err(not_removed()),
     }
 }
@@ -554,7 +554,7 @@ fn run_for_projects(
         KitAction::FollowStore => to_value(hide_kit::follow_store(&target())),
         KitAction::StoreExport => to_value(hide_kit::export_store(&target())),
         KitAction::Status => to_value(hide_kit::status(&target())),
-        KitAction::RetireApp => retire_app(&target()),
+        KitAction::App { remove } => app_beside(&target(), remove),
         KitAction::Remove => {
             let kit = hide_kit::remove(&target());
             to_value(KitRemoved {
@@ -766,15 +766,21 @@ pub fn remove_installation_hooks(root: &Path, home: &Path) -> Option<hide_kit::R
     Some(hide_kit::remove_guest(root, home))
 }
 
-/// Takes what the desktop app put on the account off it
-/// (`hide_kit::retire_app`), unless the app's Hide still runs on this
-/// machine ([`runs`]): its panes' agents report through those entries.
-fn retire_app(target: &hide_kit::KitTarget) -> HostResult<Value> {
-    let app = hide_kit::app_folders(&target.home);
-    to_value(if app.iter().any(|folder| runs(folder)) {
-        AppRetired::Running
+/// The desktop app beside the installation of `target`: what it left on the
+/// account, or, with `remove`, what taking it off did. While the app's Hide
+/// still runs on this machine ([`runs`]) nothing is taken: its panes' agents
+/// report through those entries.
+fn app_beside(target: &hide_kit::KitTarget, remove: bool) -> HostResult<Value> {
+    let running = hide_kit::app_folders(&target.home)
+        .iter()
+        .any(|folder| runs(folder));
+    to_value(if remove && !running {
+        AppBeside::Removed(hide_kit::remove_app(target))
     } else {
-        AppRetired::Retired(hide_kit::retire_app(target))
+        AppBeside::Left {
+            running,
+            pieces: hide_kit::app_pieces(target),
+        }
     })
 }
 
@@ -1285,11 +1291,11 @@ mod tests {
         assert!(!build.exists());
     }
 
-    /// The desktop app beside this installation is retired only once its Hide
-    /// no longer runs on the machine: its panes' agents report through the
-    /// entries that would go (with-hide/hide#3848).
+    /// The desktop app beside this installation is taken off only once its
+    /// Hide no longer runs on the machine: its panes' agents report through
+    /// the entries that would go (with-hide/hide#3848).
     #[test]
-    fn an_app_whose_hide_still_runs_is_not_retired() {
+    fn an_app_whose_hide_still_runs_is_left_as_it_is() {
         let dir = tempfile::tempdir().unwrap();
         let placement = placed(dir.path(), "aaaaaaaaaaaaaaaa");
         let package = dir.path().join("Hide.app/Contents/Resources");
@@ -1306,10 +1312,10 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let retire = || -> AppRetired {
+        let ask = |remove| -> AppBeside {
             let answer = run_build(
                 &placement,
-                KitAction::RetireApp,
+                KitAction::App { remove },
                 "~/.local/bin",
                 &[],
                 Arc::default(),
@@ -1322,14 +1328,19 @@ mod tests {
 
         let mut running = run_stand_in(&program("hided"));
         wait_for("the app's stand-in to run", || runs(&package));
-        let refused = retire();
+        let refused = ask(true);
         let kept = hooked();
         running.kill().unwrap();
         running.wait().unwrap();
-        assert_eq!(refused, AppRetired::Running);
-        assert!(kept, "nothing was taken");
+        let AppBeside::Left { running, pieces } = refused else {
+            panic!("nothing is taken while it runs: {refused:?}");
+        };
+        assert!(running && kept);
+        assert_eq!(pieces.len(), 1, "{pieces:?}");
+        assert!(matches!(ask(false), AppBeside::Left { running: false, .. }));
+        assert!(hooked(), "reading takes nothing");
 
-        assert!(matches!(retire(), AppRetired::Retired(_)));
+        assert!(matches!(ask(true), AppBeside::Removed(_)));
         assert!(!hooked());
     }
 

@@ -740,38 +740,46 @@ fn an_items_model_list_is_read_with_its_accounts_login_and_through_its_wrapper()
 }
 
 /// with-hide/hide#3846: the default is the model the account's own
-/// `config.toml` names, which Hide's private home does not carry, else the
-/// one Codex recommends; the list itself still comes from the private home.
+/// `config.toml` names, itself or by the profile it selects, else the one
+/// Codex recommends, and none where that file cannot be read. No second
+/// app-server is started to ask.
 #[test]
 fn the_default_model_is_the_one_the_accounts_configuration_names() {
     let account = tempfile::tempdir().unwrap();
-    let run = |model: Option<&str>| hide_ai::ItemRun {
-        env: std::iter::once((
-            "CODEX_HOME".to_owned(),
-            account.path().display().to_string(),
-        ))
-        .chain(model.map(|model| ("FAKE_CONFIGURED_MODEL".to_owned(), model.to_owned())))
-        .collect(),
-        program: None,
+    let starts = account.path().join("starts");
+    let read = |config: Option<&str>| {
+        let file = account.path().join("config.toml");
+        let _ = std::fs::remove_file(&file);
+        if let Some(config) = config {
+            std::fs::write(&file, config).unwrap();
+        }
+        let env = [
+            ("CODEX_HOME", account.path().display().to_string()),
+            ("FAKE_SECOND_MODEL", "gpt-6.2-sol".to_owned()),
+            ("FAKE_STARTS_FILE", starts.display().to_string()),
+        ];
+        let (catalog, _) = models_of(hide_ai::ItemRun {
+            env: env.map(|(name, value)| (name.to_owned(), value)).to_vec(),
+            program: None,
+        });
+        catalog
     };
-    let (configured, seen) = models_of(run(Some("gpt-6.2-sol")));
-    assert_eq!(
-        configured,
-        hide_ai::ModelCatalog::plain(["gpt-5.6-luna", "gpt-6.2-sol"])
-            .with_default(Some("gpt-6.2-sol"))
-    );
-    assert!(
-        seen["CODEX_HOME"]
-            .as_str()
-            .unwrap()
-            .contains("hide-ai-codex-home-"),
-        "the list is read in the private home: {seen}"
-    );
-    let (recommended, _) = models_of(run(None));
-    assert_eq!(
-        recommended,
-        hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]).with_default(Some("gpt-5.6-luna"))
-    );
+    let listed = || hide_ai::ModelCatalog::plain(["gpt-5.6-luna", "gpt-6.2-sol"]);
+    for (config, default) in [
+        (None, Some("gpt-5.6-luna")),
+        (Some("approval_policy = \"never\""), Some("gpt-5.6-luna")),
+        (Some("model = \"gpt-6.2-sol\""), Some("gpt-6.2-sol")),
+        (
+            Some("profile = \"deep\"\n[profiles.deep]\nmodel = \"gpt-6.2-sol\""),
+            Some("gpt-6.2-sol"),
+        ),
+        (Some("model = \"gpt-unlisted\""), None),
+        (Some("model = "), None),
+    ] {
+        assert_eq!(read(config), listed().with_default(default), "{config:?}");
+    }
+    let started = std::fs::read_to_string(&starts).unwrap();
+    assert_eq!(started.lines().count(), 6, "one app-server a read");
 }
 
 /// One Hide AI request of the item `run`, and what its app-server recorded

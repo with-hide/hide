@@ -42,10 +42,7 @@ another reason. FAKE_THREADS_FILE gets one line per `thread/start`: its
 parameters, and FAKE_STARTS_FILE one per app-server start: its argument vector.
 `model/list` gives each model FAKE_DEFAULT_EFFORT as its
 `defaultReasoningEffort` when set, and marks the first `isDefault`.
-FAKE_CONFIGURED_MODEL is the model the account's `config.toml` names, as
-codex-cli 0.179.0 answered: `config/read` says it only to an app-server that
-runs in the account's own folder, not in a private home, which holds an
-`auth.json` link and no configuration; `model/list` lists it second.
+FAKE_SECOND_MODEL is a second model the list names.
 """
 import atexit
 import json
@@ -167,8 +164,8 @@ for raw in sys.stdin:
         models = ([] if MODE == "no_model"
                   else [{"id": gateway, "model": gateway}] if gateway
                   else [{"id": "gpt-5.6-luna", "model": "gpt-5.6-luna"}])
-        if models and (configured := os.environ.get("FAKE_CONFIGURED_MODEL")):
-            models.append({"id": configured, "model": configured})
+        if models and (second := os.environ.get("FAKE_SECOND_MODEL")):
+            models.append({"id": second, "model": second})
         models = [{**model, "isDefault": at == 0} for at, model in enumerate(models)]
         if effort := os.environ.get("FAKE_DEFAULT_EFFORT"):
             models = [{**model, "defaultReasoningEffort": effort} for model in models]
@@ -182,9 +179,7 @@ for raw in sys.stdin:
         config_reads += 1
         names = declared() if config_reads % 2 else list(reversed(declared()))
         servers = {name: {"enabled": True, "command": "server"} for name in names}
-        private = "hide-ai-codex-home-" in (os.environ.get("CODEX_HOME") or "")
-        model = None if private else os.environ.get("FAKE_CONFIGURED_MODEL")
-        result(rid, {"config": {"mcp_servers": servers, "model": model}, "origins": {}})
+        result(rid, {"config": {"mcp_servers": servers}, "origins": {}})
         edited = os.environ.get("FAKE_MCP_FILE", "") + ".edited"
         if (after := os.environ.get("FAKE_MCP_AFTER_CONFIG_READ")) and not os.path.exists(edited):
             with open(os.environ["FAKE_MCP_FILE"], "w", encoding="utf-8") as f:

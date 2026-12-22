@@ -1060,8 +1060,8 @@ pub fn request_store(
 }
 
 /// Past the core's own wait for the machine's kit
-/// (`hide_core::core_calls::AppRetireAsk`), so its reason arrives.
-const APP_RETIRE_TIMEOUT: Duration = Duration::from_secs(190);
+/// (`hide_core::core_calls::DeviceAppAsk`), so its reason arrives.
+const DEVICE_APP_TIMEOUT: Duration = Duration::from_secs(190);
 
 /// `hide device`: the core's own device registrations. A `list` is a read;
 /// an `add` or `remove` run again after a lost answer is refused as a
@@ -1073,7 +1073,7 @@ pub fn request_device(
     use hide_core::device_command::DeviceCommand;
     let action = !matches!(command, DeviceCommand::List);
     let timeout = match command {
-        DeviceCommand::RetireApp { .. } => APP_RETIRE_TIMEOUT,
+        DeviceCommand::App { .. } => DEVICE_APP_TIMEOUT,
         _ => TIMEOUT,
     };
     credential.run(|path, after| {

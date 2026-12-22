@@ -1103,15 +1103,16 @@ impl Runtime {
         Ok(true)
     }
 
-    /// Whom `hide device retire-app` asks, for a caller on `caller_device`:
+    /// Whom `hide device app` asks, for a caller on `caller_device`:
     /// the node of the connected device `named`, or of the core's own
     /// machine. A paired machine runs its own Hide, whose kit there is its
     /// own to change.
-    pub(crate) fn app_retire_ask(
+    pub(crate) fn device_app_ask(
         &self,
         caller_device: &str,
         named: Option<&str>,
-    ) -> Result<crate::core_calls::AppRetireAsk, String> {
+        remove: bool,
+    ) -> Result<crate::core_calls::DeviceAppAsk, String> {
         if caller_device != self.node.as_str() {
             return Err("machine_not_permitted".into());
         }
@@ -1120,10 +1121,11 @@ impl Runtime {
             None => self.node.to_string(),
         };
         if device == self.node.as_str() {
-            return Ok(crate::core_calls::AppRetireAsk {
+            return Ok(crate::core_calls::DeviceAppAsk {
                 node: self.own_node(),
                 device,
                 cli_dir: crate::kit::LOCAL_CLI_DIR.to_owned(),
+                remove,
             });
         }
         let registration = self.device_registration(&device).ok_or("device_unknown")?;
@@ -1134,10 +1136,11 @@ impl Runtime {
         let (_, node) = self
             .linked_node(&device)
             .map_err(|_| "machine_unavailable")?;
-        Ok(crate::core_calls::AppRetireAsk {
+        Ok(crate::core_calls::DeviceAppAsk {
             node,
             device,
             cli_dir,
+            remove,
         })
     }
 
@@ -1241,8 +1244,8 @@ impl Runtime {
                     changed,
                 ))
             }
-            // Asked of the machine off this lock (`Self::app_retire_ask`).
-            DeviceCommand::RetireApp { .. } => Err("device_unavailable".into()),
+            // Asked of the machine off this lock (`Self::device_app_ask`).
+            DeviceCommand::App { .. } => Err("device_unavailable".into()),
             DeviceCommand::Retry { device_id } => {
                 let device_id = self.machine_named(&device_id)?;
                 let registration = self
