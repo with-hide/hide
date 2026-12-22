@@ -50,7 +50,8 @@
       "properties": {
         "type": { "const": "workspace_query" },
         "request_id": { "$ref": "#/$defs/workspaceRequestId" },
-        "query": { "enum": ["info", "view_list"] }
+        "query": { "enum": ["info", "view_list"] },
+        "background_session": { "$ref": "#/$defs/backgroundSession" }
       }
     },
     "projectOpen": {
@@ -112,8 +113,15 @@
       "properties": {
         "type": { "const": "workspace_action" },
         "request_id": { "$ref": "#/$defs/workspaceRequestId" },
-        "command": { "$ref": "#/$defs/workspaceCommand" }
+        "command": { "$ref": "#/$defs/workspaceCommand" },
+        "background_session": { "$ref": "#/$defs/backgroundSession" }
       }
+    },
+    "backgroundSession": {
+      "description": "The coding agent's background session the command ran in, as its own environment names it. It decides whose the command's Views are and nothing else: the credential alone says which Workspace the command acts on.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
     },
     "workspaceRequestId": {
       "type": "string",

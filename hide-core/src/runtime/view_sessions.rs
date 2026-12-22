@@ -647,6 +647,7 @@ mod tests {
             name: terminal.into(),
             profile: None,
             thread: None,
+            proved_terminal: None,
         }
     }
 

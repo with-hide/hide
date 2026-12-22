@@ -1940,6 +1940,20 @@ pub(crate) struct ThreadsRestored {
     pub marked: bool,
 }
 
+impl ThreadsRestored {
+    /// No thread, for `reason`: nothing is written to the folder, which
+    /// stays as it is for the build, or the start, that can read it.
+    pub(crate) fn unread(reason: String) -> Self {
+        Self {
+            index: ThreadIndex::default(),
+            bodies: BTreeMap::new(),
+            unreadable: Some(reason),
+            rebuilt: Vec::new(),
+            marked: false,
+        }
+    }
+}
+
 /// Reads the folder before the lock, moving `stored`'s conversation into a
 /// thread first when it holds one (D-17); `desk_file` is `desk.json`, which
 /// the move writes again without it, and `backup` where its first copy is
@@ -1964,13 +1978,7 @@ pub(crate) fn restore(
                 "kind": "desk.threads_unreadable",
                 "message": reason,
             }));
-            return ThreadsRestored {
-                index: ThreadIndex::default(),
-                bodies: BTreeMap::new(),
-                unreadable: Some(reason),
-                rebuilt: Vec::new(),
-                marked: false,
-            };
+            return ThreadsRestored::unread(reason);
         }
     };
     let found = index.is_some();

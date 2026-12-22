@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::Runtime;
 use super::desk::DeskPosts;
 use crate::access::{Access, BotRelayDemand, Call, Ended, Invite, Mode, Standing, Stored};
-use crate::latest_file::{LatestFile, read_capped};
+use crate::latest_file::{LatestFile, read_or_set_aside};
 use crate::model::{AccessConnectionSnapshot, AccessInviteSnapshot, AccessSnapshot};
 
 pub(crate) struct AccessRuntime {
@@ -41,24 +41,21 @@ impl Default for AccessRuntime {
 }
 
 /// The connection list's file, read before the runtime lock is taken. A
-/// file that cannot be read starts with no tool connected and says why;
-/// it is replaced at the next change, such as a join or disconnect.
+/// file that cannot be read is kept, starts with no tool connected and
+/// says why.
 pub(crate) fn restore(path: PathBuf) -> (LatestFile<Stored>, Stored) {
-    let (stored, upgraded) = match read_capped(&path, crate::access::READ_CAP).and_then(|bytes| {
-        bytes
-            .map(|bytes| crate::access::decode_store(&bytes))
-            .transpose()
-    }) {
-        Ok(stored) => stored.unwrap_or_default(),
-        Err(message) => {
-            crate::diagnostic!(json!({
-                "component": "access",
-                "kind": "access_store.restore_failed",
-                "message": message,
-            }));
-            (Stored::default(), false)
-        }
-    };
+    let (stored, upgraded) =
+        match read_or_set_aside(&path, crate::access::READ_CAP, crate::access::decode_store) {
+            Ok(stored) => stored.unwrap_or_default(),
+            Err(unread) => {
+                crate::diagnostic!(json!({
+                    "component": "access",
+                    "kind": "access_store.restore_failed",
+                    "message": unread.to_string(),
+                }));
+                (Stored::default(), false)
+            }
+        };
     let file = LatestFile::new(
         path,
         "hide-access-save",
@@ -639,7 +636,9 @@ impl Runtime {
                 crate::access::admit_seat(need)?;
                 Ok(actor)
             }
-            Caller::Pane(_) | Caller::Checkout { .. } => Err("broad_caller_required".into()),
+            Caller::Pane(_) | Caller::Checkout { .. } | Caller::Background { .. } => {
+                Err("broad_caller_required".into())
+            }
         }
     }
 }
