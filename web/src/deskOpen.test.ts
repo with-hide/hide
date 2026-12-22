@@ -81,25 +81,17 @@ describe("what Desk opens on its own desk", () => {
     ]);
   });
 
-  // Operator report 2026-12-22: a picture stands beside the conversation with no tab on the desk, so its 볼 것 row stayed
-  // lit however often it was pressed.
-  it("tells the core a picture's View was looked at, pressed as the View or by its path, and says nothing of one already seen", () => {
+  // Operator report 2026-12-22: a picture's 볼 것 row stayed lit however often it was pressed, because it opened no tab. It
+  // opens as any file does now, and the core reads a View in front of the desk as looked at.
+  it("opens a picture's View on the desk by its id and one named by its path as its file, no picture view standing over it", () => {
     const shot = output({ id: "d9", kind: "image", label: "shot.jpg", checkout: "hide:desk", path: "/repo/shots/shot.jpg" });
-    const other = output({ id: "d2", kind: "image", label: "other.jpg", checkout: "hide:desk", path: "/repo/shots/other.jpg" });
-    const looked = { schema_version: 2, kind: "desk_output_seen", payload: { device_id: "local", checkout: "hide:desk", id: "d9" } };
-    const list = (files: DeskOutput[]) => useShellStore.setState({ deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { files } } as never });
-    list([shot, other]);
     actions.deskOpen({ kind: "output", output: shot, listed: true }, { from: "room" });
-    expect(sent).toEqual([looked]);
-    expect(useUiStore.getState().deskRoom.picture).toMatchObject({ file: { path: "/repo/shots/shot.jpg" } });
-    sent = [];
     actions.deskOpen(file("/repo/shots/shot.jpg"), { from: "room" });
-    expect(sent).toEqual([looked]);
-    sent = [];
-    list([{ ...shot, seen: true }, other]);
-    actions.deskOpen({ kind: "output", output: { ...shot, seen: true }, listed: true }, { from: "room" });
-    actions.deskOpen(file("/repo/shots/shot.jpg"), { from: "room" });
-    expect(sent).toEqual([]);
+    expect(sent.map((one) => [one.kind, one.payload])).toEqual([
+      ["desk_view_open", expect.objectContaining({ kind: "output", device_id: "local", checkout: "hide:desk", id: "d9" })],
+      ["desk_view_open", expect.objectContaining({ kind: "file", path: "/repo/shots/shot.jpg" })],
+    ]);
+    expect(useUiStore.getState().deskRoom).toMatchObject({ tab: "files", picture: null });
   });
 
   // Operator request 2026-11-27 (mission-109): the core places a session's View on Desk's desk under a display id the
