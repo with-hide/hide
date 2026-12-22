@@ -425,13 +425,13 @@ const HELD_LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_millis
 /// for Windows does not. Elsewhere a held file never refuses a rename and
 /// this runs `rename` once.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
-fn while_held(to: &Path, mut rename: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+fn while_held<T>(to: &Path, mut rename: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let started = std::time::Instant::now();
     let mut pause = std::time::Duration::from_millis(1);
     let mut tries = 1;
     loop {
         let error = match rename() {
-            Ok(()) => return Ok(()),
+            Ok(done) => return Ok(done),
             Err(error) => error,
         };
         if !held(&error)
@@ -445,6 +445,14 @@ fn while_held(to: &Path, mut rename: impl FnMut() -> io::Result<()>) -> io::Resu
         pause = (pause * 2).min(HELD_LONGEST_PAUSE);
         tries += 1;
     }
+}
+
+/// Opens the file at `path` to read it, waiting as a replacement does
+/// ([`while_held`]) while another program on Windows holds it without read
+/// sharing, so a scan passing as Hide starts is not taken for a file that
+/// cannot be read.
+pub fn open_when_free(path: &Path) -> io::Result<fs::File> {
+    while_held(path, || fs::File::open(path))
 }
 
 /// Whether Windows refused a rename for a file another process holds open:
@@ -1239,7 +1247,7 @@ mod tests {
 
         let mut calls = 0;
         let started = std::time::Instant::now();
-        let error = while_held(&file, || {
+        let error = while_held::<()>(&file, || {
             calls += 1;
             Err(refusal(5))
         })
@@ -1252,7 +1260,7 @@ mod tests {
         // Any other error, and a folder at the destination, are not waited for.
         for (to, code) in [(file.as_path(), 2), (folder.path(), 5)] {
             let mut calls = 0;
-            let _ = while_held(to, || {
+            let _ = while_held::<()>(to, || {
                 calls += 1;
                 Err(refusal(code))
             });

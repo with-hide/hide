@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::latest_file::read_capped;
+use crate::latest_file::{may_save, read_capped, read_or_set_aside, write_bytes};
 use crate::missions::{
     AttentionReason, FixReason, HideAction, NodeStatus, OperatorAction, Strength,
 };
@@ -443,22 +443,22 @@ impl MissionEventStore {
 
     /// Reads the events of `missions` from their files, before the lock is
     /// taken, and gives the save thread the same logs to extend. A file
-    /// that cannot be read is logged and its mission starts with none; it
-    /// is replaced on that mission's next event.
+    /// that cannot be read is kept and logged, and its mission starts with
+    /// none.
     pub(crate) fn restore<'a>(
         &self,
         missions: impl Iterator<Item = &'a str>,
     ) -> HashMap<String, History> {
         let mut out = HashMap::new();
         for id in missions {
-            match read_log(&self.dir, id) {
+            match read_or_set_aside(&file(&self.dir, id), READ_CAP, decode) {
                 Ok(Some(log)) => {
                     out.insert(id.to_owned(), log);
                 }
                 Ok(None) => {}
-                Err(reason) => crate::diagnostic!(json!({
+                Err(unread) => crate::diagnostic!(json!({
                     "component": "missions", "kind": "mission_events.unreadable",
-                    "mission": id, "message": reason,
+                    "mission": id, "message": unread.to_string(),
                 })),
             }
         }
@@ -789,7 +789,11 @@ fn run(
                     added = true;
                 }
                 if added || work.rewrite || failing.contains(&mission) {
-                    result = write(dir, &path, log);
+                    // A history this start could not open is no failed write,
+                    // which would hold the book back for the whole run.
+                    if may_save(&path).is_ok() {
+                        result = encode(log).and_then(|bytes| write_bytes(&path, &bytes));
+                    }
                 }
             }
             match result {
@@ -878,20 +882,6 @@ fn run(
             return;
         }
     }
-}
-
-fn write(dir: &Path, path: &Path, log: &EventLog) -> Result<(), String> {
-    replace(dir, path, &encode(log)?)
-}
-
-/// Replaces the file at `path` in `folder`, making the folder first: the
-/// one place the writer puts a history on disk.
-fn replace(folder: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
-    hide_platform::fs::private::create_dir_all(folder)
-        .map_err(|error| format!("folder could not be prepared: {error}"))?;
-    hide_platform::fs::atomic::write_file(path, bytes, hide_platform::fs::Access::Private)
-        .map(|_| ())
-        .map_err(|error| format!("could not be replaced: {error}"))
 }
 
 #[cfg(test)]

@@ -1520,6 +1520,7 @@ mod tests {
                 name: "claude".into(),
                 profile: None,
                 thread: None,
+                proved_terminal: None,
             },
             1,
         );

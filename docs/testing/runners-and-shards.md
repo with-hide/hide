@@ -5,7 +5,7 @@
 
 ## Where the macOS runners went
 
-The organization runs 20 jobs at once and five of them on macOS, shared by every pull request of every repository, so a pull request takes a macOS runner only when it changes a macOS path (operator decision 2026-11-01).
+The organization runs 60 jobs at once and five of them on macOS, shared by every pull request of every repository, so a pull request takes a macOS runner only when it changes a macOS path (operator decision 2026-11-01).
 `MACOS_PATHS` and `MACOS_CODE` in `scripts/ci-plan.py` are that one list, each entry with the macOS job that alone proves it:
 
 | macOS path | The macOS job that proves it |
@@ -115,41 +115,45 @@ What runs is each layer under a stand-in: `hide-peer`'s `pipe` and `mux::streams
 ## The Rust lane's shards
 
 The `rust` lane is `.github/workflows/rust.yml`, which `pr.yml` calls, so `verify` and the plan still see one `rust` lane.
-It has three kinds of job, and the tests are built once.
+It has four kinds of job, and the tests are built once.
 
 - `build tests` compiles the planned crates' tests (the whole workspace in a full plan) and packs them with `scripts/verify-cargo.sh nextest-archive <file>`, `cargo nextest archive`, kept as the run's `rust-tests` artifact for a day.
   It is Linux's saver of the `workspace` set ([BUILD.md](../BUILD.md#cis-rust-caches)).
-- `tests 1/3` to `tests 3/3` each download the archive and run their slice with `scripts/verify-cargo.sh nextest --profile ci --archive-file <file> --partition slice:N/3`.
+- `tests 1/5` to `tests 5/5` each download the archive and run their slice with `scripts/verify-cargo.sh nextest --profile ci --archive-file <file> --partition slice:N/5`.
   No shard builds: the script runs `cargo-nextest` itself for an archive, so `cargo`, rustup's proxy, installs no toolchain for it.
   A shard, and the repeat lane on an archived plan, run `rustc --version` once before the tests (`Install the pinned toolchain once`), because a test whose fixture compiles a program would otherwise make rustup's first install itself, several at once, and fail with "could not rename 'downloaded' file".
-  `slice` deals the tests round-robin across every binary, so each shard holds a third of each binary, and the three shards' counts add up to the tests one runner ran before the split (9298 on main run [44905662162](https://github.com/with-hide/hide/actions/runs/44905662162)).
+  `slice` deals the tests round-robin across every binary, so each shard holds a fifth of each binary, and the shards' counts add up to the tests one runner would run.
+- `prepared tests` runs the ignored tests of the lane: the real-shell tests and the oldest gh and glab ([lanes.md](lanes.md#the-oldest-gh-hide-supports)).
+  hide-core's come from the same archive, and hide-node's and hide-host's are compiled there, because a plan packs only its own crates and their dependents.
+  They need the built pane holder, which `scripts/prepare-ignored-tests.sh` builds with cargo, and the login shells; the `hide` they start is the archive's.
+  They ran in `build tests` until 2026-12-23, where the holder's build and their run held every shard back by a minute and a half.
 - `lint` checks the shared feature set, the licenses and advisories when the plan's `deny` says so, formatting and Clippy beside the build, not before the tests; it saves the `lint` set, Clippy's check of the dependencies, which no test build makes.
 
 The archive is extracted into the checkout, where `target/` was when it was built, and the script refuses `--extract-to` and the remap options.
 A test reads paths the compiler wrote into it (`CARGO_BIN_EXE_*` for a binary it starts, `CARGO_MANIFEST_DIR`, a build script's `OUT_DIR`), and every Linux runner checks the repository out at the same path, so those paths hold on a shard; the archive carries the binaries and the build script output the tests link.
 A trial before the split ran every test of `hide-agent-hooks` and `hide-shell` (489, among them the ones that start the `hide-agent-hooks` binary by `CARGO_BIN_EXE_`) from an archive extracted into a checkout whose own `target/` had been removed, with no `cargo` on `PATH`, and the three slices together ran each test once.
 
-The ignored tests the lane runs, the real-shell tests and the oldest gh (below), run in `build tests` after the archive is uploaded.
-They need the built pane holder, which `scripts/prepare-ignored-tests.sh` builds with cargo, and the login shells: a shard has no compiler, and `lint` compiles no test, so either would build again what the build job already has, while the build job runs them in about 20 seconds.
 Each job that runs tests files the flaky ones it saw from its own JUnit report (`scripts/ci-flaky-report.py --suite rust`).
 
-Three shards come from main's single runner: a warm build of 4m26s and 779 seconds of tests (run [44905662162](https://github.com/with-hide/hide/actions/runs/44905662162)), so a shard runs about 260 seconds of tests after a minute of setup and the archive's download, and the lane ends about 13 minutes into a run, beside the web lane ([Balancing the e2e shards](#balancing-the-e2e-shards)).
-Locally, `bash scripts/verify-cargo.sh nextest-archive target/rust-tests.tar.zst -p <crate>` and then `bash scripts/verify-cargo.sh nextest --archive-file target/rust-tests.tar.zst --partition slice:1/3` run one shard as CI does.
+Five shards end the lane beside the web lane.
+On 19 green pull request runs (2026-12-20 to 2026-12-23) three shards ran 329 seconds of tests each after about 50 of setup, started 9.2 minutes into a run and ended the lane at 16.1; the archive itself was ready at 7.
+Five run about 200 seconds each and start when the archive is ready, so the lane ends near 11.5 minutes.
+Locally, `bash scripts/verify-cargo.sh nextest-archive target/rust-tests.tar.zst -p <crate>` and then `bash scripts/verify-cargo.sh nextest --archive-file target/rust-tests.tar.zst --partition slice:1/5` run one shard as CI does.
 
 ## Balancing the e2e shards
 
-The multi-shard web lane builds the daemon and web shell once in independent parallel build jobs, then each shard waits for both and downloads the same run's binaries and `web-dist-<lane>` into the paths its fixtures read.
+The multi-shard web lane builds the daemon and web shell once in independent parallel build jobs, then each shard waits for both and downloads what they made over its checkout: `hided`, `hide`, the hooks, the pane holder and the phone relay's stand-in peer (`hided-debug-<lane>`), and `web/dist`, the phone app `web/phone-dist` and the relay WebAssembly `hide-relay-protocol/pkg` (`web-dist-<lane>`).
+A pull request makes those builds once for both its web lanes: `pr.yml`'s `web-build` calls `web-e2e.yml` with `shards: 0`, which only builds, and `web-e2e` and the repeat of changed specs name it in `built-by`.
+A shard on built output compiles nothing and runs `verify-web.sh web e2e-run`; until 2026-12-23 every shard built the WebAssembly, the stand-in peer and the phone app again, about 80 seconds of each.
 The daemon builds on the lane's runner and the shell on Linux, whatever the lane's runner is, for the reasons the desktop lane's shell goes there (below); a macOS runner also took up to 4.8 minutes of the shell build's five-minute step in the nightly's macOS lane (2026-12-07 to 2026-12-16), where a Linux runner takes about two.
 The shell build uses the same checkout, Node, pnpm, frozen lockfile, command and environment as the single-shard build; [BUILD.md](../BUILD.md#two-entrypoints) owns the artifact and failure contract.
-Each shard still installs its test dependencies and runs its unchanged discovery, selection, execution and reporting steps.
-A single shard builds in place, with no additional job or artifact transfer.
-The separate shell build adds one job against the organization's 20-job limit; lane measurements include both build queues and setup before the final shard completes.
+A single shard with no `built-by`, a hand run's, builds in place, with no additional job or artifact transfer.
 The multi-shard macOS desktop lane (`desktop-e2e.yml`) builds once too: the daemon, kit binaries and pane holder in one `build` job on the lane's runner, and the web shell in a `build-web` job on Linux beside it.
 The shell goes to a Linux runner, not a second macOS one: the organization runs five macOS jobs at once, and a second macOS build job would hold another for the whole build.
 A Linux-built `web/dist` is the same shell on every system: the bundle reads no system's environment (`vite.config.ts` has no system branch, and the one variable, the relay URL, is the same everywhere), and the relay WebAssembly it embeds compiles from the same locked source for the browser on any host.
 Each shard downloads `desktop-binaries-<lane>` into `target/debug` and `desktop-web-dist-<lane>` into `web/dist`, and keeps installing its dependencies, the Electron runtime and Playwright's Chromium; on Windows it also fetches the holder's ConPTY runtime and sets the fixture programs up.
 The `build` job is macOS's one saver of the `workspace` Rust set on main ([BUILD.md](../BUILD.md#cis-rust-caches)), and `build-web` only restores the binding tool, whose Linux saver is `web-e2e.yml`'s `build-web`; a single-shard call still builds in place and only restores both.
-In `web-e2e.yml` a lane's first shard saves its own system's binding tool on main, so the macOS and Windows tools keep a saver now that no shell build runs on those systems; on Linux it finds the entry `build-web` saved before it and saves nothing.
+In `web-e2e.yml` a macOS or Windows lane's first shard still builds the WebAssembly on main, where it saves its own system's binding tool, so those tools keep a saver now that no shell build runs there.
 
 Playwright's `--shard` cuts the tests in file order into runs of equal count, and a test takes from 1 second to a minute, so with four shards one web shard job took 11 minutes and another 6 (run `37402687007`, 2026-10-06).
 It also runs a project's dependencies whole in every shard that holds a dependent test, which in the desktop suite is every background test (below).
@@ -168,14 +172,12 @@ A lane sizes its shards to plan at most 60 % of that cap, and `split --budget <s
 Both lanes pass 720 seconds.
 A macOS desktop shard costs one of the five macOS runners the organization runs at once and the setup of its own (checkout, the caches, its dependencies, Electron and Chromium), and the lane's one `build` job costs a third for the cargo build of the binaries (the web build runs on Linux), so the macOS lanes add the fewest shards that keep that margin.
 
-The current web table is the median per listed test from the Linux web e2e jobs of six successful main `verify` runs, collected on 2026-11-27 and 2026-11-28 (54 shard jobs, from [45991021537](https://github.com/with-hide/hide/actions/runs/45991021537) through [46086319005](https://github.com/with-hide/hide/actions/runs/46086319005)), and of one full nine-shard run of the practice change's branch ([46097086961](https://github.com/with-hide/hide/actions/runs/46097086961)), which is the only run that has the practice spec's current tests.
-It lists 522 tests that total 3642.1 seconds; the practice spec's 25 of them weigh 331.3, where its 29 tests weighed 1473 seconds in main run [46020952643](https://github.com/with-hide/hide/actions/runs/46020952643) (2026-11-27) before each chapter played once in the browser.
-Nine shards plan 404.6 to 404.8 seconds each from this table.
+The current web table is the median per listed test from the Linux web e2e jobs of eight green pull request runs (72 shard jobs, 2026-12-21 and 2026-12-22).
+It lists 644 tests; the three that waited on the core's real minute, 438 seconds of the total between them, weigh what they take on a short one ([Wait for state, not time](strategy.md#wait-for-state-not-time)).
 The existing `durations` command takes the median of passing lines, including a passing retry, and rounds to 0.1 second.
 These weights include fixture setup and teardown charged to a test, but exclude report overhead, runner setup and queues; medians are neither a wall-time forecast nor p95 or causal speedup evidence.
-The Linux lane is sized by when it ends, as the Windows lane is: the daemon build (194 seconds), a shard's setup (80) and its step's listing and report around the tests (37, the step's 692 less the 655 it planned) come first and last whatever the count, medians of the same twenty runs.
-Its target is to end within the Rust lane's 13 minutes of a run's start, less the plan job's 18 seconds, 762 seconds, so neither of a run's two longest Linux lines sets its length alone ([The Rust lane's shards](#the-rust-lanes-shards)).
-Nine shards plan 405 seconds each and end near 716; eight plan 455 and end near 766, past the 762, so nine is still the fewest that meets it, and `scripts/tests/test_e2e_shard.py` holds the count to that measurement.
+The Linux lane is sized by when it ends, as the Windows lane is, because it is the longest line of a common run: a pull request's checks are to end inside 13 minutes of its start, and the lane plans to end inside 12, which leaves the rest for a slow runner.
+The shards start 340 seconds into a run, when the daemon's build ends, a shard takes 55 before its tests and 12 after them, and sixteen shards are the fewest whose heaviest then ends inside 720; `scripts/tests/test_e2e_shard.py` holds the count to those measurements.
 The Linux web lane deals by this table, and the Windows pull request lane by its own, `web/e2e/shard-durations-windows.json`: the median per listed test from the logs of 22 successful `web e2e windows` jobs, all on 2026-11-14.
 All 88 listed tests have a passing observation, seven at least.
 That table totals 763.8 seconds, and the Windows lane is sized by when it finishes rather than by its test work: the daemon build precedes the shards and each shard adds its own setup, about 288 and 114 seconds at the median of 115 jobs, so two shards plan 383 seconds each and finish near 785, over the 720 the lane targets, while three plan 255 and finish near 657.
@@ -200,11 +202,6 @@ A table is its system's and suite's: per-test costs differ by system (symlinks, 
 Refresh a table when a shard drifts or the plan warns, including a single long test whose title changed.
 The web repeat plan warns about missing measurements before it chooses shards and lists up to three unselected entries in those files for comparison.
 Match the full listed name to passing runs on the same system and check the repeat count before and after the refresh.
-For example, the [ten Linux runs of the renamed memory wait](https://github.com/with-hide/hide/actions/runs/48962734611/job/150598249272) measured 204 seconds each at the reporter's precision.
-With that entry the planner deals ten repeats as 3, 3, 2 and 2 instead of putting all ten on one runner at the 6.1-second median.
-The [count cap](flaky.md#the-repeat-lane) keeps the previous 6.1 seconds for that name only when calculating repetitions.
-With the 120-second run wait in the same change, that preserves ten repeats of each where using 324 seconds for the count would give seven.
-Review any cap change separately for its effect on coverage and runner time.
 Refresh the table this way:
 
 1. Download the logs of the lane's jobs (the Linux `web e2e` shards, the macOS `desktop e2e` shards) of about twenty recent successful runs (`gh api repos/<owner>/<repo>/actions/jobs/<job id>/logs`) into a directory outside the repository.

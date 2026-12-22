@@ -65,6 +65,8 @@ export type DeskBotEdit = {
   profile?: string | null;
   project?: string | null;
   words?: string;
+  /** How it answers; empty is the default alone. */
+  answer_style?: string;
   memory?: boolean;
   /** How many times bots may call each other in a talk of its room, 0 to 20 (PRD bot-to-bot-talk); past 20 refused `desk_bot_talk_limit`. */
   talk_limit?: number;

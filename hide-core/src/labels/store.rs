@@ -482,6 +482,13 @@ impl PaneRecord {
         self.turns.as_ref()?.continued_elsewhere().then_some(seq)
     }
 
+    /// The session the conversation went on in, as that read named it
+    /// (`TurnTracker::continued_in`).
+    pub(crate) fn continued_in(&self) -> Option<&str> {
+        self.continued_elsewhere()?;
+        self.turns.as_ref()?.continued_in()
+    }
+
     /// How the session's last turn ended, with the engine state it was read
     /// under; `None` while it runs or the read does not settle it.
     pub(crate) fn turn_ended(&self) -> Option<(u64, hide_session::turns::TurnEnded)> {

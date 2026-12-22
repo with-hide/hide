@@ -25,7 +25,7 @@ import type { BotSettingsOpen } from "./deskRoom";
 
 const REFUSALS = new Set([
   "desk_bot_name_empty", "desk_bot_name_long", "desk_bots_full", "desk_bot_photo_size", "desk_bot_photo_type", "desk_bot_project_unknown",
-  "desk_bot_words_long", "desk_bot_value_long", "desk_bot_unknown", "desk_bot_default", "desk_bots_unreadable", "desk_bots_large", "agent_not_offered",
+  "desk_bot_words_long", "desk_bot_answer_style_long", "desk_bot_value_long", "desk_bot_unknown", "desk_bot_default", "desk_bots_unreadable", "desk_bots_large", "agent_not_offered",
   "desk_bot_talk_limit",
 ]);
 
@@ -89,7 +89,7 @@ export function BotSettingsPanel({ open, actions, onClose, standing, back }: { o
   const bot = open ? (botsOf(desk).find((one) => one.id === open.id) ?? null) : null;
   const start = botOf(desk, "hide");
   // A new bot's fields start here; an edited bot keeps only what was changed here over the bot as the core has it now.
-  const [changed, setChanged] = useState<Partial<BotDraft>>(() => open ? {} : botDraft(null, { agent: start?.agent ?? desk?.selection.agent ?? null, model: start?.model ?? null, effort: start?.effort ?? null, talkLimit: desk?.bot_talk ? TALK_LIMIT_DEFAULT : null }));
+  const [changed, setChanged] = useState<Partial<BotDraft>>(() => open ? {} : botDraft(null, { agent: start?.agent ?? desk?.selection.agent ?? null, model: start?.model ?? null, effort: start?.effort ?? null, talkLimit: desk?.bot_talk ? TALK_LIMIT_DEFAULT : null, answerStyle: start?.answer_style === undefined ? null : "" }));
   const draft: BotDraft = { ...botDraft(bot, { agent: null, model: null, effort: null }), ...changed };
   const change = (part: Partial<BotDraft>) => setChanged((now) => ({ ...now, ...part }));
   const [picture, setPicture] = useState<{ name: string; bytes: Uint8Array } | null>(null);

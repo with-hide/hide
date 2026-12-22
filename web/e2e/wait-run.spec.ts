@@ -12,14 +12,14 @@ import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import type { HideAnswer } from "./agent-pane";
-import { agentIn, chooseCoreLanguage, closePane, withControl } from "./daemon-actions";
+import { agentIn, chooseCoreLanguage, closePane, corePaneFocus, withControl } from "./daemon-actions";
 import { startFixture } from "./engine-fixture";
 import { spawnChild } from "./fixture-agents";
 import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
-import { startHided, type Daemon } from "./hided-fixture";
+import { shortMinute, startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot } from "./wire";
 
-test.describe.configure({ timeout: 360_000 }); // wait-ok: the minute sleep pass and the ten-second runs, each waited for below
+test.describe.configure({ timeout: 180_000 }); // wait-ok: two agent starts and the ten-second runs, each waited for below
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
 type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
@@ -67,7 +67,7 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
   const nodeFile = path.join(root, "node-done");
   let daemon: Daemon | null = null;
   try {
-    daemon = await startHided(fixture, "wait-run");
+    daemon = await startHided(fixture, "wait-run", undefined, shortMinute(fixture));
     const live = daemon;
     const [lead, beside] = fixture.panes;
     await withControl(live, (control) => closePane(control, beside));
@@ -87,13 +87,20 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     await enterWorkspace(page, "fixture");
     await expect(page.locator(`[data-pane-view="${lead}"]`)).toBeVisible({ timeout: 20_000 }); // wait-ok: the fixture daemon's first snapshot drawing the lead pane
 
+    // The operator watches the worker, so its wait does not sleep it while it asks about that wait below.
+    await page.locator("nav[data-sidebar]").getByRole("button", { name: /^Show the children of / }).first().click();
+    const row = page.locator(`nav[data-sidebar] [data-pane="${workerPane}"]`);
+    await row.locator("[data-agent-open]").click();
+    await expect(page.locator(`[data-pane-view="${workerPane}"]`)).toBeVisible({ timeout: 20_000 }); // wait-ok: the worker's pane drawn after its row's press
+    await withControl(live, (control) => control.until((rest) => corePaneFocus(rest) === workerPane || undefined, "the core showing the worker's pane", 20_000));
+
     // The worker's checkout is read once the core's catalog has it; before then the wait is refused as a folder Hide does not read.
     const command = `test -f ${workerFile}`;
     let made: Answer = { ok: false };
     await expect.poll(async () => {
       made = await answer(worker, ["wait", "run", command, "--every", "10s", "--for", "2h"]);
       return made.ok ? "taken" : made.error?.code ?? JSON.stringify(made);
-    }, { timeout: 40_000, intervals: [2_000] }).toBe("taken"); // wait-ok: the catalog's first read of the worker's checkout
+    }, { timeout: 40_000, intervals: [500] }).toBe("taken"); // wait-ok: the catalog's first read of the worker's checkout
     expect(made.value?.target).toEqual({ run: { command, every_secs: 10, timeout_secs: 300 } });
     expect(made.value?.ended, "with no file the wait does not end at once").toBeUndefined();
     // Its first run starts at once and exits 1; the list says so.
@@ -101,9 +108,9 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     expect(diagnostics(live, '"run.ended"').some((record) => record.subject === "wait-1" && record.code === 1), records()).toBe(true);
 
     // At rest and off the operator's screen, the waiting worker sleeps within the minute pass.
-    await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 150_000, intervals: [2_000] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
-    await page.locator("nav[data-sidebar]").getByRole("button", { name: /^Show the children of / }).first().click();
-    const row = page.locator(`nav[data-sidebar] [data-pane="${workerPane}"]`);
+    await page.locator(`nav[data-sidebar] [data-pane="${lead}"] [data-agent-open]`).click();
+    await expect(page.locator(`[data-pane-view="${lead}"]`)).toBeVisible({ timeout: 20_000 }); // wait-ok: the lead's pane drawn after its row's press
+    await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 60_000, intervals: [500] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
     await expect(row.locator('[data-agent-status="sleeping"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the sleeping row's moon once the snapshot carries the sleep
     const hover = async (words: string, shot: string) => {
       await page.mouse.move(800, 500);
@@ -119,11 +126,8 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     await withControl(live, (control) => chooseCoreLanguage(control, "en"));
     await page.mouse.move(800, 500);
 
-    // The file is made: the next run exits 0, the wait is met, and its notice wakes the worker into its own conversation.
+    // The file is made. The worker's next run comes ten seconds after its last, and the Conductor starts its mission meanwhile.
     fs.writeFileSync(workerFile, "");
-    await expect.poll(met, { message: records(), timeout: 40_000 }).toBe(1); // wait-ok: the next run ten seconds after the last
-    await expect.poll(lifecycle, { message: `the notice wakes the worker; ${records()}`, timeout: 90_000, intervals: [2_000] }).not.toBe("asleep"); // wait-ok: the notice's wake resuming the worker in its pane
-    await withControl(live, (control) => control.until((rest) => (agentIn(rest, workerPane)?.session_id === session ? true : undefined), "the woken worker's own conversation", 30_000));
 
     // A mission's waiting node on the same kind of command waits, shows its last run on the card and its command whole in its detail, and turns done once the file is there.
     await expect.poll(async () => (await conductor(["mission", "create", "--title", "파서 테스트 끝나면 이어서"])).out, { timeout: 20_000 }).toContain('"ok":true'); // wait-ok: the core's first read of this machine's projects
@@ -133,6 +137,12 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
       { key: "go", title: "이어서 작업", kind: "general", criteria: ["이어서 한다"], depends_on: ["ready"] },
     ] })]);
     await ok(conductor, ["mission", "start"]);
+
+    // The worker's next run exits 0, the wait is met, and its notice wakes the worker into its own conversation.
+    await expect.poll(met, { message: records(), timeout: 40_000 }).toBe(1); // wait-ok: the next run ten seconds after the last
+    await expect.poll(lifecycle, { message: `the notice wakes the worker; ${records()}`, timeout: 90_000, intervals: [500] }).not.toBe("asleep"); // wait-ok: the notice's wake resuming the worker in its pane
+    await withControl(live, (control) => control.until((rest) => (agentIn(rest, workerPane)?.session_id === session ? true : undefined), "the woken worker's own conversation", 30_000));
+
     const shown = async () => (await conductor(["mission", "show"])).out;
     await expect.poll(shown, { timeout: 40_000 }).toMatch(/waits on command `test -f .*` · every 10s, timeout 5m · last run .* · exit 1/); // wait-ok: the node's first run after the plan's save
     const shownNode = (await conductor(["mission", "show", "ready"])).out;
@@ -158,7 +168,7 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     await withControl(live, (control) => chooseCoreLanguage(control, "en"));
 
     fs.writeFileSync(nodeFile, "");
-    await expect.poll(shown, { timeout: 60_000, intervals: [2_000] }).toMatch(/ready · done/); // wait-ok: the next run ten seconds after the last
+    await expect.poll(shown, { timeout: 60_000, intervals: [500] }).toMatch(/ready · done/); // wait-ok: the next run ten seconds after the last
     const settled = diagnostics(live, '"mission.wait_settled"').filter((record) => record.node === "ready" && record.outcome === "run_succeeded");
     expect(settled.length, records()).toBe(1);
     await expect.poll(async () => (await conductor(["inbox"])).out, { timeout: 60_000 }).toContain("is met"); // wait-ok: the Conductor's status cell for the met node
