@@ -102,6 +102,7 @@ export function changeBox(boxes: Readonly<Record<string, DeskBox>>, key: string,
 /** Words given back to a box (a message taken back, ■ before the answer began): before what it holds now, with their chips. */
 export function givenBack(now: DeskDraft, back: DeskDraft, where: "before" | "after"): DeskDraft {
   if (now.text.trim() === "") return { text: back.text, mentions: [...back.mentions] };
+  if (back.text.trim() === "") return now;
   return where === "before"
     ? { text: `${back.text}\n${now.text}`, mentions: [...back.mentions, ...now.mentions] }
     : { text: `${now.text}\n${back.text}`, mentions: [...now.mentions, ...back.mentions] };

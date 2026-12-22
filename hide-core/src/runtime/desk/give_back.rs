@@ -121,14 +121,6 @@ impl Runtime {
             .is_some_and(|given| given.tag == turn.tag)
     }
 
-    /// Whether that box said it holds it, and the turn did nothing.
-    pub(super) fn desk_given_back_taken(&self, turn: &Turn) -> bool {
-        self.desk
-            .given_back
-            .get(&turn.thread)
-            .is_some_and(|given| given.tag == turn.tag && given.taken && !turn.acted())
-    }
-
     /// `turn` ended. Whether it leaves nothing in the conversation, its
     /// message going with it ([`Self::desk_given_back_settle`]): words that
     /// crossed the stop answer what the person may send again, and are

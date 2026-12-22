@@ -497,6 +497,8 @@ struct Turn {
     stopped_first: bool,
     /// Its prompt went into the agent's session (`SeatReport::Prompted`).
     prompted: bool,
+    /// ■ was pressed on it.
+    stopping: bool,
     /// The agent started it on its own, with no prompt of Desk's: it woke
     /// itself, as when background work it did not wait on ended
     /// (`SeatReport::OwnTurn`). It tells the agent nothing, so it tells no
@@ -2440,8 +2442,8 @@ impl Runtime {
             .get(seat)
             .and_then(|seat| seat.turn.as_ref())
             .is_some_and(|turn| turn.own);
-        // A failure after its message went back to the box has nothing left
-        // to try again: the turn ended as stopped.
+        // An agent that answers a stop with an error failed at nothing the
+        // person asked for: a turn ■ was pressed on ended as stopped.
         let outcome = match outcome {
             TurnOutcome::Failed(_)
                 if self
@@ -2449,7 +2451,7 @@ impl Runtime {
                     .seats
                     .get(seat)
                     .and_then(|seat| seat.turn.as_ref())
-                    .is_some_and(|turn| self.desk_given_back_taken(turn)) =>
+                    .is_some_and(|turn| turn.stopping) =>
             {
                 TurnOutcome::Cancelled
             }
@@ -2972,6 +2974,7 @@ impl Runtime {
             changed: Vec::new(),
             stopped_first: false,
             prompted: false,
+            stopping: false,
             own: false,
             talking,
             called: Vec::new(),
@@ -3084,6 +3087,7 @@ impl Runtime {
             changed: Vec::new(),
             stopped_first: false,
             prompted: false,
+            stopping: false,
             own: true,
             talking: None,
             called: Vec::new(),
@@ -3134,6 +3138,7 @@ impl Runtime {
         if message.is_some() {
             turn.stopped_first = true;
         }
+        turn.stopping = true;
         // The operator stopped the turn: a plain refusal it ended on is
         // not told, since the agent is not to go on.
         if held
@@ -6040,6 +6045,7 @@ impl Runtime {
             changed: Vec::new(),
             stopped_first: false,
             prompted: false,
+            stopping: false,
             own: false,
             talking: None,
             called: Vec::new(),
