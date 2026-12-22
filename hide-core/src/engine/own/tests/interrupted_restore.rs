@@ -461,22 +461,32 @@ impl PaneHolders for Daemon {
     }
 }
 
-/// Every kind of pane a daemon can leave, by id: its record, the agent in its
-/// foreground, whether the save holds it and the conversation it saved, and
-/// whether it comes back.
-const LEFT: [(&str, Phase, Option<&str>, Option<Option<&str>>, bool); 9] = [
-    ("h1:p1", Phase::Lost, None, Some(Some("s-1")), true),
-    ("h1:p2", Phase::Lost, None, Some(None), true),
+/// What the saved session holds of a pane.
+#[derive(Clone, Copy)]
+enum Saved {
+    Nothing,
+    Shell,
+    Agent(&'static str),
+}
+
+/// A pane a daemon left: its id, its record, the conversation in its
+/// foreground, what the save holds of it, and whether it comes back.
+type LeftPane = (&'static str, Phase, Option<&'static str>, Saved, bool);
+
+/// Every kind of pane a daemon can leave.
+const LEFT: [LeftPane; 9] = [
+    ("h1:p1", Phase::Lost, None, Saved::Agent("s-1"), true),
+    ("h1:p2", Phase::Lost, None, Saved::Shell, true),
     // An earlier restore started its shell and died before the resume.
-    ("h1:p3", Phase::Runs, None, Some(Some("s-3")), true),
-    ("h1:p4", Phase::Runs, Some("s-4"), Some(Some("s-4")), true),
+    ("h1:p3", Phase::Runs, None, Saved::Agent("s-3"), true),
+    ("h1:p4", Phase::Runs, Some("s-4"), Saved::Agent("s-4"), true),
     // Its shell ended under its agent (with-hide/hide#3901).
-    ("h1:p5", Phase::Exited, None, Some(Some("s-5")), true),
-    ("h1:p6", Phase::Exited, None, Some(None), false),
-    ("h1:p7", Phase::Closed, None, Some(Some("s-7")), false),
+    ("h1:p5", Phase::Exited, None, Saved::Agent("s-5"), true),
+    ("h1:p6", Phase::Exited, None, Saved::Shell, false),
+    ("h1:p7", Phase::Closed, None, Saved::Agent("s-7"), false),
     // Made after the save: a start under way, and one that runs.
-    ("h1:p8", Phase::Reserved, None, None, true),
-    ("h1:p9", Phase::Runs, None, None, true),
+    ("h1:p8", Phase::Reserved, None, Saved::Nothing, true),
+    ("h1:p9", Phase::Runs, None, Saved::Nothing, true),
 ];
 
 /// Where the saved session stands as the daemon dies: as it was read, or with
@@ -500,8 +510,10 @@ fn restored_after(cut: Option<(usize, bool, Save)>) -> usize {
     let session = hide_kit::layout::engine_session_in(&place.engine_dir);
     let saved: Vec<_> = LEFT
         .iter()
-        .filter_map(|(pane, _, _, saved, _)| {
-            saved.map(|agent| (*pane, agent.map(|session| ("claude-code", session))))
+        .filter_map(|(pane, _, _, saved, _)| match saved {
+            Saved::Nothing => None,
+            Saved::Shell => Some((*pane, None)),
+            Saved::Agent(session) => Some((*pane, Some(("claude-code", *session)))),
         })
         .collect();
     restore::tests::write_saved_session(&place.engine_dir, &wire(&folder), &saved);
