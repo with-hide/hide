@@ -285,12 +285,13 @@ class Selection(unittest.TestCase):
         self.assertEqual(set(contract["lanes"]), set(protocol["lanes"]) - {"repeat"})
 
     def test_licenses_and_advisories_are_checked_where_a_dependency_changed_and_nightly(self):
-        for path in ("Cargo.lock", "deny.toml", "scripts/install-cargo-deny.sh"):
+        for path in ("Cargo.lock", "deny.toml", "scripts/install-cargo-deny.sh",
+                     "pnpm-lock.yaml", "pnpm-workspace.yaml", "scripts/audit-shipped-packages.py"):
             with self.subTest(path=path):
                 result = plan(path)
                 self.assertTrue(result["deny"])
-                # The Rust lane, which runs the check, is planned with it.
-                self.assertIn("rust", result["lanes"])
+                # The lanes that run the two checks are planned with it.
+                self.assertLessEqual({"rust", "checks"}, set(result["lanes"]))
         for path in ("hide-peer/src/peers.rs", "hide-peer-iroh/Cargo.toml", ".github/workflows/pr.yml", "docs/BUILD.md"):
             with self.subTest(path=path):
                 self.assertFalse(plan(path)["deny"])
@@ -304,6 +305,10 @@ class Selection(unittest.TestCase):
         lane = (ROOT / ".github/workflows/rust.yml").read_text()
         self.assertIn("DENY: ${{ inputs.deny }}", lane)
         self.assertEqual(lane.count("if: env.DENY == 'true'"), 2)
+        audits = [step for step in yaml.safe_load("jobs:\n" + pr_jobs()["checks"])["jobs"]["checks"]["steps"]
+                  if "audit-shipped-packages.py" in step.get("run", "")]
+        self.assertEqual(len(audits), 1)
+        self.assertIn("needs.plan.outputs.deny == 'true'", audits[0]["if"])
 
     def test_the_conpty_pin_runs_the_kit_contract_test_that_holds_the_windows_kit_to_it(self):
         pin = plan("contracts/conpty.json")
