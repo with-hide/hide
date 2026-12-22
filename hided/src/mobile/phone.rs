@@ -1307,6 +1307,18 @@ impl RowsReader {
     }
 }
 
+/// Keys the open detail's pane did not take, as the desktop's input-lost
+/// notice says them by their kind; none for another pane's. An older bundle
+/// passes the frame by.
+fn input_lost_frame(lost: &super::KeysLost, open: &Detail) -> Option<Value> {
+    (lost.pane_id == open.key.pane_id).then(|| {
+        json!({
+            "type": "input_lost", "device_id": open.key.device_id,
+            "pane_id": open.key.pane_id, "kind": lost.kind,
+        })
+    })
+}
+
 /// The `rows` frame of a read, within [`FRAME_LIMIT`]: what the text takes
 /// as JSON (an escape byte takes six) is measured against what the frame's
 /// other fields leave, and whole lines are kept newest first
@@ -1494,6 +1506,8 @@ async fn run(
     let mut automations = mobile.subscribe_automations();
     let mut bots = mobile.subscribe_bots();
     let mut bot_turns = mobile.subscribe_bot_turns();
+    // One raised before this phone connected was about no screen of its.
+    let mut keys_lost = mobile.subscribe_keys_lost();
     let mut notices = mobile.subscribe_notices();
     let mut meta = mobile.subscribe_meta();
     let mut usage = mobile.subscribe_usage();
@@ -1736,6 +1750,13 @@ async fn run(
             changed = bots.changed(), if idle => {
                 if changed.is_err() { return; }
                 outbox.queue(&super::bots::bots_frame(&bots.borrow_and_update()), phone_id);
+            }
+            changed = keys_lost.changed(), if idle => {
+                if changed.is_err() { return; }
+                let lost = keys_lost.borrow_and_update().clone();
+                if let Some(frame) = lost.and_then(|lost| input_lost_frame(&lost, open.detail.as_ref()?)) {
+                    outbox.queue(&frame, phone_id);
+                }
             }
             changed = bot_turns.changed(), if idle => {
                 if changed.is_err() { return; }
@@ -6741,6 +6762,58 @@ mod tests {
         line.confirm(line.received).await;
         // The View still arrives whole.
         line.until(|frame| frame["type"] == "look_end").await;
+        mobile.shutdown().await;
+    }
+
+    /// Keys a pane did not take are told on the phone that has that pane
+    /// open, once, by the kinds of the desktop's input-lost notice; another
+    /// pane's, and another failure of the pane, are not.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keys_lost_are_told_on_the_phone_with_their_pane_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile(directory.path(), &gate);
+        let (credential, _) = with_sent_picture(&mobile, 64);
+        mobile
+            .projection
+            .send_replace(Arc::new(asking_projection("none", 1)));
+        let lost = |pane: &str, kind: &str, at: u64| {
+            mobile.publish_keys_lost(&json!({"status": {"last_error": {
+                "kind": kind, "message": "", "retryable": true, "occurred_at": at, "pane_id": pane,
+            }}}));
+        };
+        lost("w1:p1", "terminal.input_discarded", 1);
+        let mut line = Line::connect(&mobile, &credential, 1, Road::Relay, json!({}));
+        line.until(|frame| frame["type"] == "notices").await;
+        line.say(json!({"type": "open", "device_id": "test-node", "pane_id": "w1:p1", "view": "terminal"}))
+            .await;
+        line.until(|frame| frame["type"] == "ask").await;
+        let mut told = Vec::new();
+        for (at, pane, kind) in [
+            (2, "w1:p9", "terminal.input_discarded"),
+            (3, "w1:p1", "terminal.close_pending"),
+            (4, "w1:p1", "terminal.input_overflow"),
+        ] {
+            lost(pane, kind, at);
+            lost(pane, kind, at);
+            line.say(json!({"type": "ping", "id": at})).await;
+            line.until(|frame| {
+                told.extend((frame["type"] == "input_lost").then(|| frame.clone()));
+                frame["type"] == "pong"
+            })
+            .await;
+        }
+        // The last of them may leave behind the answer to its ping.
+        while let Some(frame) = line.next().await {
+            told.extend((frame["type"] == "input_lost").then_some(frame));
+        }
+        assert_eq!(
+            told,
+            [json!({
+                "type": "input_lost", "device_id": "test-node", "pane_id": "w1:p1",
+                "kind": "terminal.input_overflow",
+            })]
+        );
         mobile.shutdown().await;
     }
 

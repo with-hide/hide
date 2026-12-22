@@ -578,6 +578,8 @@ export type ServerFrame =
    * (`resting`): the words of the lines the notice list stands where it says.
    */
   | { type: "bots"; bots: PhoneBot[]; /** The agents a bot's box picks from, the desktop's own (`desk.agents`); absent from a computer that takes no pick from the phone. */ agents?: DeskAgent[]; /** The agents a definition file adds to those, after them in a box's list; under a key of their own, since a page before it stops at a kind it was not built with in `agents`. Absent with none, and from a computer before it. */ added_agents?: DeskAgent[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; resting?: PhoneBotAsk[]; unreadable?: boolean; /** The bots of the devices that computer opens, which the box's `@` lists after its own (`desk.device_bots`, PRD bot-other-device); absent while none and from an older computer. */ device_bots?: DeskDeviceBot[] }
+  /** Keys typed into the open detail's pane that were not sent or may not have arrived, by the kind of the desktop's input-lost notice (`KEYS_LOST` in `errorNotice.ts`); a computer before it tells none. */
+  | { type: "input_lost"; device_id: string; pane_id: string; kind: string }
   /** What each running Hide Bot turn does now, by thread: the step the desktop's working line says, and when its message was sent, no word of it (issue 3697). A computer before it sends none, and a thread at work reads `생각 중`. */
   | { type: "bot_turns"; threads: Record<string, PhoneBotTurn> }
   /** This computer's notices to this app that still stand, on an authenticated reconnect and on each change (mission-126). */
@@ -987,7 +989,7 @@ export function sameKey(a: AgentKey | null, b: AgentKey | null): boolean {
 type LimitKey = "mobile.input.tooLong" | "mobile.start.tooLong" | "mobile.refusal.phoneLimit";
 
 /** The other input, refusal, row and start sentences carry no value. */
-type PlainKey = Exclude<Extract<MessageKey, `mobile.input.${string}` | `mobile.refusal.${string}` | `mobile.rows.${string}` | `mobile.start.${string}` | `mobile.mission.answer.${string}` | `mobile.mission.material.${string}` | `mobile.mission.net.${string}` | `mobile.mission.reopen.${string}` | `mobile.prs.refusal.${string}` | `mobile.automations.refusal.${string}` | QueueKey>, LimitKey>;
+type PlainKey = Exclude<Extract<MessageKey, `coreError.notice.input${string}` | `mobile.input.${string}` | `mobile.refusal.${string}` | `mobile.rows.${string}` | `mobile.start.${string}` | `mobile.mission.answer.${string}` | `mobile.mission.material.${string}` | `mobile.mission.net.${string}` | `mobile.mission.reopen.${string}` | `mobile.prs.refusal.${string}` | `mobile.automations.refusal.${string}` | QueueKey>, LimitKey>;
 
 /** The waiting line's refusals and ■'s, and a reply held back for words left in the terminal's input, which the phone says in the desktop's words (PRD desk-queue B8, B9, B12). */
 type QueueKey = "desk.queued.full" | "panes.attachment.deskFull" | "desk.thread.input.agent_asking" | "desk.thread.input.agent_not_working" | "desk.thread.input.interrupt_unsupported" | "desk.leftover.refused" | "desk.thread.input.composer_unreadable";
@@ -1281,6 +1283,13 @@ export function inputFailure(reason: string | null, lines = false): Notice {
     case "agent_not_working":
     case "interrupt_unsupported":
       return { key: `desk.thread.input.${reason}` };
+    // What the pane refused after it was taken (`input_lost`), in the desktop's words (`coreError.ts`).
+    case "terminal.input_discarded":
+      return { key: "coreError.notice.inputLost" };
+    case "terminal.input_overflow":
+      return { key: "coreError.notice.inputTooMuch" };
+    case "terminal.input_unconfirmed":
+      return { key: "coreError.notice.inputUnconfirmed" };
     default:
       return { key: "mobile.input.failed" };
   }

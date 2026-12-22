@@ -276,3 +276,26 @@ it("never sends a ■ that waited to another pane or after its detail closed, an
   await serve(listing(true));
   expect(stop().getAttribute("aria-pressed")).toBeNull();
 });
+
+// The desktop's input-lost notice on the phone: a pane can refuse a key after the computer took it.
+it("says under the reply that keys typed here were lost, in the desktop's words, until the next key goes", async () => {
+  const { container, serve, tap, answer, pressed } = await onTerminal(true);
+  const said = () => container.querySelector("[data-phone-input-error]")?.textContent ?? null;
+  const lost = (pane: string, kind: string) => serve({ type: "input_lost", device_id: "local", pane_id: pane, kind });
+  await tap("tab", "down");
+  await lost("w1:p1", "terminal.input_unconfirmed");
+  expect(said()).toBe("The connection ended before anything came back after your last keys, so they may not have arrived. Check the terminal before typing them again.");
+  // The key behind it was tapped over a screen the lost one never changed, and the lost one's own answer takes no line away.
+  await answer();
+  expect(pressed()).toEqual(["w1:p1 tab"]);
+  expect(said()).toContain("may not have arrived");
+  await tap("down");
+  expect(said()).toBeNull();
+  await answer();
+  await lost("w1:p2", "terminal.input_discarded");
+  expect(said()).toBeNull();
+  await lost("w1:p1", "terminal.input_discarded");
+  expect(said()).toBe("Queued input could not be delivered. Type it again once the terminal is ready.");
+  await lost("w1:p1", "terminal.input_overflow");
+  expect(said()).toContain("more than the terminal can take at once");
+});

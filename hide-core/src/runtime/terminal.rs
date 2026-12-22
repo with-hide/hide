@@ -1864,11 +1864,14 @@ impl Runtime {
                 true
             }
             TerminalReport::Error {
-                pane: _,
+                pane,
                 kind,
                 message,
             } => {
                 self.set_error(kind, message, true);
+                if let Some(error) = self.snapshot.status.last_error.as_mut() {
+                    error.pane_id = Some(pane);
+                }
                 true
             }
             TerminalReport::Note {

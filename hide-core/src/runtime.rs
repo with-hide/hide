@@ -3262,6 +3262,7 @@ impl Runtime {
             request_id: None,
             confirm: None,
             home: false,
+            pane_id: None,
         });
     }
 

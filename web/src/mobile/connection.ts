@@ -1395,8 +1395,9 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   // Words left in the terminal's input, which the strip over the reply says itself: no line repeats it once the
   // strip stands, and until it does (the detail's next read, a moment later) the line says why the reply stayed.
   const strip = reason === "terminal_empty" || (reason === "terminal_holds" && usePhone.getState().detail?.leftover != null);
-  // A stop that was taken leaves the line the input before it was refused with.
-  const said = pending.kind === "interrupt" ? usePhone.getState().inputError : null;
+  // What was sent took its own line away, so one that stands now came after it: keys the pane did not take (`input_lost`), or, for
+  // a stop that was taken, what the input before it was refused with.
+  const said = usePhone.getState().inputError;
   patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? said : inputFailure(reason, takesLines(usePhone.getState())) });
   if (pending?.kind === "text") {
     const detail = usePhone.getState().detail;
