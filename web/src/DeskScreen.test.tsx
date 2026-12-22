@@ -323,6 +323,28 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector(`${panel("threads")} ${OPEN}`)).not.toBeNull();
   });
 
+  // Operator decision 2026-12-22: a thread just opened was taken for the bot's conversation.
+  it("rings a thread once when a press opens it, again when it is pressed while open, and not when it comes back with its tab or under a session", async () => {
+    // The tab's presence names each animation that ends inside it through this, which jsdom lacks.
+    vi.stubGlobal("CSS", { escape: (name: string) => name });
+    const ringed = () => [...document.body.querySelectorAll("[data-pane-arrive]")].map((ring) => ring.parentElement!.getAttribute("data-hide-bot-thread"));
+    const end = () => act(async () => { document.body.querySelector("[data-pane-arrive]")!.dispatchEvent(Object.assign(new Event("animationend", { bubbles: true }), { animationName: "pane-arrive" })); });
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread());
+    expect(ringed(), "a room that comes back on its thread").toEqual([]);
+    await act(async () => actions.openDeskThread(1));
+    expect(ringed(), "the thread alone, never the conversation").toEqual(["1"]);
+    await end();
+    expect(ringed()).toEqual([]);
+    await act(async () => actions.openDeskThread(1));
+    expect(ringed()).toEqual(["1"]);
+    await end();
+    await act(async () => actions.deskSelectTab("overview"));
+    await act(async () => actions.deskSelectTab("threads"));
+    await act(async () => actions.openDeskThread(1, "hide", { reply: false }));
+    expect(ringed()).toEqual([]);
+  });
+
   // Mission-132 bot-typing (operator 2026-12-06: typing in a bot's box stuttered where a terminal did not): a key in the
   // room's box or a thread's reply box draws that box alone, never the conversation, its lines or the open thread's replies, and
   // the words are the store's draft all the same, so they stay through closing the thread and go with ↵.
