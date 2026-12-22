@@ -1603,6 +1603,12 @@ impl Runtime {
         }
     }
 
+    /// Whether a thread's words are asked for and not here yet.
+    #[cfg(test)]
+    pub(super) fn desk_reads_a_body(&self) -> bool {
+        !self.desk.parent.loading.is_empty()
+    }
+
     /// A body read for the letters its thread is owed joins it, and the
     /// dispatch runs again.
     pub(super) fn desk_owed_body_read(
