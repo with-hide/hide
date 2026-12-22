@@ -14550,8 +14550,42 @@
                 "desk_ask_not_bot",
                 "desk_pane_not_own",
                 "desk_ask_unsaved",
+                "desk_ask_full",
                 "desk_ask_other_device",
                 "thread_not_found"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "question",
+                    "value": {
+                        "type": "question"
+                    }
+                }
+            ],
+            "command": "thread answer",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "desk_answer_not_bot",
+                "desk_answer_no_words",
+                "desk_answer_on_card",
+                "desk_ask_not_waiting",
+                "desk_queued_full",
+                "desk_thread_unsaved",
+                "message_size"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -15337,7 +15371,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:337dc0b9c1e848322c2c43707a06fe1c498d6b63e3fcfe53bf0a9576962d5382",
+    "digest": "sha256:3e3f456562cd6ba23e6eac9e7f2b48483d24a34ae61de62309077662824c9fb8",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -15646,6 +15680,7 @@
         "paste_text": "non-empty, at most 16384 bytes, no control characters but line breaks (LF, CR) and tabs",
         "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
         "point": "a point of a browser page as <x>,<y>, two decimal numbers",
+        "question": "a question that waits on the operator, as Hide names it: its thread, a colon and its item there, such as #12:4",
         "ratio": "two decimal integers as <passed>/<total>, such as 6/6",
         "ref": "an element of a browser page as a snapshot names it: @N, or @<tag>:N in a cross-origin frame",
         "session": "non-empty, at most 4096 bytes, no control characters, does not start with -",
