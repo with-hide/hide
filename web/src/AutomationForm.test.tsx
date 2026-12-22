@@ -99,6 +99,38 @@ it("keeps the schedule's refusal, and [저장] off, while only the name is typed
 
 // mission-104 S-3: a done once automation's date has passed; an edit that keeps it is no refusal, so its name or task can be
 // fixed, while a date the operator moves to the past is refused as any schedule is.
+it("follows an automation changed elsewhere while its edit stands, and saves only what was changed here", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  const actions = createActions(() => true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const saved = useShellStore.getState();
+  const daily = { ...automation, schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" } } as Automation;
+  const draw = (one: Automation) => act(async () => root.render(<TooltipProvider><AutomationForm section={{ items: [one], unseen: 0 }} automation={one} actions={actions} /></TooltipProvider>));
+  const field = <E extends HTMLElement>(name: string) => container.querySelector<E>(`[data-automation-field='${name}']`)!;
+  try {
+    await act(async () => useShellStore.setState({ connection: "live", rest: {} } as never));
+    await draw(daily);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field("name"), "아침 점검");
+      field("name").dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // An agent's `hide automation edit` changes its task meanwhile.
+    await draw({ ...daily, task: "의존성과 라이선스 점검" });
+    expect(field<HTMLTextAreaElement>("task").value).toBe("의존성과 라이선스 점검");
+    expect(field<HTMLInputElement>("name").value, "what was typed stays").toBe("아침 점검");
+    await answer();
+    await act(async () => container.querySelector<HTMLButtonElement>("[data-automation-save]")!.click());
+    expect(calls.filter((call) => call.call === "edit")).toEqual([{ call: "edit", id: "a1", name: "아침 점검" }]);
+  } finally {
+    await act(async () => root.unmount());
+    useShellStore.setState(saved, true);
+  }
+});
+
 it("takes an edit of a done once automation that keeps its passed date, and refuses one moved to another past date", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
