@@ -216,7 +216,7 @@ it("shows the decision with why, the node it stopped, its wait and the choices a
     expect([deciding.className.includes("text-muted-foreground"), deciding.className.includes("text-mission-hold")]).toEqual([true, false]);
     // The decision has no button of its own to the Conductor: the Conductor row above carries 터미널로 (PRD mission-tool B12).
     expect(map.q('[data-mission-banner="decision"] [data-mission-conversation]')).toBeNull();
-    await act(async () => map.q("[data-mission-conductor-terminal]")!.click());
+    await act(async () => map.q("[data-mission-conductor-open]")!.click());
     expect(map.events.at(-1)).toMatchObject({ kind: "focus_pane", payload: { pane_id: "p1" } });
     // A new question asks again; the answer to the old one is not shown on it (B29).
     await map.rerender(asked({ decision: "Merge order?", question: { key: 4, why: null, recommend: null, node: null, asked_at_unix_ms: Date.now() } }));
@@ -502,7 +502,7 @@ it("turns the choices off with a reason when no Conductor or no device can read 
   const unsupported = await mount({ items: [asked({ conductor: { ...mission().conductor, agent_kind: "pi", takes_answers: false } })] });
   try {
     expect([...unsupported.container.querySelectorAll<HTMLButtonElement>("[data-mission-option], [data-mission-write]")].every((button) => button.disabled)).toBe(true);
-    expect(unsupported.q("[data-mission-conductor-terminal]")).not.toBeNull();
+    expect(unsupported.q("[data-mission-conductor-open]")).not.toBeNull();
     expect(unsupported.q("[data-mission-banner-reason]")?.getAttribute("data-mission-banner-reason")).toBe("unsupported");
   } finally { await unsupported.unmount(); }
   const full = await mount({ items: [asked({ answer_failed: "answers_pending" })] });
@@ -566,7 +566,7 @@ it("offers no 지휘 다시 열기 while a Conductor holds the mission, even onc
   try {
     const row = map.q("[data-mission-conductor]")!;
     expect(row.dataset.missionConductor).toBe("resting");
-    expect([...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")?.split(" · ")[0])).toEqual(["Go to terminal"]);
+    expect([...row.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Open Conductor"]);
     expect(map.q("[data-mission-takeover]")).toBeNull();
     expect(map.q('[data-mission-turn-item="attention"] [data-attention-choice="leave"]')).not.toBeNull();
   } finally { await map.unmount(); }
@@ -587,8 +587,8 @@ it("names the Conductor under the head with its model and state, and 터미널�
     expect(row.querySelector("[data-run]")?.textContent).toBe("opus·high");
     expect(row.querySelector("[data-mission-conductor-state]")?.textContent).toBe("Working");
     // One button, no record.
-    expect([...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")?.split(" · ")[0])).toEqual(["Go to terminal"]);
-    await act(async () => row.querySelector<HTMLElement>("[data-mission-conductor-terminal]")!.click());
+    expect([...row.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Open Conductor"]);
+    await act(async () => row.querySelector<HTMLElement>("[data-mission-conductor-open]")!.click());
     expect(map.events.find((event) => event.kind === "focus_pane")?.payload).toMatchObject({ pane_id: "p1" });
   } finally { await map.unmount(); }
   const words = async (extra: Partial<Mission>, agents: AgentRow[]) => {
@@ -2097,7 +2097,7 @@ it("opens the conducting thread in its own room from the map, even without a pan
     expect(row.querySelector("[data-bot-face='fox:teal']")).not.toBeNull();
     expect(row.textContent).toContain("지킬");
     expect(row.textContent).toContain(`Thread #${one.conductor.thread!.thread}`);
-    expect(map.q("[data-mission-conductor-terminal]")).toBeNull();
+    expect(map.q("[data-mission-conductor-open]")?.textContent).toBe("Open thread");
     await act(async () => row.querySelector("button")!.click());
     expect(useUiStore.getState()).toMatchObject({ screen: { kind: "desk" }, deskRoom: { bot: "b3", thread: 109 } });
     await map.rerender({ ...one, conductor: { ...one.conductor, thread: { thread: 5 } } });

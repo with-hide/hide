@@ -110,6 +110,8 @@ function presets(): PhoneMission {
   const general = (key: string, title: string, status: PhoneMissionNode["status"], preset: PhoneMissionNode["preset"], over: Partial<PhoneMissionNode> = {}) =>
     step(key, title, status, { kind: "general", preset, delivery: null, worker_agent: status === "planned" ? null : "claude", agent_runtime: status === "planned" ? null : status === "done" ? "ended" : "running", ...over });
   return mission(PRESETS_MISSION, "1.2.8 출시", {
+    // A Conductor in the phone's list, which the head's row opens.
+    conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: { device_id: "local", pane_id: "w2" } },
     destination: "main",
     nodes: [
       general("cause", "재시도 잠금 원인 찾기", "done", "research", { ...ran("claude", "Opus 5.5", 3 * HOUR, 26), line: "잠금 파일을 지우기 전에 다시 시도해요" }),
