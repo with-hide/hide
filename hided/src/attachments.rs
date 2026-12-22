@@ -1072,7 +1072,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         windows,
-        ignore = "the fixture's file name holds a quote, which no Windows file name may"
+        ignore = "the fixture's file name holds a quote, which no Windows file name may (#4377)"
     )]
     fn a_desk_message_s_files_are_moved_to_desk_s_own_folder_with_their_names() {
         let (dir, service) = attachments();

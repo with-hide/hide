@@ -1112,7 +1112,7 @@ pub(crate) mod tests {
     #[test]
     #[cfg_attr(
         windows,
-        ignore = "a frame written just after the node's end closed is taken by a Windows pipe"
+        ignore = "a frame written just after the node's end closed is taken by a Windows pipe (#4378)"
     )]
     fn a_guests_panes_are_listed_drawn_and_typed_into_and_the_list_outlives_the_tap() {
         let root = short_root();

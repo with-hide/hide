@@ -117,7 +117,7 @@ A first start that misses its deadline says what it was doing: its pid, the proc
 11. **Write it for Windows too, or say on it why it cannot hold there.**
     `windows check` runs a new test unless the [list of what it leaves out](runners-and-shards.md#where-the-windows-runners-went) holds its crate or module.
     Spell a path the core is given or answers with `hide_platform::path::to_wire`, never `to_string_lossy` (which gives `\` there), and set a file's time through a handle opened to write.
-    A test whose fixture only a Unix has (a stand-in its `#!` line starts, a recorded POSIX folder) takes `#[cfg_attr(windows, ignore = "<why>")]`, the reason naming what of the fixture does not hold; a behaviour that fails on Windows is a bug, not a reason.
+    A test whose fixture only a Unix has (a stand-in its `#!` line starts, a recorded POSIX folder) takes `#[cfg_attr(windows, ignore = "<why>")]`, the reason naming what of the fixture does not hold; a behaviour that fails on Windows is a bug, fixed or named by its issue in the reason.
 
 ### Upgrading a released state folder
 
