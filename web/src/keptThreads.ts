@@ -20,7 +20,7 @@ export const KEPT_THREAD_BYTES = 8 * 1024 * 1024;
 type Shell = ReturnType<typeof useShellStore.getState>;
 
 /** The run of the core this window is connected to: null while the socket or a screen's link to its core is down, "" for a core that does not say. */
-export function linkedCore(state: Shell): string | null {
+export function linkedCore(state: Shell = useShellStore.getState()): string | null {
   return state.connection === "live" && state.coreLink === null ? (state.daemon?.core_instance ?? "") : null;
 }
 

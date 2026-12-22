@@ -52,7 +52,7 @@ import { shownGuestPane, takeComputerWork } from "./computerWork";
 import { takeProgramCopy } from "./clipboard";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { WorkspaceDialogs, WorkspaceNotices } from "./WorkspaceDialogs";
-import { applyTerminalFontFamily, applyTerminalFontSize, attachedPaneIds, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, terminalFor, terminalSelectionText, terminalShown } from "./terminals";
+import { applyTerminalFontFamily, applyTerminalFontSize, attachedPaneIds, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, settleLastScreens, terminalFor, terminalSelectionText, terminalShown } from "./terminals";
 import { useAppearance } from "./appearance";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { useUsageWindowHint } from "./components/usage";
@@ -208,6 +208,7 @@ export function App() {
     // before the rest of this subscriber runs, as it always was.
     const unsubscribeNotices = watchErrorNotices();
     const unsubscribe = useShellStore.subscribe((state, previous) => {
+      if (state.rest !== previous.rest || state.connection !== previous.connection || state.coreLink !== previous.coreLink) settleLastScreens();
       if (state.rest === previous.rest) return;
       // A terminal lives as long as the core streams its pane; released or
       // vanished panes lose theirs here, never on a tab switch (D-05).

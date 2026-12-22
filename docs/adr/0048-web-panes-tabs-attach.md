@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-09-22
-- Code: `web/src/terminals.ts`, `web/src/PaneGrid.tsx`, `web/src/terminalView.ts`, `web/src/ws.ts`
+- Code: `web/src/terminals.ts`, `web/src/lastScreens.ts`, `web/src/PaneGrid.tsx`, `web/src/terminalView.ts`, `web/src/ws.ts`
 
 ## Decision
 
@@ -13,6 +13,11 @@ An instance lives as long as the core streams its pane (PRD S2 D-05, amendment 1
 A chunk for a pane that has never been shown is dropped; its first show requests a full frame with `new_view`, as does a parked pane's next show after a self-contained snapshot, which reaches the pane's node directly.
 The core passes a `terminal_resize` on to the node only when the size changed, so a new view at the grid its session already runs at gets its full frame from the node, which asks the engine for the whole screen as a redraw does.
 `retainTerminals` disposes an instance only when the core reports the pane `released` or stops listing it; the core attaches all shown Agent tabs on its own tick, fills the bounded retention window with recent tabs, and reports `released` for the rest, which the pane header draws as a caption whose click sends `reconnect_pane`.
+A released pane's terminal goes with its WebGL context, and what the window keeps is its last screen as text (`web/src/lastScreens.ts`): the bytes that draw the screen's cells again, 32 screens and 8 MiB at most, the one left longest ago going first, in the window's memory alone and only for the core run it was drawn under.
+Coming back, the pane's new terminal draws that screen in the paint it appears in, through the same renderer, and asks for a full frame as before; every full frame starts with a soft reset and a clear, so the first one replaces the kept screen whole.
+Until then the kept screen is not live (`Instance.last`, `data-last-screen`): it has no cursor, no link and no selection, a press on it only takes the keyboard, and a key or a wheel goes to the pane as it does before any first frame.
+It is drawn only while a full frame is on its way at the grid it was left at: a pane resized since, one whose terminal was replaced or closed, one whose program ended, fell asleep or failed, a core that restarted or whose link is down, and a device that is not connected show none, and one of these happening meanwhile takes it off (`comingBack`, `settleLastScreens`).
+The cells as text were chosen over the terminal itself without its renderer, which took about 1.2 MB and 1,600 elements for a 200 by 55 screen against about 0.05 MB, and over a picture of the canvas, about 20 MB drawn or some 40 ms to encode, which another theme, font or display would make wrong.
 The store keeps the `rest` section structurally shared across frames (`web/src/share.ts`): the core resends the whole section whenever any part changes, so an untouched workspace, tab or pane row keeps its object reference and its memoized row does not re-render.
 A divider drag moves a guide line and sends one `resize_pane` on release, computed from the travel over the split's span; it names the pane just before the divider for a drag right or down and the pane just after it for a drag left or up, the panes whose edge on that side is the divider, so the divider the operator grabbed is the split that moves however the tab is nested; a change outside the core's `0.001..=0.5` sends nothing.
 A zoomed tab draws only the zoomed pane, over the whole canvas, so its fit and `terminal_resize` follow the full geometry the engine gave the PTY; the other panes' terminals stay parked and fed.
