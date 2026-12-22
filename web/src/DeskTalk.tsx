@@ -627,7 +627,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               pickFirst={target.kind !== "thread" && !row && sends === null}
               label={words.label}
               placeholder={quote?.asks !== undefined && !stuck ? t("desk.asks.write") : placeholder}
-              to={paired && !stuck ? words.to : null}
+              // A question being answered names where the words go in its band, so the line under it would say it twice.
+              to={paired && !stuck && quote?.asks === undefined ? words.to : null}
               dimmed={look === "dimmed" && !stuck ? enter : null}
               takes={takes}
               onTaken={onTaken}

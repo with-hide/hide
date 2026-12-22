@@ -63,6 +63,29 @@ it("offers three examples on an empty tab, a press putting its words into the bo
   expect(acted).toEqual([["compose", "Every morning at 9, tell me if any questions are still unanswered"]]);
 });
 
+it("opens the thread of a row whose thread asks, where its question waits, and a row with nothing asked into its card (operator 2026-12-22)", async () => {
+  const now = Date.now();
+  const acted: Acted = [];
+  const opened: number[] = [];
+  const thread = (number: number, ask?: object) => ({ number, bot: "b1", state: "done", ...(ask ? { ask } : {}) }) as Automation["thread"];
+  await render(
+    <AutomationsTab bot="Creator" zone="UTC" presses={presses(acted)} onThread={(number) => opened.push(number)} automations={[
+      automation({ id: "asks", name: "지표 모니터링", thread: thread(42, { item: 9, question: "남은 네 가지를 추천대로 처리할까요?", choices: [], at_ms: now }) }),
+      automation({ id: "found", name: "인프런 질문 확인", thread: thread(170), outcomes: { last: { at_unix_ms: now - HOUR, outcome: "found", note: "답 안 한 4개" } } }),
+    ]} />,
+  );
+  expect(document.querySelector("[data-auto-row='asks'] [data-auto-row-go]")?.textContent).toBe("#42 thread");
+  expect(rowPress("asks").getAttribute("aria-expanded")).toBeNull();
+  await click(rowPress("asks"));
+  expect(opened).toEqual([42]);
+  expect(document.querySelector("[data-auto-card='asks']")).toBeNull();
+  // A row with something to read but no question still opens into its card.
+  expect(document.querySelector("[data-auto-row='found'] [data-auto-row-go]")).toBeNull();
+  await click(rowPress("found"));
+  expect(opened).toEqual([42]);
+  expect(rowPress("found").getAttribute("aria-expanded")).toBe("true");
+});
+
 it("lists the rows in 할 말 있음, 켜짐 the soonest first, 꺼짐 and folded 끝남, and a row opens into its card in place (S16 나)", async () => {
   const now = Date.now();
   const acted: Acted = [];

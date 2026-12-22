@@ -105,7 +105,7 @@ export function PhoneAutomationsTab({ bot, name }: { bot: string; name: string }
   const presses = usePhonePresses(bot);
   return (
     <div className="flex min-w-0 flex-col px-lg" data-phone-bot-automations={automations.length}>
-      {automations.length === 0 ? <AutomationExamples bot={name} onPick={presses.onCompose} /> : <AutoGroupsList automations={automations} zone={zone} size="phone" presses={presses} />}
+      {automations.length === 0 ? <AutomationExamples bot={name} onPick={presses.onCompose} /> : <AutoGroupsList automations={automations} zone={zone} size="phone" presses={presses} onThread={(thread) => openThread(bot, thread)} />}
     </div>
   );
 }

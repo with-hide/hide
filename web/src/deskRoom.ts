@@ -9,6 +9,7 @@
 import { livePane } from "./desk";
 import type { ThreadStart } from "./deskBoxes";
 import type { DeskPicture } from "./deskDesk";
+import type { PreviewImage } from "./components/conversation/image-preview";
 import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
 import { absolutePathRoot, fileAddressPath, normalize, underFolder, windowsPath, wireKey } from "./terminalLinks";
 
@@ -149,11 +150,15 @@ export type DeskRoomWindow = {
   /** The automation whose form stands in a dialog over the bot's screen (`편집` inside the room), with 지침 focused for a card's `고치기` (`task`); leaving the room closes it. */
   editing: { id: string; task: boolean } | null;
   /**
-   * The picture open large over the room where it was pressed (design.md, Where a press opens, rule 1), nothing at the
-   * right or left moving; its ✕, Escape and leaving the room close it.
+   * The picture open beside where it was pressed (design.md, Where a press opens, rule 1; operator 2026-12-22): one pressed
+   * in the conversation in the panel's place, one pressed in a thread at the thread's left; its ✕, Escape and leaving the
+   * room close it.
    */
-  picture: DeskPicture | null;
+  picture: RoomPicture | null;
 };
+
+/** A picture open in the room: a checkout's image file (`file`) or the pictures one message showed (`images`, at `at`), and where it was pressed. */
+export type RoomPicture = { from: PressPlace } & ({ file: DeskPicture } | { images: readonly PreviewImage[]; at: number });
 
 /** A page of 개요: `최근 7일` (mission-134 decision 11). */
 export type GlancePage = "week";
@@ -185,8 +190,9 @@ export type PressPlace = "room" | "thread";
 export type OpensIn = PanelTab | "left" | "picture";
 
 /**
- * The one rule of where a press opens what it names (design.md, Where a press opens; frame 13): a picture in the
- * picture viewer where it was pressed, nothing at the right or left moving (rule 1); a file, page, session, mission
+ * The one rule of where a press opens what it names (design.md, Where a press opens; frame 13): a picture in its own
+ * view beside where it was pressed, the panel's place from the room and the thread's left from a thread, no tab moving
+ * (rule 1, `showPicture`); a file, page, session, mission
  * map or pull request on the side opposite the one talked in (rule 2), in 파일 from the room, so a row of the 파일
  * tab's list opens inside it too (rule 3), and at the thread's left from a thread, the thread staying; a thread, the
  * talk from outside, an automation or 개요 in its own tab from anywhere.
@@ -709,9 +715,13 @@ export function agentShowDesk(room: DeskRoomWindow): DeskRoomWindow {
   return shown.shown === room.shown ? shown : { ...shown, shown: room.shown };
 }
 
-/** A picture pressed opens large where it is (rule 1), or its viewer closes (`null`); nothing else in the room moves. */
-export function showPicture(room: DeskRoomWindow, picture: DeskPicture | null): DeskRoomWindow {
-  return room.picture === picture ? room : { ...room, picture };
+/**
+ * A picture pressed opens beside where it was pressed (rule 1), or its view closes (`null`); one pressed in the conversation
+ * shows the panel it stands in, folded or not, and nothing else in the room moves.
+ */
+export function showPicture(room: DeskRoomWindow, picture: RoomPicture | null): DeskRoomWindow {
+  if (room.picture === picture) return room;
+  return picture?.from === "room" && !room.shown ? { ...room, picture, shown: true } : { ...room, picture };
 }
 
 /** `✕`, Escape or a press on the dimmed outside: the left folds, the desk's tabs staying and the thread at the right (B18). */
