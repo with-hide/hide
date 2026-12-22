@@ -118,7 +118,7 @@ A first start that misses its deadline says what it was doing: its pid, the proc
 11. **A rule that must hold in any order is run in many orders, from fixed seeds.**
     `hide-core/src/delivery/worker/random_order_tests.rs` drives the letter ledger with commands, bells, hooks, agents ending, clock jumps, restarts and failed saves in an order its seeds choose, over the store's real file, and checks after each step what every letter is owed.
     The seeds and the steps are constants, so a run is the same on every system and takes a known time; a failure prints its seed and the steps to it.
-    An order it finds is written down as a named test beside the code it broke, in the change that fixes it, so the seeds may change later without losing it.
+    An order it finds is written down as a named test at the end of that file, in the change that fixes it, so the seeds may change later without losing it.
     To look further after changing the ledger, raise `SEEDS` for one run on a builder and leave the committed number as it is.
 12. **A unit test does not wait for the disk to make a write last.**
     `hide-core`'s own tests open the letter store with SQLite's `synchronous` off (`SYNCHRONOUS` in `hide-core/src/delivery/store.rs`): what the setting protects is a machine that loses power, which no unit test stops, and on a runner whose disk was busy the wait alone passed the five seconds a caller gives the store (with-hide/hide#3611, #3612, #3613).

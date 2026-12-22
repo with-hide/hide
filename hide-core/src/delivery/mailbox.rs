@@ -468,6 +468,9 @@ fn link(ledger: &mut Ledger, wait: usize, answer: usize, now: u64) {
     let read = !waiting.waits_for_intake();
     let report = end_answered(waiting, read, now);
     end_report_watches(ledger, report);
+    // A progress letter rings once it is an answer, so it is a word too.
+    let letter = ledger.letters[answer].clone();
+    crate::coordination::turn_end::note_said(ledger, &letter);
 }
 
 /// Ends `waiting`'s wait for its answer, which has come. One its recipient

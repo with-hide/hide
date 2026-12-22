@@ -6,7 +6,7 @@
 //! A step is what the store does with one request (`super::run`): its upkeep,
 //! the command, one save to a real store file, and a read of that file again
 //! when the save is in doubt. A seed that breaks a rule prints its steps; the
-//! order it found becomes a named test of its own beside the code it broke.
+//! order it found becomes a named test of its own at the end of this file.
 
 use std::collections::BTreeSet;
 
@@ -197,6 +197,13 @@ impl World {
     fn read_again(&mut self) {
         self.file = None;
         let (file, held, _) = LedgerStore::open(&self.path).unwrap();
+        // Record by record first, so a failure names the one that differs.
+        for (held, kept) in held.letters.iter().zip(&self.kept.letters) {
+            assert_eq!(held, kept, "the file holds another letter");
+        }
+        for (held, kept) in held.agents.iter().zip(&self.kept.agents) {
+            assert_eq!(held, kept, "the file holds another agent");
+        }
         assert_eq!(held, self.kept, "the file holds another ledger");
         self.file = Some(file);
     }
@@ -512,22 +519,26 @@ impl World {
         }
         let record = &live[index];
         if self.random.chance(60) || live.len() < 3 {
-            self.agents += 1;
-            let n = self.agents;
             let kind = KINDS[self.random.below(KINDS.len())];
-            let mut successor = running(n, n, kind);
-            successor.pane.clone_from(&record.pane);
-            successor.actor.pane_id.clone_from(&record.actor.pane_id);
-            self.steps
-                .push(format!("{} runs {} now", record.pane, successor.actor.name));
-            self.upkeep
-                .successions
-                .insert(record.id.clone(), Succession { successor });
+            self.replace(record, kind);
         } else {
             self.steps.push(format!("{} closed", record.actor.name));
             self.upkeep.gone.insert(record.id.clone(), PaneGone::Left);
         }
         self.tick();
+    }
+
+    /// The pane of `record` runs a new agent of `kind` from the next upkeep.
+    fn replace(&mut self, record: &AgentRecord, kind: &str) {
+        self.agents += 1;
+        let mut successor = running(self.agents, self.agents, kind);
+        successor.pane.clone_from(&record.pane);
+        successor.actor.pane_id.clone_from(&record.actor.pane_id);
+        self.steps
+            .push(format!("{} runs {} now", record.pane, successor.actor.name));
+        self.upkeep
+            .successions
+            .insert(record.id.clone(), Succession { successor });
     }
 
     fn tick(&mut self) {
@@ -733,4 +744,58 @@ fn letters_in_any_order_of_commands_restarts_and_failed_saves_keep_what_they_are
         }
         world.settle();
     }
+}
+
+/// A world whose every save goes through, for an order written by hand, with
+/// the agent that answers for the others and one of those.
+fn calm() -> (World, AgentRecord, AgentRecord) {
+    let mut world = World::new(0);
+    world.calm = true;
+    let mut live = world.live();
+    let child = live.remove(1);
+    (world, live.remove(0), child)
+}
+
+fn letter(kind: &str) -> Command {
+    Command::Send {
+        target: "named by the caller".into(),
+        intent: "word".into(),
+        body: "first".into(),
+        kind: kind.into(),
+        now: false,
+        force: false,
+    }
+}
+
+/// Seed 0: a child's letter still waited for its parent when another agent
+/// took the child's pane, and the letter with it. The new agent's word to
+/// the parent was unset until a restart read it from that letter.
+#[test]
+fn a_letter_handed_to_the_next_agent_is_its_word_before_a_restart_too() {
+    let (mut world, parent, child) = calm();
+    let sent = world.command(&child.actor, Some(&parent.actor), letter("block"));
+    sent.unwrap();
+    let at = world.now;
+    world.replace(&child, "pi");
+    world.now += MINUTE;
+    world.tick();
+    let heir = world.live().pop().unwrap();
+    assert_eq!((heir.pane, heir.said_at), (child.pane, Some(at)));
+    world.read_again();
+}
+
+/// A child's progress letter rings once its parent asks it something, as the
+/// answer to that: its word to the parent from then on, which only a restart
+/// noted.
+#[test]
+fn a_progress_letter_that_became_an_answer_is_a_word_before_a_restart_too() {
+    let (mut world, parent, child) = calm();
+    let said = |world: &World| world.live()[1].said_at;
+    let sent = world.command(&child.actor, Some(&parent.actor), letter("progress"));
+    sent.unwrap();
+    assert_eq!(said(&world), None);
+    let asked = world.command(&parent.actor, Some(&child.actor), letter("request"));
+    asked.unwrap();
+    assert_eq!(said(&world), Some(world.now));
+    world.read_again();
 }

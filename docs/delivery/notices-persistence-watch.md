@@ -46,7 +46,8 @@ An end waits while anything below the child in the registrations' lineage still 
 A child that left a shell before the core restarted still holds the ends above it until its pane closes.
 The core judges each end while its row still rests on that turn: the child spoke when its registration's record of its last ringing letter to its parent (`AgentRecord::said_at`, written in the same ledger change as the letter, which the store publishes before the send returns) is no older than the turn's start, so neither how long the turn ran nor how long the ledger keeps the letter changes the answer.
 A ledger an older build wrote reads `said_at` from its letters when the store opens it and writes it at once, refusing to open if the write fails.
-A hand-over that gives a child a new parent reads it again from the letters to that parent, those handed on with it included; the store records a turn spoken only while `said_at` still says so, so a hand-over in the same upkeep leaves it silent.
+A `progress` letter is such a word from when it becomes the answer to its parent's request, since it rings from then on.
+A hand-over that gives a child a new parent, or a new agent the pane of one, reads it again from the letters to that parent, those handed on with it included; the store records a turn spoken only while `said_at` still says so, so a hand-over in the same upkeep leaves it silent.
 The core keeps each delegated session's current turn number on its registration and resumes it on restart.
 The number is independent of the start time a delayed session read gives the row.
 The confirmed request gives the start used to attribute a report.
