@@ -83,14 +83,18 @@ async function awayAndBack(page: Page) {
   await expect(page.locator("[data-desk-screen]")).toBeVisible();
 }
 
-test("a Hide Bot thread's replies come back to the answer the operator was reading after ⌃⇥ away and back, and to their foot when they read there", async ({ page }) => {
-  test.setTimeout(120_000);
+/** A stack whose thread 1 is `deskStore`'s long conversation, open at the room's right on its foot, and the pane ⌃⇥ leaves to. */
+async function openLongThread(page: Page): Promise<{ box: Locator; stop: () => void }> {
   const engine = await startFixture();
   const first = await startHided(engine, "desk-scroll-desk");
   const daemon = await first.restart((stateDir) => {
     fs.mkdirSync(path.join(stateDir, "desk"), { recursive: true });
     fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
   });
+  const stop = () => {
+    daemon.stop();
+    engine.stop();
+  };
   try {
     await page.goto("about:blank");
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
@@ -104,8 +108,52 @@ test("a Hide Bot thread's replies come back to the answer the operator was readi
     await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
     const box = page.locator('[data-hide-bot-thread="1"] [data-desk-thread-scroll]');
     await expect(box.locator(`[data-scroll-anchor="${2 * PAIRS}"]`)).toBeVisible();
-    // The replies open at their foot; the operator scrolls up to read an older answer.
+    // The replies open at their foot.
     await expect.poll(() => footDistance(box)).toBeLessThan(48);
+    return { box, stop };
+  } catch (error) {
+    stop();
+    throw error;
+  }
+}
+
+/** The page's socket with the answers to its thread reads held back until the test hands them over. */
+async function holdThreadReads(page: Page) {
+  const waiting: string[] = [];
+  let holding = false;
+  let handed = 0;
+  let toPage: (message: string | Buffer) => void = () => undefined;
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    toPage = (message) => {
+      handed += 1;
+      socket.send(message);
+    };
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (holding && typeof message === "string" && (JSON.parse(message) as { type?: string }).type === "desk_thread_result") waiting.push(message);
+      else toPage(message);
+    });
+  });
+  return {
+    hold: () => { holding = true; },
+    waiting: () => waiting.length,
+    /** Hands every held answer over and waits until the page has read it and drawn what it brought. */
+    release: async () => {
+      holding = false;
+      for (const message of waiting.splice(0)) toPage(message);
+      const sent = handed;
+      await expect.poll(() => page.evaluate(() => window.__hideProbe?.arrivals() ?? 0)).toBeGreaterThanOrEqual(sent);
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    },
+  };
+}
+
+test("a Hide Bot thread's replies come back to the answer the operator was reading after ⌃⇥ away and back, and to their foot when they read there", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { box, stop } = await openLongThread(page);
+  try {
+    // The operator scrolls up to read an older answer.
     await wheel(page, box, -2_400);
     const reading = await placeIn(box);
     expect(reading).not.toBeNull();
@@ -120,8 +168,34 @@ test("a Hide Bot thread's replies come back to the answer the operator was readi
     await awayAndBack(page);
     await expect.poll(() => footDistance(box)).toBeLessThan(48);
   } finally {
-    daemon.stop();
-    engine.stop();
+    stop();
+  }
+});
+
+test("a Hide Bot room and thread already read stand on their messages, where the operator was reading, before their read answers and after it (mission-180)", async ({ page }) => {
+  test.setTimeout(120_000);
+  const reads = await holdThreadReads(page);
+  const { box, stop } = await openLongThread(page);
+  try {
+    const room = page.locator('[data-desk-find-scope="room"] [data-desk-chat-scroll] [data-desk-line="1"]');
+    await expect(room).toBeVisible();
+    await wheel(page, box, -2_400);
+    const reading = await placeIn(box);
+    expect(reading).not.toBeNull();
+
+    reads.hold();
+    await awayAndBack(page);
+    // Both were asked for again and neither answered: what is drawn is what the window kept.
+    await expect.poll(reads.waiting).toBeGreaterThanOrEqual(2);
+    await expect(room).toBeVisible();
+    await expect(page.locator("[data-desk-talk-unread]")).toHaveCount(0);
+    expect(await placeIn(box)).toEqual(reading);
+
+    await reads.release();
+    await expect(room).toBeVisible();
+    expect(await placeIn(box)).toEqual(reading);
+  } finally {
+    stop();
   }
 });
 

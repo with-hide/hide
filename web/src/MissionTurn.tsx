@@ -1,3 +1,4 @@
+import { useOpenSession } from "./deskFront";
 import { conductorLink } from "./missionParts";
 import { MailIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -65,6 +66,7 @@ export function MissionTurn({ mission, device, actions, onSelect }: { mission: M
  */
 export function MissionTurnItem({ item, mission, device, actions, onSelect, putAway }: { item: TurnItem; mission: Mission; device: string | null; actions: Actions; onSelect: (key: string) => void; putAway?: ReactNode }) {
   const { t } = useInterfaceTranslation();
+  const openSession = useOpenSession(actions);
   const conversation = <ConductorButton mission={mission} actions={actions} />;
   switch (item.kind) {
     case "decision":
@@ -89,7 +91,7 @@ export function MissionTurnItem({ item, mission, device, actions, onSelect, putA
           <span className="min-w-0 flex-1 truncate text-body" title={item.line ?? undefined} data-mission-turn-cause={item.cause}>
             {t("mission.turn.workerBlocked")}: {item.line ?? t(`mission.turn.cause.${item.cause}`)}
           </span>
-          {item.node.pane_id ? <Button size="sm" variant="ghost" onClick={() => actions.openAgent(item.node.pane_id!)} data-mission-turn-terminal="true">{t("mission.toTerminal")}</Button> : null}
+          {item.node.pane_id ? <Button size="sm" variant="ghost" onClick={() => openSession(item.node.pane_id!, { terminal: true })} data-mission-turn-terminal="true">{t("mission.toTerminal")}</Button> : null}
         </Row>
       );
     case "human_turn":
@@ -201,6 +203,7 @@ function HeldRow({ mission, held, disabled, onChoose, onSelect }: { mission: Mis
  */
 function HumanTurnItem({ mission, node, actions, onSelect }: { mission: Mission; node: MissionNode; actions: Actions; onSelect: (key: string) => void }) {
   const { t } = useInterfaceTranslation();
+  const openSession = useOpenSession(actions);
   const turn = useWorkerHumanTurn(node);
   if (!turn) return null;
   return (
@@ -209,7 +212,7 @@ function HumanTurnItem({ mission, node, actions, onSelect }: { mission: Mission;
       <NodeChip mission={mission} node={node} onSelect={onSelect} />
       <HumanTurnLine turn={turn} copy={actions.copyText} className="flex-1 text-body" />
       <HumanTurnDone turn={turn} actions={actions} className="shrink-0" />
-      {node.pane_id ? <Button size="sm" variant="ghost" onClick={() => actions.openAgent(node.pane_id!)} data-mission-turn-terminal="true">{t("mission.toTerminal")}</Button> : null}
+      {node.pane_id ? <Button size="sm" variant="ghost" onClick={() => openSession(node.pane_id!, { terminal: true })} data-mission-turn-terminal="true">{t("mission.toTerminal")}</Button> : null}
     </Row>
   );
 }

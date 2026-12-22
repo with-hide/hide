@@ -157,13 +157,16 @@ const COMPOSER_LINES = 4;
  * lines (the keyboard's return key writes one; only the send sends) and grows to four lines, its corners then those of a box; past one line the words take the frame's whole width and the `+`, context share and send move to a row beneath.
  * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
  * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
+ * With the computer out of reach (`away`) it is off as `disabled` makes it, but not under what is being written: a field switched off
+ * closes the phone's keyboard, so it goes off only once it is left, and until then only its buttons are off.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, disabled, sendDisabled, lines = false, ring = false, lead, trail, sendPlace, input, send, onStop, stopping = false }: {
+export function Composer({ value, onChange, onSubmit, placeholder, disabled, away = false, sendDisabled, lines = false, ring = false, lead, trail, sendPlace, input, send, onStop, stopping = false }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
   placeholder: string;
   disabled: boolean;
+  away?: boolean;
   sendDisabled: boolean;
   lines?: boolean;
   /** Focus lights the frame's border and ring, as `Input` draws them; off, the frame keeps one quiet border in focus. */
@@ -183,21 +186,30 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
 }) {
   const { t } = useInterfaceTranslation();
   const tall = useGrowingField(lines ? value : null, placeholder);
+  const [writing, setWriting] = useState(false);
+  // A browser takes the focus from a field that is switched off and says nothing of it.
+  if (disabled && writing) setWriting(false);
+  const off = disabled || (away && !writing);
+  const focus: Pick<ComponentProps<typeof Input>, "onFocus" | "onBlur"> = {
+    onFocus: (event) => { setWriting(true); input?.onFocus?.(event); },
+    onBlur: (event) => { setWriting(false); input?.onBlur?.(event); },
+  };
   const field = "min-w-0 flex-1 rounded-none border-none bg-transparent px-none text-title text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
   return (
     // The rounded frame is the field: it takes the field's over-limit mark, and its focus ring when asked, as `Input` draws them on its own border.
-    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", tall.grown ? "flex-wrap rounded-xl" : "rounded-full", lead || tall.grown ? "pl-xxs" : "pl-lg", disabled && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
+    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", tall.grown ? "flex-wrap rounded-xl" : "rounded-full", lead || tall.grown ? "pl-xxs" : "pl-lg", off && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
       {lead}
       {lines ? (
         <Textarea
           {...(input as ComponentProps<typeof Textarea>)}
+          {...(focus as ComponentProps<typeof Textarea>)}
           ref={tall.ref}
           bare
           rows={1}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
-          disabled={disabled}
+          disabled={off}
           enterKeyHint="enter"
           autoComplete="off"
           className={cn(field, "py-sm leading-normal", tall.grown && "order-first basis-full px-lg")}
@@ -205,10 +217,11 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
       ) : (
         <Input
           {...input}
+          {...focus}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
-          disabled={disabled}
+          disabled={off}
           enterKeyHint="send"
           autoComplete="off"
           autoCorrect="off"
@@ -218,7 +231,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
       <div className="ml-auto flex shrink-0 items-center gap-xs">
         {trail}
         {onStop ? (
-          <Button variant={stopping ? "tint" : "secondary"} size="icon" type="button" aria-label={t("desk.composer.stop")} aria-pressed={stopping || undefined} disabled={disabled} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
+          <Button variant={stopping ? "tint" : "secondary"} size="icon" type="button" aria-label={t("desk.composer.stop")} aria-pressed={stopping || undefined} disabled={disabled || away} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
             <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />
           </Button>
         ) : null}

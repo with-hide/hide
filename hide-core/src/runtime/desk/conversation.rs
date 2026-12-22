@@ -1078,12 +1078,18 @@ mod tests {
             json!({"send":{"source":"conversation","text":"hello"}}),
         )
         .unwrap();
-        let room = sent(&rx).thread;
-        let line = runtime.desk.threads.line_mut(room).unwrap();
-        line.last_reply = Some(9);
-        line.last_reply_to_read = Some(9);
-        line.seen = 0;
-        let agent = line.agent;
+        let first = sent(&rx);
+        let room = first.thread;
+        opened(&mut runtime, first.adapter);
+        assert!(runtime.test_seat_report(SeatReport::Text {
+            tag: first.tag,
+            text: "hi".into(),
+        }));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let agent = runtime.desk.threads.line(room).unwrap().agent;
         runtime.compose_desk_threads();
         let bot = &runtime.snapshot.desk_threads.as_ref().unwrap().bots[0];
         assert!(bot.unread);

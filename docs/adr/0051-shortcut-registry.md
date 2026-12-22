@@ -70,7 +70,7 @@ The table below is written in macOS chords; Windows and Linux press each one thr
 | Start agent (the start panel) | - | none (Chrome keeps ⌘N); the sidebar's `새 에이전트` and ⌘K `에이전트 시작…`, found by typing, open it | ⌘N, also File › Start agent |
 | Next / previous recent tab (the Agent pane or focused View tab) | ⌃Tab / ⌃⇧Tab | ⌥` / ⌥⇧` | ⌃Tab / ⌃⇧Tab, committed on releasing ⌃ |
 | Next / previous panel (all projects) | none by default | none by default; bindable in Settings | none by default; the menu selects immediately |
-| Next / previous recent project (Recent Projects) | ⌥Tab / ⌥⇧Tab | ⌥Tab / ⌥⇧Tab | ⌥Tab / ⌥⇧Tab |
+| Next / previous recent project or bot (Recent Projects) | ⌥Tab / ⌥⇧Tab | ⌥Tab / ⌥⇧Tab | ⌥Tab / ⌥⇧Tab |
 | Search, Open file | ⌘K, ⌘P | same chords, answered by the palettes | same chords |
 | Overview | ⌘⇧O | shared modal or page | same chord |
 | Add to backlog (the quick add) | ⌘⇧M | ⌥⇧M (moved: Chrome keeps ⌘⇧M for its profiles) | ⌘⇧M |

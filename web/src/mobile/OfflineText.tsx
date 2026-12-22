@@ -29,6 +29,19 @@ export function ConnectionLine({ waiting = false, box = false, className }: { wa
 }
 
 /**
+ * The line of a list screen, in a place of one line's height that is there with or without it, so no row moves as it comes and goes;
+ * only what a long name wraps to takes more. The place lies in the head's own room below it and in the `md` of room that whatever
+ * stands first under a list's head leaves over itself, so at the plain text size it adds nothing and larger text makes it larger.
+ */
+export function ListConnectionLine({ waiting }: { waiting?: boolean }) {
+  return (
+    <div className="-mt-sm -mb-md min-h-[max(1lh,var(--size-icon-lg))] shrink-0 text-body" data-phone-line-place="true">
+      <ConnectionLine waiting={waiting} className="py-none" />
+    </div>
+  );
+}
+
+/**
  * The dot beside a screen's title while its computer is being reached and nothing needs saying yet: the one sign of a loss that ends by
  * itself, which moves nothing under it. `on` is for a head that speaks for more than the open computer.
  */

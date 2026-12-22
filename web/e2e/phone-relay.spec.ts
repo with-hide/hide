@@ -63,10 +63,10 @@ test.describe("mission graph touch", () => {
     await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
     await page.locator('[data-phone-tab="missions"]').tap();
     await page.locator('[data-phone-mission="mission-release"]').tap();
-    // The page opens on its step list (Doop 14), its head's second line one line: the Conductor, the count and the branch.
-    const conductor = (await page.locator("[data-phone-mission-conductor]").boundingBox())!;
+    // The page opens on its step list (Doop 14), its head's second line one line: the count and the branch, over whoever conducts.
+    const progress = (await page.locator("[data-phone-mission-progress]").boundingBox())!;
     const branch = (await page.locator("[data-mission-destination]").boundingBox())!;
-    expect(Math.abs(branch.y + branch.height / 2 - (conductor.y + conductor.height / 2))).toBeLessThan(4);
+    expect(Math.abs(branch.y + branch.height / 2 - (progress.y + progress.height / 2))).toBeLessThan(4);
     // The graph is behind the head's map button.
     await page.locator("[data-phone-mission-map-toggle]").tap();
     const canvas = page.locator("[data-mission-canvas]");

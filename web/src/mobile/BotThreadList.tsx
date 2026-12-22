@@ -26,7 +26,7 @@ import { cn } from "../lib/utils";
 import { agentGroupTitle } from "../navigation";
 import { deskAskLine } from "../ownAsks";
 import type { DeskThreadHit } from "../snapshot";
-import { lineWords } from "../talkLines";
+import { lineWords, overWork } from "../talkLines";
 import { deskRowOf } from "./botDesk";
 import { keptList, matches, useBotThreadPages, type BotThreadPages } from "./botThreadPages";
 import { useDimmed } from "./BotTalk";
@@ -181,12 +181,13 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
   const dim = useDimmed();
   const own = useOwnRows();
   // The groups are the core's one list of what stands where (`PhoneNotices`), as the 에이전트 tab reads it; talk from outside is in
-  // none of them but 내 차례, as the pill counts it, since its place is 외부 대화 (contract B17).
+  // none of them but 내 차례, as the pill counts it, since its place is 외부 대화 (contract B17), and the bot's own conversation, the
+  // page this list stands over, in neither.
   const now = useMemo(() => {
     // A question stands in its room's bot's list, whichever bot asks it (`room`; PRD bot-to-bot-talk 5).
     const asks = own.flatMap((one) => (one.kind === "desk_asks" ? one.rows.filter((row) => row.room === bot.id).map((row) => row.ask) : []));
-    const reads = own.flatMap((one) => (one.kind === "desk_reads" ? one.rows.filter((row) => row.bot.id === bot.id && placeKey(row.row) === null).map((row) => row.row) : []));
-    const works = own.flatMap((one) => (one.kind === "desk_works" ? one.rows.filter((row) => row.bot.id === bot.id && placeKey(row.row) === null).map((row) => row.row) : []));
+    const reads = own.flatMap((one) => (one.kind === "desk_reads" ? one.rows.filter((row) => row.bot.id === bot.id && row.row.source !== "conversation" && placeKey(row.row) === null).map((row) => row.row) : []));
+    const works = own.flatMap((one) => (one.kind === "desk_works" ? one.rows.filter((row) => row.bot.id === bot.id && row.row.source !== "conversation" && placeKey(row.row) === null).map((row) => row.row) : []));
     return { asks, reads, works, numbers: new Set([...asks.map((ask) => askThread(ask)), ...reads.map((row) => row.number), ...works.map((row) => row.number)]) };
   }, [own, bot.id]);
   const finding = words !== "";
@@ -285,7 +286,7 @@ function AskItem({ ask, bot, onOpen }: { ask: PhoneBotAsk; bot: PhoneBot; onOpen
   );
 }
 
-/** A thread, saying what its line in the conversation says, its mission's while nothing more pressing is said, or the words a search found in it. */
+/** A thread, saying what its line in the conversation says, its mission's in place of its bot's, or the words a search found in it. */
 function ThreadItem({ row, found = null, onOpen }: { row: PhoneThreadRow; found?: ThreadRowFound | null; onOpen: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const ask = usePhone((s) => s.bots?.asks?.find((one) => asksIn(one, row.number)) ?? null);
@@ -296,7 +297,7 @@ function ThreadItem({ row, found = null, onOpen }: { row: PhoneThreadRow; found?
   // Bots talking to bots read on its line as on the desktop's, another bot leading it wearing its face (PRD bot-to-bot-talk 3).
   const said = lineWords(desk, { live: null, ask, resting, agent: agentProductName(row.agent) ?? "", jobs: NO_JOBS, talk: { names, language: i18n.language } }, t);
   const lead = lineFaceBot(desk);
-  const words = mission !== null && said.tone === "quiet" && said.turn === null ? { ...said, text: mission } : said;
+  const words = overWork(said, mission);
   return (
     <li data-scroll-anchor={row.number} data-phone-bot-item={row.number}>
       <ThreadRowView size="phone" number={row.number} title={row.title} mark={<ThreadMark row={row} />} face={lead !== null ? <span className="flex h-lh shrink-0 items-center"><TalkFace bot={lead} row={row} size="line" /></span> : null} words={words} row={desk} ask={ask} found={found} onOpen={onOpen} />

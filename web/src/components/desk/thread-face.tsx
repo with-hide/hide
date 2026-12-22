@@ -91,7 +91,7 @@ function NextWake({ auto, small }: { auto: ThreadAuto; small: string }) {
   );
 }
 
-export function ThreadFace({ name, place, mark, logo = null, title, weight = "plain", number, beside, says = null, row, ask = null, found = null, failure = null, lead = null, action = null, end = null, mine = false }: {
+export function ThreadFace({ name, place, mark, logo = null, title, weight = "plain", number, beside, says = null, wordless = false, row, ask = null, found = null, failure = null, lead = null, action = null, end = null, mine = false }: {
   /** What its parts are named by: `data-<name>-title`, `-words`, `-failed` and `-action`. */
   name: "desk-line" | "desk-thread-row";
   place: FacePlace;
@@ -103,8 +103,10 @@ export function ThreadFace({ name, place, mark, logo = null, title, weight = "pl
   /** The lasting conversation, hotkey and unsent drafts have no visible number. */
   number?: number;
   beside?: ReactNode;
-  /** What it does or says; none where the lines under it say it all. */
+  /** What it does or says. */
   says?: FaceWords | null;
+  /** The lines of its work stand where its words would: only its time reads from `says`. */
+  wordless?: boolean;
   /** A thread beyond the listed rows can have just its question. A draft has neither. */
   row?: DeskThreadRow;
   ask?: LineAsk | null;
@@ -163,8 +165,9 @@ export function ThreadFace({ name, place, mark, logo = null, title, weight = "pl
         </span>
       </div>
       {found ? <span className={cn("truncate text-muted-foreground", look.small, under)} {...part("words", "found")}><FoundWords text={found.text} term={found.term} /></span>
-        : says?.turn ? <span className={cn("flex min-w-0", under, mine && "justify-end")} {...part("words", "turn")}><WorkingLine dense className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={null} place={says.turn.place} line={says.turn.line} /></span>
-          : says?.text ? <span className={cn("min-w-0 truncate", look.small, under, says.tone === "read" ? look.read : TONE[says.tone])} {...part("words", says.tone)}>{says.text}</span> : null}
+        : wordless || !says ? null
+          : says.text ? <span className={cn("min-w-0 truncate", look.small, under, says.tone === "read" ? look.read : TONE[says.tone])} {...part("words", says.tone)}>{says.text}</span>
+            : says.turn ? <span className={cn("flex min-w-0", under, mine && "justify-end")} {...part("words", "turn")}><WorkingLine dense className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={null} place={says.turn.place} line={says.turn.line} /></span> : null}
     </>
   );
 }

@@ -63,7 +63,15 @@ export function RoomPanel({ tab, threads, filesUnseen = false, wide, narrow, onT
       <div className="flex shrink-0 items-center gap-xs border-b border-border py-sm pr-sm pl-md" data-room-panel-head="true">
         <TabsList ref={list} variant="chip" aria-label={t("desk.room.side")} className="min-w-0 flex-1 overflow-x-auto" data-room-panel-tabs="true">
           {PANEL_TABS.map((one) => (
-            <TabsTrigger key={one} value={one} data-room-panel-tab={one}>
+            <TabsTrigger
+              key={one}
+              value={one}
+              data-room-panel-tab={one}
+              // The tabs part says nothing for a press on the tab in front, which goes back to its first view (`pressTab`).
+              // Read as the press starts, as the part does: by the click a tab just brought in front would read as in front.
+              onMouseDown={(event) => { if (one === tab && event.button === 0 && !event.ctrlKey) onTab(one); }}
+              onKeyDown={(event) => { if (one === tab && !event.repeat && (event.key === "Enter" || event.key === " ")) onTab(one); }}
+            >
               {one === "files" && filesUnseen && tab !== "files" ? <MarkWithCornerDot dot={<UnseenMark />}>{TAB_MARKS[one]}</MarkWithCornerDot> : TAB_MARKS[one]}
               {t(PANEL_TAB_WORDS[one])}
               {one === "threads" && threads !== null ? <span className="tabular-nums text-muted-foreground" data-room-panel-count={threads}>{threads}</span> : null}

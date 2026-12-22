@@ -238,7 +238,8 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           onSubmit={() => sendBot(box, words, draft, next)}
           lines
           placeholder={stuck ? t("desk.talk.blockedWrite") : quote?.asks !== undefined ? t("desk.asks.write") : placeholder}
-          disabled={away}
+          disabled={false}
+          away={away}
           lead={takesFiles ? <AttachButton disabled={away} onPick={() => { void pickFiles().then((picked) => attachPicked(key, picked)); }} /> : undefined}
           sendDisabled={away || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
           trail={dictation ? <VoiceButton size="phone" chord={null} on={false} downloading={null} onPress={dictation.press} /> : undefined}

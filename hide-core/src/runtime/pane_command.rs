@@ -715,6 +715,10 @@ pub(in crate::runtime) mod tests {
         }
         fn remove_device(&self, _device: &str) {}
         fn terminals_unstarted(&self, _device: &str, _reason: &str) {}
+        fn keyboard_moved(&self) {}
+        fn typed_since_move(&self, _: &str) -> bool {
+            true
+        }
     }
 
     /// PRD device-connect-iroh D-77 (5), B10: a guest's pane on this machine

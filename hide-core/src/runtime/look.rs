@@ -403,6 +403,7 @@ impl Runtime {
                 // are read.
                 if !self.look.selecting() {
                     self.follow_pair_look();
+                    self.follow_keyboard_move();
                 }
                 (answer, self.follow_operator_look())
             }
@@ -422,6 +423,9 @@ impl Runtime {
     /// selection this is one by itself and reads at once; answers whether
     /// that read moved a row.
     pub(super) fn set_operator_focus(&mut self, pane: Option<String>) -> bool {
+        // Choosing the pane the core already has is a move too: a key typed
+        // elsewhere just before it may still be on its way.
+        self.terminals.keyboard_moved();
         let chosen = self.look.choosing();
         if self.look.focus == pane && self.look.chosen == chosen {
             return false;
@@ -442,6 +446,7 @@ impl Runtime {
             return false;
         }
         let (moved, read) = self.change_look(|runtime| {
+            runtime.terminals.keyboard_moved();
             runtime.snapshot.navigator.focused_device_id = device.clone();
             runtime.look.front = device;
             runtime.look.choose_on(chosen)
@@ -459,6 +464,7 @@ impl Runtime {
     /// Outside a selection this is one by itself and reads at once; answers
     /// whether that read moved a row.
     pub(super) fn choose_look_screen(&mut self) -> bool {
+        self.terminals.keyboard_moved();
         let chosen = self.look.choosing();
         if self.look.chosen == chosen {
             return false;

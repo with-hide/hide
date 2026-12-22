@@ -45,7 +45,7 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind, QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
@@ -1196,9 +1196,10 @@ export function sendReply(text: string): boolean {
   // The files picked on the reply bar; a bot box's are its own.
   const attached = replyFiles(REPLY_BAR);
   if (!attached) return false;
-  const problem = replyProblem(text, state.answer, detail.key, attached.stages.length);
+  const lines = takesLines(state);
+  const problem = replyProblem(text, lines, detail.key, attached.stages.length);
   if (problem) {
-    patch({ inputError: inputFailure(problem, state.answer) });
+    patch({ inputError: inputFailure(problem, lines) });
     return false;
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is still the same reply's.
@@ -1385,7 +1386,7 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   const strip = reason === "terminal_empty" || (reason === "terminal_holds" && usePhone.getState().detail?.leftover != null);
   // A stop that was taken leaves the line the input before it was refused with.
   const said = pending.kind === "interrupt" ? usePhone.getState().inputError : null;
-  patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? said : inputFailure(reason, usePhone.getState().answer) });
+  patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? said : inputFailure(reason, takesLines(usePhone.getState())) });
   if (pending?.kind === "text") {
     const detail = usePhone.getState().detail;
     if (ok && detail && lastReply) filesTaken(lastReply.files);

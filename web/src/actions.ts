@@ -105,10 +105,10 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
-import { botBox, boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
+import { botBox, boxOf, conversationBot, EMPTY_BOX, givenBack, threadBox, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThread, deskThreadNow } from "./deskFront";
-import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, closeTree as closeDeskTree, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, showStart, enterBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, closeTree as closeDeskTree, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, pressTab, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -3133,7 +3133,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (own !== null) {
         const side = useShellStore.getState().desk?.lane.bot_sides?.[own];
         ui().setDeskRoom((room) => openConversation(room, own, side, ui().deskNarrow, options.item === undefined ? null : { thread, item: options.item, ...(options.exact ? { exact: true as const } : {}) }));
-      } else ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));
+      } else {
+        ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));
+        // The thread rings once, so it is not taken for the bot's conversation; not under something else the press opens.
+        if (options.reply !== false) ui().setArrival(threadBox(thread));
+      }
       // The Overview may stand over the room itself (a press inside it): it closes, as it does over another screen.
       if (ui().screen?.kind !== "desk" || ui().overviewOpen) this.openDesk();
     },
@@ -3388,10 +3392,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom(toTop);
     },
 
-    /** A tab pressed in the panel's head (mission-168): it comes in front, the 스레드 tab's thread kept while another is. */
+    /** A tab pressed in the panel's head (mission-168): it comes in front, the 스레드 tab's thread kept while another is; the one in front goes back to its first view (`pressTab`). */
     deskSelectTab(tab: PanelTab) {
-      // A tab pressed puts away a picture standing in the panel's place, so the tab it names is what shows.
-      ui().setDeskRoom((room) => selectTab(room.picture?.from === "room" ? showPicture(room, null) : room, tab));
+      ui().setDeskRoom((room) => pressTab(room, tab));
     },
 
     /**

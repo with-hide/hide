@@ -2853,7 +2853,7 @@ fn leaving_focus_mode_on_a_device_unzooms_its_tab() {
 /// The device `studio` in front, with one Agent tab of two panes and no
 /// agent, each pane on its own terminal: the runtime, the Workspace's key,
 /// the tab and the two panes.
-fn device_tab(name: &str) -> (Runtime, (String, String), String, [String; 2]) {
+pub(super) fn device_tab(name: &str) -> (Runtime, (String, String), String, [String; 2]) {
     let (mut runtime, _checkout_id, _directory) = setup(name);
     let device = "studio";
     let tab = crate::address::scoped_id(device, crate::address::Kind::Tab, "t1");

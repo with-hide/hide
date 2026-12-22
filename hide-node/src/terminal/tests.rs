@@ -671,6 +671,165 @@ fn keys_typed_while_the_session_opens_are_written_first_in_order() {
     assert_eq!(opened.next_input(), b"three");
 }
 
+fn wheel(harness: &Harness, pane: &str, lines: i32) {
+    harness.service.control(TerminalControl::Scroll {
+        pane: pane.into(),
+        lines,
+        column: Some(4),
+        row: Some(2),
+        modifiers: 0,
+    });
+}
+
+/// A wheel turned before the pane has a session (its view has not reported a
+/// size, or the attach is still starting after a tab switch) is kept, said
+/// once, and written when the session opens; a burst is one summed scroll,
+/// not one per wheel, in its place among the keys held beside it.
+#[test]
+fn a_wheel_before_the_attach_is_written_when_the_session_opens_in_order_with_the_keys() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.attach("w1:p1", None);
+    harness.state("w1:p1", "waiting_size");
+    harness.key("w1:p1", b"a");
+    for _ in 0..21 {
+        wheel(&harness, "w1:p1", 3);
+    }
+    wheel(&harness, "w1:p1", -3);
+    harness.key("w1:p1", b"b");
+    let deferred = harness
+        .reports
+        .try_iter()
+        .filter(|report| {
+            matches!(report, TerminalReport::Note { kind, .. } if kind == "terminal.scroll_deferred")
+        })
+        .count();
+    assert_eq!(deferred, 1, "a wheel burst filled the diagnostics list");
+    harness.service.control(TerminalControl::Resize {
+        pane: "w1:p1".into(),
+        size: SIZE,
+    });
+    let opened = harness.opened();
+    let mut lines = Vec::new();
+    while lines.len() < 3 {
+        let line = opened.next_line();
+        if line["type"] != "terminal.resize" {
+            lines.push(line);
+        }
+    }
+    assert_eq!(lines[0]["bytes"], protocol::encode_base64(b"a"));
+    assert_eq!(lines[1]["type"], "terminal.scroll");
+    assert_eq!(lines[1]["lines"], 60);
+    assert_eq!(lines[2]["bytes"], protocol::encode_base64(b"b"));
+    // The session takes the next wheel as it comes, with its cell.
+    wheel(&harness, "w1:p1", 2);
+    let next = opened.next_line();
+    assert_eq!((&next["lines"], &next["column"]), (&json!(2), &json!(4)));
+}
+
+/// A pane attached only for the engine's input shows its screens nothing, so
+/// a wheel turned then is not that session's: it waits until a screen's
+/// attach takes the session over.
+#[test]
+fn a_wheel_over_a_pane_attached_for_the_engines_input_waits_for_a_screens_attach() {
+    let harness = harness(RetryPolicy::Automatic);
+    let _first = harness.controlling("w1:p1");
+    harness.service.control(TerminalControl::Release {
+        pane: "w1:p1".into(),
+        message: "detached".into(),
+    });
+    harness.state("w1:p1", "released");
+    wheel(&harness, "w1:p1", 3);
+    // A letter's submit gap keeps the input going past its text.
+    begin_letter(&harness, "w1:p1");
+    harness
+        .service
+        .type_input("w1:p1", Typed::Bytes(b"bell".to_vec()), Typist::Engine)
+        .unwrap();
+    let again = harness.opened();
+    wheel(&harness, "w1:p1", 1);
+    harness
+        .service
+        .type_input("w1:p1", Typed::Bytes(b"\r".to_vec()), Typist::Engine)
+        .unwrap();
+    let mut before = Vec::new();
+    while before.last() != Some(&json!(protocol::encode_base64(b"\r"))) {
+        let line = again.next_line();
+        assert_ne!(line["type"], "terminal.scroll", "a released pane scrolled");
+        before.push(line["bytes"].clone());
+    }
+    harness.attach("w1:p1", Some(SIZE));
+    let scroll = loop {
+        let line = again.next_line();
+        if line["type"] == "terminal.scroll" {
+            break line;
+        }
+    };
+    assert_eq!(scroll["lines"], 4);
+}
+
+/// A pointer event is a gesture of the moment: a pane with no session, one
+/// this node was never told of and one closing drop it, saying nothing, and
+/// an attached one's holder is told it.
+#[test]
+fn a_pointer_event_is_written_to_an_open_session_and_never_kept() {
+    let harness = harness(RetryPolicy::Automatic);
+    let press = |pane: &str| {
+        harness.service.control(TerminalControl::Mouse {
+            pane: pane.into(),
+            action: hide_node_link::terminal::MouseAction::Press,
+            button: Some(hide_node_link::terminal::MouseButton::Left),
+            column: 7,
+            row: 3,
+            modifiers: 1,
+            outside: None,
+        })
+    };
+    press("w1:p9");
+    harness.attach("w1:p1", None);
+    harness.state("w1:p1", "waiting_size");
+    press("w1:p1");
+    harness.service.control(TerminalControl::Resize {
+        pane: "w1:p1".into(),
+        size: SIZE,
+    });
+    let opened = harness.opened();
+    harness.state("w1:p1", "controlling");
+    press("w1:p1");
+    harness.key("w1:p1", b"x");
+    harness.service.control(TerminalControl::Closing {
+        pane: "w1:p1".into(),
+        closing: true,
+    });
+    press("w1:p1");
+    let mut told = Vec::new();
+    loop {
+        let line = opened.next_line();
+        match line["type"].as_str() {
+            Some("terminal.mouse") => told.push(line),
+            Some("terminal.input") => break,
+            _ => {}
+        }
+    }
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(
+        (&told[0]["column"], &told[0]["row"], &told[0]["modifiers"]),
+        (&json!(7), &json!(3), &json!(1))
+    );
+    assert!(
+        opened
+            .input
+            .recv_timeout(Duration::from_millis(100))
+            .is_err(),
+        "a closing pane was told a pointer event"
+    );
+    assert!(
+        !harness
+            .reports
+            .try_iter()
+            .any(|report| matches!(report, TerminalReport::Error { .. }))
+    );
+}
+
 #[test]
 fn a_frame_at_a_foreign_grid_waits_for_a_full_frame_at_the_view_grid() {
     let harness = harness(RetryPolicy::Automatic);
