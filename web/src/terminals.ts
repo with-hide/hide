@@ -34,6 +34,7 @@ import { Terminal, type IDisposable, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { paneAcceptsInput } from "./deviceReach";
 import { afterComposition } from "./afterComposition";
+import { followComposition, type ComposedText } from "./composedText";
 import { followInputMethodEdits, type InputMethodEdits } from "./inputMethodEdits";
 import { submitExplorerImage, submitFiles } from "./attachments";
 import { copiedExplorerFile, isImageDrag, terminalPathText, type ExplorerDrag } from "./explorerDrag";
@@ -116,13 +117,16 @@ type Instance = {
   /**
    * An input method just finished a composition and xterm has not sent it
    * yet: it sends the composed text one task after `compositionend`, once the
-   * textarea holds the final syllable (its `CompositionHelper`).
+   * textarea holds the final syllable (its `CompositionHelper`). Set by
+   * `composedText.ts`.
    */
   commitPending: boolean;
   /** Inputs waiting behind that commit or an earlier held input, in order. */
   keysWaiting: number;
   /** Sends what an input method changes outside a composition; from the terminal's first open. */
   inputMethod: InputMethodEdits | null;
+  /** The composed text the program has not had yet; from the terminal's first open. */
+  composed: ComposedText<ReturnType<typeof takeKeyPayload>> | null;
   disposeHandlers: () => void;
 };
 
@@ -1291,6 +1295,11 @@ function sendKey(instance: Instance, payload: ReturnType<typeof takeKeyPayload>,
   if (payload) afterComposition(instance, () => dispatchKey(instance, payload, paste));
 }
 
+/** Sends composed text to the pane it was composed in, ahead of any input waiting behind it. */
+function sendComposed(instance: Instance, target: ReturnType<typeof takeKeyPayload>, text: string) {
+  if (target) dispatchKey(instance, { ...target, bytes_base64: bytesBase64(new TextEncoder().encode(text)) });
+}
+
 function pasteInput(instance: Instance, text: string, target = takeKeyPayload(instance.paneId)) {
   if (!target || !text) return;
   const bytes = new TextEncoder().encode(text.replace(/\r?\n/g, "\r"));
@@ -1487,6 +1496,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     commitPending: false,
     keysWaiting: 0,
     inputMethod: null,
+    composed: null,
     disposeHandlers: () => {},
   };
   // Right after a new tab or split was asked for, keys go to that request's
@@ -1545,6 +1555,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   // key's onData can then join input already waiting behind that commit.
   term.onKey(() => { instance.commitPending = false; });
   term.onData((data) => {
+    const composed = instance.composed?.sending(data);
+    if (composed) return sendComposed(instance, composed.target, data);
     const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));
     // While commitPending, keep xterm's commit and protocol replies direct.
     // term.open installs xterm's compositionend listener before ours
@@ -1612,14 +1624,14 @@ export function attachTerminal(
     const area = shown.term.textarea;
     if (!area) throw new Error(`pane ${paneId}'s terminal opened without its input textarea`);
     shown.inputMethod = followInputMethodEdits(area, (data) => shown.term.input(data));
-    // Added after xterm's own listener, so this clearing task runs right
-    // after xterm's send of the composed text (`commitPending`).
-    area.addEventListener("compositionend", () => {
-      shown.commitPending = true;
-      setTimeout(() => {
-        shown.commitPending = false;
-      }, 0);
+    shown.composed = followComposition(area, shown, () => takeKeyPayload(shown.paneId), (target, text) => {
+      // A pane that closed takes its unfinished syllable with it: closing it
+      // was the operator's own act, and a key to it would read as lost.
+      if (target && "pane_id" in target && !attachedPaneIds().includes(target.pane_id)) return;
+      sendComposed(shown, target, text);
     });
+    // On the way down, before xterm's own blur listener empties the textarea.
+    shown.element.addEventListener("blur", () => shown.composed?.leave(), { capture: true });
     shown.renderer = loadTerminalRenderer(shown.term, (reason) => {
       if (probeEnabled()) useShellStore.getState().noteDiagnostic(`terminal.renderer pane=${paneId} mode=dom reason=${reason}`);
     });
@@ -1664,6 +1676,7 @@ export function attachTerminal(
     // not find Ctrl+C taken for a copy nobody can see.
     endGesture(shown);
     clearSelection(shown);
+    shown.composed?.leave();
     parkingLot().append(shown.element);
     // A pane closed while shown left the core's list before its view
     // unmounted, so the park decides for itself instead of waiting for a
