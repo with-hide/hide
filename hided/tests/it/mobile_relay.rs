@@ -16,12 +16,123 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest},
 };
 
-use crate::mobile::{Phone, next_frame, send_phone};
-
 /// hided's socket on the fixture relay.
 pub(crate) type Device = WebSocketStream<TcpStream>;
 type Shell = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const GUARD: Duration = Duration::from_secs(20);
+
+/// What reads one JSON frame at a time: a window's socket, or a phone's
+/// session. `None` once it closed or went quiet for 15 s.
+pub(crate) trait Frames {
+    async fn frame(&mut self) -> Option<Value>;
+}
+
+pub(crate) async fn next_frame(socket: &mut impl Frames) -> Option<Value> {
+    socket.frame().await
+}
+
+/// A phone on the direct door or a relay: the room its QR names, then the
+/// Noise session against the key in that QR, as the phone app opens it.
+pub(crate) struct Phone {
+    socket: Shell,
+    session: Session,
+    /// The messages it read, which an `ack` counts.
+    received: u64,
+}
+
+impl Phone {
+    /// Joins the room at `url`, the door's or a relay's.
+    pub(crate) async fn open_at(
+        url: &str,
+        qr: &PairingQr,
+        headers: &[(&'static str, &str)],
+    ) -> Self {
+        let mut request = url.into_client_request().unwrap();
+        for (name, value) in headers {
+            request.headers_mut().insert(*name, value.parse().unwrap());
+        }
+        let mut socket = tokio_tungstenite::connect_async(request)
+            .await
+            .expect("the road opens")
+            .0;
+        let join = ClientMessage::Phone {
+            version: 1,
+            room: qr.room.clone(),
+        };
+        socket
+            .send(Message::Text(join.encode().unwrap().into()))
+            .await
+            .unwrap();
+        let Some(Ok(Message::Text(text))) = socket.next().await else {
+            panic!("the join is answered");
+        };
+        let ServerMessage::Joined { connection, .. } = ServerMessage::decode(&text).unwrap() else {
+            panic!("joined, not {text}");
+        };
+        let public: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(&qr.noise_key)
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let mut session = Session::initiator(&public, connection).unwrap();
+        socket
+            .send(Message::Binary(session.write_handshake().unwrap().into()))
+            .await
+            .unwrap();
+        let Some(Ok(Message::Binary(bytes))) = socket.next().await else {
+            panic!("the Noise response");
+        };
+        session.read_handshake(&bytes).unwrap();
+        Self {
+            socket,
+            session,
+            received: 0,
+        }
+    }
+
+    /// Confirms every message read so far, as the phone app does once it was
+    /// refused.
+    pub(crate) async fn confirm(&mut self) {
+        let ack = json!({"type": "ack", "received": self.received});
+        self.try_send(ack).await.unwrap();
+    }
+
+    pub(crate) async fn try_send(&mut self, message: Value) -> Result<(), String> {
+        let frames = self
+            .session
+            .send_message(message.to_string().as_bytes())
+            .map_err(|error| format!("{error:?}"))?;
+        for frame in frames {
+            self.socket
+                .send(Message::Binary(frame.into()))
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+impl Frames for Phone {
+    async fn frame(&mut self) -> Option<Value> {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(15), self.socket.next()).await {
+                Ok(Some(Ok(Message::Binary(bytes)))) => {
+                    if let Some(plain) = self.session.recv_message(&bytes, 0).ok()? {
+                        self.received += 1;
+                        return serde_json::from_slice(&plain).ok();
+                    }
+                }
+                Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Err(_) => return None,
+                Ok(Some(Ok(_))) => {}
+                Ok(Some(Err(_))) => return None,
+            }
+        }
+    }
+}
+
+pub(crate) async fn send_phone(socket: &mut Phone, message: Value) {
+    socket.try_send(message).await.unwrap();
+}
 
 fn env(at: &Path, port: u16) -> hided::env::Env {
     let mut env = hided::env::load_from(|key| match key {
