@@ -16,7 +16,9 @@ import { MissionAskChoices, MissionAskLine, useMissionAsks, useMissionPlace } fr
 import { AutomationAskChoices, AutomationAskLine, useAutomationAsks } from "./components/sidebar-automation-row";
 import { AutomationMark } from "./components/automation-mark";
 import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskGroup, ownAskKey, standOwnAsks, type AutomationAsk, type DeskAsk, type OwnAsk } from "./ownAsks";
-import { AskFace, useAskBot, useDeskAsks } from "./components/sidebar-desk-ask-row";
+import { useAskBot, useDeskAsks } from "./components/sidebar-desk-ask-row";
+import { ThreadBotFace } from "./components/desk/thread-face";
+import { HIDE_FACE } from "./deskBots";
 import type { MissionAsk } from "./missions";
 import { missionAskText } from "./missionList";
 import { Button } from "./components/ui/button";
@@ -592,7 +594,7 @@ function OverviewDeskAsk({ ask, actions }: { ask: DeskAsk; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const { bot, line } = useAskBot(ask);
   return <div className="og-ask" data-graph-desk-ask={ask.thread}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ")} onClick={() => actions.openDeskThread(askThread(ask))}><AskFace bot={bot} /><span>{ask.title}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ")} onClick={() => actions.openDeskThread(askThread(ask))}><ThreadBotFace thread={ask.thread} bot={bot ?? HIDE_FACE} /><span>{ask.title}</span></Button>
     <p className="text-warning">{line}</p>
   </div>;
 }

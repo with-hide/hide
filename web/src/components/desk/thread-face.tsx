@@ -17,6 +17,7 @@ import { lineAt, lineRetries, type LineAsk, type LineTone, type LineWords } from
 import { Button } from "../ui/button";
 import { FoundWords } from "./desk-chat";
 import { AgoWords, ThreadTime } from "./thread-clock";
+import { AutomationBotFace, BotFace, type DeskBotFaceOf } from "../bot-mark";
 import { AutoKindIcon } from "./auto-card";
 import { WorkingLine } from "./working-line";
 
@@ -76,6 +77,23 @@ export const ThreadAutos = createContext<ThreadAutoReads>({
 export function ThreadAutoMark({ thread, className }: { thread: number; className?: string }) {
   const auto = useContext(ThreadAutos).useAuto(thread);
   return auto ? <AutoKindIcon kind={auto.kind} className={cn("shrink-0 self-center text-subtle-foreground", className)} /> : null;
+}
+
+/**
+ * The bot's face beside a thread's mark on its row of the operator's lists, wearing ↻ or ◷ at its lower right while an
+ * automation keeps the thread, whatever the thread does now, so the operator's own work and an automation's read apart at a
+ * glance (operator 2026-12-23); the face alone for any other thread.
+ */
+export function ThreadBotFace({ thread, bot }: { thread: number; bot: DeskBotFaceOf }) {
+  const { t } = useInterfaceTranslation();
+  const auto = useContext(ThreadAutos).useAuto(thread);
+  if (!auto) return <BotFace bot={bot} size="mark" />;
+  return (
+    <>
+      <AutomationBotFace bot={bot} kind={auto.kind} size="mark" />
+      <span className="sr-only">{t("automationScreen.look.kindRepeat")}</span>
+    </>
+  );
 }
 
 /** `◷ 다음 19:00` after a follow-up's number (S15, 정한 것 28): when the bot wakes the thread next. */

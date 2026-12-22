@@ -1,8 +1,9 @@
-import { RepeatIcon } from "lucide-react";
+import { ClockIcon, RepeatIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import hideBotFace from "../../../design/brand/hide-icon.svg";
 import { AgentLogo } from "../AgentLogo";
 import { agentProductName } from "../agentAdapters";
+import type { AutoKind } from "../autoCard";
 import { useInterfaceTranslation } from "../i18n/client";
 import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook } from "../bots";
 import { sentAttachment } from "../deskComposer";
@@ -67,6 +68,7 @@ const CORNER = {
   replyDot: "badge-corner-reply-dot",
   replyAgent: "badge-corner-reply-agent",
   messageAgent: "badge-corner-message-agent",
+  markAutomation: "badge-corner-mark-automation",
 } as const;
 
 /** A badge on the face's lower-right corner, placed and sized from its `CORNER`. */
@@ -156,15 +158,18 @@ export function AutomationFace({ className }: { className?: string }) {
 }
 
 /**
- * An automation's post in its bot's conversation (contract B16): the bot's own face, since the bot does the work, wearing the
- * repeat mark where a message wears its agent's logo, cut out of the face as that logo is. Decorative: the automation's
- * name stands beside it.
+ * A bot's own face, since the bot does the work, wearing an automation's mark where a message wears its agent's logo, cut out
+ * of the face as that logo is: on an automation's post in its bot's conversation (`message`, contract B16), and on the row of
+ * a thread an automation wakes (`mark`, `ThreadBotFace`; operator 2026-12-23), where `clock` is a once time or a bot's
+ * follow-up in the once colour, as `AutomationMark` draws one. Decorative: words beside it name the automation.
  */
-export function AutomationBotFace({ bot, className }: { bot: DeskBotFaceOf; className?: string }) {
+export function AutomationBotFace({ bot, kind = "repeat", size = "message", className }: { bot: DeskBotFaceOf; kind?: AutoKind; size?: "message" | "mark"; className?: string }) {
+  const Icon = kind === "clock" ? ClockIcon : RepeatIcon;
   return (
-    <span aria-hidden="true" data-automation-face="bot" className={cn("relative flex shrink-0", CORNER.replyAgent, className)}>
-      <span className="flex badge-hole-bottom"><BotFace bot={bot} size="message" /></span>
-      <span className={cn(BOTTOM_BADGE, "items-center justify-center text-foreground")}><RepeatIcon className="size-full" strokeWidth={2.5} /></span>
+    <span aria-hidden="true" data-automation-face="bot" data-auto-kind={kind} className={cn("relative flex shrink-0", size === "mark" ? CORNER.markAutomation : CORNER.replyAgent, className)}>
+      <span className="flex badge-hole-bottom"><BotFace bot={bot} size={size} /></span>
+      {/* The small face's mark takes a heavier line, which the same stroke would lose at its size. */}
+      <span className={cn(BOTTOM_BADGE, "items-center justify-center", kind === "clock" ? "text-automation-once" : "text-foreground")}><Icon className="size-full" strokeWidth={size === "mark" ? 3 : 2.5} /></span>
     </span>
   );
 }

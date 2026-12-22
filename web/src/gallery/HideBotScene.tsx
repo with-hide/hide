@@ -101,6 +101,11 @@ const WORK_ROWS = (now: number) => [
   // A thread that handed a mission off stands for it, wearing its chip (mission-147).
   row(44, now, "Hide mission 다중 레포 지원 PRD", { state: "working", mark: "waiting", sessions: 1, running: 3, replies: 2, row_missions: [WORK_MISSION] }),
 ];
+/** Of the sidebar's lines above, an automation repeats the one to read, and the bot follows one at work up once (operator 2026-12-23). */
+const LINE_AUTOMATIONS = (now: number) => [
+  { id: "a-slides", name: "3장 슬라이드 정리", schedule: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: now + 60 * MINUTE, thread: { number: READ_THREAD, bot: "hide", state: "done" } },
+  { id: "a-notes", name: "릴리스 노트 PR 확인", schedule: { kind: "once", date: "2026-12-24", time: "09:00" }, next_run_at_unix_ms: now + 60 * MINUTE, thread: { number: 42, bot: "hide", state: "working" } },
+] as Automation[];
 /** The default bot's lasting conversation, numbered past every thread as the core numbers it. */
 const ROOM_CONVERSATION = 4503599627370496;
 /** The mission thread 44 handed off, which its row in 작업 중 stands for (mission-147). */
@@ -726,6 +731,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     useShellStore.setState({
       connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files } }, deskLive: null,
       agents: sessions?.agents ?? (state === "running" ? [runningSession(now, cards)] : []),
+      ...(state === "needs-you" ? { automations: { items: LINE_AUTOMATIONS(now), unseen: 0 } } : {}),
       // The running tray's rows draw their agents' logos, as the operator's sidebar does with logos shown.
       rest: { ui_state: { interface_language: "ko", ...(state === "running" ? { agent_logo_mode: "shown" } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : asked ? { missions: { items: [asked] } } : state === "needs-you" ? { missions: { items: [workMission(now)] } } : {}) },
       access: connected ? caseAccess("hide", now) : { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
@@ -758,7 +764,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
         {asks[0] ? <SidebarDeskAskRow key="rest" ask={{ ...asks[0], thread: -1, device_id: "local" }} rest inset="var(--spacing-md)" actions={actions} /> : null}
         {/* A finished reply no window has read, its line to read with the View its bot opened (mission-132 bot-reads). */}
         <SidebarDeskThreadRow line={{ thread: READ_THREAD, row: readRow(now), since_unix_ms: now - 12 * MINUTE, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />
-        {/* Threads at work, each its one row of 작업 중 (operator 2026-12-11): its agent thinking, and only its session working. */}
+        {/* Threads at work, each its one row of 작업 중 (operator 2026-12-11): its agent thinking, and only its session working; its bot's face marked while an automation keeps it. */}
         {WORK_ROWS(now).map((work) => <SidebarDeskThreadRow key={work.number} line={{ thread: work.number, row: work, since_unix_ms: work.last_at_unix_ms, device_id: "local" }} work inset="var(--spacing-md)" actions={actions} />)}
       </ul>
     </aside>

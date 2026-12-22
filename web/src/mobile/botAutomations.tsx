@@ -36,6 +36,11 @@ export const PHONE_THREAD_AUTOS: ThreadAutoReads = {
   useZone: () => usePhone((s) => s.automationsZone),
 };
 
+/** Another computer's reads for its threads' rows, from its own automations: a thread's number is its computer's own. */
+export function otherThreadAutos(automations: readonly PhoneAutomation[] | null): ThreadAutoReads {
+  return { useAuto: (thread) => (thread === undefined || !automations ? null : threadAuto(thread, automations)), useZone: () => undefined };
+}
+
 /** What a card's presses do on the phone: run, stop and turn on again; words into the bot's conversation box, which comes forward. */
 function usePhonePresses(bot: string): AutoCardPresses {
   return useMemo(() => ({
