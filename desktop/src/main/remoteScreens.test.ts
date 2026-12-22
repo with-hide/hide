@@ -240,8 +240,8 @@ describe("a remote screen's socket", () => {
     }
   });
 
-  // The daemon stamps another machine's page with this machine's page rules;
-  // dropped here, that page would run under none.
+  // Another machine's page comes with its own policy; dropped here, that page
+  // would run under none.
   it("gives the page the security headers the daemon answered with", async () => {
     const screens = screensOn(1, { event: vi.fn() }, undefined, undefined, undefined, { daemon: true, window: true });
     const answered = { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'", "x-content-type-options": "nosniff" };

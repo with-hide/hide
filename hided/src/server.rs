@@ -705,10 +705,9 @@ async fn static_asset(uri: Uri, State(state): State<AppState>) -> Response {
 /// and `blob:` media for the file view.
 const SHELL_PAGE_POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; media-src blob:; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/// `response`, a file of the shell's page, with the headers the browser holds
-/// that page to: this machine's own shell and another machine's page alike
-/// (`remote_screen::asset_response`).
-pub(crate) fn with_shell_page_headers(mut response: Response) -> Response {
+/// The web shell's file at `path`, with what the browser holds that page to.
+pub(crate) async fn ui_asset(ui_dir: Option<&Path>, path: &str) -> Response {
+    let mut response = ui_file(ui_dir, path).await;
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
@@ -719,11 +718,6 @@ pub(crate) fn with_shell_page_headers(mut response: Response) -> Response {
         HeaderValue::from_static("nosniff"),
     );
     response
-}
-
-/// The web shell's file at `path`, with the shell page's headers.
-pub(crate) async fn ui_asset(ui_dir: Option<&Path>, path: &str) -> Response {
-    with_shell_page_headers(ui_file(ui_dir, path).await)
 }
 
 /// The file itself: embedded in a release build, read from the confined

@@ -659,7 +659,7 @@ export class RemoteScreens {
         const reason = await answer.json().then((body: { reason?: unknown }) => (typeof body.reason === "string" ? body.reason : "not_connected"), () => "not_connected");
         this.failed(device, key, reason);
       }
-      // The daemon's own page headers, which hold another machine's page to this machine's rules (`with_shell_page_headers`).
+      // The page keeps the policy its own build wrote for it (`PAGE_HEADERS`, hided/src/remote_screen.rs).
       const headers = new Headers({ "content-type": "application/octet-stream" });
       for (const name of ["content-type", "content-security-policy", "x-content-type-options"]) {
         const value = answer.headers.get(name);
