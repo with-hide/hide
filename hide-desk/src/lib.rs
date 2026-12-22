@@ -56,7 +56,7 @@ fn answer_style_block(answer_style: &str) -> String {
     }
     let own = answer_style.trim();
     if !own.is_empty() {
-        block.push_str("The operator's own answer style for this bot, added to the lines above and winning where they differ:\n<answer-style>\n");
+        block.push_str("The operator's own answer style for this bot, added to the lines above; where it differs from them, it wins:\n<answer-style>\n");
         block.push_str(own);
         block.push_str("\n</answer-style>\n");
     }
@@ -930,7 +930,7 @@ mod tests {
                 .message(place, Placement::PerTask, Kind::Message, "hi")
         };
         let default = [
-            "This decides length and form over the operator's global instructions, and what the operator wrote for this bot wins over it:\n- Put the conclusion in bold on the first line.\n",
+            "This decides length and form over the operator's global instructions, and what the operator wrote for this bot wins over it:\n- Say the conclusion in bold on the first line.\n",
             "\n- In the main conversation, leave out how the work was done",
             "\n- When there is nothing to tell, do not speak first.\n",
         ];
@@ -942,7 +942,7 @@ mod tests {
                 assert!(own.contains(line), "{line} in {own}");
             }
             assert!(!plain.contains("<answer-style>"), "{plain}");
-            let added = "- When there is nothing to tell, do not speak first.\nThe operator's own answer style for this bot, added to the lines above and winning where they differ:\n<answer-style>\nSpeak casually.\n</answer-style>\n";
+            let added = "- When there is nothing to tell, do not speak first.\nThe operator's own answer style for this bot, added to the lines above; where it differs from them, it wins:\n<answer-style>\nSpeak casually.\n</answer-style>\n";
             assert!(own.contains(added), "{own}");
         }
     }
@@ -957,6 +957,7 @@ mod tests {
             "Whatever the answer style says, in the lasting conversation and in a work thread:",
             "Ask the operator with a question card, never in prose: `hide thread ask",
             "at most one card a message, with its follow-up questions on that one card",
+            "in two or three sentences with the request first",
             "with nothing for you to do after it, stays in the message",
             "A card is read alone, hours later",
             "Keep an option to about ten characters",
