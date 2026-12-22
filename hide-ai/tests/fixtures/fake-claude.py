@@ -123,8 +123,26 @@ ENV_SEEN = [
 # a gateway (`ANTHROPIC_BASE_URL`) an alias shows the model its
 # `ANTHROPIC_DEFAULT_*_MODEL` names, and `ANTHROPIC_CUSTOM_MODEL_OPTION` adds
 # one, as claude 2.1.319 answered on 2026-11-10.
+#
+# A `get_settings` request answers the model a session with no `--model` runs
+# with: FAKE_CONFIGURED_MODEL, the one the account's settings name, only when
+# the run reads them (`--setting-sources user`), else the account's own
+# default (measured on claude 2.1.356, 2026-12-23). FAKE_MODE settings_unknown
+# answers as a CLI from before the request.
 if "--input-format" in ARGS:
     request = sys.stdin.read()
+    if '"get_settings"' in request:
+        if MODE == "settings_unknown":
+            emit({"type": "control_response", "response": {
+                "subtype": "error", "request_id": "hide-default-model", "error": "x"}})
+        reads_settings = ARGS[ARGS.index("--setting-sources") + 1] == "user"
+        configured = os.environ.get("FAKE_CONFIGURED_MODEL") if reads_settings else None
+        emit({"type": "control_response", "response": {
+            "subtype": "success", "request_id": "hide-default-model",
+            "response": {
+                "effective": {"env": {"SECRET": "example"}},
+                "applied": {"model": configured or "claude-opus-5-5", "effort": "high"},
+            }}})
     if path := os.environ.get("FAKE_STDIN_FILE"):
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(request)

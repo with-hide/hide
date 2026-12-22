@@ -3584,9 +3584,8 @@ fn a_mission_book_that_cannot_be_read_is_never_written_over() {
 }
 
 /// A device's catalog never answers an empty model list as if it read one:
-/// each agent that takes a model says its models are read on the core's
-/// machine only, and an unknown or disconnected machine is refused
-/// (PRD software-factory-conductor B10).
+/// each agent that takes a model says its list is unread, and an unknown or
+/// disconnected machine is refused (PRD software-factory-conductor B10).
 #[test]
 fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
     let fixture = conducting();
@@ -3622,10 +3621,7 @@ fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
     for item in items {
         if item["takes_model"] == true {
             assert!(item["models"].is_null(), "{item}");
-            assert_eq!(
-                item["models_unavailable_reason"], "models_read_on_this_machine_only",
-                "{item}"
-            );
+            assert_eq!(item["models_unavailable_reason"], "models_unread", "{item}");
         }
     }
     assert!(items.iter().any(|item| item["takes_model"] == true));
@@ -3634,10 +3630,10 @@ fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
 /// The catalog on the core's own machine asks for one read of the model
 /// lists when a list is unread, as the start panel does, and says a read is
 /// pending; once the read lands it names the models and asks no more, and
-/// a caller whose wait is over gets `models_read_timeout` beside the CLI's
-/// default model, so a plan made from it is never empty (mission fixes (b)).
+/// a caller whose wait is over gets `models_read_timeout`, with no default
+/// model named that nobody read (with-hide/hide#3846).
 #[test]
-fn the_catalog_asks_for_one_model_read_and_names_the_default_when_it_times_out() {
+fn the_catalog_asks_for_one_model_read_and_says_when_it_times_out() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     let node = crate::node::TEST_NODE;
@@ -3663,23 +3659,16 @@ fn the_catalog_asks_for_one_model_read_and_names_the_default_when_it_times_out()
     assert_eq!(claude["takes_model"], true);
     assert!(claude["models"].is_null());
     assert_eq!(claude["models_unavailable_reason"], "models_unread");
-    assert_eq!(
-        claude["cli_default_model"],
-        hide_ai::ProviderId::CLAUDE.default_model(),
-        "the measured CLI default stands in while the list is unread"
-    );
+    assert!(claude["cli_default_model"].is_null());
 
-    // The caller's wait is over: an unread list says so, beside the default.
+    // The caller's wait is over: an unread list says so.
     let late = runtime.agent_catalog(node, None, true).unwrap();
     assert_eq!(late["models_read_pending"], false);
     assert_eq!(
         item(&late, "claude-code")["models_unavailable_reason"],
         "models_read_timeout"
     );
-    assert_eq!(
-        item(&late, "claude-code")["cli_default_model"],
-        hide_ai::ProviderId::CLAUDE.default_model()
-    );
+    assert!(item(&late, "claude-code")["cli_default_model"].is_null());
     assert!(
         runtime.ai_request().observing,
         "the ask stands until a read lands"
@@ -3979,10 +3968,10 @@ fn candidate_of(agent: &str) -> crate::missions::Candidate {
     }
 }
 
-/// `plan()` with its node `fix`, not started, worked by `agent` on the
-/// model its CLI keeps by default.
+/// `plan()` with its node `fix`, not started, worked by `agent` on a model
+/// it takes.
 fn plan_fix_by(agent: &str) -> Value {
-    let model = crate::missions::cli_default_model(agent);
+    let model = "gpt-5.6-luna";
     json!({"op": "plan", "plan": {"nodes": [
         {"key": "cause", "title": "Find the cause", "kind": "research", "criteria": ["it works"]},
         {"key": "fix", "title": "Fix it", "kind": "change", "criteria": ["it works"], "delivery": "pr",

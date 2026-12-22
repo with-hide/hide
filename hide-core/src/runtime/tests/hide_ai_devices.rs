@@ -184,6 +184,65 @@ fn a_device_agent_is_offered_and_chosen_first_only_when_none_here_is_signed_in()
     drop(release);
 }
 
+/// with-hide/hide#3846: `hide agent catalog --device` answers from the
+/// device's own agents: the model lists and the model each runs with when a
+/// start names none, as its CLI said there, beside this machine's in the
+/// same read. Until that read lands it says so and names no default, never
+/// the model Hide AI asks its own requests of.
+#[test]
+fn a_devices_catalog_names_the_model_its_own_agents_run() {
+    let (shared, release) = connected();
+    wait(&shared, "the device to answer", |runtime| {
+        runtime.device_answers(DEVICE)
+    });
+    let mut runtime = shared.lock().unwrap();
+    runtime.ingest_ai_settings(hide_ai::AiSettings::default(), None);
+    let node = crate::node::TEST_NODE;
+    let claude = |runtime: &mut Runtime, machine: Option<&str>, late: bool| {
+        let catalog = runtime.agent_catalog(node, machine, late).unwrap();
+        let row = catalog["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "claude-code")
+            .cloned()
+            .unwrap();
+        (catalog["models_read_pending"] == true, row)
+    };
+
+    let (pending, unread) = claude(&mut runtime, Some(DEVICE), false);
+    assert!(pending, "the device's lists are read for the catalog");
+    assert!(runtime.ai_request().observing);
+    assert_eq!(unread["models_unavailable_reason"], "models_unread");
+    assert!(unread["cli_default_model"].is_null(), "{unread}");
+    let (_, late) = claude(&mut runtime, Some(DEVICE), true);
+    assert_eq!(late["models_unavailable_reason"], "models_read_timeout");
+    assert!(late["cli_default_model"].is_null(), "{late}");
+
+    let everyone: Vec<&str> = hide_ai::PROVIDERS
+        .iter()
+        .map(|provider| provider.as_str())
+        .collect();
+    let runs = |device: Option<&str>, model: &str| {
+        let mut read = read(device, &everyone, &[]);
+        read.providers
+            .iter_mut()
+            .find(|row| row.id == "claude")
+            .unwrap()
+            .cli_default_model = Some(model.to_owned());
+        read
+    };
+    runtime.ingest_background_ai(joined(runs(None, "m-1"), runs(Some(DEVICE), "m-2")));
+    let (pending, there) = claude(&mut runtime, Some(DEVICE), false);
+    assert!(!pending);
+    assert_eq!(there["models"], serde_json::json!(["m-1", "m-2"]));
+    assert_eq!(there["cli_default_model"], "m-2");
+    let (_, here) = claude(&mut runtime, None, false);
+    assert_eq!(here["cli_default_model"], "m-1");
+    drop(runtime);
+    drop(release);
+}
+
 /// B11: with an agent signed in here and on a device in the same read, the
 /// first run chooses the one here.
 #[test]

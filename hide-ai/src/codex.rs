@@ -271,6 +271,24 @@ impl CodexAppServerBackend {
         Ok(guard.as_mut().expect("just inserted"))
     }
 
+    /// The model the account's `config.toml` names, which a session started
+    /// with no model runs with; `None` when it names none. A private home
+    /// carries no configuration, so an app-server in the account's own
+    /// folder is asked and ended again: it starts no thread, so nothing the
+    /// configuration declares runs.
+    fn configured_model(&self, session: &mut Session) -> Result<Option<String>, AiError> {
+        let cwd = &self.config.cwd;
+        if matches!(session.home, CodexHome::Account(_)) {
+            return session.configured_model(cwd);
+        }
+        let run = &self.config.run;
+        let binary = self
+            .resolved_binary()
+            .ok_or_else(|| AiError::ProviderUnavailable("codex_not_installed".to_owned()))?;
+        let home = CodexHome::account(&|name| run.variable(name))?;
+        Session::spawn(&binary, cwd, run, home)?.configured_model(cwd)
+    }
+
     fn run_turn(
         &self,
         session: &mut Session,
@@ -587,11 +605,22 @@ impl AiBackend for CodexAppServerBackend {
         };
         match session.request("model/list", json!({}), CONTROL_TIMEOUT) {
             Ok(models) => match models.get("data").and_then(Value::as_array) {
-                Some(offered) => ModelCatalog::plain(
-                    offered
+                Some(offered) => {
+                    let id =
+                        |model: &Value| model.get("id").and_then(Value::as_str).map(str::to_owned);
+                    let recommended = offered
                         .iter()
-                        .filter_map(|model| model.get("id").and_then(Value::as_str)),
-                ),
+                        .find(|model| model.get("isDefault") == Some(&Value::Bool(true)))
+                        .and_then(id);
+                    // An unread configuration may name another model, so the
+                    // list is offered without a default then.
+                    let default = self
+                        .configured_model(session)
+                        .ok()
+                        .and_then(|configured| configured.or(recommended));
+                    ModelCatalog::plain(offered.iter().filter_map(id))
+                        .with_default(default.as_deref())
+                }
                 // The field is the contract; without it the list is unknown
                 // rather than empty.
                 None => ModelCatalog::Unknown {
@@ -1022,6 +1051,16 @@ impl Session {
         let mut names: Vec<String> = servers.keys().cloned().collect();
         names.sort();
         Ok(names)
+    }
+
+    /// The model `config/read` resolves for `cwd`, `None` when the
+    /// configuration names none.
+    fn configured_model(&mut self, cwd: &Path) -> Result<Option<String>, AiError> {
+        let read = self.request("config/read", json!({"cwd": cwd}), CONTROL_TIMEOUT)?;
+        Ok(read
+            .pointer("/config/model")
+            .and_then(Value::as_str)
+            .map(str::to_owned))
     }
 
     /// The reasoning effort `model` takes by default, as this server's

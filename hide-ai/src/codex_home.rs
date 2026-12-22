@@ -31,7 +31,8 @@ pub(crate) enum CodexHome {
     /// session ends. The credential file itself is only referenced, never
     /// read.
     Private(PathBuf),
-    /// The account's own folder, taken only when this account may not make
+    /// The account's own folder, taken to read the model it is configured
+    /// with ([`Self::account`]), and for requests only when this account may not make
     /// a link to a file (Windows without Developer Mode or the privilege to
     /// create symbolic links, error 1314; with-hide/hide#2531). The
     /// app-server then reads the user's `config.toml`, so the session
@@ -66,6 +67,14 @@ impl CodexHome {
             Err(error) if link::needs_privilege(&error) => Ok(Self::Account(account)),
             Err(error) => Err(home_unavailable("symlink", error.kind())),
         }
+    }
+
+    /// The own folder of the account `variable` names, for reading what the
+    /// user configured there.
+    pub(crate) fn account(variable: Variable<'_>) -> Result<Self, AiError> {
+        source_codex_dir(variable)
+            .map(Self::Account)
+            .map_err(|kind| home_unavailable("account", kind))
     }
 
     /// The folder the app-server is given as `CODEX_HOME`.

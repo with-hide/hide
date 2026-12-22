@@ -643,7 +643,10 @@ fn held_item(base_url: &str) -> (CodexAppServerBackend, serde_json::Value, (u32,
     );
     let catalog = backend.models();
     unsafe { std::env::remove_var("FAKE_ENV_FILE") };
-    assert_eq!(catalog, hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]));
+    assert_eq!(
+        catalog,
+        hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]).with_default(Some("gpt-5.6-luna"))
+    );
     let seen: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&env_file).unwrap()).unwrap();
     let pid = u32::try_from(seen["pid"].as_u64().unwrap()).unwrap();
@@ -691,7 +694,10 @@ fn an_items_app_server_ends_with_its_backend_and_an_edit_starts_a_new_one() {
 #[test]
 fn an_items_model_list_is_read_with_its_accounts_login_and_through_its_wrapper() {
     let (default, seen) = models_of(hide_ai::ItemRun::default());
-    assert_eq!(default, hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]));
+    assert_eq!(
+        default,
+        hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]).with_default(Some("gpt-5.6-luna"))
+    );
     assert_eq!(seen["FAKE_WRAPPED"], serde_json::Value::Null);
 
     let account = tempfile::tempdir().unwrap();
@@ -715,7 +721,10 @@ fn an_items_model_list_is_read_with_its_accounts_login_and_through_its_wrapper()
             leading: Vec::new(),
         }),
     });
-    assert_eq!(profiled, hide_ai::ModelCatalog::plain(["deepseek-chat"]));
+    assert_eq!(
+        profiled,
+        hide_ai::ModelCatalog::plain(["deepseek-chat"]).with_default(Some("deepseek-chat"))
+    );
     assert_eq!(seen["FAKE_WRAPPED"], "1", "the wrapper ran the app-server");
     assert_eq!(seen["OPENAI_BASE_URL"], "https://gw.example/v1");
     let home = seen["CODEX_HOME"].as_str().unwrap();
@@ -727,6 +736,41 @@ fn an_items_model_list_is_read_with_its_accounts_login_and_through_its_wrapper()
         seen["auth_link"],
         serde_json::Value::from(account.path().join("auth.json").display().to_string()),
         "the private home signs in with the item's account"
+    );
+}
+
+/// with-hide/hide#3846: the default is the model the account's own
+/// `config.toml` names, which Hide's private home does not carry, else the
+/// one Codex recommends; the list itself still comes from the private home.
+#[test]
+fn the_default_model_is_the_one_the_accounts_configuration_names() {
+    let account = tempfile::tempdir().unwrap();
+    let run = |model: Option<&str>| hide_ai::ItemRun {
+        env: std::iter::once((
+            "CODEX_HOME".to_owned(),
+            account.path().display().to_string(),
+        ))
+        .chain(model.map(|model| ("FAKE_CONFIGURED_MODEL".to_owned(), model.to_owned())))
+        .collect(),
+        program: None,
+    };
+    let (configured, seen) = models_of(run(Some("gpt-6.2-sol")));
+    assert_eq!(
+        configured,
+        hide_ai::ModelCatalog::plain(["gpt-5.6-luna", "gpt-6.2-sol"])
+            .with_default(Some("gpt-6.2-sol"))
+    );
+    assert!(
+        seen["CODEX_HOME"]
+            .as_str()
+            .unwrap()
+            .contains("hide-ai-codex-home-"),
+        "the list is read in the private home: {seen}"
+    );
+    let (recommended, _) = models_of(run(None));
+    assert_eq!(
+        recommended,
+        hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]).with_default(Some("gpt-5.6-luna"))
     );
 }
 

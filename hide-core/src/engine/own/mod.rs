@@ -1074,7 +1074,8 @@ impl OwnEngine<'_> {
     /// was drawn, marked with why ([`OnFailure::Mark`]: the screen shows
     /// the pane's terminal could not start and offers to close it), and
     /// logs `pane.start_failed`; a call whose outcome hangs on the start (a
-    /// spawn's placement, a tab it replaces) uses [`Self::start_drawn`].
+    /// spawn's placement, a tab it replaces, a tab opened to run a start's
+    /// command) uses [`Self::start_drawn`].
     /// Starts share the restore's admission gate: eight run and eight
     /// wait at most, admitted before a thread is made. An admission or
     /// thread failure marks the pane just like a holder start failure.
@@ -1228,7 +1229,11 @@ impl OwnEngine<'_> {
             return Err(error);
         }
         let (drawn, starting) = Pane::starting(cwd, pane_label, program, &env);
-        let added = ticket.publish(replace.is_none() && !self.places(), || {
+        // A tab opened to run a command is made for a start, which has
+        // nothing to go on with once the holder does not run: the tab goes
+        // with the refusal rather than staying behind (with-hide/hide#3847).
+        let hangs = replace.is_some() || self.places() || program.is_some();
+        let added = ticket.publish(!hangs, || {
             self.topology()
                 .add_tab(workspace, (tab, pane), label, drawn, focus)
         });
@@ -1238,7 +1243,7 @@ impl OwnEngine<'_> {
             return Err(error);
         }
         self.changed();
-        if replace.is_some() || self.places() {
+        if hangs {
             self.start_drawn(ticket, starting)?;
         } else {
             self.start_after_answer(ticket, starting);
@@ -4062,17 +4067,8 @@ mod tests {
         // holder runs.
         holders.refuse.store(true, Ordering::Release);
         let split = engine.split_beside(WAIT, &first, None, Env::new()).unwrap();
-        let (_, launched) = engine
-            .launch_tab(
-                WAIT,
-                &workspace,
-                None,
-                "t",
-                false,
-                "/w",
-                Env::new(),
-                &["sh".to_owned()],
-            )
+        let (_, opened) = engine
+            .create_tab(WAIT, &workspace, "/w", "t", false, Env::new())
             .unwrap();
         let failed = |pane: &str| {
             engine
@@ -4082,7 +4078,7 @@ mod tests {
                 .and_then(|pane| pane.failed.clone())
         };
         settles("the panes that did not start are marked", || {
-            failed(&split).is_some() && failed(&launched).is_some()
+            failed(&split).is_some() && failed(&opened).is_some()
         });
         assert!(
             failed(&split)
@@ -4100,7 +4096,7 @@ mod tests {
                 .and_then(|projected| projected.restore_error.clone())
         };
         assert_eq!(projected(&split), failed(&split));
-        assert_eq!(projected(&launched), failed(&launched));
+        assert_eq!(projected(&opened), failed(&opened));
         let ended_before = holders.ended.lock().unwrap().len();
         engine.close_pane(WAIT, &split).unwrap();
         assert!(!shown(&split));
@@ -4223,6 +4219,49 @@ mod tests {
         ));
         let panes: Vec<String> = listed(&engine);
         assert_eq!(panes, vec![pane]);
+    }
+
+    /// The tab an agent's start opens runs a command, so a holder that does
+    /// not start refuses it with the reason and leaves no tab behind, one
+    /// after another; so does one whose record could not be settled either,
+    /// which the next create settles once it can be (with-hide/hide#3847).
+    #[test]
+    fn a_tab_opened_for_a_start_whose_holder_fails_leaves_no_tab() {
+        let holders = Arc::new(Holders::default());
+        let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+        let (workspace, _, pane) = engine
+            .create_workspace(WAIT, "/w", "w", true, Env::new())
+            .unwrap();
+        let start = || {
+            engine.launch_tab(
+                WAIT,
+                &workspace,
+                None,
+                "t",
+                false,
+                "/w",
+                Env::new(),
+                &["sh".to_owned()],
+            )
+        };
+        holders.refuse.store(true, Ordering::Release);
+        for _ in 0..2 {
+            refused_for_the_holder(start());
+            assert_eq!(listed(&engine), [pane.clone()]);
+        }
+        assert!(engine.shared.pending.lock().unwrap().is_empty());
+
+        // Another program holds the pane's record: the holder cannot start
+        // and its reservation cannot be cancelled yet.
+        holders.lose_cancel.store(true, Ordering::Release);
+        refused_for_the_holder(start());
+        assert_eq!(listed(&engine), [pane.clone()]);
+        assert_eq!(engine.shared.pending.lock().unwrap().len(), 1);
+
+        holders.refuse.store(false, Ordering::Release);
+        let (_, started) = start().expect("the record let go, so the next start opens");
+        assert_eq!(listed(&engine), [pane, started]);
+        assert!(engine.shared.pending.lock().unwrap().is_empty());
     }
 
     /// A reboot starts the saved panes again, at most [`starts::STARTS_AT_ONCE`]

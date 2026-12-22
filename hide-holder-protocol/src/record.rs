@@ -22,6 +22,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use hide_platform::fs::Access;
+use hide_platform::fs::atomic::open_when_free;
 use hide_platform::fs::identity::{self, FileId, Stamp};
 use hide_platform::fs::lock::{Lock, Mode, Waited, lock_file};
 use serde::{Deserialize, Serialize};
@@ -360,9 +361,11 @@ pub struct StampedRead {
     pub read: Result<PaneRecord, Unreadable>,
 }
 
-/// The record at `path`; `None` when there is no file.
+/// The record at `path`; `None` when there is no file. One another program
+/// on Windows holds without sharing it, an antivirus's scan, is waited for
+/// as its write waits (`hide_platform::fs::atomic`).
 pub fn read(path: &Path) -> Result<Option<PaneRecord>, Unreadable> {
-    let mut file = match std::fs::File::open(path) {
+    let mut file = match open_when_free(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(Unreadable::Io(error)),
@@ -374,7 +377,7 @@ pub fn read(path: &Path) -> Result<Option<PaneRecord>, Unreadable> {
 /// Reads the record at `path` together with the identity and stamp of the
 /// exact open file read; `None` when no file exists there.
 pub fn read_stamped(path: &Path) -> Result<Option<StampedRead>, Unreadable> {
-    let mut file = match std::fs::File::open(path) {
+    let mut file = match open_when_free(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(Unreadable::Io(error)),
@@ -554,6 +557,36 @@ mod tests {
             serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(value["format"], 1);
         assert!(value.get("reservation").is_none());
+    }
+
+    /// Another program on Windows holds the record without sharing it, as an
+    /// antivirus does while it scans: both reads wait for it as a write does,
+    /// rather than failing a start at once (with-hide/hide#3847).
+    #[cfg(windows)]
+    #[test]
+    fn a_held_record_is_read_once_its_holder_lets_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("p.json");
+        std::fs::write(&path, serde_json::to_vec(&record()).unwrap()).unwrap();
+        let held = || {
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(file);
+            })
+        };
+        let holder = held();
+        assert_eq!(read(&path).unwrap(), Some(record()));
+        holder.join().unwrap();
+        let holder = held();
+        let stamped = read_stamped(&path).unwrap().unwrap();
+        assert_eq!(stamped.read.unwrap(), record());
+        holder.join().unwrap();
     }
 
     #[test]
