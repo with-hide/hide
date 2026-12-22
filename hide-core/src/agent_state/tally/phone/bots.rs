@@ -449,7 +449,12 @@ impl PhoneBots {
         // (`phone_sources`), they take the budget before the list's rows,
         // since no list page reads them back; one past it still opens by its
         // number, which its bot carries (`PhoneBot::sources`, review S12).
+        // One to read comes whatever its place's newest is, and last, which
+        // keeps it longest: its line of 읽을 것 is drawn from its row alone.
+        let to_read = |row: &&DeskThreadRow| threads.reads.contains(&row.number);
         let mut sources: Vec<PhoneThreadRow> = phone_sources(&threads.sources)
+            .filter(|row| !to_read(row))
+            .chain(threads.sources.iter().filter(to_read))
             .filter(|row| listed(&row.bot))
             .map(PhoneThreadRow::of)
             .collect();
@@ -1351,9 +1356,9 @@ mod tests {
 
     /// Review O8: a bot's many Hide & Peek conversations reach the phone as
     /// the one that moved last, which its 외부 대화 line opens, so they never
-    /// push the room's own threads out of the frame.
+    /// push the room's own threads out of the frame, and each one to read.
     #[test]
-    fn the_phone_takes_a_bots_newest_hide_and_peek_conversation_alone() {
+    fn the_phone_takes_a_bots_newest_hide_and_peek_conversation_and_those_to_read() {
         let hotkey = |number: u64| {
             let mut one = row(number, "hide");
             one.source = Some(crate::model::DeskThreadSource::Hotkey);
@@ -1364,10 +1369,17 @@ mod tests {
             sources: vec![hotkey(9), hotkey(7), hotkey(5)],
             ..DeskThreadsSection::default()
         };
-        let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads));
-        let numbers: Vec<u64> = bots.rows.iter().map(|row| row.number).collect();
-        assert_eq!(numbers, [1, 9]);
-        assert_eq!(bots.bot("hide").unwrap().sources, [9]);
+        let project = |threads: &DeskThreadsSection| {
+            let desk = desk(true, vec![bot("hide", true)]);
+            let bots = PhoneBots::project(Some(&desk), Some(threads));
+            assert_eq!(bots.bot("hide").unwrap().sources, [9]);
+            bots.rows.iter().map(|row| row.number).collect::<Vec<_>>()
+        };
+        assert_eq!(project(&threads), [1, 9]);
+        // An older one with a reply to read comes too: the bot's dot is lit
+        // for it, and its line of 읽을 것 is drawn from its row.
+        let reads = vec![5];
+        assert_eq!(project(&DeskThreadsSection { reads, ..threads }), [1, 5, 9]);
     }
 
     /// Review S12: source rows that alone pass the budget leave, newest

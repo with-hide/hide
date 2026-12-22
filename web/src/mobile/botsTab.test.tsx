@@ -1887,6 +1887,25 @@ async function openTalk(phone: Awaited<ReturnType<typeof connect>>, frame: Serve
   await phone.click("[data-phone-bot=deploy] button");
   await phone.answer({ ok: true, value: read });
 }
+
+// Operator report 2026-12-22: a bot's green dot always has its line. The room's conversation comes with its bot, not among the rows.
+it("lists the room's unread answer in 읽을 것 beside its bot's dot, opens the room, and leaves it out of the bot's threads", async () => {
+  const phone = await connect();
+  const { q, all, serve, click, unmount } = phone;
+  try {
+    await serve(talking({ talk: { unread: true, mark: "done", line: { kind: "text", text: "The signing is fine." } }, bot: { unread: true } }));
+    await serve({ type: "notices", items: [notice("bot_thread_unread_reply", { kind: "bot", device: "local", bot: "deploy", thread: TALK }, "done")], omitted: 0, needs_you: 0 });
+    await click('[data-phone-tab="agents"]');
+    expect(q("[data-phone-bot=deploy]")?.dataset.phoneBotDot).toBe("unread");
+    const line = q(`[data-phone-group="done"] [data-phone-bot-read="${TALK}"]`);
+    expect([line?.textContent?.includes("Bot deploy"), line?.textContent?.includes("#"), line?.querySelector("[data-phone-bot-read-line]")?.textContent]).toEqual([true, false, "The signing is fine."]);
+    await click(`[data-phone-bot-read="${TALK}"] button`);
+    expect(q("[data-phone-bot-room]")?.dataset.phoneBotRoom).toBe("deploy");
+    await click("[data-desk-head-now]");
+    expect(all("[data-phone-bot-item]").map((item) => item.dataset.phoneBotItem)).toEqual(["12"]);
+  } finally { await unmount(); }
+});
+
 /** A finger held on message `item`, as a phone's browser reports it. */
 const hold = (q: (selector: string) => HTMLElement | null, item: number) => act(async () => q(`[data-desk-message-hold="${item}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
 const pick = (action: string) => act(async () => document.body.querySelector<HTMLElement>(`[data-phone-message-action="${action}"]`)!.click());
