@@ -317,6 +317,12 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector(`${panel("threads")} ${OPEN}`)).not.toBeNull();
     await press(`${OPEN} [data-desk-thread-back]`);
     expect(field().value, "‹ comes back to the words it was left with").toBe("first");
+    // The tab pressed again over its open thread is that `‹` (operator 2026-12-22).
+    await press("[data-desk-thread-row='1'] [data-desk-thread-row-open]");
+    expect(document.body.querySelector(`${panel("threads")} ${OPEN}`)).not.toBeNull();
+    await pressTab("threads");
+    expect(document.body.querySelector(OPEN)).toBeNull();
+    expect(field().value, "the tab pressed again gives the same list").toBe("first");
     await pressTab("overview");
     await act(async () => actions.openDeskThread(1));
     await settle();
@@ -3832,7 +3838,7 @@ describe("Hide Bot's room", () => {
     expect(room()).toMatchObject({ tab: "files", thread: null, shelf: { thread: 1 }, back: "threads" });
     expect(sent("browser_open").at(-1)).toMatchObject({ url: "https://example.com/plan", workspace: { path: `hide:desk/thread/${TALK}` } });
     await pressTab("threads");
-    expect(room()).toMatchObject({ tab: "threads", thread: 1 });
+    expect(room(), "the press that brings 스레드 in front keeps its thread").toMatchObject({ tab: "threads", thread: 1 });
     const view = { id: "v9", kind: "doc" as const, label: "plan.md", thumb: null, seen: true, pr_state: null, device_id: "local", checkout: "/work/repo-home", path: "/work/repo-home/plan.md", url: null };
     await act(async () => actions.deskOpen({ kind: "output", output: view, listed: true }, { from: "room" }));
     expect(room()).toMatchObject({ tab: "files", thread: null, shelf: { thread: 1 } });
