@@ -279,6 +279,41 @@ fn a_run_that_said_nothing_does_not_return_the_quiet_run_s_reply_before_it() {
     assert_eq!(work.told(), Vec::<String>::new());
 }
 
+/// A run that calls the operator still calls when the next run's turn starts
+/// right behind it, and lasts until they answer; the next run is its own.
+#[test]
+fn a_run_that_calls_still_calls_with_the_next_run_right_behind_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, [one, two], first) = both_wait(root.path());
+    automations(
+        &mut work.runtime,
+        json!({"call": "edit", "id": one, "notify": "call"}),
+    )
+    .unwrap();
+    work.open(&first);
+    work.end(&first, "time to stretch", TurnOutcome::Done);
+    let second = work.sent().expect("the second run's turn");
+    work.open(&second);
+    work.tick();
+    let ask = show(&mut work.runtime, &one)["thread"]["ask"].clone();
+    assert_eq!(
+        (&ask["call"], &ask["question"]),
+        (&json!(true), &json!("time to stretch")),
+        "{ask}"
+    );
+    assert_eq!(work.state(&one), "running");
+    work.end(&second, "it is merged", TurnOutcome::Done);
+    work.tick();
+    let answer = json!({"send": {
+        "thread": 1, "text": ask["choices"][0], "ask": ask["item"], "way": "choice",
+    }});
+    thread_call(&mut work.runtime, answer).unwrap();
+    work.tick();
+    assert_eq!(work.state(&one), "succeeded");
+    assert_eq!(work.state(&two), "succeeded");
+    assert!(work.sent().is_none(), "the answer wakes no agent");
+}
+
 /// A run stopped or removed while its message waits behind another turn
 /// never runs, not even when the operator brings a cleared line back.
 #[test]
