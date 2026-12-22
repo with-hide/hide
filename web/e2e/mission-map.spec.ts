@@ -398,7 +398,8 @@ test("a mission whose nodes work in two repositories names each node's repositor
     await panel.locator("[data-panel-details-toggle]").click();
     await expect(panel.locator("[data-panel-repo]")).toHaveText("fe-a");
     await expect(panel.locator("[data-panel-branch]")).toHaveText("m160/login");
-    await expect(panel.locator("[data-node-pr-card]")).toHaveAttribute("aria-label", /fe-a #12/);
+    // No host answered for this pull request, so its line names it and opens no card.
+    await expect(panel.locator('[data-panel-pull="12"] [data-pr-mark]')).toHaveText("fe-a #12");
     await screenshot(page, "mission-map-repos");
   } finally {
     daemon?.stop();
