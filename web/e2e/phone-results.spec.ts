@@ -29,8 +29,13 @@ test("a turn's results open from its words in one viewer, page through a PDF and
   await page.setViewportSize({ width: 393, height: 520 });
   await box.hover();
   await page.mouse.wheel(0, -60);
-  await expect.poll(() => box.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeGreaterThan(30);
-  const before = (await rows.first().boundingBox())!.y;
+  const fromEnd = () => box.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+  await expect.poll(fromEnd).toBeGreaterThan(30);
+  // The wheel's glide has come to rest: two readings a few frames apart agree.
+  await expect.poll(async () => (await fromEnd()) - await box.evaluate((element) => new Promise<number>((done) => setTimeout(() => done(element.scrollHeight - element.clientHeight - element.scrollTop), 120)))).toBe(0);
+  // From the conversation's own top: what is seen by then may change the lines around it.
+  const place = async () => (await rows.first().boundingBox())!.y - (await box.boundingBox())!.y;
+  const before = await place();
 
   await rows.nth(1).tap();
   const pager = page.locator("[data-phone-look-pager]");
@@ -64,7 +69,7 @@ test("a turn's results open from its words in one viewer, page through a PDF and
 
   await page.locator('[data-phone-back="conversation"]').tap();
   await expect(rows.first()).toBeVisible();
-  await expect.poll(async () => Math.abs((await rows.first().boundingBox())!.y - before)).toBeLessThan(3);
+  await expect.poll(async () => Math.abs((await place()) - before)).toBeLessThan(3);
 });
 
 /** Every word of the phone's own copies on disk, so one left in the clear anywhere is found. */

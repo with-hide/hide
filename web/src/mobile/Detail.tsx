@@ -157,15 +157,16 @@ export function Detail({ onBack }: { onBack: () => void }) {
   ) : null;
   if (viewing) {
     const back = tab === "looks" ? { label: t("mobile.tab.looks"), tag: "looks" } : { label: t("mobile.tab.conversation"), tag: "conversation" };
+    // A screen of its own (`key`): the conversation leaves whole, so the place it was read at is kept before its head is taken away.
     return (
-      <main className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
+      <main key="viewer" className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
         <LookScreen look={viewing} rows={detail?.looks?.rows ?? []} back={back}>{noteLine}</LookScreen>
         {bar(null)}
       </main>
     );
   }
   return (
-    <main className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
+    <main key="detail" className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
       <PageHead
         back={{ label: t("mobile.list"), onClick: onBack, tag: "true" }}
         lead={agent ? <AgentLead agent={agent} /> : null}
