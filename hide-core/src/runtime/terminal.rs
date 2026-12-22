@@ -43,6 +43,10 @@ impl TerminalRoutes for NoTerminals {
     fn install_device(&self, _device: &str, _node: Arc<dyn TerminalNode>) {}
     fn remove_device(&self, _device: &str) {}
     fn terminals_unstarted(&self, _device: &str, _reason: &str) {}
+    fn keyboard_moved(&self) {}
+    fn typed_since_move(&self, _pane: &str) -> bool {
+        true
+    }
 }
 
 /// The attach state of a pane its node has said nothing of yet.
@@ -74,10 +78,16 @@ pub(super) fn attach_allowed(state: &str) -> bool {
 }
 
 impl Runtime {
-    /// Whether `pane` sits in the tab the screen shows: the only panes a
-    /// key moves the keyboard between as a click does.
-    fn pane_in_shown_tab(&self, pane: &str) -> bool {
-        self.snapshot.tab.panes.iter().any(|shown| shown.id == pane)
+    /// Whether `pane` is where the operator is: in a tab this machine
+    /// shows, or on the device in front. Only such panes does a key move the
+    /// keyboard between, as a click does.
+    fn pane_in_front(&self, pane: &str) -> bool {
+        match crate::address::device_of(pane) {
+            Some(device) => self.device_in_front(device),
+            None => self
+                .layout_holding_pane(pane)
+                .is_some_and(|layout| self.shown_agent_tabs().contains(&layout.tab_id)),
+        }
     }
 
     pub(crate) fn ingest_pane_focus_completion(
@@ -1709,10 +1719,23 @@ impl Runtime {
         if focus == self.terminal_intents.focus.as_deref() {
             return;
         }
-        let focus = focus.map(str::to_owned);
+        self.tell_terminal_focus(focus.map(str::to_owned));
+    }
+
+    fn tell_terminal_focus(&mut self, focus: Option<String>) {
         self.terminal_intents.focus = focus.clone();
         self.terminals
             .control(TerminalControl::Focus { pane: focus });
+    }
+
+    /// Orders a selection that moved the keyboard after every key typed
+    /// before it, and tells the nodes at once, so the next key is compared
+    /// with where the keyboard is now (`change_look`).
+    pub(super) fn follow_keyboard_move(&mut self) {
+        if self.terminal_keyboard_pane() != self.terminal_intents.focus.as_deref() {
+            self.terminals.keyboard_moved();
+            self.sync_terminal_focus();
+        }
     }
 
     /// What the nodes reported about their panes since the last batch.
@@ -1790,36 +1813,55 @@ impl Runtime {
                 }
                 // Keys into a pane a window shows outside its tab are its
                 // program's alone: the keyboard pane stays the one beside
-                // it, so no tab comes forward for them.
-                if focus
-                    && self.terminal_keyboard_pane() != Some(pane.as_str())
-                    && !self.pane_viewing.shows(&pane)
+                // it, so no tab comes forward for them. Nor does one come
+                // back for a pane the operator left: a key can leave the
+                // page after the press that left it (a syllable xterm sends
+                // late), and a phone's keys reach any pane.
+                if !focus
+                    || self.terminal_keyboard_pane() == Some(pane.as_str())
+                    || self.pane_viewing.shows(&pane)
+                    || !self.pane_in_front(&pane)
                 {
-                    self.ensure_terminal_pane(&pane);
-                    if crate::address::is_device_pane(&pane) || !self.pane_in_shown_tab(&pane) {
-                        // A device's pane is no pane of this engine, and this
-                        // machine's selection stays its own; a key into a
-                        // pane of a tab not shown moves no tab and reads no
-                        // turn.
-                        self.snapshot.focused.surface = Surface::Terminal;
-                        self.snapshot.focused.pane_id = Some(pane.clone());
-                        self.snapshot.terminal.pane_id = Some(pane);
-                        self.sync_focused_terminal_projection();
-                    } else {
-                        // A focus like any other the core makes, told to the
-                        // engine, whose layout then confirms it while that is
-                        // pending; set here alone, the engine's next layout,
-                        // still on the old pane, read as the engine's own
-                        // move and took the keyboard back. Only on a move
-                        // within the tab shown, never per key. A key is not
-                        // a look: the read record stays where the operator
-                        // last looked (a phone's keys reach this machine's
-                        // panes too), so the focus is not the operator's.
-                        self.focus_pane(pane, super::events::PaneFocusOrigin::Restore, None);
-                    }
-                    return true;
+                    return false;
                 }
-                false
+                // The node's word can arrive after a press that came after
+                // the key: the later of the two is where the keyboard is.
+                // The node, which counted the key as a move, is told so,
+                // and the next key into the pane is a move again.
+                if !self.terminals.typed_since_move(&pane) {
+                    crate::diagnostic!(serde_json::json!({
+                        "component": "pane_focus",
+                        "kind": "pane.focus.key_passed_over",
+                        "pane_id": pane,
+                        "keyboard_pane_id": self.terminal_keyboard_pane(),
+                    }));
+                    self.tell_terminal_focus(self.terminal_keyboard_pane().map(str::to_owned));
+                    return false;
+                }
+                self.ensure_terminal_pane(&pane);
+                // The nodes are told first: this move is the key's own, not
+                // one that came after it (`follow_keyboard_move`).
+                self.tell_terminal_focus(Some(pane.clone()));
+                if crate::address::is_device_pane(&pane) {
+                    // A device's pane is no pane of this engine, and this
+                    // machine's selection stays its own.
+                    self.snapshot.focused.surface = Surface::Terminal;
+                    self.snapshot.focused.pane_id = Some(pane.clone());
+                    self.snapshot.terminal.pane_id = Some(pane);
+                    self.sync_focused_terminal_projection();
+                } else {
+                    // A focus like any other the core makes, told to the
+                    // engine, whose layout then confirms it while that is
+                    // pending; set here alone, the engine's next layout,
+                    // still on the old pane, read as the engine's own
+                    // move and took the keyboard back. Only on a move
+                    // within the tab shown, never per key. A key is not
+                    // a look: the read record stays where the operator
+                    // last looked (a phone's keys reach this machine's
+                    // panes too), so the focus is not the operator's.
+                    self.focus_pane(pane, super::events::PaneFocusOrigin::Restore, None);
+                }
+                true
             }
             TerminalReport::Error {
                 pane: _,
