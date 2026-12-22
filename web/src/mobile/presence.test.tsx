@@ -236,7 +236,8 @@ it("keeps the usage a watched computer sends for its place in the gathered view,
   const send = (frame: unknown) => sockets[0]!.onmessage!({ data: JSON.stringify(frame) });
   send({ type: "hello" });
   send({ type: "agents", groups: [], devices: [] });
-  expect(seen.at(-1)).not.toHaveProperty("usage");
+  expect(seen.at(-1), "a computer from before it").toMatchObject({ usage: null });
+  send({ type: "hello", look_code: true });
   const usage = { preferences: { pinned: [], hidden: [] }, agents: [{ agent: "codex", limits: { state: "loading" } }] };
   send({ type: "usage", ...usage });
   expect(seen.at(-1)).toMatchObject({ online: true, usage });

@@ -6,8 +6,9 @@ import { screenshot } from "./wire";
 
 test.use({ viewport: { width: 393, height: 852 }, locale: "ko-KR", hasTouch: true, isMobile: true });
 
-/** What says the connection on any screen: the start page's owl, a list still on its way, the line of a lasting loss, and the dot. */
-const SAYS = { owl: "[data-brand-owl]", waiting: "[data-phone-list-state]", line: "[data-phone-unreachable]", dot: "[data-phone-link-dot]", list: "[data-phone-agent]" };
+/** What says the connection on any screen: the start page's owl, a list still on its way, the line of a lasting loss, the dot,
+ * and a detail on its terminal. */
+const SAYS = { owl: "[data-brand-owl]", waiting: "[data-phone-list-state]", line: "[data-phone-unreachable]", dot: "[data-phone-link-dot]", list: "[data-phone-agent]", terminal: "[data-phone-scrollback]" };
 
 /** Records each of `SAYS` the moment it is drawn, over every page this one loads, in the order they came. */
 async function watchStates(page: Page): Promise<string[]> {
@@ -56,6 +57,27 @@ test("the app opens on its last list with a dot alone, and the computer's answer
   relay.disconnect();
   await expect(page.locator('[data-phone-guidance="revoked"]')).toBeVisible();
   await expect.poll(async () => (await keptOnDisk(page)).lists).toBe(0);
+});
+
+test("a kept row pressed before the computer answers opens on its conversation, which fills in under the reply being written", async ({ page, relay }) => {
+  const seen = await watchStates(page);
+  await pairRelay(page, relay);
+  await expect.poll(async () => (await keptOnDisk(page)).lists).toBeGreaterThanOrEqual(3);
+  relay.state.offline = true;
+  await page.goto("about:blank");
+  seen.length = 0;
+  await page.goto(relay.origin + "/");
+  await page.locator('[data-phone-agent="test-device|pane-one"]').tap();
+  await expect(page.locator('[data-phone-view="conversation"]')).toHaveAttribute("data-state", "active");
+  await expect(page.locator("[data-desk-thread-reading]")).toBeVisible();
+  const reply = page.locator("[data-phone-reply]");
+  await reply.fill("half a reply");
+  await screenshot(page, "phone-quiet-kept-row");
+  relay.state.offline = false;
+  await expect(page.getByText("The encrypted connection is ready.", { exact: true })).toBeVisible();
+  await expect(reply).toBeFocused();
+  await expect(reply).toHaveValue("half a reply");
+  expect(seen, "never the terminal on the way").not.toContain("terminal");
 });
 
 test("a drop that ends at once draws a dot and no line, on the list and over a conversation's keyboard", async ({ page, relay }) => {

@@ -380,6 +380,7 @@ function connect(): void {
         watch.silentLimit = typeof frame.silent_limit_ms === "number" && frame.silent_limit_ms > 0 ? frame.silent_limit_ms : null;
       }
       applyFrame(frame);
+      if (by && frame.look_code !== true) dropFrames(by, ["usage"]);
       // Something from before this connection stands: the answer says when all of it has been said anew or is gone.
       if (usePhone.getState().unheard.length > 0) send({ type: "ping", id: FIRST_LISTS_PING });
       // A computer that takes no files (an older one, or one put back) keeps none of the bar's.

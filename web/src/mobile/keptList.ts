@@ -4,6 +4,7 @@
 
 import { keepList, readList, type KeptBy } from "./keptStore";
 import type { ServerFrame } from "./protocol";
+import { readWhole } from "./usageModel";
 
 /** What the first screen draws of a computer: its list, with the marks, own lines, counts and rings on it. In the order a computer sends them. */
 export const KEPT_TYPES = ["agents", "missions", "prs", "automations", "bots", "notices", "usage"] as const;
@@ -27,9 +28,9 @@ const isKept = (frame: ServerFrame): frame is KeptFrame => (KEPT_TYPES as readon
 const waiting = new Map<string, { by: KeptBy; frames: Map<KeptFrameType, KeptFrame | null> }>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-/** A frame came from `by`'s computer: one the first screen draws is kept, soon. */
+/** A frame came from `by`'s computer: one the first screen draws is kept, soon; usage still being read leaves the copy before it. */
 export function keepFrame(by: KeptBy, frame: ServerFrame): void {
-  if (isKept(frame)) wait(by, frame.type, frame);
+  if (isKept(frame) && !(frame.type === "usage" && !readWhole(frame))) wait(by, frame.type, frame);
 }
 
 /** `by`'s computer no longer sends these kinds of frame: the copies of them go, soon. */

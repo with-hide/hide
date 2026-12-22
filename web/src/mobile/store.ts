@@ -21,6 +21,7 @@ import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
 import { listScopeOf, ownRowsOf, type KindRows } from "./gather";
 import type { KeptFrame, KeptFrameType } from "./keptList";
+import { overReadings } from "./usageModel";
 import type { Away } from "./link";
 
 export type Screen =
@@ -310,9 +311,10 @@ type PhoneState = {
   groups: AgentGroup[] | null;
   /**
    * The frames on screen the open connection has not sent: this phone's kept copies (`keptList.ts`), or what was sent before a loss.
-   * Each leaves as its own comes, and the rest once the computer has said everything it says at first (`dropUnheard`).
+   * Each leaves as its own comes, and the rest once the computer has said everything it says at first (`dropUnheard`). Usage is never
+   * one: a computer sends it at first only when it knows it, so its silence says nothing.
    */
-  unheard: readonly KeptFrameType[];
+  unheard: readonly ListFrameType[];
   /**
    * The sessions of the missions Hide Bot's threads started, each with its children, which no group lists (the frame's
    * `folded`, mission-147): opened from a thread's 내 차례 line or a mission's page, never drawn as rows.
@@ -670,10 +672,12 @@ export function applyFrame(frame: ServerFrame): void {
         terminalKeys: frame.terminal_keys === true,
         looksCode: frame.look_code === true,
         unheard: heldFrames(state),
+        // Usage and `look_code` came in one release: a computer put back to an older one sends neither, so its last usage goes.
+        ...(frame.look_code === true ? {} : { usage: null }),
       });
       return;
     case "usage":
-      patch({ usage: { preferences: frame.preferences, agents: frame.agents } });
+      patch({ usage: overReadings({ preferences: frame.preferences, agents: frame.agents }, state.usage) });
       return;
     case "queue":
       // Only the open detail's: a frame for one that closed since is not this one's.
@@ -833,7 +837,10 @@ export function applyFrame(frame: ServerFrame): void {
   }
 }
 
-/** Each kept frame's part of the store, empty: what stands while the computer sent none. */
+/** The frames a computer always sends at first. */
+type ListFrameType = Exclude<KeptFrameType, "usage">;
+
+/** Each such frame's part of the store, empty: what stands while the computer sent none. */
 const NONE_SENT = {
   agents: { groups: null, folded: [], devices: [], agentsOmitted: 0 },
   missions: { missions: null, missionsFailed: false, missionsOmitted: 0 },
@@ -841,30 +848,28 @@ const NONE_SENT = {
   automations: { automations: null, automationsZone: undefined },
   bots: { bots: null },
   notices: { notices: null },
-  usage: { usage: null },
-} satisfies Record<KeptFrameType, Partial<PhoneState>>;
+} satisfies Record<ListFrameType, Partial<PhoneState>>;
 
 /** The kinds of frame the screen draws something from now. */
-function heldFrames(state: PhoneState): KeptFrameType[] {
-  const held: Record<KeptFrameType, boolean> = {
+function heldFrames(state: PhoneState): ListFrameType[] {
+  const held: Record<ListFrameType, boolean> = {
     agents: state.groups !== null, missions: state.missions !== null || state.missionsFailed, prs: state.prs !== null, automations: state.automations !== null,
-    bots: state.bots !== null, notices: state.notices !== null, usage: state.usage !== null,
+    bots: state.bots !== null, notices: state.notices !== null,
   };
-  return (Object.keys(held) as KeptFrameType[]).filter((type) => held[type]);
+  return (Object.keys(held) as ListFrameType[]).filter((type) => held[type]);
 }
 
 /**
- * The computer has sent everything it sends at first: what it did not say again it has none of now (no agent with usage, an older Hide
- * put back on it), so what was drawn of it goes. Returns the kinds that went, whose kept copies go too.
+ * The computer has sent everything it sends at first: what it did not say again it has none of now (an older Hide put back on it), so what was drawn of it goes. Returns the kinds that went, whose kept copies go too.
  */
-export function dropUnheard(): readonly KeptFrameType[] {
+export function dropUnheard(): readonly ListFrameType[] {
   const { unheard } = usePhone.getState();
   if (unheard.length > 0) patch({ ...Object.assign({}, ...unheard.map((type) => NONE_SENT[type])), unheard: [] });
   return unheard;
 }
 
 /** Whether the computer itself said what its list, notices and own lines are now, which a notification is closed by; a kept copy never closes one. */
-export const heardLists = (state: Pick<PhoneState, "connected" | "unheard">): boolean => state.connected && state.unheard.every((type) => type === "usage" || type === "prs");
+export const heardLists = (state: Pick<PhoneState, "connected" | "unheard">): boolean => state.connected && state.unheard.every((type) => type === "prs");
 
 /**
  * Draws what this phone kept of the computer being opened, before its connection is made. A page the address asked for stays asked
@@ -875,7 +880,7 @@ export function applyKept(frames: readonly KeptFrame[]): void {
   const { missionOpen, automationOpen, prOpen, botOpen, threadOpen, startOpen, threadsOpen, talkSeek, botNoticed } = usePhone.getState();
   patch({ botNoticed: null });
   for (const frame of frames) applyFrame(frame);
-  patch({ unheard: frames.map((frame) => frame.type), missionOpen, automationOpen, prOpen, botOpen, threadOpen, startOpen, threadsOpen, talkSeek, botNoticed });
+  patch({ unheard: heldFrames(usePhone.getState()), missionOpen, automationOpen, prOpen, botOpen, threadOpen, startOpen, threadsOpen, talkSeek, botNoticed });
 }
 
 /**

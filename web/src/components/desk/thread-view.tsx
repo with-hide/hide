@@ -927,7 +927,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
             })}
           </ol>
         ) : (
-          <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 shrink-0 flex-col gap-md px-md py-md">
+          <div className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 shrink-0 flex-col gap-md py-md", size === "phone" ? "px-lg" : "px-md")}>
             {failure ? (
               <p role="alert" className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption" data-desk-thread-failure={failure}>
                 <CircleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-warning" />
@@ -935,7 +935,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
                 {onTerminal ? <Button variant="text-link" size="inline" onClick={onTerminal}>{t("desk.thread.toTerminal")}</Button> : null}
               </p>
             ) : reading ? (
-              <p role="status" className="animate-pulse text-caption text-muted-foreground" data-desk-thread-reading="true">{t("desk.thread.reading")}</p>
+              <p role="status" className={cn("animate-pulse text-muted-foreground", size === "phone" ? "text-body" : "text-caption")} data-desk-thread-reading="true">{t("desk.thread.reading")}</p>
             ) : (
               <p className="text-caption text-muted-foreground" data-desk-thread-empty="true">{t("desk.thread.empty")}</p>
             )}

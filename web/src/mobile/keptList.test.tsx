@@ -50,6 +50,7 @@ importAppFirst(FakeSocket);
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("location", address);
   vi.spyOn(window.history, "replaceState").mockImplementation(() => undefined);
   FakeSocket.all = [];
@@ -104,7 +105,7 @@ async function load() {
   });
   const socket = FakeSocket.all[before]!;
   const serve = (...frames: object[]) => act(async () => { for (const frame of frames) socket.onmessage?.({ data: JSON.stringify(frame) }); });
-  const greet = async () => { socket.readyState = 1; await act(async () => socket.onopen?.()); await serve(HELLO); };
+  const greet = async (hello: object = HELLO) => { socket.readyState = 1; await act(async () => socket.onopen?.()); await serve(hello); };
   return { connection, store, socket, serve, greet };
 }
 
@@ -153,7 +154,7 @@ it("keeps a page the address asked for waiting when the kept list is from before
   expect(q('[data-phone-tabs="missions"]')).toBeNull();
 });
 
-const USAGE = { type: "usage", preferences: { pinned: [], hidden: [] }, agents: [] };
+const BOTS = { type: "bots", bots: [], rows: [], omitted: 0 };
 const AUTOMATIONS = { type: "automations", items: [], zone: "UTC" };
 const PONG = { type: "pong", id: 0 };
 
@@ -161,34 +162,79 @@ it("lets go of what the computer did not say again once it said everything it sa
   const { readList } = await import("./keptStore");
   const first = await load();
   await first.greet();
-  await first.serve(agents(agent("결제 수정")), AUTOMATIONS, NOTICES, USAGE);
+  await first.serve(agents(agent("결제 수정")), AUTOMATIONS, BOTS, NOTICES);
   await leave();
   const again = await load();
-  const held = () => { const { automations, usage, groups, unheard } = again.store.usePhone.getState(); return { automations: automations !== null, usage: usage !== null, groups: groups !== null, unheard: [...unheard].sort() }; };
-  expect(held()).toEqual({ automations: true, usage: true, groups: true, unheard: ["agents", "automations", "notices", "usage"] });
+  const held = () => { const { automations, bots, groups, unheard } = again.store.usePhone.getState(); return { automations: automations !== null, bots: bots !== null, groups: groups !== null, unheard: [...unheard].sort() }; };
+  expect(held()).toEqual({ automations: true, bots: true, groups: true, unheard: ["agents", "automations", "bots", "notices"] });
   await again.greet();
   // Asked right behind the hello, so its answer comes behind the first lists.
   expect(again.socket.sent.map((text) => JSON.parse(text) as object)).toContainEqual({ type: "ping", id: 0 });
   await again.serve(agents(agent("결제 수정")), NOTICES);
-  expect(held(), "nothing goes while its first lists may still be coming").toMatchObject({ automations: true, usage: true });
+  expect(held(), "nothing goes while its first lists may still be coming").toMatchObject({ automations: true, bots: true });
   await again.serve(PONG);
-  expect(held()).toEqual({ automations: false, usage: false, groups: true, unheard: [] });
+  expect(held()).toEqual({ automations: false, bots: false, groups: true, unheard: [] });
   await leave();
   expect((await readList({ room: A, credential: "credential-a" })).map((text) => (JSON.parse(text) as { type: string }).type).sort()).toEqual(["agents", "notices"]);
 });
 
-it("treats what stood before a loss the same: a computer that comes back with no usage keeps none on the screen", async () => {
+const NOW = Math.floor(Date.now() / 1000);
+const usage = (limits: object) => ({ type: "usage", preferences: { pinned: [{ agent: "claude", window: "weekly" }], hidden: [] }, agents: [{ agent: "claude", limits }] });
+const read = (percent: number) => ({ state: "reading", freshness: "fresh", observed_at_ms: NOW * 1000, value: { windows: [{ kind: "weekly", scope: { kind: "all" }, outcome: { state: "open", used_percent: percent, resets_at_s: NOW + 86_400 } }] } });
+const LOOKS_CODE = { ...HELLO, look_code: true };
+const rings = () => q("[data-phone-usage]")?.getAttribute("aria-label") ?? null;
+
+// The operator asked for no flash (mission-177): a Hide that has just started knows no usage yet, says nothing of it, then says `loading`.
+it("keeps the usage rings through a restart of the computer's Hide until a reading or its absence says otherwise", async () => {
+  const { readList } = await import("./keptStore");
   const page = await load();
   await page.greet();
-  await page.serve(agents(agent("결제 수정")), NOTICES, USAGE, PONG);
-  const { usePhone } = page.store;
+  await page.serve(LOOKS_CODE, agents(agent("결제 수정")), NOTICES, usage(read(40)), PONG);
+  const before = rings();
+  expect(before).toContain("40");
   await act(async () => { page.socket.readyState = 3; page.socket.onclose?.(); });
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2), { timeout: 3_000 });
-  expect(usePhone.getState().usage, "it stands while the connection is being made").not.toBeNull();
   const next = FakeSocket.all[1]!;
   next.readyState = 1;
-  await act(async () => { next.onopen?.(); for (const frame of [HELLO, agents(agent("결제 수정")), NOTICES, PONG]) next.onmessage?.({ data: JSON.stringify(frame) }); });
-  expect(usePhone.getState()).toMatchObject({ connected: true, usage: null, unheard: [] });
+  const say = (...frames: object[]) => act(async () => { for (const frame of frames) next.onmessage?.({ data: JSON.stringify(frame) }); });
+  await act(async () => next.onopen?.());
+  await say(LOOKS_CODE, agents(agent("결제 수정")), NOTICES, PONG);
+  expect(rings(), "it said nothing of usage").toBe(before);
+  await say(usage({ state: "loading" }));
+  expect(rings(), "it has not read it yet").toBe(before);
+  await leave();
+  expect((await readList({ room: A, credential: "credential-a" })).find((text) => text.includes('"usage"')), "the copy on disk is still the reading").toContain("40");
+  const again = await load();
+  expect(rings()).toBe(before);
+  await again.greet(LOOKS_CODE);
+  await again.serve(usage(read(55)));
+  expect(rings()).toContain("55");
+  await again.serve(usage({ state: "unavailable", cause: "signed_out", last_checked_at_ms: null }));
+  expect(rings()).toBeNull();
+});
+
+it("opens a kept row on the look it will have, and the answer fills it in without touching the reply being written", async () => {
+  const first = await load();
+  await first.greet();
+  await first.serve(agents(agent("결제 수정"), agent("원격 일", { device_id: "mini", device_label: "Mac mini", pane_id: "remote:mini:pane:w1:p1", root_pane_id: "remote:mini:pane:w1:p1" })), NOTICES);
+  await leave();
+  const again = await load();
+  const press = (row: string) => act(async () => (q(`[data-phone-agent="${row}"]`) as HTMLElement).click());
+  // A connected device's agent has its terminal alone, now and once the computer answers.
+  await press("mini|remote:mini:pane:w1:p1");
+  expect([q("[data-phone-views]"), q("[data-phone-scrollback]") !== null]).toEqual([null, true]);
+  await act(async () => (q('[data-phone-back="true"]') as HTMLElement).click());
+  await press("local|w1:p1");
+  const looks = () => ({ tab: q('[data-phone-view="conversation"]')?.getAttribute("data-state"), terminal: q("[data-phone-scrollback]") !== null, reading: q("[data-desk-thread-reading]") !== null });
+  expect(looks()).toEqual({ tab: "active", terminal: false, reading: true });
+  const field = q("[data-phone-reply]");
+  await again.greet();
+  await again.serve(agents(agent("결제 수정")), NOTICES);
+  expect(looks(), "its list came, its conversation not yet").toEqual({ tab: "active", terminal: false, reading: true });
+  await again.serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "다 고쳤어요", truncated: false, at_ms: 1 }], before: null });
+  expect(looks()).toEqual({ tab: "active", terminal: false, reading: false });
+  expect(q('[data-phone-conversation="1"]'), "the one message it sent").not.toBeNull();
+  expect(q("[data-phone-reply]")).toBe(field);
 });
 
 it.each(["removed on this phone", "refused by the computer"])("keeps nothing of a computer %s", async (how) => {

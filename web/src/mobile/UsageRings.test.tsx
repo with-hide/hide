@@ -9,7 +9,7 @@ import { ListScreen } from "./App";
 import { HOSTS_KEY } from "./hosts";
 import type { Presence } from "./presence";
 import type { PhoneUsage } from "./protocol";
-import { applyFrame, dropUnheard, patch, usePhone } from "./store";
+import { applyFrame, patch, usePhone } from "./store";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 
@@ -83,7 +83,7 @@ it("groups the sheet by computer on 모든 기기, and draws nothing for one tha
   expect(listed()).toEqual([["MacBook", ["claude"]], ["Mini", ["claude", "codex"]]]);
 });
 
-it("closes the open sheet when its last window resets, and forgets the usage of a computer that came back and sent none", async () => {
+it("closes the open sheet when its last window resets, and forgets the usage of a computer put back to an older build", async () => {
   await act(async () => root.render(<ListScreen hosted={false} />));
   const hello = (over: { look_code?: true }) => applyFrame({ type: "hello", mac_name: "MacBook", phone_id: "p", name: null, vapid_public_key: "", notifications: "off", ...over });
   await act(async () => { hello({ look_code: true }); applyFrame({ type: "usage", ...usage([{ agent: "claude", limits: read(40) }]) }); });
@@ -92,11 +92,11 @@ it("closes the open sheet when its last window resets, and forgets the usage of 
   vi.setSystemTime(new Date(2026, 11, 26, 9, 0, 0));
   await act(async () => { vi.advanceTimersByTime(1000); });
   expect([sheet(), group()]).toEqual([null, null]);
-  // A new reading brings the rings back, not the sheet; a reconnect keeps them until the computer said everything anew without them, as an older build does.
+  // A new reading brings the rings back, not the sheet; a reconnect keeps them, an older build's hello does not.
   await act(async () => applyFrame({ type: "usage", ...usage([{ agent: "claude", limits: read(5) }]) }));
   expect([sheet(), rings().length]).toEqual([null, 1]);
   await act(async () => hello({ look_code: true }));
   expect(rings()).toHaveLength(1);
-  await act(async () => { dropUnheard(); });
+  await act(async () => hello({}));
   expect(group()).toBeNull();
 });

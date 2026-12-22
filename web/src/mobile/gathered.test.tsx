@@ -6,7 +6,7 @@ import { ListScreen } from "./App";
 import { TabBar } from "./TabBar";
 import type { ConnectableHost, Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
-import type { Presence } from "./presence";
+import { overLast, type Presence } from "./presence";
 import type { AgentGroup, PhoneAgent, PhoneAutomation, PhoneBot, PhoneMission } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
 import { notice } from "../../test/notices";
@@ -543,6 +543,16 @@ it("shows another computer's last bots and count until it said everything anew, 
   expect(tiles(), "its bots may still be on the way").toBe("1");
   await tell(MINI.room, { online: true, lastSeen: 2, gathered: needs, whole: true });
   expect(tiles()).toBeNull();
+});
+
+it("keeps another computer's usage while its Hide has just started and knows none, and drops it for one from before usage", () => {
+  const limits = (state: object) => ({ preferences: { pinned: [], hidden: [] }, agents: [{ agent: "claude", limits: state }] }) as unknown as Presence["usage"];
+  const read = limits({ state: "reading" });
+  const last: Presence = { online: true, whole: true, lastSeen: 1, gathered: [], usage: read };
+  expect(overLast(last, { online: true, whole: true, lastSeen: 2, gathered: [] }).usage).toEqual(read);
+  expect(overLast(last, { online: true, whole: true, lastSeen: 2, gathered: [], usage: limits({ state: "loading" }) }).usage).toEqual(read);
+  expect(overLast(last, { online: true, whole: true, lastSeen: 2, gathered: [], usage: limits({ state: "unavailable" }) }).usage).toEqual(limits({ state: "unavailable" }));
+  expect(overLast(last, { online: true, whole: true, lastSeen: 2, gathered: [], usage: null }).usage).toBeNull();
 });
 
 it("starts another computer's loss over from its rows alone when the app is opened again", async () => {

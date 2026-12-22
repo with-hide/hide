@@ -167,6 +167,7 @@ it("keeps the reply bar for an agent that is awake, and names a refusal that sti
   try {
     expect(container.querySelector("[data-phone-sleep]")).toBeNull();
     expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.disabled).toBe(false);
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
     const keys = [...container.querySelectorAll<HTMLButtonElement>("[data-phone-key]")];
     expect(keys.some((key) => key.disabled)).toBe(false);
 

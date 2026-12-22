@@ -1,5 +1,6 @@
 import type { PairedHost } from "./hosts";
 import { botTilesOf, gatheredOf, type BotTileOf, type OwnFrames } from "./gather";
+import { overReadings } from "./usageModel";
 import { ASKS, missionsOnWire, refusalOf, type AgentGroup, type NoticeStanding, type PhoneNotices, type PhoneUsage, type ServerFrame } from "./protocol";
 import { RelaySocket } from "./relaySocket";
 import { Acks, ASKS_ACKS } from "./acks";
@@ -38,8 +39,8 @@ export type Presence = {
   notices?: PhoneNotices;
   /** Its notices to this app that still stand, from its last `notice_state` frame, for the app's cleanup. */
   noticeStanding?: NoticeStanding;
-  /** Its agents' usage, from its last `usage` frame; absent until one came and from a computer that sends none. */
-  usage?: PhoneUsage;
+  /** Its agents' usage, from its last `usage` frame; absent until one came, and null from a computer from before it, which sends none. */
+  usage?: PhoneUsage | null;
 };
 
 /** What a computer's frames say of it, apart from its connection. */
@@ -50,6 +51,8 @@ const NO_FRAMES: OwnFrames = { missions: null, automations: null, bots: null };
 /** What is known of a computer once `frame` came, over what the frames before it said; the same object for a frame that says nothing of its list. */
 function hears(said: Said, frame: ServerFrame): Said {
   switch (frame.type) {
+    case "hello":
+      return frame.look_code === true ? said : { ...said, usage: null };
     case "agents":
       return { ...said, working: frame.groups.find((g) => g.group === "working")?.count ?? 0, gathered: gatheredOf(frame.groups), omitted: frame.omitted ?? 0 };
     case "automations":
@@ -86,12 +89,15 @@ export function atRest(last: Presence): Presence | null {
  * computer has said everything it says at first (`whole`). One out of reach for good (`unreachable`), let go or of another protocol takes its rows with it (B62).
  */
 export function overLast(last: Presence | undefined, now: Presence): Presence {
-  if (!last?.gathered || now.whole || (!now.online && (now.away === undefined || now.away === "unreachable"))) return now;
+  // Its usage is never settled by what it did not say: it sends it at first only when it knows it, and unread limits as `loading`.
+  const usage = now.usage ? overReadings(now.usage, last?.usage) : now.usage === undefined ? last?.usage : null;
+  if (now.online && now.whole) return { ...now, usage };
+  if (!last?.gathered || (!now.online && (now.away === undefined || now.away === "unreachable"))) return now;
   const before = last.frames ?? NO_FRAMES;
   const frames = now.frames ? { missions: now.frames.missions ?? before.missions, automations: now.frames.automations ?? before.automations, bots: now.frames.bots ?? before.bots } : before;
   // Not which notices stand (`noticeStanding`): that is the computer's own word of now, never of before.
-  const { needs, working, gathered, omitted, bots, notices, usage } = last;
-  return { needs, working, gathered, omitted, bots, notices, usage, ...now, frames };
+  const { needs, working, gathered, omitted, bots, notices } = last;
+  return { needs, working, gathered, omitted, bots, notices, ...now, usage, frames };
 }
 
 /**
@@ -137,7 +143,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
         if (frame.type === "hello") { acks.hello(frame); attempt = 0; clock.rest(); lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}) }); ws.send(JSON.stringify({ type: "ping", id: FIRST_LISTS_PING })); }
         if (frame.type === "pong" && !whole) {
           whole = true;
-          dropFrames(host, KEPT_TYPES.filter((type) => !came.has(type)));
+          dropFrames(host, KEPT_TYPES.filter((type) => type !== "usage" && !came.has(type)));
           tell();
         }
         came.add(frame.type);

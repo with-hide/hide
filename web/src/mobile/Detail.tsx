@@ -9,6 +9,7 @@ import { ConnectionLine } from "./OfflineText";
 // pane without one shows its terminal alone. The quick keys and one-line
 // reply are on every detail, whatever its group.
 
+import { agentAdapter } from "../agentAdapters";
 import { pullLabel } from "../codeHost";
 import { AnsiUp } from "ansi_up";
 import { CircleAlertIcon, MoonIcon } from "lucide-react";
@@ -96,6 +97,12 @@ function shownTab(detail: NonNullable<ReturnType<typeof usePhone.getState>["deta
   return tab === "conversation" && !hasConversation ? "terminal" : tab;
 }
 
+/**
+ * Whether the agent's detail opens on its conversation, as far as its row tells: one of the open computer's own whose session Hide reads,
+ * which is every agent with an adapter; a connected device's has its terminal alone. The computer's answer decides from then on.
+ */
+const opensOnConversation = (agent: Pick<PhoneAgent, "device_label" | "agent_kind">): boolean => agent.device_label === null && agentAdapter(agent.agent_kind) !== undefined;
+
 /** A detail tab: drawn a control tall, pressed a touch target tall through the band its `after` adds above and below. */
 const TAB = "relative h-(--size-control) px-sm text-body after:absolute after:inset-x-0 after:-inset-y-sm after:content-['']";
 
@@ -116,13 +123,15 @@ export function Detail({ onBack }: { onBack: () => void }) {
   // The shell under a sleeping agent is not who the operator was talking to: its state stands in the terminal's place, nothing can
   // be sent and its conversation is not offered; the Views it opened stay open on the computer, so 볼 것 still reads them.
   const sleep = agent?.sleep ?? null;
-  const hasConversation = conversation !== null && conversation !== "none" && !sleep;
+  // Until the computer answers, the row says which of the two the agent opens on, so a kept row pressed before it opens as it stays.
+  const reading = conversation === null && (agent ? opensOnConversation(agent) : detail?.offList !== undefined);
+  const hasConversation = (reading || (conversation !== null && conversation !== "none")) && !sleep;
   const hasLooks = (detail?.looks?.rows.length ?? 0) > 0;
   const unseen = detail?.looks?.rows.filter((row) => row.unseen).length ?? 0;
   const tab = detail ? shownTab(detail, hasConversation) : "conversation";
   // A View stands over whichever tab it was pressed on, the conversation or 볼 것, and its back returns there.
   const viewing = detail?.look ?? null;
-  const showsConversation = !viewing && tab === "conversation" && conversation !== "none";
+  const showsConversation = !viewing && tab === "conversation" && hasConversation;
   // A pane that left the list is gone for the reply bar too (B28); one opened by its address that no frame holds (a thread's
   // mission session, mission-147) is gone only when the computer says so.
   const gone = rows?.state === "gone" || (groups !== null && !agent && detail?.offList === undefined);
@@ -225,14 +234,10 @@ export function Detail({ onBack }: { onBack: () => void }) {
         </div>
       ) : !showsConversation ? (
         <Scrollback text={rows?.text ?? ""} more={rows?.more ?? false} lines={rows?.lines ?? 0} loading={!rows} alternateScreen={rows?.alternateScreen ?? false} conversation={hasConversation} />
-      ) : conversation ? (
-        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={composing ? null : (detail?.ask ?? null)} disabled={gone || offline || sleep !== null} bar={bar} />
       ) : (
-        <div className="min-h-0 flex-1 bg-background px-lg py-md">
-          <p className="text-body text-muted-foreground">{t("mobile.loading")}</p>
-        </div>
+        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={composing ? null : (detail?.ask ?? null)} disabled={gone || offline || sleep !== null} bar={bar} />
       )}
-      {showsConversation && conversation ? null : bar(null)}
+      {showsConversation ? null : bar(null)}
     </main>
   );
 }
@@ -439,6 +444,8 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
   );
 }
 
+const NOT_READ: Conversation = { messages: [], updates: [], parts: {}, sessions: {}, before: null };
+
 /**
  * The agent's conversation (mission-135 tray-phone): the desktop's own (`ThreadView`) at the phone's size, from the lines the
  * desktop's reader makes of what the computer sent (`phoneLines`), the owl's line while the agent works, its own question card at
@@ -446,8 +453,9 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
  * (`open_asks`), the Views not looked at yet (볼 것's list, opening on 볼 것) and what it still runs, a running child opening its
  * detail. A pull to the top reads the page before.
  */
-function SessionConversation({ conversation, agent, answering, onAnswer, ask, disabled, bar }: { conversation: Conversation; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; bar: (tray: ReactNode) => ReactNode }) {
+function SessionConversation({ conversation: read, agent, answering, onAnswer, ask, disabled, bar }: { /** Null while it is being read; the reply box stands from then, so its arrival takes no words or keyboard away. */ conversation: Conversation | null; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; bar: (tray: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
+  const conversation = read ?? NOT_READ;
   const { before } = conversation;
   // The phone holds at most `MAX_MESSAGES` messages and reads no page past them: the conversation then has nothing more to
   // read before them, so a question or running work asked further up reads as not in it, and the line says the cap.
@@ -510,6 +518,7 @@ function SessionConversation({ conversation, agent, answering, onAnswer, ask, di
         childRows={childRows}
         face={PHONE_FACE}
         lines={lines}
+        reading={read === null}
         bots={bots}
         composer={null}
         inputBox={bar}
