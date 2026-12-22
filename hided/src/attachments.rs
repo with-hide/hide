@@ -135,6 +135,9 @@ struct Staged {
     /// The connection that opened the stage; its stages are released when it
     /// goes, so a dead upload cannot hold a descriptor or a file.
     connection: u64,
+    /// The file's name as its sender gave it, which is what a person is
+    /// shown; `path` holds it as this system can store it.
+    name: String,
     path: PathBuf,
     bytes: u64,
     /// When the core was told about it; until the grace window passes, the
@@ -323,7 +326,9 @@ impl Attachments {
     }
 
     /// Opens one stage: a file of `size` bytes the client will upload. The
-    /// name is flattened to one component so it can never name another path.
+    /// name is flattened to one component so it can never name another path,
+    /// and stored as this system's disk can hold it, so a file another system
+    /// named `a:b?.png` attaches on Windows too.
     /// A clipboard image takes the path the core reads it from.
     pub fn begin(
         &self,
@@ -359,7 +364,7 @@ impl Attachments {
         let file_name = if clipboard {
             hide_node_link::attachments::clipboard_file_name(&request_id)
         } else {
-            format!("{request_id}-{name}")
+            hide_platform::path::storable_name(&format!("{request_id}-{name}"))
         };
         let path = root.join(&file_name);
         if path.parent() != Some(root.as_path()) || file_name.len() > 255 {
@@ -398,6 +403,7 @@ impl Attachments {
         state.staged.push_back(Staged {
             request_id: request_id.clone(),
             connection,
+            name,
             path: path.clone(),
             bytes: 0,
             committed_at: None,
@@ -600,7 +606,7 @@ impl Attachments {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let files = self.commit_files(stages, MAX_FILES, None)?;
         // The staging folder lets go of them: they are Desk's now.
-        {
+        let moved = {
             let mut state = self
                 .state
                 .lock()
@@ -611,7 +617,8 @@ impl Attachments {
             state.staged = kept;
             let freed: u64 = moved.iter().map(|entry| entry.bytes).sum();
             state.staged_bytes = state.staged_bytes.saturating_sub(freed);
-        }
+            moved
+        };
         recent.retain(|(_, at)| at.elapsed() < COMMIT_GRACE);
         let mut keep: HashSet<PathBuf> = in_use
             .iter()
@@ -645,6 +652,10 @@ impl Attachments {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            let name = moved
+                .iter()
+                .find(|entry| entry.request_id == *stage)
+                .map_or_else(|| staged.clone(), |entry| entry.name.clone());
             // A prompt quotes each path in `"`, so the kept name has none
             // (`hide-core/src/runtime/desk.rs`); the bubble keeps the file's name.
             let kept = self.desk_dir.join(staged.replace('"', "'"));
@@ -663,12 +674,6 @@ impl Attachments {
                 }
                 return Err("stage_failed");
             }
-            // `begin` names a stage's file `<stage>-<name>`.
-            let name = staged
-                .strip_prefix(stage.as_str())
-                .and_then(|rest| rest.strip_prefix('-'))
-                .unwrap_or(&staged)
-                .to_owned();
             committed.push(CommittedFile {
                 name,
                 bytes: *bytes,
@@ -1093,8 +1098,14 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("화면 a.png", 3), ("log\"1.txt", 1)]
         );
-        // The bubble keeps the file's name; the path a prompt quotes has no `"`.
-        assert!(files[1].path.ends_with("-1-log'1.txt"), "{}", files[1].path);
+        // The bubble keeps the file's name; the path a prompt quotes has no
+        // `"`, which Windows could not store either (with-hide/hide#4377).
+        let kept = if cfg!(windows) {
+            "-1-log＂1.txt"
+        } else {
+            "-1-log'1.txt"
+        };
+        assert!(files[1].path.ends_with(kept), "{}", files[1].path);
         let folder = hide_kit::layout::desk_attachments(dir.path());
         for file in &files {
             assert_eq!(
@@ -1333,6 +1344,7 @@ mod tests {
         let mut state = State::default();
         state.staged.push_back(Staged {
             request_id: "keep".to_owned(),
+            name: String::new(),
             connection: 0,
             path: PathBuf::from("/nonexistent/keep"),
             bytes: 1,
@@ -1340,6 +1352,7 @@ mod tests {
         });
         state.staged.push_back(Staged {
             request_id: "old".to_owned(),
+            name: String::new(),
             connection: 0,
             path: PathBuf::from("/nonexistent/old"),
             bytes: MAX_STAGED_BYTES,
@@ -1360,6 +1373,7 @@ mod tests {
         for index in 0..2 {
             state.staged.push_back(Staged {
                 request_id: format!("c{index}"),
+                name: String::new(),
                 connection: 0,
                 path: PathBuf::from(format!("/nonexistent/c{index}")),
                 bytes: MAX_STAGED_BYTES,
@@ -1426,6 +1440,7 @@ mod tests {
             for index in 0..(STAGED_KEEP - 1) {
                 state.staged.push_back(Staged {
                     request_id: format!("old{index}"),
+                    name: String::new(),
                     connection: 0,
                     path: PathBuf::from(format!("/nonexistent/old{index}")),
                     bytes: 1,
@@ -1544,6 +1559,7 @@ mod tests {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             state.staged.push_back(Staged {
                 request_id: "fresh".to_owned(),
+                name: String::new(),
                 connection: 0,
                 path: PathBuf::from("/nonexistent/fresh"),
                 bytes: MAX_STAGED_BYTES,
