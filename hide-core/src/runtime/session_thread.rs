@@ -2935,6 +2935,9 @@ mod tests {
         open(&mut runtime);
         assert_eq!(*node.read_from.lock().unwrap(), SESSION);
         assert_eq!(node.asked(), vec![ThreadRead::Newest]);
+        find(&mut runtime, "새벽", 0);
+        assert_eq!(found(&runtime).total, 1);
+        assert!(node.asked().is_empty());
 
         let left = read_overlay("w1:p1", SESSION, &moved(false));
         node.answer(Ok(page(0, 900, false, vec![said("아침 8시의 답")])));
@@ -2943,6 +2946,12 @@ mod tests {
         assert_eq!(node.asked(), vec![ThreadRead::Newest]);
         assert_eq!(thread(&runtime).pane, ThreadPane::Same);
         assert_eq!(last(&runtime), "아침 8시의 답");
+        // A find's hits were pages of the file it left.
+        let shown = found(&runtime);
+        assert_eq!(
+            (shown.total, shown.unavailable_reason, shown.current),
+            (0, Some("record_changed"), None)
+        );
 
         // The same pass again reads nothing; a thread opened now starts
         // where the conversation is.

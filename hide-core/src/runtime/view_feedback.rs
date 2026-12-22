@@ -388,10 +388,15 @@ impl Runtime {
         if let (Caller::Background { proved, .. }, Caller::Checkout { .. }) =
             (Caller::parse(caller_id), Caller::parse(&viewer))
         {
+            // A checkout's id carries its folder, which no log names.
+            let pane = match Caller::parse(proved) {
+                Caller::Pane(pane) => Some(pane),
+                _ => None,
+            };
             crate::diagnostic!(serde_json::json!({
                 "component": "view_feedback",
                 "kind": "opener.none",
-                "pane": proved,
+                "pane": pane,
                 "reason": "no_conversation",
             }));
         }
