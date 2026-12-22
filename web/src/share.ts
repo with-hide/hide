@@ -1,9 +1,10 @@
 // Structural sharing for snapshot sections.
 //
-// The core resends the whole `rest` section whenever any part of it changes,
-// and any one agent's state change changes it. Rows the operator sees
-// are React-memoized on identity, so a delta that leaves a workspace, tab or
-// pane untouched has to leave its object reference untouched too. `share`
+// A section or field that arrives whole is new objects throughout, whatever
+// part of it changed (the lists with a row per pane arrive as their changed
+// rows instead, `restPatch.ts`). Rows the operator sees are React-memoized on
+// identity, so a delta that leaves a workspace, tab or pane untouched has to
+// leave its object reference untouched too. `share`
 // rebuilds `next` from the bottom up, returning the `prev` subtree wherever
 // the two are deep-equal, in one pass over the new value.
 

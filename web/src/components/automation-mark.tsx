@@ -1,31 +1,33 @@
-import { ClockIcon, RepeatIcon } from "lucide-react";
+import { ZapIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 
-/** Whose run a row is when an automation started it: a repeating automation's (the repeat arrow) or a once one's (a clock). */
-export type AutomationBadge = "repeat" | "once";
+/**
+ * The one icon that says automation, wherever Hide says it (operator 2026-12-23): the sidebar's row, a bot room's tab, an
+ * automation's name, a thread it keeps and the badge below. When one runs is said in words alone (`매일 09:00`,
+ * `12-24(목) 09:00 · 한 번`), with no icon for repeating or once.
+ */
+export const AutomationIcon = ZapIcon;
 
 /**
- * An automation's mark, the Automations screen's own (`↻` muted, `◷` in the
- * once colour): who started a row when an automation did, drawn where an
- * agent's logo stands, as the Hide AI owl and a profile's letter are. Alone
- * it stands in the logo's place: an automation's own row, a run's row while
- * logos are hidden, the Overview's and the phone's automation lines; as a
- * `badge` it sits on a shown logo's lower-right corner. The status mark beside
- * it stays the one dot every row draws (operator decision 2026-12-02, which
- * moved it out of the status badge). Decorative: the row's words name the
- * automation.
+ * An automation's mark where an agent's logo stands, as the Hide AI owl and a
+ * profile's letter are: an automation's own row, a run's row while logos are
+ * hidden, the Overview's and the phone's automation lines. The status mark
+ * beside it stays the one dot every row draws (operator decision 2026-12-02,
+ * which moved it out of the status badge). Decorative: the row's words name
+ * the automation.
  */
-export function AutomationMark({ kind = "repeat", badge = false, className }: { kind?: AutomationBadge; badge?: boolean; className?: string }) {
-  const Icon = kind === "once" ? ClockIcon : RepeatIcon;
-  const tone = kind === "once" ? "text-automation-once" : "text-muted-foreground";
-  if (!badge) return <Icon aria-hidden="true" data-automation-mark={kind} className={cn("size-(--size-agent-badge-compact) shrink-0", tone, className)} />;
+export function AutomationMark({ className }: { className?: string }) {
+  return <AutomationIcon aria-hidden="true" data-automation-mark="true" className={cn("size-(--size-agent-badge-compact) shrink-0 text-muted-foreground", className)} />;
+}
+
+/**
+ * The same bolt as a badge, on a filled disc so it reads at a corner's size: on a shown logo (`AgentMark`) and on a bot's
+ * face (`AutomationBotFace`), which each place and size it.
+ */
+export function AutomationBadge({ className }: { className?: string }) {
   return (
-    <span
-      aria-hidden="true"
-      data-automation-mark={kind}
-      className={cn("pointer-events-none absolute -right-(--size-hairline) -bottom-(--size-hairline) flex size-(--size-hide-badge) items-center justify-center rounded-xs bg-raised ring-1 ring-border", tone, className)}
-    >
-      <Icon className="size-(--size-hide-badge-mark)" />
+    <span aria-hidden="true" data-automation-mark="badge" className={cn("pointer-events-none flex items-center justify-center rounded-full bg-foreground text-background", className)}>
+      <AutomationIcon className="size-full fill-current p-(--size-hairline)" />
     </span>
   );
 }

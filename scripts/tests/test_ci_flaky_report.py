@@ -686,13 +686,23 @@ class NightlyFailures(unittest.TestCase):
     def test_the_split_rust_lane_keeps_its_issues_under_the_one_lanes_key(self):
         old = "verify / rust workspace"
         for current, step in (("verify / rust workspace / tests 2/3", "Test this shard's slice"),
-                              ("verify / rust workspace / build tests", "Shell integration and agent start in real shells"),
+                              ("verify / rust workspace / build tests", "Build and pack the planned crates' tests"),
+                              ("verify / rust workspace / prepared tests", "Shell integration and agent start in real shells"),
                               ("verify / rust workspace / lint", "Check formatting and lint the planned crates")):
             with self.subTest(current=current):
                 issue = {"number": 5, "body": f"<!-- nightly-failure:{old}:step {step} -->"}
                 github = nightly(FakeGitHub([job(1, current, "failure", [(step, "failure")])],
                                             issues=[issue], logs={1: "it failed"}))
                 self.assertEqual((github.opened(), github.commented()), ([], [5]))
+
+    def test_the_split_web_checks_and_builds_keep_the_keys_they_had(self):
+        import yaml
+        jobs = yaml.safe_load((SCRIPT.parents[1] / ".github/workflows/pr.yml").read_text())["jobs"]
+        parts = jobs["checks"]["strategy"]["matrix"]["part"]
+        names = [jobs["checks"]["name"].replace("${{ matrix.part }}", part) for part in parts]
+        self.assertEqual({r.canonical_key(f"verify / {name}:step x") for name in names}, {"verify / web and desktop checks:step x"})
+        for build in ("build hided linux", "build web shell linux"):
+            self.assertEqual(r.canonical_key(f"verify / {jobs['web-build']['name']} / {build}:step x"), f"verify / web e2e / {build}:step x")
 
     def test_the_split_windows_lane_keeps_its_issues_under_the_one_lanes_key(self):
         old = "verify / windows check"
@@ -719,7 +729,7 @@ class NightlyFailures(unittest.TestCase):
     def test_the_rust_lanes_old_issue_closes_only_when_build_lint_and_every_shard_pass(self):
         lane = "verify / rust workspace"
         issue = {"number": 5, "body": f"<!-- nightly-failure:{lane}:hide-core runtime::tests::x -->"}
-        names = [f"{lane} / build tests", f"{lane} / lint", *(f"{lane} / tests {n}/3" for n in (1, 2, 3))]
+        names = [f"{lane} / build tests", f"{lane} / prepared tests", f"{lane} / lint", *(f"{lane} / tests {n}/3" for n in (1, 2, 3))]
         for index in range(len(names)):
             for conclusion in ("success", "failure", "cancelled", "skipped"):
                 with self.subTest(job=names[index], conclusion=conclusion):

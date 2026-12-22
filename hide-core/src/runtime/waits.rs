@@ -25,23 +25,19 @@ use serde_json::{Value, json};
 use super::Runtime;
 use super::mission_outside::{Found, Watch};
 use crate::delivery::Actor;
+use crate::minute::minute_ms;
 use crate::waits::{
     AGENT_WAIT_LIMIT, InputRefusal, MACHINE_WAIT_LIMIT, OwnedWait, WaitInput, WaitOutcome,
     WaitOwner, WaitTarget,
 };
 
-/// How often the tick passes deadlines and looks at the followed projects;
-/// the coordinator's tick runs every 250 ms.
-const TICK_EVERY_MS: u64 = 10_000;
+/// How often in a minute the tick passes deadlines and looks at the followed
+/// projects, so every 10 s; the coordinator's tick runs every 250 ms.
+const TICKS_PER_MINUTE: u64 = 6;
 
 /// A deadline's seven days, given to a waiting node from before deadlines
 /// at the first read of this build (D-19).
 const DEFAULT_WAIT_MS: u64 = crate::waits::DEFAULT_WAIT_MINUTES as u64 * 60_000;
-
-/// The least time between two waits on free memory met on one machine
-/// (operator decision D1, mission-151): the step the first starts has a
-/// minute to take its memory before the next is let go.
-pub(crate) const MEMORY_RELEASE_EVERY_MS: u64 = 60_000;
 
 /// One wait on free memory in its machine's line, an agent's or a waiting
 /// node's (D1): ordered by when it started, then by what it is.
@@ -149,15 +145,15 @@ struct PaneCheckout<'a> {
 }
 
 impl Runtime {
-    /// The core's wait clock (D-11, D-12): every `TICK_EVERY_MS` it passes
-    /// deadlines, ends the waits of agents that ended, judges the book's
+    /// The core's wait clock (D-11, D-12): `TICKS_PER_MINUTE` times a minute it
+    /// passes deadlines, ends the waits of agents that ended, judges the book's
     /// targets and looks again at the followed projects whose look is due.
     /// It runs with no window attached.
     pub(crate) fn tick_waits(&mut self, now: u64) -> bool {
         if now < self.missions.waits_next_tick_unix_ms {
             return false;
         }
-        self.missions.waits_next_tick_unix_ms = now.saturating_add(TICK_EVERY_MS);
+        self.missions.waits_next_tick_unix_ms = now.saturating_add(minute_ms() / TICKS_PER_MINUTE);
         // Every agent wait's end counts one more in the store's sequence,
         // whichever pass below ended it.
         let ends_before = self.snapshot.ui_state.waits.seq;
@@ -619,7 +615,7 @@ impl Runtime {
                 .get(&machine)
                 .copied()
                 .unwrap_or(floor);
-            let rested = now.saturating_sub(last) >= MEMORY_RELEASE_EVERY_MS;
+            let rested = now.saturating_sub(last) >= minute_ms();
             if !rested {
                 continue;
             }

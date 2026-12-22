@@ -7,13 +7,11 @@
 // parts (`ThreadLines`, `DeskChat`), read here by the desktop's marks. A bot with no `conversation` is an older computer's, whose
 // room is its list of posts (contract B25).
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./appImport";
 import { pr, project } from "./prFixture";
 import type { PhoneAgent, PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import type { DeskAgent } from "../snapshot";
-import { openPairing, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, openPairing, pageRoot } from "./testPage";
 import { notice } from "../../test/notices";
 
 // Talk mode is hidden in the product for now (`TALK_OFFERED`, operator 2026-12-20); the phone's talk tests keep it offered.
@@ -331,14 +329,13 @@ async function connect(fakeTimers = false, hello: { thread_look?: boolean; attac
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.useFakeTimers({ toFake: fakeTimers ? ["Date", "setTimeout", "clearTimeout"] : ["Date"], now: NOW });
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const store = await import("./store");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await openPairing(connection);
   // The sockets this test's app opened, each read by its own handle.
   const opened: FakeSocket[] = [];
@@ -390,7 +387,7 @@ async function connect(fakeTimers = false, hello: { thread_look?: boolean; attac
   }).then(() => container.remove()) };
 }
 
-importAppFirst(FakeSocket);
+importPhoneApp();
 
 /** Where a scroller of the page was put, read from the `scrollTop` it was given over content `scrollHeight` 900 px tall. */
 function scrollPlaces(): number[] {
@@ -405,10 +402,6 @@ const ADDRESS = location.href;
 
 afterEach(() => {
   history.replaceState(null, "", ADDRESS);
-  // Each test loads the app again, whose text views add their styles to the page's one set once more (style-mod, which keeps it on the
-  // document): left there, they slow every `getComputedStyle` of the tests after, the last ones past their limit on a small machine.
-  for (const key of Object.getOwnPropertySymbols(document)) if (key.description === "styleSet") Reflect.deleteProperty(document, key);
-  document.head.replaceChildren();
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -433,7 +426,7 @@ it("stands a bot's question among 내 차례's agent rows by when it asked, as t
   }
 });
 
-it("folds a read bot question with 쉬는 중's folded rows, as the desktop does, and stands it among them once opened", async () => {
+it("stands a read bot question among 쉬는 중's rows, and folds it with them", async () => {
   const { q, all, serve, click, unmount } = await connect();
   try {
     const resting = (pane: string, at: number): PhoneAgent => ({ device_id: "local", pane_id: pane, root_pane_id: pane, group: "seen", mark: "quiet", wait: null, descendants_working: 0, agent_kind: "claude", title: pane, place: null, device_label: null, changed_at_unix_ms: at, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false, turn: { rested_start_unix_ms: at } as PhoneAgent["turn"] });
@@ -443,14 +436,14 @@ it("folds a read bot question with 쉬는 중's folded rows, as the desktop does
     await serve({ type: "notices", items: [notice("bot_thread_read_question", { kind: "bot", device: "local", bot: read.bot, thread: read.thread }, "seen")], omitted: 0, needs_you: 0 });
     await click('[data-phone-tab="agents"]');
     const group = () => q('[data-phone-group="seen"]')!;
-    // The group's head counts what it did; the fold holds the question with the two rows.
+    // The group's head counts the question with the two rows.
     expect(group().querySelector("[data-phone-group-count]")!.textContent).toBe("3");
-    expect(group().querySelector("[data-phone-bot-ask]")).toBeNull();
-    expect(group().querySelector("[data-phone-fold]")!.textContent).toContain("3");
-    await click('[data-phone-group="seen"] [data-phone-fold]');
     const order = [...group().querySelectorAll<HTMLElement>("[data-phone-row], [data-phone-bot-ask]")].map((row) => row.getAttribute("data-phone-row") ?? row.getAttribute("data-phone-bot-ask"));
     expect(order).toEqual(["local|w1:p1", read.id, "local|w1:p2"]);
-    expect(all('[data-phone-group="seen"] [data-phone-fold]')).toHaveLength(0);
+    await click('[data-phone-group="seen"] [data-phone-fold]');
+    expect(all('[data-phone-group="seen"] :is([data-phone-row], [data-phone-bot-ask])')).toHaveLength(0);
+    expect(group().querySelector("[data-phone-group-count]")!.textContent).toBe("3");
+    await click('[data-phone-group="seen"] [data-phone-fold]');
   } finally {
     await unmount();
   }
@@ -1286,7 +1279,7 @@ it("stands a thread's results under the reply that opened them, opens each and c
   vi.stubGlobal("indexedDB", new IDBFactory());
   const { q, all, serve, click, answer, unmount } = await connect();
   const { keepLook, listKept } = await import("./keptStore");
-  const { TEST_QR } = await import("./pairingPage");
+  const { pageQr } = await import("./testPage");
   const clicked: string[] = [];
   const sent = () => (FakeSocket.instances.at(-1)!.sent as Record<string, unknown>[]);
   try {
@@ -1315,7 +1308,7 @@ it("stands a thread's results under the reply that opened them, opens each and c
     expect(sent().at(-1)).toMatchObject({ type: "look_seen", thread: 12, view_id: "v2" });
     expect(q("[data-phone-viewing]")).toBeNull();
     // Its sessions closed them all: the row says so, and the copy this phone kept goes with the rows.
-    const by = { room: TEST_QR.room, credential: "phone-credential" };
+    const by = { room: pageQr().room, credential: "phone-credential" };
     await keepLook(by, { scope: { thread: 12 }, row: plan, content: { state: "text", markdown: false, text: "plan", truncated: false }, at: Date.now() });
     expect(await listKept(by)).toHaveLength(1);
     await serve({ ...BOTS, rows: [row(12)] } as ServerFrame);

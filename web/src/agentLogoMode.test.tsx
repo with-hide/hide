@@ -52,16 +52,15 @@ it("draws the provider logo when shown, with the owl as its badge on a row that 
 });
 
 it("wears an automation's mark in the logo's place while hidden and on the logo when shown, before an owl or a badge", () => {
-  const run = (automation: "repeat" | "once") => renderToStaticMarkup(<AgentRowMark kind="claude" automation={automation} hideAi="sidebar" bot="helper" profile="work" />);
+  const run = () => renderToStaticMarkup(<AgentRowMark kind="claude" automation hideAi="sidebar" bot="helper" profile="work" />);
   withMode("hidden");
-  expect(run("repeat")).toContain('data-automation-mark="repeat"');
-  expect(run("once")).toContain('data-automation-mark="once"');
-  expect(run("once")).not.toContain("data-hide-mark");
-  expect(run("once")).not.toContain("data-agent-mark");
+  expect(run()).toContain('data-automation-mark');
+  expect(run()).not.toContain("data-hide-mark");
+  expect(run()).not.toContain("data-agent-mark");
   withMode("shown");
-  expect(run("once")).toContain('data-agent-mark="claude"');
-  expect(run("once")).toContain('data-automation-mark="once"');
-  expect(run("once")).not.toContain("data-hide-ai-badge");
+  expect(run()).toContain('data-agent-mark="claude"');
+  expect(run()).toContain('data-automation-mark');
+  expect(run()).not.toContain("data-hide-ai-badge");
 });
 
 it("draws the logo while the Agents hold is revealed and not for the devices hold", () => {

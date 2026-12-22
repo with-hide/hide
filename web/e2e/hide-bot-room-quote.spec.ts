@@ -47,7 +47,7 @@ test("a thread line's 인용해 말하기 quotes its last reply over the convers
     await expect(page.locator("[data-hide-bot-thread='1']")).toBeVisible();
 
     // The menu: 인용해 말하기 where 대화창에 @로 넣기 stood, its press quoting thread 1's last reply over the conversation's box;
-    // ↻ 반복하기 stands right after 열기 (round-3, mission-169).
+    // 반복하기 stands right after 열기 (round-3, mission-169).
     await room.locator("[data-desk-thread-menu='1']").click({ button: "right" });
     const items = page.locator("[data-menu-item]");
     await expect(items).toHaveCount(10);

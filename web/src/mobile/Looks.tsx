@@ -5,7 +5,7 @@
 
 import { StatusMark } from "../components/status-mark";
 import { AppWindowIcon, ChevronLeftIcon, ChevronRightIcon, FileDiffIcon, FileIcon, FileKeyIcon, FileLockIcon, FileTextIcon, FileWarningIcon, FileXIcon, GlobeIcon, ImageIcon, LaptopIcon, Loader2Icon, MonitorOffIcon, RefreshCwIcon } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Elapsed, useElapsed } from "../components/elapsed";
 import { Button } from "../components/ui/button";
 import { RowButton } from "../components/ui/row-button";
@@ -17,6 +17,7 @@ import { closeLook, openPublic, pageLook, pressLook, refreshLook, retryLook } fr
 import { ChangesBody, Counts } from "./LookChanges";
 import { lookPlace, type LookPlace } from "./lookPages";
 import { OfflineText } from "./OfflineText";
+import { useKeptTop } from "./keptTop";
 import { PageHead } from "./layout";
 import { renderMarkdown } from "./markdown";
 import { deviceNameOf, splitLooks, type LookKind, type LookRow } from "./protocol";
@@ -202,22 +203,13 @@ function lookLabel(t: ReturnType<typeof useInterfaceTranslation>["t"], row: Look
   return [row.unseen ? t("mobile.look.notSeen") : null, row.name, word].filter(Boolean).join(", ");
 }
 
-/** Where the list was scrolled when a View was opened from it, so its back returns to the same rows; one list is on screen at a time. */
-let listTop: { key: string; top: number } | null = null;
-
 /** The list: 안 본 것 and 본 것, each with its rows; nothing is drawn until hided has listed the Views (B12). */
 export function LooksList({ looks, scrollKey }: { looks: Looks | null; /** Whose list it is, by which its scroll place is kept while one of its Views is open. */ scrollKey: string }) {
   const { t } = useInterfaceTranslation();
-  const box = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (!element) return undefined;
-    if (listTop?.key === scrollKey) element.scrollTop = listTop.top;
-    return () => { listTop = { key: scrollKey, top: element.scrollTop }; };
-  }, [scrollKey]);
+  const box = useKeptTop<HTMLDivElement>(`looks:${scrollKey}`, { whole: looks !== null });
   const parts = useMemo(() => splitLooks(looks?.rows ?? []), [looks]);
   return (
-    <div ref={box} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg pb-md" data-phone-looks={looks ? looks.rows.length : "loading"}>
+    <div ref={box} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg pb-md" data-phone-scroller="" data-phone-looks={looks ? looks.rows.length : "loading"}>
       {!looks ? <p className="pt-md text-body text-muted-foreground">{t("mobile.loading")}</p> : null}
       <LookGroup id="unseen" title={t("mobile.look.unseen", { count: parts.unseen.length })} rows={parts.unseen} />
       <LookGroup id="seen" title={t("mobile.look.seen", { count: parts.seen.length })} rows={parts.seen} />

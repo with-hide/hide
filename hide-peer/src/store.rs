@@ -69,6 +69,21 @@ fn load<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
     }
 }
 
+/// Refuses a record a newer build wrote: what this one does not know in it
+/// would go with the next save.
+fn of_this_build(path: &Path, version: u32, newest: u32) -> io::Result<()> {
+    if version <= newest {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "{} is version {version}, this build reads up to {newest}",
+            path.display()
+        ),
+    ))
+}
+
 fn save<T: Serialize>(path: &Path, record: &T) -> Result<(), StoreError> {
     let bytes = serde_json::to_vec_pretty(record).map_err(io::Error::other)?;
     if bytes.len() > MAX_STORE_BYTES {
@@ -223,7 +238,8 @@ fn remembered(stone: &Tombstone, now_unix_ms: u64) -> bool {
 
 impl Grants {
     pub fn open(path: PathBuf) -> io::Result<Self> {
-        let record = load(&path)?;
+        let record: GrantsRecord = load(&path)?;
+        of_this_build(&path, record.version, VERSION)?;
         Ok(Self { path, record })
     }
 
@@ -695,6 +711,7 @@ pub struct Known {
 impl Known {
     pub fn open(path: PathBuf) -> io::Result<Self> {
         let mut record: KnownRecord = load(&path)?;
+        of_this_build(&path, record.version, KNOWN_VERSION)?;
         if record.version < KNOWN_VERSION {
             switched_names_chosen(&mut record);
         }
@@ -1067,6 +1084,30 @@ mod tests {
             Grants::open(path).err().unwrap().kind(),
             io::ErrorKind::InvalidData
         );
+    }
+
+    /// What a newer build wrote reads here with parts missing, and the next
+    /// save would drop them: it is refused as a damaged one is.
+    #[test]
+    fn a_record_a_newer_build_wrote_is_refused_and_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("record.json");
+        for (version, readable) in [(1, true), (2, false), (3, false)] {
+            let bytes = format!(r#"{{"version":{version},"grants":[],"later":["kept"]}}"#);
+            std::fs::write(&path, &bytes).unwrap();
+            assert_eq!(Grants::open(path.clone()).is_ok(), readable, "{version}");
+            assert_eq!(Known::open(path.clone()).is_ok(), version <= 2, "{version}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
+        }
+    }
+
+    /// A record there that cannot be opened is no empty record either: here a
+    /// folder in its place, which no system reads as a file.
+    #[test]
+    fn a_record_that_cannot_be_opened_is_an_error_not_an_empty_store() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Grants::open(dir.path().to_owned()).is_err());
+        assert!(Known::open(dir.path().to_owned()).is_err());
     }
 
     #[test]

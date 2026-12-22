@@ -1,4 +1,5 @@
 //! Immutable semantic sections shared by transports and internal readers.
+use super::rest_patch::RestPatch;
 use super::*;
 use serde::ser::SerializeMap;
 
@@ -61,7 +62,8 @@ macro_rules! wire_key {
 }
 
 /// Each field has one semantic replacement and one stamp. This is a fixed
-/// projection of the supported snapshot, not a row-patch protocol.
+/// projection of the supported snapshot; the rows inside a field are the
+/// patch's ([`RestPatch`]).
 macro_rules! section {
     // A section that carries its snapshot whole. Naming every field of the
     // snapshot makes one the section does not list a compile error, where
@@ -96,37 +98,47 @@ macro_rules! section {
                 $(revision = revision.max(self.$group.revision());)*
                 revision
             }
-            fn write<S: serde::Serializer>(&self, serializer: S, have: u64, legacy: bool) -> Result<S::Ok, S::Error> {
+            fn write<S: serde::Serializer>(&self, serializer: S, have: u64, form: RestForm) -> Result<S::Ok, S::Error> {
                 let mut map = serializer.serialize_map(None)?;
                 $(if self.$field.revision > have {
-                    // A legacy complete rest omitted an absent Workspace.
-                    if !(legacy && self.legacy_omit(wire_key!($field $($wire)?))) {
+                    if !self.omits(wire_key!($field $($wire)?), form) {
                         map.serialize_entry(wire_key!($field $($wire)?), self.$field.value.as_ref())?;
                     }
                 })*
                 $(if self.$group.revision() > have {
-                    map.serialize_entry(stringify!($group), &SectionWire { section: &self.$group, have, legacy })?;
+                    map.serialize_entry(stringify!($group), &SectionWire { section: &self.$group, have, form })?;
                 })*
                 map.end()
             }
         }
         impl Serialize for $name {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                self.write(serializer, 0, false)
+                self.write(serializer, 0, RestForm::Fields)
             }
         }
         impl Serialize for SectionWire<'_, $name> {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                self.section.write(serializer, self.have, self.legacy)
+                self.section.write(serializer, self.have, self.form)
             }
         }
     }
 }
 
+/// How a reader takes `rest`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RestForm {
+    /// Every field, by a reader that never negotiated.
+    Legacy,
+    /// The changed fields, each whole.
+    Fields,
+    /// The changed fields but those a [`RestPatch`] beside them carries.
+    Rows,
+}
+
 struct SectionWire<'a, T> {
     section: &'a T,
     have: u64,
-    legacy: bool,
+    form: RestForm,
 }
 
 section!(whole NavigatorSections, NavigatorSnapshot, s, {
@@ -234,33 +246,35 @@ section!(RestSections, Snapshot, s, {
 pub struct RestWire<'a> {
     pub rest: &'a RestSections,
     pub have_revision: u64,
-    pub legacy: bool,
+    pub form: RestForm,
 }
 
 impl Serialize for RestWire<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.rest.write(serializer, self.have_revision, self.legacy)
+        self.rest.write(serializer, self.have_revision, self.form)
     }
 }
 
 impl RestSections {
-    fn legacy_omit(&self, field: &str) -> bool {
-        (field == "workspace_view" && self.workspace_view.is_none())
-            || (field == "desk_view" && self.desk_view.is_none())
+    fn omits(&self, field: &str, form: RestForm) -> bool {
+        // A legacy complete rest omitted an absent Workspace.
+        form == RestForm::Legacy
+            && (field == "workspace_view" && self.workspace_view.is_none()
+                || field == "desk_view" && self.desk_view.is_none())
     }
 }
 impl NavigatorSections {
-    fn legacy_omit(&self, _: &str) -> bool {
-        false
+    fn omits(&self, field: &str, form: RestForm) -> bool {
+        form == RestForm::Rows && RestPatch::carries(field)
     }
 }
 impl TerminalSections {
-    fn legacy_omit(&self, _: &str) -> bool {
+    fn omits(&self, _: &str, _: RestForm) -> bool {
         false
     }
 }
 impl StatusSections {
-    fn legacy_omit(&self, _: &str) -> bool {
-        false
+    fn omits(&self, field: &str, form: RestForm) -> bool {
+        form == RestForm::Rows && RestPatch::carries(field)
     }
 }

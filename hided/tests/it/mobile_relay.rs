@@ -21,6 +21,119 @@ pub(crate) type Device = WebSocketStream<TcpStream>;
 type Shell = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const GUARD: Duration = Duration::from_secs(20);
 
+/// What reads one JSON frame at a time: a window's socket, or a phone's
+/// session. `None` once it closed or went quiet for 15 s.
+pub(crate) trait Frames {
+    async fn frame(&mut self) -> Option<Value>;
+}
+
+pub(crate) async fn next_frame(socket: &mut impl Frames) -> Option<Value> {
+    socket.frame().await
+}
+
+/// A phone on the direct door or a relay: the room its QR names, then the
+/// Noise session against the key in that QR, as the phone app opens it.
+pub(crate) struct Phone {
+    socket: Shell,
+    session: Session,
+    /// The messages it read, which an `ack` counts.
+    received: u64,
+}
+
+impl Phone {
+    /// Joins the room at `url`, the door's or a relay's.
+    pub(crate) async fn open_at(
+        url: &str,
+        qr: &PairingQr,
+        headers: &[(&'static str, &str)],
+    ) -> Self {
+        let mut request = url.into_client_request().unwrap();
+        for (name, value) in headers {
+            request.headers_mut().insert(*name, value.parse().unwrap());
+        }
+        let mut socket = tokio_tungstenite::connect_async(request)
+            .await
+            .expect("the road opens")
+            .0;
+        let join = ClientMessage::Phone {
+            version: 1,
+            room: qr.room.clone(),
+        };
+        socket
+            .send(Message::Text(join.encode().unwrap().into()))
+            .await
+            .unwrap();
+        let Some(Ok(Message::Text(text))) = socket.next().await else {
+            panic!("the join is answered");
+        };
+        let ServerMessage::Joined { connection, .. } = ServerMessage::decode(&text).unwrap() else {
+            panic!("joined, not {text}");
+        };
+        let public: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(&qr.noise_key)
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let mut session = Session::initiator(&public, connection).unwrap();
+        socket
+            .send(Message::Binary(session.write_handshake().unwrap().into()))
+            .await
+            .unwrap();
+        let Some(Ok(Message::Binary(bytes))) = socket.next().await else {
+            panic!("the Noise response");
+        };
+        session.read_handshake(&bytes).unwrap();
+        Self {
+            socket,
+            session,
+            received: 0,
+        }
+    }
+
+    /// Confirms every message read so far, as the phone app does once it was
+    /// refused.
+    pub(crate) async fn confirm(&mut self) {
+        let ack = json!({"type": "ack", "received": self.received});
+        self.try_send(ack).await.unwrap();
+    }
+
+    pub(crate) async fn try_send(&mut self, message: Value) -> Result<(), String> {
+        let frames = self
+            .session
+            .send_message(message.to_string().as_bytes())
+            .map_err(|error| format!("{error:?}"))?;
+        for frame in frames {
+            self.socket
+                .send(Message::Binary(frame.into()))
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+impl Frames for Phone {
+    async fn frame(&mut self) -> Option<Value> {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(15), self.socket.next()).await {
+                Ok(Some(Ok(Message::Binary(bytes)))) => {
+                    if let Some(plain) = self.session.recv_message(&bytes, 0).ok()? {
+                        self.received += 1;
+                        return serde_json::from_slice(&plain).ok();
+                    }
+                }
+                Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Err(_) => return None,
+                Ok(Some(Ok(_))) => {}
+                Ok(Some(Err(_))) => return None,
+            }
+        }
+    }
+}
+
+pub(crate) async fn send_phone(socket: &mut Phone, message: Value) {
+    socket.try_send(message).await.unwrap();
+}
+
 fn env(at: &Path, port: u16) -> hided::env::Env {
     let mut env = hided::env::load_from(|key| match key {
         "HOME" | "USERPROFILE" => Some(at.to_string_lossy().into_owned()),
@@ -206,14 +319,25 @@ async fn send(device: &mut Device, phone: &mut Session, message: Value) {
     }
 }
 async fn receive(device: &mut Device, phone: &mut Session, kind: &str) -> Value {
+    receive_counting(device, phone, kind, &mut 0).await
+}
+/// `receive`, adding every message it read to `received`, as an `ack` counts
+/// them.
+async fn receive_counting(
+    device: &mut Device,
+    phone: &mut Session,
+    kind: &str,
+    received: &mut u64,
+) -> Value {
     loop {
         let Some(Message::Binary(bytes)) = next(device).await else {
             panic!("encrypted {kind}");
         };
-        let received = phone
+        let message = phone
             .recv_message(&bytes, 0)
             .unwrap_or_else(|error| panic!("waiting for {kind}: {error:?}"));
-        if let Some(plain) = received {
+        if let Some(plain) = message {
+            *received += 1;
             let frame: Value = serde_json::from_slice(&plain).unwrap();
             if frame["type"] == kind {
                 return frame;
@@ -368,12 +492,11 @@ async fn relay_pairs_encrypts_reconnects_revokes_and_stops() {
         json!({"client_kind":"phone","token":paired["credential"]}),
     )
     .await;
-    receive(&mut device, &mut second, "agents").await;
     // A connection's first list is followed by the missions, pull request, automations and bots frames, so they are read before the next message is judged.
-    receive(&mut device, &mut second, "missions").await;
-    receive(&mut device, &mut second, "prs").await;
-    receive(&mut device, &mut second, "automations").await;
-    receive(&mut device, &mut second, "bots").await;
+    let mut read = 0;
+    for kind in ["agents", "missions", "prs", "automations", "bots"] {
+        receive_counting(&mut device, &mut second, kind, &mut read).await;
+    }
     // Socket teardown must retain the already applied reply's request record.
     assert!(matches!(
         running.mobile.reserve_input(phone_id, "lost-answer"),
@@ -389,8 +512,20 @@ async fn relay_pairs_encrypts_reconnects_revokes_and_stops() {
         json!({"phone_id":paired["phone_id"]}),
     )
     .await;
+    // The phone reads why and says so, as its app does.
+    assert_eq!(
+        receive_counting(&mut device, &mut second, "refused", &mut read).await["reason"],
+        "revoked"
+    );
+    send(
+        &mut device,
+        &mut second,
+        json!({"type": "ack", "received": read}),
+    )
+    .await;
     closed(&mut device, 1).await;
-    // With no phone left and no QR asked for, the relay link goes.
+    // With no phone left to let in or to tell and no QR asked for, the relay
+    // link goes.
     state(&mut shell, |s| s["relay"]["state"] == "off").await;
     assert!(matches!(
         next(&mut device).await,
@@ -405,6 +540,80 @@ async fn relay_pairs_encrypts_reconnects_revokes_and_stops() {
             .await
             .is_err()
     );
+    running.stop();
+}
+
+/// A phone revoked while its app was closed hears so when it dials again
+/// (operator 2026-12-22): the relay link outlives the last phone until then,
+/// over a restart too. With no link the relay answers that no computer is
+/// there, which the phone reads as this one being switched off. The relay is
+/// the production one, whose close goes ahead of what it still holds for a
+/// phone: a computer that closed as it refused would cut the refusal off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_revoked_while_away_is_refused_when_it_dials_and_then_the_link_goes() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let relay =
+        hide_relay::Relay::new(hide_relay::limits::Limits::default(), None, |_| {}).unwrap();
+    let served = tokio::spawn(async move {
+        relay.serve(listener, std::future::pending()).await.unwrap();
+    });
+    let url = format!("ws://127.0.0.1:{port}/ws");
+    let dir = tempfile::tempdir().unwrap();
+    let running = hided::start_daemon(env(dir.path(), port)).await.unwrap();
+    let mut window = shell(&running).await;
+    event(&mut window, "mobile_show_code", json!({})).await;
+    let code = state(&mut window, |s| s["qr"].is_string()).await;
+    let qr = PairingQr::decode(code["qr"].as_str().unwrap()).unwrap();
+    let mut away = Phone::open_at(&url, &qr, &[]).await;
+    // It confirms what it reads, as the app does: the first lists sent all at
+    // once to a phone that does not can pass the relay's eight envelopes.
+    send_phone(
+        &mut away,
+        json!({"client_kind":"phone","pair":qr.code,"name":"iPhone","acks":true}),
+    )
+    .await;
+    let paired = next_frame(&mut away).await.unwrap();
+    assert_eq!(paired["type"], "paired", "{paired}");
+    drop(away);
+    state(&mut window, |s| s["phones"][0]["connected"] == false).await;
+    event(
+        &mut window,
+        "mobile_revoke",
+        json!({"phone_id":paired["phone_id"]}),
+    )
+    .await;
+    state(&mut window, |s| s["phones"] == json!([])).await;
+    drop(window);
+    running.mobile.shutdown().await;
+    running.stop();
+    drop(running);
+
+    let running = hided::start_daemon(env(dir.path(), port)).await.unwrap();
+    let mut window = shell(&running).await;
+    state(&mut window, |s| s["relay"]["state"] == "connected").await;
+    let dial = async || {
+        let mut back = Phone::open_at(&url, &qr, &[]).await;
+        send_phone(
+            &mut back,
+            json!({"client_kind":"phone","token":paired["credential"]}),
+        )
+        .await;
+        // The first and only thing it is sent: nothing opens for it.
+        assert_eq!(
+            next_frame(&mut back).await,
+            Some(json!({"type":"refused","reason":"revoked"}))
+        );
+        back
+    };
+    // A connection that ends without a word may never have carried the
+    // refusal, so the computer is still there when the phone dials again.
+    drop(dial().await);
+    let mut back = dial().await;
+    back.confirm().await;
+    assert_eq!(next_frame(&mut back).await, None);
+    state(&mut window, |s| s["relay"]["state"] == "off").await;
+    served.abort();
     running.stop();
 }
 

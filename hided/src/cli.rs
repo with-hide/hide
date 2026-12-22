@@ -2663,20 +2663,24 @@ fn await_core_link(state: &DaemonState) -> Result<(), ConnectError> {
 /// Tells the node daemon a window connects, which gives a core update
 /// that failed on the last connection this one's attempt.
 fn connect_again(state: &DaemonState) -> Result<(), String> {
+    ask_daemon(state, "/core-link/connect")
+        .map_err(|error| format!("the node did not take this connection: {error}"))
+}
+
+/// Asks the daemon `state` names for `path` with its token, for what is asked
+/// with no words and answered with none.
+fn ask_daemon(state: &DaemonState, path: &str) -> Result<(), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(HEALTH_REQUEST))
         .proxy(None)
         .build()
         .into();
     agent
-        .post(&format!(
-            "http://127.0.0.1:{}/core-link/connect",
-            state.port
-        ))
+        .post(&format!("http://127.0.0.1:{}{path}", state.port))
         .header("Authorization", &format!("Bearer {}", state.token))
         .send_empty()
         .map(|_| ())
-        .map_err(|error| format!("the node did not take this connection: {error}"))
+        .map_err(|error| error.to_string())
 }
 
 /// The resources folder of the desktop package `program` runs from, as the
@@ -3598,11 +3602,12 @@ fn still_the_daemon(state: &DaemonState) -> bool {
     }
 }
 
-/// Ends the daemon `state` names: SIGTERM and five seconds for its graceful
-/// stop, which ends its AI requests and provider processes, then SIGKILL.
-/// An error only when it is still alive after that.
+/// Ends the daemon `state` names: asks it to stop and gives its graceful stop,
+/// which ends its AI requests and provider processes and writes what its core
+/// has not saved yet, five seconds, then ends it. An error only when it is
+/// still alive after that.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
-fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
+pub(crate) fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     // A pid that is gone, or is another process now, has nothing to stop:
     // only the state is cleared.
     if !still_the_daemon(state) {
@@ -3611,7 +3616,7 @@ fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     }
     // A damaged state's pid names no daemon (the platform layer refuses it),
     // so the state is only cleared.
-    let asked = process::terminate(state.pid);
+    let asked = ask_to_stop(state);
     if asked.is_err_and(|error| error.kind() == io::ErrorKind::InvalidInput) {
         state_file::forget_daemon(state_dir, state.pid);
         return Ok(());
@@ -3624,7 +3629,12 @@ fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     }
     if still_the_daemon(state) {
         // The daemon leads its own group, so its provider processes go too.
+        // On Windows its jobs end those with it, and its tree holds the pane
+        // holders, which outlive it.
+        #[cfg(unix)]
         let _ = process::kill_tree(state.pid);
+        #[cfg(windows)]
+        let _ = process::terminate(state.pid);
         for _ in 0..20 {
             if !still_the_daemon(state) {
                 break;
@@ -3642,6 +3652,16 @@ fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     // started its own since, and its state and lock stay.
     state_file::forget_daemon(state_dir, state.pid);
     Ok(())
+}
+
+/// Asks the daemon `state` names to stop: SIGTERM, or on Windows, which has no
+/// signal to send, its `/stop`. One that does not take the question there (an
+/// earlier build's, or one that hangs) is ended at once.
+fn ask_to_stop(state: &DaemonState) -> io::Result<()> {
+    if cfg!(windows) && ask_daemon(state, "/stop").is_ok() {
+        return Ok(());
+    }
+    process::terminate(state.pid)
 }
 
 /// Runs the `hided` beside this CLI in this process's stead and ends with its

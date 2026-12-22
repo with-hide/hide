@@ -1,6 +1,6 @@
 //! An agent whose conversation Claude Code moved to its own background
-//! session, outside its pane (`/bg` or `←`, with-hide/hide#4066): Hide does
-//! not follow it there (operator decision 2026-12-16), so every answer reads
+//! session, outside its pane (`/bg` or `←`, with-hide/hide#4066): Hide types
+//! nothing for it there (operator decision 2026-12-16), so every answer reads
 //! it `background`, no letter reaches it, and it is reachable again once its
 //! session is taken up in its pane (docs/delivery/commands.md, An agent in
 //! its background).
@@ -13,6 +13,9 @@ use crate::delivery::answer::Runtime as Life;
 use crate::labels::overlay::LabelOverlay;
 use hide_session::turns::{TurnMark, WakeMark};
 
+/// The background session a [`moved`] conversation went on in.
+pub(in crate::runtime) const WENT_ON_IN: &str = "background-session";
+
 /// agent-3 runs in `w1:p3`; the tree's letter from agent-2 waits for it.
 const PANE: &str = "w1:p3";
 const AGENT: &str = "agent-3";
@@ -20,7 +23,11 @@ const EVERY: [&str; 5] = ["w1:p1", "w1:p2", "w1:p3", "w1:p4", "w5:p5"];
 
 /// The label overlay of a Claude Code pane whose session `session` was read
 /// to these records.
-pub(super) fn read_overlay(pane: &str, session: &str, marks: &[TurnMark]) -> LabelOverlay {
+pub(in crate::runtime) fn read_overlay(
+    pane: &str,
+    session: &str,
+    marks: &[TurnMark],
+) -> LabelOverlay {
     let mut turns = hide_session::turns::TurnTracker::default();
     for (offset, mark) in marks.iter().enumerate() {
         turns.fold(offset as u64 * 10, mark);
@@ -36,14 +43,17 @@ pub(super) fn read_overlay(pane: &str, session: &str, marks: &[TurnMark]) -> Lab
 }
 
 /// The records of a session whose conversation Claude Code moved to its
-/// background (`continued-in`), and, when `resumed`, then took up again in
-/// the pane (`claude --resume` writes its `SessionStart` hook's record).
-pub(super) fn moved(resumed: bool) -> Vec<TurnMark> {
+/// background, [`WENT_ON_IN`] (`continued-in`), and, when `resumed`, then
+/// took up again in the pane (`claude --resume` writes its `SessionStart`
+/// hook's record).
+pub(in crate::runtime) fn moved(resumed: bool) -> Vec<TurnMark> {
     let mut marks = vec![
         TurnMark::Prompt,
         TurnMark::Reply,
         TurnMark::Completed { turn: None },
-        TurnMark::ContinuedElsewhere,
+        TurnMark::ContinuedElsewhere {
+            session: WENT_ON_IN.to_owned(),
+        },
     ];
     if resumed {
         marks.push(TurnMark::Wake(vec![WakeMark::Boot]));

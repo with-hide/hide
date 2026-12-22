@@ -2,7 +2,7 @@
 """Which tests a pull request adds or changes, and how often the repeat lane runs them.
 
 A new test that fails one run in ten passes its own pull request nine times in
-ten, so the `repeat` lane (`.github/workflows/repeat.yml`) runs every test a
+ten, so the `repeat` lane (`repeat-count.yml` and `repeat-run.yml`, which `pr.yml` calls) runs every test a
 pull request adds or changes many times, with no retry: one failed run fails
 the lane. docs/TESTING.md, "Flaky tests", owns the policy and the reasons.
 
@@ -42,15 +42,13 @@ Two budgets, because a web test costs seconds and a unit or Rust test does not:
 * Web specs: `WEB_BUDGET_SECONDS` recorded test-seconds for the pull request,
   read from the Linux suite's duration table (`WEB_TABLE`, the one
   `scripts/e2e-shard.py` deals the web shards by; a test it does not know
-  weighs the table's median, as there). Only the repeat count uses the
-  reviewed caps in WEB_BUDGET_CAPS. One pass is the summed seconds of the
+  weighs the table's median, as there). One pass is the summed seconds of the
   tests `playwright test --list` names, and each test runs
   `clamp(floor(WEB_BUDGET_SECONDS / one pass), MIN_REPEAT, MAX_REPEAT)` times.
   The specs run on as many shards of `web-e2e.yml` as keep each one at
   `WEB_SHARD_SECONDS` of planned test time or less, at most `WEB_MAX_SHARDS`,
   dealt by `e2e-shard.py split`; when even `MIN_REPEAT` passes exceed the
-  budget they run `MIN_REPEAT` times anyway, on at most
-  `WEB_OVER_BUDGET_MAX_SHARDS` shards (`web_plan`).
+  budget they run `MIN_REPEAT` times anyway, on no more shards (`web_plan`).
 * Rust modules and the unit test files repeated on Linux: `BUDGET` test runs
   together. Each test runs `repeats(N)` times, N being those Rust and unit
   tests that will run, counted by the tools that run them (`vitest list`,
@@ -82,7 +80,8 @@ repeat, counts nothing and runs on one web shard, its Rust leg building and its
 units leg listing on the system it asked for.
 
 `select` is what `scripts/ci-plan.py` calls; the subcommands are what
-`repeat.yml` and `web-e2e.yml` call.
+`repeat-count.yml`, which chooses, `repeat-run.yml`, which runs the choice, and
+`web-e2e.yml` call.
 """
 import argparse
 import hashlib
@@ -114,12 +113,13 @@ _FLAKY_REPORT.loader.exec_module(flaky_report)
 BUDGET = 200
 # The web specs' budget, in the recorded seconds of one test run each.
 WEB_BUDGET_SECONDS = 2400
-WEB_SHARD_SECONDS = 600
-WEB_MAX_SHARDS = 4
-WEB_OVER_BUDGET_MAX_SHARDS = 6
+# A shard starts on the run's web builds, about six minutes in, so five
+# minutes of tests end the lane beside the suite's own shards; the budget over
+# it is the cap.
+WEB_SHARD_SECONDS = 300
+WEB_MAX_SHARDS = WEB_BUDGET_SECONDS // WEB_SHARD_SECONDS
 # The Linux suite's table, which a pull request's web repeat runs against.
 WEB_TABLE = "web/e2e/shard-durations.json"
-WEB_BUDGET_CAPS = Path(__file__).resolve().parents[1] / "web/e2e/repeat-budget-caps.json"
 MIN_REPEAT = 3
 MAX_REPEAT = 10
 # A hand run names its own repeat; this is the most it may ask for, so a typo
@@ -270,33 +270,24 @@ def web_plan(listing, table):
     missing = e2e_shard.missing_duration_note(tests, table, "the web duration table")
     if missing:
         print(f"::warning::{flaky_report.escape_data(missing)}", file=sys.stderr)
-    # A corrected duration can otherwise cut every test's repeat on a mixed
-    # change. Preserve reviewed count weights without understating shard load.
-    weights = e2e_shard.weights(tests, table)
-    one_pass = sum(weights.values())
-    caps = e2e_shard.read_table(WEB_BUDGET_CAPS)
-    if any(not math.isfinite(cap) or cap <= 0 for cap in caps.values()):
-        raise ValueError("web repeat budget caps must be positive finite seconds")
-    budget_pass = sum(min(seconds, caps.get(test, seconds)) for test, seconds in weights.items())
-    if budget_pass > 0:
-        times = max(MIN_REPEAT, min(MAX_REPEAT, math.floor(WEB_BUDGET_SECONDS / budget_pass)))
+    one_pass = sum(e2e_shard.weights(tests, table).values())
+    if one_pass > 0:
+        times = max(MIN_REPEAT, min(MAX_REPEAT, math.floor(WEB_BUDGET_SECONDS / one_pass)))
     else:
         # Tests the Linux lane only skips cost it nothing.
         times = MAX_REPEAT
-    most = WEB_MAX_SHARDS if budget_pass * times <= WEB_BUDGET_SECONDS else WEB_OVER_BUDGET_MAX_SHARDS
     candidates = []
     # No more groups than tests and no more parts than repeats: a shard with
     # no test or no run would prove nothing.
-    for groups in range(1, min(most, len(tests)) + 1):
+    for groups in range(1, min(WEB_MAX_SHARDS, len(tests)) + 1):
         heaviest_pass = max(e2e_shard.split(tests, table, groups)[1])
-        for parts in range(1, min(most // groups, times) + 1):
+        for parts in range(1, min(WEB_MAX_SHARDS // groups, times) + 1):
             heaviest = heaviest_pass * math.ceil(times / parts)
             fits = heaviest <= WEB_SHARD_SECONDS
             shards = groups * parts
             candidates.append(((0, shards, parts, heaviest) if fits else (1, heaviest, shards, parts), groups, parts, heaviest))
     _, groups, parts, heaviest = min(candidates)
-    return {"tests": len(tests), "seconds": round(one_pass, 1), "budget_seconds": round(budget_pass, 1),
-            "repeat": times, "shards": groups * parts,
+    return {"tests": len(tests), "seconds": round(one_pass, 1), "repeat": times, "shards": groups * parts,
             "parts": parts, "heaviest": round(heaviest, 1)}
 
 
@@ -379,11 +370,12 @@ def total_completed(paths, shards, repeat, parts, expected):
     return sum(done for done, _ in totals.values())
 
 
-def verdict(needs):
-    """A selected repeat leg must succeed and report completed test runs, each units leg its own."""
-    if needs["count"]["result"] != "success":
-        raise ValueError("choosing the repeat did not succeed")
-    outputs = needs["count"]["outputs"]
+def verdict(outputs, needs):
+    """A selected repeat leg must succeed and report completed test runs, each units leg its own.
+
+    `outputs` is what the count chose. A run whose count failed has none: it
+    never starts, and `pr.yml`'s `verify` fails a planned lane that was skipped.
+    """
     # The web specs repeat by their seconds budget, the Rust tests and the
     # counted units leg by their shared count.
     times = {"web": count_value(outputs["web-repeat"])}
@@ -1397,7 +1389,7 @@ def main():
     web_flaky_parser.add_argument("--kept", required=True, type=Path, help="where the listing without them is written")
     leave_out_parser = sub.add_parser("leave-out-list", help="the test list `--test-list-invert` reads, one `file › title` a line")
     leave_out_parser.add_argument("--tests", required=True, help="the JSON list of `file › title` tests left out")
-    sub.add_parser("verdict", help="fail unless every chosen repeat leg completed tests (NEEDS JSON)")
+    sub.add_parser("verdict", help="fail unless every chosen repeat leg completed tests (CHOICE and NEEDS JSON)")
     share_parser = sub.add_parser("shard-share", help="print `group/groups repeat` for one shard of a web repeat")
     share_parser.add_argument("--shard", required=True, help="CURRENT/TOTAL, one-based")
     share_parser.add_argument("--parts", required=True, type=int)
@@ -1431,7 +1423,7 @@ def main():
             write_outputs(decision)
             if os.environ.get("GITHUB_STEP_SUMMARY"):
                 with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-                    web = (f"{plan['tests']} ({plan['seconds']} s a pass, {plan['budget_seconds']} s for the count, "
+                    web = (f"{plan['tests']} ({plan['seconds']} s a pass, "
                            f"the heaviest of {plan['shards']} shards "
                            f"in {plan['parts']} repeat parts {plan['heaviest']} s)") if plan else "not counted"
                     summary.write(f"Tests counted: web={web}, "
@@ -1450,7 +1442,7 @@ def main():
             rust_archive(json.loads(args.plan), args.dir, nextest_packer)
             write_outputs({"rust-archived": "true"})
         elif args.command == "verdict":
-            verdict(json.loads(os.environ["NEEDS"]))
+            verdict(json.loads(os.environ["CHOICE"]), json.loads(os.environ["NEEDS"]))
             print("Every chosen repeat leg completed its tests.")
         elif args.command == "report":
             write_outputs({f"completed-{args.leg}" if args.leg else "completed": completed_runs(args.playwright, args.junit, args.manifest, args.planned)})

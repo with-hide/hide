@@ -11,6 +11,7 @@ import { receiveGuestCloseResult, refuseWaitingGuestCloses } from "./guestCloseC
 import { movesOperatorFocus, numbered } from "./operatorFocus";
 import { showProjectOpened } from "./opening";
 import { noteArrival, probeEnabled } from "./probe";
+import { RestPatchMismatch } from "./restPatch";
 import { useShellStore, type TerminalChunk } from "./store";
 import { frameKeysNotice } from "./errorNotice";
 import { useUiStore } from "./ui";
@@ -192,6 +193,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
           token,
           schema_version: 2,
           snapshot_format: "semantic-rest-v1",
+          rest_patch: true,
           client_kind: hostKind() === "electron" ? "desktop" : "web",
           // Another computer's screen whose window draws this machine's
           // browser displays says so, so an agent here may open one with no
@@ -317,7 +319,17 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
         const notice = frameKeysNotice(frame);
         if (notice) useUiStore.getState().showNotice(notice);
       }
-      const chunks = useShellStore.getState().applyFrame(frame);
+      let chunks: TerminalChunk[];
+      try {
+        chunks = useShellStore.getState().applyFrame(frame);
+      } catch (error) {
+        if (!(error instanceof RestPatchMismatch)) throw error;
+        // What this page holds is no state of the core: with no revision to name, the next connection is sent it whole.
+        useShellStore.getState().noteDiagnostic(error.message);
+        revision = 0;
+        ws.close();
+        return;
+      }
       revision = useShellStore.getState().revision;
       if (frame.type === "snapshot" || frame.type === "delta") revisionCore = announcedCore;
       terminalSequence = useShellStore.getState().terminalSequence;
