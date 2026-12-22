@@ -332,10 +332,19 @@ impl Runtime {
             // ended done, and its call is left (`desk_run_starts`).
             None => Some(RunTurnEnd::Done),
         };
+        // The operator's words that go on with the run wait for the sign-in
+        // or the process: it did not finish.
+        let goes_on = line.run.as_ref().is_some_and(|run| run.item == item)
+            && line.held()
+            && body
+                .queued
+                .first()
+                .is_some_and(|message| message.author.run().is_none());
         Some(match (ended, state) {
             (Some(RunTurnEnd::Failed), _) => AutomationTurn::Stopped(line.stopped),
             (Some(RunTurnEnd::Stopped), _) => AutomationTurn::Withdrawn,
             (_, Some(DeskThreadState::Asking)) => AutomationTurn::Asking,
+            (Some(RunTurnEnd::Done), _) if goes_on => AutomationTurn::Stopped(line.stopped),
             // What stopped the thread since is not this run's: its own turn
             // finished.
             (Some(RunTurnEnd::Done), Some(DeskThreadState::Done | DeskThreadState::Stopped)) => {
