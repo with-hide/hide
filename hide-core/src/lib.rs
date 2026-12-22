@@ -113,6 +113,8 @@ mod split_tree;
 mod start_claim;
 mod start_prompt;
 pub mod store_command;
+#[cfg(test)]
+mod stored_state_tests;
 pub mod suggestions;
 pub mod tasks;
 mod terminal_attachments;
