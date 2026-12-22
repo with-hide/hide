@@ -37,9 +37,11 @@ test("a turn's results open from its words in one viewer, page through a PDF and
   const place = async () => (await rows.first().boundingBox())!.y - (await box.boundingBox())!.y;
   const before = await place();
 
-  await rows.nth(1).tap();
+  // The first row stands whole in view, so the tap scrolls nothing.
+  await rows.first().tap();
   const pager = page.locator("[data-phone-look-pager]");
-  await expect(pager).toHaveAttribute("data-phone-look-pager", "2/4");
+  await expect(pager).toHaveAttribute("data-phone-look-pager", "1/4");
+  await page.locator('[data-phone-look-page="next"]').tap();
   await expect(page.locator('[data-phone-look-state="image"]')).toBeVisible();
   await page.locator('[data-phone-look-page="next"]').tap();
   await expect(page.locator("[data-phone-viewing]")).toHaveAttribute("data-phone-viewing", "checkout-quote.pdf");
