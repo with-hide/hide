@@ -179,6 +179,8 @@ export type BotDraft = {
   profile: string | null;
   project: string | null;
   words: string;
+  /** How it answers, the operator's own words alone, added to the default (mission-181); null from a core before it, which the window neither shows nor sends. */
+  answerStyle: string | null;
   memory: boolean;
   /** How many times bots may call each other in a talk of its room, 0 to 20 (PRD bot-to-bot-talk 3); null from a core before it, which the window neither shows nor sends. */
   talkLimit: number | null;
@@ -189,8 +191,8 @@ export const TALK_LIMIT_MAX = 20;
 export const TALK_LIMIT_DEFAULT = 6;
 
 /** A draft as the window first shows it: the bot's own settings, or a new bot's, which starts from the default bot's agent. */
-export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null; /** A new bot's count, where the core takes one (`desk.bot_talk`). */ talkLimit?: number | null }): BotDraft {
-  if (!bot) return { name: "", look: null, photo: { kind: "keep" }, ...start, profile: start.profile ?? null, project: null, words: "", memory: true, talkLimit: start.talkLimit ?? null };
+export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null; /** A new bot's count, where the core takes one (`desk.bot_talk`). */ talkLimit?: number | null; /** A new bot's answer style, empty where the core takes one (the default bot carries its own). */ answerStyle?: string | null }): BotDraft {
+  if (!bot) return { name: "", look: null, photo: { kind: "keep" }, ...start, profile: start.profile ?? null, project: null, words: "", answerStyle: start.answerStyle ?? null, memory: true, talkLimit: start.talkLimit ?? null };
   return {
     name: bot.name,
     look: bot.look_picked ? bot.look : null,
@@ -201,6 +203,7 @@ export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null
     profile: bot.profile ?? null,
     project: bot.project?.id ?? null,
     words: bot.words,
+    answerStyle: bot.answer_style ?? null,
     memory: bot.memory,
     talkLimit: bot.talk_limit ?? null,
   };
@@ -225,6 +228,7 @@ export function botEditOf(bot: DeskBot | null, draft: BotDraft, photoStage: stri
   if (!before || draft.profile !== before.profile) edit.profile = draft.profile;
   if (!before || draft.project !== before.project) edit.project = draft.project;
   if (!before || draft.words !== before.words) edit.words = draft.words;
+  if (draft.answerStyle !== null && (!before || draft.answerStyle !== before.answerStyle)) edit.answer_style = draft.answerStyle;
   if (!before || draft.memory !== before.memory) edit.memory = draft.memory;
   if (draft.talkLimit !== null && (!before || draft.talkLimit !== before.talkLimit)) edit.talk_limit = draft.talkLimit;
   return edit;

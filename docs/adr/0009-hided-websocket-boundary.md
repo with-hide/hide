@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-09-21
-- Code: `hided/src/server.rs`, `hided/src/server/`, `hided/src/node_panes.rs`, `hided/src/pane_auth.rs`, `contracts/hided-ws.schema.json`
+- Code: `hided/src/server.rs`, `hide-core/src/model/rest_patch.rs`, `hided/src/server/`, `hided/src/node_panes.rs`, `hided/src/pane_auth.rs`, `contracts/hided-ws.schema.json`
 
 ## Decision
 
@@ -11,10 +11,18 @@
 `hided` is the product daemon that owns one `hide-core::Core` on its creating thread.
 Axum workers send dispatch and snapshot commands over a channel; they never call `Core::create`, `dispatch_bytes`, `snapshot_delta`, `on_change` or drop the handle from another thread.
 It binds `127.0.0.1` only.
-The WebSocket handshake is the client's first JSON frame `{token, schema_version, snapshot_format?, have_revision?, have_terminal_sequence?, have_terminal_epoch?}`.
+The WebSocket handshake is the client's first JSON frame `{token, schema_version, snapshot_format?, rest_patch?, have_revision?, have_terminal_sequence?, have_terminal_epoch?}`.
 Schema 2 clients that request `snapshot_format: "semantic-rest-v1"` receive `rest_format: "semantic-rest-v1"` on snapshot payloads: a delta replaces only fields it carries, merging navigator, terminal and status by their direct fields, while arrays replace as complete ordered lists.
 Omission retains a value, `null` clears an optional value and an empty array or map clears a collection; `workspace_view` is explicitly null when absent in this format.
 Without the capability, schema 2 keeps the supported complete-rest delta, including the omitted absent `workspace_view`; an unknown format is refused with `schema_mismatch` before snapshot delivery.
+**Changed rows.** A window also sends `rest_patch: true`, and then the fields that carry a row per pane, project or device (`navigator.workspaces`, `agents`, `devices` and `agent_scope`, and `status.remote`) come as `rest_patch`, their changed rows and fields alone, while `rest` beside it leaves those fields out.
+It is a handshake field of its own and no second format, because a daemon from before it refuses a format it does not know and ignores a field it does not know; a client that sends none, and every reader inside hided, gets what it got before.
+Without it one agent starting or stopping sent about 560 KB several times over, and what the window spent on each stood in front of a wheel's answer.
+A patch (`hide-core/src/model/rest_patch.rs`) is the difference between the state the connection was last sent, which the connection keeps, and the current one, computed on the transport worker that encodes the frame: the runtime counts no rows and keeps no history, and work under its mutex is unchanged.
+Rows are told apart by their own id (`ROW_KEYS`), and their order travels only when rows came, went or moved; a list whose rows carry no such id is sent whole, so a missing key costs bytes and never a wrong row.
+A patch names the revision it follows (`base`); a window that holds another, or lacks a row the patch names, applies none of it, forgets its revision and connects again for a whole snapshot (`web/src/restPatch.ts`, `web/src/ws.ts`).
+A snapshot, and the first delta after a reconnect, carry those fields whole, since the state the client names is no longer held; the connection's patches follow from there.
+Rows a patch does not name keep their object in the window through any reorder, so a component memoized on its row draws only when that row changed.
 A mismatched token, Origin, or schema version, or a ninth concurrent window or tool (another machine's views have seats of their own, [Another machine's screen](0042-another-machines-screen.md#another-machines-screen)), is closed with a reason code (`invalid_token`, `origin_not_allowed`, `schema_mismatch`, `client_limit`) and a diagnostic log line.
 The web shell follows a new token in its address by retiring the previous socket's pending file reads with `socket_closed` and clearing its browser-comment state before opening the successor; the previous socket's late close cannot reject the successor's reads.
 After a valid handshake the daemon reads from the revision the client sent (`have_revision`, the cursor `Core::snapshot_delta_payload` takes), and then one delta frame per core notification burst.
@@ -70,6 +78,7 @@ If that allowance is full, hided records `pane.refused` with `control_full` and 
 A reply that fails records `control_unanswered` and closes its link too; dropping a job releases its permit on every exit path.
 Every caller turned away is a `pane.refused` record there with the node, the pane it named and the reason it read (B30): one hided refuses itself (`by: core`), and one the device's node refuses on its own, at its caller or stream cap included, which the node reports up the link (`NodeEvent::Refused`, `by: node`) with its fields cut to a bounded prefix, because a device's stderr reaches no log.
 Inside the core both credentials are one caller id in the pane slot (`workspace_control::Caller`): a pane id, or `checkout:<nonce>:<canonical path>`, so action retry records are per capability and no core query or action depends on which binding issued it.
+A Workspace command a coding agent's background session ran carries the session its own environment names, and hided hands the core `background:<session>:<proved caller id>` for it: the proved part alone resolves the Workspace, and the session, which nothing proves, only says whose the command's Views are ([An agent in its background](../delivery/commands.md#an-agent-in-its-background)).
 A desktop window's browser gateway acts as `gateway:<key>:<canonical path>`, one key per window, which resolves like a checkout caller; only whether its open comes forward reads the difference (`caller_stays_behind`).
 Each checkout-bound issuance and refusal is one `pane_auth` record in the diagnostics log with the device, checkout, reason, whether the credential was persistent, and at bootstrap the peer pid (a command's WebSocket carries none), never the caller's path or the reference bytes.
 Direct CLI calls own one-shot credentials and release them after their request, while repeated agent session starts in the same attested pane, or from the same checkout, reuse one reference until its pane ends or the eight-hour limit expires.
@@ -151,6 +160,7 @@ hided reads the receipt every 100 ms off the owner thread for up to 30 s (`PROJE
 Bare `hide` and that fallback hand the address to the system (`hide_node::opener::hand_to_system`: `open`, `xdg-open`, `ShellExecuteW`).
 `hide connect` is `hide open` for a host that loads the shell itself: the same discovery (the live daemon the state file names when it is this build, else one started and waited for), answered as one JSON line (`ok`, `url`, `port`, `pid`, or `reason` `start_failed`/`no_response`/`other_build` with `detail`, `state_refused` with the `file`, `core_newer` and `update_failed` with the `machine`, `core` and `app` builds) instead of a browser; `hide status --json` is the attach-only probe and never starts a daemon.
 Until its first role mounts, a daemon's seat holds `/health` and answers `/starting` at once with the step its start has reached (`seat`, `resume`, `core.state`, `core.herdr_import`, `core.engine`, `core.owner`, `core.services`, `core.mobile`, `core.roots`, then `mounted`; `node` for the node role) and how long it has stood there, and each step's length goes to the Logs file as `start.step` (`hided/src/seat.rs`).
+The seat answers `POST /stop` too, with the daemon's token and in every role, and the process then ends as it does on a stop signal: it is how `hide` stops a daemon on Windows, which has no signal to send ([ADR 0007](0007-daemon-lives-with-its-panes.md)).
 `hide connect` waits for the daemon it started while that daemon makes progress: a `/health` answer, or a later step on `/starting`, gives it ten seconds more, and ten seconds with neither is `no_response` naming the step it stood in; a start passes a fixed number of steps, so the wait stays bounded however slowly each runs (`hided/src/cli.rs`, `wait_started`).
 The desktop host allows up to 25 seconds for the whole discovery command before showing a retryable failure, so `hide connect`'s own refusal, which names the step, reaches it for any start that stood still before 15 s of progress; a first start right after a Windows install measured 1.4 to 1.9 s on the runner (#1515).
 The daemon leads its own process group, so an interrupt to the terminal job or host that ran the CLI never reaches it.

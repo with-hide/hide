@@ -3,11 +3,9 @@
 // B21, B22): the same strip, plan list, list-row count and wording as the
 // desktop, from the gate the Mac sends with each step.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./appImport";
 import type { PhoneMission, PhoneMissionNode, ServerFrame } from "./protocol";
-import { pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -53,14 +51,13 @@ async function connect(items: PhoneMission[]) {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const store = await import("./store");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await pairOn(connection);
   // This page's own socket, the only one: another would be a connection an earlier test left running.
   expect(FakeSocket.instances).toHaveLength(1);
@@ -83,7 +80,7 @@ async function connect(items: PhoneMission[]) {
   return { container, socket, serve, click, answers, connection, store, unmount };
 }
 
-importAppFirst(FakeSocket);
+importPhoneApp();
 
 afterEach(() => {
   vi.unstubAllGlobals();

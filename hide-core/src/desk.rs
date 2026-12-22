@@ -2516,6 +2516,7 @@ mod tests {
                 name: "Desk".into(),
                 profile: None,
                 thread: None,
+                proved_terminal: None,
             },
             1,
         );
@@ -2690,6 +2691,7 @@ mod tests {
             name: "release-state-session".into(),
             profile: None,
             thread: Some(1),
+            proved_terminal: None,
         };
         for folder in folders {
             let tag = folder.file_name().unwrap().to_string_lossy().into_owned();

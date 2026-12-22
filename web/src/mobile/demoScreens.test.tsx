@@ -21,6 +21,7 @@ const settle = (ms = 400) => act(async () => { await vi.advanceTimersByTimeAsync
 beforeAll(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", { escape: (value: string) => value });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.useFakeTimers();
   network = blockNetwork((name, value) => vi.stubGlobal(name, value), () => vi.unstubAllGlobals());
   window.history.replaceState(null, "", "/p/5/?demo=1");

@@ -246,6 +246,7 @@ impl Runtime {
             name: agent.identity_label.clone(),
             profile: self.launch_profile_of(agent),
             thread: None,
+            proved_terminal: None,
         })
     }
 
@@ -360,7 +361,8 @@ impl Runtime {
     /// A pane caller's `hide file open`, `hide diff open` or `hide browser
     /// open`, an outside file's included, marks the View
     /// it landed in. A checkout caller, and a pane with no agent, is nobody
-    /// (D-19), and the View is the operator's (PRD session-files D-28).
+    /// (D-19), and the View is the operator's (PRD session-files D-28). A
+    /// background session's is its own agent's ([`Runtime::view_caller`]).
     pub(super) fn stamp_control_opener(
         &mut self,
         key: &WorkspaceKey,
@@ -378,9 +380,36 @@ impl Runtime {
         ) {
             return;
         }
+        let proved = match Caller::parse(caller_id) {
+            Caller::Background { .. } => self.proved_scope(caller_id),
+            _ => None,
+        };
+        let viewer = self.view_caller(&key.0, &key.1, caller_id).into_owned();
+        if let (Caller::Background { proved, .. }, Caller::Checkout { .. }) =
+            (Caller::parse(caller_id), Caller::parse(&viewer))
+        {
+            // A checkout's id carries its folder, which no log names.
+            let pane = match Caller::parse(proved) {
+                Caller::Pane(pane) => Some(pane),
+                _ => None,
+            };
+            crate::diagnostic!(serde_json::json!({
+                "component": "view_feedback",
+                "kind": "opener.none",
+                "pane": pane,
+                "reason": "no_conversation",
+            }));
+        }
+        let caller_id = viewer.as_str();
         let opener = match Caller::parse(caller_id) {
-            Caller::Pane(pane) => self.opener_of_pane(pane),
-            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Desk { .. } => None,
+            Caller::Pane(pane) => self.opener_of_pane(pane).map(|opener| Opener {
+                proved_terminal: proved.map(|scope| scope.terminal_id),
+                ..opener
+            }),
+            Caller::Checkout { .. }
+            | Caller::Access { .. }
+            | Caller::Desk { .. }
+            | Caller::Background { .. } => None,
         };
         // An agent's open is for the operator to look at (PRD
         // unseen-agent-views D-06); nobody's is the operator's own, and a

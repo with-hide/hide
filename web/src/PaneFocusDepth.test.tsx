@@ -63,6 +63,7 @@ vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} proposeDimension
 vi.mock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
 vi.mock("@xterm/addon-unicode-graphemes", () => ({ UnicodeGraphemesAddon: class {} }));
 vi.mock("./terminalRenderer", () => ({ loadTerminalRenderer: () => null }));
+vi.mock("./composedText", () => ({ followComposition: () => ({ pending: false, sendEnded() {}, leave() {} }) }));
 
 const makePane = (id: string, label: string, device = "local"): PaneRow => ({
   device_id: device,

@@ -5,11 +5,9 @@
 // computer once, and what stays when the computer cannot be reached. No button
 // makes, edits or removes an automation.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./appImport";
 import type { PhoneAutomation, ServerFrame } from "./protocol";
-import { openPairing, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, openPairing, pageRoot } from "./testPage";
 import { notice } from "../../test/notices";
 
 /** The computer's notice list: its automations' items in the groups its core stands them in, 내 차례 counted as the core counts it. */
@@ -70,14 +68,13 @@ async function connect(automations: PhoneAutomation[] | null) {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const { patch } = await import("./store");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await openPairing(connection);
   // The sockets this test's app opened, read by their own handles: one a former test's app opens later is not this one's.
   const opened: FakeSocket[] = [];
@@ -129,7 +126,7 @@ async function connect(automations: PhoneAutomation[] | null) {
   }).then(() => container.remove()) };
 }
 
-importAppFirst(FakeSocket);
+importPhoneApp();
 
 afterEach(() => {
   vi.useRealTimers();
