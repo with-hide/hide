@@ -4124,6 +4124,7 @@ impl Runtime {
                         .unwrap_or_default();
                     self.draw_created_tab(super::drawn_ahead::ProvisionalTab {
                         workspace_id: Some(workspace_id),
+                        opened: None,
                         tab_id: tab_id.to_owned(),
                         pane_id: pane_id.clone(),
                         cwd: path.clone(),
@@ -5604,6 +5605,7 @@ impl Runtime {
                 {
                     self.draw_created_tab(super::drawn_ahead::ProvisionalTab {
                         workspace_id,
+                        opened: None,
                         tab_id: tab_id.clone(),
                         pane_id: pane_id.clone(),
                         cwd: cwd.clone(),
@@ -6698,6 +6700,13 @@ impl Runtime {
             if !temporary {
                 self.reset_terminal_projection(target_pane_id);
             }
+            // The worker read this session itself, so one the engine
+            // published earlier can still be applied after it: the project's
+            // first tab stays until a session lists it on its own.
+            let opened = outcome
+                .created_pane_id
+                .as_deref()
+                .and_then(|pane_id| Self::opened_project_tab(&outcome.session, pane_id));
             self.ingest_session_with_catalog(
                 Ok(outcome.session),
                 Some(session_sync::PrecomputedCatalog {
@@ -6707,6 +6716,9 @@ impl Runtime {
                     paths: outcome.paths,
                 }),
             );
+            if let Some(tab) = opened {
+                self.hold_created_tab(tab);
+            }
         } else {
             self.push_diagnostic(
                 "workspace.session.refresh_pending",
