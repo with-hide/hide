@@ -10,7 +10,11 @@
 //! Each save has a ticket, and an owner whose next step must not happen
 //! before a value is on disk waits for its ticket off the lock
 //! ([`Written::wait`]): the write that answers it may carry a newer value.
+//!
+//! A value whose write failed (a full disk) stays the latest one: the next
+//! save replaces it, and the file writes it once more as it is dropped.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -175,7 +179,8 @@ impl<T: Send + 'static> LatestFile<T> {
 }
 
 impl<T: Send + 'static> Drop for LatestFile<T> {
-    /// A save queued just before quitting reaches the disk first.
+    /// A save queued just before quitting reaches the disk first, and one
+    /// whose write failed is tried once more.
     fn drop(&mut self) {
         let worker = self
             .worker
@@ -190,6 +195,13 @@ impl<T: Send + 'static> Drop for LatestFile<T> {
                 "kind": format!("{}.save_join_failed", self.subject),
             }));
         }
+        write_latest(
+            &self.slot,
+            &self.path,
+            self.component,
+            self.subject,
+            self.encode,
+        );
     }
 }
 
@@ -212,13 +224,20 @@ fn write_latest<T>(
             }
         };
         let written = write(path, &value, encode);
-        {
+        let stopped = {
             let mut slot = shared.slot.lock().unwrap_or_else(PoisonError::into_inner);
             match &written {
                 Ok(()) => slot.written = slot.written.max(ticket),
                 Err(_) => slot.failed = slot.failed.max(ticket),
             }
-        }
+            // Kept unless a newer value came meanwhile, which is written now.
+            let stopped = written.is_err() && slot.latest.is_none();
+            if stopped {
+                slot.latest = Some(value);
+                slot.active = false;
+            }
+            stopped
+        };
         shared.ended.notify_all();
         if let Err(reason) = written {
             crate::diagnostic!(serde_json::json!({
@@ -227,6 +246,9 @@ fn write_latest<T>(
                 "path": path.to_string_lossy(),
                 "message": reason,
             }));
+        }
+        if stopped {
+            return;
         }
     }
 }
@@ -704,6 +726,7 @@ fn write<T>(
 
 /// A companion file uses the same private replacement as its root.
 pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    may_save(path)?;
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -730,18 +753,87 @@ pub(crate) fn keep_first_copy(path: &Path, bytes: &[u8]) -> Result<bool, String>
 
 /// Moves a store's file its loader could not read beside it, named with
 /// `now_unix_ms`, so the next save starts a new file and the unreadable one
-/// is kept for a person rather than written over. Where it went.
+/// is kept for a person rather than written over. Where it went. One that
+/// cannot be opened, as one another program locks, may be whole and is not
+/// moved.
 pub(crate) fn set_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String> {
+    std::fs::File::open(path).map_err(|error| format!("could not be opened: {error}"))?;
+    move_aside(path, now_unix_ms)
+}
+
+/// [`set_aside`] for a file its owner makes again from what it holds, so
+/// one that cannot be opened makes way too.
+pub(crate) fn move_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("has no file name")?;
     let aside = path.with_file_name(format!("{name}.unreadable-{now_unix_ms}"));
     if aside.try_exists().map_err(|error| error.to_string())? {
-        return Err("a preserved file already has this name".into());
+        return Err("could not be set aside: a preserved file has its name".into());
     }
     std::fs::rename(path, &aside).map_err(|error| format!("could not be set aside: {error}"))?;
     Ok(aside)
+}
+
+/// The files that still hold what this start could not use, by path: one it
+/// could not open, which may be whole and is read by the next start, or one
+/// it could not move. No save of this run replaces them ([`may_save`]).
+static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn held() -> std::sync::MutexGuard<'static, BTreeSet<PathBuf>> {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A store's file its loader could not use: why, and where the original was
+/// set aside, or why it stays in its place.
+#[derive(Debug)]
+pub(crate) struct Unread {
+    pub(crate) reason: String,
+    pub(crate) kept: Result<PathBuf, String>,
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the file {}; ", self.reason)?;
+        match &self.kept {
+            Ok(kept) => write!(f, "the original was kept at {}", kept.display()),
+            Err(why) => write!(
+                f,
+                "it {why}, so it stays in its place and nothing is saved over it until Hide starts again"
+            ),
+        }
+    }
+}
+
+/// The value `decode` reads from the store's file at `path`, `None` when
+/// there is no file. One whose content is not of this build is set aside
+/// before the caller starts with its defaults, so no later save replaces it;
+/// one that could not be opened may be whole and is left for the next start.
+pub(crate) fn read_or_set_aside<T>(
+    path: &Path,
+    cap: u64,
+    decode: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Result<Option<T>, Unread> {
+    held().remove(path);
+    let read = read_capped(path, cap).and_then(|bytes| bytes.map(|b| decode(&b)).transpose());
+    read.map_err(|reason| {
+        let kept = set_aside(path, crate::links::now_ms());
+        if kept.is_err() {
+            held().insert(path.to_owned());
+        }
+        Unread { reason, kept }
+    })
+}
+
+/// Refuses a save over what this start could not use ([`HELD`]).
+pub(crate) fn may_save(path: &Path) -> Result<(), String> {
+    if held().contains(path) {
+        return Err(
+            "holds what Hide could not read as it started; start Hide again to read it".into(),
+        );
+    }
+    Ok(())
 }
 
 /// What a read held to a cap came to.
@@ -776,9 +868,18 @@ pub(crate) fn read_within(path: &Path, cap: u64) -> Capped {
         reason,
         bytes: bytes as u64,
     };
-    let file = match std::fs::File::open(path) {
+    let file = match hide_platform::fs::atomic::open_when_free(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Capped::Missing,
+        // A file standing where the folder would be holds none of its files,
+        // as Windows answers it.
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Capped::Missing;
+        }
         Err(error) => return failed(format!("could not be opened: {error}"), 0),
     };
     let length = match file.metadata() {
@@ -1154,6 +1255,22 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "value");
         assert!(!files.pending(&root.path().join("2.json")));
+    }
+
+    /// A save the disk refused is not lost with the run: with no later save,
+    /// the store writes it as it is dropped.
+    #[test]
+    fn a_value_the_disk_refused_is_written_as_the_store_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("folder");
+        std::fs::write(&folder, b"a file where the folder would be").unwrap();
+        let path = folder.join("value.txt");
+        let file = LatestFile::new(path.clone(), "test-save", "test", "test", encode);
+        let written = file.save_written("kept".to_owned());
+        assert_eq!(written.wait(Duration::from_secs(10)), Err("save_failed"));
+        std::fs::remove_file(&folder).unwrap();
+        drop(file);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
     }
 
     #[test]

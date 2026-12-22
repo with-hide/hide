@@ -222,7 +222,7 @@ Record uptime, the restart time, and both sample windows in the run directory, a
 - Announce once per burst and clear the `ChangeNotifier` (`hide-core/src/handle.rs`) latch before taking the snapshot lock.
   Read-then-clear can swallow a concurrent change.
 - Size snapshot traffic by changes: rarely-changing revisioned `rest` and per-event scalars; terminal output never rides a snapshot (it goes from the node to the hub, see `docs/ARCHITECTURE.md`, The terminal path).
-  The shell negotiates `semantic-rest-v1`, whose deltas send changed navigator/status fields and lists rather than the whole `rest` object; a client without that negotiation still receives legacy complete `rest` when it moves.
+  The shell negotiates `semantic-rest-v1`, whose deltas send changed navigator/status fields rather than the whole `rest` object, and of the lists with a row per pane, project or device only the changed rows ([ADR 0009](../adr/0009-hided-websocket-boundary.md#hided-and-the-websocket-boundary), Changed rows), so one agent's state change costs what its rows cost however many there are; a client without that negotiation still receives legacy complete `rest` when it moves.
   An unused heartbeat can still create unnecessary changed-field traffic, notification or capture work; count semantic-section bytes separately and never infer a full navigator resend from one changed scalar.
   Initial snapshots and cursor resets carry complete state, so distinguish them from steady-state deltas.
 - Keep the keyboard path to the byte bridge: a key goes from the web socket to the router to the pane's writer and never takes `Mutex<Runtime>` (PRD core-host-node-terminal B5).

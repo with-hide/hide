@@ -1,6 +1,6 @@
 import { AgentLogo } from "./AgentLogo";
 import { BotFace } from "./components/bot-mark";
-import { AutomationMark, type AutomationBadge } from "./components/automation-mark";
+import { AutomationBadge } from "./components/automation-mark";
 import hideMark from "./assets/hide-mark.png";
 import { cn } from "./lib/utils";
 
@@ -74,7 +74,7 @@ function BotBadge({ bot }: { bot: string }) {
 
 /**
  * The agent's mark. `automation` marks a run an automation started: the
- * provider's icon wears the repeat arrow or the clock (`AutomationMark`).
+ * provider's icon wears the bolt (`AutomationBadge`).
  * `hideAi` marks an agent Hide AI started: the provider's icon wears the
  * badge. `bot` names the 전체-mode bot that started it, and the icon wears
  * that bot's owl. `profile` names the profile it runs with when that is not
@@ -84,8 +84,8 @@ function BotBadge({ bot }: { bot: string }) {
  * part of the row's name through the caller's accessible name, never carried
  * here (D-09).
  */
-export function AgentMark({ kind, className = "", automation = null, hideAi = null, bot = null, profile = null }: { kind: string | null | undefined; className?: string; automation?: AutomationBadge | null; hideAi?: BadgeGround | null; bot?: string | null; profile?: string | null }) {
-  const badge = automation ? <AutomationMark kind={automation} badge /> : hideAi ? <HideAiBadge ground={hideAi} /> : bot ? <BotBadge bot={bot} /> : profile ? <ProfileBadge profile={profile} /> : null;
+export function AgentMark({ kind, className = "", automation = false, hideAi = null, bot = null, profile = null }: { kind: string | null | undefined; className?: string; automation?: boolean; hideAi?: BadgeGround | null; bot?: string | null; profile?: string | null }) {
+  const badge = automation ? <AutomationBadge className="absolute -right-(--size-hairline) -bottom-(--size-hairline) size-(--size-hide-badge) ring-1 ring-background" /> : hideAi ? <HideAiBadge ground={hideAi} /> : bot ? <BotBadge bot={bot} /> : profile ? <ProfileBadge profile={profile} /> : null;
   if (!badge) return <AgentLogo kind={kind} className={className} />;
   return (
     <span data-agent-mark-badged="true" className="relative inline-flex shrink-0">

@@ -65,7 +65,7 @@ const PROJECT = { id: "ws-hide", label: "hide", path: "/Users/me/projects/hide" 
 
 const face = (id: string, name: string, look: DeskBot["look"], words: string, role: string | null, extra: Partial<DeskBot> = {}): DeskBot => ({
   id, name, default: id === HIDE, look, look_picked: look !== null, photo: null, agent: "claude", model: "opus", effort: "high", selection: { agent: "claude", model: "opus", effort: "high" },
-  project: { id: PROJECT.id, name: PROJECT.label, gone: false }, words, role, talk_limit: 6, memory: true, memory_problem: null, threads: 12, running: 0, ...extra,
+  project: { id: PROJECT.id, name: PROJECT.label, gone: false }, words, role, answer_style: "", talk_limit: 6, memory: true, memory_problem: null, threads: 12, running: 0, ...extra,
 });
 const BOTS: DeskBot[] = [
   face(HIDE, "Hide", null, "", null),

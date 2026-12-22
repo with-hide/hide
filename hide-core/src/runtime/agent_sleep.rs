@@ -9,10 +9,11 @@ use serde::Deserialize;
 
 use super::*;
 use crate::agent_sleep::{
-    Awake, DECISION_INTERVAL_MS, PaneSessions, SLEEP_RETRY_BACKOFF_MS, Settled, SleepCause,
-    SleepMachine, SleepPhase, SleepRecord, SleepScope, WakeMode, valid_after_hours,
+    Awake, PaneSessions, SLEEP_RETRY_BACKOFF_MS, Settled, SleepCause, SleepMachine, SleepPhase,
+    SleepRecord, SleepScope, WakeMode, valid_after_hours,
 };
 use crate::agent_sleep_engine::{self, SleepTarget, WakeOutcome, WakeRequest};
+use crate::minute::minute_ms;
 use crate::model::AgentActionRefusal;
 
 mod command;
@@ -98,7 +99,7 @@ impl Runtime {
         if now_unix_ms < self.agent_sleep_next_decision_unix_ms {
             return woke;
         }
-        self.agent_sleep_next_decision_unix_ms = now_unix_ms.saturating_add(DECISION_INTERVAL_MS);
+        self.agent_sleep_next_decision_unix_ms = now_unix_ms.saturating_add(minute_ms());
         // A wake that waited for a connection or a free transition tries
         // again at least once a minute.
         self.letter_wakes.touch();
@@ -180,10 +181,8 @@ impl Runtime {
         {
             return false;
         }
-        self.node_sleep_next_decision_unix_ms.insert(
-            device.to_owned(),
-            now_unix_ms.saturating_add(DECISION_INTERVAL_MS),
-        );
+        self.node_sleep_next_decision_unix_ms
+            .insert(device.to_owned(), now_unix_ms.saturating_add(minute_ms()));
         self.decide_agent_sleep(Some(device), now_unix_ms)
     }
 

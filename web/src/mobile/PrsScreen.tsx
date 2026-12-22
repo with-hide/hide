@@ -21,6 +21,7 @@ import { openCount, groupPrs, projectTag, prsReading, prsStatusLines, type PrEnt
 import { blockedLines } from "../prWork";
 import { openPrPage } from "./connection";
 import { SettingsButton, TabBar } from "./TabBar";
+import { useKeptTop } from "./keptTop";
 import { ScreenHead } from "./layout";
 import { outOfReach, usePhone } from "./store";
 
@@ -39,8 +40,9 @@ export function PrsScreen() {
   const stale = reading?.state === "stale";
   const dim = offline || stale;
   const names = prs && prs.projects.length === 1 ? projectTag(prs.projects[0]!) : null;
+  const screen = useKeptTop(`prs:${usePhone((s) => s.room) ?? ""}`, { whole: prs !== null });
   return (
-    <main className="flex min-h-full flex-col" data-phone-prs="true">
+    <main ref={screen} className="flex min-h-full flex-col" data-phone-prs="true">
       <ScreenHead
         title={t("mobile.prs.title")}
         line={prs && count > 0 ? (

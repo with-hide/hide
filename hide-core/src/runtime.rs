@@ -2457,7 +2457,7 @@ impl Runtime {
             &snapshot.ui_state.project_settings,
             &mut snapshot.navigator.workspaces,
         );
-        let diagnostics: Vec<(&str, &str)> = match disposition {
+        let diagnostics: Vec<(&str, &str)> = match &disposition {
             persistence::LoadDisposition::Loaded => Vec::new(),
             persistence::LoadDisposition::Unrecognized(fields) => fields
                 .iter()
@@ -2524,10 +2524,7 @@ impl Runtime {
                 "ui_state.missing",
                 "UI state was not found; safe defaults were loaded",
             )],
-            persistence::LoadDisposition::Corrupt => vec![(
-                "ui_state.corrupt",
-                "UI state could not be decoded; safe defaults were loaded",
-            )],
+            persistence::LoadDisposition::Unread(why) => vec![("ui_state.unread", why.as_str())],
         };
         for (kind, message) in diagnostics {
             crate::diagnostic!(serde_json::json!({

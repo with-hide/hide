@@ -440,6 +440,10 @@ fn a_newer_app_updates_the_core_its_login_item_runs_and_keeps_the_previous_build
         !hide_platform::process::is_alive(old_pid),
         "the old build's core ended"
     );
+    // It stopped itself, its saves written, on every system: one ended from
+    // outside has no success of its own.
+    let ended = machine.old_core.as_mut().unwrap().wait().unwrap();
+    assert!(ended.success(), "the old build's core ended with {ended}");
     // The previous build is kept for a way back, and no more.
     assert_eq!(machine.builds().len(), 2, "{:?}", machine.builds());
     assert!(

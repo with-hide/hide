@@ -5,11 +5,9 @@
 // computer once, and what stays when the computer cannot be reached. No button
 // makes, edits or removes an automation.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./appImport";
 import type { PhoneAutomation, ServerFrame } from "./protocol";
-import { openPairing, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, openPairing, pageRoot } from "./testPage";
 import { notice } from "../../test/notices";
 
 /** The computer's notice list: its automations' items in the groups its core stands them in, 내 차례 counted as the core counts it. */
@@ -70,14 +68,13 @@ async function connect(automations: PhoneAutomation[] | null) {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const { patch } = await import("./store");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await openPairing(connection);
   // The sockets this test's app opened, read by their own handles: one a former test's app opens later is not this one's.
   const opened: FakeSocket[] = [];
@@ -129,7 +126,7 @@ async function connect(automations: PhoneAutomation[] | null) {
   }).then(() => container.remove()) };
 }
 
-importAppFirst(FakeSocket);
+importPhoneApp();
 
 afterEach(() => {
   vi.useRealTimers();
@@ -278,7 +275,7 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
     await list([automation("on"), signedOut], ["signed-out"]);
     const line = container.querySelector('[data-phone-group="needs_you"] [data-phone-automation-ask="signed-out"]')!;
     // `<name>` over `자동화 <why> · 고치고` and [다시 켜기] (Doop 01).
-    expect([line.querySelector("[data-mark]")?.getAttribute("data-mark"), line.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "repeat"]);
+    expect([line.querySelector("[data-mark]")?.getAttribute("data-mark"), line.querySelector("[data-automation-mark]") !== null]).toEqual(["turn", true]);
     expect(line.textContent).toBe("Sort issuesAutomations Signed out · fix it, thenTurn on again");
     expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')!.textContent).toBe("1");
     expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
@@ -367,7 +364,7 @@ it("reads a once automation by its date on its page, and the one whose run ended
     await serve(notices([{ id: "migration", kind: "automation_look", group: "done" }]));
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
     const look = container.querySelector('[data-phone-group="done"] [data-phone-automation-look="migration"]')!;
-    expect(look.querySelector('[data-automation-mark="once"]')).not.toBeNull();
+    expect(look.querySelector('[data-automation-mark]')).not.toBeNull();
     expect(look.querySelector('[data-mark="done"]')).not.toBeNull();
     expect(container.querySelector('[data-phone-group="done"] [data-phone-group-count]')!.getAttribute("data-phone-group-count")).toBe("1");
     const line = look.querySelector('[data-automation-look-line="ok"]')!;

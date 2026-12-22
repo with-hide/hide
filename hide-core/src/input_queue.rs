@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::latest_file::{LatestFile, read_capped};
+use crate::latest_file::{LatestFile, read_or_set_aside};
 use crate::model::{InputQueueCleared, InputQueueLine, InputQueueSnapshot, InputQueueState};
 
 /// Lines one pane holds, Desk's own line's cap (`DESK_QUEUED_MAX`): a send
@@ -830,17 +830,16 @@ impl InputQueueStore {
     }
 
     /// The last run's lines, read before the runtime lock is taken. A file
-    /// that cannot be read starts with none and says why in the log.
+    /// that cannot be read is kept, starts with none and says why in
+    /// the log.
     pub(crate) fn restore(&self) -> Queues {
-        match read_capped(&self.path, READ_CAP)
-            .and_then(|bytes| bytes.map(|bytes| decode(&bytes)).transpose())
-        {
+        match read_or_set_aside(&self.path, READ_CAP, decode) {
             Ok(queues) => queues.unwrap_or_default(),
-            Err(message) => {
+            Err(unread) => {
                 crate::diagnostic!(serde_json::json!({
                     "component": "input_queue",
                     "kind": "input_queue.restore_failed",
-                    "message": message,
+                    "message": unread.to_string(),
                 }));
                 Queues::default()
             }

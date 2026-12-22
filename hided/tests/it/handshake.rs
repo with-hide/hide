@@ -519,6 +519,184 @@ async fn semantic_snapshot_negotiation_keeps_legacy_complete_and_refuses_unknown
     running.stop();
 }
 
+/// Two windows of one daemon, one sent whole fields and one the changed rows,
+/// hold the same state once they stand at one revision, and a window that
+/// comes back is sent whole fields before its next rows (ADR 0009, Changed rows).
+#[tokio::test]
+async fn a_reader_of_changed_rows_holds_what_a_reader_of_whole_fields_holds() {
+    let (dir, env) = test_env(true);
+    let home = hide_platform::fs::identity::canonical(dir.path()).unwrap();
+    let projects = ["alpha", "beta", "gamma"].map(|name| (name, home.join("projects").join(name)));
+    for (_, folder) in &projects {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    seed_registrations(&env.state_dir, &projects);
+    let running = hided::start_daemon(env).await.expect("start daemon");
+    let hello = |rows: bool, have: u64| {
+        Message::Text(
+            json!({"token": running.token, "schema_version": 2,
+                "snapshot_format": "semantic-rest-v1", "rest_patch": rows, "have_revision": have})
+            .to_string()
+            .into(),
+        )
+    };
+    let mut fields = connect(running.port, None).await;
+    fields.send(hello(false, 0)).await.unwrap();
+    let mut rows = connect(running.port, None).await;
+    rows.send(hello(true, 0)).await.unwrap();
+    let mut readers = [
+        (fields, Value::Null, 0, 0_usize),
+        (rows, Value::Null, 0, 0_usize),
+    ];
+    // A pinned project's row changes and moves to the front, and a removed
+    // project's row goes: the three things a list's patch says.
+    let pin = |id: &str| {
+        (
+            "workspace_pin_set",
+            json!({"workspace_id": id, "pinned": true}),
+        )
+    };
+    let events = [
+        (None, vec!["alpha", "beta", "gamma"]),
+        (Some(pin("gamma")), vec!["gamma", "alpha", "beta"]),
+        (Some(pin("beta")), vec!["beta", "gamma", "alpha"]),
+        (
+            Some(("remove_workspace", json!({"workspace_id": "gamma"}))),
+            vec!["beta", "alpha"],
+        ),
+    ];
+    for (event, wanted) in events {
+        if let Some((kind, payload)) = event {
+            readers[0]
+                .0
+                .send(Message::Text(
+                    json!({"schema_version": 2, "kind": kind, "payload": payload})
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+        }
+        let listed = |rest: &Value| {
+            let rows = rest["navigator"]["workspaces"].as_array().into_iter();
+            rows.flatten()
+                .map(|row| row["id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        // The reader behind reads on until both stand at one revision that
+        // lists the projects so.
+        let reached = tokio::time::timeout(Duration::from_secs(30), async {
+            while readers[0].2 != readers[1].2 || listed(&readers[0].1) != wanted {
+                let behind = usize::from(readers[1].2 < readers[0].2);
+                let (socket, rest, revision, patches) = &mut readers[behind];
+                let frame = first_frame(socket).await;
+                if ["snapshot", "delta"].contains(&frame["type"].as_str().unwrap()) {
+                    *patches += usize::from(!frame["payload"]["rest_patch"].is_null());
+                    lay(rest, *revision, &frame);
+                    *revision = frame["payload"]["revision"].as_u64().unwrap();
+                }
+            }
+        })
+        .await;
+        assert!(
+            reached.is_ok(),
+            "both readers list {wanted:?}: {:?} at {}, {:?} at {}",
+            listed(&readers[0].1),
+            readers[0].2,
+            listed(&readers[1].1),
+            readers[1].2,
+        );
+        assert_eq!(readers[0].1, readers[1].1, "listing {wanted:?}");
+    }
+    assert_eq!(readers[0].3, 0, "a reader that did not ask gets no rows");
+    assert!(readers[1].3 >= 3, "each change came as its rows");
+
+    let have = readers[1].2;
+    let mut back = connect(running.port, None).await;
+    back.send(hello(true, have)).await.unwrap();
+    let resumed = first_frame(&mut back).await;
+    assert_eq!(resumed["type"], "delta");
+    assert!(resumed["payload"].get("rest_patch").is_none());
+    running.stop();
+}
+
+/// Lays one state frame on `rest` as a window does.
+fn lay(rest: &mut Value, revision: u64, frame: &Value) {
+    let payload = &frame["payload"];
+    if frame["type"] == "snapshot" {
+        *rest = payload["rest"].clone();
+        return;
+    }
+    for (section, value) in payload["rest"].as_object().into_iter().flatten() {
+        match value.as_object() {
+            Some(group) if ["navigator", "terminal", "status"].contains(&section.as_str()) => {
+                for (field, inner) in group {
+                    rest[section][field] = inner.clone();
+                }
+            }
+            _ => rest[section] = value.clone(),
+        }
+    }
+    let Some(patch) = payload["rest_patch"].as_object() else {
+        return;
+    };
+    assert_eq!(patch["base"], revision, "a patch follows the state held");
+    for section in ["navigator", "status"] {
+        for (field, step) in patch
+            .get(section)
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            assert!(
+                payload["rest"][section].get(field).is_none(),
+                "{field} is carried once"
+            );
+            lay_step(&mut rest[section][field], step);
+        }
+    }
+}
+
+fn lay_step(value: &mut Value, step: &Value) {
+    if let Some(to) = step.get("to") {
+        *value = to.clone();
+        return;
+    }
+    let Some(key) = step.get("key").and_then(Value::as_str) else {
+        for (name, step) in step["in"].as_object().into_iter().flatten() {
+            lay_step(&mut value[name], step);
+        }
+        for name in step["drop"].as_array().into_iter().flatten() {
+            value
+                .as_object_mut()
+                .unwrap()
+                .remove(name.as_str().unwrap());
+        }
+        return;
+    };
+    let held = value.as_array().unwrap().clone();
+    let id = |row: &Value| row[key].as_str().unwrap().to_owned();
+    let order: Vec<String> = match step["order"].as_array() {
+        Some(order) => order
+            .iter()
+            .map(|id| id.as_str().unwrap().to_owned())
+            .collect(),
+        None => held.iter().map(id).collect(),
+    };
+    let rows = order.iter().map(|wanted| {
+        let mut row = held
+            .iter()
+            .find(|row| id(row) == *wanted)
+            .cloned()
+            .unwrap_or(Value::Null);
+        if let Some(step) = step["rows"].get(wanted) {
+            lay_step(&mut row, step);
+        }
+        row
+    });
+    *value = rows.collect();
+}
+
 /// The fields a semantic `rest` carries, by path: `navigator`, `terminal` and
 /// `status` carry their changed direct fields, every other section is one
 /// field (docs/ARCHITECTURE.md, the snapshot wire).
@@ -1078,6 +1256,16 @@ fn never(_: &Value) -> bool {
 /// a directory a checkout and so what gives hided a root to check against. The
 /// file is the shape hide-core persists: flat, schema 1, no nesting.
 fn seed_registration(state_dir: &std::path::Path, id: &str, path: &std::path::Path) {
+    seed_registrations(state_dir, &[(id, path)]);
+}
+
+fn seed_registrations(
+    state_dir: &std::path::Path,
+    projects: &[(&str, impl AsRef<std::path::Path>)],
+) {
+    let registrations = projects
+        .iter()
+        .map(|(id, path)| json!({"id": id, "label": "alpha", "path": wire(path.as_ref())}));
     std::fs::write(
         state_dir.join("core-state.json"),
         json!({
@@ -1085,11 +1273,7 @@ fn seed_registration(state_dir: &std::path::Path, id: &str, path: &std::path::Pa
             "expanded_paths": [],
             "selected_path": Value::Null,
             "selected_pane_id": Value::Null,
-            "workspace_registrations": [{
-                "id": id,
-                "label": "alpha",
-                "path": wire(path),
-            }],
+            "workspace_registrations": registrations.collect::<Vec<_>>(),
         })
         .to_string(),
     )

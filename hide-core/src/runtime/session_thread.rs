@@ -68,6 +68,10 @@ pub(crate) struct ThreadReference {
     reference_kind: String,
     reference_value: String,
     cwd: Option<String>,
+    /// The background session its conversation went on in, which is read in
+    /// its place while it is there ([`ThreadReference::read_in`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    continued_in: Option<String>,
 }
 
 impl ThreadReference {
@@ -130,11 +134,36 @@ impl ThreadReference {
             reference_kind: session.kind.clone(),
             reference_value: session.value.clone(),
             cwd: agent.cwd.clone().filter(|cwd| cwd.len() <= 4096),
+            continued_in: None,
         })
     }
 
+    /// The same session, its conversation read where `background` says it
+    /// went on (`AgentsInBackground::went_on_in`).
+    pub(crate) fn read_in(self, background: Option<&str>) -> Self {
+        Self {
+            continued_in: background.map(str::to_owned),
+            ..self
+        }
+    }
+
+    /// The kind and value of the session its conversation is read from.
+    fn read_from(&self) -> (String, String) {
+        match &self.continued_in {
+            Some(session) => ("id".to_owned(), session.clone()),
+            None => (self.reference_kind.clone(), self.reference_value.clone()),
+        }
+    }
+
+    /// The session's own reference value, which its agent reports and its
+    /// letters are kept under.
+    pub(crate) fn session(&self) -> &str {
+        &self.reference_value
+    }
+
     /// Whether `other` names the same session: the same reader and reference,
-    /// whatever folder or account each was read with.
+    /// whatever folder or account each was read with, and wherever its
+    /// conversation went on.
     fn same_session(&self, other: &Self) -> bool {
         self.agent == other.agent
             && self.reference_kind == other.reference_kind
@@ -151,22 +180,24 @@ impl ThreadReference {
     }
 
     fn request(&self, read: ThreadRead) -> ThreadRequest {
+        let (reference_kind, reference_value) = self.read_from();
         ThreadRequest {
             agent: self.agent,
             account: self.account.clone(),
-            reference_kind: self.reference_kind.clone(),
-            reference_value: self.reference_value.clone(),
+            reference_kind,
+            reference_value,
             cwd: self.cwd.clone(),
             read,
         }
     }
 
     fn activity(&self) -> SessionActivityRequest {
+        let (reference_kind, reference_value) = self.read_from();
         SessionActivityRequest {
             agent: self.agent,
             account: self.account.clone(),
-            reference_kind: self.reference_kind.clone(),
-            reference_value: self.reference_value.clone(),
+            reference_kind,
+            reference_value,
             cwd: self.cwd.clone(),
             exact_route: false,
             expected_id: None,
@@ -591,6 +622,7 @@ impl Runtime {
             reference_kind: "id".to_owned(),
             reference_value: session.to_owned(),
             cwd: record.cwd.clone(),
+            continued_in: None,
         };
         let device = crate::address::device_of(pane_id).unwrap_or(self.node.as_str());
         (reference.bounded() && !session.trim().is_empty()).then(|| (device.to_owned(), reference))
@@ -645,7 +677,8 @@ impl Runtime {
         self.spawn_thread_read(
             (generation, epoch),
             &device,
-            reference.request(ThreadRead::Before(before)),
+            &reference,
+            ThreadRead::Before(before),
             ReadKind::Older,
         );
         true
@@ -675,7 +708,8 @@ impl Runtime {
         self.spawn_thread_read(
             (generation, epoch),
             &device,
-            reference.request(ThreadRead::From(from)),
+            &reference,
+            ThreadRead::From(from),
             ReadKind::Newer,
         );
         true
@@ -756,6 +790,18 @@ impl Runtime {
         let same_terminal = observed.is_some_and(|observation| {
             observation.terminal_id == open.terminal_id && observation.raw_pane_id == open.raw_pane
         });
+        // The session's conversation went on in its agent's background, or
+        // came back from it: the same thread, read from where it is now.
+        let mut went_on = false;
+        if same_terminal
+            && let Some(now) = observed.and_then(|observation| observation.thread.as_ref())
+            && let Some(reference) = open.reference.as_mut()
+            && reference.same_session(now)
+            && reference.continued_in != now.continued_in
+        {
+            reference.continued_in.clone_from(&now.continued_in);
+            went_on = true;
+        }
         let mut adopted = false;
         if same_terminal
             && open.reference.is_none()
@@ -815,7 +861,17 @@ impl Runtime {
                 thread.failure = None;
             }
         });
-        if adopted || moved {
+        if went_on {
+            // A find's hits name pages of the file it left.
+            let find = self
+                .session_thread
+                .open
+                .as_mut()
+                .and_then(|open| open.find.as_mut())
+                .map(find::ThreadFind::record_changed);
+            changed |= self.reopen_session_thread();
+            changed |= find.is_some_and(|()| self.publish_thread_find());
+        } else if adopted || moved {
             changed |= self.read_session_thread();
         }
         changed
@@ -1403,7 +1459,8 @@ impl Runtime {
         self.spawn_thread_read(
             (generation, epoch),
             &device,
-            reference.request(read),
+            &reference,
+            read,
             ReadKind::Live,
         );
         false
@@ -1413,9 +1470,11 @@ impl Runtime {
         &mut self,
         (generation, epoch): (u64, u64),
         device: &str,
-        request: ThreadRequest,
+        reference: &ThreadReference,
+        read: ThreadRead,
         kind: ReadKind,
     ) {
+        let request = reference.request(read);
         let link = self.linked_node(device).map(|(_, link)| link);
         // A forward read continues the pages already held, whose spawns its
         // output may name; the newest and an older page stand alone.
@@ -1441,7 +1500,7 @@ impl Runtime {
         };
         let ledger = self.delivery_state().ok();
         let node = self.node.as_str().to_owned();
-        let session = request.reference_value.clone();
+        let session = reference.session().to_owned();
         let device = device.to_owned();
         let read = move || -> Result<ReadPage, ReadFailure> {
             let link = link.map_err(|_| ReadFailure::Unreachable)?;
@@ -2505,11 +2564,13 @@ mod tests {
     const INPUT: &str = "4f1c2b3a-5d6e-4f70-8a9b-0c1d2e3f4a5b";
 
     /// A node that answers each thread read, and each look at the session's
-    /// file, with the next scripted answer, and records the reads it was asked.
+    /// file, with the next scripted answer, and records the reads it was asked
+    /// and the session the last one named.
     #[derive(Default)]
     struct ScriptedNode {
         answers: Mutex<VecDeque<Result<Value, LinkError>>>,
         asked: Mutex<Vec<ThreadRead>>,
+        read_from: Mutex<String>,
         activities: Mutex<VecDeque<Result<Value, LinkError>>>,
     }
 
@@ -2547,6 +2608,7 @@ mod tests {
                 _ => panic!("a thread asks its node for pages and file activity only"),
             };
             self.asked.lock().unwrap().push(request.read);
+            *self.read_from.lock().unwrap() = request.reference_value;
             let answer = self
                 .answers
                 .lock()
@@ -2648,6 +2710,18 @@ mod tests {
     /// The engine's session read of this machine: one Claude pane in terminal
     /// `terminal`, its session reported or not.
     fn observe(runtime: &mut Runtime, status: &str, seq: u64, terminal: &str, session: bool) {
+        observe_read(runtime, status, seq, terminal, session, None);
+    }
+
+    /// [`observe`], with what the pass's session reads found.
+    fn observe_read(
+        runtime: &mut Runtime,
+        status: &str,
+        seq: u64,
+        terminal: &str,
+        session: bool,
+        labels: Option<&crate::labels::overlay::LabelOverlay>,
+    ) {
         let mut agent = json!({"id": "worker", "pane_id": "w1:p1", "agent": "claude",
             "agent_status": status, "state_change_seq": seq, "lineage_session": "s",
             "cwd": "/tmp/project"});
@@ -2659,7 +2733,7 @@ mod tests {
             "panes": [{"pane_id": "w1:p1", "terminal_id": terminal}],
         }))
         .unwrap();
-        runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+        runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, labels);
     }
 
     fn cursor(position: u64) -> Value {
@@ -2840,6 +2914,61 @@ mod tests {
         // An engine read in which nothing about the agent moved reads nothing.
         observe(&mut runtime, "working", 2, "t1", true);
         assert!(node.asked().is_empty());
+    }
+
+    /// Claude Code's `/bg` or `←` moves the pane's conversation to a
+    /// background session, whose file holds it from there: the thread open on
+    /// the pane goes on from that file and stays the pane's, one opened later
+    /// reads it too, and both read the pane's own session again once it is
+    /// taken up in the pane. The pages already drawn stay until the first
+    /// page of the other file arrives.
+    #[test]
+    fn a_thread_reads_on_where_its_panes_conversation_moved_and_back() {
+        use crate::runtime::tests::agent_background::{WENT_ON_IN, moved, read_overlay};
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        let last = |runtime: &Runtime| {
+            history(runtime).pages.last().unwrap().updates[0]["content"]["text"].clone()
+        };
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("새벽 2시의 답")])));
+        open(&mut runtime);
+        assert_eq!(*node.read_from.lock().unwrap(), SESSION);
+        assert_eq!(node.asked(), vec![ThreadRead::Newest]);
+        find(&mut runtime, "새벽", 0);
+        assert_eq!(found(&runtime).total, 1);
+        assert!(node.asked().is_empty());
+
+        let left = read_overlay("w1:p1", SESSION, &moved(false));
+        node.answer(Ok(page(0, 900, false, vec![said("아침 8시의 답")])));
+        observe_read(&mut runtime, "idle", 1, "t1", true, Some(&left));
+        assert_eq!(*node.read_from.lock().unwrap(), WENT_ON_IN);
+        assert_eq!(node.asked(), vec![ThreadRead::Newest]);
+        assert_eq!(thread(&runtime).pane, ThreadPane::Same);
+        assert_eq!(last(&runtime), "아침 8시의 답");
+        // A find's hits were pages of the file it left.
+        let shown = found(&runtime);
+        assert_eq!(
+            (shown.total, shown.unavailable_reason, shown.current),
+            (0, Some("record_changed"), None)
+        );
+
+        // The same pass again reads nothing; a thread opened now starts
+        // where the conversation is.
+        observe_read(&mut runtime, "idle", 1, "t1", true, Some(&left));
+        assert!(node.asked().is_empty());
+        runtime.close_session_thread();
+        node.answer(Ok(page(0, 900, false, vec![said("아침 8시의 답")])));
+        open(&mut runtime);
+        assert_eq!(*node.read_from.lock().unwrap(), WENT_ON_IN);
+        assert_eq!(node.asked(), vec![ThreadRead::Newest]);
+
+        let back = read_overlay("w1:p1", SESSION, &moved(true));
+        node.answer(Ok(page(0, 200, false, vec![said("이어 켠 뒤의 답")])));
+        observe_read(&mut runtime, "idle", 1, "t1", true, Some(&back));
+        assert_eq!(*node.read_from.lock().unwrap(), SESSION);
+        assert_eq!(thread(&runtime).pane, ThreadPane::Same);
+        assert_eq!(last(&runtime), "이어 켠 뒤의 답");
     }
 
     fn section(runtime: &Runtime) -> Arc<SessionThreadSnapshot> {

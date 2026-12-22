@@ -26,6 +26,7 @@ ON_MAIN_ARM64 = "${{ github.ref == 'refs/heads/main' && runner.arch == 'ARM64' }
 USERS = {
     ('vt.yml', 'build'): ON_MAIN,
     ('rust.yml', 'build'): False,
+    ('rust.yml', 'prepared'): False,
     ('rust.yml', 'lint'): False,
     ('pr.yml', 'merge-rust'): False,
     ('windows-check.yml', 'compile'): False,
@@ -33,8 +34,8 @@ USERS = {
     ('release.yml', 'test'): False,
     ('holder-restart.yml', 'restart'): False,
     ('remote-mailbox.yml', 'mailbox'): ON_MAIN_ARM64,
-    ('repeat.yml', 'count'): False,
-    ('repeat.yml', 'rust'): False,
+    ('repeat-count.yml', 'count'): False,
+    ('repeat-run.yml', 'rust'): False,
     ('wsl-device.yml', 'linux-kit'): False,
     ('wsl-device.yml', 'windows'): False,
     ('package.yml', 'windows-compile'): False,

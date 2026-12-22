@@ -27,9 +27,9 @@ export type InputMethodEdits = {
   /**
    * Whether this keydown is an input method's key outside a composition, whose
    * changes to the textarea are sent from here until a key is released; xterm
-   * must then not handle it. A key while xterm still owes a finished
-   * composition's text (`commitPending`) stays xterm's: that send reads what
-   * the key adds after the composition too.
+   * must then not handle it. A key while a finished composition is still to be
+   * sent (`commitPending`) is not taken: that send reads what the key adds
+   * after the composition too (`composedText.ts`).
    */
   takes(event: KeyboardEvent, commitPending: boolean): boolean;
 };

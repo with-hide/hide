@@ -98,6 +98,7 @@ impl Runtime {
             name: "Hide Bot".to_owned(),
             profile: None,
             thread,
+            proved_terminal: None,
         }
     }
 

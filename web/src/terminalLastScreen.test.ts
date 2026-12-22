@@ -231,3 +231,22 @@ it("leaving again before the first full frame keeps the screen for the next retu
   show();
   expect(text()).toBe("the last answer\nsecond row");
 });
+
+// A pane closed right after its kept screen was told to go: taking it off waits for a write, which is read once the
+// terminal is gone, and resetting it then threw in the next frame.
+it("a pane that closes while its kept screen is being taken off is drawn no more", async () => {
+  const failed = vi.fn((event: Event) => event.preventDefault());
+  window.addEventListener("error", failed);
+  await released();
+  snapshot({ transport: "idle" });
+  show();
+  leave();
+  snapshot({ listed: false });
+  retainTerminals();
+  expect(liveTerminalIds()).not.toContain("near");
+  // The write is read in the task after this one, and what it asks to draw comes in the frame after that.
+  await new Promise<void>((done) => { setTimeout(() => done()); });
+  await new Promise<void>((done) => { requestAnimationFrame(() => done()); });
+  window.removeEventListener("error", failed);
+  expect(failed).not.toHaveBeenCalled();
+});

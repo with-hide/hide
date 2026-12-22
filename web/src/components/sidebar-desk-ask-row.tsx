@@ -21,7 +21,8 @@ import { QUIET_LINE_TONE } from "../agentRow";
 import { deviceScope } from "../agentScope";
 import { deviceBotFace } from "../deviceBots";
 import { AskPlace } from "./desk/bot-talk";
-import { BotFace, HideBotFace, type DeskBotFaceOf } from "./bot-mark";
+import type { DeskBotFaceOf } from "./bot-mark";
+import { HIDE_FACE } from "../deskBots";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { askBotLine, deskAskLine, deskAsks, frontDeskAsks, frontDeskReads, pressOwnAsk, type DeskAsk, type DeskThreadLine } from "../ownAsks";
@@ -39,6 +40,7 @@ import { LookChip } from "./linked-view";
 import { ThreadMissionChips } from "./mission-chip";
 import { SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
+import { ThreadBotFace } from "./desk/thread-face";
 import { ThreadMark } from "./desk/thread-mark";
 import { Button } from "./ui/button";
 import { ThreadPostHint } from "./desk/thread-post-hint";
@@ -79,11 +81,6 @@ export function useAskBot(ask: DeskAsk): { bot: DeskBotFaceOf | null; line: stri
   return { bot: face, line: askBotLine(ask, face, t) };
 }
 
-/** The face an ask's line wears: its bot's, else Hide's. */
-export function AskFace({ bot }: { bot: DeskBotFaceOf | null }) {
-  return bot ? <BotFace bot={bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />;
-}
-
 /**
  * The line, drawn as a session's 내 차례 row is and with its moves (operator 2026-12-04, one interface for every
  * 내 차례 line): the same row body, a press that goes where it asks (its thread's replies, keyboard in the reply box),
@@ -122,7 +119,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
         markClassName="pointer-events-none"
         mark={<>
           <StatusMark mark="turn" read={rest} />
-          <AskFace bot={bot} />
+          <ThreadBotFace thread={ask.thread} bot={bot ?? HIDE_FACE} />
         </>}
         head={<>
           <span aria-hidden="true" className={cn("pointer-events-none min-w-0 flex-1 truncate text-foreground", task && "text-caption font-medium")}>{ask.title}</span>
@@ -174,7 +171,8 @@ function useThreadLook(made: DeskThreadMade | undefined): { look: LookAt; output
  * drawn as a session at work is, for itself and every session it started, which have no row of their own (operator
  * decision 2026-12-11). Both on the same row body: the thread's own mark (`ThreadMark`, as its room's reply bar draws it:
  * green for a finished reply, the white dot for a stopped or cut one, the grey dot breathing while its agent thinks and
- * held still while only its sessions work) beside its bot's face, `#N` and its first post with the time its reply came or
+ * held still while only its sessions work) beside its bot's face, which wears the bolt while an automation keeps the thread
+ * (`ThreadBotFace`), `#N` and its first post with the time its reply came or
  * it last moved, the reply's one line (Hide AI's summary of it, else its first line) while it is to read, none at work,
  * whose hover says what it does now (`threadWorkWords`), and the 볼 것 chip of a View it opened that the operator has not
  * looked at, which opens that View at once on the thread's desk; no line names the bot, whose face says it (operator
@@ -219,7 +217,7 @@ export function SidebarDeskThreadRow({ line, work = false, inset, actions, class
         markClassName="pointer-events-none"
         mark={<>
           <ThreadMark row={row} />
-          <AskFace bot={bot} />
+          <ThreadBotFace thread={line.thread} bot={bot ?? HIDE_FACE} />
         </>}
         head={<>
           <span aria-hidden="true" className={cn("pointer-events-none min-w-0 flex-1 truncate text-foreground", task && "text-caption font-medium")}>{title}</span>

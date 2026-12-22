@@ -154,7 +154,7 @@ impl MissionStore {
 
     pub(crate) fn restore(&self) -> Restored {
         let index = hide_kit::layout::mission_index(&self.dir);
-        match std::fs::File::open(&index) {
+        match hide_platform::fs::atomic::open_when_free(&index) {
             Ok(file) => self.read_folder(std::io::BufReader::new(file)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => self.read_old(),
             Err(error) => Restored::Unreadable(format!("its index could not be read: {error}")),

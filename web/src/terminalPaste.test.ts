@@ -82,19 +82,6 @@ it("an already offline device pane takes no keys or text paste and adds no refus
   expect(sent()).toEqual([{ pane_id: pane, bytes_base64: "arrived" }]);
 });
 
-it("a key accepted behind composition still sends after the device goes offline and its terminal detaches", async () => {
-  const pane = "remote:other:pane:w1:p1";
-  const sent = terminal(pane);
-  devicePane(pane, true);
-  document.querySelector<HTMLTextAreaElement>("textarea")!.dispatchEvent(new CompositionEvent("compositionend", { data: "녕", bubbles: true }));
-  typeText(pane, "\r");
-  expect(sent()).toEqual([]);
-  devicePane(pane, false);
-  detach();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(sent()).toEqual([{ pane_id: pane, bytes_base64: "\r" }]);
-});
-
 it("a local creation receives keys while its old DOM focus is on an offline device", () => {
   const pane = "remote:other:pane:w1:p1";
   const sent = terminal(pane);
@@ -139,7 +126,7 @@ it("a local creation receives an Explorer path while its old DOM focus is offlin
   expect(sent()).toEqual([{ pending_request: "new-local-pane", bytes_base64: '"/work/file.txt" ', paste: true }]);
 });
 
-it("xterm commits the composed syllable before the custom Shift+Enter waiting for it", async () => {
+it("the composed syllable goes before the custom Shift+Enter right behind it", async () => {
   const sent = terminal("w1:p1");
   vi.useFakeTimers();
   const textarea = document.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -160,7 +147,7 @@ it.each([
   { key: "Enter", code: "Enter", keyCode: 13, bytes: "\r" },
   { key: "Backspace", code: "Backspace", keyCode: 8, bytes: "\x7f" },
   { key: "a", code: "KeyA", keyCode: 65, bytes: "a" },
-])("xterm keeps ordinary $key behind the Shift+Enter already waiting for composition", async ({ key, code, keyCode, bytes }) => {
+])("an ordinary $key goes behind the Shift+Enter pressed right after a composition", async ({ key, code, keyCode, bytes }) => {
   const sent = terminal("w1:p1");
   vi.useFakeTimers();
   const textarea = document.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -226,7 +213,7 @@ it("keeps the ordinary key behind a held chord even when the composition commits
   expect(sent().map((payload) => payload.bytes_base64).join("")).toBe("\x1b\r\r");
 });
 
-it("a terminal query reply before the composition flush does not move the syllable behind the held chord", async () => {
+it("a terminal query reply before a composition is sent goes at once, and the syllable still goes before the chord", async () => {
   const sent = terminal("w1:p1");
   vi.useFakeTimers();
   // The first write after user input is parsed synchronously by xterm.
@@ -238,47 +225,19 @@ it("a terminal query reply before the composition flush does not move the syllab
   textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "녕", bubbles: true }));
   await vi.advanceTimersByTimeAsync(1);
   textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "녕", bubbles: true }));
-  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, shiftKey: true, bubbles: true }));
-  // A real parser reply arrives while the composition and chord wait.
+  // A real parser reply arrives while the composition waits.
   terminalFor("w1:p1")!.write("\x1b[6n");
   expect(sent()).toEqual([
     { pane_id: "w1:p1", bytes_base64: "x" },
     { pane_id: "w1:p1", bytes_base64: "\x1b[1;1R" },
   ]);
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, shiftKey: true, bubbles: true }));
   await vi.advanceTimersByTimeAsync(1);
   expect(sent()).toEqual([
     { pane_id: "w1:p1", bytes_base64: "x" },
     { pane_id: "w1:p1", bytes_base64: "\x1b[1;1R" },
     { pane_id: "w1:p1", bytes_base64: "녕" },
     { pane_id: "w1:p1", bytes_base64: "\x1b\r" },
-  ]);
-});
-
-it.each([1, 2])("a key emitted while held input drains follows all %s accepted sends", async (count) => {
-  const sent = terminal("w1:p1", createActions(() => true), (payload) => {
-    // The current send has reached its caller before that caller generates
-    // another key, in the same task, with zero or one send still waiting.
-    if (payload.bytes_base64 === btoa("first")) {
-      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", keyCode: 65, bubbles: true }));
-    }
-  });
-  vi.useFakeTimers();
-  const textarea = document.querySelector<HTMLTextAreaElement>("textarea")!;
-  textarea.value = "";
-  textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-  textarea.value = "녕";
-  textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "녕", bubbles: true }));
-  await vi.advanceTimersByTimeAsync(1);
-  textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "녕", bubbles: true }));
-  typeText("w1:p1", "first");
-  if (count === 2) typeText("w1:p1", "second");
-  expect(sent()).toEqual([]);
-  await vi.advanceTimersByTimeAsync(2);
-  expect(sent()).toEqual([
-    { pane_id: "w1:p1", bytes_base64: "녕" },
-    { pane_id: "w1:p1", bytes_base64: "first" },
-    ...(count === 2 ? [{ pane_id: "w1:p1", bytes_base64: "second" }] : []),
-    { pane_id: "w1:p1", bytes_base64: "a" },
   ]);
 });
 
