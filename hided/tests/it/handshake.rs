@@ -524,11 +524,14 @@ async fn semantic_snapshot_negotiation_keeps_legacy_complete_and_refuses_unknown
 /// comes back is sent whole fields before its next rows (ADR 0009, Changed rows).
 #[tokio::test]
 async fn a_reader_of_changed_rows_holds_what_a_reader_of_whole_fields_holds() {
-    let (dir, running) = start().await;
-    let names = ["alpha", "beta", "gamma"];
-    for name in names {
-        std::fs::create_dir_all(dir.path().join("projects").join(name)).unwrap();
+    let (dir, env) = test_env(true);
+    let home = hide_platform::fs::identity::canonical(dir.path()).unwrap();
+    let projects = ["alpha", "beta", "gamma"].map(|name| (name, home.join("projects").join(name)));
+    for (_, folder) in &projects {
+        std::fs::create_dir_all(folder).unwrap();
     }
+    seed_registrations(&env.state_dir, &projects);
+    let running = hided::start_daemon(env).await.expect("start daemon");
     let hello = |rows: bool, have: u64| {
         Message::Text(
             json!({"token": running.token, "schema_version": 2,
@@ -545,26 +548,45 @@ async fn a_reader_of_changed_rows_holds_what_a_reader_of_whole_fields_holds() {
         (fields, Value::Null, 0, 0_usize),
         (rows, Value::Null, 0, 0_usize),
     ];
-    for name in names {
-        readers[0]
-            .0
-            .send(Message::Text(
-                json!({"schema_version": 2, "kind": "create_workspace", "payload": {
-                    "path": wire(&dir.path().join("projects").join(name)),
-                    "label": name, "initialize_git": false}})
-                .to_string()
-                .into(),
-            ))
-            .await
-            .unwrap();
+    // A pinned project's row changes and moves to the front, and a removed
+    // project's row goes: the three things a list's patch says.
+    let pin = |id: &str| {
+        (
+            "workspace_pin_set",
+            json!({"workspace_id": id, "pinned": true}),
+        )
+    };
+    let events = [
+        (None, vec!["alpha", "beta", "gamma"]),
+        (Some(pin("gamma")), vec!["gamma", "alpha", "beta"]),
+        (Some(pin("beta")), vec!["beta", "gamma", "alpha"]),
+        (
+            Some(("remove_workspace", json!({"workspace_id": "gamma"}))),
+            vec!["beta", "alpha"],
+        ),
+    ];
+    for (event, wanted) in events {
+        if let Some((kind, payload)) = event {
+            readers[0]
+                .0
+                .send(Message::Text(
+                    json!({"schema_version": 2, "kind": kind, "payload": payload})
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+        }
+        let listed = |rest: &Value| {
+            let rows = rest["navigator"]["workspaces"].as_array().into_iter();
+            rows.flatten()
+                .map(|row| row["id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
         // The reader behind reads on until both stand at one revision that
-        // has the project.
-        tokio::time::timeout(Duration::from_secs(30), async {
-            while readers[0].2 != readers[1].2
-                || !readers[0].1["navigator"]["workspaces"]
-                    .to_string()
-                    .contains(name)
-            {
+        // lists the projects so.
+        let reached = tokio::time::timeout(Duration::from_secs(30), async {
+            while readers[0].2 != readers[1].2 || listed(&readers[0].1) != wanted {
                 let behind = usize::from(readers[1].2 < readers[0].2);
                 let (socket, rest, revision, patches) = &mut readers[behind];
                 let frame = first_frame(socket).await;
@@ -575,12 +597,19 @@ async fn a_reader_of_changed_rows_holds_what_a_reader_of_whole_fields_holds() {
                 }
             }
         })
-        .await
-        .unwrap_or_else(|_| panic!("both readers reach one state with {name}"));
-        assert_eq!(readers[0].1, readers[1].1, "after {name}");
+        .await;
+        assert!(
+            reached.is_ok(),
+            "both readers list {wanted:?}: {:?} at {}, {:?} at {}",
+            listed(&readers[0].1),
+            readers[0].2,
+            listed(&readers[1].1),
+            readers[1].2,
+        );
+        assert_eq!(readers[0].1, readers[1].1, "listing {wanted:?}");
     }
     assert_eq!(readers[0].3, 0, "a reader that did not ask gets no rows");
-    assert!(readers[1].3 >= names.len());
+    assert!(readers[1].3 >= 3, "each change came as its rows");
 
     let have = readers[1].2;
     let mut back = connect(running.port, None).await;
@@ -1227,6 +1256,16 @@ fn never(_: &Value) -> bool {
 /// a directory a checkout and so what gives hided a root to check against. The
 /// file is the shape hide-core persists: flat, schema 1, no nesting.
 fn seed_registration(state_dir: &std::path::Path, id: &str, path: &std::path::Path) {
+    seed_registrations(state_dir, &[(id, path)]);
+}
+
+fn seed_registrations(
+    state_dir: &std::path::Path,
+    projects: &[(&str, impl AsRef<std::path::Path>)],
+) {
+    let registrations = projects
+        .iter()
+        .map(|(id, path)| json!({"id": id, "label": "alpha", "path": wire(path.as_ref())}));
     std::fs::write(
         state_dir.join("core-state.json"),
         json!({
@@ -1234,11 +1273,7 @@ fn seed_registration(state_dir: &std::path::Path, id: &str, path: &std::path::Pa
             "expanded_paths": [],
             "selected_path": Value::Null,
             "selected_pane_id": Value::Null,
-            "workspace_registrations": [{
-                "id": id,
-                "label": "alpha",
-                "path": wire(path),
-            }],
+            "workspace_registrations": registrations.collect::<Vec<_>>(),
         })
         .to_string(),
     )
