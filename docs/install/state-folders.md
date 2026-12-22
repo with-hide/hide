@@ -1,6 +1,6 @@
 # Hide state folder layout
 
-- Code: `hide-kit/src/layout.rs`, `hide-kit/src/holders.rs`, `hided/src/attachments.rs`, `hide-agent-hooks/`
+- Code: `hide-kit/src/layout.rs`, `hide-kit/src/holders.rs`, `hided/src/attachments.rs`, `hide-agent-hooks/`, `hide-core/src/latest_file.rs`, `hide-core/src/stored_state_tests.rs`
 - Index: [INSTALL.md](../INSTALL.md)
 
 ## Where Hide keeps its files
@@ -38,6 +38,19 @@ A build before general nodes cannot read a mission file holding one: it leaves t
 A phone app built before general nodes draws a research or verify step as before, and a working general step with the deploy preset or none as `Code`, since the frame keeps the old kind names only for research and verify.
 A mission made in a project that is a plain folder, not a Git repository, writes `plain_folder`, which a build before it drops; once its plan holds general nodes, that build cannot read its file at all, as above.
 A spawn that started an agent in such a folder keeps `folder` on its record in the delivery ledger and repeats the folder as its branch, so a build before folder spawns still reads the whole ledger; it never starts that record again.
+
+A saved file a start cannot use (damaged, locked by another program, or written by a newer build) is never saved over:
+
+- A file that stands alone (`core-state.json`, `automations.json`, `desk/desk.json`, a mission's history, the bot connections and `input-queue.json`) is moved beside itself as `<name>.unreadable-<time>`, and that part of Hide starts empty (`latest_file::read_or_set_aside`).
+  While it cannot be moved either, nothing is saved in its place; automations then stay closed until the next start, and the others set it aside at the next save that can.
+- A folder with an index (`missions/`, and `desk/threads/` with `desk/bots.json`) stays as it is and is not written in that run, since a new index would drop what the folder still holds.
+  A bot list that cannot be read closes the threads with it, whose lines name its bots.
+- The pairing records (`peers/grants.json`, `peers/known.json`) refuse to open, so nothing connects on them and nothing is saved over them.
+
+The daemon's log names the file and where the original is; for `core-state.json`, Settings > About lists it too, and automations say it on their own screen.
+To go back to one, stop Hide and rename it to its old name; one a newer build wrote needs that build.
+A file saved whole is replaced in one step, so a full disk or a stop in the middle of a save leaves the last one as it was; what could not be saved is saved with the next change, or as Hide stops.
+Lists Hide makes again by itself (pull requests, agents' commands, which panes held a draft) are simply made again.
 
 Every folder Hide makes there is private to your account (0700; on Windows an access list naming only your account).
 When a build has product statistics configured, the state folder also holds `product-analytics-id`, a private random installation UUID unrelated to account or hardware identity.
