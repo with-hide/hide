@@ -14,7 +14,7 @@ import type { DeskAgentId, InputQueue, ThreadLeftover } from "../snapshot";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
+import { GROUP_ORDER, askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
 import { resultContent, sameContent, type LookContent } from "./lookContent";
 import { listOrder } from "./lookPages";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -332,7 +332,7 @@ type PhoneState = {
   /**
    * What this phone's operator chose on the list, which the desktop's sidebar never sees (PRD mobile-companion-ui D-03): a parent's
    * children opened or closed against what the core opened by default, keyed by `device|pane`; and the folds that were opened, keyed
-   * `group:<id>` or `children:<device|pane>`. Both keep only rows and groups the list still has.
+   * `group:<id>`, `gather:<id>` on 모든 기기, or `children:<device|pane>`. Both keep only rows and groups the list still has.
    */
   childrenOpen: Record<string, boolean>;
   foldsOpen: Record<string, true>;
@@ -924,7 +924,7 @@ export function showLook(requestId: string, content: LookContent): void {
 /** The choices this phone made that still name a row or group of the new list, so a long session keeps no stale ones. */
 function keptChoices(state: PhoneState, groups: AgentGroup[]): Pick<PhoneState, "childrenOpen" | "foldsOpen"> {
   const rows = new Set(listedAgents(groups).map((agent) => keyTag(agent)));
-  const folds = new Set([...groups.map((group) => foldKey.group(group.group)), ...[...rows].map(foldKey.children)]);
+  const folds = new Set([...GROUP_ORDER.map(foldKey.gathered), ...groups.map((group) => foldKey.group(group.group)), ...[...rows].map(foldKey.children)]);
   return {
     childrenOpen: Object.fromEntries(Object.entries(state.childrenOpen).filter(([tag]) => rows.has(tag))),
     foldsOpen: Object.fromEntries(Object.entries(state.foldsOpen).filter(([key]) => folds.has(key))),
@@ -933,6 +933,8 @@ function keptChoices(state: PhoneState, groups: AgentGroup[]): Pick<PhoneState, 
 
 export const foldKey = {
   group: (id: string) => `group:${id}`,
+  /** The same group on 모든 기기, whose computers may fold what the open one does not. */
+  gathered: (id: string) => `gather:${id}`,
   children: (tag: string) => `children:${tag}`,
 };
 

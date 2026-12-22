@@ -212,7 +212,7 @@ describe("a group's fold", () => {
       const head = container.querySelector('[data-phone-group="seen"] h2')!;
       const fold = container.querySelector('[data-phone-fold="resting"]')!;
       try {
-        expect(head.textContent).toBe("Resting4Fewer");
+        expect(head.textContent).toBe("Resting4Fold");
         expect(panes(container, '[data-phone-group="seen"]')).toEqual(["local|c0", "local|c1", "local|c2", "local|c3"]);
         await click(container, '[data-phone-fold="resting"]');
         expect(head.textContent).toBe("Resting4Show");

@@ -120,6 +120,8 @@ export async function startPhoneRelay(port = 0) {
     pane: agent.pane_id,
     /** How many agents rest in 쉬는 중, every second one asleep, all folded (`more`) as the core sends them. */
     resting: 0,
+    /** How many agents work, in place of the one `working` lists. */
+    workers: 0,
     /**
      * The phone's screens (mission-131): the hello says the computer offers connections between Hides (`deviceConnect`) and sends
      * automations, one of them listed (`automations`); Hide Bot is on with its bot (`bots`); a second agent works (`working`); the
@@ -183,7 +185,9 @@ export async function startPhoneRelay(port = 0) {
   };
   const groups = (): ServerFrame => ({ type: "agents", interface_language: state.interfaceLanguage, color_theme: null, devices: [{ device_id: "local", label: null, local: true, connected: true, needs_you: 1, working: 2 }, ...(state.reached ? [{ device_id: "mini", label: "Mac mini", connected: true, needs_you: 0, working: 0, link: "ssh" as const }] : [])], groups: [
     { group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.tray ? TRAY_AGENT : {}), ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
-    state.working
+    state.workers > 0
+      ? { group: "working", count: state.workers, rows: Array.from({ length: state.workers }, (_, at) => ({ kind: "agent", ...agent, pane_id: `${state.pane}-work-${at}`, root_pane_id: `${state.pane}-work-${at}`, group: "working", mark: "going", title: `Work ${at + 1}`, status_code: "working", demand: "none", line: null, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - 60_000 })) }
+      : state.working
       ? { group: "working", count: 1, rows: [{ kind: "agent", ...agent, pane_id: `${state.pane}-work`, root_pane_id: `${state.pane}-work`, group: "working", mark: "going", title: "Tidy the install guide", status_code: "working", demand: "none", line: null, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - 60_000 }] }
       : { group: "working", count: 2, rows: [] },
     ...(state.resting > 0 ? [{ group: "seen" as const, count: state.resting, rows: [], more_asleep: Math.floor(state.resting / 2), more: Array.from({ length: state.resting }, (_, at) => {

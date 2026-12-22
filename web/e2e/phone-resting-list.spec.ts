@@ -2,10 +2,11 @@
 // place a long list was read at once another screen has stood over it, nor a fold kept through a load of the page.
 import { expect, type Locator, type Page } from "@playwright/test";
 import { pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
+import { quietFor } from "./wait";
 
 /** A phone paired with a MacBook of 67 resting agents, which it is open on, and a Mac mini of 40. */
 const test = relayTest.extend<{ mini: Awaited<ReturnType<typeof startPhoneRelay>> }>({
-  mini: async ({ page, relay }, use) => {
+  mini: [async ({ page, relay }, use) => {
     const mini = await startPhoneRelay();
     relay.relayEndpoints.set(mini.pairing.room, mini.wsUrl);
     Object.assign(mini.state, { deviceConnect: true, macName: "Mac mini", pane: "pane-two", resting: 40 });
@@ -17,7 +18,7 @@ const test = relayTest.extend<{ mini: Awaited<ReturnType<typeof startPhoneRelay>
       await page.locator("[data-phone-install-hint] button").tap();
       await use(mini);
     } finally { await page.goto("about:blank"); await mini.stop(); }
-  },
+  }, { auto: true }],
 });
 test.use({ viewport: { width: 393, height: 852 }, locale: "ko-KR", hasTouch: true, isMobile: true });
 
@@ -50,6 +51,27 @@ test("a session opened far down a list comes back to the row it was opened from"
   await comeBack(page, task(page, "Mac mini 31"));
   // Still that computer's list alone.
   await expect(resting(page)).toHaveCount(40);
+});
+
+test("once folded or cut short under the reader, the list stands where it is and only the person moves it", async ({ page, relay }) => {
+  await expect(resting(page)).toHaveCount(107);
+  const scrolled = () => page.evaluate(() => Math.round(document.scrollingElement!.scrollTop));
+  await page.evaluate(() => window.scrollTo(0, 300));
+  await expect.poll(scrolled).toBe(300);
+  await page.locator('[data-phone-fold="resting"]').tap();
+  await expect(resting(page)).toHaveCount(0);
+  const cut = await scrolled();
+  expect(cut, "the short list no longer reaches 300").toBeLessThan(300);
+  // Agents move up into 작업 중 with nobody touching the screen.
+  relay.state.workers = 12;
+  relay.disconnect();
+  await expect(page.locator('[data-phone-group="working"] [data-phone-agent]')).toHaveCount(12);
+  expect(await scrolled()).toBe(cut);
+  // A scroll no finger made, such as a tap on the phone's status bar.
+  await page.evaluate(() => window.scrollTo(0, 200));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await quietFor(page, 300, "nothing brings the list back down");
+  expect(await scrolled()).toBe(0);
 });
 
 test("쉬는 중 stands open, and once folded stays folded on another screen, on one computer's list and through a load", async ({ page, mini }) => {

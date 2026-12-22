@@ -35,7 +35,7 @@ import {
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
 import { useAppNotices } from "./useAppNotices";
-import { drawnGroups, ownLinesOf, turnBeyond } from "./gather";
+import { drawnGroups, hostLine, ownLinesOf, turnBeyond } from "./gather";
 import { automationOf, closeSettings, heardLists, missionOf, outOfReach, ownListed, patch, useOwnRows, usePhone } from "./store";
 import { appHost } from "./appHost";
 import { hostedPhone, PHONE_PROTOCOL } from "./relayRuntime";
@@ -254,8 +254,11 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   useEffect(() => {
     if (!gatheredView) patch({ gatheredNeedsYou: null });
   }, [gatheredView]);
-  // 모든 기기 is one list whichever of its computers is open.
-  const screen = useKeptTop(gatheredView ? "agents:all" : `agents:${activeRoom ?? ""}`);
+  // 모든 기기 is one list whichever of its computers is open, whole once each has given its rows or said why not.
+  const screen = useKeptTop(gatheredView ? "agents:all" : `agents:${activeRoom ?? ""}`, {
+    turn: activeRoom,
+    whole: groups !== null && (!gatheredView || computers!.every((host) => host.room === activeRoom || presence[host.room]?.gathered || hostLine(presence[host.room]) !== "connecting")),
+  });
   return (
     <main ref={screen} className="flex min-h-full flex-col">
       {/* The computer's name is the screen's title (Doop 01); on the hosted phone it opens the device sheet. */}

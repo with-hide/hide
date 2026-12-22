@@ -29,7 +29,7 @@ import { OtherRowMissions } from "./rowMissions";
 import { keptFrames } from "./keptList";
 import { atRest, keptPresence, overLast, watchHost, type Presence } from "./presence";
 import { botAskTag, keyTag, ownCount, type PhoneNotices } from "./protocol";
-import { patch, quietRetry, setListScope, useOwnRows, usePhone } from "./store";
+import { foldKey, openFold, patch, quietRetry, setListScope, useOwnRows, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
 export type ConnectableHost = PairedHost & { credential: string };
@@ -48,7 +48,6 @@ export function forgetReadHosts(): void {
 /** The computers this phone keeps that can connect, in the order it keeps them; null until they were read or when they cannot be. */
 export function useConnectableHosts(): ConnectableHost[] | null {
   const [hosts, setHosts] = useState(lastRead);
-  useEffect(() => { lastRead = hosts; }, [hosts]);
   // Read again for each computer the page opens on and after every change saved since, such as the name a hello gave a computer.
   const room = usePhone((s) => s.room);
   useEffect(() => {
@@ -58,12 +57,15 @@ export function useConnectableHosts(): ConnectableHost[] | null {
         if (!live) return;
         const next = saved.filter((host): host is ConnectableHost => host.credential !== null);
         // The same list again keeps its identity, so reading it again reconnects no watched computer.
-        setHosts((now) => (now && told(now) === told(next) ? now : next));
+        const same = lastRead && told(lastRead) === told(next) ? lastRead : next;
+        lastRead = same;
+        setHosts(same);
       },
-      () => { if (live) setHosts(null); },
+      () => { if (live) { lastRead = null; setHosts(null); } },
     );
     read();
-    const stop = onHostsChanged(read);
+    // A computer removed since is not drawn from memory while the list is read again.
+    const stop = onHostsChanged(() => { lastRead = null; read(); });
     return () => { live = false; stop(); };
   }, [room]);
   return hosts;
@@ -388,7 +390,7 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
  */
 function GatheredSection({ group, own, owns, dimmed, chip, beyond }: { group: GatheredGroup; own: number; owns: readonly HostRows[]; dimmed: (host: GatheredHost) => boolean; chip: Chip; beyond: React.ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const [opened, setOpened] = useState(false);
+  const opened = usePhone((s) => s.foldsOpen[foldKey.gathered(group.group)] === true);
   const rest = useRestFold((s) => s.open);
   const id = group.group;
   const rowKey = (item: GatheredRow) => `${item.host.room}|${item.row.kind === "agent" ? `${item.row.device_id}|${item.row.pane_id}` : item.row.sleep_id}`;
@@ -405,8 +407,8 @@ function GatheredSection({ group, own, owns, dimmed, chip, beyond }: { group: Ga
         <FoldButton
           label={t("mobile.more", { count: folded })}
           note={group.moreAsleep > 0 ? t("mobile.moreAsleep", { count: group.moreAsleep }) : null}
-          data-phone-fold={`gather:${id}`}
-          onOpen={() => setOpened(true)}
+          data-phone-fold={foldKey.gathered(id)}
+          onOpen={() => openFold(foldKey.gathered(id))}
         />
       ) : null}
       {beyond}
