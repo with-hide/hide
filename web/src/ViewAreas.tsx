@@ -241,7 +241,7 @@ function DisplayBody({ display, workspace: desk, actions }: { display: ViewDispl
   const workspace = display.origin ?? desk;
   const project = useShellStore((s) => (display.origin ? originProject(s.rest, display.origin) : null));
   const here = useShellStore((s) => display.origin?.device_id === windowDeviceId(s.rest?.navigator?.devices));
-  const place = display.origin && project !== null ? { root: display.origin.path, project, here: here && hostBridge() !== null, line: <FileOpenedBy device={display.origin.device_id} path={display.path} actions={actions} /> } : undefined;
+  const place = display.origin && project !== null ? { root: display.origin.path, project, here: here && hostBridge() !== null, opener: <FileOpenedBy device={display.origin.device_id} path={display.path} actions={actions} /> } : undefined;
   if (display.kind === "browser") return <BrowserDisplay display={display} workspace={desk} actions={actions} />;
   if (display.kind === "external") return <ExternalDisplay display={display} workspace={desk} actions={actions} />;
   if (display.kind === "card") return display.card ? <CardBody item={display.card} ownerPane={display.owner_pane ?? null} actions={actions} /> : <AreaEmpty state="view-unavailable" text={display.reason ?? ""} />;

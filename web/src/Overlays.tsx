@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon, FolderIcon, HouseIcon, RepeatIcon, WaypointsIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, FolderIcon, HouseIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Actions } from "./actions";
@@ -26,6 +26,7 @@ import type { SurfaceKind } from "./recent";
 import { commandLabel } from "./shortcutLabels";
 import { displayMark } from "./ViewAreas";
 import { AgentMark } from "./AgentMark";
+import { AutomationIcon } from "./components/automation-mark";
 import { BotFace, HideBotFace } from "./components/bot-mark";
 import { agentProductName } from "./agentAdapters";
 import { closeScope, closeSheet, stopWorkCopy, subtreeTitle, type StopWork, type Subtree } from "./close";
@@ -63,6 +64,7 @@ function cycleDetail(detail: CycleDetail, t: TFunction<"translation">): string {
     case "desk":
       // Under the bot's name, what it is, so the row keeps its two lines as every other row does; under a thread's
       // title, its bot, as its row in ⌘K names it.
+      if (detail.opens) return detail.opens;
       if (detail.unread) return t("desk.list.unread");
       return detail.thread ? t("shell.recentThread", { bot: detail.bot?.name ?? t("desk.name") }) : t("desk.name");
     case "view":
@@ -139,6 +141,8 @@ function cycleRowId(item: CycleItem): string {
       return item.target.automationId;
     case "desk":
       return item.target.thread === null ? `desk:${item.target.bot}` : `desk:${item.target.bot}:${item.target.thread}`;
+    case "bot":
+      return `desk:${item.target.bot}`;
     case "thread": {
       const { item: one } = item.target;
       return one.kind === "session" ? one.pane : one.displayId;
@@ -169,7 +173,7 @@ function KindMark({ item, title }: { item: CycleItem; title: string }) {
   if (item.kind === "project") return <FolderIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "main") return <HouseIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "mission") return <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
-  if (item.kind === "automation") return <RepeatIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
+  if (item.kind === "automation") return <AutomationIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "desk") return item.detail.kind === "desk" && item.detail.bot ? <BotFace bot={item.detail.bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />;
   return displayMark({ kind: item.kind, label: title });
 }

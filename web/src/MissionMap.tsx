@@ -1,5 +1,6 @@
-import { CogIcon, TriangleAlertIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CogIcon, SquareTerminalIcon, TriangleAlertIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useOpenSession } from "./deskFront";
 import type { Actions } from "./actions";
 import { formatElapsed, useElapsed, useMinuteClock } from "./components/elapsed";
 import { ConductorRow } from "./components/mission-conductor-row";
@@ -123,7 +124,7 @@ function MissionBody({ mission, actions }: { mission: Mission; actions: Actions 
   // A pick whose node a replan took away is no pick.
   const { selected, select, panel, onKeyDown, onMapClick } = useMapPick(
     mission.nodes.map((one) => one.key),
-    "[data-mission-node], [data-node-satellites]",
+    "[data-mission-node], [data-node-satellites], [data-node-session]",
   );
   const node = selected ? mission.nodes.find((candidate) => candidate.key === selected)! : null;
   // A thread's answer line pressed asks for the node its question was about (mission-149): picked once, then spent.
@@ -462,11 +463,39 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, onRename, ac
   return (
     <MissionNodeBox
       nodeKey={node.key}
-      card={hovered}
+      card={node.pane_id ? <CardSession pane={node.pane_id} behind={hide !== null} dimmed={dimmed} actions={actions}>{hovered}</CardSession> : hovered}
       menu={menu}
       // 노드 상세 opens the node's panel; it never shuts the panel already open, as a second press on the card does.
       satellites={satellites.length > 0 ? <Satellites mission={mission} lines={satellites} dimmed={dimmed} onSelect={() => !selected && onSelect()} actions={actions} /> : null}
     />
+  );
+}
+
+/**
+ * A card with the way straight to its worker (operator decision 2026-12-22):
+ * a terminal icon at the title's end, shown while the pointer is over the card
+ * or the keyboard is on it, beside the card's own press, which picks the node.
+ * It stands before Hide's mark, whose hover says what Hide did.
+ */
+function CardSession({ pane, behind, dimmed, actions, children }: { pane: string; behind: boolean; dimmed: boolean; actions: Actions; children: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const openSession = useOpenSession(actions);
+  const label = t("mission.session.open", { role: t("mission.session.work") });
+  return (
+    <div className="group/card relative flex">
+      {children}
+      <Hint label={label}>
+        <Button
+          variant="secondary" size="icon-sm"
+          className={cn("absolute top-xxs bg-popover opacity-0 focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100", behind ? "right-xl" : "right-xxs", dimmed && "group-hover/card:opacity-(--opacity-dimmed)")}
+          aria-label={label}
+          onClick={() => openSession(pane, { terminal: false })}
+          data-node-session="true"
+        >
+          <SquareTerminalIcon aria-hidden="true" />
+        </Button>
+      </Hint>
+    </div>
   );
 }
 

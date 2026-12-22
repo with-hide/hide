@@ -4934,16 +4934,16 @@ pub(crate) mod tests {
         drop(pump);
         let mut guard = runtime.lock().unwrap();
         assert_eq!(clocks(&mut guard, "recipient", false).0, 10_000);
-        // A screen's key names the pane it was typed into: the first one
-        // moves the keyboard there, and the rest, Enter included, change
+        // Keys into the pane that has the keyboard, Enter included, change
         // nothing a screen draws.
+        guard.snapshot.terminal.pane_id = Some("recipient".to_owned());
         let typed = |at, submitted| TerminalReport::Input {
             pane: "recipient".to_owned(),
             at_unix_ms: at,
             submitted,
             focus: true,
         };
-        assert!(guard.ingest_terminal_reports(vec![typed(10_001, false)]));
+        assert!(!guard.ingest_terminal_reports(vec![typed(10_001, false)]));
         assert!(!guard.ingest_terminal_reports(vec![typed(10_002, false)]));
         assert!(!guard.ingest_terminal_reports(vec![typed(10_003, true)]));
     }

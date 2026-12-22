@@ -2,6 +2,7 @@
 // Switching computers on the phone (docs/ui-behavior/phone-app.md, the device sheet): a computer of the open bundle's phone protocol
 // takes the open one's place on this page, with nothing of the old one carried over; another protocol loads the start page. The page
 // runs as the app ships it, with the encrypted socket (proved by the phone e2e) and the app's Keychain and push bridge substituted.
+import { IDBFactory } from "fake-indexeddb";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -202,6 +203,35 @@ it("switches to a computer of the same version in place: the old one's socket en
   expect(container.querySelector('[data-phone-list-state="connecting"]')).toBeNull();
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="local|w1:p1"]')!.click());
   expect(field()!.value).toBe("");
+});
+
+// Operator, 2026-12-22: words ■ took out of a conversation stand in the phone's box alone, so they outlive another computer opened here.
+it("holds the words ■ took back in a bot's box through another computer and back, and shows the other one none of them", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const { connection, usePhone, hosts, a, serve } = await pageOnA();
+  const { boxKey, stopBot } = await import("./botThreads");
+  const talk = { type: "bots", bots: [{ id: "hide", name: "Hide", conversation: { number: 9, rev: 1 } }], rows: [], asks: [] };
+  const words = () => usePhone.getState().botDrafts[boxKey({ kind: "talk", bot: "hide" })]?.text;
+  const calls = (socket: FakeSocket) => socket.sent.filter((one) => one.type === "bot_thread") as { request_id: string; call: object }[];
+  await serve(a, { ...hello("Mac A"), bot_stop: true });
+  await serve(a, talk);
+  stopBot(9);
+  await serve(a, { type: "bot_thread_result", request_id: calls(a)[0]!.request_id, ok: true, value: { back: "잘못 보냄", item: 7 } });
+  await vi.waitFor(() => expect(calls(a).at(-1)!.call).toEqual({ stop_taken: { thread: 9, item: 7 } }));
+  const open = async (room: string, name: string) => {
+    await act(async () => connection.openAddress(hosts.hostLink({ room })));
+    await vi.waitFor(() => expect(FakeSocket.all.at(-1)!.host.room).toBe(room));
+    const socket = FakeSocket.all.at(-1)!;
+    await act(async () => socket.open());
+    await serve(socket, hello(name));
+    await serve(socket, talk);
+    const { readList } = await import("./keptStore");
+    await readList({ room, credential: "" });
+  };
+  await open(B, "Mac B");
+  expect(words()).toBeUndefined();
+  await open(A, "Mac A");
+  await vi.waitFor(() => expect(words()).toBe("잘못 보냄"));
 });
 
 it("saves this bundle's protocol for a computer saved at an older one once its hello comes, so the start page opens it without asking", async () => {

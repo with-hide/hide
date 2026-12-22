@@ -2600,7 +2600,8 @@ impl Default for DeskThreadOpener {
 }
 
 impl DeskThreadOpener {
-    fn is_plain_operator(&self) -> bool {
+    /// Whether the operator wrote it in Hide themselves, through no program.
+    pub(crate) fn is_plain_operator(&self) -> bool {
         matches!(self, Self::Operator { from: None })
     }
 
@@ -2689,6 +2690,11 @@ pub struct DeskThreadRow {
     pub origin: Option<DeskThreadOrigin>,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
+    /// When the operator last wrote in it themselves
+    /// (`ThreadLine::operator_at`): ⌘K's 이어서 lists by it. Absent when
+    /// they never did, and from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_at_unix_ms: Option<u64>,
     /// When Hide Bot sent the reply used for this row's preview.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply_at_unix_ms: Option<u64>,
@@ -2756,6 +2762,11 @@ pub struct DeskThreadRow {
     #[serde(flatten)]
     pub work: DeskRunningWork,
     pub state: DeskThreadState,
+    /// Its seat runs a turn, a card it waits on and its opening included:
+    /// it is in `desk_live`, which a phone is not sent and whose box draws
+    /// ■ by this. Absent otherwise and from a core before it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answering: bool,
     /// Its place in the seat line, from 1, while `waiting`.
     pub wait: Option<u32>,
     /// Since when it waits for a seat, while `waiting` and before a turn
@@ -3471,6 +3482,8 @@ pub enum DeskThreadCall {
     /// ■ on a thread's turn, answered with the message it gives back to the
     /// box when the agent had done nothing yet (mission-135).
     Stop(DeskThreadStop),
+    /// The words ■ gave back stand in the window's box.
+    StopTaken(DeskThreadStopTaken),
     /// A thread deleted for good with its conversation; the sessions it
     /// started keep running as the operator's own.
     Delete(DeskThreadDelete),
@@ -3946,12 +3959,28 @@ pub struct DeskThreadTopic {
 }
 
 /// What ■ gave back: the operator's message that began the turn when the
-/// agent had done nothing yet, its files held as a cancelled post's, while
-/// the message stays in the thread as sent; none otherwise, or when no
-/// turn was under way.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// agent had done nothing but think, its files held as a cancelled post's;
+/// none otherwise, or when no turn was under way. The message leaves the
+/// thread once the window says its box holds it ([`DeskThreadStopTaken`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct DeskThreadStopped {
     pub back: Option<DeskThreadCancelled>,
+    /// That message's item, which `stop_taken` names; none with no `back`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
+    /// The thread holds nothing but that message and leaves with it, so its
+    /// box is no place for the words.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub thread_leaves: bool,
+}
+
+/// The window's box holds the message ■ gave back, item `item` of `thread`:
+/// it may leave the thread. The same said again changes nothing.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadStopTaken {
+    pub thread: u64,
+    pub item: u64,
 }
 
 /// What deleting a thread can end with it (with-hide/hide#3784): the

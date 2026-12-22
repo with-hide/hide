@@ -135,6 +135,9 @@ What stands from before the open connection, kept or from before a loss, is the 
 `usage` is the exception: a computer sends it at first only once its core was read, and a limit it has not polled yet as `loading`, so neither says the last reading is gone; the phone keeps it on the screen and on disk (`overReadings`, `readWhole`), and lets it go only for a computer whose `hello` has no `look_code`, one from before both.
 Each is at most one relay message, replaced as the next comes and written at most once a second and as the page is left; it is not drawn once seven days old, takes no room of the Views', and goes wherever a computer's Views go.
 
+The words of a Hide Bot box that ■ took out of a conversation are kept as one more such record a box (`web/src/mobile/keptBoxes.ts`), because after `stop_taken` they stand nowhere else and a phone's page is loaded again without its person asking.
+They are written before `stop_taken` is sent, which a write that fails holds back, and again at each change of a box that holds such words; the record goes once the box is sent or cleared.
+
 ## Questions, terminal rows and input
 
 While a detail is open hided also sends `{type: "ask", device_id, pane_id, ask}` when what the agent asks changes, `null` once it asks nothing (`mobile/ask.rs`); the list frame never carries it.

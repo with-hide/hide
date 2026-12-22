@@ -6,7 +6,6 @@
 // its rows are not there yet. Pure, so every rule is tested without a socket.
 
 import { deviceBotFace } from "../deviceBots";
-import { isOnce } from "../automationWords";
 import { missionAskSince } from "../missions";
 import { deskReadSince, lookRunSince } from "../ownAsks";
 import { standItems } from "../taskList";
@@ -102,7 +101,7 @@ export function hostLine(presence: Presence | undefined): HostLine | null {
 }
 
 /** An automation of another computer that stopped for a person: what its row in 내 차례 says, and which page it opens. */
-export type GatheredAsk = { id: string; name: string; once: boolean; reason: NonNullable<PhoneAutomation["paused"]>["reason"]; since_unix_ms: number };
+export type GatheredAsk = { id: string; name: string; reason: NonNullable<PhoneAutomation["paused"]>["reason"]; since_unix_ms: number };
 
 /** What a bot's line of 내 차례 draws of the bot that asks: its face and name. */
 export type BotFaceOf = Pick<PhoneBot, "id" | "name" | "default" | "look">;
@@ -313,7 +312,7 @@ export function ownLinesOf(rows: readonly KindRows[]): OwnLines[] {
 export function asksOf(automations: readonly PhoneAutomation[], asks: readonly string[]): GatheredAsk[] {
   return asks.flatMap((id) => {
     const automation = automations.find((candidate) => candidate.id === id);
-    return automation?.paused ? [{ id, name: automation.name, once: isOnce(automation), reason: automation.paused.reason, since_unix_ms: automation.paused.at_unix_ms }] : [];
+    return automation?.paused ? [{ id, name: automation.name, reason: automation.paused.reason, since_unix_ms: automation.paused.at_unix_ms }] : [];
   });
 }
 

@@ -130,6 +130,8 @@ test("each thread keeps its own desk: a file opened in one stands only on its de
     // as the left folds selects no tab, so neither the thread nor its left comes back over it. 스레드 brings both back.
     const left = page.locator("[data-desk-thread-left]");
     const front = page.locator("[data-room-panel]");
+    // 스레드 pressed while it is in front would go back to its list, so each round comes to it from another tab.
+    await page.locator('[data-room-panel-tab="files"]').click();
     for (const other of ["overview", "files", "automations"]) {
       await page.locator('[data-room-panel-tab="threads"]').click();
       await expect(left).toHaveCount(1);

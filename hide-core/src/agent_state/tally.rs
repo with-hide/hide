@@ -313,7 +313,7 @@ pub mod phone {
     pub(crate) use bot_thread::pathless;
     pub use bot_thread::{
         PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadList,
-        PhoneThreadPage, PhoneThreadQuestion, rows_of_wire,
+        PhoneThreadPage, PhoneThreadQuestion, PhoneThreadStopped, rows_of_wire,
     };
     pub use bot_threads::PhoneThreadsPage;
     pub use bots::{

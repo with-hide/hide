@@ -20,7 +20,6 @@ import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, ENDED_JOB_STATES, laneCards, livePane, recordCard, type DeskRecord, type DeskJob, type DeskOutput, type DeskSessionRef } from "./desk";
 import { ImagePreview, RoutePictures, type OpenPicture } from "./components/conversation/image-preview";
-import { useFileSource, useImageFile } from "./imageFile";
 import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, filesProject, filesShown, followMoved, leftSession, openSession, panelFolded, activeBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type DeskRoomWindow, type DeskTree, type RoomPicture, type TalkSide, type ThreadsListPlace } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botOf, botThreads, handingCard, HIDE_FACE, roomProjects, rowBot, rowBotFace, threadCount } from "./deskBots";
@@ -28,7 +27,6 @@ import { conversationUnseen, madeFiles, madeMarks, roomLooks, type RoomLook } fr
 import { FilesExplorer, FilesRail } from "./components/desk/files-explorer";
 import { botNowParts, nowSections } from "./deskNow";
 import { threadRow } from "./deskThreads";
-import { ThreadMark } from "./components/desk/thread-mark";
 import { callDeskThreads } from "./deskThreadCall";
 import { standingSessions, StartHead, ThreadFilesButton, ThreadFolderPick, ThreadHead, ThreadMoreMenu, ThreadPanelToggle, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
 import { ListFoldButton, ListHead } from "./components/desk/list-head";
@@ -43,11 +41,12 @@ import { layoutDisplays, listKey, shownLine, staleListKeys, threadList, type Lis
 import { AgentPrMark } from "./components/pr-mark";
 import { activeDisplay } from "./areaLayout";
 import { StoredMissionChip } from "./components/mission-chip";
-import { agentOpenedHere, deskViewOf, pullRequestCard, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen, type DeskPicture } from "./deskDesk";
+import { agentOpenedHere, deskViewOf, pullRequestCard, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen } from "./deskDesk";
 import { CardOnDesk, useDeskThread } from "./deskFront";
 import { DeskConversation, type ConversationOpens } from "./DeskConversation";
 import { DeskTalk, useTalkPage, type BoxLook } from "./DeskTalk";
 import { usePostMenu } from "./usePostMenu";
+import { useArrivalRing } from "./useArrivalRing";
 import { conversationRow } from "./talkLines";
 import { botBox, EMPTY_BOX, startBox, threadBox, type ThreadStart } from "./deskBoxes";
 import { useTalkStore } from "./voice/talk";
@@ -67,7 +66,8 @@ import { outputTrayViews, SessionPrMark, SessionViews } from "./components/desk/
 import { ThreadsList, type ThreadsListPages } from "./components/desk/threads-list";
 import { GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { PeekContinueLine } from "./components/desk/peek-continue";
-import { NowList } from "./components/desk/glance-now";
+import { NowList, RECENT_THREADS, RecentThreads } from "./components/desk/glance-now";
+import { laterFirst } from "./activityPages";
 import { AutomationForm } from "./AutomationForm";
 import { automationOfThread } from "./autoCard";
 import { AutomationThreadBand } from "./components/desk/auto-card";
@@ -571,25 +571,11 @@ function useViewOrigin(): (output: DeskOutput) => ViewOrigin | null {
 
 /**
  * What a thread opened, at the left over the conversation beside the thread (design.md, Where a press opens, rule 2;
- * Settled 1; frame 15): the thread's own desk as it stands, under one line naming the thread it was opened in
- * (`#30 첫 장면 정하기에서 연 것`), so the left never reads as the conversation's.
+ * frame 15): the thread's own desk as it stands, with no head of its own, since the thread beside it carries its name
+ * (operator 2026-12-22).
  */
 function ThreadLeft({ thread, children }: { thread: number; children: ReactNode }) {
-  const { t } = useInterfaceTranslation();
-  const row = useShellStore((s) => threadRow(thread, s.deskThreads));
-  const name = row ? `#${thread} ${row.title}` : `#${thread}`;
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-left={thread}>
-      {/* As tall as the panel's head beside it (`RoomPanel`), so the line under both runs straight across. */}
-      <div className="flex shrink-0 items-center border-b border-border py-sm pr-sm pl-md text-caption text-muted-foreground" data-desk-thread-left-head={thread}>
-        <span className="flex h-(--size-control) min-w-0 items-center gap-xs">
-          {row ? <ThreadMark row={row} /> : null}
-          <span className="min-w-0 truncate">{t("desk.room.openedIn", { thread: name })}</span>
-        </span>
-      </div>
-      {children}
-    </div>
-  );
+  return <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-left={thread}>{children}</div>;
 }
 
 /** A thread shrunk to its strip in a narrow room while the left takes the rest (frame 2, 좁은 창): `‹` folds the left and the thread stands again. */
@@ -605,28 +591,17 @@ function ThreadStrip({ onBack }: { onBack: () => void }) {
 }
 
 /**
- * A picture pressed anywhere in the room, opened beside where it was pressed (design.md, Where a press opens, rule 1;
- * operator 2026-12-22): the conversation's picture view (`ImagePreview`, `docked`), a checkout's file read from its machine
- * under its checkout, a message's pictures as it drew them with ‹ › round them; Esc and ✕ close it.
+ * A message's pictures pressed in the room, opened beside where they were pressed (design.md, Where a press opens, rule 1;
+ * operator 2026-12-22): the conversation's picture view (`ImagePreview`, `docked`), as the message drew them with ‹ ›
+ * round them; Esc and ✕ close it. A picture that is a file opens as any file does, a tab of the desk.
  */
 function RoomPictureView({ picture, actions }: { picture: RoomPicture; actions: Actions }) {
-  const close = (at: number | null) => (at === null ? actions.deskClosePicture() : "images" in picture ? actions.deskShowPictures(picture.images, at, picture.from) : undefined);
-  if ("images" in picture) return <ImagePreview docked images={picture.images} at={picture.at} onAt={close} />;
-  return <RoomFilePicture picture={picture.file} onAt={close} />;
-}
-
-function RoomFilePicture({ picture, onAt }: { picture: DeskPicture; onAt: (at: number | null) => void }) {
-  const read = useImageFile(picture.path, useFileSource(picture.device, picture.root));
-  useEffect(() => {
-    if (read === "failed") useShellStore.getState().noteDiagnostic("desk picture: the file could not be read");
-  }, [read]);
-  const images = useMemo(() => [read === "failed" ? { src: null, name: picture.name, failed: true as const } : { src: read, name: picture.name }], [read, picture.name]);
-  return <ImagePreview docked images={images} at={0} onAt={onAt} />;
+  return <ImagePreview docked images={picture.images} at={picture.at} onAt={(at) => (at === null ? actions.deskClosePicture() : actions.deskShowPictures(picture.images, at, picture.from))} />;
 }
 
 /** One picture's view per what it shows, so another picture opens fresh. */
 function pictureKey(picture: RoomPicture): string {
-  return "file" in picture ? `file:${picture.file.device}:${picture.file.path}` : `images:${picture.images.map((image) => image.name).join("|")}`;
+  return picture.images.map((image) => image.name).join("|");
 }
 
 /**
@@ -663,6 +638,7 @@ function DeskThreadView({ thread, look, actions, room, onThread }: { thread: num
   const box = useRef<MentionInputHandle>(null);
   // Its messages start no thread of their own: threads go one level deep (contract B5).
   const posts = usePostMenu(threadBox(thread), face.name, actions);
+  const ring = useArrivalRing(threadBox(thread));
   const gone = read.state === "gone";
   useEffect(() => {
     if (!gone) return;
@@ -699,7 +675,8 @@ function DeskThreadView({ thread, look, actions, room, onThread }: { thread: num
     <AnswerFolders.Provider value={talk.folders}>
     <GoneThreads.Provider value={talk.gone}>
     <SessionChipProvider source={chips}>
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
+      {ring}
       <ThreadMade made={row?.made} row={row} folders={treeFolders} actions={actions} room={room}>
         {(made, more) => (
           <ThreadHead
@@ -1002,7 +979,7 @@ function useDeskJobs(): Readonly<Record<string, DeskJob>> {
 
 /**
  * 개요, the panel's first tab (PRD Hide Bot 2 D-28; contract B19; mission-168 frame 17), or its `최근 7일` page
- * (`deskRoom.page`) until its `‹`: the bot's threads that go on now as one list under `지금 n`, each pressed open in 스레드;
+ * (`deskRoom.page`) until its `‹`: the bot's threads that go on now as one list under `지금 n`, or the last ones while none does, each pressed open in 스레드;
  * `다음 자동화`, the next automation's card with `자동화 n ›` to the 자동화 tab; `바깥에서 온 대화`, one row per place, which
  * lists that talk in 스레드; and the week's row at its foot.
  */
@@ -1033,6 +1010,10 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
   const sections = useMemo(() => nowSections(threads, named ? bot : null, asked > 0 ? unread.rows : NO_ROWS), [threads, named, bot, asked, unread.rows]);
   const reads = sections.find((one) => one.group === "done")?.lines.length ?? 0;
   useEffect(() => { if (reads < asked && unread.more && unread.state === "ready") unread.onMore(); }, [reads, asked, unread]);
+  // With nothing going on, the threads that moved last stand in 지금's place (operator 2026-12-22).
+  const idle = named && sections.length === 0;
+  const over = useThreadPages({ bot, ongoing: false, on: idle });
+  const recent = useMemo(() => (idle ? [...over.rows].sort(laterFirst).slice(0, RECENT_THREADS) : NO_ROWS), [idle, over.rows]);
   const { presses, dialog } = useRoomThreadPresses(actions, bot);
   const automationPresses = useAutomationPresses(actions, bot);
   const own = named ? botOf(desk, bot) : null;
@@ -1056,7 +1037,7 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
       {dialog}
       <GlancePanel
         top={top}
-        now={<NowList sections={sections} rest={{ pages: unread, whole: asked > 0 && unread.state === "ready" && !unread.more, onMore: () => setAsked(reads + GLANCE_READS) }} conversation={conversation} jobs={jobs} presses={presses} />}
+        now={idle ? <RecentThreads rows={recent} total={threadCount(held)} jobs={jobs} presses={presses} onAll={() => actions.deskSelectTab("threads")} /> : <NowList sections={sections} rest={{ pages: unread, whole: asked > 0 && unread.state === "ready" && !unread.more, onMore: () => setAsked(reads + GLANCE_READS) }} conversation={conversation} jobs={jobs} presses={presses} />}
         automation={<NextAutomationPart automations={automations} zone={automationSection?.zone} presses={automationPresses} onAll={() => actions.deskSelectTab("automations")} newForm={newAutomationForm(automationSection, bot, actions)} />}
         outside={own ? <OutsideSources bot={{ id: bot, face: own }} rows={outside} connections={reach.connections} invites={reach.invites} own={ownWindowOnly} connectable={access !== null && access !== undefined} actions={actions} onOpen={(opened) => actions.deskOpenOutside(bot, opened)} /> : null}
         week={<BotWeekLine read={read} onOpen={() => actions.deskOpenPage("week")} />}

@@ -545,9 +545,10 @@ type UiStore = {
   opening: Opening | null;
   /**
    * The pane an open from the sidebar, Ctrl+Tab, a list or a link landed on, until that pane, once it holds the keyboard
-   * among other panes, draws its arrival ring, or the operator presses a key or the pointer first (`PaneArriveRing`).
+   * among other panes, draws its arrival ring, or the operator presses a key or the pointer first (`PaneArriveRing`);
+   * or the Hide Bot thread a press opened (`threadBox`), which draws it as it stands. `useArrivalRing` takes it.
    */
-  arrival: { paneId: string; revision: number } | null;
+  arrival: { at: string; revision: number } | null;
   watchedRemoval: { deviceId: string; path: string; afterId: number } | null;
   /** True while a Shortcuts row is recording: the window listener then runs no command. */
   recordingShortcut: boolean;
@@ -643,8 +644,8 @@ type UiStore = {
   setWatchedTask: (id: number | null) => void;
   setFocusWhenListed: (paneId: string | null) => void;
   setOpening: (opening: Opening | null) => void;
-  /** Marks the pane an open landed on as arrived at (`arrival`), or clears it with null. */
-  setArrival: (paneId: string | null) => void;
+  /** Marks the pane an open landed on, or the bot thread it opened, as arrived at (`arrival`), or clears it with null. */
+  setArrival: (at: string | null) => void;
   setWatchedRemoval: (removal: { deviceId: string; path: string; afterId: number } | null) => void;
   setRecordingShortcut: (recording: boolean) => void;
   setHint: (hint: NumberedFamily | null) => void;
@@ -895,7 +896,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setWatchedTask: (watchedTask) => set({ watchedTask }),
   setFocusWhenListed: (focusWhenListed) => set({ focusWhenListed }),
   setOpening: (opening) => set({ opening }),
-  setArrival: (paneId) => set({ arrival: paneId === null ? null : { paneId, revision: (get().arrival?.revision ?? 0) + 1 } }),
+  setArrival: (at) => set({ arrival: at === null ? null : { at, revision: (get().arrival?.revision ?? 0) + 1 } }),
   setWatchedRemoval: (watchedRemoval) => set({ watchedRemoval }),
   setRecordingShortcut: (recordingShortcut) => set({ recordingShortcut }),
   setHint: (hint) => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deskThread } from "./deskFront";
-import { agentShowDesk, clearFromList, closeAutomation, closeLastTab, closePage, closeSettings, closeThread, DESK_ROOM_CLOSED, deskFindPlace, filesShown, keptRoom, leaveThreadsList, openOutside, panelFolded, selectTab, showPanel, tabFor, toTab, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, activeBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, closeTree, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, enterBox, filesProject, pressPlace, showPicture, takeRight, toggleFilesProject } from "./deskRoom";
+import { agentShowDesk, clearFromList, closeAutomation, closeLastTab, closePage, closeSettings, closeThread, DESK_ROOM_CLOSED, deskFindPlace, filesShown, keptRoom, leaveThreadsList, openOutside, panelFolded, selectTab, showPanel, tabFor, toTab, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, activeBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, closeTree, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, enterBox, filesProject, pressPlace, pressTab, showPicture, takeRight, toggleFilesProject } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -703,6 +703,23 @@ describe("the panel's tabs", () => {
     expect(openBot(back, "b2").threadsList).toEqual({ find: "", scroll: 0 });
   });
 
+  // Operator 2026-12-22: 스레드 pressed over its own open thread gives the list, as its ‹ does.
+  it("goes back to a tab's first view when the tab in front is pressed again", () => {
+    const listed = leaveThreadsList(selectTab(DESK_ROOM_CLOSED, "threads"), "hide", { find: "썸네일", scroll: 300 });
+    const thread = openThread(listed, 4);
+    expect(pressTab(thread, "threads")).toMatchObject({ tab: "threads", thread: null, shelf: null, threadsList: { find: "썸네일", scroll: 300 } });
+    expect(pressTab({ ...thread, shown: false }, "threads"), "a thread the core brought back").toMatchObject({ thread: null, shown: true });
+    expect(pressTab(openStart(listed, { conversation: 1, item: 2 }), "threads")).toMatchObject({ tab: "threads", start: null });
+    expect(pressTab(openAutomationSide(DESK_ROOM_CLOSED, "a7"), "automations")).toMatchObject({ tab: "automations", automation: null });
+    expect(pressTab(openPage(DESK_ROOM_CLOSED, "week"), "overview")).toMatchObject({ tab: "overview", page: null });
+    // From another tab the first press only brings the thread back.
+    const back = pressTab(pressTab(thread, "files"), "threads");
+    expect(back).toMatchObject({ tab: "threads", thread: 4 });
+    // A picture over the thread is what the press puts away.
+    const picture = showPicture(thread, { from: "room", images: [{ src: "data:image/png;base64,AA", name: "a.png" }], at: 0 });
+    expect(pressTab(picture, "threads")).toMatchObject({ thread: 4, picture: null });
+  });
+
   it("folds as the core keeps it until something opens in it, and stands over a narrow room only once something does", () => {
     expect(panelFolded(DESK_ROOM_CLOSED, false, false)).toBe(false);
     expect(panelFolded(DESK_ROOM_CLOSED, true, false)).toBe(true);
@@ -732,11 +749,9 @@ describe("the panel's tabs", () => {
 // mission-168, design.md Where a press opens (frame 13): one rule, `tabFor`, says where a press lands by what it opens and
 // where it was pressed; ✕ on what 파일 took gives the panel back; the 파일 tab's explorer unfolds one project at a time.
 describe("where a press opens", () => {
-  const file = { device: "local", root: "/repo", path: "/repo/shot.png", name: "shot.png" };
-  const picture = { from: "thread" as const, file };
+  const picture = { from: "thread" as const, images: [{ src: "data:image/png;base64,AA", name: "shot.png" }], at: 0 };
 
-  it("opens a picture beside where it was pressed, anything else in 파일 from the room and at the thread's left from a thread", () => {
-    expect([tabFor("picture", "room"), tabFor("picture", "thread")]).toEqual(["picture", "picture"]);
+  it("opens a message's picture beside where it was pressed, anything else in 파일 from the room and at the thread's left from a thread", () => {
     expect([tabFor("desk", "room"), tabFor("desk", "thread")]).toEqual(["files", "left"]);
     expect([tabFor("thread", "thread"), tabFor("overview", "thread")]).toEqual(["threads", "overview"]);
     const thread = openThread(DESK_ROOM_CLOSED, 4);
@@ -744,7 +759,7 @@ describe("where a press opens", () => {
     // Rule 1: a thread's picture alone changes; one from the conversation shows the panel it stands in, folded or not.
     expect(showPicture(thread, picture)).toEqual({ ...thread, picture });
     expect(showPicture(showPicture(thread, picture), null)).toEqual(thread);
-    const shot = { from: "room" as const, images: [{ src: "data:image/png;base64,AA", name: "shot.png" }], at: 0 };
+    const shot = { ...picture, from: "room" as const };
     expect(showPicture({ ...DESK_ROOM_CLOSED, shown: false }, shot)).toEqual({ ...DESK_ROOM_CLOSED, shown: true, picture: shot });
     // Rule 2: from a thread the left takes it and the thread stays; pressed in the conversation over a thread, 파일 does.
     expect(takeRight(thread)).toBe(thread);
@@ -752,6 +767,10 @@ describe("where a press opens", () => {
     // Rule 3: a row of the 파일 tab's own list opens inside it, keeping the tab it came over.
     const files = takeRight(DESK_ROOM_CLOSED);
     expect(takeRight(files)).toBe(files);
+    // What the operator opens next takes the picture's place; what the bot opens by itself leaves it.
+    expect(showDesk(showPicture(thread, picture))).toEqual(showDesk(thread));
+    expect(showDesk(showPicture(files, shot))).toEqual(showDesk(files));
+    expect(agentShowDesk(showPicture(thread, picture)).picture).toEqual(picture);
     // Leaving the room or another bot's room closes the picture.
     expect(leaveRoom(showPicture(thread, picture)).picture).toBeNull();
     expect(openBot(showPicture(thread, picture), "b2").picture).toBeNull();

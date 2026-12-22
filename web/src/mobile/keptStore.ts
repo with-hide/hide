@@ -31,7 +31,7 @@ type Sealed = { iv: Uint8Array; data: ArrayBuffer };
 /** `id` and `scope` are keyed hashes; `head` is the sealed `KeptRow`, `bytes` what the record and its body take together. */
 type Head = { id: string; room: string; scope: string; at: number; bytes: number; head: Sealed };
 type Body = { id: string; body: Sealed };
-/** One frame of a computer's last list; `id` is the keyed hash of its type. */
+/** One frame of a computer's last list, or a box's words (`keptBoxes.ts`); `id` is the keyed hash of its type. */
 type List = { id: string; room: string; at: number; list: Sealed };
 type Keys = { seal: CryptoKey; name: CryptoKey };
 
@@ -276,18 +276,19 @@ export function listKept(by: KeptBy): Promise<KeptRow[]> {
 const readHeads = async (): Promise<Head[]> =>
   (await within<Head[]>("readonly", (heads, _bodies, answer) => { heads.getAll().onsuccess = (event) => answer((event.target as IDBRequest<Head[]>).result); })) ?? [];
 
-/** Keeps each frame of a computer's list under its type, sealed, in place of the one before it; one with no `text` is kept no more. */
-export function keepList(by: KeptBy, frames: readonly { type: string; text: string | null }[]): Promise<void> {
+/** Keeps each frame of a computer's list under its type, sealed, in place of the one before it; one with no `text` is kept no more. True once that is on the phone. */
+export function keepList(by: KeptBy, frames: readonly { type: string; text: string | null }[]): Promise<boolean> {
   const at = Date.now();
   return inTurn(async () => {
-    if (ended.has(by.room)) return;
+    if (ended.has(by.room)) return false;
     const keys = await keysOf(by);
     const records = await Promise.all(frames.map(async ({ type, text }): Promise<string | List> => {
       const record = { id: await named(keys, `list\n${type}`), room: by.room, at };
       return text === null ? record.id : { ...record, list: await seal(keys, boundTo("list", record), encoder.encode(text)) };
     }));
     await within<void>("readwrite", (_heads, _bodies, _answer, lists) => { for (const record of records) if (typeof record === "string") lists.delete(record); else lists.put(record); });
-  }, undefined);
+    return true;
+  }, false);
 }
 
 /** The frames kept of a computer's last list, in no order; none past the age, nor any sealed under a pairing that is gone. */

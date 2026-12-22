@@ -408,7 +408,7 @@ it("gathers another computer's automations that stopped for a person", async () 
   expect(needs.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
   const ask = container.querySelector<HTMLElement>(`[data-phone-gathered-ask="${MINI.room}|nightly"]`)!;
   expect(ask.textContent).toContain("Nightly build");
-  expect([ask.querySelector("[data-mark]")?.getAttribute("data-mark"), ask.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "once"]);
+  expect([ask.querySelector("[data-mark]")?.getAttribute("data-mark"), ask.querySelector("[data-automation-mark]") !== null]).toEqual(["turn", true]);
   expect(chip(ask)).toBe("맥미니");
   await act(async () => ask.querySelector<HTMLElement>("button")!.click());
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=nightly`);

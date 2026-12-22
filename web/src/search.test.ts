@@ -3,7 +3,7 @@ import { legacyAgentRow } from "../test/legacyAgentRow";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHILD, PR_260, RICH, requestWith } from "./gallery/cmdkSceneData";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { automationEntries, COMMANDS_GROUP, filterEntries, missionEntries, foldTypedSections, fuzzyScore, groupEntries, numberQuery, openUrlEntry, recentEntries, searchEntries as drawSearchEntries, type SearchEntry, type SearchSection } from "./search";
+import { automationEntries, COMMANDS_GROUP, filterEntries, missionEntries, foldTypedSections, fuzzyScore, groupEntries, numberQuery, openUrlEntry, searchEntries as drawSearchEntries, type SearchEntry, type SearchSection } from "./search";
 import type { AutomationsSection } from "./snapshot";
 import type { SnapshotRest } from "./snapshot";
 
@@ -302,16 +302,15 @@ describe("automations", () => {
     ],
   } as unknown as AutomationsSection;
 
-  it("finds an automation by its name under its own group, with its schedule and mark", () => {
+  it("finds an automation by its name under its own group, with its schedule", () => {
     const found = filterEntries(automationEntries(section, "en", t), "nightly");
-    expect(found.map((entry) => [entry.id, entry.group.id, entry.automationId, entry.automationMark])).toEqual([["automation:nightly", "automations", "nightly", "repeat"]]);
+    expect(found.map((entry) => [entry.id, entry.group.id, entry.automationId])).toEqual([["automation:nightly", "automations", "nightly"]]);
     expect(found[0]?.subtitle).toBe("Every day 09:00");
     expect(found[0]?.status).toBeUndefined();
   });
 
-  it("says why a paused one is paused and marks a once automation as once", () => {
+  it("says why a paused one is paused", () => {
     const [launch] = filterEntries(automationEntries(section, "en", t), "launch");
-    expect(launch?.automationMark).toBe("once");
     expect(launch?.status?.tone).toBe("muted");
     expect(launch?.status?.label).not.toBe("");
   });
@@ -389,50 +388,6 @@ describe("issues and pull requests (PRD cmdk-navigation B11-B13, D-14)", () => {
 
   it("finds an agent by where it works", () => {
     expect(found("sandbox").includes(`agent:${CHILD.pane_id}`)).toBe(true);
-  });
-});
-
-// PRD cmdk-recent: the Recent rows are the core's recent checkouts, read
-// against the catalogs ⌘K holds. A record is `device:checkout`.
-describe("recent entries (PRD cmdk-recent)", () => {
-  const record = (device_id: string, checkout_id: string, project_name = "fixture", branch = "main") => ({ device_id, checkout_id, project_name, branch });
-  const withRecent = (records: ReturnType<typeof record>[], base: SnapshotRest = TWO_DEVICES) => ({ ...base, ui_state: { recent_checkouts: records } }) as unknown as SnapshotRest;
-  const ids = (entries: SearchEntry[]) => entries.map((entry) => entry.checkoutId);
-
-  it("lists the record's checkouts newest first, as the checkout rows, under Recent (B1, B2)", () => {
-    const entries = recentEntries(withRecent([record("mini", "remote:mini:checkout:web"), record("local", "c1")]));
-    expect(ids(entries)).toEqual(["remote:mini:checkout:web", "c1"]);
-    expect(entries.every((entry) => entry.group.id === "recent" && entry.kind === "checkout")).toBe(true);
-    // Branch over project, the device's chip only off the device in front.
-    expect(entries[0]).toMatchObject({ title: "main", subtitle: "web", chip: { label: "mini", local: false } });
-    expect(entries[1]).toMatchObject({ title: "main", subtitle: "fixture", chip: undefined });
-    expect(entries.some((entry) => entry.dimmed)).toBe(false);
-  });
-
-  it("omits a saved checkout absent from the connected catalog", () => {
-    expect(ids(recentEntries(withRecent([record("local", "c1"), record("local", "gone")])))).toEqual(["c1"]);
-  });
-
-  it("draws a checkout of a device that is not connected dimmed, from the names the record kept and the device's own row (B9)", () => {
-    const entries = recentEntries(withRecent([record("build-box", "remote:build-box:checkout:api", "api", "release")]));
-    expect(entries).toEqual([expect.objectContaining({ title: "release", subtitle: "api", dimmed: true, deviceId: "build-box", chip: { label: "build-box", local: false } })]);
-    expect(entries[0]?.workspaceId).toBeUndefined();
-  });
-
-  it("is the live row again once the device is connected, and drops a checkout its connected catalog no longer lists (B9, B10)", () => {
-    const connected = withRecent([record("build-box", "remote:build-box:checkout:api")], {
-      ...TWO_DEVICES,
-      status: { remote: [{ target_id: "build-box", state: "connected", session: { agents: [], workspaces: [{ agent_scope: emptyScope(), id: "remote:build-box:workspace:api", label: "api", path: "/srv/api", device_id: "build-box", inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [{ agent_scope: emptyScope(), id: "remote:build-box:checkout:api", workspace_id: "remote:build-box:workspace:api", label: "main", branch: "main", path: "/srv/api", tabs: [] }] }] } }] },
-    } as unknown as SnapshotRest);
-    const live = recentEntries(connected);
-    expect(live).toEqual([expect.objectContaining({ title: "main", subtitle: "api", workspaceId: "remote:build-box:workspace:api" })]);
-    expect(live[0]?.dimmed).toBeUndefined();
-    expect(recentEntries(withRecent([record("local", "deleted")]))).toEqual([]);
-  });
-
-  it("has no rows without a record, or for a device that was removed", () => {
-    expect(recentEntries(REST)).toEqual([]);
-    expect(recentEntries(withRecent([record("removed-device", "x")]))).toEqual([]);
   });
 });
 

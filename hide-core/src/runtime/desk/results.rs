@@ -935,7 +935,7 @@ mod tests {
                 .wait(crate::latest_file::DISK_WAIT)
                 .unwrap();
             if stop {
-                assert!(runtime.desk_stop(ROOM).is_some());
+                assert!(runtime.desk_stop(ROOM, true).is_some());
                 let seat = runtime.desk.seats.of(ROOM).unwrap();
                 runtime.desk_report(super::super::Report::Seat(
                     seat,

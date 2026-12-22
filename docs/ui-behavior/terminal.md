@@ -1,6 +1,6 @@
 # Terminal lines, links and image attachments
 
-- Code: `web/src/terminals.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
+- Code: `web/src/terminals.ts`, `web/src/lastScreens.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ### Input while a device is offline
@@ -14,6 +14,14 @@ The composed text goes first, followed in typed order by every waiting input, wh
 A new local pane's creation request accepts text even while the old device pane still holds browser focus and is offline.
 The link-drop window and command input still require the node's existing holds and refusals.
 The phone retains its existing offline input error because it does not show this device-canvas band.
+
+### Coming back to a terminal
+
+A terminal the operator comes back to shows the screen it was left on at once, never a blank one first, and then what its program shows now.
+The last five tabs shown stay live behind the others; a terminal left longer ago, or on a connected device, is drawn from the last screen the window kept of it until the terminal answers.
+That screen has no cursor, its links do not light up, nothing on it can be selected or pressed, and what is typed meanwhile goes to the program.
+A terminal whose size changed since it was left starts empty as a new one does, since its rows would stand elsewhere, and so does one that ended, was replaced, or is on a device that is not connected.
+The window keeps the last 32 such screens in memory only and never writes one to a file; how it does so is in [ADR 0048](../adr/0048-web-panes-tabs-attach.md#panes-tabs-and-the-attach-window-in-the-web-shell).
 
 ### Text an input method changes outside a composition
 
