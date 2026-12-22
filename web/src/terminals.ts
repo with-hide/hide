@@ -1505,6 +1505,10 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   const system = keySystem();
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true;
+    // ⌘ ends no composition, and the key it chords is the shell's: xterm reads
+    // either as the end of one, sends the text, and sends it again once the
+    // input method ends it.
+    if (event.isComposing && (event.metaKey || event.key === "Meta")) return false;
     const action = terminalKey(event, system, hasCopyText(instance), { readsClipboard: instance.actions.readsClipboard });
     // A key that is not a modifier ends the text kept off screen, as it ends
     // a drawn selection; the chord that copies it keeps it for its own read.

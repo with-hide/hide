@@ -162,3 +162,13 @@ it("text xterm already sent for the key behind it is not sent again when the ter
   await vi.advanceTimersByTimeAsync(5);
   expect(sent).toEqual([["w1:p1", "글"], ["w1:p1", "\x7f"]]);
 });
+
+it("⌘ and a chord pressed while a syllable composes leave it to the input method, which ends it once", async () => {
+  const area = terminal("w1:p1");
+  await compose(area, "글");
+  area.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta", code: "MetaLeft", keyCode: 91, metaKey: true, isComposing: true, bubbles: true }));
+  area.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", keyCode: 75, metaKey: true, isComposing: true, bubbles: true }));
+  end(area);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent).toEqual([["w1:p1", "글"]]);
+});
