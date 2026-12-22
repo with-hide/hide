@@ -32,6 +32,7 @@ import { PhoneQueueGroup } from "./QueueGroup";
 import { QuickKeys } from "./QuickKeys";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookCards, LookScreen, LooksList, lookOutputs } from "./Looks";
+import { viewsInOrder } from "../components/conversation/rows";
 import { ThreadView, type TurnViews } from "../components/desk/thread-view";
 import { outputTrayViews } from "../components/desk/output-shelf";
 import type { RunningRow } from "../components/desk/running-work";
@@ -491,10 +492,9 @@ function SessionConversation({ conversation, agent, answering, onAnswer, ask, di
   // A turn's Views under its words, from the same list 볼 것 draws, so a press on either opens the one viewer and a closed one leaves both.
   const turnViews = useMemo<TurnViews>(() => {
     const byId = new Map((looks ?? []).map((look) => [look.id, look]));
-    const drawn = lines.flatMap((line) => (line.kind === "hide" && line.part.kind === "view" && line.part.view_id !== null && byId.has(line.part.view_id) ? [line.part.view_id] : []));
     return {
       listed: (id) => byId.has(id),
-      draw: (ids) => <LookCards rows={ids.flatMap((id) => byId.get(id) ?? [])} onPress={(look) => pressLook(look, drawn)} />,
+      draw: (ids) => <LookCards rows={ids.flatMap((id) => byId.get(id) ?? [])} onPress={(look) => pressLook(look, viewsInOrder(lines))} />,
     };
   }, [looks, lines]);
   // A name the conversation presses opens that agent's detail: one of this phone's rows by its pane, else by the name it is known by here.

@@ -808,8 +808,7 @@ export function applyFrame(frame: ServerFrame): void {
       showLook(frame.request_id, resultContent(frame.state, frame.url, frame.reason, frame.opens_at));
       return;
     case "look_changes":
-      // A computer that does not say which file the View was opened on has the first one unfolded, as it always was.
-      showLook(frame.request_id, { state: "changes", list: frame.request_id, files: frame.files, opened: frame.opened === undefined ? 0 : frame.opened, count: frame.count, added: frame.added, removed: frame.removed, code: {} });
+      showLook(frame.request_id, { state: "changes", list: frame.request_id, files: frame.files, opened: frame.opened, count: frame.count, added: frame.added, removed: frame.removed, code: {} });
       return;
     case "start_catalog":
       patch({ startCatalog: { targets: frame.targets, core_platform: frame.core_platform, kinds: frame.kinds, remembered: frame.remembered, omitted: frame.omitted ?? 0 } });

@@ -89,10 +89,18 @@ test("a change opens with the agent's own file unfolded and in view at the end o
   await expect(file("src/checkout/discount.ts").locator('[data-phone-look-line="added"]')).toHaveCount(30);
   await expect(file("src/checkout/cart.ts").locator("[data-phone-look-fold]")).toHaveAttribute("aria-expanded", "false");
   // Its name stands at the top of the list with its lines under it, which it could not before they came.
-  const top = async () => (await file("src/checkout/discount.ts").boundingBox())!.y - (await page.locator('[data-phone-look-state="changes"]').boundingBox())!.y;
-  await expect.poll(async () => Math.abs(await top())).toBeLessThan(3);
+  const top = async (path: string) => (await file(path).boundingBox())!.y - (await page.locator('[data-phone-look-state="changes"]').boundingBox())!.y;
+  await expect.poll(async () => Math.abs(await top("src/checkout/discount.ts"))).toBeLessThan(3);
   await expect(page.locator("[data-phone-viewing] h1")).toHaveText("바뀐 코드 · discount.ts");
   await screenshot(page, "phone-results-opened-file");
+
+  // Opened again on another file: the copy this phone kept stands first, and the newer list's own file takes over from it.
+  relay.state.look = { ...relay.state.look, changes: { files, opened: 20, count: 22, added: 60, removed: 0 }, hunks };
+  await page.locator('[data-phone-back="looks"]').tap();
+  await page.locator('[data-phone-look="v-diff"]').tap();
+  await expect(file("src/checkout/cart.ts").locator('[data-phone-look-line="added"]')).toHaveCount(30);
+  await expect(file("src/checkout/discount.ts").locator("[data-phone-look-fold]")).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(async () => Math.abs(await top("src/checkout/cart.ts"))).toBeLessThan(3);
 });
 
 /** Every word of the phone's own copies on disk, so one left in the clear anywhere is found. */

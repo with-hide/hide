@@ -972,6 +972,32 @@ describe("a View this phone kept", () => {
     }
   });
 
+  it.each([
+    ["does not say which file it was opened on", ["menu.png", "cart.ts", "discount.ts"], undefined, ["menu.png"]],
+    ["was read before the file changed", ["menu.png", "cart.ts"], null, []],
+    ["is empty", [], null, []],
+  ])("unfolds the opened file of the newer list over a change list that %s, and keeps what the reader pressed", async (_, before, opened, unfolded) => {
+    const { container, press, serve, last, settle, by, unmount } = await kept();
+    const { keepLook } = await import("./keptStore");
+    const files = (names: readonly string[]) => names.map((path) => ({ path, status: "modified" as const, added: 1, removed: 0, binary: false }));
+    const open = () => [...container.querySelectorAll('[data-phone-look-fold][aria-expanded="true"]')].map((fold) => fold.closest("[data-phone-look-file]")!.getAttribute("data-phone-look-file"));
+    try {
+      await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", look_code: true });
+      const row = ROWS.find((one) => one.id === "v2")!;
+      await keepLook(by, { scope: { device_id: "local", pane_id: "w1:p1" }, row, content: { state: "changes", list: "old", files: files(before), ...(opened === undefined ? {} : { opened }), count: before.length, added: 0, removed: 0, code: {} }, at: Date.now() });
+      await press('[data-phone-look="v2"]');
+      await settle(() => expect(container.querySelector('[data-phone-look-state="changes"]')).not.toBeNull());
+      expect(open()).toEqual(unfolded);
+      const fold = before.includes("cart.ts");
+      if (fold) await press('[data-phone-look-file="cart.ts"] [data-phone-look-fold]');
+      await serve({ type: "look_changes", request_id: last("look_open").request_id as string, view_id: "v2", files: files(["menu.png", "cart.ts", "discount.ts"]), opened: 2, count: 3, added: 3, removed: 0 });
+      expect(open()).toEqual(fold ? ["cart.ts", "discount.ts"] : ["discount.ts"]);
+      expect((await changesOnScreen()).code[2]).toEqual({ state: "loading" });
+    } finally {
+      await unmount();
+    }
+  });
+
   it("stays under an answer that brings nothing newer, and goes with one that says the View is gone", async () => {
     const { container, press, serve, last, body, copy, settle, by, listKept, unmount } = await kept();
     try {

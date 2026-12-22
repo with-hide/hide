@@ -17,8 +17,8 @@ export type LookContent =
   | { state: "text"; markdown: boolean; text: string; truncated: boolean }
   | { state: "image"; url: string; size: number }
   /** `list` names the list to a `look_code`; `opened` is the place in `files` of the file the View was opened on, null when it is not
-   * among them; `code` holds the lines asked of its files, by their place in `files`. */
-  | { state: "changes"; list: string; files: LookFile[]; opened: number | null; count: number; added: number; removed: number; code: Record<number, LookContent> }
+   * among them and absent when the computer did not say (`openedFile`); `code` holds the lines asked of its files, by their place in `files`. */
+  | { state: "changes"; list: string; files: LookFile[]; opened?: number | null; count: number; added: number; removed: number; code: Record<number, LookContent> }
   /** A changed file's lines, as the desktop's diff numbers them; `cut` when the diff went past the computer's cap. None for a rename or a mode. */
   | { state: "code"; lines: PatchLine[]; cut: boolean }
   /** A changed file with no lines. */
@@ -55,6 +55,13 @@ export type LookContent =
   | { state: "refused"; update: boolean }
   /** A read that was cut off or that the computer could not answer now: the one state with a retry (B23). */
   | { state: "failed" };
+
+/** The file of a change list its View was opened on, which stands unfolded: the first one from a computer, or in a copy, from before `opened`. */
+export function openedFile(list: Extract<LookContent, { state: "changes" }>): { file: LookFile; at: number } | null {
+  const at = list.opened === undefined ? 0 : list.opened;
+  const file = at === null ? undefined : list.files[at];
+  return file && at !== null ? { file, at } : null;
+}
 
 /** Whether two reads drew the same thing, so the one on screen can stay; a change list is always the newer, whose files are asked by it. */
 export function sameContent(a: LookContent, b: LookContent): boolean {

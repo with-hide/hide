@@ -941,6 +941,15 @@ pub struct LookChange {
     pub removed: Option<u32>,
 }
 
+/// A checkout's change list as a diff View reads it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LookChanges {
+    pub files: Vec<LookChange>,
+    /// The place in `files` of the file the View was opened on; none once it
+    /// is not in the change.
+    pub opened: Option<usize>,
+}
+
 /// Where a Send stands (B21, B27, B28, B20).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ViewFeedbackSendSnapshot {

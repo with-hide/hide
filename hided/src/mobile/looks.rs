@@ -40,7 +40,7 @@ use axum::extract::ws::Message;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hide_core::workspace_control::ExternalKind;
-use hide_core::{ChangedFileStatus, DisplayKind, LookChange, LookView, LookViews};
+use hide_core::{ChangedFileStatus, DisplayKind, LookChange, LookChanges, LookView, LookViews};
 use hide_node_link::git::DiffNotice;
 use hide_relay_protocol::noise::CHUNK_DATA;
 use serde_json::{Value, json};
@@ -737,8 +737,9 @@ async fn send(
     let shown = Shown::of(view, reads);
     let answer = match shown {
         Shown::Changes => {
-            match read_changes(mobile, view, hide_core::PreparedChanges::read).await {
-                Ok(files) => return send_list(request_id, view, &files, lists, outlet).await,
+            let path = view.path.clone();
+            match read_changes(mobile, view, move |prepared| prepared.read(&path)).await {
+                Ok(changes) => return send_list(request_id, view, &changes, lists, outlet).await,
                 Err(state) => result(request_id, &view.display_id, state),
             }
         }
@@ -790,25 +791,19 @@ async fn send(
     outlet.answer(answer).await;
 }
 
-/// The files the change list of `view` names, the first [`CHANGE_FILES`], and
-/// the place among them of the file the View was opened on, which the phone
+/// The files a list of `changes` names, the first [`CHANGE_FILES`], and the
+/// place among them of the file the View was opened on, which the phone
 /// unfolds. That file is always one of them: past the cap it takes the last
-/// place. No place when it is not in the change any more.
-fn listed<'a>(files: &'a [LookChange], view: &LookView) -> (Vec<&'a LookChange>, Option<usize>) {
-    let mut listed: Vec<&LookChange> = files.iter().take(CHANGE_FILES).collect();
-    let opened = Place::of(&view.checkout_path, &view.path)
-        .and_then(|place| {
-            files
-                .iter()
-                .position(|file| file.path == place.page.as_str())
-        })
-        .map(|at| {
-            if at < CHANGE_FILES {
-                return at;
-            }
-            listed[CHANGE_FILES - 1] = &files[at];
-            CHANGE_FILES - 1
-        });
+/// place.
+fn listed(changes: &LookChanges) -> (Vec<&LookChange>, Option<usize>) {
+    let mut listed: Vec<&LookChange> = changes.files.iter().take(CHANGE_FILES).collect();
+    let opened = changes.opened.map(|at| {
+        if at < CHANGE_FILES {
+            return at;
+        }
+        listed[CHANGE_FILES - 1] = &changes.files[at];
+        CHANGE_FILES - 1
+    });
     (listed, opened)
 }
 
@@ -819,12 +814,12 @@ fn listed<'a>(files: &'a [LookChange], view: &LookView) -> (Vec<&'a LookChange>,
 async fn send_list(
     request_id: &str,
     view: &LookView,
-    files: &[LookChange],
+    changes: &LookChanges,
     lists: &Lists,
     outlet: &Outlet,
 ) {
-    let (listed, opened) = listed(files, view);
-    let mut frame = changes_frame(request_id, &view.display_id, files, &listed);
+    let (listed, opened) = listed(changes);
+    let mut frame = changes_frame(request_id, &view.display_id, &changes.files, &listed);
     frame["opened"] = json!(opened);
     let size = frame.to_string().len();
     let bytes = (size + pace::envelopes(size) * FRAME_EXTRA) as u64;
@@ -1752,8 +1747,8 @@ mod tests {
         view
     }
 
-    fn changed(paths: &[&str]) -> Vec<LookChange> {
-        paths
+    fn changed(paths: &[&str]) -> LookChanges {
+        let files = paths
             .iter()
             .map(|path| LookChange {
                 path: (*path).into(),
@@ -1761,7 +1756,11 @@ mod tests {
                 added: Some(1),
                 removed: Some(0),
             })
-            .collect()
+            .collect();
+        LookChanges {
+            files,
+            opened: None,
+        }
     }
 
     /// A list opens the files of the change it was read of and of nothing
@@ -1793,38 +1792,44 @@ mod tests {
         }
     }
 
-    /// The list says which of its files the View was opened on, by its place
-    /// and never the first by default: wherever Git lists it, past the cap
-    /// too, where it takes the last place and its lines are still its own;
-    /// and none once it is not in the change.
+    /// The list says which of its files the View was opened on, by its place:
+    /// past the cap that file takes the last one and its lines are still its
+    /// own, and one not in the change has none.
     #[tokio::test]
     async fn a_list_says_which_file_its_view_was_opened_on() {
         let many: Vec<String> = (0..CHANGE_FILES + 5).map(|at| format!("f{at}")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         let last = CHANGE_FILES - 1;
-        let past = format!("f{}", CHANGE_FILES + 3);
-        for (file, files, opened) in [
-            ("src/a.rs", vec!["a.rs", "logo.png", "src/a.rs"], Some(2)),
-            ("a.rs", vec!["a.rs", "src/a.rs"], Some(0)),
-            ("gone.rs", vec!["a.rs"], None),
-            (past.as_str(), many, Some(last)),
+        for (at, place) in [
+            (Some(2), Some(2)),
+            (Some(0), Some(0)),
+            (None, None),
+            (Some(CHANGE_FILES + 3), Some(last)),
         ] {
             let (frames, mut sent) = mpsc::channel(8);
             let (outlet, lists) = (unmetered(&frames, &paced("r-1")), Lists::default());
-            let mut view = diff_of("/repo");
-            view.path = format!("/repo/{file}");
-            send_list("r-1", &view, &changed(&files), &lists, &outlet).await;
+            let view = diff_of("/repo");
+            let changes = LookChanges {
+                opened: at,
+                ..changed(&many)
+            };
+            send_list("r-1", &view, &changes, &lists, &outlet).await;
             let frame = sent_next(&mut sent).await;
-            assert_eq!(frame["opened"], json!(opened), "{file}");
-            assert_eq!(frame["count"], files.len());
-            let Some(place) = opened else { continue };
-            assert_eq!(frame["files"][place]["path"], file);
+            assert_eq!(frame["opened"], json!(place), "{at:?}");
+            assert_eq!(frame["count"], many.len());
+            let (Some(at), Some(place)) = (at, place) else {
+                continue;
+            };
+            assert_eq!(frame["files"][place]["path"], many[at]);
             let request = CodeRequest {
                 list: "r-1",
                 file: place,
             };
             let sent = lists.lock().unwrap();
-            assert_eq!(sent.path(&request, &view).map(String::as_str), Some(file));
+            assert_eq!(
+                sent.path(&request, &view).map(String::as_str),
+                Some(many[at])
+            );
         }
     }
 
