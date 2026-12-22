@@ -381,7 +381,8 @@ function WrittenAnswer({ mission, reachable }: { mission: PhoneMission; reachabl
           onSubmit={() => { if (text && !blocked) answerMission(mission, { text }, text); }}
           placeholder={t("mobile.mission.replyPlaceholder")}
           ring
-          disabled={view.closed || !reachable}
+          disabled={view.closed}
+          away={!reachable}
           sendDisabled={blocked || text.length === 0}
           input={{ maxLength: ANSWER_LIMIT, "aria-label": t("mission.banner.input"), "data-phone-answer-input": "true" }}
           send={{ "data-phone-answer-send": "true" }}

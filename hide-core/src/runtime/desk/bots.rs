@@ -1592,16 +1592,16 @@ impl Runtime {
 
     /// Each live bot's threads for `desk_threads.bots`, from the section's
     /// 내 차례, 읽을 것 and 작업 중 threads (`asking`, `reads`, `active`),
-    /// whether the threads call the operator (`calls`, off they call no one
-    /// and a tile carries no dot) and the rows' window: lines before
-    /// `newest` are older than the section's rows; its room's 개요 parts read
-    /// every line of it (`overview.rs`).
+    /// which its dots and counts read and nothing else, so a dot always has
+    /// its line on a list (none while Hide Bot is off, which calls no one),
+    /// and the rows' window: lines before `newest` are older than the
+    /// section's rows; its room's 개요 parts read every line of it
+    /// (`overview.rs`).
     pub(super) fn desk_bot_threads(
         &self,
         asking: &[u64],
         reads: &[u64],
         active: &[u64],
-        calls: bool,
         newest: usize,
     ) -> Vec<DeskBotThreads> {
         let mut by_bot: Vec<DeskBotThreads> = self
@@ -1645,7 +1645,6 @@ impl Runtime {
             }
             let entry = &mut by_bot[index];
             entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
-            entry.unread |= calls && line.unread();
             // A source conversation counts in its bot's dot, groups and
             // revision, but stands in none of the section's rows (mission-156,
             // E3). What was written from outside is a row and counts in its
@@ -1695,6 +1694,7 @@ impl Runtime {
                     own(number) && !away.contains(&number)
                 })
             };
+            entry.unread = reads.iter().any(|number| own(*number));
             entry.outside_unread = reads
                 .iter()
                 .any(|number| own(*number) && away.contains(number));

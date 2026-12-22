@@ -215,6 +215,6 @@ export function talkLineWords(row: TalkRow & Pick<DeskThreadRow, "state">, words
   const second = secondBot(row);
   if (talk?.ended !== undefined && second) return { ...words, text: t("botTalk.line.ended", { a: names(second.bot), b: lead, count: talk.used }) };
   const guest = second?.role === "guest" ? row.participants.find((one) => one.bot === second.bot) : undefined;
-  if (guest && (guest.state === "working" || guest.state === "thinking")) return { tone: "quiet", text: `${lead} · ${t("botTalk.line.with", { subject: withParticle(names(guest.bot), "subject", language) })}`, turn: null };
+  if (guest && (guest.state === "working" || guest.state === "thinking")) return { tone: "quiet", text: `${lead} · ${t("botTalk.line.with", { subject: withParticle(names(guest.bot), "subject", language) })}`, turn: null, yields: "work" };
   return words.text ? { ...words, text: `${by} · ${words.text}` } : words;
 }

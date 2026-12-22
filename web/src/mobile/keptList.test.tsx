@@ -35,7 +35,7 @@ const agents = (...rows: PhoneAgent[]) => ({ type: "agents", groups: [{ group: "
 const mission = (id: string) => ({ id, title: "결제 고치기", device_id: "local", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null, landing_order: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, stale: false, conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [] });
 const missions = (...ids: string[]) => ({ type: "missions", items: ids.map(mission), failed: false });
 const NOTICES = { type: "notices", items: [], omitted: 0, needs_you: 0 };
-const HELLO = { type: "hello", mac_name: "맥북", phone_id: "p", name: "Phone", vapid_public_key: "k", notifications: "on" };
+const HELLO = { type: "hello", mac_name: "맥북", phone_id: "p", name: "Phone", vapid_public_key: "k", notifications: "on", answer: true };
 
 let root: Root;
 let container: HTMLElement;
@@ -154,6 +154,25 @@ it("keeps a page the address asked for waiting when the kept list is from before
   expect(q('[data-phone-tabs="missions"]')).toBeNull();
 });
 
+it("keeps what stands under the head through a launch, and closes notifications by the lists alone", async () => {
+  const first = await load();
+  await first.greet();
+  await first.serve({ type: "meta", push_mode: "off", other_phones: 2 }, agents(agent("결제 수정")), NOTICES, { type: "pong", id: 0 });
+  const others = () => q("header")!.textContent!.includes("2 other phones connected");
+  expect(others()).toBe(true);
+  await leave();
+  closeStale.mockClear();
+
+  const again = await load();
+  expect(others()).toBe(true);
+  await again.greet();
+  expect(others()).toBe(true);
+  await again.serve(agents(agent("결제 수정")), NOTICES);
+  expect(closeStale).toHaveBeenCalled();
+  await again.serve({ type: "meta", push_mode: "off", other_phones: 0 });
+  expect(others()).toBe(false);
+});
+
 const BOTS = { type: "bots", bots: [], rows: [], omitted: 0 };
 const AUTOMATIONS = { type: "automations", items: [], zone: "UTC" };
 const PONG = { type: "pong", id: 0 };
@@ -228,6 +247,7 @@ it("opens a kept row on the look it will have, and the answer fills it in withou
   const looks = () => ({ tab: q('[data-phone-view="conversation"]')?.getAttribute("data-state"), terminal: q("[data-phone-scrollback]") !== null, reading: q("[data-desk-thread-reading]") !== null });
   expect(looks()).toEqual({ tab: "active", terminal: false, reading: true });
   const field = q("[data-phone-reply]");
+  expect(field!.tagName, "the field of several lines from the start").toBe("TEXTAREA");
   await again.greet();
   await again.serve(agents(agent("결제 수정")), NOTICES);
   expect(looks(), "its list came, its conversation not yet").toEqual({ tab: "active", terminal: false, reading: true });

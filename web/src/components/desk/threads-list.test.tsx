@@ -106,6 +106,11 @@ it("lists what the section holds in what goes on and what is over, newest first,
   expect(all("[data-desk-thread-row-end]").map((end) => end.textContent)).toEqual(["3h", "30m", "1h", "Yesterday", "Dec 13", "Dec 12"]);
   // Where a thread from outside came from leads its line (frame 11).
   expect(all("[data-desk-thread-row='5'] [data-desk-thread-row-words], [data-desk-thread-row='7'] [data-desk-thread-row-words]").map((one) => one.textContent)).toEqual(["From Hermes · 답 5", "From Hide & Peek · 답 7"]);
+  // At work too, once its session says what it does in place of its bot's step.
+  const child_work = { sessions: [{ job: "j", pane_id: "w1:p1", title: "Fix the screen", agent_kind: "claude", mark: "going" as const, started_at_unix_ms: 1 }] };
+  await section([{ ...hermes, state: "thinking", mark: "going", rev: 9, child_work }], { going: [5] });
+  expect(document.body.querySelector("[data-desk-thread-row='5'] [data-desk-thread-row-words]")?.textContent).toBe("From Hermes · Fix the screen");
+  await section([row(1, 1), row(2, 30), row(3, 3, { projects: [START, APP] }), row(4, 80), hermes, row(6, 2, { bot: "other" })], { going: [3], sources: [peek] });
   // Inventory Q-21: a thread names the projects it worked in besides its bot's start folder, here alone.
   expect(all("[data-desk-thread-row-projects]").map((one) => one.textContent)).toEqual(["hide-app"]);
   await act(async () => document.body.querySelector<HTMLElement>("[data-desk-thread-row='3'] [data-desk-thread-row-open]")!.click());

@@ -142,10 +142,13 @@ function botFaceOf(bot: BotFaceOf): BotFaceOf {
 /** A Hide Bot thread's finished reply to read, with the bot that wrote it, as its own list draws it (`BotReadRow`). */
 export type GatheredBotRead = { row: PhoneThreadRow; bot: BotFaceOf };
 
-/** The threads `threads` names, in its order, each with its row and bot from the `bots` frame; one the frame does not carry is not kept. */
+/**
+ * The threads `threads` names, in its order, each with its row and bot from the `bots` frame, a bot's lasting conversation by the row
+ * that rides with its bot; one the frame does not carry is not kept.
+ */
 export function botReadsOf(bots: readonly PhoneBot[], rows: readonly PhoneThreadRow[], threads: readonly number[]): GatheredBotRead[] {
   return threads.flatMap((thread) => {
-    const row = rows.find((one) => one.number === thread);
+    const row = rows.find((one) => one.number === thread) ?? bots.find((one) => one.conversation?.number === thread)?.conversation?.row;
     const bot = row && bots.find((one) => one.id === row.bot);
     return row && bot ? [{ row, bot: botFaceOf(bot) }] : [];
   });

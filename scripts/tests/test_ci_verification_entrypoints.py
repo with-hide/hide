@@ -35,7 +35,7 @@ class EntryPoints(unittest.TestCase):
                             "if os.path.basename(sys.argv[0]) == os.environ.get('FAIL_PROGRAM'):\n"
                             " sys.exit(23)\n"
                             "with open(os.environ['RECORD'], 'a') as f:\n"
-                            " f.write(json.dumps({'argv': [os.path.basename(sys.argv[0]), *sys.argv[1:]], 'cwd': os.getcwd(), 'env': dict(os.environ)})+'\\n')\n"
+                            " f.write(json.dumps({'argv': [os.path.basename(sys.argv[0]), *sys.argv[1:]], 'cwd': os.getcwd(), 'env': dict(os.environ), 'nice': os.nice(0)})+'\\n')\n"
                             "if sys.argv[1:] == ['--version']:\n"
                             " print(os.path.basename(sys.argv[0]) + ' 0.0.0-fixture')\n"
                             " sys.exit(0)\n"
@@ -143,6 +143,15 @@ if name == 'playwright' and '--list' in args:
         command = next(step["run"] for step in steps if step.get("name") == name)
         return subprocess.run(["bash", "-euo", "pipefail", "-c", command], cwd=self.root,
                               env={**self.env, **env}, capture_output=True, text=True, timeout=15)
+
+    def test_outside_ci_a_verification_and_what_it_nests_run_at_a_lower_priority(self):
+        # `web e2e` reaches the cargo entrypoint too, so a second lowering would show.
+        for ci, lowered in (("", 10), ("true", 0)):
+            with self.subTest(ci=ci):
+                self.record.unlink(missing_ok=True)
+                result = self.run_entry("verify-web.sh", "web", "e2e", CI=ci, HIDE_BUILD_NICED="")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual({r["nice"] for r in self.records()}, {os.nice(0) + lowered})
 
     def test_full_gate_typechecks_and_builds_each_input_once(self):
         self.enable_package_scripts()
