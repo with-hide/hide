@@ -491,11 +491,12 @@ function SessionConversation({ conversation, agent, answering, onAnswer, ask, di
   // A turn's Views under its words, from the same list 볼 것 draws, so a press on either opens the one viewer and a closed one leaves both.
   const turnViews = useMemo<TurnViews>(() => {
     const byId = new Map((looks ?? []).map((look) => [look.id, look]));
+    const drawn = lines.flatMap((line) => (line.kind === "hide" && line.part.kind === "view" && line.part.view_id !== null && byId.has(line.part.view_id) ? [line.part.view_id] : []));
     return {
       listed: (id) => byId.has(id),
-      draw: (ids) => <LookCards rows={ids.flatMap((id) => byId.get(id) ?? [])} onPress={pressLook} />,
+      draw: (ids) => <LookCards rows={ids.flatMap((id) => byId.get(id) ?? [])} onPress={(look) => pressLook(look, drawn)} />,
     };
-  }, [looks]);
+  }, [looks, lines]);
   // A name the conversation presses opens that agent's detail: one of this phone's rows by its pane, else by the name it is known by here.
   const onSession = useCallback((session: DeskSessionRef) => {
     const listed = session.pane_id && key ? agents.find((one) => one.pane_id === session.pane_id && one.device_id === key.device_id) : undefined;

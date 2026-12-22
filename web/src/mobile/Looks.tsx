@@ -68,7 +68,7 @@ export function LookScreen({ look, rows, back, children }: { look: Viewing; rows
     <>
       <PageHead
         back={{ ...back, onClick: closeLook }}
-        title={look.row.name}
+        title={<ViewingTitle row={look.row} />}
         line={<ViewingFacts row={look.row} content={look.content} page={page?.of === id ? page.page : null} />}
         action={place ? <Pager place={place} /> : null}
         data-phone-viewing={look.row.name}
@@ -79,6 +79,16 @@ export function LookScreen({ look, rows, back, children }: { look: Viewing; rows
       <LookViewer key={look.row.id} row={look.row} content={look.content} refreshing={look.refreshing} onPage={onPage} />
     </>
   );
+}
+
+/**
+ * The head's title: the View's name, and for a change what it is before the file it was opened on (frame ②), since its second line says
+ * how much changed and not that it is a change. A narrow phone gives it a second line, so the kind never cuts the file's name away.
+ */
+function ViewingTitle({ row }: { row: LookRow }) {
+  const word = useKindWord()(row);
+  if (row.kind !== "changes") return row.name;
+  return <span className="line-clamp-2 whitespace-normal wrap-anywhere">{word} · {row.name}</span>;
 }
 
 /** The head's second line: how much a change list changed, which page of a PDF is on screen, else what the View is. */
@@ -107,7 +117,7 @@ function ViewingFacts({ row, content, page }: { row: Pick<LookRow, "kind" | "pub
   );
 }
 
-/** `‹ 2/4 ›`: the View before and after in the list's order, off at each end; never a swipe, which a wide page and a PDF take. */
+/** `‹ 2/4 ›`: the View before and after in the order it was pressed in, off at each end; never a swipe, which a wide page and a PDF take. */
 function Pager({ place }: { place: LookPlace }) {
   const { t } = useInterfaceTranslation();
   const step = (row: LookRow | null, label: string, Icon: typeof ChevronLeftIcon, tag: string) => (

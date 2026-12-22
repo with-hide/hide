@@ -1,9 +1,9 @@
-// The changed files of a View and their lines (mission-177, frame ②): each file folds, the first one open, and an open file's lines are
-// read when it opens (`openLookFile`), drawn by the desktop's reader of a diff (`patchLines`) in the desktop's diff colours, wrapped to
+// The changed files of a View and their lines (mission-177, frame ②): each file folds, the one the View was opened on open and brought
+// into view, and an open file's lines are read when it opens (`openLookFile`), drawn by the desktop's reader of a diff (`patchLines`) in the desktop's diff colours, wrapped to
 // the phone's width. A computer from before it sends no lines, so its list is names and counts alone (`looksCode`).
 
 import { ChevronDownIcon, ChevronRightIcon, LaptopIcon, Loader2Icon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../components/ui/button";
 import { RowButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -22,7 +22,10 @@ export function ChangesBody({ content }: { content: Changes }) {
   // Only a computer that said hello can be one from before the lines; one out of reach has said nothing yet.
   const connected = usePhone((s) => s.connected);
   // By its path, so a list read again keeps the files the reader opened wherever they stand in the new one.
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(content.files.slice(0, 1).map((file) => file.path)));
+  const opened = content.opened === null ? undefined : content.files[content.opened];
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(opened ? [opened.path] : []));
+  const lines = content.opened === null ? undefined : content.code[content.opened]?.state;
+  const { box, row } = useBroughtIntoView(!opened || opened.binary || !sendsCode || (lines !== undefined && lines !== "loading"));
   if (content.count === 0) {
     return (
       <div className="min-h-0 flex-1 bg-background px-lg py-md" data-phone-look-state="changes">
@@ -38,13 +41,13 @@ export function ChangesBody({ content }: { content: Changes }) {
     return next;
   });
   return (
-    <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background" data-phone-look-state="changes">
+    <div ref={box} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background" data-phone-look-state="changes">
       <ul className="divide-y divide-border border-b border-border">
         {content.files.map((file, index) => {
           const code = content.code[index];
           const foldable = !file.binary && (sendsCode || code !== undefined);
           return (
-            <li key={file.path} data-phone-look-file={file.path}>
+            <li key={file.path} ref={file === opened ? row : undefined} data-phone-look-file={file.path}>
               {foldable ? (
                 <>
                   <h2>
@@ -75,6 +78,26 @@ export function ChangesBody({ content }: { content: Changes }) {
       )}
     </div>
   );
+}
+
+/**
+ * The opened file's row at the top of the list as the list comes, and again once its lines are in under it (`settled`): a row near the
+ * end has no room under it to stand at the top before then. The reader's own scroll in between ends it.
+ */
+function useBroughtIntoView(settled: boolean) {
+  const box = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLLIElement>(null);
+  const placed = useRef<number | "done" | null>(null);
+  useLayoutEffect(() => {
+    if (placed.current === "done" || !box.current || !row.current) return;
+    if (placed.current !== null && box.current.scrollTop !== placed.current) {
+      placed.current = "done";
+      return;
+    }
+    box.current.scrollTop += row.current.getBoundingClientRect().top - box.current.getBoundingClientRect().top;
+    placed.current = settled ? "done" : box.current.scrollTop;
+  }, [settled]);
+  return { box, row };
 }
 
 export function Counts({ added, removed }: { added: number; removed: number }) {

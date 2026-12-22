@@ -203,6 +203,16 @@ impl Scope {
     }
 }
 
+/// What a phone calls a View: its tab's name on the desktop, but a diff by
+/// its file alone. That tab says which side it compares in the desktop's own
+/// English, and the phone says what a View is in its own words, by its kind.
+fn name(view: &LookView) -> &str {
+    match view.kind {
+        DisplayKind::Diff => hide_platform::path::wire_name(&view.path),
+        _ => &view.label,
+    }
+}
+
 /// The list frame for `scope`: one row per View, with no path. A page whose
 /// address a phone may open itself says so (`public`) and has it whole.
 pub fn list_frame(scope: &Scope, looks: &LookViews, reads: Reads) -> Value {
@@ -214,7 +224,7 @@ pub fn list_frame(scope: &Scope, looks: &LookViews, reads: Reads) -> Value {
             let mut row = json!({
                 "id": view.display_id,
                 "kind": shown.word(),
-                "name": cut(&view.label, NAME_CHARS),
+                "name": cut(name(view), NAME_CHARS),
                 "unseen": view.unseen,
                 "at": view.at_unix_ms,
             });
@@ -780,9 +790,28 @@ async fn send(
     outlet.answer(answer).await;
 }
 
+/// The files the change list of `view` names, the first [`CHANGE_FILES`], and
+/// the place among them of the file the View was opened on, which the phone
+/// unfolds. That file is always one of them: past the cap it takes the last
+/// place. No place when it is not in the change any more.
+fn listed<'a>(files: &'a [LookChange], view: &LookView) -> (Vec<&'a LookChange>, Option<usize>) {
+    let mut listed: Vec<&LookChange> = files.iter().take(CHANGE_FILES).collect();
+    let opened = Place::of(&view.checkout_path, &view.path)
+        .and_then(|place| files.iter().position(|file| file.path == place.page.as_str()))
+        .map(|at| {
+            if at < CHANGE_FILES {
+                return at;
+            }
+            listed[CHANGE_FILES - 1] = &files[at];
+            CHANGE_FILES - 1
+        });
+    (listed, opened)
+}
+
 /// Sends the change list of the View's checkout: names, statuses and line
-/// counts, content as a View's bytes are. What it names is kept once it goes,
-/// so the phone may ask for a file's lines.
+/// counts, content as a View's bytes are, and which file the View was opened
+/// on (`opened`, its place, null once it is not in the change). What it names
+/// is kept once it goes, so the phone may ask for a file's lines.
 async fn send_list(
     request_id: &str,
     view: &LookView,
@@ -790,7 +819,9 @@ async fn send_list(
     lists: &Lists,
     outlet: &Outlet,
 ) {
-    let frame = changes_frame(request_id, &view.display_id, files);
+    let (listed, opened) = listed(files, view);
+    let mut frame = changes_frame(request_id, &view.display_id, files, &listed);
+    frame["opened"] = json!(opened);
     let size = frame.to_string().len();
     let bytes = (size + pace::envelopes(size) * FRAME_EXTRA) as u64;
     if !outlet.admits(request_id, &view.display_id, bytes).await {
@@ -799,11 +830,7 @@ async fn send_list(
     *lists.lock().unwrap_or_else(PoisonError::into_inner) = SentList {
         request_id: request_id.to_owned(),
         of: Change::of(view),
-        paths: files
-            .iter()
-            .take(CHANGE_FILES)
-            .map(|file| file.path.clone())
-            .collect(),
+        paths: listed.iter().map(|file| file.path.clone()).collect(),
     };
     outlet.answer(frame).await;
 }
@@ -894,32 +921,42 @@ async fn read_changes<T: Send + 'static>(
     }
 }
 
-/// The `look_changes` frame: every file's status and counts, its lines a read
-/// of their own ([`open_code`]). The desktop's list shows no number for a file Git does not track yet,
-/// and neither does this one; a file is `binary` only when Git tracks it and
-/// could not count it.
-fn changes_frame(request_id: &str, view_id: &str, files: &[LookChange]) -> Value {
-    let (mut added, mut removed) = (0_u64, 0_u64);
-    let mut rows = Vec::new();
-    for (index, file) in files.iter().enumerate() {
-        added += u64::from(file.added.unwrap_or(0));
-        removed += u64::from(file.removed.unwrap_or(0));
-        if index < CHANGE_FILES {
+/// The `look_changes` frame: the status and counts of each file of `listed`,
+/// its lines a read of their own ([`open_code`]), and the totals of every
+/// file of `files`. The desktop's list shows no number for a file Git does
+/// not track yet, and neither does this one; a file is `binary` only when Git
+/// tracks it and could not count it.
+fn changes_frame(
+    request_id: &str,
+    view_id: &str,
+    files: &[LookChange],
+    listed: &[&LookChange],
+) -> Value {
+    let sum = |side: fn(&LookChange) -> Option<u32>| {
+        files
+            .iter()
+            .map(|file| u64::from(side(file).unwrap_or(0)))
+            .sum::<u64>()
+    };
+    let rows: Vec<Value> = listed
+        .iter()
+        .map(|file| {
             let binary = file.added.is_none()
                 && file.removed.is_none()
                 && file.status != ChangedFileStatus::Untracked;
-            rows.push(json!({
+            json!({
                 "path": cut(&file.path, URL_CHARS),
                 "status": file.status,
                 "added": file.added,
                 "removed": file.removed,
                 "binary": binary,
-            }));
-        }
-    }
+            })
+        })
+        .collect();
     json!({
         "type": "look_changes", "request_id": request_id, "view_id": view_id,
-        "files": rows, "count": files.len(), "added": added, "removed": removed,
+        "files": rows, "count": files.len(),
+        "added": sum(|file| file.added), "removed": sum(|file| file.removed),
     })
 }
 
@@ -1524,6 +1561,21 @@ mod tests {
         assert!(frame["views"][0].get("outside").is_none());
     }
 
+    /// The desktop's tab names a diff's side in English; the phone says a
+    /// View's kind in its own language, so the list names the file alone.
+    #[test]
+    fn a_diff_is_listed_by_its_files_name_alone() {
+        let mut diff = view("discount.ts (working diff)", DisplayKind::Diff);
+        diff.path = "/repo/src/checkout/discount.ts".into();
+        let looks = LookViews {
+            views: vec![diff],
+            omitted: 0,
+        };
+        let frame = list_frame(&Scope::Thread(7), &looks, Reads::default());
+        assert_eq!(frame["views"][0]["kind"], "changes");
+        assert_eq!(frame["views"][0]["name"], "discount.ts");
+    }
+
     /// The phone says a file is outside the project by the list's own mark,
     /// since its name says nothing of where it is.
     #[test]
@@ -1734,6 +1786,41 @@ mod tests {
         other.display_id = "d-2".into();
         for view in [diff_of("/other"), elsewhere, committed, file, other] {
             assert_eq!(sent.path(&ask("r-1", 1), &view), None, "{view:?}");
+        }
+    }
+
+    /// The list says which of its files the View was opened on, by its place
+    /// and never the first by default: wherever Git lists it, past the cap
+    /// too, where it takes the last place and its lines are still its own;
+    /// and none once it is not in the change.
+    #[tokio::test]
+    async fn a_list_says_which_file_its_view_was_opened_on() {
+        let many: Vec<String> = (0..CHANGE_FILES + 5).map(|at| format!("f{at}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let last = CHANGE_FILES - 1;
+        let past = format!("f{}", CHANGE_FILES + 3);
+        for (file, files, opened) in [
+            ("src/a.rs", vec!["a.rs", "logo.png", "src/a.rs"], Some(2)),
+            ("a.rs", vec!["a.rs", "src/a.rs"], Some(0)),
+            ("gone.rs", vec!["a.rs"], None),
+            (past.as_str(), many, Some(last)),
+        ] {
+            let (frames, mut sent) = mpsc::channel(8);
+            let (outlet, lists) = (unmetered(&frames, &paced("r-1")), Lists::default());
+            let mut view = diff_of("/repo");
+            view.path = format!("/repo/{file}");
+            send_list("r-1", &view, &changed(&files), &lists, &outlet).await;
+            let frame = sent_next(&mut sent).await;
+            assert_eq!(frame["opened"], json!(opened), "{file}");
+            assert_eq!(frame["count"], files.len());
+            let Some(place) = opened else { continue };
+            assert_eq!(frame["files"][place]["path"], file);
+            let request = CodeRequest {
+                list: "r-1",
+                file: place,
+            };
+            let sent = lists.lock().unwrap();
+            assert_eq!(sent.path(&request, &view).map(String::as_str), Some(file));
         }
     }
 
@@ -2179,7 +2266,7 @@ mod tests {
             change("src/fresh.ts", Untracked, None),
             change("assets/logo.png", Modified, None),
         ];
-        let frame = changes_frame("r-1", "d-1", &files);
+        let frame = changes_frame("r-1", "d-1", &files, &files.iter().collect::<Vec<_>>());
         let rows: Vec<(&str, Value, Value, bool)> = frame["files"]
             .as_array()
             .unwrap()

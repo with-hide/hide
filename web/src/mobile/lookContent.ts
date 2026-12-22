@@ -16,8 +16,9 @@ export type LookContent =
   | { state: "loading" }
   | { state: "text"; markdown: boolean; text: string; truncated: boolean }
   | { state: "image"; url: string; size: number }
-  /** `list` names the list to a `look_code`; `code` holds the lines asked of its files, by their place in `files`. */
-  | { state: "changes"; list: string; files: LookFile[]; count: number; added: number; removed: number; code: Record<number, LookContent> }
+  /** `list` names the list to a `look_code`; `opened` is the place in `files` of the file the View was opened on, null when it is not
+   * among them; `code` holds the lines asked of its files, by their place in `files`. */
+  | { state: "changes"; list: string; files: LookFile[]; opened: number | null; count: number; added: number; removed: number; code: Record<number, LookContent> }
   /** A changed file's lines, as the desktop's diff numbers them; `cut` when the diff went past the computer's cap. None for a rename or a mode. */
   | { state: "code"; lines: PatchLine[]; cut: boolean }
   /** A changed file with no lines. */

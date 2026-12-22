@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { listOrder, lookPlace } from "./lookPages";
+import { listOrder, lookPlace, talkOrder } from "./lookPages";
 import type { LookRow } from "./protocol";
 
 const row = (id: string, unseen: boolean): LookRow => ({ id, kind: "doc", name: id, unseen, at: 1 });
@@ -13,6 +13,11 @@ it("pages in the order the list drew, not seen first, which a View turning seen 
   expect(lookPlace("a", order, seen)).toMatchObject({ at: 3, total: 3, previous: { id: "c" }, next: null });
   // Opened before its list came, it stands where it was pressed: among the ones not seen.
   expect(listOrder(seen, { id: "b", unseen: true })).toEqual(["b", "a", "c"]);
+});
+
+it("pages from a conversation in the order it draws its rows, each once, then the Views it draws none of as the list has them", () => {
+  const rows = [row("new", true), row("second", true), row("first", true), row("old", false)];
+  expect(talkOrder(["first", "second", "first"], rows)).toEqual(["first", "second", "new", "old"]);
 });
 
 it("passes over a View closed since, and has no pages for one alone or one no list holds", () => {
