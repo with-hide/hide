@@ -1981,9 +1981,9 @@ pub struct Runtime {
     /// Whether a window draws the snapshot (`ui_attached`); a core no daemon
     /// told otherwise is drawn.
     ui_attached: bool,
-    /// Where the saved state this start could not read was set aside, until
-    /// the first window that opens is told.
-    state_set_aside: Option<String>,
+    /// The saved state this start could not read was set aside, and no window
+    /// was told yet.
+    state_set_aside: bool,
     /// The View store's generation the rows' unseen Views were last laid
     /// against (`settle_unseen_views`).
     unseen_laid_generation: u64,
@@ -2528,13 +2528,13 @@ impl Runtime {
                 vec![("ui_state.unread", message)]
             }
         };
-        let state_set_aside = match &disposition {
+        let state_set_aside = matches!(
+            disposition,
             persistence::LoadDisposition::Unread {
-                message,
                 set_aside: true,
-            } => Some(message.clone()),
-            _ => None,
-        };
+                ..
+            }
+        );
         for (kind, message) in diagnostics {
             crate::diagnostic!(serde_json::json!({
                 "component": "ui_state",

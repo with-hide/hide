@@ -2935,10 +2935,13 @@ impl Runtime {
                 }
                 // The window opens on an empty Hide while the state it lost
                 // is still there to put back.
-                let set_aside = self.state_set_aside.take_if(|_| payload.attached);
-                let told = set_aside.is_some();
-                if let Some(message) = set_aside {
-                    self.set_error("ui_state.set_aside", message, false);
+                let told = payload.attached && std::mem::take(&mut self.state_set_aside);
+                if told {
+                    self.set_error(
+                        "ui_state.set_aside",
+                        "The saved state was set aside; ui_state.unread names where",
+                        false,
+                    );
                 }
                 told
             }
