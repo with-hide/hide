@@ -1468,7 +1468,7 @@ fn a_switch_leaves_on_its_helper_a_device_whose_hide_would_not_be_back_alone() -
         // allowed and named by the alias a terminal knows the device by:
         // its Hide would not be back alone, so the device is left.
         for words in [&[][..], &["--install"][..]] {
-            let (ok, answer) = switch_device(fixture, fixture::DEVICE, words)?;
+            let (ok, answer) = switch_device(fixture, "delivery-fixture", words)?;
             ensure!(
                 ok && answer["value"]["switch"] == "left"
                     && answer["value"]["device_id"] == fixture::DEVICE,
