@@ -833,6 +833,8 @@ impl Machine<'_> {
                     let id = ids[self.pick(ids.len())].clone();
                     automations(&mut self.work.runtime, json!({"call": "remove", "id": id}))
                         .unwrap();
+                    // One made in the same millisecond may take its id again.
+                    self.calling.take_if(|calling| *calling == id);
                 }
             }
             15 => {
@@ -1057,12 +1059,14 @@ impl Machine<'_> {
             assert_eq!(note.as_ref(), self.notes.get(&run), "{run:?}'s report");
             let ended = self.ended.get(&run).copied().flatten();
             if state == RunState::Succeeded {
-                assert_eq!(ended, Some(Ended::Done), "{run:?} succeeded");
-                let calls = self.calling.as_ref() == Some(&run.0);
-                assert!(
-                    !calls || self.answered.contains(&run),
-                    "{run:?} ended before its call was answered"
-                );
+                // A call stands once its run's turn ended done, and is
+                // answered though the operator's next words are at work.
+                if self.calling.as_ref() == Some(&run.0) {
+                    let answered = self.answered.contains(&run);
+                    assert!(answered, "{run:?} ended before its call was answered");
+                } else {
+                    assert_eq!(ended, Some(Ended::Done), "{run:?} succeeded");
+                }
             }
         }
         let told = self.work.told();
