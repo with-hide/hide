@@ -2,9 +2,9 @@
 // A page of the internet from the phone (mission-177 c2): the app's in-app browser where the app has one, else the phone's browser.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const app = vi.hoisted(() => ({ inApp: true }));
-vi.mock("./appHost", () => ({ appHost: () => app.inApp }));
-import { nativeAddress, openWebPage } from "./webPage";
+const app = vi.hoisted(() => ({ inApp: true, platform: "ios" }));
+vi.mock("./appHost", () => ({ appHost: () => app.inApp, appPlatform: () => (app.inApp ? app.platform : null) }));
+import { nativeAddress, openWebPage, underWebPage } from "./webPage";
 
 const URL_ = "https://docs.example.com/start";
 let outside: string[];
@@ -17,6 +17,7 @@ function bridge(methods: string[], answer: () => Promise<unknown> = () => Promis
 
 beforeEach(() => {
   app.inApp = true;
+  app.platform = "ios";
   outside = [];
   calls = [];
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -35,6 +36,28 @@ it("opens in the app's own browser when the app has one, the address spelled as 
   expect(outside).toEqual([]);
 });
 
+it("counts the iPhone's page as covered from the browser's opening until the page is seen again, and Android's never", async () => {
+  let visibility = "visible";
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+  const turn = (next: string) => { visibility = next; document.dispatchEvent(new Event("visibilitychange")); };
+  bridge(["openWeb"]);
+  openWebPage(URL_);
+  expect(underWebPage()).toBe(true);
+  turn("hidden");
+  expect(underWebPage()).toBe(true);
+  // The person leaves the app from the browser and comes back to it: the page is hidden throughout.
+  document.dispatchEvent(new Event("pause"));
+  expect(underWebPage()).toBe(false);
+  document.dispatchEvent(new Event("resume"));
+  expect(underWebPage()).toBe(true);
+  turn("visible");
+  expect(underWebPage()).toBe(false);
+  app.platform = "android";
+  openWebPage(URL_);
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  expect(underWebPage()).toBe(false);
+});
+
 it("leaves for the phone's browser from an older app, whose plugin lists no such call, and from a plain browser", () => {
   bridge(["info", "takeLink"]);
   openWebPage(URL_);
@@ -51,6 +74,9 @@ it.each([["unavailable", [URL_]], ["refused_address", [URL_]], ["busy", []]] as 
   await vi.waitFor(() => expect(calls).toHaveLength(1));
   await Promise.resolve();
   await vi.waitFor(() => expect(outside).toEqual(left));
+  // Busy: an earlier page still covers this one.
+  expect(underWebPage()).toBe(code === "busy");
+  document.dispatchEvent(new Event("visibilitychange"));
 });
 
 it("falls back, and throws at no one, for an address that is none", async () => {

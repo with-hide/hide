@@ -78,6 +78,13 @@
             </intent-filter>
         </service>
 
+        <!-- The browser whose tab covers the app binds it, which keeps the app running under the tab (WebTab): exported,
+             since the browser is another app, and with nothing to call. -->
+        <service
+            android:name=".WebTabService"
+            android:exported="true"
+            tools:ignore="ExportedService" />
+
         <!-- Google's code scanner draws its screen from a Play services module: Play fetches it with an install from the
              store, before the first scan; HideScannerPlugin asks for it at start for every other install. The release
              check refuses a bundle without it. -->
