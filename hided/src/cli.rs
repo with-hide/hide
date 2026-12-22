@@ -3607,7 +3607,7 @@ fn still_the_daemon(state: &DaemonState) -> bool {
 /// has not saved yet, five seconds, then ends it. An error only when it is
 /// still alive after that.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
-fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
+pub(crate) fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     // A pid that is gone, or is another process now, has nothing to stop:
     // only the state is cleared.
     if !still_the_daemon(state) {

@@ -12,9 +12,6 @@ use crate::env::{FIXTURE_HOME_MARKER, HIDE_CORE_STARTER};
 
 /// How long a started core has to bind its attach socket.
 const STARTED_WITHIN: Duration = Duration::from_secs(30);
-/// How long a stopped core has to end after it was asked, before it is
-/// killed.
-const STOPPED_WITHIN: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub enum CoreStarter {
@@ -164,7 +161,9 @@ pub(crate) fn stop_running(state_dir: &Path) -> Result<(), String> {
     match crate::state_file::read_state(state_dir)
         .map_err(|error| format!("the core's state could not be read: {error}"))?
     {
-        Some(running) if running.is_proven_running() => stop_pid(running.pid),
+        Some(running) if running.is_proven_running() => {
+            crate::cli::stop_daemon(state_dir, &running)
+        }
         _ => Ok(()),
     }
 }
@@ -209,34 +208,6 @@ fn wait_for_core(
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-}
-
-/// Asks `pid` to stop, kills it past [`STOPPED_WITHIN`], and answers once
-/// it is gone.
-#[allow(clippy::disallowed_methods)] // a production wait, not test code
-pub(crate) fn stop_pid(pid: u32) -> Result<(), String> {
-    if !hide_platform::process::is_alive(pid) {
-        return Ok(());
-    }
-    hide_platform::process::terminate(pid)
-        .map_err(|error| format!("the core {pid} could not be stopped: {error}"))?;
-    let deadline = Instant::now() + STOPPED_WITHIN;
-    while hide_platform::process::is_alive(pid) {
-        if Instant::now() >= deadline {
-            hide_platform::process::kill_tree(pid)
-                .map_err(|error| format!("the core {pid} could not be killed: {error}"))?;
-            let killed = Instant::now() + STOPPED_WITHIN;
-            while hide_platform::process::is_alive(pid) {
-                if Instant::now() >= killed {
-                    return Err(format!("the core {pid} is still running after a kill"));
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
