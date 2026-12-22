@@ -106,7 +106,7 @@ test("Recent Panels crosses checkouts onto a display and a tab; Recent Projects 
     const projects = held("recent_project");
     for (const key of projects.modifiers) await page.keyboard.down(key);
     await page.keyboard.press(projects.key);
-    await expect(page.locator("[data-cycle=projects]")).toContainText("Recent Projects");
+    await expect(page.locator("[data-cycle=projects]")).toContainText("Recent projects and bots");
     await expect(cycleRow).toContainText("plan.txt");
     await screenshot(page, "recent-projects");
     for (const key of projects.modifiers.toReversed()) await page.keyboard.up(key);

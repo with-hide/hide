@@ -1,6 +1,6 @@
 // The ⌘K palette as a navigation palette (PRD cmdk-navigation) on an
 // isolated engine and hided: the sidebar's Search icon and ⌘K open the
-// same overlay; an empty query shows recent visits and commands, and a query
+// same overlay; an empty query shows what was last asked and commands, and a query
 // lists its results under one group per kind with the highlighted row's
 // detail beside them; an agent row is its mark, its title and its state line
 // under it; ↵ follows the selection across groups; Enter opens the agent;
@@ -53,7 +53,7 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     // A tree row is one line (agent-hierarchy-screens B14): the label's title says it landed.
     await expect(page.locator(`nav[data-sidebar] [data-pane="${one}"] [data-agent-title]`)).toHaveText("Agent one", { timeout: 20_000 });
 
-    // On a first-run Main with no visits, Search opens with Hide Bot, on in a new install (PRD external-connections B43), and New session.
+    // On a first-run Main, Search opens with the sessions asked something, the last one first, Hide Bot, on in a new install (PRD external-connections B43), and New session.
     const field = page.locator("[data-sidebar-search]");
     await expect(field).toHaveAccessibleName(/^Search\b/);
     await field.click();
@@ -62,8 +62,10 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     await expect(input).toHaveAttribute("placeholder", "Sessions, bots, threads, branches, #number…");
     await expect(page.locator("[data-palette-esc]")).toHaveText("Esc");
     await expect(page.locator("[data-cmdk]")).toHaveAttribute("data-cmdk", "open");
-    await expect(headings(page)).toHaveText(["Bots", "Commands"]);
+    await expect(headings(page)).toHaveText([/^Continue/, "Bots", "Commands"]);
     const recent = page.locator('[data-palette-group="recent"]');
+    const asked = () => recent.locator("[data-palette-row]").evaluateAll((all) => all.map((row) => row.getAttribute("data-palette-row")));
+    await expect.poll(asked).toEqual([`agent:${one}`, `agent:${two}`]);
     await expect(page.locator('[data-palette-row="command:start-agent"]')).toHaveText(/New session/);
     await screenshot(page, "palette-dark-empty");
 
@@ -131,7 +133,7 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     expect(sent.get("github_search") ?? 0).toBe(0);
 
     // Light: the same palette on the Light tokens. Opening the agent put its
-    // Workspace on screen, so the session is the newest visit in Continue.
+    // Workspace on screen, so Continue goes on with the other session alone.
     await page.keyboard.press(chord("settings"));
     await page.locator('[data-settings-tab="general"]').click();
     await page.locator('[data-theme-option="light"]').click();
@@ -139,7 +141,7 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     await page.keyboard.press("Escape");
     await field.click();
     await expect(input).toBeFocused();
-    await expect(recent.locator('[data-palette-row]').first()).toHaveAttribute("data-palette-row", `agent:${two}`);
+    await expect.poll(asked).toEqual([`agent:${one}`]);
     await screenshot(page, "palette-light-default");
     // A query the agents match best brings their group first.
     await page.keyboard.type("Agent");
