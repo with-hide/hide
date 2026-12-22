@@ -4410,7 +4410,7 @@ impl Runtime {
                 changed_automations,
                 bot: None,
             });
-            self.desk_label_carded(thread, carded.then_some(id));
+            self.desk_label_carded(thread, id, carded, turn.started_at_ms);
             self.desk_given_back_reply(thread, turn.tag, id);
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its

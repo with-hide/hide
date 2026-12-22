@@ -45,12 +45,22 @@ pub(in crate::runtime) struct DeskLabels {
     /// Moves on every start and end, so a thread told twice is news twice.
     seq: u64,
     relay: BTreeMap<u64, (u64, Vec<RelayQuestion>)>,
-    /// Each thread's last reply whose turn put up a question card: the card
-    /// is its question ([`Runtime::desk_label_carded`]).
-    carded: BTreeMap<u64, u64>,
+    /// Each thread's last reply whose turn asked by a card, or may have
+    /// ([`Runtime::desk_label_carded`]).
+    carded: BTreeMap<u64, Carded>,
     working: BTreeMap<u64, String>,
     /// Whether the rows last took Hide AI's titles (B3).
     titled: Option<bool>,
+}
+
+/// A reply whose turn asked the operator by a card.
+#[derive(Clone, Copy, Debug)]
+struct Carded {
+    reply: u64,
+    /// The turn put up a question card, or its mission asked in it.
+    asked: bool,
+    /// When the turn began: a mission that asked since asked in it.
+    began_ms: u64,
 }
 
 impl Runtime {
@@ -88,15 +98,35 @@ impl Runtime {
         }
     }
 
-    /// Thread `thread`'s turn ended with a reply, `reply` when it put up a
-    /// question card too: whatever Hide AI reads in the words beside the
-    /// card, the thread asks by the card alone, and not again once the
-    /// operator put that away.
-    pub(super) fn desk_label_carded(&mut self, thread: u64, reply: Option<u64>) {
-        match reply {
-            Some(reply) => self.desk.labels.carded.insert(thread, reply),
-            None => self.desk.labels.carded.remove(&thread),
+    /// Thread `thread`'s turn, begun at `began_ms`, ended with reply `reply`;
+    /// `card` says it put up a question card. Whatever Hide AI reads in the
+    /// words beside a card, the thread's or its mission's, the thread asks by
+    /// the card alone, and not again once the operator answered it or put it
+    /// away.
+    pub(super) fn desk_label_carded(
+        &mut self,
+        thread: u64,
+        reply: u64,
+        card: bool,
+        began_ms: u64,
+    ) {
+        let asked = card || self.desk_mission_asked_since(thread, began_ms);
+        let carded = Carded {
+            reply,
+            asked,
+            began_ms,
         };
+        self.desk.labels.carded.insert(thread, carded);
+    }
+
+    /// Whether a mission thread `thread` conducts asks the operator now and
+    /// first did so at or after `began_ms`.
+    fn desk_mission_asked_since(&self, thread: u64, began_ms: u64) -> bool {
+        let line = self.desk.threads.line(thread);
+        line.is_some_and(|line| {
+            let asks = self.desk_thread_mission_asks(line);
+            asks.iter().any(|(since, _)| *since >= began_ms)
+        })
     }
 
     /// Threads `numbers` left: their conversation leaves the worker and the
@@ -222,7 +252,16 @@ impl Runtime {
             .seats
             .iter()
             .any(|(_, seat)| seat.turn.as_ref().is_some_and(|turn| turn.thread == thread));
-        let carded = self.desk.labels.carded.get(&thread).copied();
+        // A mission's question can reach its record after the turn that asked
+        // it ended, so both are looked at.
+        let carded = self
+            .desk
+            .labels
+            .carded
+            .get(&thread)
+            .copied()
+            .filter(|one| one.asked || self.desk_mission_asked_since(thread, one.began_ms))
+            .map(|one| one.reply);
         let mut changed = false;
         // A newer reply supersedes the row's summary, but it cannot unsay a
         // question an earlier reply conveyed.
