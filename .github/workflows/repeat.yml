@@ -18,6 +18,12 @@
 #   gh workflow run repeat.yml --ref <branch> -f units='web/src/searchDetail.test.ts'
 #   gh workflow run repeat.yml --ref <branch> \
 #     -f rust='hided:it:handshake hided:lib:mobile::clear_tests hide-kit:lib:process::tests'
+#   gh workflow run repeat.yml --ref <branch> -f runner=macos \
+#     -f desktop='restoration.spec.ts' -f repeat=20
+#
+# `desktop` is a hand run's alone: a pull request's changed desktop specs are
+# not repeated, since the organization runs five macOS jobs at once. It is one
+# job of `desktop-e2e.yml`, however many repeats it is asked for.
 #
 # The web specs run through `web-e2e.yml` (the same builds, fixtures, runner
 # setup and duration dealing as the suite; a hand run is one shard), the unit
@@ -68,6 +74,10 @@ on:
         description: Web spec files to repeat, space-separated (s3.spec.ts).
         type: string
         default: ''
+      desktop:
+        description: Desktop spec files to repeat, space-separated (restoration.spec.ts), all in one job.
+        type: string
+        default: ''
       units:
         description: Unit test files of the web, desktop or mobile package, space-separated (web/src/searchDetail.test.ts).
         type: string
@@ -93,6 +103,8 @@ jobs:
   # tests to choose the repeat; a hand run has named its own.
   count:
     name: choose the repeat
+    # Skipped, with every leg it plans, for a hand run of desktop specs alone.
+    if: ${{ inputs.desktop == '' || inputs.web != '' || inputs.units != '' || inputs.rust != '' }}
     runs-on: ubuntu-latest
     # `issues: read` for the open `quarantine` issues the Rust and web counts read.
     permissions:
@@ -318,6 +330,25 @@ jobs:
       # out of its listing and its run.
       leave-out: ${{ needs.count.outputs.web-leave-out }}
       repeat: ${{ needs.count.outputs.web-repeat }}
+
+  # A hand run's desktop specs, which nothing counts: they run as many times as
+  # the hand run says, on the system it asks for. A call from `pr.yml` has no
+  # `desktop` input, so this never runs there.
+  desktop:
+    name: repeat desktop specs
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.desktop != '' }}
+    uses: ./.github/workflows/desktop-e2e.yml
+    permissions:
+      contents: read
+    with:
+      lane: repeat-${{ inputs.runner }}
+      # `RUNNERS` in ci-repeat.py, spelled so that this file, which a pull
+      # request runs, names no Windows runner (`scripts/tests/test_ci_plan.py`).
+      runner: ${{ inputs.runner == 'macos' && 'macos-15' || format('{0}-latest', inputs.runner == 'linux' && 'ubuntu' || inputs.runner) }}
+      shards: 1
+      grep: ${{ inputs.grep }}
+      specs: ${{ inputs.desktop }}
+      repeat: ${{ inputs.repeat }}
 
   # One leg per system the unit files run on (`choose` in ci-repeat.py): a
   # pull request's are Linux, and Windows for a file whose tests all declare
@@ -621,7 +652,8 @@ jobs:
   verdict:
     name: every chosen test ran
     needs: [count, web, units, rust]
-    if: always()
+    # A hand run of desktop specs alone chose no leg here: its own job is the verdict.
+    if: ${{ always() && (inputs.desktop == '' || inputs.web != '' || inputs.units != '' || inputs.rust != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

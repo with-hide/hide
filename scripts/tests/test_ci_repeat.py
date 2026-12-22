@@ -1825,6 +1825,48 @@ class RustArchive(unittest.TestCase):
         self.assertNotIn("-p", archive_branch.replace("--archive-file", ""))
 
 
+class DesktopLeg(unittest.TestCase):
+    """A hand run repeats desktop specs in one job; nothing a pull request or main runs reaches it."""
+
+    def setUp(self):
+        import yaml
+        self.lane = lambda name: yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+
+    def test_only_a_hand_run_reaches_the_desktop_leg(self):
+        lane = self.lane("repeat.yml")
+        # PyYAML reads the key `on` as true. `pr.yml`'s call has no such input to hand over.
+        self.assertIn("desktop", lane[True]["workflow_dispatch"]["inputs"])
+        self.assertNotIn("desktop", lane[True]["workflow_call"]["inputs"])
+        self.assertEqual(lane["jobs"]["desktop"]["if"], "${{ github.event_name == 'workflow_dispatch' && inputs.desktop != '' }}")
+        # Without it the count and the verdict run as before, whatever else was named.
+        for job in ("count", "verdict"):
+            self.assertIn("inputs.desktop == '' || inputs.web != '' || inputs.units != '' || inputs.rust != ''", lane["jobs"][job]["if"])
+        self.assertNotIn("desktop", lane["jobs"]["verdict"]["needs"])
+
+    def test_the_suites_call_the_desktop_lane_with_no_spec_and_no_repeat(self):
+        called = {}
+        for name in ("pr.yml", "nightly.yml", "repeat.yml"):
+            for job_id, job in self.lane(name)["jobs"].items():
+                if job.get("uses") == "./.github/workflows/desktop-e2e.yml":
+                    called[f"{name} {job_id}"] = {"specs", "repeat"} & set(job["with"])
+        self.assertEqual(called, {"pr.yml desktop-e2e": set(), "pr.yml windows-desktop": set(),
+                                  "nightly.yml desktop-e2e": set(), "repeat.yml desktop": {"specs", "repeat"}})
+        lane = self.lane("desktop-e2e.yml")
+        inputs = lane[True]["workflow_call"]["inputs"]
+        self.assertEqual((inputs["specs"]["default"], inputs["repeat"]["default"]), ("", ""))
+        steps = {step.get("name"): step for step in lane["jobs"]["e2e"]["steps"]}
+        # A suite run files its flaky tests as before; a repeat, which has no retry to call one flaky, files none.
+        for name in ("Mint the development issues token", "Report flaky and failed tests", "Keep this job attempt's test report"):
+            self.assertEqual(steps[name]["if"], "${{ !cancelled() && inputs.specs == '' }}")
+        self.assertEqual(steps["Report completed repeat runs"]["if"], "inputs.specs != ''")
+
+    def test_every_repeat_is_one_job_on_the_system_asked_for(self):
+        with_ = self.lane("repeat.yml")["jobs"]["desktop"]["with"]
+        self.assertEqual(with_["shards"], 1)
+        self.assertEqual(with_["runner"], "${{ inputs.runner == 'macos' && 'macos-15' || format('{0}-latest', inputs.runner == 'linux' && 'ubuntu' || inputs.runner) }}")
+        self.assertEqual(repeat.RUNNERS, {"linux": "ubuntu-latest", "macos": "macos-15", "windows": "windows-latest"})
+
+
 class WebLegShards(unittest.TestCase):
     """The web leg runs on `web-e2e.yml`'s shards with the count job's plan."""
 

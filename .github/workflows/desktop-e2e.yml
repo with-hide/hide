@@ -32,6 +32,12 @@
 # Playwright's Chromium, the host's own bundle (`desktop e2e` builds it), the
 # Windows fixture programs and the holder's ConPTY runtime.
 
+#
+# `specs` turns the lane into the repeat lane's desktop leg, a hand run of
+# `repeat.yml`: the named spec files run `repeat` times each with no retry, in
+# one job that builds in place, and one failed run fails the job. It files no
+# flaky issue, and `scripts/ci-repeat.py report` fails a run that passed none.
+
 name: desktop e2e lane
 
 on:
@@ -51,6 +57,16 @@ on:
         required: true
       grep:
         description: Playwright `--grep` filter; empty runs every test.
+        type: string
+        required: false
+        default: ""
+      specs:
+        description: Space-separated desktop spec files to repeat in one shard; empty is the lane as the suites run it.
+        type: string
+        required: false
+        default: ""
+      repeat:
+        description: With `specs`, how many times each test runs, 1 to 100 (`--repeat-each`), with no retry.
         type: string
         required: false
         default: ""
@@ -184,7 +200,8 @@ jobs:
     # either still stops the shards, and the lane reports the failure.
     if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.build.result) && contains(fromJSON('["success","skipped"]'), needs.build-web.result) }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 45
+    # A hand run names its own repeat, on this one job.
+    timeout-minutes: ${{ inputs.specs != '' && 150 || 45 }}
     defaults:
       run:
         shell: bash
@@ -323,17 +340,31 @@ jobs:
         id: suite
         # A cap, not a target: a shard that plans more than 720 s of tests
         # (60 % of it) warns on its first shard's step, and the answer is
-        # another shard (docs/TESTING.md, "Balancing the e2e shards").
-        timeout-minutes: 20
+        # another shard (docs/TESTING.md, "Balancing the e2e shards"). A
+        # repeat is bounded by what its hand run asked for.
+        timeout-minutes: ${{ inputs.specs != '' && 120 || 20 }}
         env:
           HIDE_E2E_SCREENSHOT_DIR: ${{ runner.temp }}/hide-e2e
           HIDE_E2E_VOICE_MODELS: ${{ runner.temp }}/voice-models
           GREP: ${{ inputs.grep }}
           SHARD: ${{ matrix.shard }}/${{ inputs.shards }}
+          SPECS: ${{ inputs.specs }}
+          REPEAT: ${{ inputs.repeat }}
         run: |
           mkdir -p "$HIDE_E2E_SCREENSHOT_DIR"
           args=()
           if [ -n "$GREP" ]; then args+=(--grep "$GREP"); fi
+          if [ -n "${SPECS:-}" ]; then
+            if [ "$SHARD" != 1/1 ]; then echo "a repeat runs in one shard, not $SHARD" >&2; exit 2; fi
+            if ! [[ "$REPEAT" =~ ^([1-9][0-9]?|100)$ ]]; then echo "repeat must be a number from 1 to 100, not '$REPEAT'" >&2; exit 2; fi
+            # `--no-deps` as below: a `@needs-focus` test would bring every background test.
+            args+=(--no-deps --retries=0 --repeat-each="$REPEAT")
+            for spec in $SPECS; do
+              if ! [[ "$spec" =~ ^[a-z0-9-]+\.spec\.ts$ && -f "desktop/e2e/$spec" ]]; then echo "no such desktop spec: $spec" >&2; exit 2; fi
+              # Playwright reads a file filter as a regular expression on the full path.
+              args+=("e2e[/\\\\]${spec//./\\.}\$")
+            done
+          fi
           if [ "${SHARD#*/}" -gt 1 ]; then
             # Dealt and checked as in web-e2e.yml. `--no-deps`: Playwright runs
             # a project's dependencies whole, so a shard holding one
@@ -361,12 +392,17 @@ jobs:
           else
             bash scripts/verify-web.sh desktop e2e "${args[@]}"
           fi
+      - name: Report completed repeat runs
+        # From this job's own report: the runs that passed, never zero.
+        if: inputs.specs != ''
+        timeout-minutes: 2
+        run: python3 scripts/ci-repeat.py report --playwright desktop/e2e-report.json | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
         # Flaky tests); the App's token reads this run and files them. A run
         # without the App's key, such as a fork's, files nothing and stays green.
         id: issues-token
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.specs == '' }}
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/create-github-app-token@v3
@@ -380,7 +416,7 @@ jobs:
         # step: the step's annotations are its failed tests, and GitHub keeps
         # 10 per step.
         id: flaky
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.specs == '' }}
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -392,7 +428,7 @@ jobs:
       - name: Keep this job attempt's test report
         continue-on-error: true
         timeout-minutes: 2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.specs == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: ci-test-history-desktop-${{ inputs.lane }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
