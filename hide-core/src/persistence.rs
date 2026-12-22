@@ -380,8 +380,12 @@ pub enum LoadDisposition {
     /// each named field took its default.
     Unrecognized(Vec<UnrecognizedField>),
     Missing,
-    /// The file was there and could not be used: why, and where it was kept.
-    Unread(String),
+    /// The file was there and could not be used: why and where the original
+    /// is, and whether it was set aside, rather than left in its place.
+    Unread {
+        message: String,
+        set_aside: bool,
+    },
 }
 
 /// The cards of an older build's 보기 slots, and of an earlier move this
@@ -608,7 +612,10 @@ pub fn load(path: &Path) -> LoadedState {
     match read {
         Ok(Some(stored)) => stored,
         Ok(None) => defaults(LoadDisposition::Missing),
-        Err(unread) => defaults(LoadDisposition::Unread(unread.to_string())),
+        Err(unread) => defaults(LoadDisposition::Unread {
+            message: unread.to_string(),
+            set_aside: unread.kept.is_ok(),
+        }),
     }
 }
 
