@@ -59,8 +59,47 @@ test("the app opens on its last list with a dot alone, and the computer's answer
   await expect.poll(async () => (await keptOnDisk(page)).lists).toBe(0);
 });
 
+test("a computer that answers late moves no row of the last list, from the first frame to its answer", async ({ page, relay }) => {
+  // What stands under the head and what this phone kept of a View are drawn with the list, and the line of a loss that lasts comes and goes.
+  relay.state.otherPhones = 1;
+  relay.state.look = { id: "v-report", kind: "doc", name: "report.md", mode: "markdown", bytes: Buffer.from("# Kept report\n") };
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-agent$="|pane-one"]').tap();
+  await page.locator('[data-phone-view="looks"]').tap();
+  await page.locator('[data-phone-look="v-report"]').tap();
+  await expect.poll(async () => (await keptOnDisk(page)).looks).toBe(2);
+  relay.state.offline = true;
+  // Every place the row is painted at, from its first frame on.
+  await page.addInitScript(() => {
+    const places: number[] = [];
+    Object.assign(window, { rowPlaces: places });
+    const look = () => {
+      const row = document.querySelector('[data-phone-agent$="|pane-one"]');
+      const at = row && Math.round(row.getBoundingClientRect().y * 10) / 10;
+      if (at !== null && places.at(-1) !== at) places.push(at);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.clock.install();
+  await page.goto("about:blank");
+  await page.goto(relay.origin + "/");
+  await expect(page.locator('[data-phone-agent$="|pane-one"]')).toBeVisible();
+  await page.clock.fastForward(5_000);
+  await expect(page.locator("[data-phone-unreachable]")).toBeVisible();
+  await expect(page.locator("[data-phone-kept-looks]")).toBeVisible();
+  await screenshot(page, "phone-quiet-late");
+  relay.state.offline = false;
+  await page.clock.fastForward(15_000);
+  await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+  await expect(page.locator("[data-phone-kept-looks]")).toHaveCount(0);
+  await expect(page.locator("[data-phone-unreachable]")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { rowPlaces: number[] }).rowPlaces)).toHaveLength(1);
+});
+
 test("a kept row pressed before the computer answers opens on its conversation, which fills in under the reply being written", async ({ page, relay }) => {
   const seen = await watchStates(page);
+  relay.state.answer = true;
   await pairRelay(page, relay);
   await expect.poll(async () => (await keptOnDisk(page)).lists).toBeGreaterThanOrEqual(3);
   relay.state.offline = true;
@@ -72,11 +111,14 @@ test("a kept row pressed before the computer answers opens on its conversation, 
   await expect(page.locator("[data-desk-thread-reading]")).toBeVisible();
   const reply = page.locator("[data-phone-reply]");
   await reply.fill("half a reply");
+  await reply.evaluate((field: HTMLTextAreaElement) => { field.setSelectionRange(4, 4); (field as unknown as { begun: boolean }).begun = true; });
   await screenshot(page, "phone-quiet-kept-row");
   relay.state.offline = false;
   await expect(page.getByText("The encrypted connection is ready.", { exact: true })).toBeVisible();
   await expect(reply).toBeFocused();
   await expect(reply).toHaveValue("half a reply");
+  // The field it was begun in, with its caret: another one in its place closes the phone's keyboard.
+  expect(await reply.evaluate((field: HTMLTextAreaElement) => [(field as unknown as { begun?: boolean }).begun, field.selectionStart])).toEqual([true, 4]);
   expect(seen, "never the terminal on the way").not.toContain("terminal");
 });
 

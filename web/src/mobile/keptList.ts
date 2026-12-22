@@ -6,8 +6,8 @@ import { keepList, readList, type KeptBy } from "./keptStore";
 import type { ServerFrame } from "./protocol";
 import { readWhole } from "./usageModel";
 
-/** What the first screen draws of a computer: its list, with the marks, own lines, counts and rings on it. In the order a computer sends them. */
-export const KEPT_TYPES = ["agents", "missions", "prs", "automations", "bots", "notices", "usage"] as const;
+/** What the first screen draws of a computer: the lines under its head, then its list, with the marks, own lines, counts and rings on it. In the order a computer sends them. */
+export const KEPT_TYPES = ["meta", "agents", "missions", "prs", "automations", "bots", "notices", "usage"] as const;
 export type KeptFrameType = (typeof KEPT_TYPES)[number];
 export type KeptFrame = Extract<ServerFrame, { type: KeptFrameType }>;
 

@@ -65,7 +65,7 @@ import {
   type PhoneAgent,
   agentSince,
 } from "./protocol";
-import { agentOf, openMission, outOfReach, usePhone } from "./store";
+import { agentOf, openMission, outOfReach, takesLines, usePhone } from "./store";
 import { agentLinks, progress } from "./missionModel";
 import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
 import { chipWords, missionStalled, missionToneOf } from "../missions";
@@ -470,7 +470,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   const looks = usePhone((s) => s.detail?.looks?.rows ?? null);
   // A computer that puts no session's question away from the phone shows no `×`.
   const folds = usePhone((s) => s.sessionAskFolds);
-  const answersLines = usePhone((s) => s.answer);
+  const answersLines = usePhone(takesLines);
   // The one working decision the desktop reads too: the row's own, from a computer that sends it.
   const working = agent ? agentWorking(agent) : false;
   const commandSince = working && running?.kind === "command" ? running.since_ms : null;
@@ -614,7 +614,7 @@ function ReplyBar({ text, setText, answers, onAnswers, disabled, about, offline,
   const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
   const filesReady = files.every((file) => file.state === "ready");
   // A computer that answers from the phone takes a reply of several lines, as long as one phone message holds.
-  const lines = usePhone((s) => s.answer);
+  const lines = usePhone(takesLines);
   const agentKey = usePhone((s) => s.detail?.key ?? null);
   // Replies sent while the agent works wait over the bar, and ■ stops its turn, on a computer that holds them (PRD desk-queue D-11).
   const queues = usePhone((s) => s.queues);

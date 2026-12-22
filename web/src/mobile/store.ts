@@ -350,9 +350,9 @@ type PhoneState = {
   threadLook: boolean;
   /**
    * Whether the open computer answers from the phone (`answer` in its hello on this page): a reply of several lines, the open detail's
-   * question card and running line, a pick of a choice. False until it says so, so a computer before it keeps the one-line reply.
+   * question card and running line, a pick of a choice. Null until it said hello (`takesLines`).
    */
-  answer: boolean;
+  answer: boolean | null;
   /** Whether the open computer takes files attached to a reply (`attachments` in its hello on this page); false until it says so, so a computer before it shows no `+`. */
   takesFiles: boolean;
   /**
@@ -535,7 +535,7 @@ const initial: PhoneState = {
   listScope: typeof location === "undefined" ? "all" : listScopeOf(new URLSearchParams(location.search)),
   deviceConnect: null,
   threadLook: false,
-  answer: false,
+  answer: null,
   takesFiles: false,
   sentFiles: false,
   switches: false,
@@ -610,6 +610,13 @@ const initial: PhoneState = {
 };
 
 export const usePhone = create<PhoneState>(() => initial);
+
+/**
+ * Whether a reply may have several lines. A computer that has said nothing yet is taken for one that takes them, as every one from
+ * 1.2.12 on is, so the field a reply is begun in before its answer is the field it is finished in: another element would close the
+ * phone's keyboard. Only an older one's hello makes it the one-line field.
+ */
+export const takesLines = (state: Pick<PhoneState, "answer">): boolean => state.answer !== false;
 
 /** The computer has been out of reach long enough to say so in words: its last list stands dimmed under them, and what needs it is off. */
 export const outOfReach = (state: Pick<PhoneState, "connected" | "away">): boolean => !state.connected && state.away !== "retrying";
@@ -842,6 +849,7 @@ type ListFrameType = Exclude<KeptFrameType, "usage">;
 
 /** Each such frame's part of the store, empty: what stands while the computer sent none. */
 const NONE_SENT = {
+  meta: { otherPhones: 0, otherMachines: [] },
   agents: { groups: null, folded: [], devices: [], agentsOmitted: 0 },
   missions: { missions: null, missionsFailed: false, missionsOmitted: 0 },
   prs: { prs: null },
@@ -853,6 +861,7 @@ const NONE_SENT = {
 /** The kinds of frame the screen draws something from now. */
 function heldFrames(state: PhoneState): ListFrameType[] {
   const held: Record<ListFrameType, boolean> = {
+    meta: state.otherPhones > 0 || state.otherMachines.length > 0,
     agents: state.groups !== null, missions: state.missions !== null || state.missionsFailed, prs: state.prs !== null, automations: state.automations !== null,
     bots: state.bots !== null, notices: state.notices !== null,
   };
@@ -869,7 +878,7 @@ export function dropUnheard(): readonly ListFrameType[] {
 }
 
 /** Whether the computer itself said what its list, notices and own lines are now, which a notification is closed by; a kept copy never closes one. */
-export const heardLists = (state: Pick<PhoneState, "connected" | "unheard">): boolean => state.connected && state.unheard.every((type) => type === "prs");
+export const heardLists = (state: Pick<PhoneState, "connected" | "unheard">): boolean => state.connected && state.unheard.every((type) => type === "prs" || type === "meta");
 
 /**
  * Draws what this phone kept of the computer being opened, before its connection is made. A page the address asked for stays asked

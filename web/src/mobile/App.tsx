@@ -279,8 +279,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
         }
       />
       {/* Out of reach, or with nothing of the computer to draw yet (its first opening): one line says which. */}
-      <ConnectionLine waiting={groups === null && !(computers && activeRoom && scope === "all")} className="mt-md" />
-      <KeptLooks />
+      <ConnectionLine waiting={groups === null && !(computers && activeRoom && scope === "all")} list />
       {relayError === "storage" || relayError === "loadError" ? <p role="alert" className="px-lg text-warning">{t(`mobile.relay.${relayError}`)}</p> : null}
       {installHint && !standalone() ? <InstallHint /> : null}
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}
@@ -309,6 +308,8 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
           <p className="px-xl py-md text-body text-muted-foreground" data-phone-agents-omitted={omitted}>{t("mobile.omitted", { count: omitted })}</p>
         ) : null}
       </div>}
+      {/* After the list: it comes and goes with the connection, and the rows over it stay where they are. */}
+      <KeptLooks />
       <TabBar active="agents" />
       <StartSheet />
     </main>

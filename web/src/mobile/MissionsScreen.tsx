@@ -44,7 +44,7 @@ export function MissionsScreen() {
         line={entries && entries.length > 0 ? <span data-phone-missions-open={openCount(entries)}>{t("mobile.missions.running", { count: openCount(entries) })}</span> : null}
         action={<SettingsButton />}
       />
-      <ConnectionLine waiting={entries === null && !failed} />
+      <ConnectionLine waiting={entries === null && !failed} list />
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {failed ? (
           // The reason is in the core's log; the operator can do nothing with it here (design principle 13).

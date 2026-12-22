@@ -50,7 +50,7 @@ export function PrsScreen() {
         ) : null}
         action={<SettingsButton />}
       />
-      {offline ? <ConnectionLine /> : statusLines.length > 0 ? (
+      {offline ? <ConnectionLine list={statusLines.length === 0} /> : statusLines.length > 0 ? (
         <p role="status" className="px-xl py-sm text-body text-subtle-foreground" data-phone-prs-state={stale ? "stale" : "hosts"}>{statusLines.join(" · ")}</p>
       ) : null}
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>

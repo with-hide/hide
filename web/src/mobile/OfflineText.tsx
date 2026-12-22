@@ -14,14 +14,15 @@ export function OfflineText() {
 
 /**
  * A screen's one status line: the computer is out of reach, or (`waiting`) nothing of it is here yet and its first list is on the way.
- * `box` is a sheet's, on a fill of its own between the sheet's fields.
+ * `box` is a sheet's, on a fill of its own between the sheet's fields. `list` is a list screen's: it stands in the room a list leaves
+ * under its head, so the rows stay where they are as it comes and goes; only what a long name wraps to takes room.
  */
-export function ConnectionLine({ waiting = false, box = false, className }: { waiting?: boolean; box?: boolean; className?: string }) {
+export function ConnectionLine({ waiting = false, box = false, list = false, className }: { waiting?: boolean; box?: boolean; list?: boolean; className?: string }) {
   const { t } = useInterfaceTranslation();
   const dim = usePhone(outOfReach);
   if (!dim && !waiting) return null;
   return (
-    <div role="status" className={cn("flex shrink-0 items-center gap-sm px-xl py-sm text-body text-subtle-foreground", box && "rounded-lg bg-secondary px-md", className)} data-phone-unreachable={dim ? "true" : undefined} data-phone-list-state={dim ? undefined : "connecting"}>
+    <div role="status" className={cn("flex shrink-0 items-center gap-sm px-xl py-sm text-body text-subtle-foreground", box && "rounded-lg bg-secondary px-md", list && "-mt-sm mb-[calc(var(--spacing-sm)_-_max(1lh,var(--size-icon-lg)))] py-none", className)} data-phone-unreachable={dim ? "true" : undefined} data-phone-list-state={dim ? undefined : "connecting"}>
       <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
       <span className="min-w-0 break-keep">{dim ? <OfflineText /> : t("mobile.relay.connecting")}</span>
     </div>
