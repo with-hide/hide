@@ -157,7 +157,9 @@ export async function startPhoneRelay(port = 0) {
      */
     tray: false,
     /** The computer takes a reply of several lines, as every one from 1.2.12 on does (`answer` in its hello); and how many more phones it has. */
-    answer: false, otherPhones: 0 };
+    answer: false, otherPhones: 0,
+    /** What the answer to opening a View waits on, so a spec sees the phone's own copy of it stand first. */
+    lookHeld: null as Promise<void> | null };
   // What the phone uploaded, by stage: its name and bytes once it ended.
   const uploads = new Map<string, { name: string; parts: Buffer[]; ended: boolean }>();
   const room = botRoom(() => state.agentsOff, () => state.botFiles, (stage) => {
@@ -257,6 +259,7 @@ export async function startPhoneRelay(port = 0) {
       const views: LookRow[] = (MADE.outputs ?? []).map((one, at) => ({ id: one.id, kind: one.kind, name: one.label, unseen: !one.seen, at: Date.now() - (at + 1) * 60_000 }));
       await send(id, { type: "looks", thread: Number(data.thread), views, omitted: 0 });
     } else if ((data.type === "look_open" || data.type === "look_code") && state.look) {
+      await state.lookHeld;
       const look = "changes" in state.look && data.type === "look_code" ? { ...state.look, mode: "diff" as const, bytes: Buffer.from(state.look.hunks) } : state.look;
       const request_id = String(data.request_id);
       if ("result" in look) { await send(id, { type: "look_result", request_id, view_id: look.id, state: look.result, ...(look.url ? { url: look.url } : {}), ...(look.reason ? { reason: look.reason } : {}) }); return; }
