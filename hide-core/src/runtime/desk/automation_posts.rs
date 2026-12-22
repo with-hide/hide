@@ -2081,9 +2081,7 @@ fn over_the_box(runtime: &mut Runtime) -> Vec<(String, bool)> {
     use crate::model::DeskCheckKind;
     runtime.compose_desk_threads();
     let section = runtime.snapshot.desk_threads.as_deref().unwrap();
-    let calls = |what: &DeskCheckKind| {
-        matches!(what, DeskCheckKind::Question { choices, writes: false, .. } if choices.len() == 2)
-    };
+    let calls = |what: &DeskCheckKind| matches!(what, DeskCheckKind::Question { choices, writes: false, .. } if choices.len() == 2);
     let checks = section.bots[0].checks.iter();
     checks
         .map(|check| (check.id.clone(), calls(&check.what)))

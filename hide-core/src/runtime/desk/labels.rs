@@ -103,13 +103,7 @@ impl Runtime {
     /// words beside a card, the thread's or its mission's, the thread asks by
     /// the card alone, and not again once the operator answered it or put it
     /// away.
-    pub(super) fn desk_label_carded(
-        &mut self,
-        thread: u64,
-        reply: u64,
-        card: bool,
-        began_ms: u64,
-    ) {
+    pub(super) fn desk_label_carded(&mut self, thread: u64, reply: u64, card: bool, began_ms: u64) {
         let asked = card || self.desk_mission_asked_since(thread, began_ms);
         let carded = Carded {
             reply,

@@ -160,6 +160,7 @@ fn a_reply_beside_its_missions_question_never_stands_as_one_itself() {
     let thread = runtime.test_thread();
     runtime.test_thread_mission(thread, "m-1");
     runtime.snapshot.missions.items = vec![asking("m-1", "elsewhere", 10)];
+    conducting(&mut runtime, thread);
     let read = |runtime: &mut crate::runtime::Runtime, reply: u64, began_ms: u64| {
         runtime.desk_label_carded(thread, reply, false, began_ms);
         // Answered before Hide AI has read the reply.

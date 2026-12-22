@@ -17,9 +17,8 @@ use serde_json::{Value, json};
 use super::threads::{Facts, ask_id, ask_of, shown_title};
 use crate::desk::thread_store::{ThreadAsk, ThreadLine, ThreadStopped, quote_words};
 use crate::model::{
-    DeskAnswerWay, DeskAttachment, DeskCheck, DeskCheckKind, DeskItem, DeskMention,
-    DeskReplyState, DeskThreadAsk,
-    DeskThreadAskKind, DeskThreadOpener, DeskThreadSend,
+    DeskAnswerWay, DeskAttachment, DeskCheck, DeskCheckKind, DeskItem, DeskMention, DeskReplyState,
+    DeskThreadAsk, DeskThreadAskKind, DeskThreadOpener, DeskThreadSend,
 };
 use crate::product_analytics::ActiveSurface;
 use crate::runtime::Runtime;

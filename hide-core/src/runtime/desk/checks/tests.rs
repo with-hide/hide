@@ -382,10 +382,10 @@ fn words_typed_in_the_main_box_answer_the_bots_own_question_only_when_it_says_so
     let name = format!("- #{ROOM}:{card}");
 
     let (turn, _) = desk.say("ask about the room too");
-    assert!(turn.text.contains(&format!(
-        "{name}:{} your question",
-        desk.newest(ROOM)
-    )));
+    assert!(
+        turn.text
+            .contains(&format!("{name}:{} your question", desk.newest(ROOM)))
+    );
     desk.end(&turn, TurnOutcome::Done);
     assert_eq!(answered(&desk.card(ROOM, card)), None);
     assert_eq!(desk.ids(), [format!("desk:{ROOM}:{card}")]);
