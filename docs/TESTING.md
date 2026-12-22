@@ -14,7 +14,7 @@ The headings after the table keep every section name and anchor this file had, s
 
 | Piece | Code |
 | --- | --- |
-| [Choosing a test, waiting and ordering, reviewing a test](testing/strategy.md) | `contracts/`, `hide-core/src/runtime/tests/`, `hided/tests/it/`, `hide-platform/tests/it/`, `web/e2e/wait.ts`, `scripts/check-timed-waits.py`, `scripts/timed-waits-baseline.json` |
+| [Choosing a test, waiting and ordering, reviewing a test](testing/strategy.md) | `contracts/`, `hide-core/src/runtime/tests/`, `hided/tests/it/`, `hide-platform/tests/it/`, `web/e2e/wait.ts`, `web/src/mobile/testPage.ts`, `web/e2e/unit-runner.ts`, `scripts/check-timed-waits.py`, `scripts/timed-waits-baseline.json` |
 | [Fixtures for tests](testing/fixtures.md) | `web/e2e/platform-fixture.ts`, `web/e2e/engine-fixture.ts`, `web/e2e/hided-fixture.ts`, `web/e2e/global-setup.ts`, `web/e2e/shims/`, `desktop/e2e/fixture.ts`, `desktop/e2e/native-teardown.ts` |
 | [Playwright e2e tests](testing/playwright-e2e.md) | `web/e2e/`, `web/playwright.config.ts`, `web/e2e/daemon-actions.ts`, `web/e2e/hided-control.mjs`, `desktop/e2e/`, `desktop/playwright.config.ts` |
 | [Rust tests](testing/rust-tests.md) | `.config/nextest.toml`, `hide-core/src/test_tables.rs`, `hide-platform/tests/it/`, `hide-session/tests/it/`, `hide-ai/src/router.rs`, `scripts/release-gate.sh`, `scripts/release_state/`, `scripts/check-agent-screen-rules.py` |

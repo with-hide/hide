@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ListScreen } from "./App";
 import { TabBar } from "./TabBar";
-import type { ConnectableHost, Watch } from "./Gathered";
+import { forgetReadHosts, type ConnectableHost, type Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import { overLast, type Presence } from "./presence";
 import type { AgentGroup, PhoneAgent, PhoneAutomation, PhoneBot, PhoneMission } from "./protocol";
@@ -98,6 +98,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   usePhone.setState(initial, true);
+  forgetReadHosts();
   localStorage.clear();
   assign.mockReset();
   openAddress.mockReset();
@@ -261,6 +262,27 @@ it("offers no gathered view on a computer whose build offers no connections betw
   expect(opened).toEqual([]);
 });
 
+// Operator 2026-12-22: a computer that let the phone go is not one that is switched off: it stands among the devices, not in the list.
+it("keeps a computer that let this phone go in the device fold alone, with the press that pairs it again", async () => {
+  pair(MAC, MINI, PC);
+  const { watch, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: false, lastSeen: 1, revoked: true });
+  await tell(PC.room, { online: false, lastSeen: 1 });
+  expect(line(PC.room)!.getAttribute("data-phone-host-line")).toBe("offline");
+  expect(line(MINI.room)).toBeNull();
+  // Its credential is gone from the phone, so nothing dials it again.
+  expect(JSON.parse(localStorage.getItem(HOSTS_KEY)!).find((host: { room: string }) => host.room === MINI.room).credential).toBeNull();
+  const toggle = container.querySelector<HTMLElement>("[data-phone-device-fold-toggle]")!;
+  expect(toggle.textContent).toContain("· 2");
+  await act(async () => toggle.click());
+  expect([...container.querySelectorAll("[data-phone-computer-choice]")].map((one) => one.getAttribute("data-phone-computer-choice"))).toEqual(["all", MAC.room, PC.room]);
+  const again = container.querySelector<HTMLElement>(`[data-phone-host-reconnect="${MINI.room}"]`)!;
+  expect(again.textContent).toContain("맥미니DisconnectedReconnect");
+  await act(async () => again.click());
+  expect(assign).toHaveBeenCalledWith("/?add=1");
+});
+
 // B56, D-57: a phone paired with one computer opens as it did, with no computer row and no other connection.
 it("keeps a phone paired with one computer on that computer's own list", async () => {
   pair(MAC);
@@ -386,7 +408,7 @@ it("gathers another computer's automations that stopped for a person", async () 
   expect(needs.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
   const ask = container.querySelector<HTMLElement>(`[data-phone-gathered-ask="${MINI.room}|nightly"]`)!;
   expect(ask.textContent).toContain("Nightly build");
-  expect([ask.querySelector("[data-mark]")?.getAttribute("data-mark"), ask.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "once"]);
+  expect([ask.querySelector("[data-mark]")?.getAttribute("data-mark"), ask.querySelector("[data-automation-mark]") !== null]).toEqual(["turn", true]);
   expect(chip(ask)).toBe("맥미니");
   await act(async () => ask.querySelector<HTMLElement>("button")!.click());
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=nightly`);

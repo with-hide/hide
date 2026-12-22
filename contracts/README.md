@@ -120,6 +120,17 @@ The usage sentences other than local network, microphone and speech recognition 
 The core reads it in `a_steps_card_facts_are_the_ones_the_desktop_decides` (`hide-core/src/agent_state/tally/phone/missions.rs`), which builds the phone frame from each case, and the web shell in `web/src/missionCard.test.ts`, which runs the desktop's own `nodeRun` and `nodeSteps` on it; both compare with the same expected values, so a rule changed on one side fails the other's test.
 Add a case when either side's rule gains a branch; the expected values are the card's, written by hand, never copied from either side's output.
 
+# Changed rows
+
+`fixtures/rest-patch.json` holds the core's writer of changed rows and the window's reader equal ([ADR 0009](../docs/adr/0009-hided-websocket-boundary.md), Changed rows): `states` is one chain of states, each a few random edits after the last (rows added, removed, moved and changed at every depth, fields that come and go, a list that loses its row ids), and `steps` is the patch from each to the next.
+The core's `each_step_of_the_shared_states_is_the_one_the_file_names` (`hide-core/src/model/rest_patch_tests.rs`) writes each step again, and `web/src/restPatch.test.ts` lays the steps one after another and compares with each whole state.
+Add a state when either side's rule gains a branch, and write the steps again, never by hand:
+
+```sh
+bash scripts/verify-cargo.sh build -p hide-core --example export_rest_patch_steps
+target/debug/examples/export_rest_patch_steps contracts/fixtures/rest-patch.json > /tmp/steps.json && mv /tmp/steps.json contracts/fixtures/rest-patch.json
+```
+
 # Outside reads
 
 `outside-reads.json` is the most of an outside file one read asks for, of hided's own reader (`hided/src/outside_files.rs`) or of a desktop window (`max_read_bytes`): the window refuses a larger ask (`desktop/src/main/browserCdp.ts` reads the file), and hided never asks more (`MAX_EXTERNAL_READ_BYTES` in `hided/src/browser_control.rs`, which its test holds equal to the file, with every caller's ask inside it).
@@ -132,6 +143,13 @@ Both judges read it, the desktop window (`desktop/src/main/externalFiles.ts`) an
 `outside-judgement.json` is the table of cases that holds the rest of the two judgements equal: where an agent's first open of a file goes, as a file or as its page, or why it is refused (`opens`), names that are in no list and open as text (`text_extensions`), and whether a file granted in a viewer still opens in it (`cases`), by its name and its first bytes.
 The desktop window judges a file it grants or wakes (`externalRoute` and `agentOpen`, `desktop/src/main/externalFiles.test.ts`), and hided judges one it grants with no window open and every read it makes for a phone or another computer's screen (`viewer_of` and `judge_first`, `hided/src/outside_files.rs`); each test runs every case, so a rule changed on one side fails the other's.
 Add a case when either side's rule gains a branch.
+
+# Bot answer style
+
+`bot-answer-style.json` is the default every bot answers by, to which its operator's own words are added and win where they differ, one sentence an entry, the same sentences in each interface language ([docs/ui-behavior/hide-bot/bots-and-notices.md](../docs/ui-behavior/hide-bot/bots-and-notices.md#the-bot-settings)).
+`hide-desk` compiles the English into what every bot is told, and the bot settings show the operator's language under `기본 스타일 보기` (`web/src/i18n/resources/deskBots.ts`), so the two never say different things.
+It is written by hand: change a sentence in every language together; `web/src/components/desk/bot-settings.test.tsx` refuses a language with another number of sentences.
+A changed English sentence is told once to every open bot session with its next message.
 
 # Local network hosts
 

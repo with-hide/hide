@@ -6,7 +6,7 @@ import { createActions } from "../actions";
 import { SCENE_BOTS } from "../gallery/botFixtures";
 import { clientI18n } from "../i18n/translator";
 import { deskReads, type DeskAsk, type DeskThreadLine } from "../ownAsks";
-import type { DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection, Mission, SnapshotRest } from "../snapshot";
+import type { Automation, DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection, Mission, SnapshotRest } from "../snapshot";
 import { missionsAsking } from "../../test/notices";
 import { useShellStore } from "../store";
 import { SidebarDeskAskRow, SidebarDeskThreadRow } from "./sidebar-desk-ask-row";
@@ -195,6 +195,28 @@ it("opens the View at once on the thread's desk from its chip, and the thread's 
   opened.mockClear();
   await act(async () => document.querySelector<HTMLElement>("[data-desk-read-open='7']")!.click());
   expect(opened).toHaveBeenCalledWith(7);
+});
+
+// Operator 2026-12-23: a thread an automation keeps, repeating or once, wears the bolt on its bot's face at work, to read and
+// when it asks, so it reads apart from work the operator asked for, whose face stays bare.
+it("marks the bot's face of a thread an automation keeps, whatever the thread does, and no other thread's", async () => {
+  const wakes = (thread: number, schedule: Automation["schedule"]) => ({ id: `a${thread}`, name: "수강생 알림", schedule, next_run_at_unix_ms: 1, thread: { number: thread, bot: "b2", state: "done" } }) as Automation;
+  const rows = async (...items: Automation[]) => {
+    await act(async () => {
+      useShellStore.setState({ desk: { bots: SCENE_BOTS, settings: { enabled: true } } as DeskSection, deskJobs: jobsWith([]), automations: { items, unseen: 0 } });
+      const line = { ...read, row: { ...finished, state: "thinking" as const, mark: "going" as const } };
+      root.render(<TooltipProvider><ul>
+        <SidebarDeskThreadRow line={line} work inset="0" actions={createActions(() => true)} />
+        <SidebarDeskThreadRow line={read} inset="0" actions={createActions(() => true)} />
+        <SidebarDeskAskRow ask={ask("b2")} inset="0" actions={createActions(() => true)} />
+      </ul></TooltipProvider>);
+    });
+    expect(document.querySelectorAll('[data-bot-face="penguin:teal"]')).toHaveLength(3);
+    return ["[data-desk-work]", "[data-desk-read]", "[data-desk-ask]"].map((row) => document.querySelector(`${row} [data-automation-face]`) !== null);
+  };
+  expect(await rows(wakes(7, { kind: "every_hours", hours: 1, time: "00:00" }))).toEqual([true, true, true]);
+  expect(await rows(wakes(7, { kind: "once", date: "2026-12-24", time: "09:00" }))).toEqual([true, true, true]);
+  expect(await rows(wakes(8, { kind: "daily", time: "09:00" }))).toEqual([false, false, false]);
 });
 
 // mission-147 (operator decision 2026-12-11): a mission a thread started has no row of its own; the thread's row stands for
