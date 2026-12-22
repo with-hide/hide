@@ -28,6 +28,8 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     let anchor = keptScroll(scrollKey);
     stick.current = anchor === null;
     let last = box.scrollTop;
+    const left = () => box.scrollHeight - box.scrollTop - box.clientHeight;
+    let lastLeft = left();
     let pressed = false;
     let pointer: { x: number; y: number } | null = null;
     let touchY: number | null = null;
@@ -36,10 +38,11 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     const pin = () => {
       if (stick.current) {
         anchor = null;
-        if (box.scrollHeight - box.scrollTop - box.clientHeight > 0) box.scrollTop = box.scrollHeight;
+        if (left() > 0) box.scrollTop = box.scrollHeight;
       }
       else if (anchor) placeAt(box, anchor);
       last = box.scrollTop;
+      lastLeft = left();
     };
     // One quick gesture can reach the top before its event is told, so what stood above is read from where the box last
     // stood too, not only from where the gesture left it.
@@ -86,10 +89,11 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     };
     const touchEnd = () => { touchY = null; };
     const follow = () => {
-      const distance = box.scrollHeight - box.scrollTop - box.clientHeight;
+      const distance = left();
       if (pressed && box.scrollTop !== last) steer(box.scrollTop < last);
       // A small upward gesture must be able to leave the end, even before it has crossed the near-end band.
-      if (!anchor && box.scrollTop > last && distance < STICK_PX) stick.current = true;
+      // A scroll that brings the end no nearer is the list's own, holding what is read in place as a row above it grew.
+      if (!anchor && box.scrollTop > last && distance < lastLeft && distance < STICK_PX) stick.current = true;
       pin();
     };
     box.addEventListener("scroll", follow, { passive: true });
