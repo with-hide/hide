@@ -2961,27 +2961,26 @@ impl Inner {
             );
         }
         let entry = self.panes.get_mut(pane).expect("checked above");
-        let (held, stale) = entry.hold.take_chunks(now);
-        let mut wheel = match entry.release_after_input {
+        let wheel = match entry.release_after_input {
             None => entry.wheel.take(),
             Some(_) => None,
         };
+        // The wheel goes where it was turned among the held keys.
+        let ([before, after], stale) = entry
+            .hold
+            .take_chunks(now, wheel.as_ref().map(|wheel| wheel.at));
         self.refuse_discarded(pane, stale, now);
-        for chunk in held {
-            // The wheel goes where it was turned among the held keys.
-            if let Some(wheel) = wheel.take_if(|wheel| wheel.at <= chunk.typed_at)
+        for (keys, wheel) in [(before, wheel), (after, None)] {
+            for chunk in keys {
+                if let Err(refused) = Self::write_session_chunk(&session, chunk) {
+                    self.refuse_write(pane, refused, now);
+                }
+            }
+            if let Some(wheel) = wheel
                 && let Err(refused) = wheel.write(&session)
             {
                 self.refuse_scroll(pane, refused, now);
             }
-            if let Err(refused) = Self::write_session_chunk(&session, chunk) {
-                self.refuse_write(pane, refused, now);
-            }
-        }
-        if let Some(wheel) = wheel
-            && let Err(refused) = wheel.write(&session)
-        {
-            self.refuse_scroll(pane, refused, now);
         }
         let reader_shared = Arc::downgrade(shared);
         let reader_pane = pane.to_owned();
