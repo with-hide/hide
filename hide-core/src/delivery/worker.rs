@@ -3019,7 +3019,7 @@ mod tests {
             Err("ledger_unavailable".into())
         );
         {
-            let guard = runtime.lock().unwrap();
+            let mut guard = runtime.lock().unwrap();
             assert!(guard.delivery_state().is_err());
             assert!(guard.delivery_watch_work().is_empty());
             assert!(
