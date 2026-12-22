@@ -2468,7 +2468,9 @@ pub(super) fn push_wake(mission: &mut Mission, mut wake: PendingWake) -> Option<
     // that makes the next move the Conductor's, whatever it was shown about
     // the node before.
     let begins = wake.handed_back.is_some()
-        || wake.round.is_some_and(RoundWake::hands_the_conductor_a_move);
+        || wake
+            .round
+            .is_some_and(RoundWake::hands_the_conductor_a_move);
     wake.opened_seq = mission
         .wakes
         .iter()
