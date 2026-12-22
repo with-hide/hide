@@ -167,6 +167,34 @@ test("each question is put away and back by itself, words the bot cannot place a
   }
 });
 
+test("the bot's own questions all stand, the newer answered first leaves the older, and a restart keeps it", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const held = await start(page, "bot-checks-own");
+  try {
+    const ask = (question: string, ...options: string[]) => ["thread", "ask", question, ...options.flatMap((option) => ["--option", option])];
+    nextTurn(held.seat, { hide: [ask("영상은 언제 올릴까요?", "화요일", "금요일"), ask("장소는 어디로 할까요?", "2층", "카페"), ask("장소는 어디로 할까요?", "2층", "카페")], says: "두 가지만 정해 주세요." });
+    await type(page, "출시 준비하자");
+    await expect(page.locator(CHECKS), "one asked twice word for word stands once").toHaveAttribute("data-desk-checks", "2");
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("영상은 언제 올릴까요?");
+    await page.locator(`${CHECKS} [data-desk-check-row]`).click();
+    await page.locator(`${CHECKS} [data-desk-check-act="choice-1"]`).click();
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("영상은 언제 올릴까요?");
+
+    held.daemon = await held.daemon.restart();
+    await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
+    await enterWorkspace(page, "fixture");
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("영상은 언제 올릴까요?");
+    await page.locator(`${CHECKS} [data-desk-check-act="choice-0"]`).click();
+    await expect(page.locator(CHECKS)).toHaveCount(0);
+  } finally {
+    held.daemon.stop();
+    held.engine.stop();
+  }
+});
+
 test("the phone shows the same questions on two lines, answers one in the thread that asked, puts one away and back, and folds", async ({ page, browser }) => {
   test.setTimeout(150_000);
   const relay = await startLoopbackRelay();

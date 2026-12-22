@@ -67,10 +67,11 @@ impl Runtime {
     /// seat it sits in now, asks; a session it names is one of its own
     /// (D-34). A work thread holds one question: a new one takes the place
     /// of one still waiting, whose card says so, since the agent asks what
-    /// it needs now. The main conversation's each stand until answered. With the answer comes the wait for the index holding the
-    /// question to reach the disk: the agent is told it asked only once it
-    /// did, so a question a stop cut before its index is one the agent
-    /// knows it must ask again (review round 2, S3).
+    /// it needs now. The main conversation's each stand until answered.
+    /// With the answer comes the wait for the index holding the question to
+    /// reach the disk: the agent is told it asked only once it did, so a
+    /// question a stop cut before its index is one the agent knows it must
+    /// ask again (review round 2, S3).
     #[cfg(test)]
     pub(crate) fn desk_thread_ask_command(
         &mut self,
