@@ -1,6 +1,6 @@
 // The phone keeps its header and answer controls around the shared desktop mission graph.
 
-import { CheckIcon, ChevronRightIcon, CircleAlertIcon, FilePlusIcon, ListIcon, Loader2Icon, NetworkIcon, ThumbsUpIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CircleAlertIcon, FilePlusIcon, ListIcon, NetworkIcon, ThumbsUpIcon } from "lucide-react";
 import { useState } from "react";
 import { useElapsed } from "../components/elapsed";
 import { GatePlanList } from "../components/mission-gate";
@@ -21,24 +21,23 @@ import { answerMission, askMissionMaterial, goBack, openDetail, reopenMissionVie
 import { PhoneMissionMap } from "./PhoneMissionMap";
 import { MissionSteps } from "./MissionSteps";
 import { Composer, PageHead } from "./layout";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 import { phoneSteps, progress } from "./missionModel";
 import { BotFace } from "./BotFace";
 import { AgentStatusMark, useThreadBot } from "./parts";
 import type { MissionHeldNode, MissionSafetyNet, MissionSkip } from "../snapshot";
 import { noticeText, rowOpens, type PhoneDecisionView, type PhoneMission } from "./protocol";
-import { agentOf, answerSentFor, closeMission, missionOf, openThread, setMissionDraft, setMissionFold, usePhone } from "./store";
+import { agentOf, answerSentFor, closeMission, missionOf, openThread, outOfReach, setMissionDraft, setMissionFold, usePhone } from "./store";
 
 export function MissionDetail() {
   const mission = usePhone((s) => missionOf(s.missions, s.missionOpen));
-  const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
+  const dim = usePhone(outOfReach);
   // A mission that left the record while its page was open is gone with it; the store closes the page on the next frame.
   if (!mission) return null;
-  return <Page mission={mission} dim={unreachable && !connected} connected={connected} />;
+  return <Page mission={mission} dim={dim} />;
 }
 
-function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean; connected: boolean }) {
+function Page({ mission, dim }: { mission: PhoneMission; dim: boolean }) {
   const { t } = useInterfaceTranslation();
   const open = missionOpen(mission);
   const { done, total } = progress(mission);
@@ -94,14 +93,9 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
         ) : null}
         {mission.nodes.length > 0 ? <div className="mt-sm"><ProgressCells tones={missionCells(mission)} size="head" /></div> : null}
       </PageHead>
-      {dim ? (
-        <div role="status" className="flex items-center gap-sm px-lg py-sm text-body text-subtle-foreground" data-phone-unreachable="true">
-          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-          <span><OfflineText /></span>
-        </div>
-      ) : null}
+      <ConnectionLine className="px-lg" />
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
-        {asking ? <DecisionCard mission={mission} connected={connected} /> : null}
+        {asking ? <DecisionCard mission={mission} reachable={!dim} /> : null}
         {open && mission.safety_net ? <SafetyNet key={safetyNetKey(mission.safety_net)} mission={mission} net={mission.safety_net} onConductor={onConductor} /> : null}
         <NetRefusal mission={mission} />
         {/* Where the operator will look, over a plan that waits for approval, as the desktop's map lists it (PRD mission-human-gate B1, B13). */}
@@ -110,7 +104,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
         {map ? <PhoneMissionMap key={mission.id} mission={mission} /> : <MissionSteps mission={mission} />}
         <Decided mission={mission} />
       </div>
-      {asking ? <WrittenAnswer mission={mission} connected={connected} /> : null}
+      {asking ? <WrittenAnswer mission={mission} reachable={!dim} /> : null}
     </main>
   );
 }
@@ -230,7 +224,7 @@ function SkipStep({ skip }: { skip: MissionSkip }) {
  * typed stays. As on the desktop's card, a choice is a radio row a press
  * only marks, and `답하기` sends it (PRD mission-human-gate D-19, B19).
  */
-function DecisionCard({ mission, connected }: { mission: PhoneMission; connected: boolean }) {
+function DecisionCard({ mission, reachable }: { mission: PhoneMission; reachable: boolean }) {
   const { t } = useInterfaceTranslation();
   const sent = usePhone((s) => answerSentFor(s.missionAnswer, mission.id));
   const error = usePhone((s) => (s.missionAnswerError?.mission === mission.id ? s.missionAnswerError.notice : null));
@@ -261,7 +255,7 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
       </p>
       <p className="break-keep text-title leading-normal text-foreground" data-phone-question="true">{mission.decision}</p>
       {question?.why ? <p className="break-keep text-body text-muted-foreground">{question.why}</p> : null}
-      {mission.decision_views?.length ? <DecisionViews mission={mission} views={mission.decision_views} connected={connected} /> : null}
+      {mission.decision_views?.length ? <DecisionViews mission={mission} views={mission.decision_views} reachable={reachable} /> : null}
       {view.sent?.line === "unconfirmed" ? (
         <div className="flex min-w-0 flex-col gap-xs" data-phone-answer-sent="unconfirmed">
           <p className="flex min-w-0 items-start gap-xs text-body">
@@ -269,7 +263,7 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
             <span className="min-w-0 break-keep font-semibold">{view.sent.text}</span>
           </p>
           <p className="text-body text-mission-hold">{t(view.sent.word)}</p>
-          <Button variant="secondary" className="min-h-(--size-touch-target) self-start" disabled={view.unreachable || !connected || sent !== null} data-phone-resend="true" onClick={resend}>
+          <Button variant="secondary" className="min-h-(--size-touch-target) self-start" disabled={view.unreachable || !reachable || sent !== null} data-phone-resend="true" onClick={resend}>
             {t("mission.banner.resend")}
           </Button>
         </div>
@@ -298,7 +292,7 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
                 <Button
                   variant="outline"
                   className="min-h-(--size-touch-target) self-start border-dashed text-body text-muted-foreground"
-                  disabled={view.closed || view.unreachable || !connected}
+                  disabled={view.closed || view.unreachable || !reachable}
                   data-phone-material="ask"
                   onClick={() => askMissionMaterial(mission)}
                 >
@@ -313,7 +307,7 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
           <RadioGroup
             value={marked == null ? "" : String(marked)}
             onValueChange={(value) => setPicked({ key: view.key, index: Number(value) })}
-            disabled={view.closed || !connected}
+            disabled={view.closed || !reachable}
             className="gap-xs"
             aria-label={mission.decision ?? undefined}
           >
@@ -345,7 +339,7 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
               <Button
                 variant={marked != null && !view.closed ? "default" : "secondary"}
                 className="min-h-(--size-touch-target)"
-                disabled={view.closed || !connected || marked == null}
+                disabled={view.closed || !reachable || marked == null}
                 data-phone-choice-send="true"
                 onClick={() => marked != null && answerMission(mission, { option: marked + 1 }, view.options[marked]!)}
               >
@@ -369,13 +363,13 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
 }
 
 /** The written answer (B34): one line at the foot of the page, kept when the answer is refused (B35); nothing is sent while the Mac is out of reach (B45). */
-function WrittenAnswer({ mission, connected }: { mission: PhoneMission; connected: boolean }) {
+function WrittenAnswer({ mission, reachable }: { mission: PhoneMission; reachable: boolean }) {
   const { t } = useInterfaceTranslation();
   const draft = usePhone((s) => s.missionDrafts[mission.id] ?? "");
   const sent = usePhone((s) => answerSentFor(s.missionAnswer, mission.id));
   const pressed = sent?.pressed ?? null;
   const view = answerView(mission, mission.device_label, pressed);
-  const blocked = view.closed || !connected || sent !== null;
+  const blocked = view.closed || !reachable || sent !== null;
   const text = writtenAnswer(draft);
   const left = ANSWER_LIMIT - draft.length;
   return (
@@ -387,7 +381,7 @@ function WrittenAnswer({ mission, connected }: { mission: PhoneMission; connecte
           onSubmit={() => { if (text && !blocked) answerMission(mission, { text }, text); }}
           placeholder={t("mobile.mission.replyPlaceholder")}
           ring
-          disabled={view.closed || !connected}
+          disabled={view.closed || !reachable}
           sendDisabled={blocked || text.length === 0}
           input={{ maxLength: ANSWER_LIMIT, "aria-label": t("mission.banner.input"), "data-phone-answer-input": "true" }}
           send={{ "data-phone-answer-send": "true" }}
@@ -405,7 +399,7 @@ function WrittenAnswer({ mission, connected }: { mission: PhoneMission; connecte
  * the Mac to open it again first and then opens that 볼 것. One whose agent
  * is closed is listed without a press.
  */
-function DecisionViews({ mission, views, connected }: { mission: PhoneMission; views: PhoneDecisionView[]; connected: boolean }) {
+function DecisionViews({ mission, views, reachable }: { mission: PhoneMission; views: PhoneDecisionView[]; reachable: boolean }) {
   const { t } = useInterfaceTranslation();
   const [all, setAll] = useState(false);
   const reopening = usePhone((s) => (s.missionReopen?.mission === mission.id ? s.missionReopen.view : null));
@@ -448,7 +442,7 @@ function DecisionViews({ mission, views, connected }: { mission: PhoneMission; v
                 <RowButton
                   className="min-h-(--size-touch-target) gap-sm px-0"
                   data-phone-decision-view={view.display_id}
-                  disabled={view.closed && (busy || !connected)}
+                  disabled={view.closed && (busy || !reachable)}
                   onClick={press}
                 >
                   {words}

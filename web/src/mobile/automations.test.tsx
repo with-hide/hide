@@ -74,6 +74,7 @@ async function connect(automations: PhoneAutomation[] | null) {
   vi.resetModules();
   const { App } = await import("./App");
   const connection = await import("./connection");
+  const { patch } = await import("./store");
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -109,6 +110,8 @@ async function connect(automations: PhoneAutomation[] | null) {
     socket.readyState = 3;
     socket.onclose?.();
   });
+  /** The loss has lasted long enough to be said (`link.ts`; its timing is connection.test.ts's). */
+  const lasts = () => act(async () => patch({ away: "reconnecting" }));
   /** The connection comes back, and hided sends the list as it is now. */
   const reconnect = async (items: PhoneAutomation[]) => {
     await act(async () => {
@@ -119,7 +122,7 @@ async function connect(automations: PhoneAutomation[] | null) {
   };
   /** A tapped notification of the automation, one of the ways its page opens now that the phone lists no automations (mission-131). */
   const openPage = (id: string) => act(async () => connection.openNoticed({ device_id: "hide:automation", pane_id: id }));
-  return { container, connection, serve, list, q, click, sent, lose, reconnect, openPage, unmount: () => act(async () => {
+  return { container, connection, serve, list, q, click, sent, lose, lasts, reconnect, openPage, unmount: () => act(async () => {
     root.unmount();
     // Its retry timer would open a socket in the next test.
     connection.stop();
@@ -207,11 +210,14 @@ it("sends a press once under one request id, waits for hided's answer, and says 
 });
 
 it("keeps the page dimmed under the unreachable line with its buttons off, and says a press in flight did not arrive", async () => {
-  const { container, click, lose, openPage, unmount } = await connect([automation("a")]);
+  const { container, click, lose, lasts, openPage, unmount } = await connect([automation("a")]);
   try {
     await openPage("a");
     await click('[data-phone-automation-page] [data-phone-automation-press="pause"]');
     await lose();
+    // A loss alone moves nothing; one that lasts (`link.ts`) dims the page under its line.
+    expect(container.querySelector("[data-phone-unreachable], [aria-busy='true']")).toBeNull();
+    await lasts();
     expect(container.querySelector("[data-phone-unreachable]")).not.toBeNull();
     expect([...container.querySelectorAll<HTMLButtonElement>("[data-phone-automation-press]")].every((button) => button.disabled)).toBe(true);
     expect(container.querySelector("[data-phone-automation-notice]")!.textContent).toBe("The computer can't be reached right now. Try again once connected.");

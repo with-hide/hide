@@ -748,7 +748,7 @@ it("shows the desktop's reason and presses nothing when the Conductor is gone or
   try {
     await out.click('[data-phone-tab="missions"]');
     await out.click('[data-phone-mission="m-turn"]');
-    await act(async () => out.store.patch({ connected: false, unreachable: true }));
+    await act(async () => out.store.patch({ connected: false, away: "unreachable" }));
     expect(out.container.querySelector("[data-phone-unreachable]")).not.toBeNull();
     expect([...out.container.querySelectorAll<HTMLButtonElement>("[data-phone-option]")].every((option) => option.disabled)).toBe(true);
     expect(out.container.querySelector<HTMLInputElement>("[data-phone-answer-input]")!.disabled).toBe(true);

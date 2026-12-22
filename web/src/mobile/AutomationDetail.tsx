@@ -15,9 +15,9 @@ import { ScheduleLine } from "./AutomationRows";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { PageHead, TwoLineRow } from "./layout";
 import { goBack, pressAutomation } from "./connection";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 import { noticeText, type PhoneAutomation, type PhoneAutomationRecord } from "./protocol";
-import { automationOf, closeAutomation, heldRow, openThread, usePhone } from "./store";
+import { automationOf, closeAutomation, heldRow, openThread, outOfReach, usePhone } from "./store";
 import { autoKind } from "../autoCard";
 
 export function AutomationDetail() {
@@ -29,9 +29,7 @@ export function AutomationDetail() {
 
 function Page({ automation }: { automation: PhoneAutomation }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
-  const dim = unreachable && !connected;
+  const dim = usePhone(outOfReach);
   const older = automation.records_omitted ?? 0;
   return (
     <main className="flex h-full flex-col" data-phone-automation-page={automation.id}>
@@ -40,14 +38,9 @@ function Page({ automation }: { automation: PhoneAutomation }) {
         title={automation.name}
         line={<ScheduleLine automation={automation} page />}
       >
-        <Buttons automation={automation} connected={connected} />
+        <Buttons automation={automation} reachable={!dim} />
       </PageHead>
-      {dim ? (
-        <div role="status" className="flex items-center gap-sm px-lg py-sm text-body text-subtle-foreground" data-phone-unreachable="true">
-          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-          <span><OfflineText /></span>
-        </div>
-      ) : null}
+      <ConnectionLine className="px-lg" />
       <section className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim} data-phone-automation-records={automation.records.length}>
         {automation.thread ? <ThreadLineOf automation={automation} thread={automation.thread} /> : null}
         <h2 className="pb-xs pt-lg text-body text-muted-foreground">{t("mobile.automations.runs")}</h2>
@@ -90,12 +83,12 @@ function recordKey(record: PhoneAutomationRecord): string {
 }
 
 /** [▶ 지금 실행] off while a run goes (B19), and [⏸ 멈춤] that turns into [다시 켜기] (B25); a refusal is one line under them. */
-function Buttons({ automation, connected }: { automation: PhoneAutomation; connected: boolean }) {
+function Buttons({ automation, reachable }: { automation: PhoneAutomation; reachable: boolean }) {
   const { t } = useInterfaceTranslation();
   const pending = usePhone((s) => (s.automationPending?.id === automation.id ? s.automationPending.action : null));
   const other = usePhone((s) => s.automationPending !== null);
   const notice = usePhone((s) => (s.automationNotice?.id === automation.id ? s.automationNotice.notice : null));
-  const busy = !connected || other;
+  const busy = !reachable || other;
   const toggle = automation.paused ? "resume" : "pause";
   return (
     <div className="mt-sm flex flex-col gap-sm">

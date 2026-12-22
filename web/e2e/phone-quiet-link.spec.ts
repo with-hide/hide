@@ -1,0 +1,106 @@
+// The phone app's connection told quietly (mission-177), on the built app over its real page loads, relay session and storage: what a
+// component test cannot see is what flashes between two pages and between two sockets, so every state drawn on the way is recorded.
+import { expect, type Page } from "@playwright/test";
+import { keptOnDisk, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { screenshot } from "./wire";
+
+test.use({ viewport: { width: 393, height: 852 }, locale: "ko-KR", hasTouch: true, isMobile: true });
+
+/** What says the connection on any screen: the start page's owl, a list still on its way, the line of a lasting loss, the dot,
+ * and a detail on its terminal. */
+const SAYS = { owl: "[data-brand-owl]", waiting: "[data-phone-list-state]", line: "[data-phone-unreachable]", dot: "[data-phone-link-dot]", list: "[data-phone-agent]", terminal: "[data-phone-scrollback]" };
+
+/** Records each of `SAYS` the moment it is drawn, over every page this one loads, in the order they came. */
+async function watchStates(page: Page): Promise<string[]> {
+  const seen: string[] = [];
+  await page.exposeFunction("phoneSaid", (word: string) => { seen.push(word); });
+  await page.addInitScript((says) => {
+    const drawn = new Set<string>();
+    const look = () => {
+      for (const [word, selector] of Object.entries(says)) {
+        const here = document.querySelector(selector) !== null;
+        if (here && !drawn.has(word)) (window as unknown as { phoneSaid: (word: string) => void }).phoneSaid(word);
+        if (here) drawn.add(word); else drawn.delete(word);
+      }
+    };
+    new MutationObserver(look).observe(document, { childList: true, subtree: true });
+  }, SAYS);
+  return seen;
+}
+
+test("the app opens on its last list with a dot alone, and the computer's answer changes a row in place", async ({ page, relay }) => {
+  const seen = await watchStates(page);
+  await pairRelay(page, relay);
+  await expect.poll(async () => (await keptOnDisk(page)).lists).toBeGreaterThanOrEqual(3);
+  const { words } = await keptOnDisk(page);
+  for (const secret of ["Review the mobile connection", "Ready for your reply", "Ship the release", "pane-one", relay.credential]) expect(words).not.toContain(secret);
+
+  // The computer is slow to answer, so what stands meanwhile is only what the phone kept.
+  relay.state.offline = true;
+  await page.goto("about:blank");
+  seen.length = 0;
+  await page.goto(relay.origin + "/");
+  const row = page.locator('[data-phone-agent="test-device|pane-one"]');
+  await expect(row).toBeVisible();
+  await expect(page.locator("header [data-phone-link-dot]")).toBeVisible();
+  await screenshot(page, "phone-quiet-launch");
+  await row.evaluate((node) => { (node as unknown as { drawnFrom: string }).drawnFrom = "kept"; });
+  relay.state.requestSince = Date.now() - 60_000;
+  relay.state.offline = false;
+  await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+  await expect(page.locator("[data-phone-link-dot]")).toHaveCount(0);
+  expect(await row.evaluate((node) => (node as unknown as { drawnFrom?: string }).drawnFrom)).toBe("kept");
+  expect(new Set(seen), "nothing but the list and the dot on the way").toEqual(new Set(["list", "dot"]));
+
+  // The computer lets this phone go: its last list goes with the pairing.
+  relay.state.refusal = "revoked";
+  relay.disconnect();
+  await expect(page.locator('[data-phone-guidance="revoked"]')).toBeVisible();
+  await expect.poll(async () => (await keptOnDisk(page)).lists).toBe(0);
+});
+
+test("a kept row pressed before the computer answers opens on its conversation, which fills in under the reply being written", async ({ page, relay }) => {
+  const seen = await watchStates(page);
+  await pairRelay(page, relay);
+  await expect.poll(async () => (await keptOnDisk(page)).lists).toBeGreaterThanOrEqual(3);
+  relay.state.offline = true;
+  await page.goto("about:blank");
+  seen.length = 0;
+  await page.goto(relay.origin + "/");
+  await page.locator('[data-phone-agent="test-device|pane-one"]').tap();
+  await expect(page.locator('[data-phone-view="conversation"]')).toHaveAttribute("data-state", "active");
+  await expect(page.locator("[data-desk-thread-reading]")).toBeVisible();
+  const reply = page.locator("[data-phone-reply]");
+  await reply.fill("half a reply");
+  await screenshot(page, "phone-quiet-kept-row");
+  relay.state.offline = false;
+  await expect(page.getByText("The encrypted connection is ready.", { exact: true })).toBeVisible();
+  await expect(reply).toBeFocused();
+  await expect(reply).toHaveValue("half a reply");
+  expect(seen, "never the terminal on the way").not.toContain("terminal");
+});
+
+test("a drop that ends at once draws a dot and no line, on the list and over a conversation's keyboard", async ({ page, relay }) => {
+  const seen = await watchStates(page);
+  relay.state.macName = "맥북 프로";
+  await pairRelay(page, relay);
+  // The dot's place beside the title takes no room from a name that fits.
+  expect(await page.locator("[data-phone-host-picker] .truncate").evaluate((name) => name.scrollWidth - name.clientWidth)).toBe(0);
+  const again = async () => {
+    const greeted = relay.received.filter((frame) => frame.client_kind === "phone").length;
+    seen.length = 0;
+    relay.disconnect();
+    await expect.poll(() => relay.received.filter((frame) => frame.client_kind === "phone").length).toBe(greeted + 1);
+    await expect(page.locator("[data-phone-link-dot]")).toHaveCount(0);
+    expect(seen).toEqual(["dot"]);
+  };
+  await again();
+  await page.locator('[data-phone-agent="test-device|pane-one"]').tap();
+  const reply = page.locator("[data-phone-reply]");
+  await reply.fill("half a reply");
+  await reply.focus();
+  await again();
+  // The field was never switched off, which on a phone would have closed the keyboard under the words.
+  await expect(reply).toBeFocused();
+  await expect(reply).toHaveValue("half a reply");
+});

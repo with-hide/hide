@@ -25,6 +25,9 @@ followPhoneTheme();
 // Take and clear secrets synchronously before any React effects or resource loading.
 const pairing = takePairing();
 
+/** How long a saved computer may take to open before the wait is drawn. */
+const OPENS_MS = 1_000;
+
 /** Ask only the one plaintext fact; no code or credential leaves the loader. */
 function protocolOf(room: string, signal: AbortSignal): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -56,6 +59,9 @@ function Loader() {
   const [adding, setAdding] = useState(new URLSearchParams(location.search).has("add"));
   const [target, setTarget] = useState<PairedHost | PairingQr | null>(null);
   const [error, setError] = useState<StartError | null>(null);
+  // Whether opening the chosen computer takes long enough to see: the relay is asked for its protocol, or a step does not end soon.
+  // A saved computer opens its own app at once, on the list this phone kept of it, with nothing drawn on the way.
+  const [waits, setWaits] = useState(false);
   const [version, setVersion] = useState<{ device: number; supported: number[] } | null>(null);
   // How many computers this phone knows: none shows the first screen; one opens at once and two or more open on 모든 기기 through
   // the one reached last (hostToOpen), the list standing only when none takes this phone or the address asks for it. Null while read.
@@ -110,6 +116,8 @@ function Loader() {
     if (!target) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | null = null;
+    setWaits(false);
+    const slow = setTimeout(() => setWaits(true), OPENS_MS);
     const open = async () => {
       try {
         if ("code" in target) {
@@ -124,6 +132,7 @@ function Loader() {
         // bundle's join checks it and hands a changed one back (`knownProtocol`). A pairing, or a number an older bundle saved, asks the
         // relay first; an offline paired host then opens its cached bundle so its existing reconnect path owns recovery.
         const askRelay = async () => {
+          setWaits(true);
           // Only the relay's ask needs the crypto module; the bundle a known computer opens loads its own.
           await relayReady();
           try { return await protocolOf(target.room, controller.signal); }
@@ -149,6 +158,7 @@ function Loader() {
           const bytes = new TextEncoder().encode(JSON.stringify(target));
           hash = "#pair=" + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
         }
+        clearTimeout(slow);
         window.location.replace(`${path}?${query}${hash}`);
       } catch {
         if (controller.signal.aborted) return;
@@ -157,7 +167,7 @@ function Loader() {
       }
     };
     void open();
-    return () => { controller.abort(); if (timer) clearTimeout(timer); };
+    return () => { controller.abort(); clearTimeout(slow); if (timer) clearTimeout(timer); };
   }, [target]);
   if (version && target) return <VersionScreen t={t} name={target.name} protocol={version.device} app={version.supported.join(", ")} appBehind={appHost() && version.device > Math.max(...version.supported)} />;
   if (pair) return <Landing note={<>{t("mobile.relay.encrypted")}<br />{t("mobile.pair.expiry")}</>}>
@@ -167,7 +177,7 @@ function Loader() {
     {target ? <Button variant="ghost" className="min-h-(--size-touch-target) text-body" onClick={() => { setTarget(null); setPair(null); setAdding(false); setError(null); }}>{t("mobile.relay.choose")}</Button> : null}
     {error ? <p role="alert" className="max-w-(--size-mobile-copy) text-body text-warning">{t(`mobile.relay.${error}`)}</p> : null}
   </Landing>;
-  if (target && openingNotice && !error) return <main className="min-h-full" />;
+  if (target && (openingNotice || !waits) && !error) return <main className="min-h-full" />;
   if (target) return <DeviceConnecting t={t} name={target.name} error={error}
     onChoose={() => { setTarget(null); setPair(null); setAdding(false); setError(null); }} />;
   const demo = () => window.location.assign(`/p/${PHONE_PROTOCOL}/?demo=1`);

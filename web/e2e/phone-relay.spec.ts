@@ -162,6 +162,12 @@ test("host picker reports counts, reconnects without repeating a reply and route
   await page.locator("[data-phone-reply]").fill("Apply this reply once");
   await page.locator("[data-phone-send]").click();
   await expect.poll(() => relay.received.filter((frame) => frame.type === "input").length).toBe(1);
+  // The loss is a dot beside the title first, then a line that says it is being reached, then that it is off or asleep.
+  await expect(page.locator("header [data-phone-link-dot]")).toBeVisible();
+  await expect(page.locator("[data-phone-unreachable]")).toHaveCount(0);
+  await page.clock.fastForward(5_000);
+  await expect(page.locator("[data-phone-unreachable]")).toContainText(`Reconnecting to ${relay.pairing.name}`);
+  await page.clock.fastForward(25_000);
   await expect(page.locator("[data-phone-unreachable]")).toContainText("Hide turned off or is asleep");
   await expect(page.locator("[data-phone-unreachable]")).not.toContainText("Tailscale");
   relay.state.offline = false;

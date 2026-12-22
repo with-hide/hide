@@ -1,17 +1,17 @@
-// What this phone kept of a computer that is out of reach as the app opens (mission-177): with no list from it there is no agent to open a
-// View from, so the kept ones stand on the list screen, and one opens in the viewer every View opens in.
+// What this phone kept of a computer that is out of reach as the app opens (mission-177): only the computer says which Views an agent has,
+// so with nothing from it on this page the kept ones stand on the list screen, and one opens in the viewer every View opens in.
 
 import { useEffect, useState } from "react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { openKept, readKeptRows } from "./connection";
 import type { KeptRow } from "./keptStore";
 import { LookItem, LookScreen } from "./Looks";
-import { usePhone } from "./store";
+import { outOfReach, usePhone } from "./store";
 
 /** The kept Views, newest first, while the computer is out of reach and sent no list since this page opened; nothing otherwise. */
 export function KeptLooks() {
   const { t } = useInterfaceTranslation();
-  const alone = usePhone((s) => s.unreachable && !s.connected && s.groups === null);
+  const alone = usePhone((s) => outOfReach(s) && (s.groups === null || s.unheard.includes("agents")));
   const room = usePhone((s) => s.room);
   const [kept, setKept] = useState<KeptRow[]>([]);
   useEffect(() => {
