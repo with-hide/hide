@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 
 use super::fixture::{self, Agent, Fixture, quote, successful, wait_for};
 use crate::bot_relay::Relay;
-use crate::mobile::{Phone, event, mobile_frame, next_frame, send_phone, shell};
+use crate::mobile::{event, mobile_frame, shell};
+use crate::mobile_relay::{Phone, next_frame, send_phone};
 
 /// A phone's session, confirming each message as its app does.
 struct Session {

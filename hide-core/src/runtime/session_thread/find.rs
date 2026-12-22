@@ -514,12 +514,7 @@ impl Runtime {
             ReadKind::Newer => thread.newer = ThreadOlder::Loading,
             _ => thread.older = ThreadOlder::Loading,
         }) | self.publish_thread_find();
-        self.spawn_thread_read(
-            (generation, epoch),
-            &device,
-            reference.request(hit.read()),
-            kind,
-        );
+        self.spawn_thread_read((generation, epoch), &device, &reference, hit.read(), kind);
         changed
     }
 
