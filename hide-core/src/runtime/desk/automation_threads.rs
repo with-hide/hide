@@ -456,18 +456,16 @@ impl Runtime {
     /// 것, since the main bot tells what a run found and a quiet run reaches
     /// nothing (round-3 decision 21). The operator's own read (`seen`) is
     /// left alone, so a question Hide AI reads in the reply later still
-    /// stands in 내 차례. Whether the read moved.
-    pub(in crate::runtime) fn desk_automation_read(&mut self, thread: u64) -> bool {
+    /// stands in 내 차례.
+    pub(in crate::runtime) fn desk_automation_read(&mut self, thread: u64) {
         let Some(line) = self.desk.threads.line_mut(thread) else {
-            return false;
+            return;
         };
         let through = line.last_reply_to_read.max(line.last_reply).unwrap_or(0);
-        let moved = through > line.run_read;
-        if moved {
+        if through > line.run_read {
             line.run_read = through;
             self.desk.threads.changed(thread);
         }
-        moved
     }
 
     /// Run message `item` of thread `thread` carries how its run ended
