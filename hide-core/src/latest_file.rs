@@ -628,7 +628,8 @@ impl<T: Send + 'static> LatestFiles<T> {
 }
 
 impl<T: Send + 'static> Drop for LatestFiles<T> {
-    /// Every file handed before quitting reaches the disk first.
+    /// Every file handed before quitting reaches the disk first, and a line
+    /// a failed write stopped is tried once more.
     fn drop(&mut self) {
         let worker = self
             .worker
@@ -643,6 +644,19 @@ impl<T: Send + 'static> Drop for LatestFiles<T> {
                 "kind": format!("{}.save_join_failed", self.subject),
             }));
         }
+        self.shared
+            .keyed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stopped = false;
+        write_each(
+            &self.shared,
+            self.component,
+            self.subject,
+            self.encode,
+            self.companions,
+            self.committed,
+        );
     }
 }
 
@@ -1272,6 +1286,24 @@ mod tests {
         std::fs::remove_file(&folder).unwrap();
         drop(file);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
+    }
+
+    /// The same for a store of many files, in their order.
+    #[test]
+    fn files_the_disk_refused_are_written_as_the_store_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("folder");
+        std::fs::write(&folder, b"a file where the folder would be").unwrap();
+        let (body, index) = (folder.join("1.json"), folder.join("index.json"));
+        let files = LatestFiles::new("test-save", "test", "test", encode);
+        files.save(body.clone(), "body".to_owned(), Tier::Leaf);
+        files.save(index.clone(), "index".to_owned(), Tier::Root);
+        let written = files.written(index.clone());
+        assert!(written.wait(Duration::from_secs(10)).is_err());
+        std::fs::remove_file(&folder).unwrap();
+        drop(files);
+        assert_eq!(std::fs::read_to_string(&body).unwrap(), "body");
+        assert_eq!(std::fs::read_to_string(&index).unwrap(), "index");
     }
 
     #[test]

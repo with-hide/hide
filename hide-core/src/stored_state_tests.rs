@@ -425,7 +425,8 @@ fn core(state: &Path) -> Box<crate::Core> {
 }
 
 /// The core starts over a core state it cannot read, saves the next change,
-/// and Settings › About lists where the original is.
+/// and tells the window that opens on it, with the original's place in the
+/// diagnostics.
 #[test]
 #[allow(clippy::disallowed_methods)] // polls for the file the core's save thread writes, bounded by a deadline
 fn a_core_that_cannot_read_its_state_keeps_it_and_says_where() {
@@ -434,12 +435,13 @@ fn a_core_that_cannot_read_its_state_keeps_it_and_says_where() {
         let path = core_state(state.path());
         let mut faulty = Faulty::plant(&path, fault).unwrap();
         let core = core(state.path());
+        let snapshot = String::from_utf8(core.snapshot_delta(0)).unwrap();
+        assert_eq!(told(&snapshot), "ui_state.set_aside", "{fault:?}");
         let event = json!({
             "schema_version": crate::SCHEMA_VERSION, "kind": "practice_invite_close",
             "payload": null,
         });
         assert!(core.dispatch_bytes(event.to_string().as_bytes()));
-        let snapshot = String::from_utf8(core.snapshot_delta(0)).unwrap();
         let saved = || {
             std::fs::read(&path)
                 .ok()
@@ -459,6 +461,27 @@ fn a_core_that_cannot_read_its_state_keeps_it_and_says_where() {
             "{fault:?}: the diagnostics name {name}"
         );
     }
+}
+
+/// The failure the window opening on this snapshot is told.
+fn told(snapshot: &str) -> serde_json::Value {
+    let snapshot: serde_json::Value = serde_json::from_str(snapshot).unwrap();
+    snapshot["rest"]["status"]["last_error"]["kind"].clone()
+}
+
+/// Only a state set aside is told: one left in its place is read by the next
+/// start, and nothing was there to lose without one.
+#[test]
+fn a_core_whose_state_stayed_in_its_place_or_was_never_there_tells_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    let start = || told(&String::from_utf8(core(state.path()).snapshot_delta(0)).unwrap());
+    assert_eq!(start(), serde_json::Value::Null);
+    let path = core_state(state.path());
+    let Some(mut locked) = Faulty::plant(&path, Fault::Locked) else {
+        return;
+    };
+    assert_eq!(start(), serde_json::Value::Null);
+    assert_eq!(locked.release(), std::slice::from_ref(&path));
 }
 
 /// A state folder with a finished mission, and a made bot with a thread that

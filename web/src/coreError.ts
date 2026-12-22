@@ -135,6 +135,7 @@ const KEYS = new Map<string, MessageKey>([
   ["remote.control.not_connected", "coreError.deviceNotConnected"],
   ["remote.control.unavailable", "coreError.deviceNotConnected"],
   ["pane_reopen.not_restarted", "coreError.notice.reopenNotRestarted"],
+  ["ui_state.set_aside", "coreError.notice.stateSetAside"],
   // Why a close of an agent with its children closed nothing, or not all of it.
   ["tree_close.capacity", "coreError.close.capacity"],
   ["tree_close.busy", "coreError.close.busy"],

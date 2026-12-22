@@ -29,7 +29,8 @@ export function freshError(state: Shell, previous: Shell) {
  * - a View action or open the core refused (S7 B19);
  * - a Reopen that ended the agent and could not start it again, which the operator answers by Reopening
  *   again: nothing is left on the pane to carry it, since the Not connected chip is read from the agent's row;
- * - a close with children that closed nothing (a limit, an unresolved close) or left some open.
+ * - a close with children that closed nothing (a limit, an unresolved close) or left some open;
+ * - a saved state the core could not read and set aside as it started, which the operator can put back.
  */
 export function errorNotice(error: { kind: string; message: string } | null | undefined): Notice | null {
   if (!error) return null;
@@ -40,6 +41,7 @@ export function errorNotice(error: { kind: string; message: string } | null | un
   if (error.kind.startsWith("remote.control.")) return said(coreErrorText(error, translate, "coreError.notice.remoteFailed"), error.kind === "remote.control.close_status_unknown");
   if (isViewRefusal(error)) return said(coreErrorText(error, translate, "coreError.view.failed"));
   if (error.kind.startsWith("pane_reopen.")) return said(coreErrorText(error, translate, "coreError.notice.reopenNotRestarted"), false, true);
+  if (error.kind === "ui_state.set_aside") return said(coreErrorText(error, translate), false, true);
   // A close with children that closed nothing, or left some open, says why and what to do; the rest
   // (already closing, a target already gone) has nothing to act on and stays in the log.
   if (error.kind.startsWith("tree_close.") && coreErrorKey(error.kind)) return said(coreErrorText(error, translate), error.kind === "tree_close.status_unknown");

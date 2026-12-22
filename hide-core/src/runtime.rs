@@ -2521,7 +2521,9 @@ impl Runtime {
                 "ui_state.missing",
                 "UI state was not found; safe defaults were loaded",
             )],
-            persistence::LoadDisposition::Unread(why) => vec![("ui_state.unread", why.as_str())],
+            persistence::LoadDisposition::Unread { message, .. } => {
+                vec![("ui_state.unread", message)]
+            }
         };
         for (kind, message) in diagnostics {
             crate::diagnostic!(serde_json::json!({
@@ -3051,6 +3053,15 @@ impl Runtime {
         runtime.sync_input_gate();
         if shortcuts_imported {
             runtime.persist_ui_state();
+        }
+        // The one start whose window opens on an empty Hide while the saved
+        // state is still there to put back: the operator is told once.
+        if let persistence::LoadDisposition::Unread {
+            message,
+            set_aside: true,
+        } = disposition
+        {
+            runtime.set_error("ui_state.set_aside", message, false);
         }
         runtime
     }

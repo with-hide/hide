@@ -21,6 +21,8 @@ describe("a daemon's error frame about the keys it typed", () => {
 describe("the failures the operator is told about", () => {
   it("picks the ones the operator can act on, words each by its kind, and leaves the rest to the diagnostic log (design 13)", () => {
     expect(errorNotice(error("pane_reopen.not_restarted", 1))).toEqual({ level: "important", text: "Reopening ended the agent but could not start it again. Its conversation is kept.", refreshable: false });
+    expect(errorNotice(error("ui_state.set_aside", 1))).toEqual({ level: "important", text: "Hide could not read its saved state, so it started without your projects, devices and settings. The original is kept. To try it again, quit Hide and rename core-state.json.unreadable-… in ~/.hide/state to core-state.json.", refreshable: false });
+    expect(errorNotice(error("ui_state.save_failed", 1))).toBeNull();
     expect(errorNotice(error("terminal.input_hold_failed", 1))).toEqual({ level: "important", text: "Queued input could not be delivered. Type it again once the terminal is ready.", refreshable: false });
     // Keys a pane's hold, a stopped device link or a guest's unconnected tap never sent, or a full writer refused, read as the held keys do (with-hide/hide issue 2710).
     expect(errorNotice(error("terminal.input_discarded", 1))).toEqual({ level: "important", text: "Queued input could not be delivered. Type it again once the terminal is ready.", refreshable: false });
