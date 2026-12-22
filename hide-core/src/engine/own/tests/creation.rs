@@ -506,7 +506,7 @@ impl hide_node_link::link::NodeLink for TimeoutDeviceLink {
                 // whatever the others took meanwhile.
                 let fails =
                     self.fail_starts
-                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                        .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
                             left.checked_sub(1)
                         });
                 if fails.is_ok() {

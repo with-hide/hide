@@ -5149,6 +5149,12 @@ mod tests {
             owner: 1,
             last_request: 0,
             closed: vec![exited.clone()],
+            // A shell with no agent is finished however it ended.
+            exited: vec![hide_node_link::holders::RecoverablePane {
+                pane: exited.clone(),
+                cwd: None,
+                incarnation: 1,
+            }],
             ended: vec![ended.clone()],
             present: vec![running.clone(), shown, unplaced.clone()],
             recoverable: Vec::new(),

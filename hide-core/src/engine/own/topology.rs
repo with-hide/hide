@@ -1285,6 +1285,7 @@ impl Topology {
             shown: Shown::default(),
             agent_seq: 0,
             not_carried: None,
+            unrestored: false,
         };
         for workspace in saved.workspaces {
             if ids::workspace_of(&workspace.id).is_none() || !seen.insert(workspace.id.clone()) {
