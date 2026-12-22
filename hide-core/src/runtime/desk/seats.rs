@@ -183,13 +183,22 @@ pub(super) struct Seat {
     /// record last said (`SeatReport::Running`); it goes with the process,
     /// which ends that work with it.
     pub(super) running: crate::model::DeskRunningWork,
+    /// Its open process's agent takes a message into the turn it runs.
+    pub(super) steers: bool,
+    /// The waiting message given to its running turn whose answer is still
+    /// to come (`desk/deliver.rs`).
+    pub(super) handing: Option<super::deliver::Handing>,
 }
 
 impl Seat {
-    /// Whether its thread still needs it: a turn runs, a card waits or a
-    /// refusal is still to be told.
+    /// Whether its thread still needs it: a turn runs, a card waits, a
+    /// refusal is still to be told, or the agent has not said whether it
+    /// took a message given to its turn.
     pub(super) fn busy(&self) -> bool {
-        self.turn.is_some() || !self.approvals.is_empty() || self.refusal.is_some()
+        self.turn.is_some()
+            || !self.approvals.is_empty()
+            || self.refusal.is_some()
+            || self.handing.is_some()
     }
 
     /// Lets its process go: the seat holds no session, identity or measure
@@ -208,6 +217,7 @@ impl Seat {
         self.preload = None;
         self.opening = None;
         self.running = crate::model::DeskRunningWork::default();
+        self.steers = false;
     }
 
     /// Whether it holds a thread or a box written in.
@@ -251,6 +261,10 @@ impl Seats {
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (usize, &Seat)> {
         self.seats.iter().enumerate()
+    }
+
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (usize, &mut Seat)> {
+        self.seats.iter_mut().enumerate()
     }
 
     pub(super) fn get(&self, seat: usize) -> Option<&Seat> {

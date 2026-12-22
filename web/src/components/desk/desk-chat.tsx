@@ -11,7 +11,7 @@ import { EntryContextMenu } from "../entry-menu";
 import { fileEntries, PostMenu, PostTools, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { AskWay } from "../../deskThreadCall";
-import type { DeskAttachment, DeskAutomationMention, DeskSessionChip } from "../../snapshot";
+import type { DeskAttachment, DeskAutomationMention, DeskSessionChip, InputQueueFailure } from "../../snapshot";
 import { AutomationMentionChip, type MentionedAutomation } from "./glance-automations";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
@@ -29,6 +29,8 @@ import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { AnswerFolders, useFilePathChips } from "./file-path-chip";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
+import { QUEUE_FAILURE } from "./queue-group";
 import { Input } from "../ui/input";
 import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
@@ -417,8 +419,11 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
   mine?: boolean;
   /** Spoken in talk mode: `🎤 말로` heads its words (`SpokenMark`). */
   spoken?: boolean;
-  /** A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요` and `취소`. */
-  queued?: { onCancel?: () => void };
+  /**
+   * A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요`, `지금 전달`
+   * where the running turn takes it (`first`, the one ↵ in the empty box gives) and `취소`, or `전달하는 중` on its way.
+   */
+  queued?: { onCancel?: () => void; onDeliver?: () => void; first?: boolean; delivering?: boolean; failure?: InputQueueFailure; /** `touch`: a finger's height, the phone's. */ size?: "compact" | "touch" };
   onMention?: (mention: DeskMention) => void;
   /** The thread's post it is, whose right-click copies or quotes it and its files (PRD Hide Bot 2 B12). */
   menu?: { post: QuotedPost; actions: DeskPostMenu };
@@ -462,10 +467,16 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
         <SentFiles attachments={attachments} menu={menu} />
       </div>
       {queued ? (
-        <p className="flex items-center gap-xs text-caption text-muted-foreground">
-          <StatusMark mark="quiet" read />
-          {t("desk.panel.queuedBubble")}
-          {queued.onCancel ? <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button> : null}
+        <p className="flex items-center gap-sm text-caption text-muted-foreground">
+          {queued.failure ? null : <StatusMark mark="quiet" read />}
+          {queued.failure ? <span className="text-warning" data-desk-thread-queued-failure={queued.failure}>{t(QUEUE_FAILURE[queued.failure])}</span> : t(queued.delivering ? "desk.queue.delivering" : "desk.panel.queuedBubble")}
+          {queued.onDeliver && !queued.delivering ? (
+            <Button variant="text-link" size="inline" className={cn("gap-xxs text-caption text-foreground", queued.size === "touch" && "min-h-(--size-touch-target) px-xs")} data-desk-thread-queued-deliver="true" onClick={queued.onDeliver}>
+              {t("desk.queue.deliver")}
+              {queued.first ? <Kbd aria-hidden>↵</Kbd> : null}
+            </Button>
+          ) : null}
+          {queued.onCancel && !queued.delivering ? <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button> : null}
         </p>
       ) : null}
     </div>
