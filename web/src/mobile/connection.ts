@@ -46,7 +46,7 @@ import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, typ
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind, QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
 import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, automationOf, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
-import { listOrder } from "./lookPages";
+import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { openWebPage } from "./webPage";
 import { listScopeOf } from "./gather";
@@ -637,14 +637,15 @@ export function lookRows(): readonly LookRow[] {
 /**
  * Opens one View full screen and asks hided for its content by id alone (B13, D-16), an agent's or a Hide Bot thread's (`lookOn`). A
  * copy this phone kept shows at once and stays under a read that brings nothing newer, or with no connection to read over; a page on
- * the internet is reached here only by paging, so it says its address and waits for a press (`pressLook`).
+ * the internet is reached here only by paging, so it says its address and waits for a press (`pressLook`). `drawn` are the Views the
+ * conversation it was pressed in draws, in its order; from the 볼 것 list and the tray there are none, and the pages stand as the list does.
  */
-export function openLook(row: LookRow): void {
+export function openLook(row: LookRow, drawn?: readonly string[]): void {
   const on = lookOn();
   if (!on) return;
   const requestId = newRequestId();
   dropTransfer();
-  const order = on.look?.order ?? listOrder(lookRows(), row);
+  const order = on.look?.order ?? (drawn ? talkOrder(drawn, lookRows()) : listOrder(lookRows(), row));
   const opened = { row, requestId, shown: false, refreshing: false, reading: null, order, copy: freshCopy() };
   if (row.public && row.url) {
     putLook({ ...opened, content: { state: "web", url: row.url, viewId: row.id } });
@@ -676,9 +677,9 @@ export function openLook(row: LookRow): void {
  * A press on a View, wherever it stands: in the conversation, on the tray's 볼 것 line, on the 볼 것 list. A page on the internet opens in
  * the phone's own browser, back at once to where it was pressed; any other opens in the viewer, whose back returns there too.
  */
-export function pressLook(row: LookRow): void {
+export function pressLook(row: LookRow, drawn?: readonly string[]): void {
   if (row.public && row.url) openPublic(row.id, row.url);
-  else openLook(row);
+  else openLook(row, drawn);
 }
 
 /** Opens a page of the internet, which is then seen as one the phone drew is. */
@@ -688,7 +689,7 @@ export function openPublic(viewId: string, url: string): void {
   if (on) send({ type: "look_seen", ...on.scope, view_id: viewId });
 }
 
-/** `‹` and `›` in the viewer's head: another View of the list this one was opened from, in its order. */
+/** `‹` and `›` in the viewer's head: another of the Views this one was pressed among, in the order they stood. */
 export function pageLook(row: LookRow): void {
   openLook(row);
 }
@@ -867,7 +868,7 @@ export function openThreadLook(thread: number, view: { id: string; kind: DeskOut
   else pressThreadLook(thread, { id: view.id, kind: view.kind === "image" ? "image" : view.kind === "page" ? "page" : "doc", name: view.label, unseen: !view.seen, at: Date.now() });
 }
 
-export function pressThreadLook(thread: number, row: LookRow): void {
+export function pressThreadLook(thread: number, row: LookRow, drawn?: readonly string[]): void {
   if (row.public && row.url) {
     openWebPage(row.url);
     send({ type: "look_seen", thread, view_id: row.id });
@@ -876,7 +877,7 @@ export function pressThreadLook(thread: number, row: LookRow): void {
   openThreadLooks(thread);
   const { threadLooks } = usePhone.getState();
   if (threadLooks) patch({ threadLooks: { ...threadLooks, direct: true } });
-  openLook(row);
+  openLook(row, drawn);
 }
 
 /** Back from a thread's 볼 것 to its replies; a View's read still going is dropped. */
