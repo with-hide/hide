@@ -232,6 +232,67 @@ test("a message to a bot whose device is away waits for it and goes once, while 
   }
 });
 
+test("a guest whose device is away is still picked with @, and what it is told goes once and is answered once when the device is back", async ({ page }) => {
+  test.setTimeout(120_000); // wait-ok: two private daemons start, pair and connect, and one of them stops and starts again
+  const stack = await startPaired(page);
+  try {
+    const { here, build } = stack;
+    await page.goto(`${here.origin}/#token=${here.token}`);
+    await enterWorkspace(page, "fixture");
+    await look(page, "light");
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    const room = page.locator('[data-desk-find-scope="room"]');
+    const side = page.locator("[data-desk-thread-drop]");
+    const box = side.locator("[data-desk-composer-input]");
+    // A thread this computer's own bot leads, the other device's bot its guest.
+    await room.locator("[data-desk-composer-input]").click();
+    await page.keyboard.type("1.6 출시 점검해 줘");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    const line = room.locator("[data-desk-line]").last();
+    await line.click();
+    const thread = Number(await line.getAttribute("data-desk-line"));
+    const read = async () => (await deskCall({ page, daemon: here }, { read: { thread } })) as unknown as DeskThreadPage;
+    const answers = async (bot: (id: string | undefined) => boolean) => (await read()).items.filter((item) => item.kind === "reply" && bot(item.bot)).length;
+    const fromBuild = () => answers((id) => id === build.id);
+    const fromHide = () => answers((id) => id !== build.id);
+    const tell = async (words: string) => {
+      await box.click();
+      await page.keyboard.type("@빌");
+      const row = page.locator(`[data-desk-mention-bot="${build.id}"]`);
+      await expect(row).toBeVisible();
+      await expect(row).not.toHaveAttribute("data-desk-mention-bot-dimmed", "true");
+      return { row, send: async () => {
+        await page.keyboard.press("Enter");
+        await expect(box.locator('[data-mention-chip="bot"]')).toHaveCount(1);
+        await page.keyboard.type(words);
+        await page.keyboard.press("Enter");
+        await expect(box).toHaveText("");
+      } };
+    };
+    await expect.poll(fromHide, { timeout: 30_000 }).toBe(1); // wait-ok: this computer's seat answers
+    await (await tell("어젯밤 빌드도 봐 줘")).send();
+    await expect.poll(fromBuild, { timeout: 30_000 }).toBe(1); // wait-ok: the seat on the other device answers
+    await stack.away(async () => {
+      const { row, send } = await tell("끝나면 크기도 알려 줘");
+      await expect(row.locator("[data-desk-mention-bot-role]")).toContainText("연결되면 전할게요", { timeout: 30_000 }); // wait-ok: this Hide sees the other one gone
+      await screenshot(page, "device-bot-6-guest-away");
+      await send();
+      await expect(side.locator("[data-desk-message-mine]").filter({ hasText: "끝나면 크기도 알려 줘" })).toBeVisible();
+      await expect(side.locator("[data-desk-drop]"), "the thread waits for the device now").toBeVisible();
+      await expect(side.locator("[data-working-line]"), "the bot that leads it does nothing meanwhile").toHaveCount(0);
+      await screenshot(page, "device-bot-6-guest-told");
+    });
+    await expect.poll(fromBuild, { timeout: 60_000 }).toBe(2); // wait-ok: the device is back and its seat answers the message that waited
+    // One more message and its answer follow it, so a second sending of the first would have been answered by now.
+    await (await tell("고마워")).send();
+    await expect.poll(fromBuild, { timeout: 30_000 }).toBe(3); // wait-ok: the seat on the other device answers
+    expect(await fromHide(), "the bot that leads the thread answered none of what its guest was told").toBe(1);
+    expect((await read()).items.filter((item) => item.kind === "user" && item.text.includes("크기도"))).toHaveLength(1);
+  } finally {
+    stack.stop();
+  }
+});
+
 test("the phone calls another device's bot, answers its card, and says a drop and the lost work as the desktop does", async ({ page, browser }) => {
   test.setTimeout(120_000); // wait-ok: two private daemons start, pair and connect, a phone pairs, and one daemon stops and starts again
   const relay = await startLoopbackRelay();

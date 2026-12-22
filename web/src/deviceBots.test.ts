@@ -46,6 +46,25 @@ describe("another device's bots in the @ menu", () => {
     expect(mentionBots(desk({ ...BUILD, unreachable: "gone" }), room, "").map((one) => one.bot.name), "one its device keeps no more").toEqual(["마케팅"]);
   });
 
+  // mission-175 d2: a message to a bot that takes part waits in the core for its device, so only one that does not is dimmed.
+  it("keeps a bot that takes part to pick while its device is away, saying the message waits, and dims it where it may not be opened", () => {
+    const guest = (over: Partial<DeskDeviceBot>) => ({ row: row({ lead: undefined, participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: BUILD.id, role: "guest", state: "done" }], device_bots: [{ ...BUILD, role: undefined, ...over }] }) });
+    const away = { unreachable: "not_connected" as const };
+    const studio = at("studio", "맥스튜디오", "배포", away);
+    const found = mentionBots(desk({ ...BUILD, ...away }, studio), guest(away), "");
+    expect(found.map((one) => [one.bot.name, one.dimmed])).toEqual([["Hide", null], ["빌드", null], ["마케팅", "full"], ["배포", "not_connected"]]);
+    expect(mentionBotWords(found[1]!, t, "ko")).toBe("맥미니가 연결되면 전할게요");
+    expect(mentionBots(desk({ ...BUILD, ...away }), { row: row() }, "빌").map((one) => one.dimmed), "its lead").toEqual([null]);
+    const barred = { unreachable: "not_permitted" as const };
+    // The core's list for the menu leaves out a device that may not be opened or runs too old a Hide (`desk_device_bots`); the thread's row alone says so.
+    expect(list(mentionBots(desk(), guest(barred), "빌"))).toEqual([["빌드", "맥미니를 여는 허락이 필요해요"]]);
+    expect(mentionBots(desk(), guest(barred), "").map((one) => [one.bot.name, one.dimmed])).toEqual([["Hide", null], ["마케팅", "full"], ["빌드", "not_permitted"]]);
+    expect(list(mentionBots(desk(), guest({ unreachable: "update_needed" }), "빌"))).toEqual([["빌드", "맥미니의 Hide를 업데이트하면 부를 수 있어요"]]);
+    expect(list(mentionBots(desk(BUILD), guest({}), "원인을")), "its role, which its thread's row does not carry").toEqual([["빌드", "맥미니 · 밤마다 빌드하고 원인을 찾아요"]]);
+    const left = { row: { ...guest(barred).row, participants: undefined } };
+    expect(mentionBots(desk(), left, "빌"), "one that left the thread").toEqual([]);
+  });
+
   it("tells two bots of one name apart by their devices and their ids", () => {
     const other = at("studio", "맥스튜디오", "빌드");
     expect(mentionBots(desk(BUILD, other), room, "빌드").map((one) => [one.bot.id, one.bot.device])).toEqual([[BUILD.id, "맥미니"], [other.id, "맥스튜디오"]]);
@@ -100,7 +119,12 @@ describe("another device's bot in a thread", () => {
 
 it("drops the working line only while nothing but the away device works", () => {
   const joined = (state: "working" | "done") => ({ ...DROPPED, participants: [{ bot: BUILD.id, role: "lead" as const, state: "working" as const }, { bot: "hide", role: "guest" as const, state }] });
-  expect([workUnheard(DROPPED, BUILD.id), workUnheard(joined("done"), BUILD.id), workUnheard(joined("working"), BUILD.id), workUnheard(row(), BUILD.id)]).toEqual([true, true, false, false]);
+  expect([workUnheard(DROPPED), workUnheard(joined("done")), workUnheard(joined("working")), workUnheard(row())]).toEqual([true, true, false, false]);
+  // A message left for a guest waits with its device; the bot that leads the thread, this computer's own, does nothing meanwhile.
+  const led = (state: "done" | "waiting" | "thinking") => ({ ...DROPPED, lead: undefined, state: "waiting" as const, participants: [{ bot: "hide", role: "lead" as const, state }, { bot: BUILD.id, role: "guest" as const, state: "waiting" as const }] });
+  expect([workUnheard(led("done")), workUnheard(led("waiting")), workUnheard(led("thinking"))]).toEqual([true, false, false]);
+  expect(say(led("done"))).toEqual({ tone: "quiet", text: "맥미니와 다시 연결하는 중", turn: null });
+  expect(say(led("thinking")).turn).not.toBeNull();
 });
 
 describe("why a bot of another device was not reached", () => {

@@ -16,9 +16,9 @@ import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
 import type { AskLine } from "./components/open-asks";
 import { answeredThread, questionQuote } from "./deskQuote";
-import { asksIn, boxWords, seatBot, type MentionPlace } from "./botTalk";
+import { boxWords, seatBot, type MentionPlace } from "./botTalk";
 import { deviceAtWork, deviceLine, seatAway, workUnheard } from "./deviceBots";
-import { askerOf, TalkBar, talkMore, useBotWords, useChatTalk, useTalkBots } from "./components/desk/bot-talk";
+import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "./components/desk/bot-talk";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
 import { questionFoldOf } from "./components/desk/bot-ask-card";
@@ -344,7 +344,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // 1 c3); waiting, it counts from the oldest message that waits, a reply's or a first one's (mission-132).
   const waitingSince = page?.queued[0]?.at_ms ?? (page && row?.replies === 0 ? page.head.at_unix_ms : null);
   // A thread whose bot's device is away says so in place of the work it cannot hear of (`DropLine`, PRD bot-other-device).
-  const turnLine = useMemo(() => (row && !workUnheard(row, seatBot(row)) ? threadTurnLine(live, row, asks, waitingSince) : null), [asks, live, row, waitingSince]);
+  const turnLine = useMemo(() => (row && !workUnheard(row) ? threadTurnLine(live, row, asks, waitingSince) : null), [asks, live, row, waitingSince]);
   // The agent opens ahead of the message being written (mission-132).
   const preparing = useShellStore((s) => (thread !== null && (s.deskLive?.opening?.threads.includes(thread) ?? false)) || (target.kind !== "thread" && (s.deskLive?.opening?.bots.includes(target.bot) ?? false)));
   const started = page?.agent ?? row?.agent ?? null;
@@ -362,10 +362,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // Where its box writes, whose `@` menu offers the other bots (PRD bot-to-bot-talk 3), and the talk between bots its
   // messages carry: the bots' faces and names, each message's tag and what a used-up talk's question adds.
   const mentionPlace = useMemo<MentionPlace | null>(() => (target.kind === "conversation" ? { room: target.bot } : target.kind === "thread" && row ? { row } : null), [target.kind, target.kind === "conversation" ? target.bot : null, row]);
-  // A guest's question in it heads its card with the guest's name (PRD bot-to-bot-talk 5).
-  const asking = useShellStore((s) => (thread === null ? null : (s.deskThreads?.asks.find((one) => asksIn(one, thread) && one.asker !== undefined) ?? null)));
-  const asker = useMemo(() => askerOf(asking), [asking]);
-  const chatTalk = useChatTalk(row, items, thread, talkMore, asker);
+  const chatTalk = useChatTalk(row, items, thread);
   const botWords = useBotWords(useShellStore((s) => s.desk?.bot_talk === true), row);
   // An approval card says only Hide answers it while an outside connection can read this bot's threads (PRD external-connections B13).
   const outside = useShellStore((s) => outsideReaches(s.access, bot));

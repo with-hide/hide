@@ -1664,10 +1664,12 @@ pub enum DeskItem {
         /// None for the agent's own questions.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<String>,
-        /// The bot of another device that asks (`DeskDeviceBot::id`, PRD
-        /// bot-other-device), or whose work Hide asks about (`lost`); none
-        /// for a question of this machine's bots, and a reader from before
-        /// it reads past it.
+        /// The bot that asks when it is not the thread's lead
+        /// ([`crate::desk::thread_store::ThreadAsk::by`]): a guest or the
+        /// room's bot of this machine by its id, any of another device by
+        /// its `DeskDeviceBot::id`, whose work Hide may ask about (`lost`).
+        /// None for the lead's own, and on a card kept from before a bot of
+        /// this machine was named, which reads as the lead's.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
         /// Hide's own question, not the bot's: its device stopped while it

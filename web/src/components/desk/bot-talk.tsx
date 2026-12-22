@@ -7,7 +7,6 @@ import { CornerDownLeftIcon } from "lucide-react";
 import { createContext, useContext, useMemo } from "react";
 import { backTo, messageTags, secondBot, talkStarter, type BotNames, type MessageTag } from "../../botTalk";
 import { callDeskThreads } from "../../deskThreadCall";
-import { deskAskItem } from "../../ownAsks";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { withParticle } from "../../i18n/particle";
 import { cn } from "../../lib/utils";
@@ -90,14 +89,12 @@ export type ChatTalk = {
   tags: ReadonlyMap<number, MessageTag>;
   /** The reply that concluded the talk, and the conversation its conclusion went back to (`↩ 결론을 … 가져갔어요`). */
   back: { item: number; to: string; used: number; total: number } | null;
-  /** The question that waits in it from a bot not the one taking its messages (its guest): its card's item and that bot (`asks[].asker`). */
-  asker: { item: number; bot: string } | null;
   /** The talk used its count up: the bot whose question heads the card, and `3번 더` while the core says it stands. */
   out: { starter: string; used: number; more: (() => Promise<TalkMoreAnswer>) | null } | null;
 };
 
 /** Thread `row`'s talk as its conversation reads it; none for a thread its room's bot alone answers. */
-export function chatTalkOf(row: DeskThreadRow | null, items: readonly DeskItem[], bots: readonly TalkBotFace[], fallback: string, more: ((thread: number) => Promise<TalkMoreAnswer>) | null, asker: ChatTalk["asker"] = null): ChatTalk | null {
+export function chatTalkOf(row: DeskThreadRow | null, items: readonly DeskItem[], bots: readonly TalkBotFace[], fallback: string, more: ((thread: number) => Promise<TalkMoreAnswer>) | null): ChatTalk | null {
   if (!row?.participants?.length) return null;
   const names = (id: string) => bots.find((bot) => bot.id === id)?.name || fallback;
   const talk = row.talk;
@@ -109,15 +106,8 @@ export function chatTalkOf(row: DeskThreadRow | null, items: readonly DeskItem[]
     seat: lead,
     tags: messageTags(items, row),
     back: talk?.ended !== undefined && secondBot(row) ? { item: talk.ended, to: backTo(row), used: talk.used, total: talk.total } : null,
-    asker,
     out: talk?.out ? { starter: talkStarter(row), used: talk.used, more: talk.more && more ? () => more(row.number) : null } : null,
   };
-}
-
-/** A question of 내 차례 another bot asks in a thread, as its card there reads it: the card's item and the bot (`asker`). */
-export function askerOf(ask: { id: string; asker?: string } | null): ChatTalk["asker"] {
-  const item = ask?.asker ? deskAskItem(ask.id) : null;
-  return item !== null && ask?.asker ? { item, bot: ask.asker } : null;
 }
 
 /** What a press of `3번 더` came to: taken, or the core's refusal code. */
@@ -130,10 +120,10 @@ export async function talkMore(thread: number): Promise<TalkMoreAnswer> {
 }
 
 /** The window's thread talk, from the desk's bots. */
-export function useChatTalk(row: DeskThreadRow | null, items: readonly DeskItem[], thread: number | null, more: ((thread: number) => Promise<TalkMoreAnswer>) | null = talkMore, asker: ChatTalk["asker"] = null): ChatTalk | null {
+export function useChatTalk(row: DeskThreadRow | null, items: readonly DeskItem[], thread: number | null, more: ((thread: number) => Promise<TalkMoreAnswer>) | null = talkMore): ChatTalk | null {
   const { t } = useInterfaceTranslation();
   const bots = useTalkBots(row);
-  return useMemo(() => (thread === null ? null : chatTalkOf(row, items, bots, t("desk.name"), more, asker)), [row, items, bots, thread, t, more, asker]);
+  return useMemo(() => (thread === null ? null : chatTalkOf(row, items, bots, t("desk.name"), more)), [row, items, bots, thread, t, more]);
 }
 
 /** The bar over a talk's messages (frames 3, 5): what ends it at the left, `주고받기 n / N` at the right, in the warning colour once used up. */

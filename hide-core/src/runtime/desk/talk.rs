@@ -3156,6 +3156,47 @@ mod tests {
         assert!(talk(&runtime, thread).ended.is_none());
     }
 
+    /// PRD 5: a guest's question card names the guest itself, so every
+    /// screen heads it with who asks, folded and answered too.
+    #[test]
+    fn a_guest_s_question_card_names_the_guest() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = bots(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"text": "1.6 변경 내역 정리해 줘"}}),
+        )
+        .unwrap();
+        let post = sent(&received);
+        let thread = post.thread;
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        said(&mut runtime, seat, post.tag, "정리했어요.");
+        call(
+            &mut runtime,
+            json!({"send": {"thread": thread, "text": "공지용 한 줄로", "to": ["b1"]}}),
+        )
+        .unwrap();
+        runtime.desk_dispatch();
+        let work = sent(&received);
+        let guest_seat = runtime.desk.seats.of(work.thread).unwrap();
+        let guest = caller_in(&mut runtime, guest_seat);
+        let device = runtime.node.as_str().to_owned();
+        runtime
+            .desk_thread_ask_in(
+                &device,
+                &guest,
+                ("어느 문구로 낼까요?", &["①".into(), "②".into()]),
+                None,
+                None,
+            )
+            .unwrap();
+        let items = runtime.test_thread_items(thread).unwrap();
+        assert!(items.iter().any(|item| matches!(
+            item,
+            DeskItem::Ask { bot: Some(bot), answer: None, .. } if bot == "b1"
+        )));
+    }
+
     /// PRD 3, 화면 7, and the Conductor's rule for the guest's seat: the
     /// person's `@마케팅` in a thread brings 마케팅 in as its guest, handed
     /// what the thread said before; its reply joins the thread as its own;

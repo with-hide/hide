@@ -381,9 +381,9 @@ pub enum PhoneItem {
         /// its card draws what goes with the step apart from its line.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         screen: bool,
-        /// The bot of another device that asks, or whose work Hide asks
-        /// about (`DeskItem::Ask::bot`, `lost`, PRD bot-other-device);
-        /// absent otherwise, and an older phone reads past both.
+        /// The bot that asks when it is not the thread's lead, or whose
+        /// work Hide asks about (`DeskItem::Ask::bot`, `lost`); absent
+        /// otherwise, and an older phone reads past both.
         #[serde(skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]

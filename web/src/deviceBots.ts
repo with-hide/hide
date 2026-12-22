@@ -106,10 +106,11 @@ export function seatAway(row: DeviceRow, seat: string): string | null {
   return bot?.unreachable === "not_connected" ? bot.device : null;
 }
 
-/** Whether the work a thread's row says goes on is only the away device's, which nothing is heard of meanwhile: the drop line stands for it, and a bot of a device that is here keeps its working line. */
-export function workUnheard(row: WorkRow, seat: string): boolean {
+/** Whether the work a thread's row says goes on or waits is only an away device's, whose bot leads the thread or is its guest and is not heard of meanwhile: the drop line stands for it, and a bot of a device that is here keeps its working line. */
+export function workUnheard(row: WorkRow): boolean {
   const away = row.device_bots?.filter((bot) => bot.unreachable === "not_connected").map((bot) => bot.id) ?? [];
-  return away.includes(seat) && !row.participants?.some((one) => !away.includes(one.bot) && (one.state === "working" || one.state === "thinking"));
+  const taking = row.participants ?? [];
+  return taking.some((one) => away.includes(one.bot)) && !taking.some((one) => !away.includes(one.bot) && (one.state === "working" || one.state === "thinking" || one.state === "waiting"));
 }
 
 /**

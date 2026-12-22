@@ -31,8 +31,7 @@ import { questionQuote } from "../deskQuote";
 import { BotBoxComposer, botRefusalText, focusBotBox, phoneVoiceKey, useBotBar } from "./BotBox";
 import { useTalkAnswers } from "../voice/talk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
-import { askerOf, TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
-import { asksIn, seatBot } from "../botTalk";
+import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
 import { deskAskItem } from "../ownAsks";
 import { askedOnDevice, workUnheard } from "../deviceBots";
 import { answerApproval, answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
@@ -331,16 +330,14 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   // bot-thread-analysis B6, B22). The page's own row is as old as its last read, and a row's state moves without its
   // revision, so it would keep the state the reply was read in. The phone is sent no running turn's words (Q-35), so the
   // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
-  const working = useMemo(() => (workUnheard(row, seatBot(row)) ? null : threadTurnLine(null, row, row.state === "asking", null)), [row]);
+  const working = useMemo(() => (workUnheard(row) ? null : threadTurnLine(null, row, row.state === "asking", null)), [row]);
   const askFolds = usePhone((s) => s.askFolds);
   const approvals = usePhone((s) => s.botApprovals);
   const approvalsCut = useMemo(() => new Set(pageItems(page).flatMap((item) => (item.kind === "approval" && item.truncated ? [item.id] : []))), [page]);
   // Bots talking to bots (PRD bot-to-bot-talk 3), as the desktop's thread reads them; `3번 더` to a computer that takes it.
   const talkOn = usePhone((s) => s.botTalks);
   const deskRow = useMemo(() => deskRowOf(row), [row]);
-  const asking = usePhone((s) => s.bots?.asks?.find((one) => asksIn(one, thread) && one.asker !== undefined) ?? null);
-  const asker = useMemo(() => askerOf(asking), [asking]);
-  const talk = useChatTalk(deskRow, items, thread, talkOn ? talkMoreFromPhone : null, asker);
+  const talk = useChatTalk(deskRow, items, thread, talkOn ? talkMoreFromPhone : null);
   const botWords = useBotWords(talkOn, row);
   const actions: DeskChatActions = {
     // A computer before `ask_fold` keeps no fold, so its cards show no `×`.

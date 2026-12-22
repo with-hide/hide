@@ -9,8 +9,8 @@ export const BUILD_BOT = `core:${MINI}:bot:b2`;
 export const BUILD: DeskDeviceBot = { id: BUILD_BOT, device_id: MINI, device: "맥미니", name: "빌드", look: { animal: "penguin", color: "teal" }, role: "밤마다 빌드하고 원인을 찾아요" };
 export const BUILD_AWAY: DeskDeviceBot = { ...BUILD, unreachable: "not_connected" };
 
-/** The five moments, in the frames' order; `device-guest` is 빌드 brought into a thread Hide leads, its card there. */
-export const DEVICE_BOT_MOMENTS = ["device-call", "device-answer", "device-approval", "device-approval-away", "device-drop", "device-lost", "device-refused", "device-guest"] as const;
+/** The five moments, in the frames' order; `device-guest` is 빌드 brought into a thread Hide leads, its card there, and `device-question` its question there, read and not answered. */
+export const DEVICE_BOT_MOMENTS = ["device-call", "device-answer", "device-approval", "device-approval-away", "device-drop", "device-lost", "device-refused", "device-guest", "device-question"] as const;
 export type DeviceBotMoment = (typeof DEVICE_BOT_MOMENTS)[number];
 
 const MINUTE = 60_000;
@@ -18,8 +18,8 @@ const MINUTE = 60_000;
 /** The parts of its row a moment says, which the desktop's row and the phone's both carry. */
 export type MomentRow = Partial<Pick<DeskThreadRow, "lead" | "participants" | "device_bots" | "reconnecting" | "state" | "mark" | "unread" | "replies" | "summary">>;
 
-/** What the thread 빌드 answers in holds at `moment`: its row's own parts, its items after the first post, and its line of 내 차례. */
-export function deviceMoment(moment: Exclude<DeviceBotMoment, "device-call">, now: number): { number: number; title: string; said: string; at: number; row: MomentRow; items: DeskItem[]; ask: Omit<DeskThreadAsk, "thread" | "bot" | "title"> | null } {
+/** What the thread 빌드 answers in holds at `moment`: its row's own parts, its items after the first post, and its line of 내 차례, `read` once the person read it and left it. */
+export function deviceMoment(moment: Exclude<DeviceBotMoment, "device-call">, now: number): { number: number; title: string; said: string; at: number; row: MomentRow; items: DeskItem[]; ask: Omit<DeskThreadAsk, "thread" | "bot" | "title"> | null; read?: true } {
   const at = (minutes: number) => now - minutes * MINUTE;
   const says = (id: number, minutes: number, text: string, bot = BUILD_BOT): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at(minutes), state: "done", thought_ms: null, mentions: [], missions: [], bot });
   const mine = (id: number, minutes: number, text: string): DeskItem => ({ kind: "user", id, text, at_ms: at(minutes), mentions: [] });
@@ -55,6 +55,12 @@ export function deviceMoment(moment: Exclude<DeviceBotMoment, "device-call">, no
         number: 153, title: "1.6 출시 점검", said: "1.6 출시 점검해 줘.", at: at(8), ask: ask(9, { kind: "approval", card: "command" }, 1),
         row: { participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: BUILD_BOT, role: "guest", state: "asking" }], device_bots: [BUILD], state: "asking", mark: "turn", replies: 2 },
         items: [{ kind: "reply", id: 2, agent: "claude", text: "변경 내역과 서명은 끝났어요. 밤 빌드만 확인하면 돼요.", at_ms: at(6), state: "done", thought_ms: null, mentions: [], missions: [] }, mine(3, 4, "@빌드 어젯밤 것 크기 재 줘."), { kind: "notice", id: 4, notice: "guest_joined", agent: null, detail: BUILD_BOT }, says(5, 3, "재 볼게요."), { ...card, command: "du -sh ~/nightly/build-12-20" }],
+      };
+    case "device-question":
+      return {
+        number: 154, title: "1.6 출시 점검", said: "1.6 출시 점검해 줘.", at: at(8), ask: ask(6, { kind: "bot", line: "지난 빌드 기록도 지울까요?" }, 1), read: true,
+        row: { participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: BUILD_BOT, role: "guest", state: "done" }], device_bots: [BUILD], state: "done", mark: "quiet", replies: 2, summary: "변경 내역과 서명은 끝났어요" },
+        items: [{ kind: "reply", id: 2, agent: "claude", text: "변경 내역과 서명은 끝났어요. 밤 빌드만 확인하면 돼요.", at_ms: at(6), state: "done", thought_ms: null, mentions: [], missions: [] }, mine(3, 4, "@빌드 오래된 빌드 치워 줘."), { kind: "notice", id: 4, notice: "guest_joined", agent: null, detail: BUILD_BOT }, says(5, 3, "빌드 폴더는 치웠어요."), { kind: "ask", id: 6, question: "지난 빌드 기록도 지울까요?", choices: ["지워 줘", "그냥 둬"], session: null, at_ms: at(1), answer: null, bot: BUILD_BOT }],
       };
   }
 }

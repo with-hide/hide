@@ -38,6 +38,7 @@ export const BOT_TO_BOT_SCENES = [
   { state: "device-lost", label: "Another device 5 · The Mac mini restarted and the work went: `이어서 시키기` or `그만하기`" },
   { state: "device-refused", label: "Another device · A message its device refused, with why" },
   { state: "device-guest", label: "Another device · 빌드 as a guest in Hide's thread, its card under its own name" },
+  { state: "device-question", label: "Another device · 빌드's question as a guest, read and not answered: its card and the thread's line name 빌드" },
 ] as const;
 
 type SceneState = (typeof BOT_TO_BOT_SCENES)[number]["state"];
@@ -91,7 +92,7 @@ function row(number: number, bot: string, title: string, at: number, item: numbe
 
 /** A side thread's messages and its first post. */
 type Side = { head: { at: number; text: string; by: "operator" | string }; items: DeskItem[] };
-type Drawn = { bot: string; talk: Record<string, DeskItem[]>; rows: DeskThreadRow[]; asks: DeskThreadAsk[]; sides: Record<number, Side>; room: DeskRoomWindow; boxes: Record<string, DeskBox>; /** The bots of the devices this one opens. */ devices?: DeskDeviceBot[]; /** What each thread runs on, when not the scene's. */ runs?: { model: string; effort: string } };
+type Drawn = { bot: string; talk: Record<string, DeskItem[]>; rows: DeskThreadRow[]; asks: DeskThreadAsk[]; /** The questions read and left. */ resting?: DeskThreadAsk[]; sides: Record<number, Side>; room: DeskRoomWindow; boxes: Record<string, DeskBox>; /** The bots of the devices this one opens. */ devices?: DeskDeviceBot[]; /** What each thread runs on, when not the scene's. */ runs?: { model: string; effort: string } };
 
 const written = (text: string, mentions: DeskBox["draft"]["mentions"] = []): DeskBox => ({ ...EMPTY_BOX, draft: { text, mentions } });
 
@@ -168,15 +169,17 @@ function drawn(state: SceneState, now: number): Drawn {
     case "device-drop":
     case "device-lost":
     case "device-refused":
-    case "device-guest": {
+    case "device-guest":
+    case "device-question": {
       const drop = state === "device-drop";
       const held = deviceMoment(state, now);
-      const guest = state === "device-guest";
+      const guest = state === "device-guest" || state === "device-question";
       const sent = me(3, held.at, held.said);
       const thread = row(held.number, HIDE, held.title, held.at, 3, { origin: { conversation: TALK[HIDE]!, item: 3, opened_by: "operator", asked_in: "conversation" }, ...held.row });
-      if (held.ask) asks.push({ ...held.ask, id: held.ask.id.replace("desk:0:", `desk:${held.number}:`), thread: held.number, bot: HIDE, title: held.title });
+      const resting: DeskThreadAsk[] = [];
+      if (held.ask) (held.read ? resting : asks).push({ ...held.ask, id: held.ask.id.replace("desk:0:", `desk:${held.number}:`), thread: held.number, bot: HIDE, title: held.title });
       return {
-        bot: HIDE, talk: { [HIDE]: [me(1, at(guest ? 13 : 61), "1.6 변경 내역 정리해 줘."), says(2, at(guest ? 12 : 60), "정리했어요. 어젯밤 빌드 결과만 확인하면 돼요."), sent] }, rows: [thread], asks,
+        bot: HIDE, talk: { [HIDE]: [me(1, at(guest ? 13 : 61), "1.6 변경 내역 정리해 줘."), says(2, at(guest ? 12 : 60), "정리했어요. 어젯밤 빌드 결과만 확인하면 돼요."), sent] }, rows: [thread], asks, resting,
         sides: { [held.number]: { head: { at: held.at, text: held.said, by: "operator" }, items: held.items } },
         room: drop ? enterBox(openThread(room, held.number, HIDE), "centre") : openThread(room, held.number, HIDE), boxes: drop ? { [botBox(HIDE)]: written("@") } : {},
         devices: held.row.device_bots, runs: { model: "sonnet", effort: "medium" },
@@ -225,7 +228,7 @@ function section(shown: Drawn, now: number): DeskThreadsSection {
   const conversation = (bot: string) => (shown.talk[bot] ? { ...row(TALK[bot]!, bot, name(bot), now, null), source: "conversation" as const, projects: undefined } : null);
   const listed = (bot: string) => rows.filter((one) => one.bot === bot).length;
   return {
-    rows, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts, asking, active: [], reads: [], unread: false, asks: shown.asks, resting: [], unreadable: false,
+    rows, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts, asking, active: [], reads: [], unread: false, asks: shown.asks, resting: shown.resting ?? [], unreadable: false,
     bots: BOTS.map((bot) => ({
       bot: bot.id, rows_rev: 1, conversation: conversation(bot.id), unread: false, turn: asking.length > 0 && bot.id === HIDE, counts, more: false,
       parts: listed(bot.id) ? [{ project: { id: PROJECT.id, label: PROJECT.label }, start: true, threads: listed(bot.id), recent: [] }] : [], listed: listed(bot.id), opened: { room: listed(bot.id), automation: 0, outside: 0 }, outside: [],
