@@ -19,6 +19,12 @@ function keep(key: string, top: number): void {
 /** The scroller a list stands in: its own box, the sample's under its bar (`App`), or the page's. */
 const scrollerOf = (list: HTMLElement): Element | null => list.closest("[data-phone-scroller]") ?? document.scrollingElement;
 
+/** Whether the scroller stands elsewhere than where it was `placed`, and not because its rows went and left it at its new end. */
+function movedFrom(scroller: Element, placed: number): boolean {
+  const cut = scroller.scrollTop < placed && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
+  return !cut && Math.abs(scroller.scrollTop - placed) > 1;
+}
+
 /**
  * Starts the list `key` where it was left, the top the first time, and starts it so again when `turn` changes, as when 모든 기기 turns
  * to the computer whose row was pressed. Until the list is `whole` another computer's rows may still come, under the place or over it,
@@ -26,23 +32,22 @@ const scrollerOf = (list: HTMLElement): Element | null => list.closest("[data-ph
  */
 export function useKeptTop<T extends HTMLElement = HTMLElement>(key: string, { turn = null, whole = true }: { turn?: string | null; whole?: boolean } = {}): RefObject<T | null> {
   const ref = useRef<T>(null);
-  /** `top` is where the list stands for the person; `placed`, only until it is whole there, where it was last put. */
-  const at = useRef<{ top: number; placed: number | null }>({ top: 0, placed: null });
+  /** `top` is where the list stands for the person; while it is being put `back`, `placed` is where it was last put, if it was yet. */
+  const at = useRef<{ top: number; back: boolean; placed: number | null }>({ top: 0, back: false, placed: null });
   useLayoutEffect(() => {
     const list = ref.current;
     const scroller = list && scrollerOf(list);
     if (!scroller) return;
     const here = at.current;
     here.top = tops.get(key) ?? 0;
-    here.placed = here.top;
+    here.back = true;
+    here.placed = null;
     // While the list is put back, the browser holds no row of it in place itself: rows arriving over that one would move it twice.
     list.style.overflowAnchor = "none";
     const scrolled = () => {
-      if (here.placed !== null) {
-        // Too short for its place, the list stands at its end, which moves as rows come and go.
-        const cut = here.placed < here.top - 1 && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
-        if (cut || Math.abs(scroller.scrollTop - here.placed) <= 1) return;
-        here.placed = null;
+      if (here.back) {
+        if (here.placed === null || !movedFrom(scroller, here.placed)) return;
+        here.back = false;
         list.style.overflowAnchor = "";
       }
       here.top = scroller.scrollTop;
@@ -58,12 +63,16 @@ export function useKeptTop<T extends HTMLElement = HTMLElement>(key: string, { t
     const here = at.current;
     const list = ref.current;
     const scroller = list && scrollerOf(list);
-    if (!scroller || here.placed === null) return;
-    scroller.scrollTop = here.top;
-    here.placed = scroller.scrollTop;
-    if (!whole) return;
-    here.top = here.placed;
-    here.placed = null;
+    if (!scroller || !here.back) return;
+    // A drawing can come between the person's scroll and its event: where they went stands, and is not put back.
+    const moved = here.placed !== null && movedFrom(scroller, here.placed);
+    if (!moved) {
+      scroller.scrollTop = here.top;
+      here.placed = scroller.scrollTop;
+      if (!whole) return;
+    }
+    here.top = scroller.scrollTop;
+    here.back = false;
     list.style.overflowAnchor = "";
   });
   return ref;

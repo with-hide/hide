@@ -34,7 +34,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::ws::{CloseFrame, Message};
+use axum::extract::ws::Message;
 use hide_core::agent_state::phone::{DormantPhase, FRAME_LIMIT, SleepId, wire_len};
 use hide_holder_protocol::{MAX_COLS, MAX_READ_BYTES, styled};
 use serde_json::{Value, json};
@@ -59,8 +59,6 @@ use hide_session::thread::HideCall;
 const DETAIL_INTERVAL: Duration = Duration::from_secs(1);
 /// The largest frame a phone may send.
 pub(super) const MAX_FRAME: usize = 16 * 1024;
-/// The close code for a refused phone: the PWA shows why from the frame before it.
-const CLOSE_REFUSED: u16 = 4001;
 /// How often this loop checks the phone's silence.
 const PING_INTERVAL: Duration = Duration::from_secs(20);
 /// A phone that sent nothing for this long is gone: a socket can stay
@@ -384,18 +382,39 @@ pub(super) fn refusal_logged(kind: &str, phone_id: Option<&str>, reason: &str) {
     }));
 }
 
-async fn refuse(socket: &mut Socket, reason: &str) {
+/// How long a refused phone has to say it read why before its connection is
+/// closed. The relay's routing close goes ahead of what it still holds for
+/// the phone (`hide-relay/src/server.rs`), so closing at once can cut the
+/// refusal off.
+const REFUSAL_READ_LIMIT: Duration = Duration::from_secs(3);
+
+/// Tells the phone why it is refused, the message after the `before` this
+/// connection was sent, and waits for the phone to confirm it (`ack`, by
+/// count): true only then. A socket that closed proves nothing, since a
+/// network that drops closes it too, and a phone of an older bundle that
+/// confirms no refusal is given the whole wait. Whatever else the phone still
+/// says is read past, since it is let in no more.
+async fn refuse(socket: &mut Socket, reason: &str, before: u64) -> bool {
     let refusal = json!({"type": "refused", "reason": reason});
-    let _ = tokio::time::timeout(SEND_LIMIT, async {
-        let _ = send_frame(socket, &refusal, "unadmitted").await;
-        let _ = socket
-            .send(Message::Close(Some(CloseFrame {
-                code: CLOSE_REFUSED,
-                reason: reason.to_owned().into(),
-            })))
-            .await;
+    let sent = tokio::time::timeout(SEND_LIMIT, send_frame(socket, &refusal, "unadmitted")).await;
+    if !matches!(sent, Ok(true)) {
+        return false;
+    }
+    tokio::time::timeout(REFUSAL_READ_LIMIT, async {
+        while let Some(Ok(message)) = socket.recv().await {
+            if let Message::Text(text) = message
+                && text.len() <= MAX_FRAME
+                && let Ok(said) = serde_json::from_str::<Value>(&text)
+                && said["type"] == "ack"
+                && said["received"].as_u64() == Some(before + 1)
+            {
+                return true;
+            }
+        }
+        false
     })
-    .await;
+    .await
+    .unwrap_or(false)
 }
 
 /// Whether a first frame is a phone's.
@@ -1376,7 +1395,7 @@ pub(super) async fn serve_socket(
                 (phone, Some(paired))
             }
             Err(refusal) => {
-                refuse(&mut socket, refusal.reason()).await;
+                refuse(&mut socket, refusal.reason(), 0).await;
                 return;
             }
         }
@@ -1385,13 +1404,15 @@ pub(super) async fn serve_socket(
             Ok(phone) => (phone, None),
             Err(reason) => {
                 refusal_logged("phone.refused", None, reason);
-                refuse(&mut socket, reason).await;
+                if refuse(&mut socket, reason, 0).await {
+                    mobile.credential_heard_goodbye(token);
+                }
                 return;
             }
         }
     } else {
         refusal_logged("phone.refused", None, "no_credential");
-        refuse(&mut socket, "revoked").await;
+        refuse(&mut socket, "revoked", 0).await;
         return;
     };
     // Registered before anything is sent, then checked again: a revoke or a
@@ -1405,7 +1426,9 @@ pub(super) async fn serve_socket(
     }
     let _registration = Registration(Arc::clone(&mobile), connection);
     if let Err(reason) = mobile.still_admitted(&phone.id) {
-        refuse(&mut socket, reason).await;
+        if refuse(&mut socket, reason, 0).await {
+            mobile.phone_heard_goodbye(&phone.id);
+        }
         return;
     }
     let asked = Asked::of(&first);
@@ -1636,8 +1659,14 @@ async fn run(
         tokio::select! {
             biased;
             _ = close.notified() => {
-                let reason = if mobile.phone(phone_id).is_some() { "mobile_off" } else { "revoked" };
-                refuse(socket, reason).await;
+                // What the phone had open stops with its admission.
+                drop(open);
+                mobile.stop_viewing(connection);
+                let revoked = mobile.phone(phone_id).is_none();
+                let reason = if revoked { "revoked" } else { "mobile_off" };
+                if refuse(socket, reason, pace.messages()).await && revoked {
+                    mobile.phone_heard_goodbye(phone_id);
+                }
                 return;
             }
             incoming = socket.recv() => {

@@ -100,6 +100,21 @@ it("gathers another computer's missions that are their own 내 차례 item from 
   expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
 });
 
+// Operator 2026-12-22: the computer waits to hear that its refusal was read and closes the socket then; a watcher that closed it
+// first could take that word with it.
+it("confirms the refusal of a computer that let this phone go and leaves the closing to it", async () => {
+  const changed = vi.fn();
+  const stop = watchHost(MINI, changed);
+  const socket = sockets[0]! as (typeof sockets)[number] & { onclose: () => void; close: () => void };
+  const closed = vi.spyOn(socket, "close");
+  socket.onmessage!({ data: JSON.stringify({ type: "refused", reason: "revoked" }) });
+  expect(socket.sent.map((text) => JSON.parse(text))).toEqual([{ type: "ack", received: 1 }]);
+  expect(closed).not.toHaveBeenCalled();
+  socket.onclose();
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ online: false, revoked: true }));
+  stop();
+});
+
 // mission-131: another computer's row in 모두 carries the mission chip of the mission it conducts there, read from that computer's
 // own missions frame, as its own list would draw it.
 it("gives another computer's row the chip of the mission it conducts there, from that computer's missions frame", async () => {

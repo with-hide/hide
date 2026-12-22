@@ -96,3 +96,16 @@ test("쉬는 중 stands open, and once folded stays folded on another screen, on
   await fold.tap();
   await expect(resting(page)).toHaveCount(40);
 });
+
+test("a computer that let the phone go stands in the device sheet, and its press opens the QR scanner", async ({ page, mini }) => {
+  mini.state.refusal = "revoked";
+  mini.disconnect();
+  // The computer that is left shows its own list whole, with nothing of the other in it.
+  await expect(resting(page)).toHaveCount(67);
+  await page.locator("[data-phone-host-picker]").tap();
+  const row = page.locator(`[data-phone-host-revoked="${mini.pairing.room}"]`);
+  await expect(row).toContainText("Mac mini");
+  await expect(row).toContainText("연결 해제됨");
+  await row.getByRole("button", { name: "다시 연결" }).tap();
+  await expect(page).toHaveURL(/\?add=1/);
+});

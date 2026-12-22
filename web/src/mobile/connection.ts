@@ -346,6 +346,7 @@ function connect(): void {
     }
     if (frame.type === "refused") {
       refused = true;
+      acks.refused();
       onRefused(frame.reason);
       return;
     }
