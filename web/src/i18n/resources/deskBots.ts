@@ -1,8 +1,9 @@
+import answerStyle from "../../../../contracts/bot-answer-style.json";
 import type { Catalog, Catalogs } from "../schema";
 
 // Many Hide Bots (PRD Hide Bot 2): the sidebar's bot section and its tiles'
 // menu, the bot settings window and the delete that asks once. The Korean is
-// the drawings' own words.
+// the drawings' own words. The default answer style is the one a bot is told, kept in every language in one file.
 export const deskBotsEnglish = {
   "deskBots.post.start": "Open a thread",
   "deskBots.post.startHere": "Open a thread here",
@@ -29,6 +30,12 @@ export const deskBotsEnglish = {
   "deskBots.settings.color": "Color",
   "deskBots.settings.photo": "From a picture file…",
   "deskBots.settings.fromName": "Read from the name again",
+  "deskBots.settings.style": "Answer style",
+  "deskBots.settings.stylePlaceholder": "e.g. Talk to me casually",
+  "deskBots.settings.styleHint": "Added to the default style. Where they differ, what you write here wins.",
+  "deskBots.settings.styleShow": "Show the default style",
+  "deskBots.settings.styleFold": "Fold",
+  "deskBots.settings.styleDefault": answerStyle.en.join("\n"),
   "deskBots.settings.agent": "Agent · model",
   "deskBots.settings.agentNote": "The agent and its profile start with the next new thread. The model also takes effect in this bot's conversation from its next answer.",
   "deskBots.settings.project": "Start folder (optional)",
@@ -157,6 +164,12 @@ const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.settings.color": "색",
   "deskBots.settings.photo": "사진 파일에서…",
   "deskBots.settings.fromName": "이름에서 다시 정하기",
+  "deskBots.settings.style": "답변 스타일",
+  "deskBots.settings.stylePlaceholder": "예: 반말로 편하게 해줘",
+  "deskBots.settings.styleHint": "기본 스타일에 더해져요. 서로 다르면 여기 적은 말이 이겨요.",
+  "deskBots.settings.styleShow": "기본 스타일 보기",
+  "deskBots.settings.styleFold": "접기",
+  "deskBots.settings.styleDefault": answerStyle.ko.join("\n"),
   "deskBots.settings.agent": "에이전트 · 모델",
   "deskBots.settings.agentNote": "에이전트와 프로필은 새 스레드부터 적용돼요. 모델은 이 봇과의 대화에도 다음 답부터 적용돼요.",
   "deskBots.settings.project": "시작 폴더 (선택)",
@@ -285,6 +298,12 @@ const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.settings.color": "颜色",
   "deskBots.settings.photo": "从图片文件…",
   "deskBots.settings.fromName": "按名称重新生成",
+  "deskBots.settings.style": "回答风格",
+  "deskBots.settings.stylePlaceholder": "例如：说话随意一点",
+  "deskBots.settings.styleHint": "会加在默认风格上。两者不同时，以这里写的为准。",
+  "deskBots.settings.styleShow": "查看默认风格",
+  "deskBots.settings.styleFold": "收起",
+  "deskBots.settings.styleDefault": answerStyle["zh-CN"].join("\n"),
   "deskBots.settings.agent": "智能体 · 模型",
   "deskBots.settings.agentNote": "智能体和配置从下一个新线程开始生效。模型也会从下一次回答起用于与这个机器人的对话。",
   "deskBots.settings.project": "起始文件夹（可选）",
@@ -413,6 +432,12 @@ const ja: Catalog<typeof deskBotsEnglish> = {
   "deskBots.settings.color": "色",
   "deskBots.settings.photo": "画像ファイルから…",
   "deskBots.settings.fromName": "名前から決め直す",
+  "deskBots.settings.style": "回答スタイル",
+  "deskBots.settings.stylePlaceholder": "例: くだけた口調で話して",
+  "deskBots.settings.styleHint": "デフォルトのスタイルに加わります。違うところは、ここに書いた内容が優先されます。",
+  "deskBots.settings.styleShow": "デフォルトのスタイルを見る",
+  "deskBots.settings.styleFold": "折りたたむ",
+  "deskBots.settings.styleDefault": answerStyle.ja.join("\n"),
   "deskBots.settings.agent": "エージェント · モデル",
   "deskBots.settings.agentNote": "エージェントとプロファイルは次の新しいスレッドから変わります。モデルはこのボットとの会話にも次の返事から反映されます。",
   "deskBots.settings.project": "開始フォルダー（任意）",

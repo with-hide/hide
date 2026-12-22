@@ -87,7 +87,7 @@ export function BotSettingsPanel({ open, actions, onClose, standing, back }: { o
   const rest = useShellStore((s) => s.rest);
   const bot = open ? (botsOf(desk).find((one) => one.id === open.id) ?? null) : null;
   const start = botOf(desk, "hide");
-  const [draft, setDraft] = useState<BotDraft>(() => botDraft(bot, { agent: start?.agent ?? desk?.selection.agent ?? null, model: start?.model ?? null, effort: start?.effort ?? null, talkLimit: desk?.bot_talk ? TALK_LIMIT_DEFAULT : null }));
+  const [draft, setDraft] = useState<BotDraft>(() => botDraft(bot, { agent: start?.agent ?? desk?.selection.agent ?? null, model: start?.model ?? null, effort: start?.effort ?? null, talkLimit: desk?.bot_talk ? TALK_LIMIT_DEFAULT : null, answerStyle: start?.answer_style === undefined ? null : "" }));
   const [picture, setPicture] = useState<{ name: string; bytes: Uint8Array } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

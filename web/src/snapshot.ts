@@ -4199,6 +4199,8 @@ export type DeskBot = {
   words: string;
   /** The first sentence of `words`, what other bots and the `@` menu read of its role; absent for empty words and from an older core. */
   role?: string | null;
+  /** How it answers in the operator's own words, shown as its 답변 스타일 and added to the default; empty for the default alone, absent from an older core. */
+  answer_style?: string;
   /** How many times bots may call each other in a talk that starts in its room, 0 to 20 (0 turns it off there); absent from an older core. */
   talk_limit?: number;
   memory: boolean;
