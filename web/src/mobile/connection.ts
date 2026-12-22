@@ -518,7 +518,8 @@ function onRefused(reason: string): void {
     storeCredential(null);
     void forgetPush();
   }
-  patch({ screen: "refused", refusal, connected: false, unreachable: false });
+  // What stands over the screens, a kept View and a sent file, is this computer's too: it leaves with them.
+  patch({ screen: "refused", refusal, connected: false, unreachable: false, keptOpen: null, sentLook: null });
 }
 
 function openPending(): void {
@@ -658,10 +659,16 @@ export function openLook(row: LookRow): void {
     const look = lookOn()?.look;
     if (look?.requestId !== requestId || look.copy.kept) return;
     const waits = look.content.state === "loading";
+    const connected = usePhone.getState().connected;
     if (kept && (waits || heldOver(look.content))) {
-      putLook({ ...look, content: kept.content, copy: { kept: true, receivedAt: kept.at }, refreshing: waits && sent && usePhone.getState().connected });
+      putLook({ ...look, content: kept.content, copy: { kept: true, receivedAt: kept.at }, refreshing: waits && sent && connected });
       markLookSeen();
-    } else if (waits && !sent) putLook({ ...look, content: { state: "failed" } });
+      // The computer came back while the copy was being read, so nothing has asked it for a newer one yet.
+      if (!sent && connected) renewKeptLook();
+    } else if (waits && !sent) {
+      if (connected) openLook(row);
+      else putLook({ ...look, content: { state: "failed" } });
+    }
   });
 }
 
@@ -710,8 +717,8 @@ function settleLook(): void {
   else if (!look.copy.kept && look.copy.receivedAt !== null) void keepLook(by, { scope: on.scope, row: look.row, content: look.content, at: look.copy.receivedAt });
 }
 
-/** The answers after which a View cannot be read again, so a copy of it would outlive it. */
-const GONE: ReadonlySet<LookContent["state"]> = new Set(["closed", "not_found", "outside_roots", "grant_expired", "file_replaced", "refused"]);
+/** The answers after which a copy would outlive its View: it cannot be read again, or it is now something this phone draws none of. */
+const GONE: ReadonlySet<LookContent["state"]> = new Set(["other", "too_large", "closed", "not_found", "outside_roots", "grant_expired", "file_replaced", "refused"]);
 
 /** A whole list came: the copies of its agent's or thread's Views that it no longer has go. A list past hided's cap leaves some out, so it says nothing of them. */
 function forgetUnlisted(frame: Extract<ServerFrame, { type: "looks" }>): void {

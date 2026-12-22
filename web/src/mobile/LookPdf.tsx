@@ -54,14 +54,15 @@ export function PdfBody({ name, bytes, loading, failed, onPage }: { name: string
     zoomTo(stepZoom(zoom, step), null);
   };
   return (
-    <>
-      {pdf ? null : loading}
+    // Measured at the size it will be drawn in from the start: the wait stands over it, never in its place.
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {pdf ? null : <div className="absolute inset-0 z-10 flex">{loading}</div>}
       <div
         ref={scrollerRef}
         tabIndex={0}
         role="group"
         aria-label={name}
-        className={pdf ? "relative min-h-0 flex-1 overflow-auto overscroll-contain bg-pane-canvas outline-none [overflow-anchor:none] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring" : "invisible absolute"}
+        className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-pane-canvas outline-none [overflow-anchor:none] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         style={{ touchAction: "pan-x pan-y" }}
         data-phone-look-state={pdf ? "pdf" : undefined}
         data-phone-look-zoom={zoom}
@@ -79,7 +80,7 @@ export function PdfBody({ name, bytes, loading, failed, onPage }: { name: string
           </div>
         ) : null}
       </div>
-    </>
+    </div>
   );
 }
 

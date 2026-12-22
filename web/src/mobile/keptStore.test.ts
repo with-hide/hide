@@ -58,6 +58,19 @@ describe("a kept View", () => {
     expect(await store.listKept({ ...A, credential: "another" })).toEqual([]);
   });
 
+  it("keeps the lines read before under a newer list that brought none, but not for a file whose change moved", async () => {
+    const file = (path: string, added: number) => ({ path, status: "modified" as const, added, removed: 0, binary: false });
+    const lines = (word: string) => ({ state: "code" as const, lines: [{ text: `+${word}`, kind: "added" as const, oldLine: null, newLine: 1 }], cut: false });
+    const list = (files: ReturnType<typeof file>[], code: Record<number, LookContent>): LookContent => ({ state: "changes", list: "r", files, count: files.length, added: 1, removed: 0, code });
+    await keep("v", list([file("a", 1), file("b", 1), file("c", 1)], { 0: lines("a"), 1: lines("b"), 2: lines("c") }));
+    // The new list has one file more, `b` changed again, and only `c` was read before the day's share was spent.
+    await keep("v", list([file("new", 4), file("a", 1), file("b", 2), file("c", 1)], { 1: { state: "budget_spent", opensAt: null }, 3: lines("c again") }));
+    const kept = (await store.readKept(A, PANE, "v"))!.content;
+    if (kept.state !== "changes") throw new Error(kept.state);
+    expect(kept.code).toEqual({ 1: lines("a"), 3: lines("c again") });
+    expect(kept.files).toHaveLength(4);
+  });
+
   it("is not kept when there is nothing to draw", async () => {
     await keep("gone", { state: "closed" });
     await keep("later", { state: "budget_spent", opensAt: null });

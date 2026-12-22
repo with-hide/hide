@@ -958,6 +958,40 @@ describe("a View this phone kept", () => {
     }
   });
 
+  it("asks the computer that came back while the copy was being read", async () => {
+    const { body, settle, last, socket, unmount } = await kept();
+    const { patch } = await import("./store");
+    try {
+      await act(async () => patch({ connected: false, unreachable: true }));
+      const before = last("look_open").request_id;
+      await act(async () => {
+        const row = ROWS[0]!;
+        const { openLook } = await import("./connection");
+        openLook(row);
+        // Back before the phone's own storage answers.
+        patch({ connected: true, unreachable: false });
+      });
+      await settle(() => expect(body()).toBe("Kept words"));
+      expect(last("look_open").request_id).not.toBe(before);
+      expect(socket.sent.at(-1)).toMatchObject({ type: "look_open", view_id: "v1" });
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("drops the copy of a View that is now something the phone draws none of", async () => {
+    const { press, serve, last, body, settle, by, listKept, unmount } = await kept();
+    try {
+      await press('[data-phone-look="v1"]');
+      await settle(() => expect(body()).toBe("Kept words"));
+      await serve({ type: "look_result", request_id: last("look_open").request_id as string, view_id: "v1", state: "too_large" });
+      expect(body()).toBeNull();
+      await vi.waitFor(async () => expect(await listKept(by)).toEqual([]));
+    } finally {
+      await unmount();
+    }
+  });
+
   it("asks for no lines by a kept list the computer no longer holds, and reads the list anew on 다시", async () => {
     const { container, serve, last, press, settle, socket, unmount } = await kept();
     try {
@@ -995,7 +1029,12 @@ describe("a View this phone kept", () => {
       await settle(() => expect(body()).toBe("Kept words"));
       await press('[data-phone-back="kept"]');
       expect(container.querySelector("[data-phone-kept-look]")).toBeNull();
+      // Let go while one is open: the screen empties with the store, a sent file's viewer with it.
+      await press('[data-phone-kept-looks] [data-phone-look="v1"]');
+      await settle(() => expect(body()).toBe("Kept words"));
+      await act(async () => patch({ sentLook: { name: "sent.md", stored: "s", picture: false, content: { state: "text", markdown: false, text: "Sent words", truncated: false } } }));
       await serve({ type: "refused", reason: "revoked" } as ServerFrame);
+      expect(container.textContent).not.toMatch(/Kept words|NOTES\.md|Sent words/);
       await vi.waitFor(async () => expect(await listKept(by)).toEqual([]));
     } finally {
       await unmount();

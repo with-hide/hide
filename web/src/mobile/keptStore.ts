@@ -109,6 +109,22 @@ export function keepable(content: LookContent): LookContent | null {
   }
 }
 
+/**
+ * A change list as it is kept over the copy before it: a file whose lines this look did not read, the day's share spent or the link
+ * lost before them, keeps the ones read before while its row says the same change; one whose counts moved has lost them.
+ */
+export function withLinesBefore(content: LookContent, before: LookContent): LookContent {
+  if (content.state !== "changes" || before.state !== "changes") return content;
+  const code = { ...content.code };
+  content.files.forEach((file, at) => {
+    if (code[at]) return;
+    const held = before.files.findIndex((one) => one.path === file.path && one.status === file.status && one.added === file.added && one.removed === file.removed);
+    const lines = before.code[held];
+    if (lines) code[at] = lines;
+  });
+  return { ...content, code };
+}
+
 /** Whether this page can keep anything: a storage and a secure page's cryptography. */
 const able = () => typeof indexedDB !== "undefined" && typeof crypto !== "undefined" && crypto.subtle !== undefined;
 
@@ -190,7 +206,8 @@ export function keepLook(by: KeptBy, look: KeptLook): Promise<void> {
     const record = { id: await named(keys, `${scopeWords(look.scope)}\n${look.row.id}`), room: by.room, scope, at: look.at };
     const row: KeptRow = { scope: look.scope, row: look.row, at: look.at };
     const head = await seal(keys, boundTo("head", record), encoder.encode(JSON.stringify(row)));
-    const body = await seal(keys, boundTo("body", record), packed(content));
+    const before = content.state === "changes" && content.files.some((_, at) => !content.code[at]) ? await opened(keys, record.id).catch(() => null) : null;
+    const body = await seal(keys, boundTo("body", record), packed(before ? withLinesBefore(content, before.content) : content));
     const bytes = head.data.byteLength + body.data.byteLength;
     if (bytes > KEPT_BYTES) return;
     await within<void>("readwrite", (heads, bodies) => {
@@ -204,27 +221,32 @@ export function keepLook(by: KeptBy, look: KeptLook): Promise<void> {
   }, undefined);
 }
 
+/** The record under `id`, opened; null when there is none. Throws for one these keys do not open. */
+async function opened(keys: Keys, id: string): Promise<KeptLook | null> {
+  const found = await within<{ head?: Head; body?: Body }>("readonly", (heads, bodies, answer) => {
+    const record: { head?: Head; body?: Body } = {};
+    answer(record);
+    heads.get(id).onsuccess = (event) => { record.head = (event.target as IDBRequest<Head | undefined>).result; };
+    bodies.get(id).onsuccess = (event) => { record.body = (event.target as IDBRequest<Body | undefined>).result; };
+  });
+  if (!found?.head || !found.body) return null;
+  const row = JSON.parse(decoder.decode(await unseal(keys, boundTo("head", found.head), found.head.head))) as KeptRow;
+  return { ...row, content: unpacked(await unseal(keys, boundTo("body", found.head), found.body.body)) };
+}
+
 /** The kept copy of a View, or null: none, past its age, or sealed under a pairing that is gone, which is then dropped. */
 export function readKept(by: KeptBy, scope: LookScope, viewId: string): Promise<KeptLook | null> {
   return inTurn<KeptLook | null>(async () => {
     const keys = await keysOf(by);
     const id = await named(keys, `${scopeWords(scope)}\n${viewId}`);
-    const found = await within<{ head?: Head; body?: Body }>("readonly", (heads, bodies, answer) => {
-      const record: { head?: Head; body?: Body } = {};
-      answer(record);
-      heads.get(id).onsuccess = (event) => { record.head = (event.target as IDBRequest<Head | undefined>).result; };
-      bodies.get(id).onsuccess = (event) => { record.body = (event.target as IDBRequest<Body | undefined>).result; };
-    });
-    if (!found?.head || !found.body) return null;
-    if (Date.now() - found.head.at >= KEPT_MS) {
-      await within<void>("readwrite", (heads, bodies) => remove(heads, bodies, id));
-      return null;
-    }
+    const drop = () => within<void>("readwrite", (heads, bodies) => remove(heads, bodies, id));
     try {
-      const row = JSON.parse(decoder.decode(await unseal(keys, boundTo("head", found.head), found.head.head))) as KeptRow;
-      return { ...row, content: unpacked(await unseal(keys, boundTo("body", found.head), found.body.body)) };
+      const kept = await opened(keys, id);
+      if (!kept || Date.now() - kept.at < KEPT_MS) return kept;
+      await drop();
+      return null;
     } catch (error) {
-      await within<void>("readwrite", (heads, bodies) => remove(heads, bodies, id));
+      await drop();
       throw error;
     }
   }, null);
