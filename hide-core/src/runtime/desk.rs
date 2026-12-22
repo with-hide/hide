@@ -72,7 +72,7 @@ use crate::model::{
     DESK_QUEUED_MAX, DESK_THREADS_CAP_MAX, DeskAgentSnapshot, DeskAgentState, DeskApprovalState,
     DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskHostState, DeskItem, DeskLiveSnapshot,
     DeskLiveTurn, DeskLocation, DeskMention, DeskNotice, DeskQueuedMessage, DeskReplyState,
-    DeskSnapshot, DeskThreadCancelled, SessionEnd,
+    DeskSnapshot, DeskThreadCancelled, DeskThreadStopped, SessionEnd,
 };
 use hide_desk::permission;
 use hide_desk::session::{Choice, Choices, OpenError};
@@ -487,9 +487,14 @@ struct Turn {
     /// The bot automations its agent changed (`hide automation edit` from
     /// its seat, round-3 정한 것 3), whose cards its reply carries.
     changed: Vec<String>,
-    /// ■ gave its message back to the box (`desk_stop`), so a second ■
-    /// before the turn ends gives nothing more.
-    given_back: bool,
+    /// ■ came before the agent did anything (`desk_stop`): a turn that
+    /// leaves nothing else says so on a reply of its own, and a second ■
+    /// before it ends gives nothing more.
+    stopped_first: bool,
+    /// The message that ■ gave back to the box, out of the conversation
+    /// already (`desk_take_back`); it stands there again only when a call
+    /// the agent made meanwhile reaches the core before the turn's end.
+    taken_back: Option<TakenBack>,
     /// The agent started it on its own, with no prompt of Desk's: it woke
     /// itself, as when background work it did not wait on ended
     /// (`SeatReport::OwnTurn`). It tells the agent nothing, so it tells no
@@ -503,6 +508,36 @@ struct Turn {
     /// person in once their talk's count was used up: its reply is no
     /// conclusion of those talks (`talk::desk_talk_kept_open`).
     called: Vec<u64>,
+}
+
+/// What an agent whose session holds a message ■ took back is told before
+/// the next one.
+const TAKEN_BACK_NOTE: &str = "(The person stopped you and took back the message they had just sent, before this one. Treat it as never sent: do not answer it or act on it.)";
+
+impl Turn {
+    /// Whether the agent did something besides thinking and writing: a call,
+    /// a card, a file it opened, an automation it drafted or changed, a bot
+    /// it called. Lines past their cap were not thoughts alone.
+    fn acted(&self) -> bool {
+        self.anchor.is_some()
+            || self.lines.cut > 0
+            || self
+                .lines
+                .lines
+                .iter()
+                .any(|line| !matches!(line, crate::model::DeskTurnLine::Thought { .. }))
+            || !self.files.is_empty()
+            || !self.drafts.is_empty()
+            || !self.changed.is_empty()
+            || !self.called.is_empty()
+    }
+}
+
+/// A message ■ took out of the conversation, and the item it stood after
+/// (none, the first one held).
+struct TakenBack {
+    message: DeskItem,
+    after: Option<u64>,
 }
 
 /// A card waiting for the operator, and how to answer the agent.
@@ -2414,6 +2449,21 @@ impl Runtime {
             .get(seat)
             .and_then(|seat| seat.turn.as_ref())
             .is_some_and(|turn| turn.own);
+        // A failure after ■ took the message back has nothing left to try
+        // again: the turn ended as stopped.
+        let outcome = match outcome {
+            TurnOutcome::Failed(_)
+                if self
+                    .desk
+                    .seats
+                    .get(seat)
+                    .and_then(|seat| seat.turn.as_ref())
+                    .is_some_and(|turn| turn.taken_back.is_some()) =>
+            {
+                TurnOutcome::Cancelled
+            }
+            outcome => outcome,
+        };
         if matches!(outcome, TurnOutcome::Done) && !own {
             self.desk_session_told(seat);
         }
@@ -2816,6 +2866,11 @@ impl Runtime {
         } else {
             sent
         };
+        let sent = if kind == hide_desk::commands::Kind::Message {
+            self.desk_with_taken_back(thread, sent, open || opening.resume.is_some())
+        } else {
+            sent
+        };
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
@@ -2907,7 +2962,8 @@ impl Runtime {
             files: Vec::new(),
             drafts: Vec::new(),
             changed: Vec::new(),
-            given_back: false,
+            stopped_first: false,
+            taken_back: None,
             own: false,
             talking,
             called: Vec::new(),
@@ -3018,7 +3074,8 @@ impl Runtime {
             files: Vec::new(),
             drafts: Vec::new(),
             changed: Vec::new(),
-            given_back: false,
+            stopped_first: false,
+            taken_back: None,
             own: true,
             talking: None,
             called: Vec::new(),
@@ -3038,39 +3095,36 @@ impl Runtime {
 
     /// ■ on thread `thread`: its turn stops, its cards close as cancelled,
     /// and the messages waiting behind it stop with it (PRD desk-queue
-    /// D-10). None when no turn was under way; else the operator's message
-    /// that began it when the agent had done nothing yet (mission-135): its
-    /// words, chips and files, the files held for the box as a taken-back
-    /// post's are, while the message stays in the thread as sent. Its guest
-    /// stops with it (PRD bot-to-bot-talk 5), whose words go back to no box.
-    pub(super) fn desk_stop(&mut self, thread: u64) -> Option<Option<DeskThreadCancelled>> {
+    /// D-10). None when no turn was under way. With `gives`, a stop from a
+    /// box, the message that began the turn goes back there when the agent
+    /// had done nothing but think (`desk_take_back`). Its guest stops with
+    /// it (PRD bot-to-bot-talk 5), whose words go back to no box.
+    pub(super) fn desk_stop(&mut self, thread: u64, gives: bool) -> Option<DeskThreadStopped> {
         let guest = self
             .desk
             .threads
             .line(thread)
             .and_then(|line| line.guest.as_ref())
             .map(|guest| guest.line);
-        let guest = guest.and_then(|guest| self.desk_stop_seat(guest));
+        let guest = guest.and_then(|guest| self.desk_stop_seat(guest, false));
         let away = self.desk_away_stop(thread);
-        self.desk_stop_seat(thread)
-            .or(guest.map(|_| None))
-            .or(away.then_some(None))
+        self.desk_stop_seat(thread, gives)
+            .or(guest)
+            .or(away.then(DeskThreadStopped::default))
     }
 
-    fn desk_stop_seat(&mut self, thread: u64) -> Option<Option<DeskThreadCancelled>> {
+    fn desk_stop_seat(&mut self, thread: u64, gives: bool) -> Option<DeskThreadStopped> {
         let seat = self.desk.seats.of(thread)?;
         let held = self.desk.seats.get_mut(seat)?;
         let turn = held.turn.as_mut()?;
-        // Nothing done: no words, no call or other line, no file opened and
-        // no card asked, and not given back by an earlier ■.
-        let idle = !turn.given_back
+        // Nothing done but thinking, and not stopped so by an earlier ■.
+        let idle = !turn.stopped_first
             && turn.answer.written() == 0
-            && turn.lines.lines.is_empty()
-            && turn.files.is_empty()
+            && !turn.acted()
             && held.approvals.is_empty();
         let message = turn.message.filter(|_| idle);
         if message.is_some() {
-            turn.given_back = true;
+            turn.stopped_first = true;
         }
         // The operator stopped the turn: a plain refusal it ended on is
         // not told, since the agent is not to go on.
@@ -3103,11 +3157,93 @@ impl Runtime {
             }
         }
         self.desk.threads.changed(thread);
-        let back = message.and_then(|message| self.desk_operator_message(thread, message));
-        if let Some(back) = &back {
-            self.desk_hold_files(back.kept.clone());
+        Some(
+            message
+                .filter(|_| gives)
+                .and_then(|message| self.desk_take_back(seat, thread, message))
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Message `message`, which began the turn ■ just stopped in `seat`,
+    /// leaves the conversation for the box: its words, chips and files, the
+    /// files held as a taken-back post's are. A thread that holds nothing
+    /// but that message leaves with it. None keeps the message where it
+    /// stands, its end line under it: one that is no words of the
+    /// operator's, one that answered a question card, which holds that
+    /// answer, and a thread's first post with anything after it, which
+    /// names the thread.
+    fn desk_take_back(
+        &mut self,
+        seat: usize,
+        thread: u64,
+        message: u64,
+    ) -> Option<DeskThreadStopped> {
+        let back = self.desk_operator_message(thread, message)?;
+        let (line, body) = self.desk.threads.parts_mut(thread)?;
+        let items = &body.conversation.items;
+        if items.iter().any(|item| {
+            matches!(item, DeskItem::Ask { answer: Some(answer), .. } if answer.message == message)
+        }) {
+            return None;
         }
-        Some(back)
+        let thread_gone = !line.is_conversation() && body.head.item == message;
+        if thread_gone {
+            let alone = line.replies == 0
+                && line.guest.is_none()
+                && line.away.is_empty()
+                && body.queued.is_empty()
+                && items
+                    .iter()
+                    .all(|item| item.id() == message || matches!(item, DeskItem::Notice { .. }));
+            if !alone {
+                return None;
+            }
+            // A post written straight into a thread of its own stands in
+            // its bot's conversation too.
+            let copy = line.origin.filter(|_| line.head_is_start);
+            // The words are safe in the box, so the answer waits for no write.
+            self.desk_thread_delete(thread, false).ok()?;
+            if let Some(origin) = copy
+                && let Some(room) = self.desk.threads.body_mut(origin.conversation)
+            {
+                room.conversation.remove(origin.item);
+                self.desk.threads.changed(origin.conversation);
+            }
+        } else {
+            let at = items.iter().position(|item| item.id() == message)?;
+            let taken = TakenBack {
+                message: items[at].clone(),
+                after: at.checked_sub(1).map(|before| items[before].id()),
+            };
+            body.conversation.remove(message);
+            // The agent's session may hold the message already.
+            line.taken_back = true;
+            self.desk.threads.changed(thread);
+            self.desk.seats.get_mut(seat)?.turn.as_mut()?.taken_back = Some(taken);
+        }
+        self.desk_hold_files(back.kept.clone());
+        Some(DeskThreadStopped {
+            back: Some(back),
+            thread_gone,
+        })
+    }
+
+    /// `sent` with the word that the message before it was taken back,
+    /// which the agent's session remembers and would answer (measured with
+    /// Claude Code, 2026-12-22). `resumed` is whether that session goes on:
+    /// a new one never had the message.
+    fn desk_with_taken_back(&self, thread: u64, sent: String, resumed: bool) -> String {
+        let taken = self
+            .desk
+            .threads
+            .line(thread)
+            .is_some_and(|line| line.taken_back);
+        if taken && resumed {
+            format!("{TAKEN_BACK_NOTE}\n\n{sent}")
+        } else {
+            sent
+        }
     }
 
     /// The operator's own message `message` of thread `thread`, its first
@@ -4057,11 +4193,12 @@ impl Runtime {
     /// line that it finished, whichever agent ran it (letter-48464).
     /// `cut` is why a stopped turn ended, which its reply's end line says
     /// with how long it worked; none for one that finished or failed. A
-    /// turn the operator stopped with ■ before the agent did anything (its
-    /// message given back, `desk_stop`) leaves a reply that holds only that
-    /// end, so the line under the message says it was stopped rather than
-    /// slow (with-hide/hide#3820), and the thread rests as after any stop
-    /// the operator made (`DeskItem::holds_only_its_end`).
+    /// turn stopped with ■ before the agent did anything leaves nothing
+    /// when its message went back to the box (`desk_take_back`), and
+    /// otherwise a reply that holds only that end, so the line under the
+    /// message says it was stopped rather than slow (with-hide/hide#3820),
+    /// and the thread rests as after any stop the operator made
+    /// (`DeskItem::holds_only_its_end`).
     fn finish_turn(&mut self, seat: usize, state: DeskReplyState, cut: Option<SessionEnd>) {
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
@@ -4071,6 +4208,24 @@ impl Runtime {
         };
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
+        let taken_back = turn.taken_back.take();
+        // Words that crossed the stop are dropped: the message they answer
+        // is the operator's to send again. A call may have changed
+        // something, so it stands under its message as in any stopped turn.
+        let leaves_nothing = taken_back.is_some() && !turn.acted();
+        if let Some((line, body)) = self.desk.threads.parts_mut(thread) {
+            if let Some(taken) = taken_back.filter(|_| !leaves_nothing) {
+                body.conversation.put_after(taken.after, taken.message);
+                line.taken_back = false;
+            } else if !leaves_nothing
+                && !turn.own
+                && turn.kind == hide_desk::commands::Kind::Message
+                && (state == DeskReplyState::Done || turn.answer.written() > 0 || turn.acted())
+            {
+                // The agent took this turn's prompt, and the word with it.
+                line.taken_back = false;
+            }
+        }
         let talked = talk::Talked {
             talking: turn.talking.take(),
             taken: self.desk_calls_taken(thread, &turn.read.results),
@@ -4109,7 +4264,8 @@ impl Runtime {
         // A successful wake with no closing words can leave its own items
         // in the conversation without making a reply out of its activity.
         let keep_activity = turn.message.is_some() || state != DeskReplyState::Done || turn.cut;
-        if turn.anchor.is_some() || finished_command
+        if !leaves_nothing
+            && (turn.anchor.is_some() || finished_command
             || !closing.trim().is_empty()
             || keep_activity && (turn.answer.written() > 0 || turn.lines.worked())
             // The files it opened ride on a reply, words or none (PRD
@@ -4118,7 +4274,7 @@ impl Runtime {
             || !turn.drafts.is_empty()
             || !turn.changed.is_empty()
             // ■ before anything: its end line stands on a reply of its own.
-            || turn.given_back && cut.is_some()
+            || turn.stopped_first && cut.is_some())
         {
             let text = closing.to_owned();
             let answered = state == DeskReplyState::Done
@@ -4201,7 +4357,7 @@ impl Runtime {
             }
             // The sessions it names get their cards (D-86).
             self.compose_desk_jobs();
-        } else if !turn.read.results.is_empty() {
+        } else if leaves_nothing || !turn.read.results.is_empty() {
             // Even a silent Done must commit its receipts.
             self.desk.threads.changed(thread);
         }
@@ -5954,7 +6110,8 @@ impl Runtime {
             files: Vec::new(),
             drafts: Vec::new(),
             changed: Vec::new(),
-            given_back: false,
+            stopped_first: false,
+            taken_back: None,
             own: false,
             talking: None,
             called: Vec::new(),

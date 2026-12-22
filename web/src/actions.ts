@@ -105,7 +105,7 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
-import { botBox, boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
+import { botBox, boxOf, conversationBot, EMPTY_BOX, givenBack, startBox, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThread, deskThreadNow } from "./deskFront";
 import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, closeTree as closeDeskTree, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
@@ -3534,8 +3534,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /**
      * ■ in a conversation's or a thread's box, or on its line: ends that answer and nothing it started (B7, PRD hide-bot-threads
-     * B33). When the core gives the message back, the bot having done nothing yet (mission-135), its words stand in
-     * its box before any typed since, and its files are held there as a taken-back post's are.
+     * B33). When the core gives the message back, the bot having done nothing but think, its words stand in its box
+     * before any typed since, and its files are held there as a taken-back post's are. A thread that held only that
+     * message is gone: its words go to the box it was written in, `written` for a window with a box of its own, else the
+     * new thread's under the message it started from, or its bot's. Resolves to whether the thread is gone.
      */
     /** `새 주제로 시작` in bot `bot`'s room (mission-163): the core places the divider now, or once the turn under way ends. */
     deskNewTopic(bot: string) {
@@ -3544,15 +3546,25 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       });
     },
 
-    deskStop(thread: number) {
-      void callDeskThreads({ stop: { thread } }).then((answer) => {
-        if (!answer.ok) return useShellStore.getState().noteDiagnostic(`desk thread stop: ${answer.code}`);
-        const back = answer.value.back;
-        if (!back) return;
-        const key = boxOf(useShellStore.getState().deskThreads, thread);
-        const now = ui().deskBoxes[key] ?? EMPTY_BOX;
-        ui().setDeskBox(key, { draft: givenBack(now.draft, back, "before"), kept: [...back.kept, ...now.kept] });
-      });
+    async deskStop(thread: number, written?: string): Promise<boolean> {
+      // Read before the press goes: a thread that leaves takes its row with it.
+      const row = threadRow(thread, useShellStore.getState().deskThreads);
+      const answer = await callDeskThreads({ stop: { thread } });
+      if (!answer.ok) {
+        useShellStore.getState().noteDiagnostic(`desk thread stop: ${answer.code}`);
+        return false;
+      }
+      const { back, thread_gone: gone = false } = answer.value;
+      if (!back) return false;
+      const start = row?.origin?.asked_in === "thread" ? { conversation: row.origin.conversation, item: row.origin.item } : null;
+      const key = !gone ? boxOf(useShellStore.getState().deskThreads, thread) : (written ?? (start ? startBox(start) : botBox(row?.bot ?? DEFAULT_BOT)));
+      const now = ui().deskBoxes[key] ?? EMPTY_BOX;
+      ui().setDeskBox(key, { draft: givenBack(now.draft, back, "before"), kept: [...back.kept, ...now.kept] });
+      if (gone && ui().deskRoom.thread === thread) {
+        if (start) this.openDeskStart(start);
+        else this.deskCloseSession();
+      }
+      return gone;
     },
 
     /**

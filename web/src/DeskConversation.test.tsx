@@ -411,6 +411,24 @@ describe("a bot's lasting conversation", () => {
       expect(box(threadBox(7))?.draft.text).toBe("답글");
     });
 
+    // Operator, 2026-12-22: a message ■ took back stands in the box alone. A thread that held only it is gone with it, so
+    // its words go to the box they were written in: the new thread's under its message, or the bot's conversation's.
+    it.each([
+      ["the new thread's box under the message it started from", "thread" as const, startBox({ conversation: TALK, item: 2 }), { conversation: TALK, item: 2 }],
+      ["its bot's box when it was posted straight into a thread", "conversation" as const, botBox(BOT), null],
+    ])("puts the words of a thread that left with its first message into %s", async (_, asked_in, key, start) => {
+      rows = [row(7, "첫 장면 정하기", { state: "thinking", mark: "going", origin: { conversation: TALK, item: 2, opened_by: "operator", asked_in } })];
+      await open();
+      await press("[data-desk-line='7'] [data-desk-line-open]");
+      await draw([], { 7: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+      const answer = calls.answer;
+      calls.answer = (call) => ("stop" in (call as DeskThreadCall) ? { ok: true, value: { back: { text: "잘못 보냄", mentions: [], kept: [] }, thread_gone: true } } : answer(call));
+      await press(`${SIDE} [data-desk-composer-stop]`);
+      expect(box(key)?.draft.text).toBe("잘못 보냄");
+      expect(box(threadBox(7))).toBeUndefined();
+      expect([useUiStore.getState().deskRoom.thread, useUiStore.getState().deskRoom.start]).toEqual([null, start]);
+    });
+
     it("stops a running thread from its dimmed box without taking the cursor there", async () => {
       rows = [row(7, "첫 장면 정하기", { state: "thinking", mark: "going" })];
       await open();

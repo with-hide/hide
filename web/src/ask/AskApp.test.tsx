@@ -26,6 +26,7 @@ const calls = vi.hoisted(() => ({
   stops: [] as unknown[],
   /** What the next stop gives back to the box, as the core does when the bot had done nothing yet. */
   back: null as unknown,
+  gone: false,
 }));
 vi.mock("../ws", async (original) => ({ ...(await original<typeof import("../ws")>()), connectShell: () => ({ dispatch: (event: unknown) => (calls.dispatched.push(event), true), sendBinary: () => undefined, open: () => true, close: () => undefined, drop: () => undefined }) }));
 vi.mock("../deskThreadCall", async (original) => ({
@@ -34,7 +35,7 @@ vi.mock("../deskThreadCall", async (original) => ({
   callDeskThreads: async (call: { send?: unknown; read?: unknown; open?: unknown; stop?: unknown }) => {
     if (call.stop) {
       calls.stops.push(call.stop);
-      return { ok: true, value: { back: calls.back } };
+      return { ok: true, value: { back: calls.back, ...(calls.gone ? { thread_gone: true } : {}) } };
     }
     if (call.open) {
       calls.opens.push(call.open);
@@ -96,6 +97,7 @@ beforeEach(() => {
   calls.opens = [];
   calls.stops = [];
   calls.back = null;
+  calls.gone = false;
   bridge = {
     onUpdate: (listener) => {
       push = listener;
@@ -919,6 +921,25 @@ it("takes the words a stop gives back into its own box, before what was typed si
   await act(async () => document.querySelector<HTMLButtonElement>("[data-desk-composer-stop]")!.click());
   expect(box().value).toBe("질문\n이어서");
   expect(Object.keys(useUiStore.getState().deskBoxes)).toEqual([]);
+});
+
+// Operator, 2026-12-22: a message ■ took back is out of its conversation, so its files come back with it, and a new
+// conversation that held only that message is gone: the window is on a new one again, its words and files in the box.
+it("is on a new conversation with the words and files back when ■ took its only message, and sends them again", async () => {
+  withConversation();
+  await render();
+  await act(async () => push(cameBack("p1")));
+  await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [], lines_cut: 0, mentions: [], missions: [] } } } as never }));
+  calls.back = { text: "질문", mentions: [], kept: [{ name: "a.md", bytes: 1, path: "/p/a.md" }] };
+  calls.gone = true;
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-desk-composer-stop]")!.click());
+  await act(async () => useShellStore.setState({ deskLive: null, deskThreads: { ...useShellStore.getState().deskThreads!, sources: [] } as never }));
+  expect(box().value).toBe("질문");
+  expect(document.querySelector("[data-desk-attachment-remove='a.md']")).not.toBeNull();
+  expect(Object.keys(useUiStore.getState().deskBoxes)).toEqual([]);
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-desk-composer-send]")!.click());
+  expect(calls.sends.at(-1)).toMatchObject({ text: "질문", new_conversation: true, kept: ["/p/a.md"] });
+  expect(document.querySelector("[data-desk-attachment-remove='a.md']")).toBeNull();
 });
 
 // Operator, 2026-12-18: Esc in a floating window reads as "put it away", and putting it away must never cost the work:

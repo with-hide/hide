@@ -3942,12 +3942,15 @@ pub struct DeskThreadTopic {
 }
 
 /// What ■ gave back: the operator's message that began the turn when the
-/// agent had done nothing yet, its files held as a cancelled post's, while
-/// the message stays in the thread as sent; none otherwise, or when no
-/// turn was under way.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// agent had done nothing but think, its files held as a cancelled post's
+/// and the message gone from the thread; none otherwise, or when no turn
+/// was under way.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct DeskThreadStopped {
     pub back: Option<DeskThreadCancelled>,
+    /// The thread held nothing but that message and left with it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub thread_gone: bool,
 }
 
 /// What deleting a thread can end with it (with-hide/hide#3784): the

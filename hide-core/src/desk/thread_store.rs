@@ -251,6 +251,10 @@ pub(crate) struct ThreadLine {
     pub head_is_start: bool,
     #[serde(skip)]
     pub moving: bool,
+    /// ■ took the last message back to its box, which its agent's session
+    /// may hold: the next one says so to the agent (`desk_with_taken_back`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub taken_back: bool,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -738,6 +742,7 @@ impl ThreadLine {
             reporting: false,
             head_is_start: false,
             moving: false,
+            taken_back: false,
             head_item: None,
             at_ms,
             last_at_ms: at_ms,

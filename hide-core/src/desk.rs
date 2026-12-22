@@ -1137,6 +1137,16 @@ impl Conversation {
     }
 
     /// Takes an item out again, such as a message no agent received.
+    /// Puts `item`, which [`Self::remove`] took out, back after item
+    /// `after`; first when it stood first or that item left memory since.
+    pub(crate) fn put_after(&mut self, after: Option<u64>, item: DeskItem) {
+        let at = after
+            .and_then(|after| self.items.iter().position(|held| held.id() == after))
+            .map_or(0, |at| at + 1);
+        self.items.insert(at, item);
+        self.trim();
+    }
+
     pub(crate) fn remove(&mut self, id: u64) {
         if self.summary.as_ref().is_some_and(|s| s.cover == id) {
             self.summary = None;

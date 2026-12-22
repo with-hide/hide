@@ -30,7 +30,7 @@ export type DeskThreadCall =
   /** A turn of a list is over: what it still has the core reading is wanted no more. */
   | { threads_stop: DeskThreadsSearch }
   | { cancel: { thread: number } }
-  /** ■ on the thread's turn; it answers the message given back when the agent had done nothing yet (mission-135). */
+  /** ■ on the thread's turn; it answers the message given back when the agent had done nothing but think. */
   | { stop: { thread: number } }
   /**
    * `스레드 지우기…`: the thread and its conversation go for good; the sessions it started run on as the operator's,
