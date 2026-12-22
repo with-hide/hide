@@ -1470,6 +1470,37 @@ fn a_question_hide_ai_reads_in_a_run_s_reply_stands_for_the_operator() {
     );
 }
 
+/// A run's reply is no line to read before the run ends, over a question of
+/// the thread the operator read too: the thread rests with that question, as
+/// its mark and its bot's dot say.
+#[test]
+fn a_read_question_rests_over_the_reply_of_a_run_that_goes_on() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = core(root.path());
+    let (_, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    runtime
+        .desk_place_ask(1, "Which board first?", &[], None, None, Default::default())
+        .unwrap();
+    assert!(event(
+        &mut runtime,
+        "desk_thread_seen",
+        json!({"thread": 1})
+    ));
+    let card = runtime.desk.threads.line(1).unwrap().seen;
+    runtime.test_thread_reply(1, card + 1);
+    assert!(runtime.automation_wakes(1), "the run goes on");
+    let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+    assert!(section.reads.is_empty() && !section.bots[0].unread);
+    assert_eq!(section.resting.len(), 1);
+    let row = section.rows.iter().find(|row| row.number == 1).unwrap();
+    assert_eq!(
+        (row.mark, row.mark_read),
+        (crate::agent_state::RowMark::Turn, true)
+    );
+}
+
 /// Round-3 decisions 15, 16: a thread a live automation wakes stays out of
 /// the main bot's thread changes, which still tell another thread's, and
 /// the sweep at the thread cap keeps it, however old, while its automation

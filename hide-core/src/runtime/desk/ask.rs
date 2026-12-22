@@ -1760,6 +1760,12 @@ mod tests {
             assert_eq!(stands(&bot), (vec![1], RowMark::Done, false));
             assert_eq!((bot.asks(), bot.resting()), (vec![], vec![]));
             assert_eq!(bot.state(), DeskThreadState::Asking, "it still waits");
+            // Off, no list takes it, and its question is drawn read.
+            bot.runtime.test_desk_stored().settings.enabled = false;
+            bot.runtime.compose_desk_threads();
+            assert_eq!(stands(&bot), (vec![], RowMark::Turn, true));
+            bot.runtime.test_desk_stored().settings.enabled = true;
+            bot.runtime.compose_desk_threads();
 
             assert!(event(&mut bot.runtime, "desk_thread_seen", read));
             assert_eq!(stands(&bot), (vec![], RowMark::Turn, true));

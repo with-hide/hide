@@ -2667,12 +2667,31 @@ mod tests {
         let section = runtime.snapshot.desk_threads.as_deref().unwrap();
         let bot = section.bots.iter().find(|bot| bot.bot == "hide").unwrap();
         assert_eq!((bot.turn, bot.counts.asking), (true, 1));
+        assert_eq!(section.asking, [thread], "by the thread's own number");
         assert!(!section.reads.contains(&thread));
         let row = section.rows.iter().find(|row| row.number == thread);
         assert_eq!(
             row.map(|row| (row.mark, row.mark_read)),
             Some((crate::agent_state::RowMark::Turn, false))
         );
+        // Its lead's own question, read or not, puts the thread in no second
+        // group and counts it no second time.
+        for read in [true, false] {
+            let line = runtime.desk.threads.line_mut(thread).unwrap();
+            let reply = line.last_reply.unwrap();
+            line.seen = if read { reply } else { 0 };
+            line.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+                reply,
+                line: "Which build?".into(),
+                question: true,
+            });
+            runtime.compose_desk_threads();
+            let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+            assert_eq!(section.asking, [thread]);
+            assert_eq!(section.counts.asking, 1);
+            assert!(section.resting.is_empty() && !section.reads.contains(&thread));
+        }
+        runtime.desk.threads.line_mut(thread).unwrap().verdict = None;
         assert!(super::super::tests::event(
             &mut runtime,
             "desk_approval",

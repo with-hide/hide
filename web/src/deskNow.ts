@@ -3,6 +3,7 @@
 // thread in one group and counts them (`desk_thread_counts`, `hide-core/src/runtime/desk/threads.rs`); this only lays out
 // what it sent: the counts as the room head shows them, and the threads of each group for 개요's top.
 
+import { askThread } from "./botTalk";
 import { botThreads, rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
 import { AGENT_GROUPS, type AgentGroup } from "./navigation";
@@ -74,7 +75,8 @@ const movedAt = (row: DeskThreadRow | null): number => row?.moved_at_unix_ms ?? 
  */
 export function nowSections(section: DeskThreadsSection | null, bot: string | null, older: readonly DeskThreadRow[] = []): NowSection[] {
   if (!section) return [];
-  const asks = new Map(section.asks.map((ask) => [ask.thread, ask]));
+  // A guest's card is its thread's line; of two lines of one thread the one that asked first stands.
+  const asks = new Map([...section.asks].reverse().map((ask) => [askThread(ask), ask]));
   return botNowParts(section, bot).map((part) => {
     const lines = (section[GROUP[part.group].list] ?? []).flatMap((thread): NowLine[] => {
       const ask = part.group === "needs_you" ? (asks.get(thread) ?? null) : null;

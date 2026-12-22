@@ -1640,10 +1640,6 @@ impl Runtime {
                 continue;
             };
             owners.insert(line.number, index);
-            // Its guest's card stands on 내 차례 by its own seat's number.
-            if let Some(guest) = &line.guest {
-                owners.insert(guest.line, index);
-            }
             if line.source.is_some() {
                 away.insert(line.number);
             }

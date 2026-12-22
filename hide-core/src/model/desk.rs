@@ -3240,8 +3240,9 @@ pub struct DeskThreadsSection {
     /// Every bot's threads in each group; each bot's own are its `counts`.
     pub counts: DeskThreadCounts,
     /// 내 차례: the threads whose 내 차례 line asks (`asks`), when each
-    /// began asking, oldest first; a line the operator read (`resting`)
-    /// stands in no group.
+    /// began asking, oldest first, each once, a guest's card counting as the
+    /// thread it takes part in; a line the operator read (`resting`) stands
+    /// in no group.
     pub asking: Vec<u64>,
     /// 작업 중: the threads thinking, waiting for a seat or with a session
     /// they started at work that stand in neither 내 차례 nor 읽을 것
