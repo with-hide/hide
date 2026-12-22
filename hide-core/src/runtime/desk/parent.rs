@@ -1605,7 +1605,7 @@ impl Runtime {
 
     /// A body read for the letters its thread is owed joins it, and the
     /// dispatch runs again.
-    fn desk_owed_body_read(
+    pub(super) fn desk_owed_body_read(
         &mut self,
         number: u64,
         body: Result<Option<crate::desk::thread_store::ThreadBody>, String>,

@@ -150,9 +150,18 @@ impl Work {
             .unwrap()
     }
 
-    /// The clock follows every run once more.
+    /// The clock follows every run once more. The words of a thread nothing
+    /// held were let go, and are read again for its run, which Hide does off
+    /// the lock (`desk_load_owed_bodies`).
     fn tick(&mut self) {
         self.now += 2_000;
+        if self.runtime.automation_wakes(self.thread)
+            && self.runtime.desk.threads.body(self.thread).is_none()
+        {
+            let dir = self.runtime.desk.threads.dir().expect("its folder");
+            let body = crate::desk::thread_store::read_body(&dir, self.thread);
+            self.runtime.desk_owed_body_read(self.thread, body);
+        }
         self.runtime.snapshot_delta_payload(0);
         self.runtime.tick_automations(self.now);
     }
@@ -669,8 +678,8 @@ impl Machine<'_> {
             if let Some(run) = self.at_work.clone() {
                 if self.began(&run) {
                     self.at_work = None;
-                } else {
-                    self.ended.insert(run, Some(Ended::Done));
+                } else if let Some(last @ None) = self.ended.get_mut(&run) {
+                    *last = Some(Ended::Done);
                 }
             }
             SeatReport::OpenFailed {
