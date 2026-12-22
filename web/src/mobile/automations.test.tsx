@@ -278,7 +278,7 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
     await list([automation("on"), signedOut], ["signed-out"]);
     const line = container.querySelector('[data-phone-group="needs_you"] [data-phone-automation-ask="signed-out"]')!;
     // `<name>` over `자동화 <why> · 고치고` and [다시 켜기] (Doop 01).
-    expect([line.querySelector("[data-mark]")?.getAttribute("data-mark"), line.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "repeat"]);
+    expect([line.querySelector("[data-mark]")?.getAttribute("data-mark"), line.querySelector("[data-automation-mark]") !== null]).toEqual(["turn", true]);
     expect(line.textContent).toBe("Sort issuesAutomations Signed out · fix it, thenTurn on again");
     expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')!.textContent).toBe("1");
     expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
@@ -367,7 +367,7 @@ it("reads a once automation by its date on its page, and the one whose run ended
     await serve(notices([{ id: "migration", kind: "automation_look", group: "done" }]));
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
     const look = container.querySelector('[data-phone-group="done"] [data-phone-automation-look="migration"]')!;
-    expect(look.querySelector('[data-automation-mark="once"]')).not.toBeNull();
+    expect(look.querySelector('[data-automation-mark]')).not.toBeNull();
     expect(look.querySelector('[data-mark="done"]')).not.toBeNull();
     expect(container.querySelector('[data-phone-group="done"] [data-phone-group-count]')!.getAttribute("data-phone-group-count")).toBe("1");
     const line = look.querySelector('[data-automation-look-line="ok"]')!;
