@@ -781,14 +781,15 @@ pub fn apply_in(
                 .as_deref()
                 .filter(|digest| rang(ledger, actor, digest));
             // A retried hook keeps the original batch, even if a new letter
-            // arrived between the submission and its retry.
+            // arrived between the submission and its retry. A letter rung
+            // again under the same line holds no turn since its new bell
+            // (`Letter::reserve_bell`), so that bell's hook is no retry.
             if digest.is_some_and(|digest| {
-                ledger.letters.iter().any(|letter| {
-                    letter.recipient.same_identity(actor)
-                        && letter
-                            .bell_turn
-                            .as_ref()
-                            .is_some_and(|turn| turn.session == session && turn.digest == digest)
+                rung(ledger, actor, digest).all(|letter| {
+                    letter
+                        .bell_turn
+                        .as_ref()
+                        .is_some_and(|turn| turn.session == session && turn.digest == digest)
                 })
             }) {
                 return Ok(json!(Intake::default()));
@@ -1116,7 +1117,16 @@ pub(crate) fn next_prompt_letters(kind: &str) -> bool {
 /// letter before typing it. Text a person typed, a bell line copied into
 /// another pane or a line whose letter was already taken in is not.
 fn rang(ledger: &Ledger, actor: &Actor, digest: &str) -> bool {
-    ledger.letters.iter().any(|letter| {
+    rung(ledger, actor, digest).next().is_some()
+}
+
+/// The caller's pending letters whose bell line is the submitted prompt.
+fn rung<'a>(
+    ledger: &'a Ledger,
+    actor: &'a Actor,
+    digest: &'a str,
+) -> impl Iterator<Item = &'a Letter> {
+    ledger.letters.iter().filter(move |letter| {
         letter.state == State::Pending
             && letter.recipient.same_identity(actor)
             && letter
@@ -3034,6 +3044,45 @@ mod tests {
         )
         .unwrap();
         assert_eq!(turn_end.ids, [id]);
+    }
+
+    /// Seed 1288 of the order search (`worker/random_order_tests.rs`): a
+    /// letter rung again is rung with the line it had. Its hook read as a
+    /// retry of the earlier bell's, so three handovers whose receipts were
+    /// lost left every later bell empty. A retry of the new bell's own hook
+    /// still keeps its batch and its count.
+    #[test]
+    fn a_letter_rung_again_with_the_same_line_on_grok_is_handed_over_again() {
+        let mut ledger = Ledger::default();
+        let mut grok = actor("grok");
+        grok.kind = "grok".into();
+        grok.session = crate::engine::tokens::session_digest("grok-native");
+        let id = pending_for(&mut ledger, &grok, 1).remove(0);
+        let line = "🦉 sender 요청: body-0";
+        let prompt = Command::Pull {
+            prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(line)),
+            session: Some("grok-native".into()),
+            point: PullPoint::Prompt,
+            bundle: true,
+        };
+        let turn_end = |ledger: &mut Ledger| {
+            let language = InterfaceLanguage::English;
+            let bundling = Bundling::PerSender;
+            let point = PullPoint::TurnEnd;
+            let intake = gap_pull(ledger, &grok, point, None, false, 101, language, bundling);
+            let intake = intake.unwrap();
+            record_tool_handover(ledger, &intake, 101);
+            intake.ids
+        };
+        for bell in 1..=2 {
+            ledger.letters[0].reserve_bell(line.into()).unwrap();
+            apply(&mut ledger, &grok, None, &prompt, 100).unwrap();
+            for _ in 0..TOOL_HANDOVERS {
+                assert_eq!(turn_end(&mut ledger), [id.as_str()], "bell {bell}");
+                apply(&mut ledger, &grok, None, &prompt, 102).unwrap();
+            }
+            assert!(turn_end(&mut ledger).is_empty(), "bell {bell} is spent");
+        }
     }
 
     #[test]

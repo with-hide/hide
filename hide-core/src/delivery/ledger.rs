@@ -562,6 +562,9 @@ impl Letter {
         let attempt = self.attempts() + 1;
         self.bell_attempts = Some(attempt);
         self.bell_line = Some(line);
+        // The turn an earlier bell opened is not this one's, though the line
+        // may be the same.
+        self.bell_turn = None;
         Ok(attempt)
     }
 
