@@ -185,7 +185,7 @@ function OpenCheck({ check, answering, missionCard, presses, phone, onAway }: { 
           </Hint>
         ) : null}
       </div>
-      <p className="min-w-0 whitespace-pre-wrap break-keep text-subhead wrap-anywhere text-foreground" data-desk-check-question="true">{words.line}</p>
+      <p className="min-w-0 whitespace-pre-wrap break-keep text-subhead text-foreground" data-desk-check-question="true">{words.line}</p>
       {words.note || words.words ? <AskedWords note={words.note} words={words.words} /> : null}
       <div className="flex min-w-0 flex-wrap items-center gap-sm pt-xxs">{buttons}</div>
       {waits !== null ? <CardWaits device={waits} /> : null}

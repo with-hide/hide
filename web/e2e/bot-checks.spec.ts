@@ -49,11 +49,13 @@ async function named(page: Page, number: number): Promise<string> {
   return `#${id!.slice("desk:".length)}`;
 }
 
-async function items(held: Held, number: number): Promise<DeskItem[]> {
-  return ((await deskCall(held, { read: { thread: number } })) as unknown as DeskThreadPage).items;
-}
-const said = (all: readonly DeskItem[]) => all.flatMap((item) => (item.kind === "user" ? [item.text] : []));
-const answered = (all: readonly DeskItem[]) => all.flatMap((item) => (item.kind === "ask" ? [item.answer?.text ?? null] : []));
+const read = async (held: Held, number: number) => (await deskCall(held, { read: { thread: number } })) as unknown as DeskThreadPage;
+/** The operator's messages thread `number` got after its first, those still waiting for its turn too. */
+const said = async (held: Held, number: number) => {
+  const { items, queued } = await read(held, number);
+  return [...items.flatMap((item) => (item.kind === "user" ? [item.text] : [])), ...queued.map((one) => one.text)];
+};
+const answered = async (held: Held, number: number) => (await read(held, number)).items.flatMap((item: DeskItem) => (item.kind === "ask" ? [item.answer?.text ?? null] : []));
 
 async function type(page: Page, words: string) {
   await page.locator('[data-desk-find-scope="room"] [data-desk-composer-input]').click();
@@ -69,6 +71,8 @@ test("what threads ask stands over the main box and each answer given there reac
     const issue = await thread(held, "지표 확인해 줘", { ask: "이 버그, 이슈로 남길까요?", choices: ["남기기", "그만두기"] });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
     const release = await thread(held, "릴리스 준비해 줘", { ask: "언제 낼까요? 화요일이면 검수가 하루 있고, 금요일이면 사흘 있어요.", choices: [] });
+    // The stand-in takes one turn at a time, so the next is asked for once this one was taken.
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
     const broken = await thread(held, "검사 돌려 줘", { fails: "network" });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
     await expect(page.locator(`${CHECKS} [data-desk-check]`), "the oldest is open").toHaveAttribute("data-desk-check", new RegExp(`^desk:${issue}:`));
@@ -83,14 +87,14 @@ test("what threads ask stands over the main box and each answer given there reac
     await checkOf(page, broken).click();
     await page.locator(`${CHECKS} [data-desk-check-act="retry"]`).click();
     await expect(checkOf(page, broken)).toHaveCount(0);
-    expect(said(await items(held, broken))).toEqual(["검사 돌려 줘"]);
+    expect(await said(held, broken)).toEqual(["검사 돌려 줘"]);
 
     // A choice.
     await checkOf(page, issue).click();
     await page.locator(`${CHECKS} [data-desk-check-act="choice-0"]`).click();
     await expect(checkOf(page, issue)).toHaveCount(0);
-    expect(answered(await items(held, issue))).toEqual(["남기기"]);
-    expect(said(await items(held, issue))).toEqual(["남기기"]);
+    expect(await answered(held, issue)).toEqual(["남기기"]);
+    expect(await said(held, issue)).toEqual(["남기기"]);
 
     // Words just typed: the bot is given the question and passes them on, however often it runs the command.
     const name = await named(page, release);
@@ -99,8 +103,8 @@ test("what threads ask stands over the main box and each answer given there reac
     await expect(page.locator(CHECKS)).toHaveCount(0);
     await expect(page.locator('[data-desk-find-scope="room"]').getByText("릴리스 스레드에 전했어요.")).toBeVisible();
     expect(fs.readFileSync(path.join(held.seat, "last-prompt.txt"), "utf8").length).toBeGreaterThan(0);
-    expect(answered(await items(held, release))).toEqual(["금요일로 하자"]);
-    expect(said(await items(held, release))).toEqual(["금요일로 하자"]);
+    expect(await answered(held, release)).toEqual(["금요일로 하자"]);
+    expect(await said(held, release)).toEqual(["금요일로 하자"]);
   } finally {
     held.daemon.stop();
     held.engine.stop();
@@ -123,7 +127,7 @@ test("each question is put away and back by itself, words the bot cannot place a
     expect(prompt).toContain(`- ${await named(page, day)} thread #${day}`);
     expect(prompt).toContain("어디가 좋아요?");
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
-    for (const number of [day, place]) expect(answered(await items(held, number))).toEqual([null]);
+    for (const number of [day, place]) expect(await answered(held, number)).toEqual([null]);
 
     await page.locator(`${CHECKS} [data-desk-check-dismiss]`).click();
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
