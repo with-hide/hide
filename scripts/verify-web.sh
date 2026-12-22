@@ -18,6 +18,14 @@
 # both packages' `node_modules/`); see docs/BUILD.md.
 set -euo pipefail
 
+# Outside CI, everything from here down yields to the person at the computer
+# (docs/build/entrypoints.md). The variable stops a nested verify script from
+# lowering the priority a second time.
+if [[ -z "${CI:-}" && -z "${HIDE_BUILD_NICED:-}" ]] && command -v nice >/dev/null; then
+    export HIDE_BUILD_NICED=1
+    exec nice -n 10 "$BASH" "$0" "$@"
+fi
+
 cd "$(dirname "$0")/.."
 
 . scripts/toolchain-env.sh
