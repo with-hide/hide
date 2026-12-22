@@ -294,7 +294,7 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
   }
 });
 
-async function connect(fakeTimers = false, hello: { thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean; bot_approval?: boolean } = {}) {
+async function connect(fakeTimers = false, hello: { thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean; bot_approval?: boolean; bot_stop?: boolean } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -2404,6 +2404,34 @@ it.each([
     await answer({ ok: true, value: {} });
     await answer({ ok: true, value: talkPage({ row: row(), items: [{ ...CARD, ...by, options: undefined, state: "allowed", chosen: "allow_once" }] }) });
     expect(q('[data-desk-approval-answered="allowed"]')).not.toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+// The phone's ■ on a bot (operator, 2026-12-22) stands when the desktop's does: while the turn runs, a card it waits on included, for a
+// bot of another device at work there, and not for a question asked at a turn's end; a computer before it is never asked.
+it.each([
+  ["its turn runs", () => started(12, 3, { state: "thinking", answering: true }), [], true, true],
+  ["its turn waits on a card", () => started(12, 3, { state: "asking", answering: true }), [CARD], true, true],
+  ["another device's bot works", () => buildLed({ state: "thinking", participants: [{ bot: BUILD.id, role: "lead", state: "thinking" }] }), [], true, true],
+  ["it asked and rests", () => started(12, 3, { state: "asking" }), [], true, false],
+  ["the computer takes no stop", () => started(12, 3, { state: "thinking", answering: true }), [], undefined, false],
+] as const)("shows ■ beside send as the desktop does while %s", async (_, row, items, bot_stop, stands) => {
+  const phone = await connect(false, { bot_stop });
+  const { q, click, calls, answer, unmount } = phone;
+  const stop = () => q("[data-phone-bot-box] [data-phone-stop]");
+  try {
+    await openBuild(phone, row(), [...items]);
+    expect(stop() !== null).toBe(stands);
+    if (!stands) return;
+    expect(q("[data-phone-bot-box] [data-phone-bot-send]"), "words still go to the waiting line").not.toBeNull();
+    await click("[data-phone-bot-box] [data-phone-stop]");
+    expect(calls().at(-1)!.call).toEqual({ stop: { thread: 12 } });
+    expect(stop()!.getAttribute("aria-pressed")).toBe("true");
+    await answer({ ok: false, code: "busy" });
+    expect(stop()!.getAttribute("aria-pressed")).toBeNull();
+    expect(q("[data-phone-bot-refusal]")!.dataset.phoneBotRefusal).toBe("busy");
   } finally {
     await unmount();
   }

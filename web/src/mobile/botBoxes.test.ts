@@ -1,9 +1,9 @@
 // What a bot's boxes on the phone hold, send and keep when an answer is lost or words are written meanwhile (contract B6, B22): the
 // calls as they leave the phone, with no screen. `botsTab.test.tsx` holds what the boxes draw.
 import { beforeEach, expect, it } from "vitest";
-import { bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, sendBot, type BotBox } from "./botThreads";
+import { bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, sendBot, stopBot, type BotBox } from "./botThreads";
 import type { PhoneMessage } from "./protocol";
-import { patch, setBotDraft, usePhone } from "./store";
+import { openThread, patch, setBotDraft, usePhone } from "./store";
 import { addFile, BATCH_BYTES, bindUploads, FILE_BYTES, onAttachAck, removeFile, REPLY_BAR, reserveFile, resetUploads } from "./uploads";
 
 const START = { kind: "start" as const, bot: "deploy", start: { conversation: 90, item: 5 } };
@@ -22,7 +22,7 @@ beforeEach(() => {
   resetUploads();
   refuseWaitingBotCalls();
   // Another computer each time: a press left unanswered is kept by its computer.
-  patch({ connected: true, room: `computer-${(computer += 1)}`, files: [], fileNotices: {}, botDrafts: {}, botRefusal: null, botOpen: "deploy", startOpen: 5, threadOpen: null, backTrail: [] });
+  patch({ connected: true, room: `computer-${(computer += 1)}`, files: [], fileNotices: {}, botDrafts: {}, botRefusal: null, botStopping: null, botOpen: "deploy", startOpen: 5, threadOpen: null, backTrail: [] });
   bindBotThreads((message) => { calls.push(message as unknown as Sent); return true; }, () => `key-${(next += 1)}`);
   bindUploads((message) => { if (message.type === "attach_begin") uploads.push(message); return true; });
 });
@@ -207,4 +207,85 @@ it("sends an answer written in the conversation's box to the thread that asked, 
   answer({ ok: true, value: { thread: 43 } });
   expect(draftOf(boxKey(TALK))).toBeUndefined();
   expect(usePhone.getState().answeredHere.at(-1)).toMatchObject({ box: boxKey(TALK), thread: 43 });
+});
+
+// ■ (operator, 2026-12-22): what it gives back stands in this phone's box before the computer is told so, which until then keeps it
+// in the conversation.
+const row = (number: number, origin?: object) => ({ number, bot: "deploy", rev: 1, ...(origin ? { origin } : {}) });
+/** The bot's conversation is 90, and thread 14 stands beside it. */
+const held = (origin?: object) => patch({ bots: { agents: [], bots: [{ id: "deploy", conversation: { number: 90, rev: 1 } }], rows: [row(14, origin)], asks: [] } as never });
+const back = (text: string, files: object[] = [], more: object = {}) => answer({ ok: true, value: { back: { text, files }, item: 7, ...more } });
+const asked = () => calls.map((one) => one.call as Record<string, unknown>).filter((call) => !("send" in call));
+/** A message of `box` with a file, taken by the computer; the name it keeps the file under. */
+function sentWithFile(box: BotBox): { name: string; stored: string } {
+  setBotDraft(boxKey(box), { text: "이거 봐 줘" });
+  pick(boxKey(box), "a.txt");
+  press(box);
+  answer({ ok: true, value: { thread: 14 } });
+  return { name: "a.txt", stored: `${uploads.at(-1)!.stage}-a.txt` };
+}
+
+it("puts what ■ gave back before the words and files written since, the file uploaded again, and then says the box holds it", () => {
+  held();
+  const file = sentWithFile(TALK);
+  const talk = boxKey(TALK);
+  setBotDraft(talk, { text: "그리고" });
+  pick(talk, "b.txt");
+  stopBot(90);
+  stopBot(90);
+  expect(asked()).toEqual([{ stop: { thread: 90 } }]);
+  back("이거 봐 줘", [file]);
+  expect([draftOf(talk)?.text, filesOf(talk)]).toEqual(["이거 봐 줘\n그리고", ["a.txt", "b.txt"]]);
+  expect(asked()).toEqual([{ stop: { thread: 90 } }, { stop_taken: { thread: 90, item: 7 } }]);
+  onAttachAck({ stage: uploads.at(-1)!.stage, done: true });
+  press(TALK);
+  expect(last().stages).toEqual([uploads.at(-1)!.stage, uploads.at(-2)!.stage]);
+});
+
+it.each([
+  ["whose answer was lost", () => { stopBot(14); const lost = calls.at(-1)!.request_id; refuseWaitingBotCalls(); onBotThreadResult({ type: "bot_thread_result", request_id: lost, ok: true, value: { back: { text: "보낸 말", files: [] }, item: 7 } } as never); }],
+  ["with a file this page did not send", () => { stopBot(14); back("보낸 말", [{ name: "a.png", stored: "00000001-0123-4123-8123-0123456789ab-a.png" }]); }],
+  ["too long for a phone's message", () => { stopBot(14); back("가".repeat(8000)); }],
+  ["of a turn that had done something", () => { stopBot(14); answer({ ok: true, value: { back: null } }); }],
+])("leaves a message %s in the conversation and the box as it was", (_, stop) => {
+  held();
+  setBotDraft("thread:14", { text: "쓰던 말" });
+  stop();
+  expect(asked()).toEqual([{ stop: { thread: 14 } }]);
+  expect(usePhone.getState()).toMatchObject({ botDrafts: { "thread:14": { text: "쓰던 말" } }, botStopping: null, files: [] });
+});
+
+// The same press sent again would be answered from its claim and never reach the bot, so the words would be gone from the box.
+it("sends words ■ took back as a new message, one whose own send was never answered too, and holds them once", () => {
+  held();
+  const talk = boxKey(TALK);
+  setBotDraft(talk, { text: "잘못 보냄" });
+  press(TALK);
+  const first = calls.at(-1)!;
+  refuseWaitingBotCalls();
+  stopBot(90);
+  back("잘못 보냄");
+  expect(draftOf(talk)?.text).toBe("잘못 보냄");
+  press(TALK);
+  expect(last().text).toBe("잘못 보냄");
+  expect([calls.at(-1)!.request_id, last().intent]).not.toContain(first.request_id);
+  expect(last().intent).not.toBe(first.call.send.intent);
+});
+
+it.each([
+  ["the new thread's box under the message it started from", { conversation: 90, item: 5, opened_by: "operator", asked_in: "thread" }, start, { threadOpen: null, startOpen: 5 }],
+  ["its bot's box when it was asked in the conversation", { conversation: 90, item: 5, opened_by: "operator", asked_in: "conversation" }, boxKey(TALK), { threadOpen: null, startOpen: null, botOpen: "deploy" }],
+])("puts the words of a thread that leaves with its only message into %s, and opens that page", (_, origin, box, open) => {
+  held(origin);
+  patch({ startOpen: null });
+  openThread("deploy", 14);
+  setBotDraft("thread:14", { text: "이어 쓰던 말" });
+  pick("thread:14", "b.txt");
+  setBotDraft(box, { text: "먼저 있던 말" });
+  stopBot(14);
+  back("첫 글", [], { thread_leaves: true });
+  expect(draftOf(box)?.text).toBe("첫 글\n이어 쓰던 말\n먼저 있던 말");
+  expect([filesOf(box), draftOf("thread:14")]).toEqual([["b.txt"], undefined]);
+  expect(asked().at(-1)).toEqual({ stop_taken: { thread: 14, item: 7 } });
+  expect(usePhone.getState()).toMatchObject(open);
 });
