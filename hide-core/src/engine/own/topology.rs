@@ -76,8 +76,9 @@ pub(super) struct Topology {
     /// The panes the restore after a device's switch closed, once it ended
     /// (`ProjectionState::not_carried`); kept in memory only.
     not_carried: Option<Vec<NotCarried>>,
-    /// The restore has yet to say which panes still run, so what a holder
-    /// says of a pane waits ([`Topology::takes_facts`]); in memory only.
+    /// The restore has yet to take the saved agents it resumes, so what a
+    /// holder says of their panes waits ([`Topology::takes_facts`]); in memory
+    /// only.
     unrestored: bool,
 }
 
@@ -1765,7 +1766,8 @@ fn target_matches(pane_id: &str, pane: &Pane, target: &str) -> bool {
 }
 
 impl Topology {
-    /// Holds back what every pane's holder says until [`Self::restore_placed`].
+    /// Holds back what the holder of a pane with a saved agent says until
+    /// [`Self::restore_placed`].
     pub(super) fn await_restore(&mut self) {
         self.unrestored = true;
     }
@@ -1779,9 +1781,12 @@ impl Topology {
     /// Whether facts of `pane` can be laid on it. A saved pane whose shell
     /// outlived the daemon before its resume was typed shows its shell alone,
     /// which would end the saved agent as one that left; the restore reads it
-    /// as an agent to resume, so facts that come first wait for it.
+    /// as an agent to resume, so what is said of a pane whose saved agent has
+    /// not shown waits for it.
     pub(super) fn takes_facts(&self, pane: &str) -> bool {
-        !self.unrestored && self.pane(pane).is_ok()
+        self.pane(pane).is_ok_and(|held| {
+            !self.unrestored || held.agent.as_ref().is_none_or(|agent| agent.live.shown)
+        })
     }
 
     /// Keeps `pane`, whose shell ended, when a restore still owed it its
@@ -1825,7 +1830,10 @@ impl Topology {
         catalog: &Catalog,
     ) -> Result<agents::Applied, EngineError> {
         if !self.takes_facts(pane) {
-            return Err(no_pane(pane));
+            return Err(refused(
+                "pane_unrestored",
+                format!("pane {pane} is not laid out yet"),
+            ));
         }
         let mut seq = self.agent_seq;
         let held = self.pane_mut(pane)?;
