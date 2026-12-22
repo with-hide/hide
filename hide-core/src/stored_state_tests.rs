@@ -97,7 +97,7 @@ const STORES: [Store; 6] = [
             let (store, _) = crate::runtime::access::restore(hide_kit::layout::access_store(dir));
             Box::new(move |n| {
                 let connections = json!({"schema_version": 5, "converted": [
-                    {"id": format!("{n:032x}"), "name": n.to_string(), "key_sha256": format!("{n:064x}")},
+                    {"id": format!("{n:016x}"), "name": "old", "key_sha256": format!("{n:064x}")},
                 ]});
                 let stored =
                     crate::access::decode(&serde_json::to_vec(&connections).unwrap()).unwrap();
@@ -492,8 +492,9 @@ fn folders() -> tempfile::TempDir {
         .wait(DISK_WAIT)
         .unwrap();
     drop(store);
-    // The first start moves the thread into the bot's conversation, and the
-    // second finds nothing left to move.
+    // As a build before the conversations left it: the first start moves the
+    // thread into the bot's, and the second finds nothing left to move.
+    std::fs::remove_file(layout::desk_rooms_index(&threads)).unwrap();
     drop(core(state.path()));
     drop(core(state.path()));
     let rooms = std::fs::read_to_string(layout::desk_rooms_index(&threads)).unwrap();
