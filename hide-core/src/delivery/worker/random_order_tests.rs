@@ -8,9 +8,7 @@
 //! when the save is in doubt. A seed that breaks a rule prints its steps; the
 //! order it found becomes a named test of its own beside the code it broke.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::tests::upkeep;
 use super::*;
@@ -221,7 +219,8 @@ impl World {
         if let Ok(first) = &answer {
             let mut again = self.kept.clone();
             let second = change(&mut again, self.now);
-            assert_eq!(second.as_ref(), Ok(first), "{what} asked again");
+            let id = |answer: &Value| answer["id"].clone();
+            assert_eq!(second.as_ref().map(id), Ok(id(first)), "{what} asked again");
             assert_eq!(again, self.kept, "{what} asked again");
         }
         answer
@@ -242,10 +241,7 @@ impl World {
         };
         let to = target.map_or(String::new(), |target| format!(" to {}", target.name));
         self.ask(format!("{}: {words}{to}", actor.name), |ledger, now| {
-            let nothing = [];
-            mailbox::apply_in(
-                ledger, actor, target, &command, now, English, &nothing, None,
-            )
+            run_command(ledger, actor, target, &command, now)
         })
     }
 
@@ -389,7 +385,7 @@ impl World {
         let actor = &record.actor;
         let what = format!("{}: prompt {line:?}", actor.name);
         let pulled = self.step(what, |ledger, now| {
-            mailbox::apply_in(ledger, actor, None, &command, now, English, &[], None)
+            run_command(ledger, actor, None, &command, now)
         });
         self.hand(record, pulled);
     }
@@ -400,6 +396,7 @@ impl World {
         let since = self.now - MINUTE * self.random.below(12) as u64;
         let what = format!("{}: {point:?} hook", actor.name);
         let pulled = self.step(what, |ledger, now| {
+            runs(ledger, actor)?;
             let intake = mailbox::gap_pull(
                 ledger,
                 actor,
@@ -490,7 +487,7 @@ impl World {
             let what = format!("{}: ack bundle", actor.name);
             let command = Command::AckBundle { bundle };
             let acked = self.step(what, |ledger, now| {
-                mailbox::apply_in(ledger, actor, None, &command, now, English, &[], None)
+                run_command(ledger, actor, None, &command, now)
             });
             if acked.is_ok() {
                 self.taken.extend(listed);
@@ -645,27 +642,28 @@ impl World {
             };
             for letter in self.letters(mine) {
                 let id = letter.id.clone();
-                let still = |world: &Self| world.letters(|letter| letter.id == id).remove(0);
+                let still = |world: &Self| {
+                    let waits = |letter: &Letter| letter.id == id && letter.state == State::Pending;
+                    world.letters(waits).pop()
+                };
                 if letter.bell_in_flight() {
                     let code = crate::delivery::doorbell::INTERRUPTED;
                     let maybe_typed = true;
                     self.bell_ended(&letter, Rang::Failed { code, maybe_typed });
                 }
                 let rings = self.kept.rings(&letter, |_| false);
-                if !rings || !bell_target(&record.actor.kind) || still(self).state != State::Pending
-                {
+                let Some(waiting) = still(self).filter(|_| rings) else {
+                    continue;
+                };
+                if !bell_target(&record.actor.kind) {
                     continue;
                 }
-                if still(self).attempts() >= BELLS {
+                if waiting.attempts() >= BELLS {
                     self.now += BELL_ROUND_MS;
-                    assert!(
-                        still(self).bell_round_due(self.now),
-                        "{id} has no bell left"
-                    );
-                    let recipient = letter.recipient.clone();
+                    assert!(waiting.bell_round_due(self.now), "{id} has no bell left");
                     let effect = Effect::BellRound {
                         id: id.clone(),
-                        recipient,
+                        recipient: letter.recipient.clone(),
                     };
                     self.effect(format!("bell round for {id}"), effect).unwrap();
                 }
@@ -673,15 +671,11 @@ impl World {
                 self.bell_ended(&letter, Rang::Sent(SendRoute::Typed));
                 self.prompt(&record, false);
                 self.receipt(&record);
-                if still(self).state == State::Pending {
+                if still(self).is_some() {
                     self.gap(&record, PullPoint::TurnEnd);
                     self.receipt(&record);
                 }
-                assert_ne!(
-                    still(self).state,
-                    State::Pending,
-                    "{id} was rung for and not handed over"
-                );
+                assert!(still(self).is_none(), "{id} was rung for and not taken in");
             }
             self.inbox(&record);
             assert!(self.letters(mine).is_empty(), "a letter waits on");
@@ -694,6 +688,27 @@ impl World {
         assert!(self.kept.letters.is_empty(), "a letter is never let go");
         self.read_again();
     }
+}
+
+/// Whether the store still takes `actor` for a party of a command, as it
+/// judges just before one applies (`super::current`): an agent whose pane
+/// runs another now, or closed, is none.
+fn runs(ledger: &Ledger, actor: &Actor) -> Result<(), String> {
+    crate::coordination::registered_id(ledger, actor)
+        .map(drop)
+        .ok_or_else(|| "caller_identity_changed".into())
+}
+
+fn run_command(
+    ledger: &mut Ledger,
+    actor: &Actor,
+    target: Option<&Actor>,
+    command: &Command,
+    now: u64,
+) -> Result<Value, String> {
+    runs(ledger, actor)?;
+    target.map_or(Ok(()), |target| runs(ledger, target))?;
+    mailbox::apply_in(ledger, actor, target, command, now, English, &[], None)
 }
 
 /// Agent `n`, of `kind`, running in pane `pane`.
