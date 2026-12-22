@@ -690,6 +690,7 @@ fn idle_and_working_tree_edits_do_not_reread_but_manual_refresh_does() {
         base_override: None,
         remote_default: None,
         generation: 0,
+        turn_ends: BTreeMap::new(),
     };
     let mut request = WorktreeRequest {
         projects: vec![project(&repo.0), project(&sentinel.0)],
@@ -834,6 +835,7 @@ fn a_commit_in_one_project_does_not_rerun_status_in_another() {
                 base_override: None,
                 remote_default: None,
                 generation: 0,
+                turn_ends: BTreeMap::new(),
             })
             .collect(),
         generation: 0,
@@ -883,6 +885,7 @@ fn a_commit_in_one_worktree_measures_that_worktree_alone_until_a_refresh() {
                 base_override: None,
                 remote_default: None,
                 generation: 0,
+                turn_ends: BTreeMap::new(),
             })
             .collect(),
         generation: 0,
@@ -961,6 +964,7 @@ fn moved_remote_ref_refreshes_one_project_once_after_a_burst() {
                 base_override: None,
                 remote_default: None,
                 generation: 0,
+                turn_ends: BTreeMap::new(),
             })
             .collect(),
         generation: 0,
@@ -1019,6 +1023,7 @@ fn a_watch_change_during_a_read_keeps_the_old_answer_stale() {
             base_override: None,
             remote_default: None,
             generation: 0,
+            turn_ends: BTreeMap::new(),
         }],
         generation: 0,
         removals: 0,
