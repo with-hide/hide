@@ -6471,6 +6471,9 @@ fn refused(reason: &str) -> bool {
 mod automation_posts;
 
 #[cfg(test)]
+mod automation_runs;
+
+#[cfg(test)]
 mod automation_waits;
 
 #[cfg(test)]
