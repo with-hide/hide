@@ -2301,30 +2301,53 @@ fn an_own_file_is_made_private_keeps_what_it_holds_and_must_exist_to_be_read() {
 
 /// with-hide/hide#3542: a whole-file write gives the name another file, and
 /// one opened just before has no name left; that is not a file of another
-/// account's to refuse.
+/// account's to refuse. Each open here meets one replacement, somewhere from
+/// before it to after it.
 #[cfg(unix)]
 #[test]
 fn an_own_file_replaced_as_it_is_opened_is_opened_as_the_one_now_there() {
+    use std::sync::atomic::AtomicUsize;
+    const OPENS: usize = 20_000;
     let outer = folder();
     let path = outer.path().join("record.json");
     fs::write(&path, "whole").unwrap();
-    let done = AtomicBool::new(false);
+    let (asked, replaced) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let reached = |count: &AtomicUsize, turn: usize| {
+        while count.load(Ordering::Acquire) < turn {
+            thread::yield_now();
+        }
+    };
     thread::scope(|scope| {
         scope.spawn(|| {
             let next = outer.path().join("next");
-            while !done.load(Ordering::Relaxed) {
+            for turn in 1..=OPENS {
                 fs::write(&next, "whole").unwrap();
+                reached(&asked, turn);
                 fs::rename(&next, &path).unwrap();
+                replaced.store(turn, Ordering::Release);
             }
         });
-        let opened = (0..20_000).try_for_each(|_| {
+        let mut refused = Vec::new();
+        for turn in 1..=OPENS {
+            asked.store(turn, Ordering::Release);
             let mut held = String::new();
-            private::open_own_file(&path, false)?.read_to_string(&mut held)?;
-            assert_eq!(held, "whole");
-            std::io::Result::Ok(())
-        });
-        done.store(true, Ordering::Relaxed);
-        opened.unwrap();
+            match private::open_own_file(&path, false) {
+                Ok(mut file) => {
+                    file.read_to_string(&mut held).unwrap();
+                    if held != "whole" {
+                        refused.push(format!("read {held:?}"));
+                    }
+                }
+                Err(error) => refused.push(error.to_string()),
+            }
+            reached(&replaced, turn);
+        }
+        assert!(
+            refused.is_empty(),
+            "{} refused: {}",
+            refused.len(),
+            refused[0]
+        );
     });
 }
 
