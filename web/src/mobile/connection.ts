@@ -50,7 +50,7 @@ import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
 import { awayClock } from "./link";
-import { openWebPage } from "./webPage";
+import { openWebPage, underWebPage } from "./webPage";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { Acks, ASKS_ACKS } from "./acks";
@@ -179,8 +179,9 @@ function askHided(w: Watch): void {
 function checkWatch(w: Watch): void {
   if (watch !== w) return;
   w.timer = null;
-  // A hidden page may have been suspended; its silence proves nothing, and the way back asks again.
-  if (hidden()) {
+  // A hidden page may have been suspended; its silence proves nothing, and the way back asks again. One under the app's own browser
+  // still runs and is watched as a seen one, so hided keeps hearing it.
+  if (hidden() && !underWebPage()) {
     armWatch(w, IDLE_MS);
     return;
   }

@@ -363,6 +363,37 @@ it("asks, and keeps, a socket that sent hided something within its silence limit
   expect(FakeSocket.all).toHaveLength(1);
 });
 
+it("keeps its link while the app's own browser covers the page, and asks nothing once the page is left another way", async () => {
+  const { socket, usePhone } = await connectedPhone();
+  socket.receive(RELAY_HELLO);
+  const webPage = await import("./webPage");
+  const under = vi.spyOn(webPage, "underWebPage").mockReturnValue(true);
+  setVisibility("hidden");
+  let sentAt = Date.now();
+  let longest = 0;
+  for (let second = 0; second < 300; second += 1) {
+    const before = socket.pings().length;
+    await vi.advanceTimersByTimeAsync(1_000);
+    if (socket.pings().length === before) continue;
+    longest = Math.max(longest, Date.now() - sentAt);
+    sentAt = Date.now();
+    socket.receive({ type: "pong", id: socket.pings().at(-1) });
+  }
+  expect(longest).toBeGreaterThan(0);
+  expect(longest).toBeLessThan(RELAY_HELLO.silent_limit_ms);
+  under.mockReturnValue(false);
+  setVisibility("visible");
+  socket.receive({ type: "pong", id: socket.pings().at(-1) });
+  expect(FakeSocket.all).toHaveLength(1);
+  expect(usePhone.getState().connected).toBe(true);
+
+  // The home screen, or another tab of a browser: hided hears nothing and lets the phone go (B33).
+  setVisibility("hidden");
+  const asked = socket.pings().length;
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(socket.pings()).toHaveLength(asked);
+});
+
 it("keeps a socket that answers the foreground check", async () => {
   const { socket, usePhone } = await connectedPhone();
   await vi.advanceTimersByTimeAsync(5_000);

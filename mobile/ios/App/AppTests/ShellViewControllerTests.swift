@@ -267,10 +267,13 @@ final class ShellViewControllerTests: XCTestCase {
 
     /// The page finds `openWeb` in the header Capacitor writes for `HideApp`, an address that is not an https page is
     /// refused with nothing shown, an https one is up in Safari's view when the call answers, a second one meanwhile is
-    /// `busy`, and a tapped notification closes the view, so the page, where it was, can show the agent it names.
+    /// `busy`, the page hears that the app was left from the view and came back, and a tapped notification closes the
+    /// view, so the page, where it was, can show the agent it names.
     func testThePageOpensAWebPageOverItselfAndIsThereAfterwards() throws {
         try """
         <!doctype html><body><script>
+        window.heard = [];
+        for (const event of ['pause', 'resume']) document.addEventListener(event, () => heard.push(event));
         const open = (url) => Capacitor.nativePromise('HideApp', 'openWeb', { url }).then(() => 'opened', (error) => error.code);
         (async () => {
           const header = Capacitor.PluginHeaders.find((one) => one.name === 'HideApp');
@@ -289,29 +292,39 @@ final class ShellViewControllerTests: XCTestCase {
         window.rootViewController = shell
         window.makeKeyAndVisible()
         retained = [shell, window]
-        func page() -> [String]? {
+        func page(_ script: String) -> [String]? {
             let answered = expectation(description: "the page answered")
             var result: [String]?
             guard let webView = shell.webView else { return nil }
-            webView.evaluateJavaScript("window.done ? result : null") { value, _ in result = value as? [String]; answered.fulfill() }
+            webView.evaluateJavaScript(script) { value, _ in result = value as? [String]; answered.fulfill() }
             wait(for: [answered], timeout: 10)
             return result
         }
-        var result: [String]?
-        let deadline = Date().addingTimeInterval(30)
-        while result == nil, Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // wait-ok: the next look at the page's answers
-            result = page()
+        func settled(_ script: String, _ expected: [String], line: UInt = #line) {
+            var result: [String]?
+            let deadline = Date().addingTimeInterval(30)
+            while result != expected, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // wait-ok: the next look at the page's answers
+                result = page(script)
+            }
+            XCTAssertEqual(result, expected, line: line)
         }
+        let answers = "window.done ? result : null"
         let expected = ["true", "false"] + Array(repeating: "refused_address", count: 7) + ["opened", "busy"]
-        XCTAssertEqual(result, expected)
+        settled(answers, expected)
         let browser = try XCTUnwrap(shell.presentedViewController as? SFSafariViewController)
         XCTAssertEqual(browser.traitCollection.userInterfaceStyle, .dark)
+        let covered = expectation(for: NSPredicate { _, _ in shell.view.window == nil }, evaluatedWith: nil)
+        wait(for: [covered], timeout: 10)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: UIApplication.shared)
+        settled("heard", ["pause"])
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: UIApplication.shared)
+        settled("heard", ["pause", "resume"])
         PushOpenInbox.shared.offer(["room": String(repeating: "r", count: 43), "device_id": "d", "pane_id": "p"])
         XCTAssertNotNil(PushOpenInbox.shared.take())
         let closed = expectation(for: NSPredicate { _, _ in shell.presentedViewController == nil }, evaluatedWith: nil)
         wait(for: [closed], timeout: 10)
-        XCTAssertEqual(page(), expected)
+        XCTAssertEqual(page(answers), expected)
     }
 
     /// WKWebView's default form accessory bar (`^ v ✓`) has no use on a single-composer phone screen and takes a row
