@@ -110,7 +110,7 @@ import { conversationRow } from "./talkLines";
 import { deskThread, deskThreadNow } from "./deskFront";
 import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, closeTree as closeDeskTree, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
-import { deskOpenSend, deskPicture, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
+import { deskOpenSend, deskPicture, pictureLooks, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
 import { stripToClose } from "./stripClose";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -3260,6 +3260,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (picture !== null && tabFor("picture", from) === "picture") {
         if (ui().screen?.kind !== "desk") this.openDesk();
         ui().setDeskRoom((room) => showPicture(room, { from, file: picture }));
+        for (const look of pictureLooks(open, jobs?.glance?.files ?? [])) dispatch({ schema_version: 2, kind: "desk_output_seen", payload: look });
         return undefined;
       }
       const sent = deskOpenSend(rest(), open, listed, options);
