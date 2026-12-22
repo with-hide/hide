@@ -97,8 +97,8 @@ it("a terminal losing the keyboard before its composition ends sends it once and
   await compose(area, "글");
   const drawn = document.querySelector(".composition-view")!;
   expect(drawn.classList.contains("active")).toBe(true);
+  // A window that loses the keyboard ends no composition of its own on macOS.
   area.blur();
-  end(area);
   await vi.advanceTimersByTimeAsync(5);
   expect(sent).toEqual([["w1:p1", "글"]]);
   expect(drawn.classList.contains("active")).toBe(false);
@@ -163,11 +163,13 @@ it("text xterm already sent for the key behind it is not sent again when the ter
   expect(sent).toEqual([["w1:p1", "글"], ["w1:p1", "\x7f"]]);
 });
 
-it("⌘ and a chord pressed while a syllable composes leave it to the input method, which ends it once", async () => {
+it("⌘ and a chord pressed while a syllable composes leave it to the input method, which composes it on", async () => {
   const area = terminal("w1:p1");
-  await compose(area, "글");
+  await compose(area, "그");
   area.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta", code: "MetaLeft", keyCode: 91, metaKey: true, isComposing: true, bubbles: true }));
   area.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", keyCode: 75, metaKey: true, isComposing: true, bubbles: true }));
+  area.value = "글";
+  area.dispatchEvent(new CompositionEvent("compositionupdate", { data: "글", bubbles: true }));
   end(area);
   await vi.advanceTimersByTimeAsync(5);
   expect(sent).toEqual([["w1:p1", "글"]]);
@@ -180,6 +182,16 @@ const quickly = (area: HTMLTextAreaElement, syllable: string) => {
   area.dispatchEvent(new CompositionEvent("compositionupdate", { data: syllable, bubbles: true }));
   end(area);
 };
+
+it("a syllable begun by the key that ends the one before it goes only once it is whole", async () => {
+  const area = terminal("w1:p1");
+  await compose(area, "한");
+  end(area);
+  await compose(area, "ㄱ", "그", "글");
+  end(area);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent.map(([, text]) => text)).toEqual(["한", "글"]);
+});
 
 it("syllables ended before xterm's task runs all go ahead of the Enter behind them", async () => {
   const area = terminal("w1:p1");
