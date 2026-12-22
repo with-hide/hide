@@ -33,7 +33,7 @@ import { useTalkAnswers } from "../voice/talk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
 import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
 import { deskAskItem } from "../ownAsks";
-import { askedOnDevice, deviceAtWork, workUnheard } from "../deviceBots";
+import { askedOnDevice, deviceStops, workUnheard } from "../deviceBots";
 import { answerApproval, answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, stopBot, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, askTalkLooks, noTalkLooks, openFoldedSession, openThreadLook, pressThreadLook, settleMissionAnswer } from "./connection";
 import { LookCards, lookOutputs } from "./Looks";
@@ -238,7 +238,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   // ■ stands when the desktop's box has it (`DeskTalk`): its own turn runs, or a bot of another device has work to stop there.
   const stops = usePhone((s) => s.botStops);
   const stopping = usePhone((s) => s.botStopping === thread);
-  const turns = fresh !== null && (fresh.answering === true || (!fresh.reconnecting && deviceAtWork(fresh, desk.items.some((item) => item.kind === "approval" && item.state === "waiting"))));
+  const turns = fresh !== null && (fresh.answering === true || deviceStops(fresh, desk.items.some((item) => item.kind === "approval" && item.state === "waiting")));
   // A thread a bot of another device leads runs on that bot's own agent there (PRD bot-other-device).
   const talkBots = useTalkBots(fresh);
   const away = fresh?.lead ? talkBots.find((one) => one.id === fresh.lead && one.device) : undefined;

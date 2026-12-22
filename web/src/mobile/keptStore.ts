@@ -5,10 +5,12 @@
 // app's Keychain or Keystore, a browser's storage), so no key is written here and the copies cannot be read once the pairing is gone.
 // Their records say only a computer's room, a size and a time; names, scopes and View ids stand under a keyed hash.
 // At most `KEPT_BYTES` over every computer and `KEPT_MS` old, the oldest going first.
+//
+// The words of a Hide Bot box that ■ took out of a conversation are kept beside them the same way (`keptBoxes.ts`), and go by age alone.
 
 import type { LookContent } from "./lookContent";
 import type { LookRow } from "./protocol";
-import type { LookScope } from "./store";
+import type { BotDraft, LookScope } from "./store";
 
 export const KEPT_BYTES = 50 * 1024 * 1024;
 export const KEPT_MS = 7 * 24 * 60 * 60_000;
@@ -23,10 +25,12 @@ export type KeptBy = { room: string; credential: string };
 export type KeptLook = { scope: LookScope; row: LookRow; content: LookContent; at: number };
 /** One line of the kept list: everything but what is drawn. */
 export type KeptRow = Omit<KeptLook, "content">;
+/** What a Hide Bot box holds, by its key (`boxKey`). */
+export type KeptBox = { box: string; draft: BotDraft };
 
 type Sealed = { iv: Uint8Array; data: ArrayBuffer };
-/** `id` and `scope` are keyed hashes; `head` is the sealed `KeptRow`, `bytes` what the record and its body take together. */
-type Head = { id: string; room: string; scope: string; at: number; bytes: number; head: Sealed };
+/** `id` and `scope` are keyed hashes; `head` is the sealed `KeptRow`, `bytes` what the record and its body take together. A `box`'s seals its `KeptBox`, and has no body or scope. */
+type Head = { id: string; room: string; scope: string; at: number; bytes: number; head: Sealed; box?: true };
 type Body = { id: string; body: Sealed };
 type Keys = { seal: CryptoKey; name: CryptoKey };
 
@@ -178,14 +182,15 @@ function remove(heads: IDBObjectStore, bodies: IDBObjectStore, id: string): void
   bodies.delete(id);
 }
 
-/** The records past the age, and then the oldest while the rest are past the size, `incoming` bytes with them. */
-export function overLimit(heads: readonly Pick<Head, "id" | "at" | "bytes">[], now: number, incoming = 0): string[] {
+/** The records past the age, and then the oldest while the rest are past the size, `incoming` bytes with them. A box's words stand nowhere else, so no View takes their room. */
+export function overLimit(heads: readonly Pick<Head, "id" | "at" | "bytes" | "box">[], now: number, incoming = 0): string[] {
   const kept = heads.filter((head) => now - head.at < KEPT_MS).sort((a, b) => a.at - b.at);
   const fresh = new Set(kept);
   const gone = heads.filter((head) => !fresh.has(head)).map((head) => head.id);
   let total = kept.reduce((sum, head) => sum + head.bytes, incoming);
   for (const head of kept) {
     if (total <= KEPT_BYTES) break;
+    if (head.box) continue;
     gone.push(head.id);
     total -= head.bytes;
   }
@@ -253,18 +258,38 @@ export function readKept(by: KeptBy, scope: LookScope, viewId: string): Promise<
 }
 
 /** What this phone keeps of a computer, newest first, without reading what is drawn. */
-export function listKept(by: KeptBy): Promise<KeptRow[]> {
-  return inTurn<KeptRow[]>(async () => {
+export const listKept = (by: KeptBy): Promise<KeptRow[]> => openedHeads<KeptRow>(by, (head) => !head.box);
+
+function openedHeads<T>(by: KeptBy, wanted: (head: Head) => boolean): Promise<T[]> {
+  return inTurn<T[]>(async () => {
     const keys = await keysOf(by);
     const now = Date.now();
-    const found = (await readHeads()).filter((head) => head.room === by.room && now - head.at < KEPT_MS).sort((a, b) => b.at - a.at);
-    const rows: KeptRow[] = [];
+    const found = (await readHeads()).filter((head) => head.room === by.room && now - head.at < KEPT_MS && wanted(head)).sort((a, b) => b.at - a.at);
+    const rows: T[] = [];
     for (const head of found) {
       // One sealed under an earlier pairing of this computer does not open; the next sweep or its age takes it.
-      try { rows.push(JSON.parse(decoder.decode(await unseal(keys, boundTo("head", head), head.head))) as KeptRow); } catch { continue; }
+      try { rows.push(JSON.parse(decoder.decode(await unseal(keys, boundTo("head", head), head.head))) as T); } catch { continue; }
     }
     return rows;
   }, []);
+}
+
+/** The boxes of a computer whose words this phone keeps. */
+export const readBoxes = (by: KeptBy): Promise<KeptBox[]> => openedHeads<KeptBox>(by, (head) => head.box === true);
+
+/** Keeps `draft` as what `box` holds, in place of the words before it, or none of it for null; true once that is on the phone. */
+export function keepBox(by: KeptBy, box: string, draft: BotDraft | null): Promise<boolean> {
+  return inTurn(async () => {
+    if (ended.has(by.room)) return false;
+    const keys = await keysOf(by);
+    const record = { id: await named(keys, `box\n${box}`), room: by.room, at: Date.now() };
+    const head = draft && await seal(keys, boundTo("head", record), encoder.encode(JSON.stringify({ box, draft } satisfies KeptBox)));
+    await within<void>("readwrite", (heads, bodies) => {
+      if (head) heads.put({ ...record, scope: "", bytes: head.data.byteLength, head, box: true } satisfies Head);
+      else remove(heads, bodies, record.id);
+    });
+    return true;
+  }, false);
 }
 
 const readHeads = async (): Promise<Head[]> =>

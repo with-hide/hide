@@ -255,6 +255,11 @@ pub(crate) struct ThreadLine {
     /// next one that goes there says so (`desk_with_taken_back`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken_back: Option<String>,
+    /// The person's newest messages that picked bots with `@`, waiting ones
+    /// and the one at work: ■ leaves such a message in the thread, since a
+    /// box given its words alone would send them to no bot it named.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<u64>,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -743,6 +748,7 @@ impl ThreadLine {
             head_is_start: false,
             moving: false,
             taken_back: None,
+            named: Vec::new(),
             head_item: None,
             at_ms,
             last_at_ms: at_ms,

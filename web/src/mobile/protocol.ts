@@ -892,11 +892,11 @@ export type PhoneFile = { name: string; stored?: string };
 export type PhoneFileWire = PhoneFile | string;
 
 /**
- * What ■ gave back to this phone, as the desktop's `DeskThreadStopped`: null for a message that stays, one with a chip the phone's box
- * cannot hold among them. It leaves the conversation once the phone says its box holds it (`stop_taken` with `item`);
+ * What ■ gave back to this phone, as the desktop's `DeskThreadStopped`: a message's words, null for one that stays, with a file or a
+ * chip the phone's box could not send again among them. It leaves the conversation once the phone says its box holds it (`stop_taken` with `item`);
  * `thread_leaves` when the thread holds nothing else and leaves with it.
  */
-export type PhoneThreadStopped = { back: { text: string; files: PhoneFile[] } | null; item?: number; thread_leaves?: boolean };
+export type PhoneThreadStopped = { back: string | null; item?: number; thread_leaves?: boolean };
 
 /** A chip in the operator's words, drawn as `@<name>`. */
 export type PhoneMention = { kind: DeskMention["kind"]; name: string };

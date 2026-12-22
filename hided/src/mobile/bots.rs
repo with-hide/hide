@@ -777,9 +777,9 @@ mod tests {
     }
 
     /// ■ and the word that the phone's box holds what it gave back reach the
-    /// core as the desktop's own calls. The answer carries the words and each
-    /// file's stored name, never its folder, and none of a message whose
-    /// chip or project path the phone's box cannot hold.
+    /// core as the desktop's own calls. The answer carries a message's words,
+    /// and none of one with a file, a chip or a project's path, which the
+    /// phone's box cannot send again.
     #[test]
     fn a_phone_s_stop_is_the_desktop_s_and_gives_back_only_what_its_box_holds() {
         let asked = |value: Value| match core_call(&call(value).unwrap(), &bots(&["hide"])).unwrap()
@@ -801,9 +801,7 @@ mod tests {
         let stop = call(stop).unwrap();
         assert_eq!(core_call(&stop, &bots(&[])).err(), Some("desk_off"));
 
-        let stored = "00000001-0123-4123-8123-0123456789ab-a.png";
-        let given = |text: &str, mentions: Value| {
-            let kept = json!([{"name": "a.png", "bytes": 1, "path": format!("/secret/{stored}")}]);
+        let given = |text: &str, mentions: Value, kept: Value| {
             let back = json!({"text": text, "mentions": mentions, "kept": kept});
             phone_value(
                 &stop,
@@ -812,16 +810,18 @@ mod tests {
             .unwrap()
         };
         assert_eq!(
-            given("고쳐 줘", json!([])),
-            json!({
-                "back": {"text": "고쳐 줘", "files": [{"name": "a.png", "stored": stored}]},
-                "item": 9, "thread_leaves": true,
-            })
+            given("고쳐 줘", json!([]), json!([])),
+            json!({"back": "고쳐 줘", "item": 9, "thread_leaves": true})
         );
         let chip = json!([{"kind": "thread", "id": "7", "name": "지난 일"}]);
         for kept in [
-            given("@thread(7 지난 일) 고쳐 줘", chip),
-            given("@project(/secret/web web) 고쳐 줘", json!([])),
+            given("@thread(7 지난 일) 고쳐 줘", chip, json!([])),
+            given("@project(/secret/web web) 고쳐 줘", json!([]), json!([])),
+            given(
+                "고쳐 줘",
+                json!([]),
+                json!([{"name": "a.png", "bytes": 1, "path": "/secret/a.png"}]),
+            ),
             phone_value(&stop, json!({"back": null})).unwrap(),
         ] {
             assert_eq!(kept, json!({"back": null}));

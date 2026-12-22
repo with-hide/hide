@@ -701,6 +701,15 @@ impl Runtime {
                 (thread, item)
             }
         };
+        if !send.to.is_empty()
+            && let (Some(item), Some(line)) = (item, self.desk.threads.line_mut(thread))
+        {
+            // At most the line's cap of messages waits behind the one at work.
+            let over = line.named.len().saturating_sub(DESK_QUEUED_MAX);
+            line.named.drain(..over);
+            line.named.push(item);
+            self.desk.threads.line_changed(thread);
+        }
         // A message spoken in talk mode, from a window or a phone, is voice
         // used; a dictation that only filled a box is counted by the daemon.
         if send.spoken {

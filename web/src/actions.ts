@@ -105,7 +105,7 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
-import { botBox, boxOf, conversationBot, EMPTY_BOX, givenBack, startBox, type ThreadStart } from "./deskBoxes";
+import { botBox, boxOf, conversationBot, EMPTY_BOX, givenBack, stoppedBox, withStopped, type ThreadStart } from "./deskBoxes";
 import { moveTray } from "./deskComposer";
 import { conversationRow } from "./talkLines";
 import { deskThread, deskThreadNow } from "./deskFront";
@@ -3552,8 +3552,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * before any typed since, its files held there as a taken-back post's are, and only then is the core told the box
      * holds them (`stop_taken`): until it hears so, an answer lost on the way included, the message stays in the thread.
      * A thread that leaves with that message gives its words, and what its own box held after them, to the box it was
-     * written in: `written` for a window with a box of its own, else the new thread's under the message it started from,
-     * or its bot's. Resolves to whether the thread leaves.
+     * written in: `written` for a window with a box of its own, else `stoppedBox`'s. Resolves to whether the thread leaves.
      */
     async deskStop(thread: number, written?: string): Promise<boolean> {
       // Read before the press goes: a thread that leaves takes its row with it.
@@ -3566,24 +3565,22 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const { back, item, thread_leaves: leaves = false } = answer.value;
       if (!back) return false;
       const own = boxOf(useShellStore.getState().deskThreads, thread);
-      const start = row?.origin?.asked_in === "thread" ? { conversation: row.origin.conversation, item: row.origin.item } : null;
-      const key = !leaves ? own : (written ?? (start ? startBox(start) : botBox(row?.bot ?? DEFAULT_BOT)));
+      const place = stoppedBox(own, leaves, row?.origin, row?.bot ?? DEFAULT_BOT);
+      const key = leaves && written !== undefined ? written : place.key;
+      const there = ui().deskBoxes[key] ?? EMPTY_BOX;
+      const typed = key === own ? EMPTY_BOX : (ui().deskBoxes[own] ?? EMPTY_BOX);
       if (key !== own) {
-        const typed = ui().deskBoxes[own] ?? EMPTY_BOX;
-        const there = ui().deskBoxes[key] ?? EMPTY_BOX;
-        ui().setDeskBox(key, { draft: givenBack(there.draft, typed.draft, "before"), kept: [...typed.kept, ...there.kept] });
         ui().setDeskBox(own, { draft: EMPTY_BOX.draft, kept: [] });
         moveTray(own, key);
       }
-      const now = ui().deskBoxes[key] ?? EMPTY_BOX;
-      ui().setDeskBox(key, { draft: givenBack(now.draft, back, "before"), kept: [...back.kept, ...now.kept] });
+      ui().setDeskBox(key, { draft: withStopped(there.draft, typed.draft, back), kept: [...back.kept, ...typed.kept, ...there.kept] });
       if (item !== undefined) {
         void callDeskThreads({ stop_taken: { thread, item } }).then((taken) => {
           if (!taken.ok) useShellStore.getState().noteDiagnostic(`desk thread stop taken: ${taken.code}`);
         });
       }
       if (leaves && ui().deskRoom.thread === thread) {
-        if (start) this.openDeskStart(start);
+        if (place.start) this.openDeskStart(place.start);
         else this.deskCloseSession();
       }
       return leaves;

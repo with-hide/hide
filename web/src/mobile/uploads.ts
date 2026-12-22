@@ -69,12 +69,6 @@ type Upload = { id: string; stage: string; bytes: Uint8Array; chunks: number; ne
 
 let sender: (message: PhoneMessage) => boolean = () => false;
 const held = new Map<string, Uint8Array>();
-type SentFile = { stage: string; name: string; bytes: Uint8Array; kind: ComposerFile["kind"]; thumb: string | null };
-/**
- * The files bot messages took from this page, oldest first, for ■ to put back in the box (`returnFiles`): the computer keeps a sent
- * file and sends none back. At most one full message's bytes (`BATCH_BYTES`), past which the oldest go.
- */
-let sentFiles: SentFile[] = [];
 /** The stage each file was uploaded under on this connection. */
 const stages = new Map<string, string>();
 let active: Upload | null = null;
@@ -371,11 +365,7 @@ export function filesTaken(ids: readonly string[]): void {
     const bytes = held.get(file.id);
     if (!ids.includes(file.id) || !stage) continue;
     keepSent(stage, file.name, file.kind === "photo" && bytes ? new Blob([bytes as BlobPart], { type: "image/jpeg" }) : null);
-    // An agent's reply is never given back.
-    if (bytes && file.box !== REPLY_BAR) sentFiles.push({ stage, name: file.name, bytes, kind: file.kind, thumb: file.thumb });
   }
-  let over = sentFiles.reduce((total, file) => total + file.bytes.length, -BATCH_BYTES);
-  while (over > 0) over -= sentFiles.shift()!.bytes.length;
   for (const id of ids) {
     held.delete(id);
     stages.delete(id);
@@ -383,35 +373,6 @@ export function filesTaken(ids: readonly string[]): void {
   const boxes = new Set(files().flatMap((file) => (ids.includes(file.id) ? [file.box] : [])));
   patch({ files: files().filter((file) => !ids.includes(file.id)) });
   for (const box of boxes) if (filesIn(box).length === 0) say(box, null);
-}
-
-/**
- * Puts the files of a message ■ gave back into `box`, before its own, and uploads them again; `from` is the box of a thread that
- * leaves with that message, whose files follow them there. `stored` are the names the computer kept them under. All or none: false,
- * with nothing changed, when this page does not hold one of them (sent from another screen or before a reload) or the box would hold
- * more than a message takes.
- */
-export function returnFiles(box: string, stored: readonly (string | undefined)[], from: string = box): boolean {
-  // A stored name is its stage, a UUID, then `-` and the file's own.
-  const back = stored.map((name) => sentFiles.find((file) => name?.startsWith(`${file.stage}-`)));
-  const whole = back.filter((file) => file !== undefined);
-  if (whole.length !== back.length) return false;
-  const own = from === box ? filesIn(box) : [...filesIn(from), ...filesIn(box)];
-  const added = whole.reduce((total, file) => total + file.bytes.length, 0);
-  const bytes = (list: readonly ComposerFile[]) => list.reduce((total, file) => total + file.size, added);
-  if (whole.length > 0 && (whole.length + own.length > MAX_FILES || bytes(own) > BATCH_BYTES || bytes(files()) > HELD_BYTES)) return false;
-  sentFiles = sentFiles.filter((file) => !whole.includes(file));
-  if (from !== box) moveFiles(from, box);
-  const put = whole.map((file): ComposerFile => {
-    fileCounter += 1;
-    const id = `file-${fileCounter}`;
-    held.set(id, file.bytes);
-    return { id, box, name: file.name, size: file.bytes.length, kind: file.kind, thumb: file.thumb, state: "uploading", sent: 0, reason: null };
-  });
-  const moved = new Set(own.map((file) => file.id));
-  patch({ files: [...files().filter((file) => !moved.has(file.id)), ...put, ...own.map((file) => ({ ...file, box }))] });
-  pump();
-  return true;
 }
 
 /**
@@ -425,7 +386,6 @@ export function forgetUploads(): void {
   cancels.length = 0;
   held.clear();
   stages.clear();
-  sentFiles = [];
 }
 
 /** Forgets what this module holds; for tests. */

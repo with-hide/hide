@@ -3197,6 +3197,45 @@ mod tests {
         )));
     }
 
+    /// A box holds `@마케팅` as words alone, so a message that picked a bot
+    /// stays where it is when ■ stops it, in a thread that bot leads and in
+    /// one another bot leads, however long it waited; the message after it
+    /// goes back as any other.
+    #[test]
+    fn a_stopped_message_that_picked_a_bot_stays_and_the_one_after_it_goes_back() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = bots(root.path());
+        let stopped = |runtime: &mut Runtime, thread: u64| {
+            call(runtime, json!({"stop": {"thread": thread}})).unwrap()["back"].clone()
+        };
+        let led = json!({"send": {"bot": "hide", "start": "new", "text": "@마케팅 소개 써 줘", "intent": "a", "to": ["b1"]}});
+        call(&mut runtime, led).unwrap();
+        let led = sent(&received).thread;
+        assert_eq!(stopped(&mut runtime, led), Value::Null);
+
+        call(
+            &mut runtime,
+            json!({"send": {"text": "변경 내역 정리해 줘"}}),
+        )
+        .unwrap();
+        let post = sent(&received);
+        let thread = post.thread;
+        for send in [
+            json!({"thread": thread, "text": "@Hide @마케팅 같이 봐 줘", "to": ["hide", "b1"]}),
+            json!({"thread": thread, "text": "그다음 말"}),
+        ] {
+            call(&mut runtime, json!({ "send": send })).unwrap();
+        }
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        said(&mut runtime, seat, post.tag, "정리했어요.");
+        runtime.desk_dispatch();
+        assert_eq!(stopped(&mut runtime, thread), Value::Null);
+        let tag = runtime.desk_turn_tag(seat).unwrap();
+        said(&mut runtime, seat, tag, "");
+        runtime.desk_queued_resume(thread);
+        assert_eq!(stopped(&mut runtime, thread)["text"], "그다음 말");
+    }
+
     /// PRD 3, 화면 7, and the Conductor's rule for the guest's seat: the
     /// person's `@마케팅` in a thread brings 마케팅 in as its guest, handed
     /// what the thread said before; its reply joins the thread as its own;

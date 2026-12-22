@@ -2415,6 +2415,7 @@ it.each([
   ["its turn runs", () => started(12, 3, { state: "thinking", answering: true }), [], true, true],
   ["its turn waits on a card", () => started(12, 3, { state: "asking", answering: true }), [CARD], true, true],
   ["another device's bot works", () => buildLed({ state: "thinking", participants: [{ bot: BUILD.id, role: "lead", state: "thinking" }] }), [], true, true],
+  ["another device's bot works there while that device is away", () => buildLed({ state: "waiting", participants: [{ bot: BUILD.id, role: "lead", state: "thinking" }], reconnecting: { device_id: BUILD.device_id, device: BUILD.device } }), [], true, false],
   ["it asked and rests", () => started(12, 3, { state: "asking" }), [], true, false],
   ["the computer takes no stop", () => started(12, 3, { state: "thinking", answering: true }), [], undefined, false],
 ] as const)("shows ■ beside send as the desktop does while %s", async (_, row, items, bot_stop, stands) => {

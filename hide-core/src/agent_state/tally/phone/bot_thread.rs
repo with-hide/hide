@@ -1032,26 +1032,19 @@ impl PhoneThreadList {
     }
 }
 
-/// What ■ gave back to the phone that pressed it (`DeskThreadStopped`): the
-/// words and the files by the names Hide kept them under, never a path. A
-/// message with a chip of the desktop's (a session, a project, a thread) is
-/// given as none: the phone's box holds words alone, so it could not send
-/// the chip again, and one the phone never says it holds stays in the
-/// conversation.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// What ■ gave back to the phone that pressed it (`DeskThreadStopped`): a
+/// message's words. One with a file or a chip of the desktop's (a session, a
+/// project, a thread) is given as none: the phone's box holds words alone,
+/// so it could not send the rest again, and a message the phone never says
+/// it holds stays in the conversation.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PhoneThreadStopped {
-    pub back: Option<PhoneGivenBack>,
+    pub back: Option<String>,
     /// The message, which `stop_taken` names; none with no `back`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item: Option<u64>,
     #[serde(skip_serializing_if = "is_false")]
     pub thread_leaves: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct PhoneGivenBack {
-    pub text: String,
-    pub files: Vec<PhoneFile>,
 }
 
 impl PhoneThreadStopped {
@@ -1071,29 +1064,15 @@ impl PhoneThreadStopped {
             mentions: Vec<DeskMention>,
             kept: Vec<FileIn>,
         }
-        let StoppedIn {
-            back,
-            item,
-            thread_leaves,
-        } = serde_json::from_value(stopped)?;
-        Ok(
-            match back.filter(|back| back.mentions.is_empty() && pathless(&back.text) == back.text)
-            {
-                Some(back) => Self {
-                    back: Some(PhoneGivenBack {
-                        text: back.text,
-                        files: back.kept.into_iter().map(PhoneFile::from).collect(),
-                    }),
-                    item,
-                    thread_leaves,
-                },
-                None => Self {
-                    back: None,
-                    item: None,
-                    thread_leaves: false,
-                },
-            },
-        )
+        let stopped: StoppedIn = serde_json::from_value(stopped)?;
+        let words = stopped.back.filter(|back| {
+            back.mentions.is_empty() && back.kept.is_empty() && pathless(&back.text) == back.text
+        });
+        Ok(words.map_or_else(Self::default, |back| Self {
+            back: Some(back.text),
+            item: stopped.item,
+            thread_leaves: stopped.thread_leaves,
+        }))
     }
 }
 

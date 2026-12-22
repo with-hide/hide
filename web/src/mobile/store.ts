@@ -1075,10 +1075,10 @@ export function threadLeft(bot: string, thread: number, item: number | null): vo
   });
 }
 
-/** The page open over `bot`'s conversation gives way to it, which back then leaves rather than opens again. */
+/** The page open over `bot`'s conversation gives way to it, a step back to where it was opened from there, so back never walks in circles. */
 function toTalk(state: PhoneState, bot: string): Partial<PhoneState> {
-  const trail = state.backTrail.at(-1)?.kind === "bot" ? state.backTrail.slice(0, -1) : state.backTrail;
-  return { ...placeFields(state, { kind: "bot", id: bot }), backTrail: trail };
+  const at = state.backTrail.findLastIndex((place) => place.kind === "bot" && place.id === bot);
+  return { ...placeFields(state, { kind: "bot", id: bot }), backTrail: at < 0 ? state.backTrail : state.backTrail.slice(0, at) };
 }
 
 /** Opens the bot's threads, from the pill of its conversation. */
@@ -1132,6 +1132,11 @@ export function closeBot(): void {
 }
 
 const NO_DRAFT: BotDraft = { text: "" };
+
+/** What two boxes hold as one, `first`'s words before `then`'s. */
+export function joinedDraft(first: BotDraft | undefined, then: BotDraft | undefined): BotDraft {
+  return { text: [first?.text, then?.text].filter(Boolean).join("\n"), quote: first?.quote ?? then?.quote, next: first?.next ?? then?.next, bots: [...(first?.bots ?? []), ...(then?.bots ?? [])] };
+}
 
 /** Changes what box `box` holds; one left with nothing is let go, so a new thread cleared leaves no line. */
 export function setBotDraft(box: string, change: Partial<BotDraft>): void {

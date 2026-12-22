@@ -13,15 +13,16 @@ import { translate } from "../i18n/translator";
 import { keepAnswered } from "../answeredHere";
 import { answeredElsewhere } from "../components/desk/post-menu";
 import { answeredThread } from "../deskQuote";
-import { givenBack, startBox, type BotPick, type ThreadStart } from "../deskBoxes";
+import { startBox, stoppedBox, withStopped, type BotPick, type DeskDraft, type ThreadStart } from "../deskBoxes";
 import { outgoing } from "../deskComposer";
 import type { TalkMoreAnswer } from "../components/desk/bot-talk";
 import { keepThreadWindow } from "../threadHistory";
 import type { DeskAgentId } from "../snapshot";
 import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, PhoneThreadStopped, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
-import { heldRow, patch, setBotDraft, startSent, threadLeft, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
-import { dropFilesOf, filesTaken, moveFiles, replyFiles, returnFiles, reuploadFiles } from "./uploads";
+import { keepWords } from "./keptBoxes";
+import { heldRow, joinedDraft, patch, setBotDraft, startSent, threadLeft, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
+import { dropFilesOf, filesTaken, moveFiles, replyFiles, reuploadFiles } from "./uploads";
 
 type Send = (message: PhoneMessage) => boolean;
 
@@ -68,8 +69,8 @@ type Waiting =
   | { kind: "more"; settle: (answer: TalkMoreAnswer) => void }
   /** ■ on a thread's turn, with the row it had then: a thread that leaves takes its row with it. */
   | { kind: "stop"; thread: number; row: PhoneThreadRow | null }
-  /** The word that this phone's box holds what ■ gave back: unanswered, the message stays in the conversation too. */
-  | { kind: "stop_taken" }
+  /** The word that this phone's box holds what ■ gave back: unanswered, the message stays in the conversation too. `left`: the thread leaves with it, for `start`'s page or its bot's. */
+  | { kind: "stop_taken"; thread: number; left: { bot: string; start: ThreadStart | null } | null }
   /** An answer to approval card `id` of a thread, whose page says how it was answered. */
   | { kind: "approval"; thread: number; id: number }
   /** Whether the core took the new thread's press `sent`, by its intent alone; `then` is what was pressed since, sent once it did not. */
@@ -338,17 +339,12 @@ function accepted(from: BotBox, box: string, sent: Unanswered, thread: number | 
     const to = boxKey({ kind: "reply", thread });
     const left = usePhone.getState().botDrafts[box];
     if (left) {
-      setBotDraft(to, joined(usePhone.getState().botDrafts[to], left));
+      setBotDraft(to, joinedDraft(usePhone.getState().botDrafts[to], left));
       setBotDraft(box, EMPTIED);
     }
     moveFiles(box, to);
   }
   startSent(from.bot, from.start.item, thread);
-}
-
-/** What two boxes hold as one, `first`'s words before `then`'s. */
-function joined(first: BotDraft | undefined, then: BotDraft | undefined): BotDraft {
-  return { text: [first?.text, then?.text].filter(Boolean).join("\n"), quote: first?.quote ?? then?.quote, next: first?.next ?? then?.next, bots: [...(first?.bots ?? []), ...(then?.bots ?? [])] };
 }
 
 const EMPTIED = { text: "", quote: undefined, next: undefined, bots: undefined };
@@ -416,40 +412,37 @@ function threadBoxKey(thread: number): string {
 }
 
 /**
- * Puts the message ■ gave back into its box, its words before any written since and its files with them, and only then tells the
- * computer so (`stop_taken`), which until then keeps it in the conversation: an answer lost on its way loses nothing. A thread that
- * leaves with that message gives its words, and what its own box held after them, to the box it was written in, the new thread's
- * under the message it started from or its bot's, whose page takes the place of the thread's, as on the desktop (`deskStop`). A
- * message this phone's box could not hold and send again whole, one too long for it or with a file this page did not send, is not
- * taken and stays with its end line.
+ * Puts the message ■ gave back into the box the desktop would (`stoppedBox`), before any words written since, and only then tells the
+ * computer so (`stop_taken`), which until then keeps it in the conversation: an answer lost on its way loses nothing. The words are
+ * on this phone first (`keepWords`), since its page may be loaded again at any time; where they cannot be, and for a message too long
+ * for the phone to send again, nothing is taken and it stays with its end line.
  */
-function takeBack(thread: number, row: PhoneThreadRow | null, stopped: PhoneThreadStopped): void {
-  const { back, item, thread_leaves: leaves = false } = stopped;
-  if (!back || item === undefined) return;
+async function takeBack(thread: number, row: PhoneThreadRow | null, { back, item, thread_leaves: leaves = false }: PhoneThreadStopped): Promise<void> {
+  if (back === null || item === undefined || (leaves && !row) || !botSendFits({ kind: "reply", thread }, back)) return;
   const own = threadBoxKey(thread);
-  const bot = row?.bot ?? usePhone.getState().botOpen;
-  if (leaves && bot === null) return;
-  const start = leaves && row?.origin?.asked_in === "thread" ? { conversation: row.origin.conversation, item: row.origin.item } : null;
-  const to: BotBox = !leaves ? { kind: "reply", thread } : start ? { kind: "start", bot: bot!, start } : { kind: "talk", bot: bot! };
-  const box = leaves ? boxKey(to) : own;
-  if (!botSendFits(to, back.text, back.files.length)) return;
-  const drafts = usePhone.getState().botDrafts;
-  // A send whose answer was lost is this message, taken after all: its words still stand in the box, and its key makes no other.
-  const kept = unansweredKey(box);
-  const lost = unanswered.get(kept);
-  const same = lost !== undefined && lost.text === back.text && lost.files.length === back.files.length;
-  const stands = same && lost.draft === drafts[box] && takenParts(lost, drafts[box], usePhone.getState().files).files.length === lost.files.length;
-  if (!returnFiles(box, stands ? [] : back.files.map((file) => file.stored), own)) return;
-  if (same) unanswered.delete(kept);
-  const typed = box === own ? drafts[box] : joined(drafts[own], drafts[box]);
-  const words = stands ? typed?.text ?? "" : givenBack({ text: typed?.text ?? "", mentions: [] }, { text: back.text, mentions: [] }, "before").text;
-  if (box !== own) setBotDraft(own, EMPTIED);
-  setBotDraft(box, { ...typed, text: words });
-  call(requestId(), { stop_taken: { thread, item } }, { kind: "stop_taken" });
-  if (!leaves) return;
-  dropRow(thread);
-  threadLeft(bot!, thread, start?.item ?? null);
+  const { key: box, start } = stoppedBox(own, leaves, row?.origin, row?.bot ?? "");
+  // A send whose answer was lost is this message, taken after all: its key would send no other, and its words still stand in the box.
+  const lost = unanswered.get(unansweredKey(box));
+  const same = lost?.text.trim() === back && lost.files.length === 0;
+  if (same) unanswered.delete(unansweredKey(box));
+  const given = (): BotDraft => {
+    const drafts = usePhone.getState().botDrafts;
+    const there = same && drafts[box] === lost.draft ? undefined : drafts[box];
+    const typed = box === own ? undefined : drafts[own];
+    const { text, mentions } = withStopped(wordsOf(there), wordsOf(typed), { text: back, mentions: [] });
+    return { ...joinedDraft(typed, there), text, bots: mentions.filter((one) => one.kind === "bot") };
+  };
+  if (!(await keepWords(box, given()))) return;
+  const draft = given();
+  if (box !== own) {
+    setBotDraft(own, EMPTIED);
+    moveFiles(own, box);
+  }
+  setBotDraft(box, draft);
+  call(requestId(), { stop_taken: { thread, item } }, { kind: "stop_taken", thread, left: leaves ? { bot: row!.bot, start } : null });
 }
+
+const wordsOf = (draft: BotDraft | undefined): DeskDraft => ({ text: draft?.text ?? "", mentions: [...(draft?.bots ?? [])] });
 
 /**
  * The answer to approval card `id` of thread `thread`, the desktop's own `desk_approval`: one of the agent's options by id, or
@@ -549,12 +542,16 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       return;
     }
     case "topic":
-    case "stop_taken":
       return;
+    case "stop_taken":
+      if (!frame.ok || !pending.left) return;
+      dropRow(pending.thread);
+      return threadLeft(pending.left.bot, pending.thread, pending.left.start?.item ?? null);
     case "stop":
       patch({ botStopping: null });
       if (!frame.ok) return patch({ botRefusal: { box: threadBoxKey(pending.thread), code: frame.code ?? "failed" } });
-      return takeBack(pending.thread, pending.row, frame.value as PhoneThreadStopped);
+      void takeBack(pending.thread, pending.row, frame.value as PhoneThreadStopped);
+      return;
     case "approval":
       if (!frame.ok && frame.code !== "approval_unknown") return patch({ botRefusal: { box: cardBox(pending.thread, pending.id), code: frame.code ?? "failed" } });
       readThread(pending.thread);
