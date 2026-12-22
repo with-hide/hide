@@ -40,6 +40,12 @@ impl Flight {
         number > self.heard.load(Ordering::Acquire)
     }
 
+    /// Whether every write handed over has returned.
+    #[cfg(test)]
+    pub fn all_returned(&self) -> bool {
+        self.waiting.load(Ordering::Acquire) == 0
+    }
+
     pub fn in_doubt(&self) -> bool {
         self.waiting.load(Ordering::Acquire) > 0
             || self.unheard(self.written.load(Ordering::Acquire))

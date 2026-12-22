@@ -1783,7 +1783,9 @@ fn a_node_logs_the_answers_its_holder_refused_with_the_pane_and_keeps_the_sessio
     let home = Home::new();
     let mut burst = b"\x1b]11;?\x07".repeat(6000);
     burst.extend_from_slice(b"asked");
-    let script = crate::support::Script::new(&home, vec![b"ready".to_vec(), burst]);
+    // The first question's answer waits from before the burst, so the burst's
+    // refusals are one run (`queues::first_question`).
+    let script = crate::support::Script::new(&home, vec![crate::queues::first_question(), burst]);
     let release: OsString = home.path().join("release").into();
     let holder = script.start_with(&home, &[(crate::support::HOLD_WRITES, &release)]);
     let transport = open_holder("q1", &holder.socket, None).unwrap();
@@ -1798,6 +1800,24 @@ fn a_node_logs_the_answers_its_holder_refused_with_the_pane_and_keeps_the_sessio
             }
         }
     });
+    let mut text = Vec::new();
+    let mut drawn_until = |needle: &str| {
+        let deadline = Instant::now() + HANG_LIMIT;
+        while !text_of(&text).contains(needle) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match frames
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("{needle:?} was never drawn"))
+            {
+                SessionEvent::Frame { bytes, .. } => text.extend_from_slice(&bytes),
+                SessionEvent::Clipboard { .. } => {}
+                SessionEvent::Ended { category, message } => {
+                    panic!("the session ended ({category}): {message}")
+                }
+            }
+        }
+    };
+    drawn_until("ready");
     script.go(1);
     let refused = wait_diagnostic("pane_holder.answers_refused", |record| {
         record["pane_id"] == "q1"
@@ -1809,21 +1829,7 @@ fn a_node_logs_the_answers_its_holder_refused_with_the_pane_and_keeps_the_sessio
     );
     // The session read past the notice: the burst's end is drawn, and the
     // session did not end.
-    let mut text = Vec::new();
-    let deadline = Instant::now() + HANG_LIMIT;
-    while !text_of(&text).contains("asked") {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match frames
-            .recv_timeout(left)
-            .expect("the burst's end was never drawn")
-        {
-            SessionEvent::Frame { bytes, .. } => text.extend_from_slice(&bytes),
-            SessionEvent::Clipboard { .. } => {}
-            SessionEvent::Ended { category, message } => {
-                panic!("the session ended ({category}): {message}")
-            }
-        }
-    }
+    drawn_until("asked");
 }
 
 /// An unattached pane whose program exits on its own is still told to

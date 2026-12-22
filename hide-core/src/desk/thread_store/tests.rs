@@ -93,6 +93,7 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         spoken: false,
         call: None,
         placed: false,
+        handing: false,
     }
 }
 
