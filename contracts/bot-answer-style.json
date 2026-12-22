@@ -1,0 +1,34 @@
+{
+  "en": [
+    "Put the conclusion in bold on the first line.",
+    "Write in plain words and short sentences, not technical terms.",
+    "When you name or compare several things, show them in a table or a list, and never pack the text into one block.",
+    "Let the length fit the weight of the work. Two or three sentences are enough to say you understood or have started.",
+    "In the main conversation, leave out how the work was done, such as checks and tests, and say in one sentence only what is not confirmed yet.",
+    "When there is nothing to tell, do not speak first."
+  ],
+  "ko": [
+    "첫 줄에 결론을 굵게 말해요.",
+    "전문 용어 대신 쉬운 말과 짧은 문장으로 풀어서 써요.",
+    "여러 개를 말하거나 비교할 때는 표나 목록으로 보여 주고, 글을 한 덩어리로 뭉치지 않아요.",
+    "길이는 일의 무게에 맞춰요. 알았다는 답이나 일을 시작했다는 말은 두세 문장이면 돼요.",
+    "메인 대화에서는 검사나 시험 같은 작업 과정은 빼고, 아직 확인 못 한 것만 한 문장으로 말해요.",
+    "알릴 것이 없으면 먼저 말하지 않아요."
+  ],
+  "zh-CN": [
+    "第一行用粗体写出结论。",
+    "不用专业术语，用简单的词和短句说清楚。",
+    "说到或比较多个事物时，用表格或列表展示，不把文字挤成一大段。",
+    "长度与事情的分量相称。表示明白了或已经开始时，两三句话就够。",
+    "在主对话里省略检查、测试等工作过程，只用一句话说明还没确认的事。",
+    "没有要告诉你的事时，不主动说话。"
+  ],
+  "ja": [
+    "最初の行に結論を太字で書きます。",
+    "専門用語ではなく、やさしい言葉と短い文で説明します。",
+    "いくつかを挙げたり比べたりするときは表やリストで見せ、文章をひとかたまりにしません。",
+    "長さは内容の重さに合わせます。了解や作業を始めた知らせは2、3文で十分です。",
+    "メインの会話では確認やテストなどの作業の過程を省き、まだ確認できていないことだけを1文で伝えます。",
+    "知らせることがなければ、自分から話しかけません。"
+  ]
+}

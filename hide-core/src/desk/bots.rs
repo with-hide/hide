@@ -134,6 +134,12 @@ pub(crate) struct Bot {
     pub project: Option<BotProject>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub words: String,
+    /// How it answers (`답변 스타일`, mission-181): the operator's own words,
+    /// added to the default its sessions are told and winning where they
+    /// differ; empty is the default alone, as a book an older Hide wrote
+    /// reads. Only this bot is told it, never another or the `@` menu.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub answer_style: String,
     #[serde(default)]
     pub memory: bool,
     /// How many times bots may call each other in a talk that starts in its
@@ -201,6 +207,7 @@ impl Bot {
             Some(self.id.as_str()),
             Some(self.name.as_str()),
             Some(self.words.as_str()),
+            Some(self.answer_style.as_str()),
             self.model.as_deref(),
             self.effort.as_deref(),
             self.profile.as_deref(),
@@ -483,6 +490,7 @@ impl BotList {
                 selection: DeskSelection::default(),
                 project: None,
                 words: String::new(),
+                answer_style: String::new(),
                 memory: false,
                 talk_limit: None,
                 at_ms: 0,
@@ -568,8 +576,10 @@ impl BotList {
                     bot.id.clone()
                 };
             }
-            if bot.words.len() > DESK_BOT_WORDS_BYTES {
-                bot.words = crate::desk::cut_text(&bot.words, DESK_BOT_WORDS_BYTES);
+            for words in [&mut bot.words, &mut bot.answer_style] {
+                if words.len() > DESK_BOT_WORDS_BYTES {
+                    *words = crate::desk::cut_text(words, DESK_BOT_WORDS_BYTES);
+                }
             }
         }
         let mut live = 0;

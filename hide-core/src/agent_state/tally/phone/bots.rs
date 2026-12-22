@@ -771,6 +771,7 @@ mod tests {
                 gone: false,
             }),
             words: "secret words".into(),
+            answer_style: "secret style".into(),
             memory: true,
             memory_problem: None,
             threads: 1,

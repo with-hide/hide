@@ -194,6 +194,13 @@ fn a_bot_is_made_with_its_settings_and_each_cap_refuses_with_its_code() {
     assert_eq!(
         refused(
             &mut runtime,
+            json!({"name": "Long", "answer_style": "x".repeat(8 * 1024 + 1)})
+        ),
+        "desk_bot_words_long"
+    );
+    assert_eq!(
+        refused(
+            &mut runtime,
             json!({"name": "Long", "model": "m".repeat(129)})
         ),
         "desk_bot_value_long"
@@ -203,7 +210,8 @@ fn a_bot_is_made_with_its_settings_and_each_cap_refuses_with_its_code() {
     let made = make(
         &mut runtime,
         json!({"name": " Reviewer ", "agent": "codex", "model": "gpt-5",
-            "words": "Answer in English.", "memory": false}),
+            "words": "Answer in English.", "answer_style": " Speak casually.\n",
+            "memory": false}),
     );
     assert_eq!(made, Ok(json!({"bot": "b1"})));
     let listed = bots(&runtime);
@@ -243,6 +251,10 @@ fn a_bot_is_made_with_its_settings_and_each_cap_refuses_with_its_code() {
     let read = bots(&runtime);
     assert_eq!(read.len(), 32);
     assert_eq!(read[1]["words"], "Answer in English.");
+    assert_eq!(
+        (&read[0]["answer_style"], &read[1]["answer_style"]),
+        (&json!(""), &json!("Speak casually."))
+    );
 }
 
 #[test]
@@ -308,7 +320,8 @@ fn the_bound_a_change_is_checked_against_covers_what_the_list_writes() {
     let awkward = "\"\\\u{1}\n가😀".repeat(500);
     make(
         &mut runtime,
-        json!({"name": "\"quoted\"\\", "words": awkward, "model": "\u{1}".repeat(128)}),
+        json!({"name": "\"quoted\"\\", "words": awkward, "answer_style": awkward,
+            "model": "\u{1}".repeat(128)}),
     )
     .unwrap();
     let list = &mut runtime.desk.bots.list;
@@ -1064,7 +1077,8 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
         guard.desk.stored.settings.threads_cap = Some(AdapterId::all().count() as u16 + 2);
         make(
             &mut guard,
-            json!({"name": "Writer", "words": "Keep it short.", "memory": true}),
+            json!({"name": "Writer", "words": "Keep it short.",
+                "answer_style": "Speak casually.", "memory": true}),
         )
         .unwrap();
     }
@@ -1102,6 +1116,7 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
         assert_eq!(send.bot.made.as_deref(), Some("b1"));
         assert_eq!(send.bot.brief.name.as_deref(), Some("Writer"));
         assert_eq!(send.bot.brief.words, "Keep it short.");
+        assert_eq!(send.bot.brief.answer_style, "Speak casually.");
         let read = send.bot.memory.clone().expect("its Memory is on");
         assert_eq!(read.memory, memory);
     }
@@ -1130,7 +1145,8 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
     let send = sent(&received);
     assert_eq!(send.bot.made, None);
     // Hide's own brief adds nothing of its own, and names the other bot it
-    // can call with its role (PRD bot-to-bot-talk 4).
+    // can call with its role (PRD bot-to-bot-talk 4), never with how that
+    // one answers (mission-181 decision 1).
     assert_eq!(
         send.bot.brief,
         hide_desk::BotBrief {
