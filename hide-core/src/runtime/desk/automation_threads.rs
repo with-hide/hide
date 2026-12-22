@@ -193,6 +193,13 @@ impl Runtime {
         if self.desk_posts() != DeskPosts::On {
             return Err("desk_off");
         }
+        // A list that cannot be read says no bot and no thread is gone.
+        if self.desk.bots.unreadable.is_some() {
+            return Err("desk_bots_unreadable");
+        }
+        if self.desk.threads.unreadable() {
+            return Err("desk_threads_unreadable");
+        }
         // A run that found something returns to the bot's conversation,
         // which a bot never talked to has not made yet.
         let named = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();

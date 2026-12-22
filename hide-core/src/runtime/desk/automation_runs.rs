@@ -596,6 +596,41 @@ fn threads_that_cannot_be_read_are_no_deleted_ones_to_a_run() {
     assert_eq!(ask["question"], "time to stretch", "{ask}");
 }
 
+/// A time that comes while the threads or the bots cannot be read fails and
+/// names it, and its automation keeps its thread and stays on.
+#[test]
+fn a_run_begun_while_a_list_cannot_be_read_fails_and_its_automation_stays() {
+    for bots in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (mut work, [_, id]) = put_off(root.path(), true);
+        work.core().desk_bots_save();
+        work.core().desk.threads.test_saved();
+        let (file, code) = if bots {
+            let store = hide_kit::layout::desk_bots_store(&root.path().join("state"));
+            (store, "desk_bots_unreadable")
+        } else {
+            let dir = work.core().desk.threads.dir().unwrap();
+            let index = hide_kit::layout::desk_threads_index(&dir);
+            (index, "desk_threads_unreadable")
+        };
+        assert!(file.exists(), "{file:?}");
+        std::fs::write(&file, b"{").unwrap();
+        work.start_again(root.path());
+        work.run(&id);
+        work.tick();
+        let shown = show(&mut work.core(), &id);
+        let run = &shown["records"][0];
+        assert_eq!(
+            (&run["state"], &run["reason"], &shown["paused"]),
+            (&json!("failed"), &json!(code), &Value::Null),
+            "{shown}"
+        );
+        let book = work.core().automation_book();
+        let automation = book.iter().find(|automation| automation.id == id);
+        assert_eq!(automation.unwrap().bot_run.thread, Some(1));
+    }
+}
+
 /// The operator's answer to a run's question, refused for the agent's
 /// sign-in, waits with the thread: the run did not finish, and its automation
 /// stops for the sign-in, as a run refused at its start does.
