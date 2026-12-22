@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { openProject, openWorktree, withControl } from "./daemon-actions";
+import { agentIn, openProject, openWorktree, withControl } from "./daemon-actions";
 import { startEngine, startFixture } from "./engine-fixture";
 import { labelAgentPane, startAgentInProject } from "./fixture-agents";
 import { startHided, type Daemon } from "./hided-fixture";
@@ -354,8 +354,10 @@ test("⌘K goes on with what the operator last asked, never the session in front
   try {
     daemon = await startHided(engine, "cmdk-continue");
     const [one, two] = engine.panes;
-    await labelAgentPane(engine, daemon, one, { task: "먼저 시킨 일", at: Date.now() - 20 * 60_000 });
-    await labelAgentPane(engine, daemon, two, { task: "나중에 시킨 일", at: Date.now() - 5 * 60_000 });
+    const at = new Map([[one, Date.now() - 20 * 60_000], [two, Date.now() - 5 * 60_000]]);
+    await labelAgentPane(engine, daemon, one, { task: "먼저 시킨 일", at: at.get(one)! });
+    await labelAgentPane(engine, daemon, two, { task: "나중에 시킨 일", at: at.get(two)! });
+    await withControl(daemon, (control) => control.until((rest) => [...at].every(([pane, asked]) => agentIn(rest, pane)?.request?.request?.at_unix_ms === asked) || undefined, "both sessions' requests read"));
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     await focusAgent(page, two);
@@ -363,7 +365,7 @@ test("⌘K goes on with what the operator last asked, never the session in front
     await openSearch(page);
     const recent = page.locator('[data-palette-group="recent"]');
     const asked = () => recent.locator("[data-palette-row]").evaluateAll((all) => all.map((row) => row.getAttribute("data-palette-row")));
-    await expect.poll(asked, { timeout: 30_000 }).toEqual([`agent:${one}`]);
+    await expect.poll(asked).toEqual([`agent:${one}`]);
     await expect(recent.locator("[cmdk-group-heading]")).toHaveText(/^Continue\s*Last asked first$/);
     await expect(recent.locator("[data-palette-row]")).toContainText("20m");
     const lastCommand = page.locator('[data-palette-group="commands"] [data-palette-row]').last();
