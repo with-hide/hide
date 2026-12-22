@@ -918,21 +918,14 @@ impl Runtime {
         })
     }
 
-    /// The time the run whose result thread `thread` returns went for,
-    /// from its report (`Report::due_unix_ms`): runs of one bot that went
-    /// for the same time return to its main bot together (round-3 decision
-    /// 9, `results.rs`). None for a run by hand. The newest report of the
-    /// automations that wake the thread, since its result is drawn once its
-    /// run ended.
-    pub(super) fn automation_run_due(&self, thread: u64) -> Option<u64> {
-        self.automations
-            .book
-            .automations
-            .iter()
-            .filter(|automation| automation.bot_run.thread == Some(thread))
-            .filter_map(|automation| automation.bot_run.outcomes.last.as_ref())
-            .max_by_key(|last| last.at_unix_ms)?
-            .due_unix_ms
+    /// The time the last run of automation `id` went for, from its report
+    /// (`Report::due_unix_ms`): runs of one bot that went for the same time
+    /// return to its main bot together (round-3 decision 9, `results.rs`).
+    /// None for a run by hand. A result is drawn once its run ended, and
+    /// returned before its automation's next one.
+    pub(super) fn automation_run_due(&self, id: &str) -> Option<u64> {
+        let automation = self.automations.book.find(id)?;
+        automation.bot_run.outcomes.last.as_ref()?.due_unix_ms
     }
 
     /// The bot runs that went for time `due` and still go, each one's bot
@@ -956,8 +949,9 @@ impl Runtime {
     }
 
     /// The bot run going in thread `thread` whose message is `item`: the one
-    /// way a turn of the thread, or its result, finds its run.
-    fn automation_run_at(&self, thread: u64, item: u64) -> Option<RunKey> {
+    /// way a turn of the thread finds its run. Its result is drawn once none
+    /// goes any more, so what it reported is read first.
+    pub(super) fn automation_run_at(&self, thread: u64, item: u64) -> Option<RunKey> {
         self.automations
             .book
             .automations
@@ -968,13 +962,6 @@ impl Runtime {
                 (post.number == thread && post.item == Some(item))
                     .then(|| (automation.id.clone(), run.number))
             })
-    }
-
-    /// Whether the run whose message is `item` still goes in thread
-    /// `thread`: its result is drawn once it ended, so what it reported is
-    /// read first.
-    pub(super) fn automation_run_goes(&self, thread: u64, item: u64) -> bool {
-        self.automation_run_at(thread, item).is_some()
     }
 
     /// Whether run `number` of automation `id` ended, or went with its
@@ -997,21 +984,17 @@ impl Runtime {
         })
     }
 
-    /// What Hide tells the main bot with the result thread `thread`
-    /// returned, when its automation's last run left it one that found
-    /// nothing for long (`Automation::quiet_told`): the automation, since
-    /// when and over how many quiet runs, which the bot's guidance asks the
-    /// operator about.
-    pub(super) fn automation_result_line(&self, thread: u64) -> Option<String> {
+    /// What Hide tells the main bot with the result of automation `id`'s
+    /// last run, when that run left it one that found nothing for long
+    /// (`Automation::quiet_told`): the automation, since when and over how
+    /// many quiet runs, which the bot's guidance asks the operator about.
+    pub(super) fn automation_result_line(&self, id: &str) -> Option<String> {
         let zone = self.zone();
         let automation = self
             .automations
             .book
-            .automations
-            .iter()
-            .find(|automation| {
-                automation.bot_run.thread == Some(thread) && automation.quiet_told()
-            })?;
+            .find(id)
+            .filter(|automation| automation.quiet_told())?;
         Some(format!(
             "[Automation {} \"{}\" has found nothing since {}: {} quiet runs in a row.]",
             automation.id,

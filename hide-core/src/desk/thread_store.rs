@@ -220,8 +220,10 @@ pub(crate) enum ThreadStopped {
 /// run whose message last began a turn there. Every turn after it, until the
 /// next run's message begins one, is that run's too: the agent's own, a
 /// session's end and the operator's answer go on with the run's conversation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ThreadRun {
+    /// The automation whose run it is, since several can wake one thread.
+    pub automation: String,
     /// The run's message in the thread, by which its book names it too
     /// (`automations::RunPost::item`).
     pub item: u64,
@@ -2023,6 +2025,13 @@ pub(crate) fn restore(
                     if !line.has_own_work() {
                         continue;
                     }
+                }
+                // A stop between the files' writes as a run's turn began: its
+                // message still waits, so that turn never was one.
+                if let Some(item) = line.run.as_ref().map(|run| run.item)
+                    && body.queued.iter().any(|message| message.id == item)
+                {
+                    line.run_turn_untaken(item);
                 }
                 if line.settle_ask(&mut body)
                     | line.settle_asked(&body, None)

@@ -78,6 +78,27 @@ impl Work {
             .to_owned()
     }
 
+    /// Hide starts again: it reads the threads and then the automations'
+    /// book, and only then starts what sends messages (`handle.rs`).
+    fn start_again(&mut self, root: &Path) {
+        let automations = self.runtime.automation_book();
+        self.runtime.desk.threads.test_saved();
+        let (mut runtime, received) = runtime(root);
+        let mut desk = crate::desk::restore(&root.join("state"));
+        desk.stored.settings.enabled = true;
+        desk.stored.settings.threads_cap = Some(2);
+        runtime.install_desk_store(desk);
+        let stored = crate::automations::Stored {
+            automations,
+            ..Default::default()
+        };
+        book(&mut runtime, root, stored);
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        runtime.snapshot_delta_payload(0);
+        self.runtime = runtime;
+        self.received = received;
+    }
+
     /// The next prompt that went to the thread's agent, none when none did;
     /// the main bot's own prompts pass by.
     fn sent(&mut self) -> Option<Prompt> {
@@ -312,6 +333,67 @@ fn a_run_that_calls_still_calls_with_the_next_run_right_behind_it() {
     assert_eq!(work.state(&one), "succeeded");
     assert_eq!(work.state(&two), "succeeded");
     assert!(work.sent().is_none(), "the answer wakes no agent");
+}
+
+/// The quiet run that makes its automation one that found nothing for long is
+/// told as that automation's, and the found run beside it is not told as such.
+#[test]
+fn a_long_quiet_automation_is_named_with_its_own_result_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, [one, _], first) = both_wait(root.path());
+    let since = work.now - 20 * 24 * 60 * 60 * 1000;
+    let automation = work.runtime.test_automation_mut(&one);
+    automation.created_at_unix_ms = since;
+    automation.bot_run.outcomes.quiet = crate::automations::QUIET_ASK_RUNS - 1;
+    let grant = work.open(&first);
+    work.report(grant, Outcome::Nothing, "quiet").unwrap();
+    work.end(&first, "nothing new", TurnOutcome::Done);
+    let second = work.sent().expect("the second run's turn");
+    work.open(&second);
+    work.end(&second, "it is merged", TurnOutcome::Done);
+    work.tick();
+    work.runtime.tick_desk_results(u64::MAX);
+    let told = std::iter::from_fn(|| work.received.try_recv().ok())
+        .find_map(|order| match order {
+            Order::Seat(_, SeatOrder::Send(send)) if send.thread == ROOM => Some(send.text),
+            _ => None,
+        })
+        .expect("the main bot is told");
+    assert!(
+        told.contains(&format!(
+            "[Result #1] [Automation {one} \"#1\" has found nothing since"
+        )),
+        "{told}"
+    );
+    assert!(told.contains("[Result #1] it is merged"), "{told}");
+}
+
+/// A stop of Hide that saved a run's turn as begun and not that its message
+/// left the line leaves the message to begin the run, once.
+#[test]
+fn a_run_whose_message_still_waits_after_a_stop_of_hide_begins_once() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, first) = Work::new(root.path());
+    let grant = work.open(&first);
+    let id = work.add(grant, "#1");
+    work.run(&id);
+    let threads = &mut work.runtime.desk.threads;
+    let item = threads.body(1).unwrap().queued[0].id;
+    threads.line_mut(1).unwrap().run = Some(crate::desk::thread_store::ThreadRun {
+        automation: id.clone(),
+        item,
+        ended: None,
+    });
+    threads.changed(1);
+    work.start_again(root.path());
+    work.tick();
+    let run = work.sent().expect("the run's turn");
+    let grant = work.open(&run);
+    work.report(grant, Outcome::Found, "once").unwrap();
+    work.end(&run, "it is merged", TurnOutcome::Done);
+    work.tick();
+    assert_eq!(work.state(&id), "succeeded");
+    assert!(work.sent().is_none(), "its message goes once");
 }
 
 /// A run stopped or removed while its message waits behind another turn
@@ -731,26 +813,9 @@ impl Machine<'_> {
         self.work.runtime.snapshot_delta_payload(0);
     }
 
-    /// Hide reads the threads and then the automations' book, and only then
-    /// starts what sends messages (`handle.rs`).
     fn hide_starts_again(&mut self) {
         self.turn_ends(Ended::Failed);
-        let automations = self.work.runtime.automation_book();
-        self.work.runtime.desk.threads.test_saved();
-        let (mut runtime, received) = runtime(self.root);
-        let mut desk = crate::desk::restore(&self.root.join("state"));
-        desk.stored.settings.enabled = true;
-        desk.stored.settings.threads_cap = Some(2);
-        runtime.install_desk_store(desk);
-        let stored = crate::automations::Stored {
-            automations,
-            ..Default::default()
-        };
-        book(&mut runtime, self.root, stored);
-        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
-        runtime.snapshot_delta_payload(0);
-        self.work.runtime = runtime;
-        self.work.received = received;
+        self.work.start_again(self.root);
     }
 
     /// The run whose own message began the turn under way.
