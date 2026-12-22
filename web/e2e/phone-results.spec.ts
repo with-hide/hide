@@ -75,6 +75,34 @@ test("a turn's results open from its words in one viewer, page through a PDF and
   await expect.poll(async () => Math.abs((await place()) - before)).toBeLessThan(3);
 });
 
+test("a change opens with the agent's own file unfolded and in view at the end of a list longer than the screen", async ({ page, relay }) => {
+  const picture = (at: number) => ({ path: `assets/menu/menu-${at}.png`, status: "modified" as const, added: null, removed: null, binary: true });
+  const code = (path: string) => ({ path, status: "modified" as const, added: 30, removed: 0, binary: false });
+  const files = [...Array.from({ length: 20 }, (_, at) => picture(at + 1)), code("src/checkout/cart.ts"), code("src/checkout/discount.ts")];
+  const hunks = `@@ -1,0 +1,30 @@\n${Array.from({ length: 30 }, (_, at) => `+  line ${at + 1}\n`).join("")}`;
+  relay.state.look = { id: "v-diff", kind: "changes", name: "discount.ts", changes: { files, opened: 21, count: 22, added: 60, removed: 0 }, hunks };
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-agent$="|pane-one"]').tap();
+  await page.locator('[data-phone-view="looks"]').tap();
+  await page.locator('[data-phone-look="v-diff"]').tap();
+  const file = (path: string) => page.locator(`[data-phone-look-file="${path}"]`);
+  await expect(file("src/checkout/discount.ts").locator('[data-phone-look-line="added"]')).toHaveCount(30);
+  await expect(file("src/checkout/cart.ts").locator("[data-phone-look-fold]")).toHaveAttribute("aria-expanded", "false");
+  // Its name stands at the top of the list with its lines under it, which it could not before they came.
+  const top = async (path: string) => (await file(path).boundingBox())!.y - (await page.locator('[data-phone-look-state="changes"]').boundingBox())!.y;
+  await expect.poll(async () => Math.abs(await top("src/checkout/discount.ts"))).toBeLessThan(3);
+  await expect(page.locator("[data-phone-viewing] h1")).toHaveText("바뀐 코드 · discount.ts");
+  await screenshot(page, "phone-results-opened-file");
+
+  // Opened again on another file: the copy this phone kept stands first, and the newer list's own file takes over from it.
+  relay.state.look = { ...relay.state.look, changes: { files, opened: 20, count: 22, added: 60, removed: 0 }, hunks };
+  await page.locator('[data-phone-back="looks"]').tap();
+  await page.locator('[data-phone-look="v-diff"]').tap();
+  await expect(file("src/checkout/cart.ts").locator('[data-phone-look-line="added"]')).toHaveCount(30);
+  await expect(file("src/checkout/discount.ts").locator("[data-phone-look-fold]")).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(async () => Math.abs(await top("src/checkout/cart.ts"))).toBeLessThan(3);
+});
+
 /** Every word of the phone's own copies on disk, so one left in the clear anywhere is found. */
 const onDisk = (page: Page) => page.evaluate(async () => {
   const database = await new Promise<IDBDatabase>((resolve, reject) => { const open = indexedDB.open("hide-phone-looks"); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });

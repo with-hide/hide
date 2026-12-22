@@ -35,7 +35,7 @@ vi.mock("../deskThreadCall", async (original) => ({
   callDeskThreads: async (call: { send?: unknown; read?: unknown; open?: unknown; stop?: unknown }) => {
     if (call.stop) {
       calls.stops.push(call.stop);
-      return { ok: true, value: { back: calls.back, ...(calls.gone ? { thread_gone: true } : {}) } };
+      return { ok: true, value: { back: calls.back, ...(calls.back ? { item: 9 } : {}), ...(calls.gone ? { thread_leaves: true } : {}) } };
     }
     if (call.open) {
       calls.opens.push(call.open);

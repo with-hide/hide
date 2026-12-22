@@ -19,8 +19,8 @@ import { pr, project as prProject } from "../src/mobile/prFixture";
  * by one, whatever size and pace hided picks (`hided/src/mobile/looks.rs` holds and tests its own). */
 export const LOOK_CHUNK = 30_000;
 const LOOK_WINDOW = 3;
-/** A View the fixture's agent opened: bytes sent in chunks, or a `look_result` state alone (a page's with its address and why). */
-export type FixtureLook = { id: string; kind: LookRow["kind"]; name: string } & ({ mode: LookHead["mode"]; bytes: Buffer } | { result: LookResultState; url?: string; reason?: LookPageReason });
+/** A View the fixture's agent opened: bytes sent in chunks, a change list whose every file answers with `hunks`, or a `look_result` state alone (a page's with its address and why). */
+export type FixtureLook = { id: string; kind: LookRow["kind"]; name: string } & ({ mode: LookHead["mode"]; bytes: Buffer } | { changes: Omit<Extract<ServerFrame, { type: "look_changes" }>, "type" | "request_id" | "view_id">; hunks: string } | { result: LookResultState; url?: string; reason?: LookPageReason });
 
 /** The tray's agent (mission-135 tray-phone): the question its session asks, a child session and a subagent still running. */
 const TRAY_AGENT: Partial<PhoneAgent> = {
@@ -232,7 +232,7 @@ export async function startPhoneRelay(port = 0) {
         await send(id, { type: "refused", reason: state.refusal || "revoked" }); active.get(id)?.close(); return;
       }
       if (data.pair) await send(id, { type: "paired", credential, phone_id: "phone-one", name: "Phone" });
-      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}), ...(state.switch ? { switch: true } : {}), ...(state.askFold ? { ask_fold: true } : {}) });
+      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}), ...(state.switch ? { switch: true } : {}), ...(state.askFold ? { ask_fold: true } : {}), ...(state.look && "changes" in state.look ? { look_code: true } : {}) });
       await send(id, { type: "meta", push_mode: state.push ? "app_closed" : "off", other_phones: 0 });
       await send(id, groups());
       await send(id, missions());
@@ -254,10 +254,11 @@ export async function startPhoneRelay(port = 0) {
     } else if (data.type === "thread_looks" && (state.threadMade || state.tray)) {
       const views: LookRow[] = (MADE.outputs ?? []).map((one, at) => ({ id: one.id, kind: one.kind, name: one.label, unseen: !one.seen, at: Date.now() - (at + 1) * 60_000 }));
       await send(id, { type: "looks", thread: Number(data.thread), views, omitted: 0 });
-    } else if (data.type === "look_open" && state.look) {
-      const look = state.look;
+    } else if ((data.type === "look_open" || data.type === "look_code") && state.look) {
+      const look = "changes" in state.look && data.type === "look_code" ? { ...state.look, mode: "diff" as const, bytes: Buffer.from(state.look.hunks) } : state.look;
       const request_id = String(data.request_id);
       if ("result" in look) { await send(id, { type: "look_result", request_id, view_id: look.id, state: look.result, ...(look.url ? { url: look.url } : {}), ...(look.reason ? { reason: look.reason } : {}) }); return; }
+      if (!("bytes" in look)) { await send(id, { type: "look_changes", request_id, view_id: look.id, ...look.changes }); return; }
       const parts: string[] = [];
       for (let at = 0; at < look.bytes.length; at += LOOK_CHUNK) parts.push(look.bytes.subarray(at, at + LOOK_CHUNK).toString("base64"));
       await send(id, { type: "look_head", request_id, view_id: look.id, mode: look.mode, size: look.bytes.length, total: look.bytes.length, truncated: false, chunks: parts.length });

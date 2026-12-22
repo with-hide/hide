@@ -106,6 +106,7 @@ import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
 import { botBox, boxOf, conversationBot, EMPTY_BOX, givenBack, startBox, type ThreadStart } from "./deskBoxes";
+import { moveTray } from "./deskComposer";
 import { conversationRow } from "./talkLines";
 import { deskThread, deskThreadNow } from "./deskFront";
 import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, closeTree as closeDeskTree, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
@@ -3254,12 +3255,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const same = (output: import("./snapshot").DeskOutput) => (one: import("./snapshot").DeskOutput) => one.id === output.id && one.device_id === output.device_id && one.checkout === output.checkout;
       // A View a session's card lists, or one 한눈에 lists (a file Desk's own agent opened is on Desk's desk already).
       const listed = (output: import("./snapshot").DeskOutput) => laneCards(jobs).some((job) => job.outputs.some(same(output))) || (jobs?.glance.files.some(same(output)) ?? false);
-      // A picture opens large where it was pressed, nothing in the room moving (design.md, Where a press opens, rule 1).
+      // A picture opens beside where it was pressed, no tab moving (design.md, Where a press opens, rule 1).
       const from = options.from ?? pressPlace(ui().deskRoom);
       const picture = deskPicture(open);
       if (picture !== null && tabFor("picture", from) === "picture") {
         if (ui().screen?.kind !== "desk") this.openDesk();
-        ui().setDeskRoom((room) => showPicture(room, picture));
+        ui().setDeskRoom((room) => showPicture(room, { from, file: picture }));
         return undefined;
       }
       const sent = deskOpenSend(rest(), open, listed, options);
@@ -3397,7 +3398,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /** A tab pressed in the panel's head (mission-168): it comes in front, the 스레드 tab's thread kept while another is. */
     deskSelectTab(tab: PanelTab) {
-      ui().setDeskRoom((room) => selectTab(room, tab));
+      // A tab pressed puts away a picture standing in the panel's place, so the tab it names is what shows.
+      ui().setDeskRoom((room) => selectTab(room.picture?.from === "room" ? showPicture(room, null) : room, tab));
     },
 
     /**
@@ -3438,7 +3440,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom((room) => takeRight(room, "room"));
     },
 
-    /** The picture open large in the room closes (its ✕, Escape, a press beside it). */
+    /** A message's pictures pressed in the room's conversation (`room`) or a thread (`thread`) open beside it, at `at`. */
+    deskShowPictures(images: readonly import("./components/conversation/image-preview").PreviewImage[], at: number, from: import("./deskRoom").PressPlace) {
+      ui().setDeskRoom((room) => showPicture(room, { from, images, at }));
+    },
+
+    /** The picture open in the room closes (its ✕, Escape). */
     deskClosePicture() {
       ui().setDeskRoom((room) => showPicture(room, null));
     },
@@ -3542,13 +3549,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       });
     },
 
-    /**
-     * ■ in a conversation's or a thread's box, or on its line: ends that answer and nothing it started (B7, PRD hide-bot-threads
-     * B33). When the core gives the message back, the bot having done nothing but think, its words stand in its box
-     * before any typed since, and its files are held there as a taken-back post's are. A thread that held only that
-     * message is gone: its words go to the box it was written in, `written` for a window with a box of its own, else the
-     * new thread's under the message it started from, or its bot's. Resolves to whether the thread is gone.
-     */
     /** `새 주제로 시작` in bot `bot`'s room (mission-163): the core places the divider now, or once the turn under way ends. */
     deskNewTopic(bot: string) {
       void callDeskThreads({ topic: { bot } }).then((answer) => {
@@ -3556,6 +3556,15 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       });
     },
 
+    /**
+     * ■ in a conversation's or a thread's box, or on its line: ends that answer and nothing it started (B7, PRD hide-bot-threads
+     * B33). When the core gives the message back, the bot having done nothing but think, its words stand in its box
+     * before any typed since, its files held there as a taken-back post's are, and only then is the core told the box
+     * holds them (`stop_taken`): until it hears so, an answer lost on the way included, the message stays in the thread.
+     * A thread that leaves with that message gives its words, and what its own box held after them, to the box it was
+     * written in: `written` for a window with a box of its own, else the new thread's under the message it started from,
+     * or its bot's. Resolves to whether the thread leaves.
+     */
     async deskStop(thread: number, written?: string): Promise<boolean> {
       // Read before the press goes: a thread that leaves takes its row with it.
       const row = threadRow(thread, useShellStore.getState().deskThreads);
@@ -3564,17 +3573,30 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         useShellStore.getState().noteDiagnostic(`desk thread stop: ${answer.code}`);
         return false;
       }
-      const { back, thread_gone: gone = false } = answer.value;
+      const { back, item, thread_leaves: leaves = false } = answer.value;
       if (!back) return false;
+      const own = boxOf(useShellStore.getState().deskThreads, thread);
       const start = row?.origin?.asked_in === "thread" ? { conversation: row.origin.conversation, item: row.origin.item } : null;
-      const key = !gone ? boxOf(useShellStore.getState().deskThreads, thread) : (written ?? (start ? startBox(start) : botBox(row?.bot ?? DEFAULT_BOT)));
+      const key = !leaves ? own : (written ?? (start ? startBox(start) : botBox(row?.bot ?? DEFAULT_BOT)));
+      if (key !== own) {
+        const typed = ui().deskBoxes[own] ?? EMPTY_BOX;
+        const there = ui().deskBoxes[key] ?? EMPTY_BOX;
+        ui().setDeskBox(key, { draft: givenBack(there.draft, typed.draft, "before"), kept: [...typed.kept, ...there.kept] });
+        ui().setDeskBox(own, { draft: EMPTY_BOX.draft, kept: [] });
+        moveTray(own, key);
+      }
       const now = ui().deskBoxes[key] ?? EMPTY_BOX;
       ui().setDeskBox(key, { draft: givenBack(now.draft, back, "before"), kept: [...back.kept, ...now.kept] });
-      if (gone && ui().deskRoom.thread === thread) {
+      if (item !== undefined) {
+        void callDeskThreads({ stop_taken: { thread, item } }).then((taken) => {
+          if (!taken.ok) useShellStore.getState().noteDiagnostic(`desk thread stop taken: ${taken.code}`);
+        });
+      }
+      if (leaves && ui().deskRoom.thread === thread) {
         if (start) this.openDeskStart(start);
         else this.deskCloseSession();
       }
-      return gone;
+      return leaves;
     },
 
     /**

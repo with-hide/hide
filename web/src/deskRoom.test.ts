@@ -732,17 +732,20 @@ describe("the panel's tabs", () => {
 // mission-168, design.md Where a press opens (frame 13): one rule, `tabFor`, says where a press lands by what it opens and
 // where it was pressed; ✕ on what 파일 took gives the panel back; the 파일 tab's explorer unfolds one project at a time.
 describe("where a press opens", () => {
-  const picture = { device: "local", root: "/repo", path: "/repo/shot.png", name: "shot.png" };
+  const file = { device: "local", root: "/repo", path: "/repo/shot.png", name: "shot.png" };
+  const picture = { from: "thread" as const, file };
 
-  it("opens a picture where it was pressed, anything else in 파일 from the room and at the thread's left from a thread", () => {
+  it("opens a picture beside where it was pressed, anything else in 파일 from the room and at the thread's left from a thread", () => {
     expect([tabFor("picture", "room"), tabFor("picture", "thread")]).toEqual(["picture", "picture"]);
     expect([tabFor("desk", "room"), tabFor("desk", "thread")]).toEqual(["files", "left"]);
     expect([tabFor("thread", "thread"), tabFor("overview", "thread")]).toEqual(["threads", "overview"]);
     const thread = openThread(DESK_ROOM_CLOSED, 4);
     expect([pressPlace(DESK_ROOM_CLOSED), pressPlace(thread), pressPlace(openStart(DESK_ROOM_CLOSED, { conversation: 1, item: 2 }))]).toEqual(["room", "thread", "thread"]);
-    // Rule 1: the picture alone changes, in the room or over a thread.
-    for (const room of [DESK_ROOM_CLOSED, thread]) expect(showPicture(room, picture)).toEqual({ ...room, picture });
+    // Rule 1: a thread's picture alone changes; one from the conversation shows the panel it stands in, folded or not.
+    expect(showPicture(thread, picture)).toEqual({ ...thread, picture });
     expect(showPicture(showPicture(thread, picture), null)).toEqual(thread);
+    const shot = { from: "room" as const, images: [{ src: "data:image/png;base64,AA", name: "shot.png" }], at: 0 };
+    expect(showPicture({ ...DESK_ROOM_CLOSED, shown: false }, shot)).toEqual({ ...DESK_ROOM_CLOSED, shown: true, picture: shot });
     // Rule 2: from a thread the left takes it and the thread stays; pressed in the conversation over a thread, 파일 does.
     expect(takeRight(thread)).toBe(thread);
     expect(takeRight(thread, "room")).toMatchObject({ tab: "files", thread: null, shelf: { thread: 4 }, back: "threads", shown: true });

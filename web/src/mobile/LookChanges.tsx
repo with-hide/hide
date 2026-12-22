@@ -1,15 +1,15 @@
-// The changed files of a View and their lines (mission-177, frame ②): each file folds, the first one open, and an open file's lines are
-// read when it opens (`openLookFile`), drawn by the desktop's reader of a diff (`patchLines`) in the desktop's diff colours, wrapped to
+// The changed files of a View and their lines (mission-177, frame ②): each file folds, the one the View was opened on open and brought
+// into view, and an open file's lines are read when it opens (`openLookFile`), drawn by the desktop's reader of a diff (`patchLines`) in the desktop's diff colours, wrapped to
 // the phone's width. A computer from before it sends no lines, so its list is names and counts alone (`looksCode`).
 
 import { ChevronDownIcon, ChevronRightIcon, LaptopIcon, Loader2Icon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../components/ui/button";
 import { RowButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { openLookFile } from "./connection";
-import { countState, diffRows, splitPath, type DiffRow, type LookContent } from "./lookContent";
+import { countState, diffRows, openedFile, splitPath, type DiffRow, type LookContent } from "./lookContent";
 import { useOpensAgain } from "./Looks";
 import type { LookFile } from "./protocol";
 import { usePhone } from "./store";
@@ -21,8 +21,13 @@ export function ChangesBody({ content }: { content: Changes }) {
   const sendsCode = usePhone((s) => s.looksCode);
   // Only a computer that said hello can be one from before the lines; one out of reach has said nothing yet.
   const connected = usePhone((s) => s.connected);
-  // By its path, so a list read again keeps the files the reader opened wherever they stand in the new one.
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(content.files.slice(0, 1).map((file) => file.path)));
+  // Of the list on screen, so one read again over a kept copy unfolds the file it says, not the copy's.
+  const opened = openedFile(content);
+  // What the reader folded or unfolded, by path, so a list read again keeps it wherever the file stands in the new one.
+  const [pressed, setPressed] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const open = (path: string) => pressed.get(path) ?? path === opened?.file.path;
+  const lines = opened ? content.code[opened.at]?.state : undefined;
+  const { box, row } = useBroughtIntoView(content.list, opened !== null && !opened.file.binary && sendsCode && (lines === undefined || lines === "loading"));
   if (content.count === 0) {
     return (
       <div className="min-h-0 flex-1 bg-background px-lg py-md" data-phone-look-state="changes">
@@ -32,30 +37,26 @@ export function ChangesBody({ content }: { content: Changes }) {
       </div>
     );
   }
-  const toggle = (path: string) => setOpen((now) => {
-    const next = new Set(now);
-    if (!next.delete(path)) next.add(path);
-    return next;
-  });
+  const toggle = (path: string) => setPressed((now) => new Map(now).set(path, !open(path)));
   return (
-    <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background" data-phone-look-state="changes">
+    <div ref={box} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background" data-phone-look-state="changes">
       <ul className="divide-y divide-border border-b border-border">
         {content.files.map((file, index) => {
           const code = content.code[index];
           const foldable = !file.binary && (sendsCode || code !== undefined);
           return (
-            <li key={file.path} data-phone-look-file={file.path}>
+            <li key={file.path} ref={file === opened?.file ? row : undefined} data-phone-look-file={file.path}>
               {foldable ? (
                 <>
                   <h2>
-                    <RowButton className="min-h-(--size-touch-target) items-start gap-sm rounded-none px-lg py-md hover:bg-transparent active:bg-accent" aria-expanded={open.has(file.path)} data-phone-look-fold="true" onClick={() => toggle(file.path)}>
+                    <RowButton className="min-h-(--size-touch-target) items-start gap-sm rounded-none px-lg py-md hover:bg-transparent active:bg-accent" aria-expanded={open(file.path)} data-phone-look-fold="true" onClick={() => toggle(file.path)}>
                       <span aria-hidden="true" className="flex h-lh shrink-0 items-center text-title text-muted-foreground">
-                        {open.has(file.path) ? <ChevronDownIcon className="size-(--size-icon)" /> : <ChevronRightIcon className="size-(--size-icon)" />}
+                        {open(file.path) ? <ChevronDownIcon className="size-(--size-icon)" /> : <ChevronRightIcon className="size-(--size-icon)" />}
                       </span>
                       <FileName file={file} />
                     </RowButton>
                   </h2>
-                  {open.has(file.path) ? <FileLines file={index} code={code} list={content.list} /> : null}
+                  {open(file.path) ? <FileLines file={index} code={code} list={content.list} /> : null}
                 </>
               ) : (
                 <h2 className="flex min-h-(--size-touch-target) items-start gap-sm px-lg py-md"><FileName file={file} /></h2>
@@ -75,6 +76,31 @@ export function ChangesBody({ content }: { content: Changes }) {
       )}
     </div>
   );
+}
+
+/**
+ * The opened file's row at the top of the screen as its list comes, and again once its lines are in under it (`waits` ends): a row near
+ * the end has no room under it to stand at the top before then. A list read again (`list`) places it anew, and a reader who scrolled
+ * away from where it was placed is left there.
+ */
+function useBroughtIntoView(list: string, waits: boolean) {
+  const box = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLLIElement>(null);
+  /** Where the row was last placed, and the list it needs no more placing in. */
+  const placed = useRef<{ top: number; done: string | null }>({ top: 0, done: null });
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element || !row.current || placed.current.done === list) return;
+    // A list shorter than the last one pulls the place up by itself, which is no reader's scroll.
+    const left = Math.min(placed.current.top, element.scrollHeight - element.clientHeight);
+    if (Math.abs(element.scrollTop - left) <= 1) {
+      element.scrollTop += row.current.getBoundingClientRect().top - element.getBoundingClientRect().top;
+      placed.current.top = element.scrollTop;
+      if (waits) return;
+    }
+    placed.current.done = list;
+  }, [list, waits]);
+  return { box, row };
 }
 
 export function Counts({ added, removed }: { added: number; removed: number }) {

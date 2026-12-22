@@ -202,11 +202,12 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const underReply = useMemo(() => (listed && madeKey !== null ? looksByReply(items, listed, olderMore) : null), [items, listed, olderMore, madeKey]);
   const withLooks = useMemo<MessageLines | undefined>(() => {
     if (!underReply?.size || thread === null) return lines;
+    const drawn = [...underReply.values()].flat().map((row) => row.id);
     return {
       under: (item) => {
         const own = lines?.under(item) ?? null;
         const opened = underReply.get(item);
-        return opened ? <><LookCards rows={opened} onPress={(row) => pressThreadLook(thread, row)} />{own}</> : own;
+        return opened ? <><LookCards rows={opened} onPress={(row) => pressThreadLook(thread, row, drawn)} />{own}</> : own;
       },
       tail: lines?.tail ?? null,
     };

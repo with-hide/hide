@@ -1,5 +1,6 @@
-// Paging through one agent's or thread's Views in the viewer's head, `‹ 2/4 ›` (mission-177): the order a list stood in when a View was
-// opened from it, so a View that turns seen under the reader never moves the pages, less those closed since. Pure.
+// Paging through one agent's or thread's Views in the viewer's head, `‹ 2/4 ›` (mission-177): the order the rows stood in where a View
+// was pressed, the 볼 것 list's or the conversation's, so a View that turns seen under the reader never moves the pages, less those closed
+// since. Pure.
 
 import { splitLooks, type LookRow } from "./protocol";
 
@@ -8,6 +9,11 @@ export function listOrder(rows: readonly LookRow[], opened?: Pick<LookRow, "id" 
   const asPressed = opened ? rows.map((row) => (row.id === opened.id ? { ...row, unseen: opened.unseen } : row)) : rows;
   const { unseen, seen } = splitLooks(asPressed);
   return [...unseen, ...seen].map((row) => row.id);
+}
+
+/** The order a conversation draws its rows in, by id (`drawn`, top to bottom, a View drawn twice at its first), then the Views it draws none of as the list has them. */
+export function talkOrder(drawn: readonly string[], rows: readonly LookRow[]): string[] {
+  return [...new Set([...drawn, ...listOrder(rows)])];
 }
 
 /** Where a View stands among the ones still listed, and the rows before and after it; null when it is the only one. */

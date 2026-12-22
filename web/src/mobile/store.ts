@@ -155,7 +155,7 @@ export type LookCopy = { kept: boolean; receivedAt: number | null };
  * One View opened full screen (B13). `requestId` names the read in flight, so a late frame of an earlier read, or of one the
  * phone retried, is ignored; `shown` is set once the phone told hided it saw the content (D-15). `reading` is the changed file
  * whose lines are being read under a request of their own, one at a time; a file asked meanwhile waits as `loading`. `order` is
- * the list's order when it was opened, which its head pages through (`lookPages.ts`), and `copy` which copy of it is on screen.
+ * the order the rows it was pressed among stood in, which its head pages through (`lookPages.ts`), and `copy` which copy of it is on screen.
  */
 export type Viewing = { row: LookRow; requestId: string; content: LookContent; shown: boolean; refreshing: boolean; reading: { requestId: string; file: number } | null; order: readonly string[]; copy: LookCopy };
 
@@ -808,7 +808,7 @@ export function applyFrame(frame: ServerFrame): void {
       showLook(frame.request_id, resultContent(frame.state, frame.url, frame.reason, frame.opens_at));
       return;
     case "look_changes":
-      showLook(frame.request_id, { state: "changes", list: frame.request_id, files: frame.files, count: frame.count, added: frame.added, removed: frame.removed, code: {} });
+      showLook(frame.request_id, { state: "changes", list: frame.request_id, files: frame.files, opened: frame.opened, count: frame.count, added: frame.added, removed: frame.removed, code: {} });
       return;
     case "start_catalog":
       patch({ startCatalog: { targets: frame.targets, core_platform: frame.core_platform, kinds: frame.kinds, remembered: frame.remembered, omitted: frame.omitted ?? 0 } });

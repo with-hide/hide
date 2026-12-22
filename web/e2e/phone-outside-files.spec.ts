@@ -160,6 +160,14 @@ test("with no Hide window open, what the agent opens comes onto the phone as it 
     await expect(phone.locator("[data-phone-look]", { hasText: "page.html" })).toBeVisible();
     await open("diff", "open", path.join(project, "plan.txt"));
     await expect(phone.locator("[data-phone-look]")).toHaveCount(3);
+    // The project's other new file stands before it in the change, and the file the agent opened is the one unfolded.
+    await phone.locator('[data-phone-look]:has-text("plan.txt")').filter({ hasNotText: "Document" }).tap();
+    const changed = phone.locator("[data-phone-look-file]");
+    await expect(changed.first()).toHaveAttribute("data-phone-look-file", "page.html");
+    await expect(changed.filter({ has: phone.locator('[aria-expanded="true"]') })).toHaveCount(1);
+    await expect(phone.locator('[data-phone-look-file="plan.txt"] [data-phone-look-line="added"]')).toContainText("the plan of the project");
+    await expect(phone.locator("[data-phone-viewing] h1")).toHaveText("Changed code · plan.txt");
+    await phone.locator('[data-phone-back="looks"]').tap();
     await open("browser", "open", path.join(scratch, "mockup.html"));
     await expect(phone.locator("[data-phone-look]", { hasText: "mockup.html" })).toBeVisible();
     await phone.locator("[data-phone-look]", { hasText: "mockup.html" }).tap();

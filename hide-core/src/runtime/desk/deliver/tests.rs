@@ -251,6 +251,10 @@ fn a_stop_takes_the_delivered_message_back_with_the_one_that_began_the_turn() {
             bot.says("시작");
         }
         let stopped = call(&mut bot.runtime, json!({"stop": {"thread": 1}})).unwrap();
+        if !worked {
+            let taken = json!({"stop_taken": {"thread": 1, "item": stopped["item"]}});
+            call(&mut bot.runtime, taken).unwrap();
+        }
         bot.ends(TurnOutcome::Cancelled);
         let page = bot.page();
         let users: Vec<&Value> = page["items"]

@@ -617,8 +617,9 @@ export type ServerFrame =
   /** A Hide Bot thread's 볼 것, answering `thread_looks` (mission-135); `refused` when hided reads none for it (Hide Bot off, a thread it does not hold). */
   | { type: "looks"; thread: number; views: LookRow[]; omitted: number; refused?: boolean }
   | { type: "look_result"; request_id: string; view_id: string; state: LookResultState; url?: string; reason?: LookPageReason; opens_at?: number }
-  /** The changed files; `request_id` also names this list to a `look_code`, which asks for a file by its place in `files`. */
-  | { type: "look_changes"; request_id: string; view_id: string; files: LookFile[]; count: number; added: number; removed: number }
+  /** The changed files; `request_id` also names this list to a `look_code`, which asks for a file by its place in `files`. `opened` is
+   * the place of the file the View was opened on, null once it is not in the change; an older computer does not say. */
+  | { type: "look_changes"; request_id: string; view_id: string; files: LookFile[]; count: number; added: number; removed: number; opened?: number | null }
   | LookHead
   | { type: "look_chunk"; request_id: string; seq: number; data: string }
   | { type: "look_end"; request_id: string; view_id: string }

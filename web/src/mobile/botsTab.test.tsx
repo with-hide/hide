@@ -1267,8 +1267,8 @@ it("stands a thread's results under the reply that opened them, opens each and c
     const reply = (id: number, at_ms: number) => ({ kind: "reply" as const, id, agent: "claude" as const, text: `reply ${id}`, at_ms, state: "done" as const, sessions: [], missions: [] });
     await answer({ ok: true, value: { ...page(), row: row(12, { made }), items: [reply(50, NOW - 60_000), reply(51, NOW - 20_000)], more: false } satisfies PhoneThreadPage });
     const plan = { id: "v1", kind: "doc" as const, name: "plan.md", unseen: true, at: NOW, opened: NOW - 70_000 };
-    await serve({ type: "looks", thread: 12, views: [plan, { id: "v2", kind: "page", name: "Guide", unseen: true, at: NOW, opened: NOW - 30_000, url: "https://docs.example.com/", public: true }], omitted: 0 });
-    // Each under its own reply: the first turn's before the second reply's words, the second's after them.
+    await serve({ type: "looks", thread: 12, views: [{ id: "v2", kind: "page", name: "Guide", unseen: true, at: NOW, opened: NOW - 30_000, url: "https://docs.example.com/", public: true }, plan], omitted: 0 });
+    // The list has the newest first, and the thread the oldest. Each under its own reply: the first turn's before the second reply's words, the second's after them.
     const order = [...q("[data-desk-chat]")!.querySelectorAll<HTMLElement>("[data-phone-turn-look], [data-desk-thread-line='agent'], [data-conversation-text]")].map((one) => one.dataset.phoneTurnLook ?? one.textContent);
     expect(order.filter((one, at) => order.indexOf(one) === at)).toEqual(["reply 50", "v1", "reply 51", "v2"]);
     await click('[data-phone-turn-look="v1"]');

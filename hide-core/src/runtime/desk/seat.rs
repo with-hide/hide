@@ -166,6 +166,11 @@ pub(super) enum SeatReport {
         error: OpenError,
         turn: u64,
     },
+    /// The prompt of turn `tag` went into the agent's session, which holds
+    /// its message from now, however the turn ends.
+    Prompted {
+        tag: u64,
+    },
     Text {
         tag: u64,
         text: String,
@@ -1018,6 +1023,7 @@ impl SeatWorker {
                     .carried_guide()
                     .then(|| running.memory.take())
                     .flatten();
+                self.tell(SeatReport::Prompted { tag: send.tag });
                 if let Some(given) = given {
                     self.tell(SeatReport::MemoryGiven(given));
                 }
