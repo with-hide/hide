@@ -115,8 +115,7 @@ fn a_bot_file_from_before_answer_styles_is_read_as_it_is() {
     newer["answer_style"] = "반말로 편하게 해줘".into();
     let mut long = bot("b3", "Long");
     long["answer_style"] = "x".repeat(DESK_BOT_WORDS_BYTES + 1).into();
-    let file =
-        serde_json::json!({"schema_version": 1, "next_id": 4, "bots": [older, newer, long]});
+    let file = serde_json::json!({"schema_version": 1, "next_id": 4, "bots": [older, newer, long]});
     std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
 
     let list = restore(&path, &Stored::default()).list;

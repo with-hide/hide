@@ -1133,7 +1133,11 @@ mod tests {
         };
         turn(&mut runtime, "hello");
         assert_eq!(turn(&mut runtime, "again"), (false, String::new()));
-        for (style, retell) in [("Speak casually.", true), ("Speak casually.", false), ("", true)] {
+        for (style, retell) in [
+            ("Speak casually.", true),
+            ("Speak casually.", false),
+            ("", true),
+        ] {
             call(
                 &mut runtime,
                 json!({"bot_edit":{"id":"hide","answer_style":style}}),
