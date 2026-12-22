@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
 import { clientI18n } from "./i18n/translator";
 import type { DeskItem, DeskLiveTurn, DeskThreadAsk, DeskThreadRow } from "./snapshot";
-import { lineAt, lineRetries, lineWords, pastThread, shownLines, startedByItem, toldThreads, withStarted } from "./talkLines";
+import { lineAt, lineRetries, lineWords, pastThread, shownLines, startedByItem, threadTitles, toldThreads, withStarted } from "./talkLines";
 
 const TALK = 99;
 const row = (number: number, extra: Partial<DeskThreadRow> = {}): DeskThreadRow => ({
@@ -18,20 +18,17 @@ describe("the threads started from a message", () => {
     expect([...started].map(([item, rows]) => [item, rows.map((one) => one.number)])).toEqual([[2, [1, 3]], [5, [2]]]);
   });
 
-  // Round-3 decision 13 (S6, S9, S19): a main-bot reply that tells a run's result names the automation's thread, whose line
-  // stands under that reply too: the same thread, started from its registration card or from no message at all.
-  it("stand under each reply that tells a run of them, besides the message they started from", () => {
+  // Decision 11 (mission-181): the threads whose results a main-bot reply tells head that reply, so their rows are held by
+  // name while their lines stand only under the messages they started from.
+  it("stand only under the message they started from, a told thread's row held for its name", () => {
     const reply = (id: number, threads: number[]) => ({ kind: "reply", id, agent: "claude", text: "", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], automation_threads: threads }) as DeskItem;
     const told = toldThreads([reply(7, [1]), { kind: "user", id: 8, text: "", at_ms: 0 } as DeskItem, reply(9, [1, 6])]);
-    expect([...told]).toEqual([[1, [7, 9]], [6, [9]]]);
-    const held = withStarted(new Map(), [row(1), row(6, { origin: undefined }), row(5, { origin: undefined })], TALK, told);
+    const held = withStarted(new Map(), [row(1), row(6, { origin: undefined, title: "told" }), row(5, { origin: undefined })], TALK, told);
     expect([...held.keys()], "a told thread from no message comes, an untold one does not").toEqual([1, 6]);
-    const started = startedByItem(held.values(), told);
-    expect([...started].map(([item, rows]) => [item, rows.map((one) => one.number)])).toEqual([[2, [1]], [7, [1]], [9, [1, 6]]]);
-    expect(toldThreads([reply(7, [])]).size).toBe(0);
-    // A told thread started in another conversation stands only under the replies that tell it.
+    expect(threadTitles(held.values()).get(6)).toBe("told");
+    expect([...startedByItem(held.values(), TALK)].map(([item, rows]) => [item, rows.map((one) => one.number)])).toEqual([[2, [1]]]);
     const elsewhere = row(8, { origin: { conversation: 7, item: 2, opened_by: "bot", asked_in: "conversation" } });
-    expect([...startedByItem([elsewhere], new Map([[8, [9]]]), TALK)].map(([item, rows]) => [item, rows.map((one) => one.number)])).toEqual([[9, [8]]]);
+    expect([...startedByItem([elsewhere], TALK)]).toEqual([]);
   });
 
   it("keep the newer copy of a row, and the same map when nothing newer came", () => {

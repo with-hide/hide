@@ -30,6 +30,7 @@ fn agents(rows: &[Value]) -> Projection {
 fn bots(asks: &[&str]) -> PhoneBots {
     PhoneBots {
         bots: vec![PhoneBot {
+            checks: vec![],
             id: "b1".into(),
             name: "배포 점검".into(),
             default: false,

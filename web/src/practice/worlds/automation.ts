@@ -17,7 +17,7 @@ import type { NodeUsage } from "../../generated/hided-ws";
 import type { MessageKey } from "../../i18n/catalogs";
 import { clientI18n } from "../../i18n/translator";
 import { noticeItem } from "../../noticeStandIn";
-import type { Automation, AutomationDraftCard, AutomationMethod, AutomationSchedule, DeskBot, DeskBotPart, DeskItem, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow } from "../../snapshot";
+import type { Automation, AutomationDraftCard, AutomationMethod, AutomationSchedule, DeskBot, DeskBotPart, DeskCheck, DeskItem, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow } from "../../snapshot";
 import type { CoreEvent, HideBotSections, PracticeWorld, WorldSnapshot } from "../world";
 import { agent, applyDesk, BOT_AGENT, BOT_SELECTION, botWeek, deskBot, deskSnapshot, oneTabDesk, shellScreen, THREAD_PAGE, type DeskModel, type PracticePlace } from "./kit";
 
@@ -162,7 +162,7 @@ function threadRow(model: AutomationModel, number: number, id: string, name: str
   };
 }
 
-/** The threads: the fare's daily look (its line also under the answer that made it), the board's one look, and the call once it rang. */
+/** The threads: the fare's daily look (its line under the answer that made it), the board's one look, and the call once it rang. */
 function rows(model: AutomationModel): DeskThreadRow[] {
   const at = toldAt(model);
   const fare = threadRow(model, THREAD.fare, AUTOMATION.fare, say("fareName"), at, { origin: { conversation: TALK, item: ITEM.fareMade, opened_by: "bot", asked_in: "conversation" }, summary: say("fareNote") });
@@ -175,10 +175,26 @@ function rows(model: AutomationModel): DeskThreadRow[] {
   return [fare, board, call];
 }
 
+/** The call's two answers, which are Hide's own. */
+const callChoices = () => [say("callDone"), say("callAgain")];
+
 /** The call's question while it rings, as the core lists a thread's ask. */
 function callAsk(model: AutomationModel): DeskThreadAsk | null {
   if (model.rang === null || model.done !== null) return null;
   return { id: `desk:${THREAD.call}:${CALL_ITEM}`, thread: THREAD.call, bot: BOT, title: say("callName"), since_unix_ms: model.rang, ask: { kind: "question", line: say("callRing") } };
+}
+
+/** What waits on the learner over Hide's box, as the core lists it: the bot's own question, then the call while it rings. */
+export function checks(model: AutomationModel): DeskCheck[] {
+  const list: DeskCheck[] = [];
+  if (model.registered !== null && !model.picked) {
+    list.push({ id: `desk:${TALK}:${ITEM.question}`, thread: TALK, title: "Hide", since_unix_ms: model.registered, folds: true, what: { kind: "question", question: say("question"), choices: questionChoices(), item: ITEM.question, writes: true } });
+  }
+  const call = callAsk(model);
+  if (call) {
+    list.push({ id: call.id, thread: call.thread, title: call.title, since_unix_ms: call.since_unix_ms, folds: true, automation: true, what: { kind: "question", question: say("callRing"), choices: callChoices(), item: CALL_ITEM, writes: false } });
+  }
+  return list;
 }
 
 /** Hide's 개요 part as the core composes it: its start folder, with the threads that went there. */
@@ -204,7 +220,7 @@ function automations(model: AutomationModel, nowMs: number): Automation[] {
   const call = asked(model, "call");
   if (call?.answered) {
     const nine = tomorrowNine(call.at);
-    const ask = model.done === null ? { ask: { item: CALL_ITEM, question: say("callRing"), choices: [say("callDone"), say("callAgain")], at_ms: model.rang ?? 0, call: true } } : {};
+    const ask = model.done === null ? { ask: { item: CALL_ITEM, question: say("callRing"), choices: callChoices(), at_ms: model.rang ?? 0, call: true } } : {};
     list.push(automation(AUTOMATION.call, say("callName"), say("callTask"), once(nine.date, "09:00"), {
       notify: "call", origin: { thread: TALK, item: ITEM.callMade }, next_run_at_unix_ms: model.rang === null ? nine.at : null,
       ...(model.rang !== null ? { thread: { number: THREAD.call, bot: BOT, state: model.done === null ? ("asking" as const) : ("done" as const), ...ask } } : {}),
@@ -223,7 +239,7 @@ function sections(model: AutomationModel): HideBotSections {
     desk,
     threads: {
       rows: listed, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: asking.length, reads: 0, active: 0 }, asking, active: [], unread: false, asks: ask ? [ask] : [], unreadable: false,
-      bots: bots(model).map((one) => ({ bot: one.id, rows_rev: rev(model), conversation: one.id === BOT ? talk(model) : null, unread: false, turn: one.id === BOT && asking.length > 0, counts: { asking: one.id === BOT ? asking.length : 0, reads: 0, active: 0 }, more: false, parts: one.id === BOT ? parts(listed) : [] })),
+      bots: bots(model).map((one) => ({ bot: one.id, checks: one.id === BOT ? checks(model) : [], rows_rev: rev(model), conversation: one.id === BOT ? talk(model) : null, unread: false, turn: one.id === BOT && asking.length > 0, counts: { asking: one.id === BOT ? asking.length : 0, reads: 0, active: 0 }, more: false, parts: one.id === BOT ? parts(listed) : [] })),
     },
     jobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } },
     mentions: { sessions: [], projects: [{ id: PLACE.project, name: PLACE.label, sessions: [] }], threads: listed.map((one) => ({ number: one.number, bot: BOT, title: one.title, state: one.state })) },
@@ -274,7 +290,7 @@ function page(model: AutomationModel, number: number): DeskThreadPage | null {
   const frame = { ...THREAD_PAGE, row, head, spawned: [], cards: [] };
   if (number === THREAD.fare) return { ...frame, items: [run(1, AUTOMATION.fare, say("fareName"), say("fareTask"), row.at_unix_ms, { outcome: "found", note: say("fareNote") }), reply(2, say("fareReport"), row.at_unix_ms + 1)] };
   if (number === THREAD.board) return { ...frame, items: [run(1, AUTOMATION.board, say("boardName"), say("boardTask"), row.at_unix_ms, { outcome: "found", note: say("boardNote") }), reply(2, say("boardReport"), row.at_unix_ms + 1)] };
-  const choices = [say("callDone"), say("callAgain")];
+  const choices = callChoices();
   const answer = model.done !== null ? { choice: 0, text: choices[0]!, at_ms: model.done, message: 3 } : null;
   return {
     ...frame,

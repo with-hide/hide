@@ -56,12 +56,18 @@ export function phoneBotTalk(blocked = false) {
     reply(START_ITEM, 10, "아직 보는 중인데, “자고 일어나면 봇이 뭘 해 놓을 수 있나요?”라는 질문이 자주 보여요."),
     said(8, 8, "오 좋다. 예고편도 하나 만들어 줘."),
     reply(9, 8, "30초짜리로 만들게요."),
+    { ...reply(12, 6, "썸네일 문구는 **두 번째 후보**로 정했어요. 가장 짧고 숫자가 앞에 와요."), automation_threads: [127] } as PhoneItem,
     said(10, 5, ["구성은 이렇게 가자. 지난번에 같이 정한 것까지 빠짐없이 다 넣었어.", "1. 처음 10초는 알림 온 폰 화면.", "2. 본론은 6분 안쪽.", "3. 자동화는 매일 14:00 새 댓글 확인.", "4. 결과가 스레드로 쌓이는 장면.", "5. 중간에 Hermes에서 조회수 묻기.", "6. 마지막은 다음 영상 예고.", "7. 자막은 한 줄 14자 안쪽."].join("\n")),
   ];
   const talkRow = row(TALK, "마케팅", 8, { source: "conversation", blocked: blocked ? "signed_out" : null });
   const bot: PhoneBot = {
     id: "marketing", name: "마케팅", default: false, look: { animal: "fox", color: "slate" }, agent: "claude", model: "Opus 5.5", effort: "high", selection: PICK, unread: false, turn: true, counts: { asking: 1, reads: 0, active: 2 }, more: false, rows_rev: 1, sources: [90],
     conversation: { number: TALK, rev: 1, row: talkRow }, listed: 8,
+    checks: [
+      { id: `desk:${ASKING}:4`, thread: ASKING, title: asking.title, since_unix_ms: at(10), folds: true, what: { kind: "question", question: "처음 10초를 어떻게 시작할까요?", choices: ["실제 사례로 시작", "기능 소개로 시작"], item: 4, writes: true } },
+      { id: "desk:125:7", thread: 125, title: "경쟁 채널 구독자 변화", since_unix_ms: at(6), folds: true, automation: true, what: { kind: "question", question: "구독자 통계 사이트의 로그인이 풀려서 이번 주 숫자를 못 봤어요. 다시 로그인해 주실래요?", choices: ["로그인했어요", "이번 주는 건너뛰기"], item: 7, writes: true } },
+      { id: `desk:126:${at(4)}`, thread: 126, title: "12월 영상 일정 짜기", since_unix_ms: at(4), folds: true, what: { kind: "stopped" } },
+    ],
     outside: [{ place: "hotkey", threads: 1, last_at_unix_ms: at(12) }, { place: "connection", id: "hermes", name: "Hermes", threads: 4, last_at_unix_ms: at(60) }],
   };
   const head = { item: 1, text: "", mentions: [], files: [], at_unix_ms: at(0) };

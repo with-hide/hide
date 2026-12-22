@@ -453,6 +453,7 @@ fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
     use hide_core::agent_state::phone::{PhoneBot, PhoneBotAsk, PhoneBotAskKind};
     PhoneBots {
         bots: vec![PhoneBot {
+            checks: vec![],
             id: "b1".into(),
             name: "배포 점검".into(),
             default: false,

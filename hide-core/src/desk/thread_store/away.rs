@@ -460,13 +460,13 @@ impl super::ThreadLine {
     /// device is told that it waits no more, and the message that answered
     /// it goes there. Whether there was one.
     pub(crate) fn settle_away(&mut self, body: &super::ThreadBody) -> bool {
-        let waits = self.ask.as_ref().map(|ask| ask.item);
+        let waits: Vec<u64> = self.waiting_asks().map(|ask| ask.item).collect();
         let mut moved = false;
         for seat in self.away.iter_mut().filter_map(|bot| bot.seat.as_mut()) {
             let left: Vec<_> = seat
                 .cards
                 .iter()
-                .filter(|card| card.answer.is_none() && Some(card.item) != waits)
+                .filter(|card| card.answer.is_none() && !waits.contains(&card.item))
                 .filter_map(|card| {
                     body.conversation.items.iter().find_map(|one| match one {
                         DeskItem::Ask { id, answer, .. } if *id == card.item => {

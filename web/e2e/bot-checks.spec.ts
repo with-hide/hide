@@ -1,0 +1,261 @@
+import { expect, test, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+import type { DeskItem, DeskThreadPage } from "../src/snapshot";
+import { deskCall, look } from "./bot-calls";
+import { nextTurn, prepareBotSeat, type SeatTurn } from "./bot-seat";
+import { startFixture } from "./engine-fixture";
+import type { Stack } from "./hide-bot-stack";
+import { startHided } from "./hided-fixture";
+import { startLoopbackRelay } from "./loopback-relay";
+import { pairPhone } from "./phone-pair";
+import { enterWorkspace, screenshot } from "./wire";
+
+// `확인할 것` over a bot's main box (mission-181), on an isolated engine and hided whose bot is the stand-in seat: what a
+// thread asks stands there and is answered there by a choice, in words picked for it and in words just typed, each
+// reaching that thread once through the bot's own `hide thread answer`. A unit test cannot see this: the words cross from
+// the page to the core, to a real agent process that runs the real command line, and back into another thread.
+
+type Held = Stack & { seat: string };
+
+async function start(page: Page, name: string, env: NodeJS.ProcessEnv = {}): Promise<Held> {
+  const engine = await startFixture({ agents: false });
+  const first = await startHided(engine, name, undefined, env, true);
+  const { daemon, seat } = await prepareBotSeat(engine, first).catch((error) => {
+    first.stop();
+    engine.stop();
+    throw error;
+  });
+  await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+  await enterWorkspace(page, "fixture");
+  await look(page, "dark");
+  await page.locator('[data-sidebar-bot="hide"]').click();
+  return { page, engine, daemon, agent: null, seat };
+}
+
+const CHECKS = '[data-desk-find-scope="room"] [data-desk-checks]';
+
+/** A new thread whose agent does `turn`; its number. */
+async function thread(held: Held, text: string, turn: SeatTurn): Promise<number> {
+  nextTurn(held.seat, turn);
+  return (await deskCall(held, { send: { text, mentions: [], start: "new", intent: text } })).thread as number;
+}
+
+/** The check of thread `number`, by its line or open. */
+const checkOf = (page: Page, number: number) => page.locator(`${CHECKS} :is([data-desk-check-row^="desk:${number}:"], [data-desk-check^="desk:${number}:"])`);
+
+/** Thread `number`'s question name as the bot is given it, `#<thread>:<item>`. */
+async function named(page: Page, number: number): Promise<string> {
+  const check = checkOf(page, number);
+  const id = (await check.getAttribute("data-desk-check-row")) ?? (await check.getAttribute("data-desk-check"));
+  return `#${id!.slice("desk:".length)}`;
+}
+
+const read = async (held: Held, number: number) => (await deskCall(held, { read: { thread: number } })) as unknown as DeskThreadPage;
+/** The operator's messages thread `number` got after its first, those still waiting for its turn too. */
+const said = async (held: Held, number: number) => {
+  const { items, queued } = await read(held, number);
+  return [...items.flatMap((item) => (item.kind === "user" ? [item.text] : [])), ...queued.map((one) => one.text)];
+};
+const answered = async (held: Held, number: number) => (await read(held, number)).items.flatMap((item: DeskItem) => (item.kind === "ask" ? [item.answer?.text ?? null] : []));
+
+/** Waits for thread `number`'s agent to have answered what it was last sent, so the next turn asked of the stand-in is not taken by it. */
+const settled = (held: Held, number: number) =>
+  expect.poll(async () => {
+    const { items, queued } = await read(held, number);
+    return queued.length === 0 && items.findLastIndex((item) => item.kind === "reply" && item.state === "done") > items.findLastIndex((item) => item.kind === "user");
+  }).toBe(true);
+
+async function type(page: Page, words: string) {
+  await page.locator('[data-desk-find-scope="room"] [data-desk-composer-input]').click();
+  await page.keyboard.type(words);
+  await page.keyboard.press("Enter");
+}
+
+test("what threads ask stands over the main box and each answer given there reaches its thread once", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const held = await start(page, "bot-checks");
+  try {
+    const issue = await thread(held, "지표 확인해 줘", { ask: "이 버그, 이슈로 남길까요?", choices: ["남기기", "그만두기"] });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+    const release = await thread(held, "릴리스 준비해 줘", { ask: "언제 낼까요? 화요일이면 검수가 하루 있고, 금요일이면 사흘 있어요.", choices: [] });
+    // The stand-in takes one turn at a time, so the next is asked for once this one was taken.
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
+    const broken = await thread(held, "검사 돌려 줘", { fails: "network" });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
+    const title = await thread(held, "제목 지어 줘", { ask: "제목을 뭐라고 할까요?", choices: ["A안", "B안"] });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "4");
+    await expect(page.locator(`${CHECKS} [data-desk-check]`), "the oldest is open").toHaveAttribute("data-desk-check", new RegExp(`^desk:${issue}:`));
+    await expect(page.locator("[data-desk-talk-foot]")).toHaveCount(0);
+    // The part has a most height and the box stays in view under it.
+    const box = page.locator('[data-desk-find-scope="room"] [data-desk-composer]');
+    await expect(box).toBeInViewport({ ratio: 1 });
+    expect((await page.locator(`${CHECKS} [data-desk-checks-list]`).boundingBox())!.height).toBeLessThanOrEqual(900 * 0.4);
+    await screenshot(page, "checks-desktop-dark");
+
+    // The stopped thread goes on with the same message, once.
+    await checkOf(page, broken).click();
+    await page.locator(`${CHECKS} [data-desk-check-act="retry"]`).click();
+    await expect(checkOf(page, broken)).toHaveCount(0);
+    expect(await said(held, broken)).toEqual(["검사 돌려 줘"]);
+
+    // A choice.
+    await checkOf(page, issue).click();
+    await page.locator(`${CHECKS} [data-desk-check-act="choice-0"]`).click();
+    await expect(checkOf(page, issue)).toHaveCount(0);
+    expect(await answered(held, issue)).toEqual(["남기기"]);
+    expect(await said(held, issue)).toEqual(["남기기"]);
+
+    // Words written for it: the box says which question it answers, and the words go to that thread and not to the bot.
+    await checkOf(page, title).click();
+    await page.locator(`${CHECKS} [data-desk-check-act="write"]`).click();
+    await expect(page.locator(`${CHECKS} [data-answering]`)).toHaveCount(1);
+    await type(page, "A안인데 짧게");
+    await expect(checkOf(page, title)).toHaveCount(0);
+    expect(await answered(held, title)).toEqual(["A안인데 짧게"]);
+    const written = await said(held, title);
+    expect(written, "one message, headed by the question it answers").toHaveLength(1);
+    expect(written[0]).toMatch(/제목을 뭐라고 할까요\?\s+A안인데 짧게$/);
+
+    // Words just typed: the bot is given the question and passes them on, however often it runs the command.
+    const name = await named(page, release);
+    for (const answered of [broken, issue, title]) await settled(held, answered);
+    nextTurn(held.seat, { hide: [["thread", "answer", name], ["thread", "answer", name]], says: "릴리스 스레드에 전했어요." });
+    await type(page, "금요일로 하자");
+    await expect(page.locator(CHECKS)).toHaveCount(0);
+    await expect(page.locator('[data-desk-find-scope="room"]').getByText("릴리스 스레드에 전했어요.")).toBeVisible();
+    expect(fs.readFileSync(path.join(held.seat, "last-prompt.txt"), "utf8").length).toBeGreaterThan(0);
+    expect(await answered(held, release)).toEqual(["금요일로 하자"]);
+    expect(await said(held, release)).toEqual(["금요일로 하자"]);
+  } finally {
+    held.daemon.stop();
+    held.engine.stop();
+  }
+});
+
+test("each question is put away and back by itself, words the bot cannot place answer nothing, and the part folds", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const held = await start(page, "bot-checks-fold");
+  try {
+    const day = await thread(held, "회의 잡아 줘", { ask: "어느 요일이 좋아요?", choices: ["화요일", "수요일"] });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+    const place = await thread(held, "장소 알아봐 줘", { ask: "어디가 좋아요?", choices: ["2층", "카페"] });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
+
+    await type(page, "응 그걸로");
+    await expect(page.locator('[data-desk-find-scope="room"] [data-desk-item="reply"]').getByText("Done")).toBeVisible();
+    const prompt = fs.readFileSync(path.join(held.seat, "last-prompt.txt"), "utf8");
+    expect(prompt, "named with the message that brought it").toMatch(new RegExp(`- ${await named(page, day)}:\\d+ thread #${day} `));
+    expect(prompt).toContain("어디가 좋아요?");
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
+    for (const number of [day, place]) expect(await answered(held, number)).toEqual([null]);
+
+    await page.locator(`${CHECKS} [data-desk-check-dismiss]`).click();
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+    await page.locator(`${CHECKS} [data-desk-check-dismiss]`).click();
+    await expect(page.locator(`${CHECKS} [data-desk-check-away]`)).toHaveCount(2);
+    await screenshot(page, "checks-away");
+    await page.locator(`${CHECKS} [data-desk-check-undo]`).nth(1).click();
+    await expect(page.locator(`${CHECKS} [data-desk-check]`)).toHaveAttribute("data-desk-check", new RegExp(`^desk:${place}:`));
+    await page.locator(`${CHECKS} [data-desk-check-undo]`).click();
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
+
+    await page.locator("[data-desk-checks-head]").click();
+    await expect(page.locator("[data-desk-checks-list]")).toHaveCount(0);
+    await screenshot(page, "checks-folded");
+    await page.reload();
+    await enterWorkspace(page, "fixture");
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await expect(page.locator(CHECKS), "the fold is kept").toHaveAttribute("data-desk-checks-folded", "true");
+  } finally {
+    held.daemon.stop();
+    held.engine.stop();
+  }
+});
+
+test("the bot's own questions all stand, the newer answered first leaves the older, and a restart keeps it", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const held = await start(page, "bot-checks-own");
+  try {
+    const ask = (question: string, ...options: string[]) => ["thread", "ask", question, ...options.flatMap((option) => ["--option", option])];
+    nextTurn(held.seat, { hide: [ask("영상은 언제 올릴까요?", "화요일", "금요일"), ask("장소는 어디로 할까요?", "2층", "카페"), ask("장소는 어디로 할까요?", "2층", "카페")], says: "두 가지만 정해 주세요." });
+    await type(page, "출시 준비하자");
+    await expect(page.locator(CHECKS), "one asked twice word for word stands once").toHaveAttribute("data-desk-checks", "2");
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("영상은 언제 올릴까요?");
+    await page.locator(`${CHECKS} [data-desk-check-row]`).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("장소는 어디로 할까요?");
+    await expect(page.locator(`${CHECKS} [data-desk-check-open]`), "the keyboard stays where the line opened, on what answers nothing").toBeFocused();
+    await page.locator(`${CHECKS} [data-desk-check-act="choice-1"]`).click();
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("영상은 언제 올릴까요?");
+
+    held.daemon = await held.daemon.restart();
+    await page.goto("about:blank");
+    await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
+    await enterWorkspace(page, "fixture");
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("영상은 언제 올릴까요?");
+    await page.locator(`${CHECKS} [data-desk-check-act="choice-0"]`).click();
+    await expect(page.locator(CHECKS)).toHaveCount(0);
+  } finally {
+    held.daemon.stop();
+    held.engine.stop();
+  }
+});
+
+test("the phone shows the same questions on two lines, answers one in the thread that asked, puts one away and back, and folds", async ({ page, browser }) => {
+  test.setTimeout(150_000);
+  const relay = await startLoopbackRelay();
+  let held: Held | null = null;
+  let context: Awaited<ReturnType<typeof pairPhone>>["context"] | null = null;
+  try {
+    held = await start(page, "bot-checks-phone", relay.env);
+    const issue = await thread(held, "지표 확인해 줘", { ask: "이 버그, 이슈로 남길까요?", choices: ["남기기", "그만두기"] });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+    const release = await thread(held, "릴리스 준비해 줘", { ask: "언제 낼까요? 화요일이면 검수가 하루 있고, 금요일이면 사흘 있어서 문서까지 손볼 수 있어요.", choices: ["화요일", "금요일"] });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
+    const broken = await thread(held, "검사 돌려 줘", { fails: "network" });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
+
+    const paired = await pairPhone(browser, held.daemon, relay, { locale: "ko-KR", viewport: { width: 390, height: 844 } });
+    context = paired.context;
+    const { phone } = paired;
+    await phone.locator('[data-phone-bot="hide"] button').tap();
+    const part = phone.locator("[data-desk-checks]");
+    await expect(part).toHaveAttribute("data-desk-checks", "3");
+    const row = (number: number) => part.locator(`:is([data-desk-check-row^="desk:${number}:"], [data-desk-check^="desk:${number}:"])`);
+    // The long question takes two lines, the stopped thread's words one.
+    const lines = async (number: number) => row(number).locator("span.line-clamp-2").evaluate((span) => Math.round(span.getBoundingClientRect().height / parseFloat(getComputedStyle(span).lineHeight)));
+    expect([await lines(release), await lines(broken)]).toEqual([2, 1]);
+    await expect(phone.locator('[data-phone-bot-input="bot:hide"]')).toBeInViewport({ ratio: 1 });
+    await screenshot(phone, "checks-phone-dark");
+    await phone.emulateMedia({ colorScheme: "light" });
+
+    await part.locator("[data-desk-checks-head]").tap();
+    await expect(part.locator("[data-desk-checks-list]")).toHaveCount(0);
+    await screenshot(phone, "checks-phone-folded-light");
+    await part.locator("[data-desk-checks-head]").tap();
+    await expect(part.locator("[data-desk-checks-list]")).toBeVisible();
+    await screenshot(phone, "checks-phone-light");
+
+    await part.locator("[data-desk-check-dismiss]").tap();
+    await expect(page.locator(CHECKS), "put away on the desktop too").toHaveAttribute("data-desk-checks", "2");
+    await part.locator("[data-desk-check-undo]").tap();
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
+
+    await part.locator('[data-desk-check-act="choice-1"]').tap();
+    await expect(row(issue)).toHaveCount(0);
+    await expect(checkOf(page, issue)).toHaveCount(0);
+    expect(await answered(held, issue)).toEqual(["그만두기"]);
+    expect(await said(held, issue)).toEqual(["그만두기"]);
+  } finally {
+    await context?.close();
+    held?.daemon.stop();
+    held?.engine.stop();
+    await relay.stop();
+  }
+});

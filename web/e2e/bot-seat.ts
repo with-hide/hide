@@ -65,8 +65,8 @@ export function installBotSeat(engine: AgentFixture, home: string): string {
   return seat;
 }
 
-/** What a seat's next message has it do in place of a plain reply: ask leave to run a command, ask the operator and write on a moment later, or work on with no end. */
-export type SeatTurn = { run: string; options: { optionId: string; name: string; kind: string }[] } | { ask: string; choices: string[] } | { goesOn: true };
+/** What a seat's next message has it do in place of a plain reply: ask leave to run a command, ask the operator and write on a moment later, work on with no end, run `hide` commands and say something, or fail. */
+export type SeatTurn = { run: string; options: { optionId: string; name: string; kind: string }[] } | { ask: string; choices: string[] } | { goesOn: true } | { hide: string[][]; says: string } | { fails: string };
 
 /** Has the stand-in at `seat` do `turn` for the next message it is handed, once (`bot-mission-seat.cjs`). */
 export function nextTurn(seat: string, turn: SeatTurn): void {
