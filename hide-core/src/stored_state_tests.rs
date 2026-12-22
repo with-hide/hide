@@ -576,24 +576,31 @@ fn a_folder_whose_index_a_start_cannot_read_is_left_whole() {
 }
 
 /// `desk.json` keeps a copy of the default bot's agent, which an older Hide
-/// may change there; losing the file is no such change.
+/// may change there; a file that is lost, or locked for one run, is no such
+/// change.
 #[test]
-fn the_default_bot_keeps_its_agent_when_the_file_with_its_copy_is_lost() {
-    let state = tempfile::tempdir().unwrap();
-    let path = hide_kit::layout::desk_bots_store(state.path());
+fn the_default_bot_keeps_its_agent_when_the_file_with_its_copy_cannot_be_read() {
     let claude = Some(crate::desk::AdapterId::CLAUDE);
-    let mut bots = crate::desk::bots::BotList::of(&Default::default());
-    bots.bots[0].agent = claude;
-    bots.bots[0].model = Some("the chosen one".into());
-    bots.copy = Some(crate::desk::bots::DefaultCopy {
-        copied: claude,
-        copying: None,
-    });
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, crate::desk::bots::encode_for_test(&bots)).unwrap();
-    let _faulty = Faulty::plant(&hide_kit::layout::desk_store(state.path()), Fault::Torn);
-    drop(core(state.path()));
-    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["bots"][0]["agent"], "claude");
-    assert_eq!(saved["bots"][0]["model"], "the chosen one");
+    for fault in [Fault::Torn, Fault::Locked] {
+        let state = tempfile::tempdir().unwrap();
+        let path = hide_kit::layout::desk_bots_store(state.path());
+        let desk = hide_kit::layout::desk_store(state.path());
+        let mut stored = crate::desk::Stored::default();
+        stored.settings.default_agent = claude;
+        let mut bots = crate::desk::bots::BotList::of(&stored);
+        bots.bots[0].model = Some("the chosen one".into());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, crate::desk::bots::encode_for_test(&bots)).unwrap();
+        std::fs::write(&desk, crate::desk::encode_for_test(&stored)).unwrap();
+        let Some(mut faulty) = Faulty::plant(&desk, fault) else {
+            continue;
+        };
+        drop(core(state.path()));
+        faulty.release();
+        drop(core(state.path()));
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["bots"][0]["agent"], "claude", "{fault:?}");
+        assert_eq!(saved["bots"][0]["model"], "the chosen one", "{fault:?}");
+    }
 }

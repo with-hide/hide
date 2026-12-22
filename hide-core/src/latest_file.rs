@@ -795,7 +795,7 @@ pub(crate) struct Unread {
 
 impl std::fmt::Display for Unread {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the file {}; ", self.reason)?;
+        write!(f, "the file could not be used ({}); ", self.reason)?;
         match &self.kept {
             Ok(kept) => write!(f, "the original was kept at {}", kept.display()),
             Err(why) => write!(
@@ -816,14 +816,20 @@ pub(crate) fn read_or_set_aside<T>(
     decode: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Result<Option<T>, Unread> {
     held().remove(path);
-    let read = read_capped(path, cap).and_then(|bytes| bytes.map(|b| decode(&b)).transpose());
-    read.map_err(|reason| {
-        let kept = set_aside(path, crate::links::now_ms());
-        if kept.is_err() {
-            held().insert(path.to_owned());
-        }
-        Unread { reason, kept }
-    })
+    let aside = || set_aside(path, crate::links::now_ms());
+    let (reason, kept) = match read_within(path, cap) {
+        Capped::Missing => return Ok(None),
+        Capped::Failed { reason, .. } => (reason, Err("may be whole".to_owned())),
+        Capped::Over(length) => (past_cap(length, cap), aside()),
+        Capped::Bytes(bytes) => match decode(&bytes) {
+            Ok(value) => return Ok(Some(value)),
+            Err(reason) => (reason, aside()),
+        },
+    };
+    if kept.is_err() {
+        held().insert(path.to_owned());
+    }
+    Err(Unread { reason, kept })
 }
 
 /// Refuses a save over what this start could not use ([`HELD`]).
@@ -849,12 +855,16 @@ pub(crate) enum Capped {
     Bytes(Vec<u8>),
 }
 
+fn past_cap(length: u64, cap: u64) -> String {
+    format!("is {length} bytes, past the {cap} byte cap")
+}
+
 /// The file's bytes, or `None` when there is no file; a file past `cap` is
 /// refused rather than read.
 pub(crate) fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
     match read_within(path, cap) {
         Capped::Missing => Ok(None),
-        Capped::Over(length) => Err(format!("is {length} bytes, past the {cap} byte cap")),
+        Capped::Over(length) => Err(past_cap(length, cap)),
         Capped::Failed { reason, .. } => Err(reason),
         Capped::Bytes(bytes) => Ok(Some(bytes)),
     }
