@@ -302,39 +302,42 @@ impl Runtime {
         item: u64,
     ) -> Option<AutomationTurn> {
         let line = self.desk.threads.line(thread)?;
-        // A line its process or its sign-in holds goes nowhere until the
-        // operator acts, whatever the lists read last.
-        if line.held() {
-            return Some(AutomationTurn::Stopped(line.stopped));
-        }
         let state = self.desk_thread_state_of(thread);
-        let Some(run) = line.run.as_ref().filter(|run| run.item == item) else {
-            // The body is kept while a run goes (`automation_wakes`); until
-            // it is read in, the run waits.
-            let Some(body) = self.desk.threads.body(thread) else {
-                return Some(AutomationTurn::Working);
-            };
-            return Some(if body.queued.iter().any(|message| message.id == item) {
-                match (state, line.line_since_ms) {
-                    (Some(DeskThreadState::Stopped), _) => AutomationTurn::Stopped(line.stopped),
-                    (_, Some(since_ms)) => AutomationTurn::Waiting { since_ms },
-                    (_, None) => AutomationTurn::Working,
+        let ended = match line.run.as_ref().filter(|run| run.item == item) {
+            Some(run) => run.ended,
+            None => {
+                // The body is kept while a run goes (`automation_wakes`);
+                // until it is read in, the run waits.
+                let Some(body) = self.desk.threads.body(thread) else {
+                    return Some(AutomationTurn::Working);
+                };
+                if body.queued.iter().any(|message| message.id == item) {
+                    // A line its process or its sign-in holds goes nowhere
+                    // until the operator acts, whatever the lists read last.
+                    if line.held() || state == Some(DeskThreadState::Stopped) {
+                        return Some(AutomationTurn::Stopped(line.stopped));
+                    }
+                    return Some(match line.line_since_ms {
+                        Some(since_ms) => AutomationTurn::Waiting { since_ms },
+                        None => AutomationTurn::Working,
+                    });
                 }
-            } else if body.conversation.items.iter().any(|one| one.id() == item) {
-                // The next run's turn began: only its call is left of it
-                // (`desk_run_starts`).
-                AutomationTurn::Answered
-            } else {
-                AutomationTurn::Withdrawn
-            });
+                if !body.conversation.items.iter().any(|one| one.id() == item) {
+                    return Some(AutomationTurn::Withdrawn);
+                }
+                // The next run's turn began and this one still goes: its own
+                // ended done, and its call is left (`desk_run_starts`).
+                Some(RunTurnEnd::Done)
+            }
         };
-        Some(match (run.ended, state) {
+        Some(match (ended, state) {
             (Some(RunTurnEnd::Failed), _) => AutomationTurn::Stopped(line.stopped),
             (Some(RunTurnEnd::Stopped), _) => AutomationTurn::Withdrawn,
             (_, Some(DeskThreadState::Asking)) => AutomationTurn::Asking,
-            (Some(RunTurnEnd::Done), Some(DeskThreadState::Done)) => AutomationTurn::Answered,
-            (Some(RunTurnEnd::Done), Some(DeskThreadState::Stopped)) => {
-                AutomationTurn::Stopped(line.stopped)
+            // What stopped the thread since is not this run's: its own turn
+            // finished.
+            (Some(RunTurnEnd::Done), Some(DeskThreadState::Done | DeskThreadState::Stopped)) => {
+                AutomationTurn::Answered
             }
             _ => AutomationTurn::Working,
         })
@@ -576,28 +579,29 @@ impl Runtime {
     /// An automation's call (불러 주기, round-3 decision 6): its run's turn
     /// ended, and Hide puts its own question in the thread, which stands in
     /// 내 차례, the desktop notice, the phone and at the bottom of the bot's
-    /// conversation as every thread question does: the run's last words,
-    /// else the automation's name, with `했어` and `30분 뒤에 다시`, whose
+    /// conversation as every thread question does: the last words of the run
+    /// whose message is `item`, else the automation's name, with `했어` and `30분 뒤에 다시`, whose
     /// answers are Hide's (`desk_call_answer`). Whether it stands.
     pub(in crate::runtime) fn desk_automation_call(
         &mut self,
-        thread: u64,
+        (thread, item): (u64, u64),
         (id, name): (String, String),
     ) -> bool {
-        let question = self
-            .desk
-            .threads
-            .parts(thread)
-            .and_then(|(line, body)| {
-                let reply = line.last_reply?;
-                body.conversation.items.iter().find_map(|item| match item {
-                    DeskItem::Reply { id, text, .. } if *id == reply => {
-                        crate::automations::answer_paragraph(text)
-                    }
+        let words = self.desk.threads.body(thread).and_then(|body| {
+            let items = body.conversation.items.iter();
+            let after = items.skip_while(|one| one.id() != item).skip(1);
+            // The next run's message begins what is no longer this run's.
+            after
+                .take_while(
+                    |one| !matches!(one, DeskItem::User { author, .. } if author.run().is_some()),
+                )
+                .filter_map(|one| match one {
+                    DeskItem::Reply { text, .. } => crate::automations::answer_paragraph(text),
                     _ => None,
                 })
-            })
-            .unwrap_or(name);
+                .last()
+        });
+        let question = words.unwrap_or(name);
         let (done, again) = call_words(self.interface_language());
         let choices = [done.to_owned(), again.to_owned()];
         match self.desk_place_ask(

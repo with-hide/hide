@@ -1289,7 +1289,7 @@ impl Runtime {
                     Some((false, true, _)) => {}
                     // A call that cannot stand ends the run as its turn did.
                     Some((false, false, call)) => {
-                        if self.desk_automation_call(post.number, call) {
+                        if self.desk_automation_call((post.number, item), call) {
                             return true;
                         }
                     }
