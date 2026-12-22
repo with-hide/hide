@@ -4,11 +4,11 @@ use std::sync::mpsc::Receiver;
 
 use serde_json::{Value, json};
 
+use super::super::Report;
 use super::super::seat::{SeatReport, Send, TurnOutcome};
 use super::super::tests::{event, opened_in, sent};
 use super::super::thread_call::tests::{call, started};
 use super::super::worker::Order;
-use super::super::Report;
 use crate::model::{DeskCheck, DeskCheckKind, DeskItem};
 use crate::runtime::Runtime;
 use crate::workspace_control::desk_caller_id;
@@ -115,7 +115,10 @@ impl Desk {
     }
 
     fn ids(&self) -> Vec<&str> {
-        self.checks().iter().map(|check| check.id.as_str()).collect()
+        self.checks()
+            .iter()
+            .map(|check| check.id.as_str())
+            .collect()
     }
 
     fn card(&self, thread: u64, card: u64) -> DeskItem {
@@ -127,10 +130,14 @@ impl Desk {
     /// The operator's messages thread `thread` holds or has waiting.
     fn said(&self, thread: u64) -> Vec<String> {
         let body = self.runtime.desk.threads.body(thread).unwrap();
-        let held = body.conversation.items.iter().filter_map(|item| match item {
-            DeskItem::User { text, .. } => Some(text.clone()),
-            _ => None,
-        });
+        let held = body
+            .conversation
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::User { text, .. } => Some(text.clone()),
+                _ => None,
+            });
         held.chain(body.queued.iter().map(|message| message.text.clone()))
             .collect()
     }
@@ -173,7 +180,11 @@ fn a_threads_question_and_a_stopped_thread_stand_until_answered() {
     assert!(question.folds && stopped.folds);
 
     let before = desk.checks().to_vec();
-    event(&mut desk.runtime, "desk_thread_seen", json!({"thread": asks}));
+    event(
+        &mut desk.runtime,
+        "desk_thread_seen",
+        json!({"thread": asks}),
+    );
     event(
         &mut desk.runtime,
         "desk_thread_seen",
@@ -242,7 +253,8 @@ fn words_typed_in_the_main_box_reach_the_thread_that_asked_once() {
     let (asks, card) = desk.asking("Merge the fix?", &["Merge", "Not yet"]);
     let (turn, grant) = desk.say("go ahead, but after lunch");
     assert!(
-        turn.text.contains(&format!("- #{asks}:{card} thread #{asks}")),
+        turn.text
+            .contains(&format!("- #{asks}:{card} thread #{asks}")),
         "{}",
         turn.text
     );
@@ -251,14 +263,19 @@ fn words_typed_in_the_main_box_reach_the_thread_that_asked_once() {
 
     let first = desk.answer(grant, asks, card).unwrap();
     assert!(desk.checks().is_empty());
-    assert_eq!(answered(&desk.card(asks, card)), Some("go ahead, but after lunch"));
+    assert_eq!(
+        answered(&desk.card(asks, card)),
+        Some("go ahead, but after lunch")
+    );
     assert_eq!(desk.answer(grant, asks, card).unwrap(), first);
     let said = desk.said(asks);
     assert_eq!(said, ["Merge the fix?", "go ahead, but after lunch"]);
     let (reached, _) = desk.next();
     assert_eq!(reached.thread, asks);
     assert!(
-        reached.text.starts_with("The operator answered your question"),
+        reached
+            .text
+            .starts_with("The operator answered your question"),
         "{}",
         reached.text
     );
@@ -296,7 +313,9 @@ fn a_bot_passes_no_words_the_operator_did_not_say() {
     desk.end(&work, TurnOutcome::Done);
     assert!(desk.ids().contains(&format!("desk:{asks}:{card}").as_str()));
     let node = desk.runtime.node.as_str().to_owned();
-    let pane = desk.runtime.desk_thread_answer(&node, "w1:p1", (asks, card));
+    let pane = desk
+        .runtime
+        .desk_thread_answer(&node, "w1:p1", (asks, card));
     assert_eq!(pane.map(|_| ()), Err("desk_answer_not_bot".into()));
 }
 
@@ -314,11 +333,15 @@ fn typed_words_answer_the_conversations_own_question_only_when_it_stands_alone()
     assert_eq!(answered(&desk.card(ROOM, card)), None);
     assert_eq!(answered(&desk.card(asks, other)), None);
     assert_eq!(desk.ids().len(), 2);
-    assert!(turn.text.contains(&format!("- #{ROOM}:{card} your question")));
+    assert!(
+        turn.text
+            .contains(&format!("- #{ROOM}:{card} your question"))
+    );
 
     desk.answer(grant, ROOM, card).unwrap();
     assert_eq!(answered(&desk.card(ROOM, card)), Some("the second one"));
-    desk.answer(grant, ROOM, card).expect("run again it is the same");
+    desk.answer(grant, ROOM, card)
+        .expect("run again it is the same");
     let said = desk.said(ROOM);
     let times = said.iter().filter(|text| *text == "the second one").count();
     assert_eq!(times, 1, "{said:?}");

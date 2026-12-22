@@ -29,7 +29,8 @@ fn agents(rows: &[Value]) -> Projection {
 /// A bot whose questions `asks` wait on the operator.
 fn bots(asks: &[&str]) -> PhoneBots {
     PhoneBots {
-        bots: vec![PhoneBot { checks: vec![],
+        bots: vec![PhoneBot {
+            checks: vec![],
             id: "b1".into(),
             name: "배포 점검".into(),
             default: false,

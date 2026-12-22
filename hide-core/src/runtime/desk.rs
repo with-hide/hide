@@ -21,10 +21,10 @@
 mod ask;
 mod asked;
 pub(super) mod automation_threads;
-mod checks;
 mod away;
 mod bot_files;
 pub(super) mod bots;
+mod checks;
 mod conducting;
 mod connections;
 mod conversation;
@@ -1680,8 +1680,7 @@ impl Runtime {
                 return refused("desk_bot_opened_invalid");
             }
         }
-        for GlanceFoldPayload { bot, .. } in
-            payload.glance_fold.iter().chain(&payload.checks_fold)
+        for GlanceFoldPayload { bot, .. } in payload.glance_fold.iter().chain(&payload.checks_fold)
         {
             if let Err(code) = self.desk.bots.live(Some(bot)) {
                 return refused(code);

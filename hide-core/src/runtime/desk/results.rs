@@ -345,9 +345,7 @@ impl Runtime {
         };
         let mut threads = Vec::new();
         for receipt in &body.conversation.results {
-            if taken.contains(&receipt.item)
-                && !receipt.call
-                && !threads.contains(&receipt.thread)
+            if taken.contains(&receipt.item) && !receipt.call && !threads.contains(&receipt.thread)
             {
                 threads.push(receipt.thread);
             }

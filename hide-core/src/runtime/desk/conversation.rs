@@ -577,9 +577,7 @@ impl Runtime {
         let named: std::collections::HashSet<u64> = items
             .iter()
             .filter_map(|item| match item {
-                DeskItem::Reply {
-                    told_threads, ..
-                } => Some(told_threads.iter().copied()),
+                DeskItem::Reply { told_threads, .. } => Some(told_threads.iter().copied()),
                 _ => None,
             })
             .flatten()

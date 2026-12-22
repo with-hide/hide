@@ -934,7 +934,11 @@ mod tests {
                 }
             );
         }
-        for refused in [&["answer"][..], &["answer", "#7"], &["answer", "#7:12", "yes"]] {
+        for refused in [
+            &["answer"][..],
+            &["answer", "#7"],
+            &["answer", "#7:12", "yes"],
+        ] {
             assert!(parse(args(refused).iter()).is_err(), "{refused:?}");
         }
         for (command, expected) in [

@@ -726,7 +726,9 @@ fn phone_bot(
         listed: threads.map_or(0, |of| of.listed),
         outside: threads.map(|of| of.outside.clone()).unwrap_or_default(),
         outside_more: threads.map_or(0, |of| of.outside_more),
-        checks: threads.map_or_else(Vec::new, |of| of.checks.iter().map(PhoneCheck::of).collect()),
+        checks: threads.map_or_else(Vec::new, |of| {
+            of.checks.iter().map(PhoneCheck::of).collect()
+        }),
         role: bot.role.as_deref().map(cut),
     }
 }

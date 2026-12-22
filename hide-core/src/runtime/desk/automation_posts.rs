@@ -957,9 +957,11 @@ fn three_runs_that_could_not_check_stop_it_for_the_operator() {
         std::slice::from_ref(&id)
     );
     // It stands over the bot's main box too, until put away or on again.
-    let standing = |runtime: &Runtime| runtime.snapshot.desk_threads.as_deref().unwrap().bots[0]
-        .checks
-        .clone();
+    let standing = |runtime: &Runtime| {
+        runtime.snapshot.desk_threads.as_deref().unwrap().bots[0]
+            .checks
+            .clone()
+    };
     let [stop] = standing(&runtime).try_into().expect("the stop alone");
     assert!(
         matches!(&stop.what, crate::model::DeskCheckKind::AutomationStopped {

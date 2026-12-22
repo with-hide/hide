@@ -103,7 +103,10 @@ impl Runtime {
             .collect();
         let own = !checks.is_empty();
         let of = |ask: DeskThreadAsk, folds: bool| self.desk_check_of(line, ask, folds);
-        checks.extend(self.desk_thread_approval(line, facts).map(|ask| of(ask, false)));
+        checks.extend(
+            self.desk_thread_approval(line, facts)
+                .map(|ask| of(ask, false)),
+        );
         checks.extend(
             self.desk_thread_blocked_ask(line, facts)
                 .map(|ask| of(ask, false)),
