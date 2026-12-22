@@ -1,4 +1,3 @@
-import { isOnce } from "./automationWords";
 import { askThread } from "./botTalk";
 import { MarkerType, ReactFlow, ReactFlowProvider, useReactFlow, useNodesInitialized, type Edge, type Node, type NodeTypes, type EdgeTypes } from "@xyflow/react";
 import { EyeIcon, EyeOffIcon, MaximizeIcon, MinusIcon, PlusIcon, XIcon, LocateFixedIcon, RotateCcwIcon } from "lucide-react";
@@ -16,7 +15,9 @@ import { MissionAskChoices, MissionAskLine, useMissionAsks, useMissionPlace } fr
 import { AutomationAskChoices, AutomationAskLine, useAutomationAsks } from "./components/sidebar-automation-row";
 import { AutomationMark } from "./components/automation-mark";
 import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskGroup, ownAskKey, standOwnAsks, type AutomationAsk, type DeskAsk, type OwnAsk } from "./ownAsks";
-import { AskFace, useAskBot, useDeskAsks } from "./components/sidebar-desk-ask-row";
+import { useAskBot, useDeskAsks } from "./components/sidebar-desk-ask-row";
+import { BotFace } from "./components/bot-mark";
+import { HIDE_FACE } from "./deskBots";
 import type { MissionAsk } from "./missions";
 import { missionAskText } from "./missionList";
 import { Button } from "./components/ui/button";
@@ -568,7 +569,7 @@ function OverviewMissionAsk({ ask, actions }: { ask: MissionAsk; actions: Action
 function OverviewAutomationAsk({ ask, actions }: { ask: AutomationAsk; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   return <div className="og-ask" data-graph-automation-ask={ask.automation.id}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: ask.automation.name })} onClick={() => actions.openAutomation(ask.automation.id)}><AutomationMark kind={isOnce(ask.automation) ? "once" : "repeat"} /><span>{ask.automation.name}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: ask.automation.name })} onClick={() => actions.openAutomation(ask.automation.id)}><AutomationMark /><span>{ask.automation.name}</span></Button>
     <p><AutomationAskLine ask={ask} /></p>
     <AutomationAskChoices ask={ask} actions={actions} />
   </div>;
@@ -592,7 +593,7 @@ function OverviewDeskAsk({ ask, actions }: { ask: DeskAsk; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const { bot, line } = useAskBot(ask);
   return <div className="og-ask" data-graph-desk-ask={ask.thread}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ")} onClick={() => actions.openDeskThread(askThread(ask))}><AskFace bot={bot} /><span>{ask.title}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ")} onClick={() => actions.openDeskThread(askThread(ask))}><BotFace bot={bot ?? HIDE_FACE} size="mark" /><span>{ask.title}</span></Button>
     <p className="text-warning">{line}</p>
   </div>;
 }

@@ -105,13 +105,13 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
-import { botBox, boxOf, conversationBot, EMPTY_BOX, givenBack, startBox, threadBox, type ThreadStart } from "./deskBoxes";
+import { botBox, boxOf, conversationBot, EMPTY_BOX, givenBack, stoppedBox, threadBox, withStopped, type ThreadStart } from "./deskBoxes";
 import { moveTray } from "./deskComposer";
 import { conversationRow } from "./talkLines";
 import { deskThread, deskThreadNow } from "./deskFront";
-import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, closeTree as closeDeskTree, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, pressTab, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, showStart, enterBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, closeTree as closeDeskTree, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, pressTab, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
-import { deskOpenSend, deskPicture, pictureLooks, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
+import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
 import { stripToClose } from "./stripClose";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -3259,15 +3259,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const same = (output: import("./snapshot").DeskOutput) => (one: import("./snapshot").DeskOutput) => one.id === output.id && one.device_id === output.device_id && one.checkout === output.checkout;
       // A View a session's card lists, or one 한눈에 lists (a file Desk's own agent opened is on Desk's desk already).
       const listed = (output: import("./snapshot").DeskOutput) => laneCards(jobs).some((job) => job.outputs.some(same(output))) || (jobs?.glance.files.some(same(output)) ?? false);
-      // A picture opens beside where it was pressed, no tab moving (design.md, Where a press opens, rule 1).
       const from = options.from ?? pressPlace(ui().deskRoom);
-      const picture = deskPicture(open);
-      if (picture !== null && tabFor("picture", from) === "picture") {
-        if (ui().screen?.kind !== "desk") this.openDesk();
-        ui().setDeskRoom((room) => showPicture(room, { from, file: picture }));
-        for (const look of pictureLooks(open, jobs?.glance?.files ?? [])) dispatch({ schema_version: 2, kind: "desk_output_seen", payload: look });
-        return undefined;
-      }
       const sent = deskOpenSend(rest(), open, listed, options);
       if ("refused" in sent) {
         diagnostic(sent.refused);
@@ -3438,7 +3430,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /**
      * A press in the bot's conversation that opens a file, page, session, mission map or pull request (design.md, Where
      * a press opens, rule 2): it lands where `tabFor` puts it from the room, 파일 coming in front to take it with the tab
-     * it came over kept for its ✕, the 스레드 tab keeping its thread. A picture moves nothing (`deskOpen`).
+     * it came over kept for its ✕, the 스레드 tab keeping its thread.
      */
     deskConversationPress() {
       ui().setDeskRoom((room) => takeRight(room, "room"));
@@ -3556,8 +3548,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * before any typed since, its files held there as a taken-back post's are, and only then is the core told the box
      * holds them (`stop_taken`): until it hears so, an answer lost on the way included, the message stays in the thread.
      * A thread that leaves with that message gives its words, and what its own box held after them, to the box it was
-     * written in: `written` for a window with a box of its own, else the new thread's under the message it started from,
-     * or its bot's. Resolves to whether the thread leaves.
+     * written in: `written` for a window with a box of its own, else `stoppedBox`'s. Resolves to whether the thread leaves.
      */
     async deskStop(thread: number, written?: string): Promise<boolean> {
       // Read before the press goes: a thread that leaves takes its row with it.
@@ -3570,24 +3561,22 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const { back, item, thread_leaves: leaves = false } = answer.value;
       if (!back) return false;
       const own = boxOf(useShellStore.getState().deskThreads, thread);
-      const start = row?.origin?.asked_in === "thread" ? { conversation: row.origin.conversation, item: row.origin.item } : null;
-      const key = !leaves ? own : (written ?? (start ? startBox(start) : botBox(row?.bot ?? DEFAULT_BOT)));
+      const place = stoppedBox(own, leaves, row?.origin, row?.bot ?? DEFAULT_BOT);
+      const key = leaves && written !== undefined ? written : place.key;
+      const there = ui().deskBoxes[key] ?? EMPTY_BOX;
+      const typed = key === own ? EMPTY_BOX : (ui().deskBoxes[own] ?? EMPTY_BOX);
       if (key !== own) {
-        const typed = ui().deskBoxes[own] ?? EMPTY_BOX;
-        const there = ui().deskBoxes[key] ?? EMPTY_BOX;
-        ui().setDeskBox(key, { draft: givenBack(there.draft, typed.draft, "before"), kept: [...typed.kept, ...there.kept] });
         ui().setDeskBox(own, { draft: EMPTY_BOX.draft, kept: [] });
         moveTray(own, key);
       }
-      const now = ui().deskBoxes[key] ?? EMPTY_BOX;
-      ui().setDeskBox(key, { draft: givenBack(now.draft, back, "before"), kept: [...back.kept, ...now.kept] });
+      ui().setDeskBox(key, { draft: withStopped(there.draft, typed.draft, back), kept: [...back.kept, ...typed.kept, ...there.kept] });
       if (item !== undefined) {
         void callDeskThreads({ stop_taken: { thread, item } }).then((taken) => {
           if (!taken.ok) useShellStore.getState().noteDiagnostic(`desk thread stop taken: ${taken.code}`);
         });
       }
       if (leaves && ui().deskRoom.thread === thread) {
-        if (start) this.openDeskStart(start);
+        if (place.start) this.openDeskStart(place.start);
         else this.deskCloseSession();
       }
       return leaves;

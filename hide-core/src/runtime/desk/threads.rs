@@ -2203,6 +2203,12 @@ impl Runtime {
             ending: self.desk_thread_ending_of(line.number, facts),
             work: self.desk_thread_running_work(line.number),
             state,
+            answering: self
+                .desk
+                .seats
+                .of(line.number)
+                .and_then(|seat| self.desk.seats.get(seat))
+                .is_some_and(|seat| seat.turn.is_some()),
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)
                 .flatten(),
@@ -3849,6 +3855,7 @@ mod tests {
             head_is_start: false,
             moving: false,
             taken_back: None,
+            named: Vec::new(),
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,

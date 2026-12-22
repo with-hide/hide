@@ -2762,6 +2762,11 @@ pub struct DeskThreadRow {
     #[serde(flatten)]
     pub work: DeskRunningWork,
     pub state: DeskThreadState,
+    /// Its seat runs a turn, a card it waits on and its opening included:
+    /// it is in `desk_live`, which a phone is not sent and whose box draws
+    /// ■ by this. Absent otherwise and from a core before it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answering: bool,
     /// Its place in the seat line, from 1, while `waiting`.
     pub wait: Option<u32>,
     /// Since when it waits for a seat, while `waiting` and before a turn

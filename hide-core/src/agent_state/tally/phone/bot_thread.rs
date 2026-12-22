@@ -1032,6 +1032,50 @@ impl PhoneThreadList {
     }
 }
 
+/// What ■ gave back to the phone that pressed it (`DeskThreadStopped`): a
+/// message's words. One with a file or a chip of the desktop's (a session, a
+/// project, a thread) is given as none: the phone's box holds words alone,
+/// so it could not send the rest again, and a message the phone never says
+/// it holds stays in the conversation.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PhoneThreadStopped {
+    pub back: Option<String>,
+    /// The message, which `stop_taken` names; none with no `back`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub thread_leaves: bool,
+}
+
+impl PhoneThreadStopped {
+    /// The core's answer to `stop`; one that is not is refused.
+    pub fn of_wire(stopped: Value) -> Result<Self, serde_json::Error> {
+        #[derive(Deserialize)]
+        struct StoppedIn {
+            back: Option<BackIn>,
+            #[serde(default)]
+            item: Option<u64>,
+            #[serde(default)]
+            thread_leaves: bool,
+        }
+        #[derive(Deserialize)]
+        struct BackIn {
+            text: String,
+            mentions: Vec<DeskMention>,
+            kept: Vec<FileIn>,
+        }
+        let stopped: StoppedIn = serde_json::from_value(stopped)?;
+        let words = stopped.back.filter(|back| {
+            back.mentions.is_empty() && back.kept.is_empty() && pathless(&back.text) == back.text
+        });
+        Ok(words.map_or_else(Self::default, |back| Self {
+            back: Some(back.text),
+            item: stopped.item,
+            thread_leaves: stopped.thread_leaves,
+        }))
+    }
+}
+
 /// Older rows from a `list` answer, oldest first, as a room's rows.
 pub fn rows_of_wire(list: Value) -> Result<(Vec<PhoneThreadRow>, bool), serde_json::Error> {
     #[derive(Deserialize)]

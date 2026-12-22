@@ -165,7 +165,7 @@ it("holds the thread's 파일 in ⋯ with its menu, a project per item when it w
   const log: string[] = [];
   const one = await more([APP], log);
   await openMore();
-  // `↻ 반복하기` heads it (round-3 정한 것 4), then 파일 over the row's menu.
+  // `반복하기` heads it (round-3 정한 것 4), then 파일 over the row's menu.
   expect(menuItems().slice(0, 3)).toEqual([["repeat", false], ["files", false], ["read", true]]);
   expect(document.querySelector("[data-desk-thread-more-menu] [data-menu-item='files']")?.textContent).toContain("Files · app");
   await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-more-menu] [data-menu-item='files']")!.click());
@@ -189,7 +189,7 @@ it("holds the thread's 파일 in ⋯ with its menu, a project per item when it w
   expect(log).toEqual(["delete"]);
 });
 
-// The operator's 자동화 ⇄ 스레드 mockup (10): an automation's thread starts its ⋯ with 자동화 보기, before ↻ 반복하기.
+// The operator's 자동화 ⇄ 스레드 mockup (10): an automation's thread starts its ⋯ with 자동화 보기, before 반복하기.
 it("starts an automation's thread's ⋯ with 자동화 보기, which opens its automation", async () => {
   const log: string[] = [];
   await more([APP], log, false, true);
