@@ -244,6 +244,15 @@ pub(crate) enum RunTurnEnd {
     Failed,
 }
 
+/// What ■ took back that the agent still remembers.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct TookBack {
+    /// The agent's session that holds the messages.
+    pub session: String,
+    /// How each begins, oldest first, which says which one is meant.
+    pub words: Vec<String>,
+}
+
 /// One thread in the index: every fact its state, counts, unread and row are
 /// read from, so no rule needs its body.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -279,10 +288,10 @@ pub(crate) struct ThreadLine {
     pub head_is_start: bool,
     #[serde(skip)]
     pub moving: bool,
-    /// The agent's session that holds a message ■ took back to its box: the
-    /// next one that goes there says so (`desk_with_taken_back`).
+    /// The messages ■ took back to its box that the agent's session holds:
+    /// the next one that goes there says so (`desk_with_taken_back`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub taken_back: Option<String>,
+    pub took_back: Option<TookBack>,
     /// The person's newest messages that picked bots with `@`, waiting ones
     /// and the one at work: ■ leaves such a message in the thread, since a
     /// box given its words alone would send them to no bot it named.
@@ -798,7 +807,7 @@ impl ThreadLine {
             reporting: false,
             head_is_start: false,
             moving: false,
-            taken_back: None,
+            took_back: None,
             named: Vec::new(),
             head_item: None,
             at_ms,

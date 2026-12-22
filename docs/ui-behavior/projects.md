@@ -29,7 +29,7 @@ While it sends the button shows progress, and once sent it stays off until the r
 When that agent ends with something still left the row comes back (B14).
 `놔두기` takes the row out and leaves `되돌리기` in its place for a few seconds; a new commit in the worktree or a new CI failure on its pull request brings the row back (B15).
 The core keeps 256 놔두기; past that the oldest goes, its row comes back, and the diagnostic log says so (B16).
-An agent that edits files without staging them is seen when its turn ends, since the core reads the project's worktrees again then (B17).
+An agent that edits files without staging them is seen when its turn ends, since the core reads the worktree it stopped in again then (B17); what it edited in another worktree without staging it is seen at the first turn's end once that worktree was last read ten minutes ago, or at once when the worktree table opens, which reads them all.
 
 The disk line shows the project's layers in one bar, its size, `머지됨 N · X GB 비울 수 있음` and `정리`, which opens the disk cleanup sheet; with nothing to free it is the bar and the size alone (B18).
 While measured it is a skeleton, a project measured only in part is dim with no size, and a project on a connected device has no disk line (B19); how the panel's watch starts and stops a measurement is in Disk allocation and cleanup.

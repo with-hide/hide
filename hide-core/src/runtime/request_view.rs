@@ -52,9 +52,10 @@ impl Runtime {
         scopes | tasks | self.refresh_pane_headers() | self.refresh_overview_graph_sessions()
     }
 
-    /// Reads a project's worktrees again once an agent in it stops working,
-    /// so changes it left unstaged reach the Project tool's 흘린 것 (PRD
-    /// project-panel-results D-21, B17): one read per project per refresh.
+    /// Has the checkout an agent stops working in measured again, so changes
+    /// it left unstaged reach the Project tool's 흘린 것 (PRD
+    /// project-panel-results D-21, B17): one read per project per refresh,
+    /// which keeps what it holds of the project's other checkouts.
     fn read_worktrees_after_turns(&mut self) {
         let working: HashSet<String> = self
             .snapshot
@@ -64,34 +65,50 @@ impl Runtime {
             .filter(|agent| crate::agent_state::is_running(agent))
             .map(|agent| agent.pane_id.clone())
             .collect();
-        let stopped: HashSet<&str> = self
-            .turn_working_panes
-            .difference(&working)
+        let before = std::mem::replace(&mut self.turn_working_panes, working);
+        let stopped: HashSet<&str> = before
+            .difference(&self.turn_working_panes)
             .map(String::as_str)
             .collect();
-        let projects: Vec<String> = if stopped.is_empty() {
-            Vec::new()
-        } else {
-            self.snapshot
-                .navigator
-                .workspaces
+        if stopped.is_empty() {
+            return;
+        }
+        for workspace in self
+            .snapshot
+            .navigator
+            .workspaces
+            .iter()
+            .filter(|workspace| workspace.remote_target_id.is_none() && workspace.is_git)
+        {
+            let ended: Vec<&str> = workspace
+                .checkouts
                 .iter()
-                .filter(|workspace| workspace.remote_target_id.is_none() && workspace.is_git)
-                .filter(|workspace| {
-                    workspace
-                        .checkouts
+                .filter(|checkout| {
+                    checkout
+                        .tabs
                         .iter()
-                        .flat_map(|checkout| &checkout.tabs)
                         .flat_map(|tab| &tab.panes)
                         .any(|pane| stopped.contains(pane.id.as_str()))
                 })
-                .map(|workspace| workspace.path.clone())
-                .collect()
-        };
-        for path in projects {
-            self.refresh_project_worktrees(&path);
+                .map(|checkout| checkout.path.as_str())
+                .collect();
+            if ended.is_empty() {
+                continue;
+            }
+            let ends = self
+                .worktree_turn_ends
+                .entry(workspace.path.clone())
+                .or_default();
+            let next = ends.values().max().map_or(1, |last| last + 1);
+            ends.retain(|path, _| {
+                workspace
+                    .checkouts
+                    .iter()
+                    .any(|checkout| checkout.path == *path)
+            });
+            ends.extend(ended.into_iter().map(|path| (path.to_owned(), next)));
+            self.snapshot.git_worktrees_loading = true;
         }
-        self.turn_working_panes = working;
     }
 
     /// Lays the block on this Mac's rows, whose pull requests come from
