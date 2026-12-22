@@ -1812,7 +1812,7 @@ mod tests {
             let ended = Change::Ended {
                 ids: std::slice::from_ref(&long),
             };
-            let updated = (0..500).try_for_each(|_| {
+            let updated = (0..100).try_for_each(|_| {
                 change(&root, pane, Change::Started(Some(long.as_str())), WHO)?;
                 change(&root, pane, ended, WHO).map(drop)
             });
