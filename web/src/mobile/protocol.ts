@@ -497,6 +497,8 @@ export type StartTarget = {
   /** The device's name; null is the core's own machine, named from the catalog's `core_platform`. */
   device_label: string | null;
   connected: boolean;
+  /** While its connected machine lists a profile of any agent, the profile a start of each kind here runs with, by its name, a kind left out in the agent's default account; absent while it lists none and from an older computer. */
+  profiles?: Partial<Record<StartKind, string>>;
 };
 
 export type StartKindEntry = { id: StartKind; models: string[] };

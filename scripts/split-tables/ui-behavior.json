@@ -511,6 +511,7 @@
         "web/src/agentPicker.ts",
         "web/src/components/agent-picker.tsx",
         "web/src/components/usage.tsx",
+        "web/src/components/usage-windows.tsx",
         "web/src/UsageOverview.tsx",
         "web/src/usageHistory.ts"
       ],

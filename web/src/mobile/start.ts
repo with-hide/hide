@@ -3,8 +3,10 @@
 // the words for each refusal, named by catalog key. Pure, so every rule is
 // tested without a socket.
 
-import type { Notice, StartCatalog, StartKind, StartKindEntry, StartTarget } from "./protocol";
+import type { Notice, PhoneUsage, StartCatalog, StartKind, StartKindEntry, StartTarget } from "./protocol";
 import { PROVIDER_KINDS, providerLabel, takesModel } from "../agentPicker";
+import { agentAdapter } from "../agentAdapters";
+import { accountLeft, weeklyLeft } from "../agentProfiles";
 
 /** The longest instruction hided starts an agent with (hided/src/mobile/start.rs MAX_PROMPT_CHARS). */
 export const MAX_START_CHARS = 4000;
@@ -88,6 +90,23 @@ export function selectionOf(catalog: StartCatalog | null, choice: StartChoice): 
 /** The model menu is disabled while the catalog has none; it then shows the remembered model or the default. */
 export function modelsOf(selection: StartSelection): string[] {
   return selection.entry?.models ?? [];
+}
+
+/** An agent of the sheet's list as a start in the chosen place runs it: the profile it runs with, null for the agent's default account, and that account's weekly percent left, null where it is not known. */
+export type StartAccount = { profile: string | null; left: number | null };
+
+/**
+ * The account a start of `kind` in `target` runs in, with its weekly percent left as the desktop's start menu says it
+ * (`startItems`); null, which draws the agent alone, while the machine lists no profile. The usage is the open computer's
+ * own, so another device's accounts have no percent.
+ */
+export function startAccount(target: StartTarget | null, kind: StartKind, usage: PhoneUsage | null, now: number): StartAccount | null {
+  if (!target?.profiles) return null;
+  const profile = target.profiles[kind] ?? null;
+  const agent = agentAdapter(kind)?.agent_cli ?? kind;
+  const row = target.device_label === null ? usage?.agents.find((one) => one.agent === agent) : undefined;
+  const left = !row ? null : profile === null ? weeklyLeft(row.limits, now) : accountLeft(row.limits, row.profiles?.find((one) => one.label === profile), now);
+  return { profile, left };
 }
 
 /**

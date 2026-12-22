@@ -6,7 +6,8 @@ import { ADD_HINTS_KEY } from "../mobile/addHint";
 import { noticeItem } from "../noticeStandIn";
 import { HOSTS_KEY } from "../mobile/hosts";
 import type { LookContent } from "../mobile/lookContent";
-import { messageUpdates, type AgentGroup, type AgentKey, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession, type PhoneThreadUpdate } from "../mobile/protocol";
+import { messageUpdates, type AgentGroup, type AgentKey, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession, type PhoneThreadUpdate, type PhoneUsage } from "../mobile/protocol";
+import type { LimitCell, WindowKind } from "../generated/hided-ws";
 import type { Presence } from "../mobile/presence";
 import { noticeConversation, railConversation } from "./railConversationData";
 import type { Detail } from "../mobile/store";
@@ -111,6 +112,35 @@ export function phoneDevices(groups: readonly AgentGroup[]): PhoneDevice[] {
   ];
 }
 
+const HOUR = 60 * MINUTE;
+
+/** An account's reading as a computer sends it: its windows by the percent used and the time left, read `ago` ago. */
+function limitsRead(ago: number, windows: { kind: WindowKind; used: number; left: number; model?: string }[], freshness: "fresh" | "stale" = "fresh"): LimitCell {
+  const now = Date.now();
+  return { state: "reading", freshness, observed_at_ms: now - ago, value: { windows: windows.map(({ kind, used, left, model }) => ({
+    kind, scope: model ? { kind: "model", label: model } : { kind: "all" }, outcome: { state: "open", used_percent: used, resets_at_s: Math.floor((now + left) / 1000) },
+  })) } };
+}
+
+/** This computer's usage: three agents pinned on the desktop, one with a second account whose last read failed. */
+export function phoneUsage(): PhoneUsage {
+  return {
+    preferences: { hidden: [], pinned: [{ agent: "claude", window: "five_hour" }, { agent: "codex", window: "weekly" }, { agent: "agy", window: "five_hour" }] },
+    agents: [
+      { agent: "claude", limits: limitsRead(2 * MINUTE, [{ kind: "five_hour", used: 38, left: 3 * HOUR }, { kind: "weekly", used: 52, left: 76 * HOUR }, { kind: "weekly", used: 64, left: 76 * HOUR, model: "Fable" }]),
+        profiles: [{ label: "회사", limits: limitsRead(95 * MINUTE, [{ kind: "five_hour", used: 93, left: 40 * MINUTE }, { kind: "weekly", used: 71, left: 7.5 * 24 * HOUR }], "stale") }] },
+      { agent: "codex", limits: limitsRead(MINUTE, [{ kind: "weekly", used: 81, left: 30 * HOUR }]) },
+      { agent: "agy", limits: limitsRead(MINUTE, [{ kind: "five_hour", used: 12, left: 2 * HOUR }]) },
+    ],
+  };
+}
+
+/** Another computer's usage, whose one agent is nearly spent. */
+const imacUsage = (): PhoneUsage => ({
+  preferences: { hidden: [], pinned: [{ agent: "codex", window: "weekly" }] },
+  agents: [{ agent: "codex", limits: limitsRead(4 * MINUTE, [{ kind: "weekly", used: 94, left: 50 * HOUR }]) }],
+});
+
 /** The other computers the gathered view's phone is paired with (PRD device-connect-iroh B55, B62), invented: one answers, one is still connecting, one is out of reach and one speaks another phone protocol. */
 export const GATHERED_COMPUTERS = [
   { room: "c".repeat(43), name: "회사 iMac" },
@@ -154,6 +184,7 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
       { id: "hide", name: "Hide", default: true, look: null, unread: false, turn: false },
       { id: "research", name: "리서치", default: false, look: { animal: "otter", color: "teal" }, unread: false, turn: true },
     ],
+    usage: imacUsage(),
     omitted: 3 });
   }
   if (host.room === box.room) changed({ online: false, lastSeen: Date.now() - 90 * MINUTE });

@@ -66,6 +66,8 @@ describe("the sample host", () => {
     for (const mission of state().missions!) kinds.push(mission.conductor.agent_kind, ...mission.nodes.map((node) => node.worker_agent));
     expect(kinds.length).toBeGreaterThan(10);
     expect(kinds.filter((kind) => kind !== null && agentAdapter(kind) !== undefined)).toEqual([]);
+    // A ring is an agent product's logo, so the sample host sends no usage and its list has none.
+    expect(state().usage).toBeNull();
     // VoiceOver reads the kind: it is a word of the phone's language, not a code.
     const { translate } = await import("../i18n/translator");
     expect(new Set(kinds.filter((kind) => kind !== null))).toEqual(new Set([translate("mobile.demo.kind")]));

@@ -15,9 +15,13 @@ import { AgentLogo } from "../components/agent-logo";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { systemMachineKey } from "../screenMachine";
-import { takesModel } from "../agentPicker";
+import { takesModel, type ProviderKind } from "../agentPicker";
+import { itemName } from "../agentProfiles";
+import { agentItemName, itemLeftWord } from "../components/agent-picker";
+import { useMinuteClock } from "../components/elapsed";
 import type { StartCatalog } from "./protocol";
-import { START_KINDS, modelsOf, startDevices, type StartChoice, type StartDevice, type StartSelection } from "./start";
+import { START_KINDS, modelsOf, startAccount, startDevices, type StartAccount, type StartChoice, type StartDevice, type StartSelection } from "./start";
+import { usePhone } from "./store";
 
 type List = "project" | "branch" | "kind" | "model";
 
@@ -175,7 +179,7 @@ function DeviceProjects({ device, name, chosen, onPick }: { device: StartDevice;
   );
 }
 
-/** Who starts: the agent with its mark, then the model, `기본` (the agent's default) first; an agent whose start takes no model draws no model word. */
+/** Who starts: the agent with its mark, its list saying whose account a start there runs in and how much of its week is left where the machine lists profiles, then the model, `기본` (the agent's default) first; an agent whose start takes no model draws no model word. */
 export function WhoWords({ selection, choice, disabled, onChange }: { selection: StartSelection; choice: StartChoice; disabled: boolean; onChange: (choice: StartChoice) => void }) {
   const { t } = useInterfaceTranslation();
   const [list, openList] = useState<"kind" | "model" | null>(null);
@@ -185,7 +189,11 @@ export function WhoWords({ selection, choice, disabled, onChange }: { selection:
     if (next) opener.current = next;
     openList(next);
   };
+  const usage = usePhone((s) => s.usage);
+  const now = useMinuteClock();
   const kind = START_KINDS.find((row) => row.id === selection.kind);
+  // An agent as its row and the line say it: with the profile a start here runs with, where the machine lists any.
+  const nameOf = (id: string, label: string, account: StartAccount | null) => (account ? itemName(t, agentItemName(id as ProviderKind, true), account.profile) : label);
   const models = modelsOf(selection);
   // A remembered model the catalog does not list stays the one sent, so it is listed too.
   const listed = selection.model && !models.includes(selection.model) ? [selection.model, ...models] : models;
@@ -193,7 +201,7 @@ export function WhoWords({ selection, choice, disabled, onChange }: { selection:
   return (
     <div ref={line} className="-mx-sm flex min-w-0 flex-wrap items-center" data-phone-start-who="true">
       <Word icon={<AgentLogo agent={selection.kind} size="sm" />} onPress={() => setList("kind")} disabled={disabled} data-phone-start-kind={selection.kind}>
-        {kind?.label ?? selection.kind}
+        {nameOf(selection.kind, kind?.label ?? selection.kind, startAccount(selection.target, selection.kind, usage, now))}
       </Word>
       {takesModel(selection.kind) ? (
         <Word onPress={() => setList("model")} disabled={disabled || models.length === 0} data-phone-start-model={selection.model}>
@@ -202,22 +210,26 @@ export function WhoWords({ selection, choice, disabled, onChange }: { selection:
       ) : null}
       <ListSheet title={t("mobile.start.kind")} open={list === "kind"} onClose={() => setList(null)} returnTo={returnTo} list="kind">
         <CommandGroup>
-          {START_KINDS.map((row) => (
-            <CommandItem
-              key={row.id}
-              value={row.id}
-              onSelect={() => {
-                onChange({ ...choice, kind: row.id, model: undefined });
-                setList(null);
-              }}
-              className={ROW}
-              data-phone-start-option={row.id}
-            >
-              <AgentLogo agent={row.id} />
-              <span className="min-w-0 flex-1 truncate">{row.label}</span>
-              {row.id === selection.kind ? <Chosen /> : null}
-            </CommandItem>
-          ))}
+          {START_KINDS.map((row) => {
+            const account = startAccount(selection.target, row.id, usage, now);
+            return (
+              <CommandItem
+                key={row.id}
+                value={row.id}
+                onSelect={() => {
+                  onChange({ ...choice, kind: row.id, model: undefined });
+                  setList(null);
+                }}
+                className={ROW}
+                data-phone-start-option={row.id}
+              >
+                <AgentLogo agent={row.id} />
+                <span className="min-w-0 flex-1 truncate">{nameOf(row.id, row.label, account)}</span>
+                {account ? <span className="shrink-0 text-body text-muted-foreground tabular-nums" data-phone-start-left={account.left ?? ""}>{itemLeftWord(t, account.left)}</span> : null}
+                {row.id === selection.kind ? <Chosen /> : null}
+              </CommandItem>
+            );
+          })}
         </CommandGroup>
       </ListSheet>
       <ListSheet title={t("mobile.start.model")} open={list === "model"} onClose={() => setList(null)} returnTo={returnTo} list="model">
