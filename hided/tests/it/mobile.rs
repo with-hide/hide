@@ -641,16 +641,16 @@ async fn the_door_opens_on_its_port_and_a_phone_runs_its_session_there() {
     assert_eq!(answer, json!({"type": "refused", "reason": "code_expired"}));
 
     revoke_from_settings(&mut daemon.shell, &phone_id).await;
-    let mut revoked = None;
-    while let Some(frame) = next_frame(&mut socket).await {
+    let revoked = loop {
+        let frame = next_frame(&mut socket).await.expect("why it is let go");
         if frame["type"] == "refused" {
-            revoked = Some(frame);
+            break frame;
         }
-    }
-    assert_eq!(
-        revoked,
-        Some(json!({"type": "refused", "reason": "revoked"}))
-    );
+    };
+    assert_eq!(revoked, json!({"type": "refused", "reason": "revoked"}));
+    // The phone closes its end once it read that, as its app does, so nobody
+    // is left to be told.
+    drop(socket);
     // With no phone left the door closes with the relay link.
     door_closed(port).await;
     daemon.running.mobile.reconcile().await;

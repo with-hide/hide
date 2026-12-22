@@ -405,21 +405,6 @@ async fn refuse(socket: &mut Socket, reason: &str) -> bool {
 /// phone app does as it reads the refusal.
 const READ_REFUSAL_LIMIT: Duration = Duration::from_secs(3);
 
-/// Whether the phone closed its end within `READ_REFUSAL_LIMIT`; what it
-/// still says is read past, since it is let in no more.
-async fn left(socket: &mut Socket) -> bool {
-    tokio::time::timeout(READ_REFUSAL_LIMIT, async {
-        while let Some(said) = socket.recv().await {
-            if said.is_err() {
-                return false;
-            }
-        }
-        true
-    })
-    .await
-    .unwrap_or(false)
-}
-
 /// Whether a first frame is a phone's.
 pub fn is_phone(first: &Value) -> bool {
     first.get("client_kind").and_then(Value::as_str) == Some("phone")
@@ -1664,11 +1649,14 @@ async fn run(
                     return;
                 }
                 mobile.telling(connection, phone_id);
-                // The phone closes once it read why, which the relay link says
-                // (`peer_left`, ending this task) and the direct door shows here.
-                if refuse(socket, "revoked").await && left(socket).await {
-                    mobile.peer_left(connection);
-                }
+                refuse(socket, "revoked").await;
+                // The phone closes its end once it read why; the road it came
+                // by says so (`Mobile::peer_left`) and ends this task. What
+                // it still sends is read past, since it is let in no more.
+                let _ = tokio::time::timeout(READ_REFUSAL_LIMIT, async {
+                    while let Some(Ok(_)) = socket.recv().await {}
+                })
+                .await;
                 return;
             }
             incoming = socket.recv() => {
