@@ -114,21 +114,28 @@ it("keeps the question about a folder when another project is added meanwhile", 
   const picked = "/Volumes/Work/app";
   window.hideHost = { kind: "electron", platform: "darwin", pickFolder: vi.fn(async () => picked) } as never;
   const { events, unmount } = await mount(state());
-  const register = (...rows: { id: number; path: string }[]) =>
-    act(async () => {
-      const rest = useShellStore.getState().rest as unknown as ReturnType<typeof state>["rest"];
-      const registrations = [...rest.ui_state.workspace_registrations, ...rows.map((row) => ({ ...row, device_id: "local" }))];
-      useShellStore.setState({ rest: { ...rest, ui_state: { workspace_registrations: registrations } } } as never);
-    });
   await act(async () => find("[data-add-project-browse]")!.click());
   await refuse(picked, "needs_confirmation");
-  await register({ id: 8, path: "/Users/me/other" });
+  await register(8, "/Users/me/other", "local");
   expect(find("[data-registration-confirm]")).not.toBeNull();
 
   // Confirmed, the folder's own project is the answer, and the dialog closes on it.
   await act(async () => find("[data-registration-confirm-add]")!.click());
   expect(creates(events).at(-1)).toMatchObject({ path: picked, confirmed_outside_home: picked });
-  await register({ id: 9, path: picked });
+  await register(9, picked, "local");
+  expect(find("[data-add-project]")).toBeNull();
+  await unmount();
+});
+
+// The core tells one last error, so another add's can stand in the dialog while this one's project is on its way.
+it("closes on the folder's own project even after an error was shown", async () => {
+  const picked = "/Users/me/app";
+  window.hideHost = { kind: "electron", platform: "darwin", pickFolder: vi.fn(async () => picked) } as never;
+  const { unmount } = await mount(state());
+  await act(async () => find("[data-add-project-browse]")!.click());
+  await refuse(picked, "not_found");
+  expect(find("[data-registration-reason]")).not.toBeNull();
+  await register(8, picked, "local");
   expect(find("[data-add-project]")).toBeNull();
   await unmount();
 });

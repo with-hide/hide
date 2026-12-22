@@ -9,7 +9,7 @@
 // outside home it belongs to, which is what a registration adds.
 
 import { useEffect, useState } from "react";
-import { addedProject, folderLabel, onCDrive, projectIdsOn, refusalText } from "./addProject";
+import { addedProject, folderLabel, onCDrive, projectIdsOn, refusalText, trimFolder } from "./addProject";
 import { Button } from "./components/ui/button";
 import { useInterfaceTranslation } from "./i18n/client";
 import { Status } from "./components/settings-rows";
@@ -69,9 +69,9 @@ export function useRegistration(registrations: readonly WorkspaceRegistration[],
             : { path: sent.path, reason: coreError.kind, text: coreErrorText(coreError, t, "coreError.project.addFailed") }
         : null;
 
-  // The project appearing is the answer; the dialog closes on it. An add already answered with a refusal or a question
-  // has none coming, so a project that appears then is another add's and leaves the question up.
-  const added = sent === null || shown !== null ? undefined : addedProject(sent.device, sent.known, registrations);
+  // The project appearing is the answer; the dialog closes on it. Once the add was answered with a refusal or a
+  // question, only its own folder is: another project that appears then is another add's and leaves the question up.
+  const added = sent === null ? undefined : addedProject(sent.device, sent.known, shown === null ? registrations : registrations.filter((row) => trimFolder(row.path) === sent.path));
   useEffect(() => {
     if (!added) return;
     onAdded?.(added);
