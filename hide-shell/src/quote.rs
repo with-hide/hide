@@ -159,7 +159,10 @@ mod tests {
     #[test]
     fn a_windows_path_is_typed_as_windows_spells_it_and_nothing_in_a_name_runs() {
         for (path, typed) in [
-            (r"C:\Users\RUNNER~1\한글 it's.png", r#""C:\Users\RUNNER~1\한글 it's.png""#),
+            (
+                r"C:\Users\RUNNER~1\한글 it's.png",
+                r#""C:\Users\RUNNER~1\한글 it's.png""#,
+            ),
             ("C:/work/한글 파일.txt", r#""C:/work/한글 파일.txt""#),
             (r"\\server\share\a b.txt", r#""\\server\share\a b.txt""#),
             (r"C:\a\$(calc) `x`.png", r"'C:\a\$(calc) `x`.png'"),
