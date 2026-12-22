@@ -1,6 +1,6 @@
 import { CogIcon, SquareTerminalIcon, TriangleAlertIcon } from "lucide-react";
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CardOnDesk } from "./deskFront";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useOpenSession } from "./deskFront";
 import type { Actions } from "./actions";
 import { formatElapsed, useElapsed, useMinuteClock } from "./components/elapsed";
 import { ConductorRow } from "./components/mission-conductor-row";
@@ -479,7 +479,7 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, onRename, ac
  */
 function CardSession({ pane, behind, dimmed, actions, children }: { pane: string; behind: boolean; dimmed: boolean; actions: Actions; children: ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const onDesk = useContext(CardOnDesk);
+  const openSession = useOpenSession(actions);
   const label = t("mission.session.open", { role: t("mission.session.work") });
   return (
     <div className="group/card relative flex">
@@ -489,7 +489,7 @@ function CardSession({ pane, behind, dimmed, actions, children }: { pane: string
           variant="secondary" size="icon-sm"
           className={cn("absolute top-xxs bg-popover opacity-0 focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100", behind ? "right-xl" : "right-xxs", dimmed && "group-hover/card:opacity-(--opacity-dimmed)")}
           aria-label={label}
-          onClick={() => (onDesk ? actions.openDeskSession(pane, { terminal: false }) : actions.openAgent(pane))}
+          onClick={() => openSession(pane, { terminal: false })}
           data-node-session="true"
         >
           <SquareTerminalIcon aria-hidden="true" />

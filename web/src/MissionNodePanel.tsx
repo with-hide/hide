@@ -1,7 +1,7 @@
 import { ArrowRightIcon, CheckIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, GitBranchIcon, HistoryIcon, HourglassIcon, MessageSquareIcon, SquareTerminalIcon } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useContext, useMemo, useState, type ReactNode } from "react";
-import { CardOnDesk } from "./deskFront";
+import { CardOnDesk, useOpenSession } from "./deskFront";
 import type { Actions } from "./actions";
 import { AgentMark } from "./AgentMark";
 import { agentMarkOf } from "./agentLogos";
@@ -207,6 +207,7 @@ function SessionRun({ run, device }: { run: RunLabel | null; device: string | nu
 function SessionRow({ role, pane, actions, children }: { role: SessionRole; pane: string | null; actions: Actions; children: (end: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   const onDesk = useContext(CardOnDesk);
+  const openSession = useOpenSession(actions);
   const name = useSessionRole(role);
   const open = t("mission.session.open", { role: name });
   const terminal = t("mission.session.terminal", { role: name });
@@ -215,7 +216,7 @@ function SessionRow({ role, pane, actions, children }: { role: SessionRole; pane
     <span className="flex shrink-0 items-center gap-xxs">
       <MessageSquareIcon aria-hidden="true" className={icon} />
       <Hint label={terminal}>
-        <Button variant="row-action" size="icon-xs" className="pointer-events-auto" aria-label={terminal} onClick={() => actions.openDeskSession(pane, { terminal: true })} data-session-terminal={role}>
+        <Button variant="row-action" size="icon-xs" className="pointer-events-auto" aria-label={terminal} onClick={() => openSession(pane, { terminal: true })} data-session-terminal={role}>
           <SquareTerminalIcon aria-hidden="true" />
         </Button>
       </Hint>
@@ -223,7 +224,7 @@ function SessionRow({ role, pane, actions, children }: { role: SessionRole; pane
   ) : <SquareTerminalIcon aria-hidden="true" className={cn(icon, "group-hover/session:text-foreground")} />;
   return (
     <li className="group/session relative flex min-h-(--size-control) min-w-0 items-center px-xs py-xxs" data-panel-session={role}>
-      {pane ? <RowOverlayButton aria-label={open} onClick={() => (onDesk ? actions.openDeskSession(pane, { terminal: false }) : actions.openAgent(pane))} data-session-open={role} /> : null}
+      {pane ? <RowOverlayButton aria-label={open} onClick={() => openSession(pane, { terminal: false })} data-session-open={role} /> : null}
       <span className="pointer-events-none relative flex min-w-0 flex-1">{children(end)}</span>
     </li>
   );

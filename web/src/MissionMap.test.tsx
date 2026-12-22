@@ -1840,7 +1840,7 @@ it("lights a device worker's session line and its card's icon, and opens its pan
 // Operator decision 2026-12-09 (thread #66): on Hide Bot's desk a node pressed on the map opens only its summary; its
 // session line and that line's terminal icon open the worker at the room's left, the thread staying at the right, never its pane in the Workspace.
 it("opens only a node's summary on Hide Bot's desk, and its worker at the room's left from its session line and that line's terminal icon", async () => {
-  const nodes = [node("cpu", { status: "working", agent_id: "agent-1", pane_id: "w1:p7", work: { state: "working" } })];
+  const nodes = [node("cpu", { status: "working", agent_id: "agent-1", pane_id: "w1:p7", work: { state: "working" }, criteria: [line("review", "review", { checkers: [{ ...checker("codex"), agent_id: "agent-2", pane_id: "w1:p8" }] })] })];
   const map = await mount({ items: [mission({ nodes })] }, [], [], {}, [], undefined, true);
   try {
     useShellStore.setState({ desk: { settings: { enabled: true }, lane: {} } as never });
@@ -1852,6 +1852,10 @@ it("opens only a node's summary on Hide Bot's desk, and its worker at the room's
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: { session: { pane: "w1:p7", terminal: false } } });
     await act(async () => (map.q('[data-mission-detail="cpu"] [data-session-terminal="work"]') as HTMLButtonElement).click());
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: { session: { pane: "w1:p7", terminal: true } } });
+    // A checker's mark on the map goes the same way as its line in the panel.
+    await act(async () => map.q("[data-node-satellite]")!.click());
+    await act(async () => document.querySelector<HTMLElement>("[data-checker-terminal]")!.click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: { session: { pane: "w1:p8", terminal: true } } });
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
     expect(map.events.filter((event) => event.kind === "focus_pane")).toEqual([]);
   } finally { await map.unmount(); }
