@@ -11771,30 +11771,27 @@ PRAGMA user_version=14;"#,
         );
     }
 
-    /// with-hide/hide#4072: the last connection to close takes the journal
-    /// files away, which can fall inside another's open; the store opens all
-    /// the same, and the files it finds itself with are the account's alone.
+    /// with-hide/hide#4072: until an open holds the database, the last other
+    /// connection to close can take the journal files away, and touching one
+    /// as it goes failed the open. They are left alone until then, and are
+    /// the account's alone once the store is open.
+    #[cfg(unix)]
     #[test]
-    fn a_store_opens_while_other_connections_to_it_close() {
-        let (temp, store, _project) = store();
-        drop(store);
+    fn an_open_touches_the_journal_files_only_once_it_holds_the_database() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("memory.sqlite3");
-        let openers: Vec<_> = (0..4)
-            .map(|_| {
-                let path = path.clone();
-                std::thread::spawn(move || {
-                    (0..50).try_for_each(|_| MemoryStore::open(&path).map(drop))
-                })
-            })
-            .collect();
-        for opener in openers {
-            opener.join().unwrap().unwrap();
+        let files =
+            ["", "-wal", "-shm"].map(|end| temp.path().join(format!("memory.sqlite3{end}")));
+        let mode = |file: &PathBuf| fs::metadata(file).unwrap().permissions().mode() & 0o777;
+        for file in &files {
+            fs::write(file, b"").unwrap();
+            fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
         }
+        prepare_database_file(&path).unwrap();
+        assert_eq!(files.each_ref().map(mode), [0o600, 0o644, 0o644]);
         let _open = MemoryStore::open(&path).unwrap();
-        for journal in ["-wal", "-shm"] {
-            let file = temp.path().join(format!("memory.sqlite3{journal}"));
-            assert!(hide_platform::fs::private::is_private(&file).unwrap());
-        }
+        assert_eq!(files.each_ref().map(mode), [0o600; 3]);
     }
 
     #[test]
