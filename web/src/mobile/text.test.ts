@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { GROUP_TITLE, QUICK_KEY, REFUSAL_NOTICE, inputFailure, noticeText, type Refusal } from "./protocol";
+import { GROUP_TITLE, REFUSAL_NOTICE, inputFailure, noticeText, type Refusal } from "./protocol";
 import { startFailure } from "./start";
+import { keyName } from "./terminalKeys";
 
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 const english = initializeInterfaceI18n("en").getFixedT(null, "translation");
@@ -15,9 +16,9 @@ describe("the phone's key tables", () => {
   });
 
   it("names the quick keys by what they press", () => {
-    const names = Object.values(QUICK_KEY).map((quick) => quick.name);
-    expect(names.map((name) => korean(name))).toEqual(["Enter", "Escape", "위 화살표", "아래 화살표", "Ctrl-C", "Tab", "Shift+Tab", "왼쪽 화살표", "오른쪽 화살표"]);
-    expect(names.map((name) => english(name))).toEqual(["Enter", "Escape", "Up arrow", "Down arrow", "Ctrl-C", "Tab", "Shift+Tab", "Left arrow", "Right arrow"]);
+    const keys = ["enter", "escape", "up", "down", "ctrl_c", "tab", "shift_tab", "left", "right"];
+    expect(keys.map((key) => keyName(key, korean))).toEqual(["Enter", "Escape", "위 화살표", "아래 화살표", "Ctrl-C", "Tab", "Shift+Tab", "왼쪽 화살표", "오른쪽 화살표"]);
+    expect(keys.map((key) => keyName(key, english))).toEqual(["Enter", "Escape", "Up arrow", "Down arrow", "Ctrl-C", "Tab", "Shift+Tab", "Left arrow", "Right arrow"]);
   });
 
   it("carries the reply and start limits as formatted numbers", () => {

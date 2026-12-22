@@ -39,7 +39,6 @@ import {
   type PhoneMessage,
   type PhoneMission,
   type Notice,
-  type QuickKey,
   type ServerFrame,
 } from "./protocol";
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
@@ -1233,7 +1232,7 @@ export function foldSessionAsk(key: AgentKey, id: string, status: "open" | "dism
  * forgotten when one is refused, the connection or the computer changes, or the detail closes or opens another pane, since a key
  * is pressed for the screen it was tapped over.
  */
-export function sendKey(key: QuickKey): void {
+export function sendKey(key: string): void {
   const { detail, pendingInput, waitingKeys, stopWaits } = usePhone.getState();
   if (!detail || stopWaits) return;
   if (pendingInput) {
@@ -1244,7 +1243,7 @@ export function sendKey(key: QuickKey): void {
 }
 
 /** Sends one key to the open detail's pane and leaves `waiting` behind it, in one change, so nothing else is sent between two of them. */
-function pressKey(pane: AgentKey, key: QuickKey, waiting: readonly QuickKey[]): void {
+function pressKey(pane: AgentKey, key: string, waiting: readonly string[]): void {
   const requestId = newRequestId();
   const sent = send({ type: "input", request_id: requestId, device_id: pane.device_id, pane_id: pane.pane_id, key });
   patch(sent ? { pendingInput: { requestId, kind: "key" }, waitingKeys: waiting, inputError: null } : { pendingInput: null, waitingKeys: [], inputError: inputFailure("offline") });

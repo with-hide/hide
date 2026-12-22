@@ -1598,6 +1598,11 @@ async fn run(
     // for a computer that says it takes them; an older bundle ignores the
     // field.
     hello["terminal_keys"] = json!(true);
+    // An addition: it takes a key with Ctrl, Alt or Shift, and Home, End and
+    // their like (`hide_core::engine::keys::chord_bytes`), so a bundle draws
+    // those keys and lets the person choose the row; to an older computer
+    // the phone shows the keys it takes.
+    hello["terminal_chords"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // holds the automations tab's place for a computer that says it sends
     // the `automations` frame, before that frame comes; an older bundle
@@ -3553,7 +3558,7 @@ async fn input(
     let device_id = key.device_id.clone();
     let writer = Arc::clone(mobile);
     let text = text.map(str::to_owned);
-    let engine_key = engine_key.and_then(pane::engine_key);
+    let engine_key = engine_key.and_then(pane::engine_key).map(str::to_owned);
     let choice = choice.map(str::to_owned);
     let asked_key = key.clone();
     let leftover = leftover.map(str::to_owned);
@@ -3606,7 +3611,7 @@ async fn input(
             let composer: String;
             let interrupting: Vec<String>;
             let interrupt_keys: Vec<&str>;
-            let typed = match (&text, engine_key, &chosen) {
+            let typed = match (&text, engine_key.as_deref(), &chosen) {
                 (None, None, None) if leftover.is_some() => {
                     composer = writer
                         .config

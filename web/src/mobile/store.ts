@@ -14,7 +14,7 @@ import type { DeskAgentId, InputQueue, ThreadLeftover } from "../snapshot";
 import type { LiveTurnFacts } from "../desk";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
-import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { GROUP_ORDER, askOf, askThread, inputFailure, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
 import { resultContent, sameContent, type LookContent } from "./lookContent";
 import { listOrder } from "./lookPages";
@@ -234,7 +234,7 @@ export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" 
 export const MAX_WAITING_KEYS = 8;
 
 /** What waits behind the input on its way, emptied: pressed for one pane on one connection, it goes to no other. */
-export const NOTHING_WAITS: { waitingKeys: readonly QuickKey[]; stopWaits: boolean } = { waitingKeys: [], stopWaits: false };
+export const NOTHING_WAITS: { waitingKeys: readonly string[]; stopWaits: boolean } = { waitingKeys: [], stopWaits: false };
 
 /**
  * A choice picked on an agent's ask (`askIdentity`): sending, sent, or refused with why. `inTerminal` says nothing more is sent
@@ -383,6 +383,8 @@ type PhoneState = {
   sessionAskFolds: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
   terminalKeys: boolean;
+  /** The computer takes a key with Ctrl, Alt or Shift, so the rows' keys are this phone's to choose. */
+  terminalChords: boolean;
   /** Whether the open computer sends the changed lines of a change list's files (`look_code` in its hello on this page); false until it says so, so a list from one before it is its names and counts alone. */
   looksCode: boolean;
   /** The agents' usage on the open computer, from its last `usage` frame; null until one came and from a computer that sends none. */
@@ -492,7 +494,7 @@ type PhoneState = {
   pendingOpen: AgentKey | null;
   pendingInput: PendingInput | null;
   /** The keys tapped in the open detail's terminal behind the one on its way, in order: each is sent once the one before it was taken (`sendKey`). */
-  waitingKeys: readonly QuickKey[];
+  waitingKeys: readonly string[];
   /** ■ was pressed while something was on its way: it goes as soon as that is answered, and no key waits beside it (`sendInterrupt`). */
   stopWaits: boolean;
   inputError: Notice | null;
@@ -554,6 +556,7 @@ const initial: PhoneState = {
   sessionAskFolds: false,
   queues: false,
   terminalKeys: false,
+  terminalChords: false,
   looksCode: false,
   usage: null,
   files: [],
@@ -688,6 +691,7 @@ export function applyFrame(frame: ServerFrame): void {
         sessionAskFolds: frame.session_ask_fold === true,
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
+        terminalChords: frame.terminal_chords === true,
         looksCode: frame.look_code === true,
         unheard: heldFrames(state),
         botTurns: {},

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// The keys over the terminal's reply (with-hide/hide issue 3978): the two rows of a computer whose hello says `terminal_keys`, the five
-// keys of one before it, and keys tapped faster than the computer answers.
+// The keys over the terminal's reply (with-hide/hide issue 3978): the rows of a computer whose hello says `terminal_keys`, the five
+// keys of one before it, keys held for the next one and the choice of keys on one that says `terminal_chords`, and keys tapped faster
+// than the computer answers.
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
@@ -39,7 +40,7 @@ const listing = (working = false): ServerFrame => ({ type: "agents", groups: [{ 
 let end: (() => Promise<void>) | null = null;
 
 /** A phone connected to a computer that says `terminal_keys` or does not, on the terminal of the first of its two agents. */
-async function onTerminal(terminalKeys: boolean, hello: { answer?: boolean; queue?: boolean } = {}) {
+async function onTerminal(terminalKeys: boolean, hello: { answer?: boolean; queue?: boolean; terminal_chords?: boolean } = {}) {
   await freshPage();
   FakeSocket.instances = [];
   const { App } = await import("./App");
@@ -298,4 +299,67 @@ it("says under the reply that keys typed here were lost, in the desktop's words,
   expect(said()).toBe("Queued input could not be delivered. Type it again once the terminal is ready.");
   await lost("w1:p1", "terminal.input_overflow");
   expect(said()).toContain("more than the terminal can take at once");
+});
+
+const CHORDS = { answer: true, terminal_chords: true };
+/** Types `text` in the reply, as the phone's keyboard does. */
+const write = (container: HTMLElement, text: string) => act(async () => {
+  const field = container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
+it("holds Ctrl, Alt and ⇧ for the next key alone, tapped or typed, and types nothing into the reply", async () => {
+  const { container, key, tap, answer, pressed, names } = await onTerminal(true, CHORDS);
+  const field = () => container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  expect(names()).toEqual(["Ctrl", "Alt", ...ARROWS, ...ROW]);
+  await tap("ctrl");
+  expect([key("ctrl").getAttribute("aria-pressed"), field().placeholder, document.activeElement === field()]).toEqual(["true", "Character to press with Ctrl", true]);
+  await write(container, "r");
+  await answer();
+  expect([field().value, key("ctrl").getAttribute("aria-pressed")]).toEqual(["", "false"]);
+  await tap("ctrl", "alt", "left");
+  await answer();
+  // Pressed again it is let go, and a key with no such chord sends nothing.
+  await tap("alt", "alt", "tab");
+  await answer();
+  await tap("ctrl");
+  await write(container, "1");
+  expect(field().value).toBe("");
+  await tap("ctrl");
+  await write(container, "1");
+  expect(field().value).toBe("1");
+  expect(pressed()).toEqual(["w1:p1 ctrl+r", "w1:p1 ctrl+alt+left", "w1:p1 tab"]);
+});
+
+it("chooses the keys and their order from a held key, makes one of its own, and keeps them for the next load", async () => {
+  const phone = await onTerminal(true, CHORDS);
+  const sheet = (selector: string) => document.body.querySelector<HTMLButtonElement>(`[data-phone-key-chooser] ${selector}`)!;
+  const click = (selector: string) => act(async () => sheet(selector).click());
+  await act(async () => phone.key("ctrl_c").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+  expect(sheet('[data-phone-chosen-key="ctrl_c"]').getAttribute("aria-pressed")).toBe("true");
+  await click('[data-phone-key-move="forward"]');
+  await click('[data-phone-key-remove]');
+  await click('[data-phone-offered-key="pageup"]');
+  await act(async () => {
+    const field = sheet("[data-phone-make-key]") as unknown as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "ㄱ");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(sheet("[data-phone-make-add]").textContent).toBe("Add Ctrl-R");
+  await click("[data-phone-make-add]");
+  const chosen = ["Ctrl", "Alt", ...ARROWS, "Escape", "Tab", "Shift+Tab", "Arrow keys", "Enter", "Page Up", "Ctrl+R"];
+  expect(phone.names()).toEqual(chosen);
+  expect(phone.pressed()).toEqual([]);
+  await end!();
+  const next = await onTerminal(true, CHORDS);
+  expect(next.names()).toEqual(chosen);
+  await next.tap("ctrl+r");
+  expect(next.pressed()).toEqual(["w1:p1 ctrl+r"]);
+  await end!();
+  // A computer that takes no chords is drawn the keys it takes, and holding one opens nothing.
+  const older = await onTerminal(true);
+  expect(older.names()).toEqual([...ARROWS, "Escape", "Tab", "Shift+Tab", "Arrow keys", "Enter"]);
+  await act(async () => older.key("tab").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+  expect(document.body.querySelector("[data-phone-key-chooser]")).toBeNull();
 });
