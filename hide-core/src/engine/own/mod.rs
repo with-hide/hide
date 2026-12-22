@@ -4253,7 +4253,7 @@ mod tests {
         holders.refuse.store(true, Ordering::Release);
         for _ in 0..2 {
             refused_for_the_holder(start());
-            assert_eq!(listed(&engine), [pane.clone()]);
+            assert_eq!(listed(&engine), std::slice::from_ref(&pane));
         }
         assert!(engine.shared.pending.lock().unwrap().is_empty());
 
@@ -4261,7 +4261,7 @@ mod tests {
         // and its reservation cannot be cancelled yet.
         holders.lose_cancel.store(true, Ordering::Release);
         refused_for_the_holder(start());
-        assert_eq!(listed(&engine), [pane.clone()]);
+        assert_eq!(listed(&engine), std::slice::from_ref(&pane));
         assert_eq!(engine.shared.pending.lock().unwrap().len(), 1);
 
         holders.refuse.store(false, Ordering::Release);

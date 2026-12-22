@@ -747,7 +747,10 @@ fn an_app_that_is_gone_is_taken_off_by_the_installation_beside_it() {
     assert_eq!(state(&report, ComponentId::Cli), ComponentState::Absent);
     let (apps, own) = (entries_of(&package), entries_of(&helper_kit));
     assert!(apps > 0 && own > 0, "{}", fixture.settings());
-    assert_eq!(crate::app_folders(fixture.home()), [package.clone()]);
+    assert_eq!(
+        crate::app_folders(fixture.home()),
+        std::slice::from_ref(&package)
+    );
 
     let outcome = |report: &crate::RemoveReport, wanted: ComponentId| {
         report
