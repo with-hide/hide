@@ -298,38 +298,39 @@ impl Runtime {
     /// How far the run whose message is `item` has come in thread
     /// `thread`; none once the thread is gone.
     pub(in crate::runtime) fn desk_automation_turn(
-        &self,
+        &mut self,
         thread: u64,
         item: u64,
     ) -> Option<AutomationTurn> {
-        let line = self.desk.threads.line(thread)?;
+        self.desk.threads.line(thread)?;
+        if self.desk.threads.body(thread).is_none() {
+            // Let go before a start of Hide: nothing but its run asks for
+            // the words of a thread at rest, and it goes on once they are
+            // here.
+            self.desk_load_owed_bodies();
+            return Some(AutomationTurn::Working);
+        }
         let state = self.desk_thread_state_of(thread);
+        let (line, body) = self.desk.threads.parts(thread)?;
         let ended = match line.run.as_ref().filter(|run| run.item == item) {
             Some(run) => run.ended,
-            None => {
-                // The body is kept while a run goes (`automation_wakes`);
-                // until it is read in, the run waits.
-                let Some(body) = self.desk.threads.body(thread) else {
-                    return Some(AutomationTurn::Working);
-                };
-                if body.queued.iter().any(|message| message.id == item) {
-                    // A line its process or its sign-in holds goes nowhere
-                    // until the operator acts, whatever the lists read last.
-                    if line.held() || state == Some(DeskThreadState::Stopped) {
-                        return Some(AutomationTurn::Stopped(line.stopped));
-                    }
-                    return Some(match line.line_since_ms {
-                        Some(since_ms) => AutomationTurn::Waiting { since_ms },
-                        None => AutomationTurn::Working,
-                    });
+            None if body.queued.iter().any(|message| message.id == item) => {
+                // A line its process or its sign-in holds goes nowhere until
+                // the operator acts, whatever the lists read last.
+                if line.held() || state == Some(DeskThreadState::Stopped) {
+                    return Some(AutomationTurn::Stopped(line.stopped));
                 }
-                if !body.conversation.items.iter().any(|one| one.id() == item) {
-                    return Some(AutomationTurn::Withdrawn);
-                }
-                // The next run's turn began and this one still goes: its own
-                // ended done, and its call is left (`desk_run_starts`).
-                Some(RunTurnEnd::Done)
+                return Some(match line.line_since_ms {
+                    Some(since_ms) => AutomationTurn::Waiting { since_ms },
+                    None => AutomationTurn::Working,
+                });
             }
+            None if !body.conversation.items.iter().any(|one| one.id() == item) => {
+                return Some(AutomationTurn::Withdrawn);
+            }
+            // The next run's turn began and this one still goes: its own
+            // ended done, and its call is left (`desk_run_starts`).
+            None => Some(RunTurnEnd::Done),
         };
         Some(match (ended, state) {
             (Some(RunTurnEnd::Failed), _) => AutomationTurn::Stopped(line.stopped),
