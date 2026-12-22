@@ -909,6 +909,33 @@ describe("a View this phone kept", () => {
     }
   });
 
+  it("asks for no lines by a kept list the computer no longer holds, and reads the list anew on 다시", async () => {
+    const { container, serve, last, press, settle, socket, unmount } = await kept();
+    try {
+      await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", look_code: true });
+      const open = async () => {
+        await press('[data-phone-look="v2"]');
+        return last("look_open").request_id as string;
+      };
+      await serve(LIST(await open()));
+      await serve({ type: "look_result", request_id: last("look_code").request_id as string, view_id: "v2", state: "failed" });
+      await press('[data-phone-back="looks"]');
+      const asked = () => socket.sent.filter((message) => message.type === "look_code").length;
+      const before = asked();
+      const again = await open();
+      await settle(() => expect(container.querySelector('[data-phone-look-state="changes"]')).not.toBeNull());
+      await serve({ type: "look_result", request_id: again, view_id: "v2", state: "failed" });
+      expect(container.querySelector('[data-phone-look-lines="failed"]')).not.toBeNull();
+      expect(asked()).toBe(before);
+      await press("[data-phone-look-lines-retry]");
+      expect(last("look_open").request_id).not.toBe(again);
+      await serve(LIST(last("look_open").request_id as string));
+      expect(last("look_code")).toMatchObject({ list: last("look_open").request_id, file: 0 });
+    } finally {
+      await unmount();
+    }
+  });
+
   it("is listed when the app opens with its computer out of reach, opens from there, and goes when the computer lets this phone go", async () => {
     const { container, press, body, settle, serve, by, listKept, unmount } = await kept();
     const { patch } = await import("./store");

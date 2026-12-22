@@ -740,6 +740,12 @@ export function openLookFile(file: number): void {
   if (!look || look.content.state !== "changes" || !look.content.files[file] || !usePhone.getState().looksCode) return;
   const held = look.content.code[file]?.state;
   if (held && !AGAIN.has(held)) return;
+  // A kept list is of an earlier look, which the computer no longer holds: asking by it would only be answered to read the list
+  // again, so its file says it could not be read, and asking once more reads the list anew.
+  if (look.copy.kept && !look.refreshing && held) {
+    renewKeptLook();
+    return;
+  }
   putLook({ ...look, content: { ...look.content, code: { ...look.content.code, [file]: { state: "loading" } } } });
   nextLookRead();
 }
@@ -756,6 +762,11 @@ function nextLookRead(): void {
   const look = on?.look;
   // A kept list being read anew keeps the computer's one transfer until the new one comes: its files are asked by that one.
   if (on && look?.content.state === "changes" && look.reading === null && !look.refreshing) {
+    if (look.copy.kept) {
+      failLoadingLook();
+      pumpStills();
+      return;
+    }
     const { list, code } = look.content;
     if (Object.values(code).some((lines) => lines.state === "list_changed")) {
       openLook(look.row);
