@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import type { DeskThreadChildSession, Mission, MissionNode } from "./snapshot";
+import type { DeskThreadAsk, DeskThreadChildSession, Mission, MissionNode } from "./snapshot";
 import { rowWords } from "./talkLines";
 import type { DeskThreadRow } from "./snapshot";
 import { childHold, childMissionLine, childProgress, childSessionsLine } from "./threadChildWork";
@@ -62,23 +62,40 @@ describe("a bot thread's sessions line", () => {
   });
 });
 
-// Contract B19 (drawing 01): where a thread has one line for it, its resting bot's line says what its work does.
+// Contract B19 (drawing 01) and operator 2026-12-22: where a thread has one line for it, that line says what its work does
+// in place of what its bot does, never of what the operator acts on.
 describe("a thread's one line while its missions or sessions work", () => {
   const row = (extra: Partial<DeskThreadRow>) => ({ number: 1, title: "t", agent: "claude", state: "working", mark: "waiting", mark_read: false, blocked: null, wait: null, unread: false, preview: { kind: "text", text: "Handed it on" }, summary: null, ...extra }) as DeskThreadRow;
-  const say = (one: DeskThreadRow, held: Mission | null = null) => rowWords(one, { ask: null, resting: null, live: null, agent: "Claude Code", jobs: {}, mission: held }, t);
+  const say = (one: DeskThreadRow, held: Mission | null = null, resting: DeskThreadAsk | null = null) => rowWords(one, { ask: null, resting, live: null, agent: "Claude Code", jobs: {}, mission: held }, t);
+  const read = (ask: DeskThreadAsk["ask"]): DeskThreadAsk => ({ id: "desk:1:2", thread: 1, title: "t", since_unix_ms: 1, ask });
 
   it("is the mission's steps and what it does now, before its sessions", () => {
     const work = { missions: ["mission-1"], sessions: [session("a")] };
-    expect(say(row({ child_work: work }), mission({ nodes: NODES }))).toEqual({ tone: "quiet", text: "Mission 1/4 · API 1 more", turn: null });
+    expect(say(row({ child_work: work }), mission({ nodes: NODES }))).toMatchObject({ tone: "quiet", text: "Mission 1/4 · API 1 more", turn: null });
   });
 
   it("is the first session, what it waits for and how many more", () => {
     expect(say(row({ child_work: { sessions: [session("Screen", { ask: "approval" }), session("Tests"), session("Docs")] } })).text).toBe(`Screen · ${t("desk.list.child.hold.approval")} 2 more`);
   });
 
-  it("is its reply once nothing works, while its bot answers the answer, and an unread reply before its work", () => {
+  it("is its bot's turn or its reply only once nothing works, a mission the window holds no record of included", () => {
     expect(say(row({ state: "done" })).text).toBe("Handed it on");
-    expect(say(row({ state: "thinking", child_work: { sessions: [session("a")] } })).turn).toMatchObject({ phase: "thinking" });
-    expect(say(row({ mark: "done", unread: true, child_work: { sessions: [session("a")] } }))).toMatchObject({ tone: "read", text: "Handed it on" });
+    const turn = { phase: "thinking", line: "Reading the diff" };
+    const thinking = { state: "thinking", working_line: "Reading the diff" } as const;
+    expect(say(row(thinking))).toMatchObject({ text: null, turn });
+    expect(say(row({ ...thinking, child_work: { missions: ["gone"] } }))).toMatchObject({ text: null, turn });
+    // Its time stays the turn's.
+    expect(say(row({ ...thinking, child_work: { sessions: [session("a")] } }))).toMatchObject({ text: "a", turn });
+  });
+
+  it("stays what the operator acts on while its work runs", () => {
+    const child_work = { sessions: [session("a")] };
+    expect(say(row({ mark: "done", unread: true, child_work }))).toMatchObject({ tone: "read", text: "Handed it on" });
+    expect(say(row({ state: "stopped", child_work }))).toMatchObject({ tone: "stop" });
+    expect(say(row({ state: "stopped", blocked: "signed_out", child_work }))).toMatchObject({ tone: "ask" });
+    expect(say(row({ state: "waiting", wait: 2, child_work }))).toMatchObject({ text: null, turn: { phase: "waiting", place: 2 } });
+    expect(say(row({ state: "asking", child_work }), null, read({ kind: "question", line: "Which one?" })).text).toBe("Which one?");
+    // A session's own question, once read, is said by the session's words alone.
+    expect(say(row({ state: "asking", child_work: { sessions: [session("a", { ask: "question" })] } }), null, read({ kind: "session", pane_id: "w1:a", name: "a", asks: "question", line: "Which one?" })).text).toBe(`a · ${t("desk.list.child.hold.question")}`);
   });
 });

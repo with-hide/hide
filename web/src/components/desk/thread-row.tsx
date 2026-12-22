@@ -100,10 +100,10 @@ export function ThreadRow({ thread, row, ask: asked = null, jobs, numbered = tru
 /**
  * A row's line led by where its thread was opened when that is not the room (mission-168 frame 11): `Hermes에서 · …` for
  * talk from outside, the hotkey's and a terminal's by those names, and `자동화가 열었어요 · …` for an automation's. A line
- * that shows the turn its agent runs keeps the turn alone.
+ * that says the turn its agent runs says the turn alone.
  */
 function openedWords(row: DeskThreadRow, words: LineWords, t: ReturnType<typeof useInterfaceTranslation>["t"], resting: string | null, marked: boolean): LineWords {
-  if (words.turn !== null || row.source === "conversation") return words;
+  if ((words.turn !== null && words.text === null) || row.source === "conversation") return words;
   // An automation's thread at rest says when it wakes next (S17, `쉬는 중 · 다음 10:00`).
   if (resting !== null && words.tone !== "ask" && words.tone !== "stop") return { ...words, text: words.text ? `${resting} · ${words.text}` : resting };
   const named = row.opener.kind === "connection" ? row.opener.name : row.opener.kind === "operator" ? row.opener.from : undefined;

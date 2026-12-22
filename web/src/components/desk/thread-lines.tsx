@@ -12,7 +12,7 @@ import { useAgentLogosShown } from "../../agentLogoMode";
 import { startBox, type ThreadStart } from "../../deskBoxes";
 import { useTrayNames, wireMentions } from "../../deskComposer";
 import { namedText } from "../../deskQuote";
-import { lineWords, shownLines, type LineAsk } from "../../talkLines";
+import { lineWords, overWork, shownLines, type LineAsk } from "../../talkLines";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskJob, DeskLiveTurn, DeskThreadRow, SessionPull } from "../../snapshot";
@@ -28,12 +28,13 @@ import { AgentPrMark } from "../pr-mark";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
-import { ThreadChildWork, type ChildWorkActions, type RowPulls } from "./thread-child-work";
+import { ThreadChildWork, useStandingWork, type ChildWorkActions, type RowPulls } from "./thread-child-work";
 import { ThreadFace, useFaceAction, useThreadFacts } from "./thread-face";
 import { ThreadMark } from "./thread-mark";
 import { TalkFace, useTalkNames } from "./bot-talk";
 import { lineFaceBot } from "../../botTalk";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
+import { workingWords } from "./working-line";
 
 /** What a press on a line does, each for its thread; the phone has no menu and takes nothing back, so it gives neither. */
 export type ThreadLineActions = {
@@ -130,8 +131,9 @@ function On({ shown }: { shown: boolean }) {
 
 /**
  * One thread's line. While its agent works its second line is the conversation's own working line, Hide AI's words once
- * they came, with the time counting beside the title; its missions and sessions at work hang under it, left out while the one thing
- * it says is what one of them asks.
+ * they came, with the time counting beside the title. Its missions and sessions at work hang from its title in that
+ * line's place, over it only when it says what the operator acts on (`LineWords` `yields`), and are left out while the one
+ * thing it says is what one of them asks; the agent's own step is then in the line's name alone.
  */
 const ThreadLine = memo(function ThreadLine({ row, first, last, selected, arrived, jobs, failure, actions }: { row: DeskThreadRow; first: boolean; last: boolean; selected: boolean; arrived: Set<number>; jobs: Readonly<Record<string, DeskJob>>; failure: string | null; actions: ThreadLineActions }) {
   const { t } = useInterfaceTranslation();
@@ -163,24 +165,27 @@ export function ThreadLineView({ row, first = true, last, selected = false, slid
   const { ask } = facts;
   const child = useSteady(actions.child)!;
   const own = lineWords(row, { ...facts, agent: agentProductName(row.agent) ?? "", jobs, talk: { names, language: i18n.language } }, t);
-  const words = !own.turn && own.tone === "quiet" && facts.mission ? { ...own, text: facts.mission } : own;
+  const words = overWork(own, facts.mission ?? null);
   const action = useFaceAction(row, actions);
   const pulls = actions.pulls.of(row) ?? NO_PULLS;
-  const work = row.child_work && !(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session")) ? row.child_work : null;
+  const work = useStandingWork(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session") ? undefined : row.child_work);
   const lines = useMemo(() => (work ? child(number) : null), [child, work !== null, number]);
+  const wordless = work !== null && words.yields === true;
+  const doing = words.turn && (wordless || words.text !== null) ? workingWords(t, words.turn.phase, words.turn.place, words.turn.line) : null;
+  const logo = face !== null ? <TalkFace bot={face} row={row} size="line" /> : logos && row.agent ? <span className="flex shrink-0" data-desk-line-agent={row.agent}><AgentMark kind={row.agent} /></span> : null;
   const strong = words.tone === "ask" || words.tone === "read";
   const mine = useContext(MessageSide) === "right";
   const back = !strong && words.tone !== "stop" && words.turn === null && row.state === "done" && !row.child_work;
   return (
-    <LineFrame first={first} last={last} selected={selected} arrived={slides} label={`#${number} ${row.title}`} onOpen={() => actions.onOpen(number)} data-desk-line={number} data-desk-line-state={row.state} data-desk-line-tone={words.tone}>
+    <LineFrame first={first} last={last} selected={selected} arrived={slides} label={[`#${number} ${row.title}`, doing].filter(Boolean).join(", ")} onOpen={() => actions.onOpen(number)} data-desk-line={number} data-desk-line-state={row.state} data-desk-line-tone={words.tone}>
       <ThreadFace
         name="desk-line" place={phone ? "phone-line" : "line"} mark={<ThreadMark row={row} data-desk-line-mark={row.mark ?? "none"} />} title={row.title} weight={strong ? "bold" : back ? "back" : "plain"}
-        logo={face !== null ? <TalkFace bot={face} row={row} size="line" /> : logos && row.agent ? <span className="flex shrink-0" data-desk-line-agent={row.agent}><AgentMark kind={row.agent} /></span> : null}
+        logo={logo}
         number={number} row={row} ask={ask}
         beside={pulls.length > 0 ? <span className="pointer-events-auto relative -mx-xxs flex shrink-0 text-caption text-muted-foreground" data-desk-line-pr={number}><AgentPrMark agent={null} pulls={pulls} side="bottom" onOpen={(pull) => actions.pulls.onOpen(pull, number)} /></span> : null}
-        says={work && words.tone === "quiet" && !words.turn ? null : words} failure={failure} action={action} end={<On shown={selected || phone || mine} />} mine={mine}
+        says={words} wordless={wordless} failure={failure} action={action} end={<On shown={selected || phone || mine} />} mine={mine}
       />
-      {work && lines ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} onThread={() => actions.onOpen(number)} actions={lines} mine={mine} /> : null}
+      {work && lines ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} onThread={() => actions.onOpen(number)} actions={lines} from={mine ? null : logo ? "logo" : "mark"} /> : null}
     </LineFrame>
   );
 }

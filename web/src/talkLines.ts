@@ -104,8 +104,16 @@ export type LineAsk = AskOf & Pick<DeskThreadAsk, "bot" | "asker"> & { since_uni
 /** How a line reads: the colour its second line takes, and whether its title stands back. */
 export type LineTone = "ask" | "read" | "stop" | "quiet";
 
-/** What a thread's line says under its title: the words, their tone, or the turn its agent runs now (`WorkingLine`). */
-export type LineWords = { tone: LineTone; text: string | null; turn: ThreadTurnLine | null };
+/**
+ * What a thread's line says under its title: `text` in its tone, else the turn its agent runs now (`WorkingLine`), whose
+ * time the line counts either way. `yields` marks words that give way to what its missions and sessions do while any
+ * works: what its bot does, or its last reply, never what the operator acts on (operator 2026-12-22: the bot's step over
+ * its session's name read as two owners in one grey).
+ */
+export type LineWords = { tone: LineTone; text: string | null; turn: ThreadTurnLine | null; yields?: true };
+
+/** What a line says while its work says `work` in the one line it has: that, where its own words yield, over the turn that keeps its time. */
+export const overWork = (words: LineWords, work: string | null): LineWords => (words.yields && work !== null ? { ...words, text: work } : words);
 
 const BLOCKED = {
   agent_off: "desk.line.blocked.agent_off",
@@ -144,36 +152,41 @@ function waitsForDevice(row: DeskThreadRow, ask: LineAsk | null, own: LineWords)
   return own.tone !== "ask" && (own.turn === null || workUnheard(row));
 }
 
+const YIELDS = { yields: true } as const;
+
 function ownLineWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1], t: TFunction<"translation">): LineWords {
   const held = heldUp(row);
   if (held !== null) return { tone: "ask", text: t(BLOCKED[held], { agent: at.agent }), turn: null };
   if (at.ask) return { tone: "ask", text: deskAskLine(at.ask, t), turn: null };
   const turn = threadTurnLine(at.live, row, row.state === "asking", row.waiting_since_unix_ms ?? null);
-  if (turn) return { tone: "quiet", text: null, turn };
-  if (at.resting) return { tone: "quiet", text: deskAskLine(at.resting, t), turn: null };
+  // A wait for a seat is the operator's to take back (`취소`), so it stays.
+  if (turn) return { tone: "quiet", text: null, turn, ...(row.state === "waiting" ? {} : YIELDS) };
+  // What a mission or a session of its asks, its own line under this one says.
+  if (at.resting) return { tone: "quiet", text: deskAskLine(at.resting, t), turn: null, ...(at.resting.ask.kind === "mission" || at.resting.ask.kind === "session" ? YIELDS : {}) };
   if (row.state === "stopped") return { tone: "stop", text: t("desk.notice.turn_failed"), turn: null };
-  return { tone: row.mark === "done" ? "read" : "quiet", text: previewText(row, at.jobs, t)?.text ?? null, turn: null };
+  const text = previewText(row, at.jobs, t)?.text ?? null;
+  return row.mark === "done" ? { tone: "read", text, turn: null } : { tone: "quiet", text, turn: null, ...YIELDS };
 }
 
 /**
  * What a thread says where it has one line for it (개요, `모든 스레드`, `외부 대화`): as its line in the conversation
- * (`lineWords`), and while its bot rests over its missions or sessions at work, what they do, the mission's first
- * (`ThreadChildWork` draws the same two under the conversation's line).
+ * (`lineWords`), and while its missions or sessions work, what they do in place of words that yield, the mission's
+ * first (`ThreadChildWork` draws the same two under the conversation's line).
  */
 export function rowWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1] & { mission: Mission | null }, t: TFunction<"translation">): LineWords {
   const words = lineWords(row, at, t);
-  const work = words.tone === "quiet" && words.turn === null ? (row.child_work ?? null) : null;
+  const work = words.yields ? (row.child_work ?? null) : null;
   if (!work) return words;
   const more = (name: string, count: number) => (count > 0 ? `${name} ${t("desk.running.more", { count })}` : name);
   if (at.mission) {
     const { done, total } = missionCounts(at.mission);
     const now = childMissionLine(at.mission, row.asking_missions?.includes(at.mission.id) ?? false, t);
-    return { ...words, text: [t("desk.row.mission", { done, total }), now.words && more(now.words, now.more)].filter(Boolean).join(" · ") };
+    return overWork(words, [t("desk.row.mission", { done, total }), now.words && more(now.words, now.more)].filter(Boolean).join(" · "));
   }
   const line = childSessionsLine(work.sessions ?? []);
   if (!line) return words;
   const hold = childHold(line.named);
-  return { ...words, text: more([line.named.title, hold && t(hold)].filter(Boolean).join(" · "), line.rest.length) };
+  return overWork(words, more([line.named.title, hold && t(hold)].filter(Boolean).join(" · "), line.rest.length));
 }
 
 /** One reference for a thread everywhere, including a turn whose live start the phone does not receive. */
