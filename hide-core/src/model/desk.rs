@@ -90,8 +90,8 @@ pub const DESK_BOTS_MAX: usize = 32;
 /// A bot's name, in characters (D-20): an empty one is refused
 /// `desk_bot_name_empty`, a longer one `desk_bot_name_long`.
 pub const DESK_BOT_NAME_CHARS: usize = 24;
-/// A bot's always-added words, in bytes: longer ones are refused
-/// `desk_bot_words_long`.
+/// A bot's always-added words, and its answer style, in bytes each: longer
+/// ones are refused `desk_bot_words_long` and `desk_bot_answer_style_long`.
 pub const DESK_BOT_WORDS_BYTES: usize = 8 * 1024;
 /// A bot's photo, in bytes: a larger one is refused `desk_bot_photo_size`,
 /// and a file that is no picture `desk_bot_photo_type`.
@@ -137,6 +137,10 @@ pub struct DeskBotSnapshot {
     /// The first sentence of `words`, what another bot and the `@` menu
     /// read of its role (PRD bot-to-bot-talk 3); none for empty words.
     pub role: Option<String>,
+    /// How it answers, in the operator's own words (`답변 스타일`), added to
+    /// the default (`contracts/bot-answer-style.json`); empty for the default
+    /// alone.
+    pub answer_style: String,
     /// How many times bots may call each other in a talk that starts in
     /// its room, 0 to 20 (PRD bot-to-bot-talk 3, 봇 설정): 0 turns bots
     /// calling bots off there, a person's `@` still going.
@@ -3577,6 +3581,9 @@ pub struct DeskBotEdit {
     pub project: Option<Option<String>>,
     #[serde(default)]
     pub words: Option<String>,
+    /// How it answers; empty is the default alone.
+    #[serde(default)]
+    pub answer_style: Option<String>,
     #[serde(default)]
     pub memory: Option<bool>,
     /// How many times bots may call each other in a talk that starts in its

@@ -653,6 +653,7 @@ mod tests {
     use super::super::thread_call::tests::{call, started};
     use crate::desk::AdapterId;
     use crate::model::DeskItem;
+    use crate::runtime::Runtime;
     use serde_json::json;
 
     /// Mission-163, review S2, M1: a new topic in an idle room ends the
@@ -1108,6 +1109,42 @@ mod tests {
         assert_eq!(line.agent, agent);
         assert_eq!(line.text, "Inbox");
         assert_eq!(line.model.as_deref(), Some("new"));
+    }
+
+    /// mission-181: a conversation already open is told a changed answer
+    /// style with its next message, once.
+    #[test]
+    fn an_open_conversation_follows_a_changed_answer_style_on_its_next_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        let turn = |runtime: &mut Runtime, text: &str| {
+            call(
+                runtime,
+                json!({"send":{"source":"conversation","text":text}}),
+            )
+            .unwrap();
+            let send = sent(&rx);
+            opened(runtime, send.adapter);
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag: send.tag,
+                outcome: TurnOutcome::Done,
+            });
+            (send.retell, send.bot.brief.answer_style)
+        };
+        turn(&mut runtime, "hello");
+        assert_eq!(turn(&mut runtime, "again"), (false, String::new()));
+        for (style, retell) in [
+            ("Speak casually.", true),
+            ("Speak casually.", false),
+            ("", true),
+        ] {
+            call(
+                &mut runtime,
+                json!({"bot_edit":{"id":"hide","answer_style":style}}),
+            )
+            .unwrap();
+            assert_eq!(turn(&mut runtime, "next"), (retell, style.to_owned()));
+        }
     }
 
     /// Operator 2026-12-18: the room's conversation is its bot's own work.

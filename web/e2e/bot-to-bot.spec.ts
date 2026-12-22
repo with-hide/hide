@@ -138,7 +138,7 @@ test("3번 더 on a talk that used its count up adds three and sends the call it
   }
 });
 
-test("a bot's 역할 and its count between bots are saved from its settings", async ({ page }) => {
+test("a bot's 역할, 답변 스타일 and its count between bots are saved from its settings", async ({ page }) => {
   const stack = await startBots(page, "bot-to-bot-settings");
   try {
     await page.locator('[data-sidebar-bot="b1"]').click();
@@ -146,10 +146,14 @@ test("a bot's 역할 and its count between bots are saved from its settings", as
     const role = page.locator("[data-bot-settings-words]");
     await expect(role).toHaveValue(/영상, 공지/);
     await role.fill("영상과 공지를 맡아요. 숫자는 지어내지 않아요.");
+    const style = page.locator("[data-bot-settings-style-words]");
+    await expect(style).toHaveValue("");
+    await style.fill("반말로 편하게 해줘");
     await expect(page.locator("[data-bot-settings-talk-value]")).toHaveAttribute("data-bot-settings-talk-value", "6");
     await page.locator("[data-bot-settings-talk-more]").click();
     await page.locator("[data-bot-settings-save]").click();
-    // The core keeps both: Hide's @ menu reads the new role's first sentence, and the settings open again on 7.
+    // The core keeps all three: Hide's @ menu reads the new role's first sentence, and the settings open again on the
+    // answer style and 7.
     await page.locator('[data-sidebar-bot="hide"]').click();
     await page.locator('[data-desk-find-scope="room"] [data-desk-composer-input]').click();
     await page.keyboard.type("@마");
@@ -158,6 +162,7 @@ test("a bot's 역할 and its count between bots are saved from its settings", as
     await page.locator('[data-sidebar-bot="b1"]').click();
     await page.locator("[data-desk-head-settings]").click();
     await expect(page.locator("[data-bot-settings-talk-value]")).toHaveAttribute("data-bot-settings-talk-value", "7");
+    await expect(style).toHaveValue("반말로 편하게 해줘");
   } finally {
     stack.daemon.stop();
     stack.engine.stop();
