@@ -956,6 +956,22 @@ fn three_runs_that_could_not_check_stop_it_for_the_operator() {
         runtime.snapshot.navigator.agent_scope.automation_asks,
         std::slice::from_ref(&id)
     );
+    // It stands over the bot's main box too, until put away or on again.
+    let standing = |runtime: &Runtime| runtime.snapshot.desk_threads.as_deref().unwrap().bots[0]
+        .checks
+        .clone();
+    let [stop] = standing(&runtime).try_into().expect("the stop alone");
+    assert!(
+        matches!(&stop.what, crate::model::DeskCheckKind::AutomationStopped {
+            id: stopped, reason: crate::automations::PauseReason::Unchecked, ..
+        } if *stopped == id),
+        "{stop:?}"
+    );
+    for (status, left) in [("dismissed", 0), ("open", 1)] {
+        let fold = json!({"id": stop.id, "status": status});
+        assert!(event(&mut runtime, "desk_ask_fold", fold));
+        assert_eq!(standing(&runtime).len(), left, "{status}");
+    }
     // Turned on again, its count starts again: one more run that could not
     // check does not stop it.
     automations(&mut runtime, json!({"call": "resume", "id": id})).unwrap();
@@ -964,6 +980,8 @@ fn three_runs_that_could_not_check_stop_it_for_the_operator() {
             .get("unchecked")
             .is_none()
     );
+    runtime.snapshot_delta_payload(0);
+    assert!(standing(&runtime).is_empty(), "on again");
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
     settle(&mut runtime, due);
     answer(
@@ -2007,6 +2025,16 @@ fn a_folded_call_ends_its_run_and_rings_no_more() {
         .and_then(|section| section.asks.iter().find(|ask| ask.thread == 1))
         .map(|ask| ask.id.clone())
         .expect("the call stands in 내 차례");
+    let over = &runtime.snapshot.desk_threads.as_deref().unwrap().bots[0].checks;
+    let [call] = over.as_slice() else {
+        panic!("{over:?}");
+    };
+    assert_eq!((call.id.as_str(), call.automation), (asked.as_str(), true));
+    // Its two answers are Hide's own, so words of the operator's are none.
+    assert!(
+        matches!(&call.what, crate::model::DeskCheckKind::Question { choices, writes: false, .. } if choices.len() == 2),
+        "{call:?}"
+    );
     assert!(event(
         &mut runtime,
         "desk_ask_fold",

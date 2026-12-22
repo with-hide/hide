@@ -18,7 +18,7 @@ import type { DeskThreadCall } from "./deskThreadCall";
 import { forgetThreads } from "./keptThreads";
 import { clientI18n } from "./i18n/translator";
 import { useTalkStore } from "./voice/talk";
-import type { DeskAgent, DeskBot, DeskJob, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { DeskAgent, DeskBot, DeskCheck, DeskJob, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 import { useShellStore } from "./store";
 import { layOutConversation, watchResizes } from "./components/desk/thread-test-layout";
 import { keySystem } from "./host";
@@ -1019,30 +1019,64 @@ describe("a bot's lasting conversation", () => {
     expect(sends()[0]?.again).toBe(asked_in === "conversation" ? 1 : 3);
   });
 
-  it("answers an automation's thread question from the conversation's box, and puts it away and back with ×", async () => {
-    const question = { id: "desk:7:24", question: "이슈로 남길까요?", at_ms: 5 };
-    const automation = (id: string) => ({ id, name: id, task: "", schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, running: false, done: false, records: [], bot: { id: BOT }, thread: { number: 7, bot: BOT, state: "asking", ask: question } });
-    const asking = (items: unknown[]) => act(async () => useShellStore.setState({ automations: { zone: "UTC", items } as never }));
+  const question = (thread: number, item: number, words: string, extra: Partial<DeskCheck> = {}, choices: string[] = []): DeskCheck => ({ id: `desk:${thread}:${item}`, thread, title: `스레드 ${thread}`, since_unix_ms: item, folds: true, what: { kind: "question", question: words, choices, item, writes: true }, ...extra });
+  const waits = async (...checks: DeskCheck[]) => {
+    const { bots, ...rest } = section();
+    await act(async () => useShellStore.setState({ deskThreads: { ...rest, bots: [{ ...bots![0]!, checks }] } }));
+    await settle();
+  };
+  const opened = () => find("[data-desk-check]")?.dataset.deskCheck;
+  const waiting = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-check-row]")].map((line) => line.dataset.deskCheckRow);
+
+  // Decisions 6 to 8, 18 and 22 (mission-181): everything that waits on the operator stands over the main box.
+  it("opens the oldest of what waits over the main box, the rest a line each, and answers each where it was asked", async () => {
+    rows = [row(7, "모바일"), row(8, "릴리스")];
     await open();
-    await asking([automation("a"), automation("b")]);
-    expect(document.querySelectorAll("[data-auto-bottom-ask]"), "one question, one card").toHaveLength(1);
+    await waits(question(7, 24, "이슈로 남길까요?", {}, ["남기기", "그만두기"]), question(8, 25, "언제 낼까요?"), { id: "desk:9:26", thread: 9, title: "검사", since_unix_ms: 26, folds: true, what: { kind: "stopped" } });
+    expect(find("[data-desk-checks]")?.dataset.deskChecks).toBe("3");
+    expect([opened(), ...waiting()]).toEqual(["desk:7:24", "desk:8:25", "desk:9:26"]);
+    expect(find("[data-desk-talk-foot]"), "no copy at the conversation's foot").toBeNull();
+
+    await press("[data-desk-check-act='choice-0']");
+    expect(sends()).toEqual([{ thread: 7, text: "남기기", mentions: [], ask: 24, way: "choice" }]);
+    await press("[data-desk-check-row='desk:9:26']");
+    expect([opened(), ...waiting()]).toEqual(["desk:9:26", "desk:7:24", "desk:8:25"]);
+    await press("[data-desk-check-act='retry']");
+    expect(calls.made.at(-1)).toEqual({ retry: { id: "desk:9:26" } });
+
+    await press("[data-desk-check-row='desk:8:25']");
+    await press("[data-desk-check-open='8']");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ tab: "threads", thread: 8 });
+
+    await press("[data-desk-checks-head]");
+    expect(events.filter((event) => event.kind === "desk_lane").at(-1)?.payload).toEqual({ checks_fold: { bot: BOT, folded: true } });
+    await act(async () => useShellStore.setState({ desk: { ...DESK, lane: { ...DESK.lane, bot_sides: { [BOT]: { checks_folded: true } } } } }));
+    expect(find("[data-desk-checks-list]")).toBeNull();
+    expect(find("[data-desk-checks-head]")?.textContent).toContain("확인할 것 3");
+  });
+
+  it("answers a question in the operator's own words from the main box, and puts each away and back by itself", async () => {
+    await open();
+    await waits(question(7, 24, "이슈로 남길까요?"), question(8, 25, "언제 낼까요?"));
     await type(CENTRE, "쓰던 말");
-    await press("[data-auto-bottom-ask-write]");
+    await press("[data-desk-check-act='write']");
     expect(find(`${CENTRE} [data-desk-composer-frame] [data-answer-band='7']`)?.textContent).toContain("이슈로 남길까요?");
     expect(input(CENTRE).textContent).toBe("쓰던 말");
-    await press("[data-auto-bottom-ask-dismiss]");
+    await press("[data-desk-check-dismiss]");
     expect(find("[data-answer-band]"), "a question put away is answered no more").toBeNull();
     expect(events.filter((event) => event.kind === "desk_ask_fold").map((event) => event.payload)).toEqual([{ id: "desk:7:24", status: "dismissed" }]);
-    await asking([]);
-    expect(find("[data-auto-bottom-ask-away]")?.textContent).toContain("이슈로 남길까요?");
-    await press("[data-auto-bottom-ask-undo]");
-    await asking([automation("a")]);
-    await press("[data-auto-bottom-ask-write]");
+    await waits(question(8, 25, "언제 낼까요?"));
+    expect(find("[data-desk-check-away]")?.textContent).toContain("이슈로 남길까요?");
+    expect(opened()).toBe("desk:8:25");
+    await press("[data-desk-check-undo]");
+    expect(events.filter((event) => event.kind === "desk_ask_fold").at(-1)?.payload).toEqual({ id: "desk:7:24", status: "open" });
+    await waits(question(7, 24, "이슈로 남길까요?"), question(8, 25, "언제 낼까요?"));
+    await press("[data-desk-check-act='write']");
     await type(CENTRE, "응, 남겨 줘");
     // ⌘↵ opens a new thread for a message, never for an answer.
     await enter(CENTRE, FIELD);
-    expect(sends()).toEqual([{ thread: 7, text: "> [질문에 답함](#item-24)\n> 이슈로 남길까요?\n\n응, 남겨 줘", mentions: [], intent: expect.any(String) }]);
-    await asking([]);
+    expect(sends()).toEqual([{ thread: 7, text: "> [질문에 답함](#item-24)\n> 이슈로 남길까요?\n\n응, 남겨 줘", mentions: [], intent: expect.any(String), ask: 24, way: "direct" }]);
+    await waits(question(8, 25, "언제 낼까요?"));
     expect(find("[data-answered-here='7']")?.textContent).toContain("#7 질문에 답함");
     expect(box(botBox(BOT))?.quote ?? null).toBeNull();
     // The answer is thread 7's message: here it stands only until the conversation goes on.
@@ -1052,14 +1086,33 @@ describe("a bot's lasting conversation", () => {
     expect(find("[data-answered-here]")).toBeNull();
   });
 
-  it("opens the asking thread from the head of the question card at the conversation's foot", async () => {
-    rows = [row(7, "지표 모니터링")];
-    const question = { id: "desk:7:24", question: "이슈로 남길까요?", at_ms: 5 };
+  it("stands its own questions there too, each a line where it was asked, and names the one its box answers", async () => {
+    const ask = (id: number, words: string): DeskItem => ({ kind: "ask", id, question: words, choices: [], session: null, at_ms: id, answer: null });
+    talk.push(ask(3, "어느 요일이 좋아요?"), ask(4, "누가 쓸까요?"));
     await open();
-    await act(async () => useShellStore.setState({ automations: { zone: "UTC", items: [{ id: "a", name: "지표 모니터링", task: "", schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, running: false, done: false, records: [], bot: { id: BOT }, thread: { number: 7, bot: BOT, state: "asking", ask: question } }] } as never }));
-    expect(useUiStore.getState().deskRoom.thread).toBeNull();
-    await press("[data-auto-bottom-ask-head='7']");
-    expect(useUiStore.getState().deskRoom).toMatchObject({ tab: "threads", thread: 7 });
+    await waits(question(TALK, 3, "어느 요일이 좋아요?"), question(TALK, 4, "누가 쓸까요?"));
+    expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-ask-card]")].map((card) => card.dataset.deskAskCard)).toEqual(["over", "over"]);
+    await press(`[data-desk-check-row='desk:${TALK}:4']`);
+    await press("[data-desk-check-act='write']");
+    await type(CENTRE, "내가 쓸게");
+    await enter(CENTRE);
+    expect(sends()).toMatchObject([{ bot: BOT, source: "conversation", ask: 4, way: "direct" }]);
+    await waits();
+    expect(find("[data-desk-checks]")).toBeNull();
+    expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-ask-card]")].map((card) => card.dataset.deskAskCard), "a card the core no longer lists is whole again").toEqual(["waiting", "waiting"]);
+  });
+
+  // Decisions 11 and 23.
+  it("heads a message that tells threads' results with their names, which open them, and keeps the line where one started", async () => {
+    rows = [row(7, "모바일 목록"), row(8, "릴리스", { origin: undefined })];
+    talk.push({ ...(bot(3, "둘 다 끝났어요") as Extract<DeskItem, { kind: "reply" }>), automation_threads: [7, 8] });
+    await open();
+    const head = find("[data-desk-result-head]")!;
+    expect(head.closest("[data-scroll-anchor]")?.getAttribute("data-scroll-anchor")).toBe("3");
+    expect([...head.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["모바일 목록#7", "릴리스#8"]);
+    expect(lines(), "its line stands once, under the message it started from").toEqual(["7"]);
+    await press("[data-desk-result-thread='8']");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 8 });
   });
 
   it("shows a late refusal in the box that sent it after a trip to another thread", async () => {

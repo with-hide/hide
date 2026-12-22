@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoGroup, autoGroups, autoKind, automationOfThread, autoMark, bottomAsks, drawnItem, endText, lastText, newestCards, replyCards, rowLine, rowNext, rowWhen, runShow, threadAuto, upcomingAutomations, whenLine, type AutoFacts, type Words } from "./autoCard";
+import { autoGroup, autoGroups, autoKind, automationOfThread, autoMark, drawnItem, endText, lastText, newestCards, replyCards, rowLine, rowNext, rowWhen, runShow, threadAuto, upcomingAutomations, whenLine, type AutoFacts, type Words } from "./autoCard";
 import type { DeskItem } from "./snapshot";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { Automation } from "./snapshot";
@@ -99,27 +99,6 @@ describe("the card's lines", () => {
   });
 });
 
-describe("the bottom of a bot's conversation", () => {
-  it("places its own bot's thread questions, calls and ringing stops, the oldest first, and nothing for a quiet stop", () => {
-    const asks = bottomAsks([
-      facts({ id: "call", thread: { ...thread({ item: 4, question: "세무사 서류 보낼 시간이에요.", choices: ["했어", "30분 뒤에 다시"], at_ms: NOW + 2, call: true }), number: 172 } }),
-      facts({ id: "ask", thread: thread({ item: 9, question: "인프런 로그인이 풀렸어요.", choices: ["다시 로그인했어"], at_ms: NOW + 1 }) }),
-      facts({ id: "stop", paused: { reason: "unchecked", at_unix_ms: NOW }, outcomes: { last: { at_unix_ms: NOW, outcome: "unchecked", note: "게시판 주소가 열리지 않았어요" } } }),
-      facts({ id: "deleted", paused: { reason: "thread_deleted", at_unix_ms: NOW } }),
-      facts({ id: "other", thread: { ...thread({ question: "다른 봇", at_ms: NOW }), bot: "hobot" } }),
-    ], "creator", t);
-    expect(asks.map((ask) => [ask.kind, ask.automation.id])).toEqual([["stop", "stop"], ["ask", "ask"], ["call", "call"]]);
-    expect(asks[0]!.question).toBe("세 번 이어서 못 봐서 멈췄어요. 마지막 이유: 게시판 주소가 열리지 않았어요");
-  });
-
-  it("asks a thread's one question once when several automations wake it, under the one whose run started last", () => {
-    const asking = thread({ question: "이슈로 남길까요?", at_ms: NOW });
-    const ran = (id: string, started_at_unix_ms: number) => facts({ id, thread: asking, records: [{ kind: "skipped" }, { kind: "run", started_at_unix_ms }] });
-    const asks = bottomAsks([facts({ id: "never", thread: asking }), ran("earlier", NOW - 2), ran("later", NOW - 1), facts({ id: "waits", thread: asking })], "creator", t);
-    expect(asks.map((ask) => ask.automation.id)).toEqual(["later"]);
-  });
-});
-
 describe("an automation's one thread", () => {
   const DAY = 86_400_000;
   const run = (id: number, at: number, number: number, outcome?: "found" | "nothing" | "unchecked" | "done", note?: string): DeskItem =>
@@ -194,7 +173,6 @@ describe("an older Mac's automations", () => {
     expect(lastText(older, words)).toBe("업데이트 뒤 아직 안 돌았어요");
     expect(endText(older, t, "ko")).toBe("끌 때까지");
     expect(replyCards({ id: 2 }, [older], 1, new Map())).toEqual([]);
-    expect(bottomAsks([older], "creator", t)).toEqual([]);
     expect(threadAuto(128, [older])).toBeNull();
   });
 

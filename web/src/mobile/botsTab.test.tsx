@@ -2543,3 +2543,58 @@ it.each([
     await phone.unmount();
   }
 });
+
+// Decisions 6, 18, 20 and 21 (mission-181): what waits on the operator stands over a bot's main box on the phone as on the
+// desktop, from the computer's own list, each answer going to the thread that asked with the card it answers.
+const CHECKS: NonNullable<PhoneBot["checks"]> = [
+  { id: "desk:12:40", thread: 12, title: "Check the 1.3.1 signing", since_unix_ms: NOW - 30_000, folds: true, what: { kind: "question", question: "Make a new signing key?", choices: ["Yes, a new one", "Keep the old one"], item: 40, writes: true } },
+  { id: "desk:14:9", thread: 14, title: "Nightly run", since_unix_ms: NOW - 20_000, folds: true, what: { kind: "stopped" } },
+];
+
+it("stands what waits over a bot's main box, answers its thread by the card, and keeps the fold on this phone", async () => {
+  const { q, serve, click, type, unmount } = await connect();
+  try {
+    const frame = (checks: typeof CHECKS): ServerFrame => ({ ...BOTS, bots: [bot("deploy", { conversation: null, checks })], asks: [] }) as ServerFrame;
+    await serve(frame(CHECKS));
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    expect(q("[data-desk-checks]")?.dataset.deskChecks).toBe("2");
+    expect(q("[data-desk-check-question]")?.textContent).toBe("Make a new signing key?");
+    expect(q("[data-desk-check-row='desk:14:9'] .line-clamp-2"), "a folded one takes two lines").not.toBeNull();
+
+    const calls = () => FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_thread").map((message) => message.call);
+    await click("[data-desk-check-row='desk:14:9']");
+    await click("[data-desk-check-act='retry']");
+    expect(calls().at(-1)).toEqual({ retry: { id: "desk:14:9" } });
+    await click("[data-desk-check-row='desk:12:40']");
+    await click("[data-desk-check-act='write']");
+    await type("[data-phone-bot-input]", "Keep it, for now");
+    await click("[data-phone-bot-send]");
+    expect(calls().at(-1)).toMatchObject({ send: { thread: 12, ask: 40, way: "direct" } });
+
+    await click("[data-desk-checks-head]");
+    expect(q("[data-desk-checks-list]")).toBeNull();
+    expect(Object.keys(localStorage).filter((key) => key.startsWith("hide.phone.checks."))).toHaveLength(1);
+    await serve(frame([]));
+    expect(q("[data-desk-checks]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("makes the list of its automations' questions for a computer that sends none", async () => {
+  const { q, serve, click, unmount } = await connect();
+  try {
+    await serve({ ...BOTS, bots: [bot("deploy", { conversation: null })], asks: [] });
+    const thread = { number: 21, bot: "deploy", state: "asking", ask: { id: "desk:21:4", item: 4, question: "File it as an issue?", choices: ["File it"], at_ms: NOW } };
+    await serve({ type: "automations", zone: "UTC", items: [{ id: "a", name: "Issue watch", bot: "deploy", schedule: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, running: false, records: [], thread }] } as unknown as ServerFrame);
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    expect(q("[data-desk-check]")?.dataset.deskCheck).toBe("desk:21:4");
+    await click("[data-desk-check-act='choice-0']");
+    const calls = FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_thread").map((message) => message.call);
+    expect(calls.at(-1)).toMatchObject({ send: { thread: 21, ask: 4, way: "choice", text: "File it" } });
+  } finally {
+    await unmount();
+  }
+});

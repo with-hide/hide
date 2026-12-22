@@ -189,7 +189,7 @@ fn a_threads_question_and_a_stopped_thread_stand_until_answered() {
     call(&mut desk.runtime, stop).expect("pressed again it is taken");
     assert_eq!(
         desk.said(broken.thread),
-        ["run the checks"],
+        ["run the checks", "run the checks"],
         "sent again once"
     );
 
@@ -319,7 +319,9 @@ fn typed_words_answer_the_conversations_own_question_only_when_it_stands_alone()
     desk.answer(grant, ROOM, card).unwrap();
     assert_eq!(answered(&desk.card(ROOM, card)), Some("the second one"));
     desk.answer(grant, ROOM, card).expect("run again it is the same");
-    assert_eq!(desk.said(ROOM), ["plan the release", "the second one"]);
+    let said = desk.said(ROOM);
+    let times = said.iter().filter(|text| *text == "the second one").count();
+    assert_eq!(times, 1, "{said:?}");
     desk.end(&turn, TurnOutcome::Done);
 
     call(

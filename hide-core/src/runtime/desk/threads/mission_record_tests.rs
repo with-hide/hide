@@ -115,6 +115,24 @@ fn a_thread_whose_two_missions_ask_names_the_first_asked_and_calls_for_both() {
         matches!(ask, Some(crate::model::DeskThreadAskKind::Mission { ref mission, .. }) if mission == "m-old"),
         "its line names the first asked: {ask:?}"
     );
+    let over = &runtime.snapshot.desk_threads.as_deref().unwrap().bots[0].checks;
+    let missions: Vec<_> = over
+        .iter()
+        .map(|check| match &check.what {
+            crate::model::DeskCheckKind::Mission { mission, line, .. } => {
+                (mission.as_str(), line.as_deref(), check.folds)
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        missions,
+        [
+            ("m-old", Some("m-old?"), false),
+            ("m-new", Some("m-new?"), false)
+        ],
+        "each stands over the main box, to be answered on it"
+    );
     let called = runtime.desk_thread_called_missions();
     assert!(
         called.contains("m-old") && called.contains("m-new"),
