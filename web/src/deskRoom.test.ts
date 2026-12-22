@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deskThread } from "./deskFront";
-import { agentShowDesk, clearFromList, closeAutomation, closeLastTab, closePage, closeSettings, closeThread, DESK_ROOM_CLOSED, deskFindPlace, filesShown, keptRoom, leaveThreadsList, openOutside, panelFolded, selectTab, showPanel, tabFor, toTab, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, activeBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, closeTree, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, enterBox, filesProject, pressPlace, showPicture, takeRight, toggleFilesProject } from "./deskRoom";
+import { agentShowDesk, clearFromList, closeAutomation, closeLastTab, closePage, closeSettings, closeThread, DESK_ROOM_CLOSED, deskFindPlace, filesShown, keptRoom, leaveThreadsList, openOutside, panelFolded, selectTab, showPanel, tabFor, toTab, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, activeBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, closeTree, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, enterBox, filesProject, pressPlace, pressTab, showPicture, takeRight, toggleFilesProject } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -701,6 +701,23 @@ describe("the panel's tabs", () => {
     const back = closeThread(selectTab(selectTab(openThread(left, 4), "files"), "threads"), true);
     expect(back).toMatchObject({ tab: "threads", thread: null, threadsList: { find: "썸네일", scroll: 300 } });
     expect(openBot(back, "b2").threadsList).toEqual({ find: "", scroll: 0 });
+  });
+
+  // Operator 2026-12-22: 스레드 pressed over its own open thread gives the list, as its ‹ does.
+  it("goes back to a tab's first view when the tab in front is pressed again", () => {
+    const listed = leaveThreadsList(selectTab(DESK_ROOM_CLOSED, "threads"), "hide", { find: "썸네일", scroll: 300 });
+    const thread = openThread(listed, 4);
+    expect(pressTab(thread, "threads")).toMatchObject({ tab: "threads", thread: null, shelf: null, threadsList: { find: "썸네일", scroll: 300 } });
+    expect(pressTab({ ...thread, shown: false }, "threads"), "a thread the core brought back").toMatchObject({ thread: null, shown: true });
+    expect(pressTab(openStart(listed, { conversation: 1, item: 2 }), "threads")).toMatchObject({ tab: "threads", start: null });
+    expect(pressTab(openAutomationSide(DESK_ROOM_CLOSED, "a7"), "automations")).toMatchObject({ tab: "automations", automation: null });
+    expect(pressTab(openPage(DESK_ROOM_CLOSED, "week"), "overview")).toMatchObject({ tab: "overview", page: null });
+    // From another tab the first press only brings the thread back.
+    const back = pressTab(pressTab(thread, "files"), "threads");
+    expect(back).toMatchObject({ tab: "threads", thread: 4 });
+    // A picture over the thread is what the press puts away.
+    const picture = showPicture(thread, { from: "room", file: { device: "local", root: "/r", path: "/r/a.png", name: "a.png" } });
+    expect(pressTab(picture, "threads")).toMatchObject({ thread: 4, picture: null });
   });
 
   it("folds as the core keeps it until something opens in it, and stands over a narrow room only once something does", () => {

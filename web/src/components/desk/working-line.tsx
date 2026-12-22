@@ -4,6 +4,7 @@ import type { MessageKey } from "../../i18n/catalogs";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { Elapsed } from "../elapsed";
 import { cn } from "../../lib/utils";
+import type { LineWords } from "../../talkLines";
 import { WaitRing } from "./desk-composer";
 
 const PHASE_WORDS = {
@@ -22,6 +23,11 @@ const PHASE_WORDS = {
 /** What a working line says in words: Hide AI's line for the turn once it came, else the step's word. */
 export function workingWords(t: ReturnType<typeof useInterfaceTranslation>["t"], phase: WorkingPhase, place?: number, line?: string): string {
   return line ?? (phase === "waiting" ? t(PHASE_WORDS.waiting, { place: place ?? 1 }) : t(PHASE_WORDS[phase]));
+}
+
+/** The turn a thread's line runs but does not say, since its work's words or lines (`wordless`) stand in its place: what the line's name still tells. */
+export function unsaidTurn(t: ReturnType<typeof useInterfaceTranslation>["t"], words: Pick<LineWords, "text" | "turn">, wordless = false): string | null {
+  return words.turn && (wordless || words.text !== null) ? workingWords(t, words.turn.phase, words.turn.place, words.turn.line) : null;
 }
 
 /**

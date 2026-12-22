@@ -5,7 +5,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, sendBot, stopBot, type BotBox } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
-import { readBoxes } from "./keptStore";
+import { readList } from "./keptStore";
 import type { PhoneMessage } from "./protocol";
 import { openBot, openBotThreads, openThread, patch, popBack, setBotDraft, usePhone } from "./store";
 import { addFile, BATCH_BYTES, bindUploads, FILE_BYTES, onAttachAck, removeFile, REPLY_BAR, reserveFile, resetUploads } from "./uploads";
@@ -225,7 +225,7 @@ const row = (number: number, origin?: object) => ({ number, bot: "deploy", rev: 
 /** The bot's conversation is 90, and thread 14 stands beside it. */
 const held = (origin?: object) => patch({ bots: { agents: [], bots: [{ id: "deploy", conversation: { number: 90, rev: 1 } }], rows: [row(14, origin)], asks: [] } as never });
 /** The phone's own writes so far are done, and what waited on them went on. */
-const settle = async () => { await readBoxes(pairing()); await Promise.resolve(); };
+const settle = async () => { await readList(pairing()); await Promise.resolve(); };
 const back = async (text: string, more: object = {}) => { answer({ ok: true, value: { back: text, item: 7, ...more } }); await settle(); };
 const asked = () => calls.map((one) => one.call as Record<string, unknown>).filter((call) => !("send" in call));
 /** The page loaded again on the same computer: its memory gone, what the phone keeps still there. */

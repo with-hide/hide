@@ -129,8 +129,8 @@ export function placeOrigin(rest: SnapshotRest | null, owner: KeyboardOwner = ke
 }
 
 /**
- * Where in a bot's room the operator is (operator 2026-12-18): the thread open at its right, as ⌘K's recent visits read
- * it, else the room itself.
+ * Where in a bot's room the operator is (operator 2026-12-18): the thread open at its right, else the
+ * room itself.
  */
 export function deskPlace(room: Pick<DeskRoomWindow, "bot" | "thread">): RecentPlace {
   return room.thread === null ? { kind: "desk", bot: room.bot } : { kind: "desk", bot: room.bot, thread: room.thread };

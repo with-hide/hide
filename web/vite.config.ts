@@ -33,6 +33,9 @@ export default defineConfig({
     },
   },
   test: {
+    // Outside CI a unit run leaves most processors to the person at the computer;
+    // a caller's `--maxWorkers` still wins (docs/build/entrypoints.md).
+    maxWorkers: process.env.CI ? undefined : "25%",
     environment: "node",
     // The WebGL addon's own CellColorResolver is imported from source in one
     // test (src/terminalBellLines.selection.test.ts), and it names xterm's

@@ -1154,6 +1154,17 @@ pub enum RoundWake {
 }
 
 impl RoundWake {
+    /// Whether the node's next move is the Conductor's once this is told: a
+    /// merge to make, a checker to bind. Such news rings a Conductor that
+    /// already saw an earlier cell of the node (`runtime::missions::push_wake`);
+    /// a checker's or a worker's move and a suggestion do not.
+    pub(crate) fn hands_the_conductor_a_move(self) -> bool {
+        match self {
+            Self::Ready | Self::CheckerNeeded => true,
+            Self::CheckAsked | Self::Checked | Self::WholeNodeWait | Self::Unknown => false,
+        }
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::CheckAsked => "check_asked",

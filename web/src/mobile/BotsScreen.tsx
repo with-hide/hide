@@ -64,7 +64,7 @@ export function BotSection({ tiles, dim }: { tiles: readonly BotTileItem[]; dim:
   const chip = computerChip(tiles.flatMap(({ host }) => (host ? [{ host }] : [])));
   return (
     <section aria-label={t("mobile.bots.title")} className={cn("px-lg pt-sm", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim} data-phone-bot-section={tiles.length}>
-      {unreadable ? <p role="status" className="px-sm pb-sm text-body text-muted-foreground" data-phone-bots-unreadable="true">{t("mobile.bots.unreadable")}</p> : null}
+      {unreadable ? <p role="status" className="px-sm pt-xs pb-sm text-body text-muted-foreground" data-phone-bots-unreadable="true">{t("mobile.bots.unreadable")}</p> : null}
       <ul className="flex gap-xxs overflow-x-auto overscroll-x-contain">
         {tiles.map(({ host, here, bot }) => {
           const computer = host ? chip(host) : undefined;

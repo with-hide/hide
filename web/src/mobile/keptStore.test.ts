@@ -110,35 +110,6 @@ describe("how much is kept", () => {
   });
 });
 
-describe("a box's words", () => {
-  const draft = { text: "the operator's private words" };
-  it("come back whole, unreadable on the phone, and stand in no list of Views", async () => {
-    expect(await store.keepBox(A, "bot:deploy", { text: "first" })).toBe(true);
-    await store.keepBox(A, "bot:deploy", draft);
-    await store.keepBox(A, "thread:14", { text: "sent since" });
-    await store.keepBox(A, "thread:14", null);
-    expect(await store.readBoxes(A)).toEqual([{ box: "bot:deploy", draft }]);
-    expect(await store.listKept(A)).toEqual([]);
-    const { dump } = await onDisk();
-    for (const secret of ["private words", "bot:deploy"]) expect(dump).not.toContain(secret);
-  });
-
-  it("give no View their room, and go with their age and their pairing", async () => {
-    await store.keepBox(A, "bot:deploy", draft);
-    vi.setSystemTime(NOW + HOUR);
-    for (const id of ["a", "b", "c"]) await keep(id, text("x".repeat(store.KEPT_BYTES * 0.4)));
-    expect(await store.listKept(A)).toHaveLength(2);
-    expect(await store.readBoxes(A)).toHaveLength(1);
-    vi.setSystemTime(NOW + store.KEPT_MS);
-    await store.sweepKept([A.room]);
-    expect(await store.readBoxes(A)).toEqual([]);
-    await store.keepBox(A, "bot:deploy", draft);
-    await store.forgetKept(A.room);
-    expect(await store.readBoxes(A)).toEqual([]);
-    expect(await store.keepBox(A, "bot:deploy", draft), "nothing is kept for a pairing that went").toBe(false);
-  });
-});
-
 it("tries the pairing's keys again after a derivation that failed", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const derive = vi.spyOn(crypto.subtle, "deriveKey").mockRejectedValueOnce(new Error("busy"));
@@ -188,5 +159,54 @@ it("reads as nothing kept, and never fails its caller, where the phone cannot st
   await expect(store.readKept(A, PANE, "a")).resolves.toBeNull();
   vi.stubGlobal("indexedDB", undefined);
   await expect(store.listKept(A)).resolves.toEqual([]);
-  await expect(store.keepBox(A, "bot:deploy", { text: "words" })).resolves.toBe(false);
+});
+
+describe("a computer's last list", () => {
+  const LIST = [{ type: "agents", text: '{"title":"secret-agent-title"}' }, { type: "missions", text: '{"title":"secret-mission"}' }];
+  async function lists(): Promise<{ room: string; words: string }[]> {
+    const database = await new Promise<IDBDatabase>((resolve) => { const open = indexedDB.open("hide-phone-looks"); open.onsuccess = () => resolve(open.result); });
+    const all = await new Promise<Record<string, unknown>[]>((resolve) => { database.transaction("lists").objectStore("lists").getAll().onsuccess = (event) => resolve((event.target as IDBRequest<Record<string, unknown>[]>).result); });
+    database.close();
+    return all.map((one) => { const sealed = one.list as { iv: Uint8Array; data: ArrayBuffer }; return { room: String(one.room), words: `${String(one.id)} ${Buffer.from(sealed.data).toString("latin1")} ${Object.keys(one).sort().join()}` }; });
+  }
+
+  it("comes back whole to its own pairing alone, one record a kind, with nothing of it readable on the phone", async () => {
+    await store.keepList(A, LIST);
+    await store.keepList(A, [{ type: "agents", text: '{"title":"secret-newer"}' }]);
+    expect((await store.readList(A)).sort()).toEqual(['{"title":"secret-mission"}', '{"title":"secret-newer"}']);
+    const held = await lists();
+    expect(held).toHaveLength(2);
+    for (const { words } of held) for (const secret of ["secret", "agents", "missions", A.credential]) expect(words).not.toContain(secret);
+    expect(held[0]!.words).toMatch(/at,id,list,room$/);
+    expect(await store.readList({ ...A, credential: "another" })).toEqual([]);
+  });
+
+  it("goes with the pairing and with its age, another computer's staying", async () => {
+    const B = { room: "room-b", credential: "b" };
+    await store.keepList(A, LIST);
+    await store.keepList(B, LIST);
+    await store.forgetKept(A.room);
+    await store.keepList(A, LIST);
+    expect((await lists()).map((one) => one.room)).toEqual(["room-b", "room-b"]);
+    vi.setSystemTime(NOW + store.KEPT_MS);
+    expect(await store.readList(B)).toEqual([]);
+    await store.sweepKept([A.room, B.room]);
+    expect(await lists()).toEqual([]);
+  });
+
+  it("starts empty when the same computer is paired anew, and one kind goes when it is kept no more", async () => {
+    await store.keepList(A, LIST);
+    await store.startKeeping(A.room);
+    expect(await lists()).toEqual([]);
+    const anew = { ...A, credential: "new" };
+    await store.keepList(anew, LIST);
+    await store.keepList(anew, [{ type: "missions", text: null }]);
+    expect(await store.readList(anew)).toEqual([LIST[0]!.text]);
+  });
+
+  it("goes when its computer is not among the saved ones as the app opens", async () => {
+    await store.keepList(A, LIST);
+    await store.sweepKept(["room-b"]);
+    expect(await lists()).toEqual([]);
+  });
 });

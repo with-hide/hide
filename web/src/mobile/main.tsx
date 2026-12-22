@@ -11,7 +11,7 @@ import { App } from "./App";
 import { currentHost, openAddress, openNoticed, start } from "./connection";
 import { PhoneLanguageBoundary } from "./language";
 import { openKey } from "./protocol";
-import { appHost, markAppHost, serviceWorkerAllowed } from "./appHost";
+import { markAppHost, serviceWorkerAllowed } from "./appHost";
 import { followAppSpeech } from "./appSpeech";
 import { followNativeLinks } from "./nativeLink";
 import { followPushOpens, pushOpenAddress } from "./pushOpen";
@@ -51,8 +51,8 @@ if (serviceWorkerAllowed()) {
   });
 }
 
-// The app's Keychain read is asynchronous. Until it resolves there is no unpaired state to show.
-if (appHost()) patch({ screen: "starting" });
+// The saved computers and the last list are read before anything is drawn: until then there is no unpaired state to show.
+patch({ screen: "starting" });
 start();
 
 const container = document.getElementById("root");

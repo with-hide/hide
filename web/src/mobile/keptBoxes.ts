@@ -2,11 +2,17 @@
 // else, and a phone loads its page again on its own, so they are written to the phone (`keptStore.ts`) before the computer lets the
 // message go, with what is written in the box since, and leave it once they are sent or cleared.
 
-import { keepBox, readBoxes, type KeptBy } from "./keptStore";
+import { keepList, readList, type KeptBy } from "./keptStore";
 import { joinedDraft, setBotDraft, usePhone, type BotDraft } from "./store";
+
+/** A box's record, beside the frames of the computer's last list (`keptList.ts`), which pass by any kind they do not know. */
+type KeptBox = { type: "box"; box: string; draft: BotDraft };
 
 let pairing: () => KeptBy | null = () => null;
 const kept = new Set<string>();
+
+const write = (by: KeptBy, box: string, draft: BotDraft | null): Promise<boolean> =>
+  keepList(by, [{ type: `box\n${box}`, text: draft && JSON.stringify({ type: "box", box, draft } satisfies KeptBox) }]);
 
 /** The pairing words are kept under, set once by the connection; from then on a kept box is followed. */
 export function bindBoxes(by: () => KeptBy | null): void {
@@ -18,7 +24,7 @@ export function bindBoxes(by: () => KeptBy | null): void {
       const by = pairing();
       if (!by || draft === before.botDrafts[box]) continue;
       if (!draft?.text) kept.delete(box);
-      void keepBox(by, box, draft?.text ? draft : null);
+      void write(by, box, draft?.text ? draft : null);
     }
   });
 }
@@ -26,7 +32,7 @@ export function bindBoxes(by: () => KeptBy | null): void {
 /** Keeps `draft` as what `box` holds; false when this phone could not, or its page went to another computer meanwhile. */
 export async function keepWords(box: string, draft: BotDraft): Promise<boolean> {
   const by = pairing();
-  if (!by || !(await keepBox(by, box, draft)) || pairing()?.room !== by.room) return false;
+  if (!by || !(await write(by, box, draft)) || pairing()?.room !== by.room) return false;
   kept.add(box);
   return true;
 }
@@ -35,9 +41,9 @@ export async function keepWords(box: string, draft: BotDraft): Promise<boolean> 
 export async function restoreWords(): Promise<void> {
   const by = pairing();
   if (!by) return;
-  const boxes = await readBoxes(by);
+  const records = (await readList(by)).map((text) => JSON.parse(text) as KeptBox | { type: string });
   if (pairing()?.room !== by.room) return;
-  for (const { box, draft } of boxes) {
+  for (const { box, draft } of records.filter((one): one is KeptBox => one.type === "box")) {
     if (kept.has(box)) continue;
     kept.add(box);
     setBotDraft(box, joinedDraft(draft, usePhone.getState().botDrafts[box]));

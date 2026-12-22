@@ -1,10 +1,10 @@
 import { MissionTakeOver } from "../MissionTakeOver";
+import { MessageSquareIcon, SquareTerminalIcon, type LucideIcon } from "lucide-react";
 import { useMemo } from "react";
 import type { Actions } from "../actions";
 import type { MessageKey } from "../i18n/catalogs";
 import { rowBotFace } from "../deskBots";
 import { BotFace } from "./bot-mark";
-import { RowButton } from "./ui/row-button";
 import { AgentMark } from "../AgentMark";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
@@ -17,7 +17,7 @@ import { Button } from "./ui/button";
 
 // The mission's Conductor under the map's head (PRD mission-tool D-04, B12,
 // B13): its agent's mark, `Conductor`, the model its pane was launched with,
-// its state, and `터미널로 ›`, which brings its pane forward with the keyboard
+// its state, and `Conductor 열기`, which brings its pane forward with the keyboard
 // in it, on whichever device it runs. An open mission no Conductor holds
 // shows `Conductor 없음` and `지휘 다시 열기` instead, unless raises stand:
 // the safety net card under it then says both. No record button: the task
@@ -47,16 +47,28 @@ export function ConductorRow({ mission, actions }: { mission: Mission; actions: 
     const link = conductorLink(mission, actions, t);
     return (
       <div className={OWNER_ROW} data-mission-conductor="thread">
-        <RowButton className="gap-sm px-none" onClick={link.open}>
-          <BotFace bot={bot} size="mark" />
-          <span className="min-w-0 truncate font-semibold" title={bot.name}>{bot.name}</span>
-          <span className="shrink-0 text-caption text-muted-foreground">{t("mission.threadNumber", { thread: thread.thread })}</span>
-          <span className="ml-auto shrink-0 text-caption">{link.label} →</span>
-        </RowButton>
+        <BotFace bot={bot} size="mark" />
+        <span className="min-w-0 truncate font-semibold" title={bot.name}>{bot.name}</span>
+        <span className="shrink-0 text-caption text-muted-foreground">{t("mission.threadNumber", { thread: thread.thread })}</span>
+        <ConductorOpen icon={MessageSquareIcon} words={link.label} label={[link.label, bot.name, t("mission.threadNumber", { thread: thread.thread })].join(" · ")} onOpen={link.open} />
       </div>
     );
   }
   return <PaneConductor mission={mission} actions={actions} />;
+}
+
+/**
+ * The way to whoever conducts the mission: a filled button with its icon and
+ * its words, right after the names it opens, so it is not missed at the far
+ * end of a wide page (operator decision 2026-12-22).
+ */
+function ConductorOpen({ icon: Icon, words, label, onOpen }: { icon: LucideIcon; words: string; label: string; onOpen: () => void }) {
+  return (
+    <Button size="sm" variant="secondary" className="ml-xs shrink-0" aria-label={label} onClick={onOpen} data-mission-conductor-open="true">
+      <Icon aria-hidden="true" />
+      {words}
+    </Button>
+  );
 }
 
 function PaneConductor({ mission, actions }: { mission: Mission; actions: Actions }) {
@@ -81,26 +93,18 @@ function PaneConductor({ mission, actions }: { mission: Mission; actions: Action
     );
   }
   const word = state === "unknown" ? null : t(STATE_WORD[state]);
-  const terminal = t("mission.toTerminal");
+  const words = t("mission.conductor.open");
   return (
     <div className={frame} data-mission-conductor={state}>
       <AgentMark kind={mission.conductor.agent_kind} profile={row?.profile} />
       <span className="shrink-0 font-semibold">{t("mission.conductor")}</span>
-      <span className="flex min-w-0 flex-1 items-center gap-xs text-caption text-muted-foreground">
+      <span className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
         {run ? <RunText run={run} className="min-w-0 shrink" /> : null}
         {run && word ? <span aria-hidden="true" className="shrink-0">·</span> : null}
         {/* The decision's word stays in the operator's colour only while they owe the answer; once answered it is grey (B3). */}
         {word ? <span className={cn("shrink-0", state === "deciding" && decisionAnswered(mission) ? "text-muted-foreground" : STATE_TONE[state])} data-mission-conductor-state={state}>{word}</span> : null}
       </span>
-      <Button
-        size="sm"
-        variant="ghost"
-        aria-label={[terminal, t("mission.conductor"), run?.text, word].filter(Boolean).join(" · ")}
-        onClick={() => actions.openAgent(mission.conductor.pane_id)}
-        data-mission-conductor-terminal="true"
-      >
-        {terminal}
-      </Button>
+      <ConductorOpen icon={SquareTerminalIcon} words={words} label={[words, run?.text, word].filter(Boolean).join(" · ")} onOpen={() => actions.openAgent(mission.conductor.pane_id)} />
     </div>
   );
 }

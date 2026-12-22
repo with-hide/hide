@@ -1,6 +1,6 @@
 // What the phone app shows, as one store the socket writes and the screens
 // read (PRD mobile-companion D-08). The list survives a lost connection so it
-// can stay dimmed under the unreachable line (B23); the detail keeps the
+// can stay on screen while the phone connects again (B23); the detail keeps the
 // agent it opened by id, never by name (D-17).
 
 import type { AnsweredHere } from "../answeredHere";
@@ -20,6 +20,9 @@ import { listOrder } from "./lookPages";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
 import { listScopeOf, ownRowsOf, type KindRows } from "./gather";
+import type { KeptFrame, KeptFrameType } from "./keptList";
+import { overReadings } from "./usageModel";
+import type { Away } from "./link";
 
 export type Screen =
   /** The native app is still reading its saved connection, so no destination is known yet. */
@@ -110,7 +113,7 @@ function holdsOn(confirm: MergeConfirm, pr: PhonePr | null, projects: readonly P
   return pr !== null && holds(confirm, pr, prHostOf(pr, projects));
 }
 
-/** The open pull requests as the last `prs` frame carried them; kept across a lost connection, dimmed under the unreachable line (B45). */
+/** The open pull requests as the last `prs` frame carried them; kept across a lost connection, dimmed under the line once it is out of reach (B45). */
 export type PrsState = { projects: PhonePrProject[]; items: PhonePr[]; feedback: PhonePrFeedback | null; omitted: number };
 
 /**
@@ -291,8 +294,8 @@ type PhoneState = {
   refusal: Refusal | null;
   /** A live, authenticated socket. */
   connected: boolean;
-  /** At least one attempt failed and the socket is retrying (B23). */
-  unreachable: boolean;
+  /** While not `connected`, how far the loss has come (`link.ts`), written by the connection's one clock; screens read `outOfReach` and `quietRetry`. */
+  away: Away;
   /** Empty when the page address names no Mac. */
   macName: string;
   /** The room of the computer this page is open on, set where it is entered (`connection.ts`); null on a page with no relay computer. */
@@ -304,8 +307,14 @@ type PhoneState = {
   colorTheme: string | null;
   notifications: Notifications;
   vapidKey: string | null;
-  /** Null until the first list arrives; kept across a lost connection. */
+  /** Null until the first list arrives, this phone's kept copy of the last one or the computer's own; kept across a lost connection. */
   groups: AgentGroup[] | null;
+  /**
+   * The frames on screen the open connection has not sent: this phone's kept copies (`keptList.ts`), or what was sent before a loss.
+   * Each leaves as its own comes, and the rest once the computer has said everything it says at first (`dropUnheard`). Usage is never
+   * one: a computer sends it at first only when it knows it, so its silence says nothing.
+   */
+  unheard: readonly ListFrameType[];
   /**
    * The sessions of the missions Hide Bot's threads started, each with its children, which no group lists (the frame's
    * `folded`, mission-147): opened from a thread's 내 차례 line or a mission's page, never drawn as rows.
@@ -341,9 +350,9 @@ type PhoneState = {
   threadLook: boolean;
   /**
    * Whether the open computer answers from the phone (`answer` in its hello on this page): a reply of several lines, the open detail's
-   * question card and running line, a pick of a choice. False until it says so, so a computer before it keeps the one-line reply.
+   * question card and running line, a pick of a choice. Null until it said hello (`takesLines`).
    */
-  answer: boolean;
+  answer: boolean | null;
   /** Whether the open computer takes files attached to a reply (`attachments` in its hello on this page); false until it says so, so a computer before it shows no `+`. */
   takesFiles: boolean;
   /**
@@ -384,7 +393,7 @@ type PhoneState = {
   /** The other machines the open computer opens that run work of their own, as its last meta frame named them (B56). */
   otherMachines: readonly OtherMachine[];
   missionOpen: string | null;
-  /** Null until the first missions frame; kept across a lost connection, dimmed under the unreachable line (B45). */
+  /** Null until the first missions frame; kept across a lost connection, dimmed under the line once it is out of reach (B45). */
   missions: PhoneMission[] | null;
   /** The record could not be read on the Mac. */
   missionsFailed: boolean;
@@ -400,7 +409,7 @@ type PhoneState = {
   missionNetError: { mission: string; notice: Notice } | null;
   /** The press on a closed decision View the page waits on: open again, the agent's 볼 것 opens; refused, its notice shows. */
   missionReopen: MissionReopenSent | null;
-  /** Null until the first `automations` frame; kept across a lost connection, dimmed under the unreachable line (PRD automations B35). */
+  /** Null until the first `automations` frame; kept across a lost connection, dimmed under the line once it is out of reach (PRD automations B35). */
   automations: PhoneAutomation[] | null;
   /** The zone the computer reads schedules in, so a time reads as the schedule does; undefined reads in the phone's own. */
   automationsZone: string | undefined;
@@ -427,7 +436,7 @@ type PhoneState = {
   automationOpen: string | null;
   /**
    * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35); null before the first `bots` frame and on a computer that sends
-   * none, so the 에이전트 tab's bot section stands only where a frame listed a bot. Kept across a lost connection, dimmed under the unreachable line.
+   * none, so the 에이전트 tab's bot section stands only where a frame listed a bot. Kept across a lost connection, dimmed under the line once it is out of reach.
    */
   bots: PhoneBotsState | null;
   /** The screens a page opened from another tab returns to, newest last (`PhonePlace`); the bottom bar empties it. */
@@ -463,7 +472,7 @@ type PhoneState = {
   automationPending: { requestId: string; id: string; action: AutomationAction } | null;
   /** The line under an automation's buttons for a press hided refused or the connection lost. */
   automationNotice: { id: string; notice: Notice } | null;
-  /** Null until the first `prs` frame; kept across a lost connection, dimmed under the unreachable line (B45). */
+  /** Null until the first `prs` frame; kept across a lost connection, dimmed under the line once it is out of reach (B45). */
   prs: PrsState | null;
   /** The pull request whose page is open on the PR tab, by `PhonePr.key`. */
   prOpen: string | null;
@@ -508,7 +517,7 @@ const initial: PhoneState = {
   deviceProtocol: null,
   refusal: null,
   connected: false,
-  unreachable: false,
+  away: "retrying",
   macName: "",
   room: null,
   otherPhones: 0,
@@ -517,6 +526,7 @@ const initial: PhoneState = {
   notifications: "unasked",
   vapidKey: null,
   groups: null,
+  unheard: [],
   folded: [],
   devices: [],
   agentsOmitted: 0,
@@ -529,7 +539,7 @@ const initial: PhoneState = {
   listScope: typeof location === "undefined" ? "all" : listScopeOf(new URLSearchParams(location.search)),
   deviceConnect: null,
   threadLook: false,
-  answer: false,
+  answer: null,
   takesFiles: false,
   sentFiles: false,
   switches: false,
@@ -607,6 +617,19 @@ const initial: PhoneState = {
 
 export const usePhone = create<PhoneState>(() => initial);
 
+/**
+ * Whether a reply may have several lines. A computer that has said nothing yet is taken for one that takes them, as every one from
+ * 1.2.12 on is, so the field a reply is begun in before its answer is the field it is finished in: another element would close the
+ * phone's keyboard. Only an older one's hello makes it the one-line field.
+ */
+export const takesLines = (state: Pick<PhoneState, "answer">): boolean => state.answer !== false;
+
+/** The computer has been out of reach long enough to say so in words: its last list stands dimmed under them, and what needs it is off. */
+export const outOfReach = (state: Pick<PhoneState, "connected" | "away">): boolean => !state.connected && state.away !== "retrying";
+
+/** The connection is being made or made again and nothing needs saying yet: the dot beside the title alone tells it. */
+export const quietRetry = (state: Pick<PhoneState, "connected" | "away">): boolean => !state.connected && state.away === "retrying";
+
 export function patch(next: Partial<PhoneState>): void {
   usePhone.setState(next);
 }
@@ -634,6 +657,7 @@ export function setListScope(scope: "all" | "one"): void {
 /** Applies one frame from hided; the socket owns what the frame asks it to do next. */
 export function applyFrame(frame: ServerFrame): void {
   const state = usePhone.getState();
+  if (state.unheard.some((type) => type === frame.type)) patch({ unheard: state.unheard.filter((type) => type !== frame.type) });
   switch (frame.type) {
     case "paired":
       patch({ screen: "app", installHint: true });
@@ -642,7 +666,6 @@ export function applyFrame(frame: ServerFrame): void {
       patch({
         screen: "app",
         connected: true,
-        unreachable: false,
         refusal: null,
         macName: frame.mac_name ?? "",
         vapidKey: frame.vapid_public_key,
@@ -662,13 +685,13 @@ export function applyFrame(frame: ServerFrame): void {
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
         looksCode: frame.look_code === true,
-        // Usage and `look_code` came in one release: a computer put back to an older one while the page is open sends neither, so
-        // its last usage is not its own any more. Any other keeps it until its next `usage` frame, so a reconnect moves nothing.
+        unheard: heldFrames(state),
+        // Usage and `look_code` came in one release: a computer put back to an older one sends neither, so its last usage goes.
         ...(frame.look_code === true ? {} : { usage: null }),
       });
       return;
     case "usage":
-      patch({ usage: { preferences: frame.preferences, agents: frame.agents } });
+      patch({ usage: overReadings({ preferences: frame.preferences, agents: frame.agents }, state.usage) });
       return;
     case "queue":
       // Only the open detail's: a frame for one that closed since is not this one's.
@@ -826,6 +849,54 @@ export function applyFrame(frame: ServerFrame): void {
     default:
       return;
   }
+}
+
+/** The frames a computer always sends at first. */
+type ListFrameType = Exclude<KeptFrameType, "usage">;
+
+/** Each such frame's part of the store, empty: what stands while the computer sent none. */
+const NONE_SENT = {
+  meta: { otherPhones: 0, otherMachines: [] },
+  agents: { groups: null, folded: [], devices: [], agentsOmitted: 0 },
+  missions: { missions: null, missionsFailed: false, missionsOmitted: 0 },
+  prs: { prs: null },
+  automations: { automations: null, automationsZone: undefined },
+  bots: { bots: null },
+  notices: { notices: null },
+} satisfies Record<ListFrameType, Partial<PhoneState>>;
+
+/** The kinds of frame the screen draws something from now. */
+function heldFrames(state: PhoneState): ListFrameType[] {
+  const held: Record<ListFrameType, boolean> = {
+    meta: state.otherPhones > 0 || state.otherMachines.length > 0,
+    agents: state.groups !== null, missions: state.missions !== null || state.missionsFailed, prs: state.prs !== null, automations: state.automations !== null,
+    bots: state.bots !== null, notices: state.notices !== null,
+  };
+  return (Object.keys(held) as ListFrameType[]).filter((type) => held[type]);
+}
+
+/**
+ * The computer has sent everything it sends at first: what it did not say again it has none of now (an older Hide put back on it), so what was drawn of it goes. Returns the kinds that went, whose kept copies go too.
+ */
+export function dropUnheard(): readonly ListFrameType[] {
+  const { unheard } = usePhone.getState();
+  if (unheard.length > 0) patch({ ...Object.assign({}, ...unheard.map((type) => NONE_SENT[type])), unheard: [] });
+  return unheard;
+}
+
+/** Whether the computer itself said what its list, notices and own lines are now, which a notification is closed by; a kept copy never closes one. */
+export const heardLists = (state: Pick<PhoneState, "connected" | "unheard">): boolean => state.connected && state.unheard.every((type) => type === "prs" || type === "meta");
+
+/**
+ * Draws what this phone kept of the computer being opened, before its connection is made. A page the address asked for stays asked
+ * for: the kept copy may be from before it, and only the computer's own frame can say it is gone.
+ */
+export function applyKept(frames: readonly KeptFrame[]): void {
+  if (frames.length === 0) return;
+  const { missionOpen, automationOpen, prOpen, botOpen, threadOpen, startOpen, threadsOpen, talkSeek, botNoticed } = usePhone.getState();
+  patch({ botNoticed: null });
+  for (const frame of frames) applyFrame(frame);
+  patch({ unheard: heldFrames(usePhone.getState()), missionOpen, automationOpen, prOpen, botOpen, threadOpen, startOpen, threadsOpen, talkSeek, botNoticed });
 }
 
 /**

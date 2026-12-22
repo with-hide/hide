@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import { ListIcon } from "lucide-react";
 import type { DeskJob } from "../../desk";
 import type { NowPart, NowSection } from "../../deskNow";
+import type { DeskThreadRow } from "../../snapshot";
 import type { ThreadPages } from "../../useThreadPages";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { agentGroupTitle } from "../../navigation";
@@ -9,7 +10,7 @@ import { BadgeMarks } from "../status-badge";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 import { ReadState } from "./threads-list";
-import { CountedName, GlanceGroup, MoreLine } from "./glance-panel";
+import { CountedName, GlanceGroup, GlanceMore, MoreLine } from "./glance-panel";
 import { ThreadRow, type ThreadRowPresses } from "./thread-row";
 
 /** A group's number as it is drawn: `12+` while there can be more of them. */
@@ -55,7 +56,7 @@ export function NowButton({ parts, size = "desktop", onOpen }: { parts: readonly
 /**
  * What goes on now, at 개요's top (contract B19, mission-168 frame 17): the bot's threads in 내 차례, then 읽을 것, then 작업 중,
  * as the core put them in groups and counted them, newest first, one list under `지금 n`, each row's mark saying its group;
- * nothing is drawn while none goes on. 읽을 것 can hold more than the window was sent rows of (`rest`): `› n개 더`, after its
+ * nothing is drawn while none goes on (`RecentThreads` stands there). 읽을 것 can hold more than the window was sent rows of (`rest`): `› n개 더`, after its
  * rows, lists them.
  */
 export function NowList({ sections, rest = null, conversation, jobs, presses }: {
@@ -83,6 +84,24 @@ export function NowList({ sections, rest = null, conversation, jobs, presses }: 
           ) : null}
         </div>
       ))}
+    </GlanceGroup>
+  );
+}
+
+/** How many threads 개요 lists while none goes on. */
+export const RECENT_THREADS = 3;
+
+/**
+ * What stands in `지금 n`'s place while nothing goes on (operator 2026-12-22): the threads that moved last, the way back
+ * into what was talked about, with `모두 n ›` to the 스레드 tab. Nothing is drawn for a bot with no thread over.
+ */
+export function RecentThreads({ rows, total, jobs, presses, onAll }: { rows: readonly DeskThreadRow[]; /** How many threads the bot has, none before the core counts them. */ total: number | null; jobs: Readonly<Record<string, DeskJob>>; presses: ThreadRowPresses; onAll: () => void }) {
+  const { t } = useInterfaceTranslation();
+  if (rows.length === 0) return null;
+  const name = t("desk.glance.recent");
+  return (
+    <GlanceGroup name={name} label={name} end={total !== null && total > rows.length ? <GlanceMore label={t("desk.glance.recentAll", { count: total })} onOpen={onAll} data-desk-glance-recent-all={total} /> : null} data-desk-glance-recent={rows.length}>
+      {rows.map((row) => <ThreadRow key={row.number} thread={row.number} row={row} ask={null} jobs={jobs} numbered presses={presses} />)}
     </GlanceGroup>
   );
 }

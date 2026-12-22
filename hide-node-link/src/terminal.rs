@@ -6,8 +6,9 @@
 //! without passing the core. The core decides which panes attach and keeps
 //! the facts it projects; it says so with [`TerminalControl`] and hears what
 //! happened as [`TerminalReport`]. Neither carries a key or a frame's bytes,
-//! except the few writes the core itself makes (a click's mouse report, a
-//! pasted attachment's paths).
+//! except the few writes the core itself makes (a pasted attachment's
+//! paths). A screen's wheel and pointer events are controls too, but reach
+//! the node from the screen, beside the core, as its keys do.
 //!
 //! Pane ids here are the node's own: a device's node knows its panes by its
 //! the engine's ids, and the screen side scopes them to the device.
@@ -95,7 +96,10 @@ pub enum TerminalControl {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
     },
-    /// A wheel for a controlled pane.
+    /// A wheel of signed lines, up positive, from a screen or from the core's
+    /// find moving to a match. One for a pane whose session is not open yet
+    /// is held by its node, joined with those before it, and written when the
+    /// session opens, in order with the keys held there.
     Scroll {
         pane: String,
         lines: i32,
@@ -106,9 +110,10 @@ pub enum TerminalControl {
         #[serde(default)]
         modifiers: u8,
     },
-    /// A pointer event for a controlled pane over its zero-based cell, which
-    /// the pane's holder reports in the program's mouse mode or drops when
-    /// the program tracks none.
+    /// A pointer event over a pane's zero-based cell, which the pane's holder
+    /// reports in the program's mouse mode or drops when the program tracks
+    /// none. A pane with no open session, or one closing, drops it: a pointer
+    /// event is a gesture of the moment, never kept for later.
     Mouse {
         pane: String,
         action: MouseAction,
@@ -199,8 +204,6 @@ pub enum TerminalReport {
         #[serde(flatten)]
         state: PaneTerminalState,
     },
-    /// The first frame of a session reached the screen.
-    FirstFrame { pane: String, generation: u64 },
     /// The frame a [`TerminalControl::WatchFrame`] waited for.
     FrameShown { pane: String, at_unix_ms: u64 },
     /// The operator typed into the pane. `at_unix_ms` is when the last key
@@ -505,7 +508,6 @@ impl TerminalReport {
     pub fn pane_mut(&mut self) -> Option<&mut String> {
         match self {
             Self::State { pane, .. }
-            | Self::FirstFrame { pane, .. }
             | Self::FrameShown { pane, .. }
             | Self::Input { pane, .. }
             | Self::Error { pane, .. }
@@ -518,7 +520,7 @@ impl TerminalReport {
     }
 
     /// Whether the two reports are about the same subject: a pane's state,
-    /// first frame, shown frame or keys, one kind of a pane's error or note,
+    /// shown frame or keys, one kind of a pane's error or note,
     /// a creation's discard, or a paste's refused input or result. Of two
     /// waiting about one subject, the later says what its reader still
     /// needs ([`TerminalReport::superseded_by`]); a queue past its cap keeps
@@ -527,7 +529,6 @@ impl TerminalReport {
         match (self, other) {
             (Self::InputPermit { ticket: a, .. }, Self::InputPermit { ticket: b, .. }) => a == b,
             (Self::State { pane: a, .. }, Self::State { pane: b, .. })
-            | (Self::FirstFrame { pane: a, .. }, Self::FirstFrame { pane: b, .. })
             | (Self::FrameShown { pane: a, .. }, Self::FrameShown { pane: b, .. })
             | (Self::Input { pane: a, .. }, Self::Input { pane: b, .. })
             | (

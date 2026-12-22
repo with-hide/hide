@@ -316,6 +316,20 @@ export function selectTab(room: DeskRoomWindow, tab: PanelTab): DeskRoomWindow {
 }
 
 /**
+ * A tab pressed in the panel's head. The one already in front goes back to its own first view, as the `‹` of what stands
+ * in it does: 스레드 to its list, 자동화 to its cards, 개요 from its page; a picture or the bot settings standing over it
+ * are put away first and what is in the tab stays. The keyboard stays on the tab.
+ */
+export function pressTab(room: DeskRoomWindow, tab: PanelTab): DeskRoomWindow {
+  if (room.picture?.from === "room") return selectTab(showPicture(room, null), tab);
+  const front = selectTab(room, tab);
+  if (room.tab !== tab || room.settings !== null) return front;
+  if (tab === "threads") return closeThread(front);
+  if (tab === "automations") return closeAutomation(front);
+  return tab === "overview" ? closePage(front) : front;
+}
+
+/**
  * `room` come to bot `bot`'s room: its tabs start as a room's do (`ROOM_FRESH`), and the conversation's left, the other
  * room's, is let go; a thread's left stays kept by its thread, whose number no other bot's thread takes.
  */

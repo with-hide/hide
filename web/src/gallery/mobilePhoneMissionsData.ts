@@ -110,10 +110,13 @@ function presets(): PhoneMission {
   const general = (key: string, title: string, status: PhoneMissionNode["status"], preset: PhoneMissionNode["preset"], over: Partial<PhoneMissionNode> = {}) =>
     step(key, title, status, { kind: "general", preset, delivery: null, worker_agent: status === "planned" ? null : "claude", agent_runtime: status === "planned" ? null : status === "done" ? "ended" : "running", ...over });
   return mission(PRESETS_MISSION, "1.2.8 출시", {
+    // A Conductor in the phone's list, which the head's row opens.
+    conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: { device_id: "local", pane_id: "w2" } },
     destination: "main",
     nodes: [
       general("cause", "재시도 잠금 원인 찾기", "done", "research", { ...ran("claude", "Opus 5.5", 3 * HOUR, 26), line: "잠금 파일을 지우기 전에 다시 시도해요" }),
-      general("survey", "열린 PR 정리 기준", "working", "research"),
+      // Its worker and reviewer are in the phone's list, its verifier is not: the step unfolds into its sessions.
+      general("survey", "열린 PR 정리 기준", "working", "research", { ...ran("claude", "Opus 5.5", 12 * MINUTE, null), agent: { device_id: "local", pane_id: "w2" }, checkers: [{ kind: "review", agent: "codex", state: "pass", bound: true, row: { device_id: "local", pane_id: "w2" } }, { kind: "verify", agent: "claude", state: "open", bound: true }] }),
       general("check", "합친 변경 검증", "done", "verify", { depends_on: ["cause"], worker_agent: "codex", ...ran("codex", "gpt-5.5", 2 * HOUR, 34), verdict: "fail", checks: { passed: 11, total: 12 } }),
       general("copy", "사이트 문구 정리", "working", null),
       general("ship", "1.2.8 배포", "planned", "deploy", { depends_on: ["check"], gate: gate("open"), step_bar: { source: "plan", tones: ["plan", "plan"] } }),

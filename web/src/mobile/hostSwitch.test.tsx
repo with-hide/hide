@@ -2,7 +2,6 @@
 // Switching computers on the phone (docs/ui-behavior/phone-app.md, the device sheet): a computer of the open bundle's phone protocol
 // takes the open one's place on this page, with nothing of the old one carried over; another protocol loads the start page. The page
 // runs as the app ships it, with the encrypted socket (proved by the phone e2e) and the app's Keychain and push bridge substituted.
-import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -226,8 +225,8 @@ it("holds the words ■ took back in a bot's box through another computer and ba
     await act(async () => socket.open());
     await serve(socket, hello(name));
     await serve(socket, talk);
-    const { readBoxes } = await import("./keptStore");
-    await readBoxes({ room, credential: "" });
+    const { readList } = await import("./keptStore");
+    await readList({ room, credential: "" });
   };
   await open(B, "Mac B");
   expect(words()).toBeUndefined();
@@ -448,6 +447,7 @@ it.each([
   ["automation", "agents", { type: "automations", items: [] }],
 ] as const)("draws the list screen of a computer opened on its %s while its record is on the way, and says when it is out of reach", async (kind, tab, frame) => {
   const { connection, hosts, serve } = await pageOnA();
+  const { patch } = await import("./store");
   const link = kind === "mission" ? hosts.missionLink({ room: B }, "x1") : hosts.automationLink({ room: B }, "x1");
   await act(async () => connection.openAddress(link));
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
@@ -458,6 +458,8 @@ it.each([
   expect(container.querySelector('[data-phone-list-state="connecting"]')).not.toBeNull();
   // Out of reach before its record came: the screen says so and stays.
   await act(async () => { b.readyState = 3; b.onclose?.(); });
+  expect(container.querySelector('[data-phone-unreachable="true"]')).toBeNull();
+  await act(async () => patch({ away: "reconnecting" }));
   expect(tabs()).not.toBeNull();
   expect(container.querySelector('[data-phone-unreachable="true"]')).not.toBeNull();
   // Its record came without the one asked for: the list stays, the waiting line goes.

@@ -42,7 +42,7 @@ import { MessageSheet } from "./MessageSheet";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import { noticeText, type PhoneBot, type PhoneThreadRow } from "./protocol";
-import { answerSentFor, heldRow, openAutomation, openMission, openThread, patch, setBotDraft, usePhone, type BotPage } from "./store";
+import { answerSentFor, heldRow, openAutomation, openMission, openThread, outOfReach, patch, setBotDraft, usePhone, type BotPage } from "./store";
 
 const NO_SESSIONS: never[] = [];
 const NO_AGENTS: never[] = [];
@@ -50,9 +50,9 @@ const NO_ITEMS: never[] = [];
 const NO_NOTICES = { items: [] };
 const nothing = () => undefined;
 
-/** Whether the phone holds nothing newer than what it last heard: its computer is out of reach. */
+/** Whether the page is dimmed under the line: its computer is out of reach (`outOfReach`). */
 export function useDimmed(): boolean {
-  return usePhone((s) => s.unreachable && !s.connected);
+  return usePhone(outOfReach);
 }
 
 /**
@@ -245,7 +245,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const bar = useBotBar(away && held ? { away, agent: held.selection?.agent ?? row?.agent ?? null, selection: held.selection ?? null } : thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice, ...(held.switch ? { switch: held.switch } : {}) });
   return (
     <>
-      <ConnectionLine dim={dim} waiting={false} />
+      <ConnectionLine />
       {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
       {!lasting && fresh?.talk ? <div className="shrink-0 pb-xs"><TalkBar talk={fresh.talk} size="phone" /></div> : null}
       <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
@@ -281,11 +281,11 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
  */
 function ReadFailed({ text, tag, thread }: { text: string; tag: "failed" | "stale"; thread: number }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   return (
     <div className={cn("flex items-center justify-between gap-md px-lg", tag === "failed" ? "py-lg" : "py-md")} data-phone-bot-page-failed={tag}>
       <p className="min-w-0 text-body text-warning">{text}</p>
-      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) shrink-0 rounded-full" disabled={!connected} data-phone-bot-read-again="true" onClick={() => readThread(thread)}>
+      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) shrink-0 rounded-full" disabled={away} data-phone-bot-read-again="true" onClick={() => readThread(thread)}>
         {t("mobile.bots.readAgain")}
       </Button>
     </div>
@@ -312,7 +312,7 @@ function openMention(mention: DeskMention): void {
 /** The messages, the desktop's `DeskChat` over the page the phone holds, the waiting ones under them. */
 function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, hold, goTo, onGoEnd }: { bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; lines?: MessageLines; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const missions = usePhone((s) => s.missions);
   const sentAnswer = usePhone((s) => s.missionAnswer);
   const answerError = usePhone((s) => s.missionAnswerError);
@@ -364,7 +364,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
       const sent = answerLineSent(item.key, view);
       // A refusal of the last resend or 지금 보내기 pressed here is told on the line it was pressed on (review round 2, F6).
       const failure = answerError?.mission === mission.id ? noticeText(t, answerError.notice) : null;
-      return { sent, unreachable: view.unreachable || !connected, onOpen: () => openMission(mission.id), onResend: () => void answerMission(mission, { resend: true }, sent?.text ?? item.answer), onNow: () => void answerMissionNow(mission, item.key), failure };
+      return { sent, unreachable: view.unreachable || away, onOpen: () => openMission(mission.id), onResend: () => void answerMission(mission, { resend: true }, sent?.text ?? item.answer), onNow: () => void answerMissionNow(mission, item.key), failure };
     },
     onAutomation: (id) => (automations?.some((one) => one.id === id) ? openAutomation(id) : undefined),
     // A session the thread started has no row on the phone to open (B40): its start line has no press.
@@ -378,7 +378,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   const held = pageItems(page);
   const earlier = (page.olderMore ?? more) && held.length > 0 ? (
     <span className="flex flex-col items-center gap-xs">
-      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={page.olderReading || !connected} data-phone-bot-earlier="true" onClick={() => readThread(thread, held[0]!.id)}>
+      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={page.olderReading || away} data-phone-bot-earlier="true" onClick={() => readThread(thread, held[0]!.id)}>
         {t(lasting ? "desk.talk.earlier" : "desk.panel.earlier")}
       </Button>
       {page.olderFailed ? <span className="text-caption text-warning" data-phone-bot-earlier-failed="true">{t("mobile.bots.earlierFailed")}</span> : null}

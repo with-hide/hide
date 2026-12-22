@@ -61,9 +61,13 @@ A phone without Google Play services gets no token: `enable` answers `token_unav
 The system back presses the page's visible `data-phone-back` button, within the top open sheet, closes a sheet with no back button as Escape does, and with nothing to go back to moves the app to the background; the page keeps owning its back action, as on iOS.
 `HideApp.openWeb` is iOS's ([ADR 0060](0060-ios-app-host.md#the-ios-app-host) owns the call, its codes and how the page asks for it), through a Custom Tab (`androidx.browser`) in the page's light or dark.
 The tab is the default browser's, or another browser's that has tabs when the default has none; the app names the browser it asks, so another app that claims the address does not open instead, and the manifest's `<queries>` lets it see the browsers that have tabs.
+The page goes on under the tab with its connection, which takes two things, since Android freezes an app 60 seconds after another covers it and Chromium freezes a page that has been hidden for some minutes (five on WebView 133, one by default in later source).
+The app opens the tab with a session of its own and names `WebTabService` in it (`WebTab`), which Chrome binds while its tab is on screen and lets go when the person leaves the tab too.
+While it is bound the app is not frozen and the web view does not tell the page that its window is gone (`GatedWebView.setUnderTab`); once it is let go the page hears that it is hidden, asks nothing more and is dropped by the computer within its limit, as any app that was left.
+The service does nothing else and is exported because the browser is another app, and the session is held from the press until the app is in front again or was left before the tab came; a browser that gives no session within a second, or that does not know the request, opens the tab all the same, and the page is hidden there and reconnects on its return.
 Where no browser has tabs the address goes to the system as a link does.
 A page that was opened makes the next call `busy` from its start until the app is in front again, since Android pauses the app only a moment after a start and never beside a browser on a split screen.
-`OpenWebTest`, an instrumented test, reads what the app asks Android to open, with Chrome and with Chrome turned off.
+`OpenWebTest`, an instrumented test, reads what the app asks Android to open, with Chrome and with Chrome turned off, and that the page goes on under Chrome's tab.
 A phone (smallest width under 600 dp) stays upright.
 The release build has no cleartext traffic, no web view debugging, no Capacitor logging and no advertising id permission; a debug build allows cleartext to `127.0.0.1` for a relay fixture and has the debug inputs (`src/debug`, `DebugInputs`) the build script's `run` uses, which a release build does not contain.
 The build is in [BUILD.md](../BUILD.md#the-android-app).

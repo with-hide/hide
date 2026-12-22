@@ -736,22 +736,22 @@ test("an empty list, the unreachable line, the phone limit and the seven-day rev
     await screenshot(phone, "mobile-phone-empty-light");
     await phone.emulateMedia({ colorScheme: "dark" });
 
-    // B23, B8: the daemon goes away; the list dims under the unreachable line,
+    // B23, B8: the daemon goes away; once the loss lasts the list dims under the line,
     // and the phone comes back on its own with the same credential.
     daemon = await daemon.restart(async () => {
-      await expect(phone.locator('[data-phone-unreachable="true"]')).toContainText("has Hide turned off or is asleep · Retrying", { timeout: 20_000 });
+      await expect(phone.locator('[data-phone-unreachable="true"]')).toContainText("Reconnecting to", { timeout: 20_000 });
       await screenshot(phone, "mobile-phone-unreachable");
     });
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 30_000 });
     await expect(phone.locator('[data-phone-unreachable="true"]')).toHaveCount(0);
 
     // A Mac gone to sleep: hided stops answering and the phone's socket stays open. The phone asks
-    // after 20 s of silence, hears nothing for 10 s, and shows the same line (30 s at most), then
+    // after 20 s of silence, hears nothing for 10 s, and shows the same line 5 s later (35 s at most), then
     // connects again by itself once hided runs. Windows has no SIGSTOP and no mobile daemon (#315).
     if (process.platform !== "win32") {
       process.kill(daemon.pid, "SIGSTOP");
       try {
-        await expect(phone.locator('[data-phone-unreachable="true"]')).toContainText("has Hide turned off or is asleep · Retrying", { timeout: 45_000 });
+        await expect(phone.locator('[data-phone-unreachable="true"]')).toContainText("Reconnecting to", { timeout: 45_000 });
         await expect(phone.locator('[data-phone-connected="false"]')).toBeVisible();
         await screenshot(phone, "mobile-phone-silent-hided");
       } finally {
@@ -761,12 +761,14 @@ test("an empty list, the unreachable line, the phone limit and the seven-day rev
       await expect(phone.locator('[data-phone-unreachable="true"]')).toHaveCount(0);
     }
 
-    // B23: opened with no network, the cached shell shows the same line instead of a blank page.
+    // B23: opened with no network, the cached shell shows its last list and then the same line instead of a blank page.
     await phone.reload();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 });
     await phoneContextA.setOffline(true);
+    const reconnect = relay.cutPhones();
     await phone.reload();
     await expect(phone.locator('[data-phone-unreachable="true"]')).toBeVisible({ timeout: 20_000 });
+    reconnect();
     await phoneContextA.setOffline(false);
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 30_000 });
 
@@ -882,10 +884,12 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await expect(model).toHaveAttribute("data-phone-start-model", "opus", { timeout: 20_000 });
     await sheet.locator('[data-phone-start-text="true"]').fill("오프라인 초안");
     await phoneContextA.setOffline(true);
-    await expect(sheet.locator('[data-phone-start-unreachable="true"]')).toBeVisible({ timeout: 30_000 });
+    const reconnect = relay.cutPhones();
+    await expect(sheet.locator('[data-phone-unreachable="true"]')).toBeVisible({ timeout: 30_000 });
     await expect(sheet.locator('[data-phone-start-submit="true"]')).toBeDisabled();
     await expect(sheet.locator('[data-phone-start-text="true"]')).toHaveValue("오프라인 초안");
     await screenshot(phone, "mobile-phone-start-offline");
+    reconnect();
     await phoneContextA.setOffline(false);
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 30_000 });
 

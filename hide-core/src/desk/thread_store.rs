@@ -268,6 +268,13 @@ pub(crate) struct ThreadLine {
     pub head_item: Option<u64>,
     pub at_ms: u64,
     pub last_at_ms: u64,
+    /// When the operator last wrote in it themselves, which a message
+    /// written by a program, a bot or an automation never moves; a post
+    /// placed in the room (⌘↵) is its thread's, not the conversation's.
+    /// Read through [`ThreadLine::operator_at`], since a line kept before
+    /// it holds none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_at_ms: Option<u64>,
     /// The agent the thread runs to its end (D-10); none only for thread 1
     /// moved from a `desk.json` that named none, until its first reply, and
     /// for a line that named a text that is no kind at all ([`kind_or_none`]).
@@ -723,6 +730,16 @@ impl ThreadLine {
         )
     }
 
+    /// When the operator last wrote in it themselves. A thread they opened
+    /// before that was kept answers with when it last moved, the nearest
+    /// time its line holds; a conversation's is read from its body as the
+    /// threads are restored (`rooms::restore`).
+    pub(crate) fn operator_at(&self) -> Option<u64> {
+        self.operator_at_ms.or_else(|| {
+            (!self.is_conversation() && self.opener.is_plain_operator()).then_some(self.last_at_ms)
+        })
+    }
+
     /// A thread's line as it is posted: its first post cut at
     /// [`LINE_TEXT_BYTES`] on a character, its files counted and the first
     /// [`ROW_ATTACHMENTS`] kept, and nothing else yet.
@@ -752,6 +769,7 @@ impl ThreadLine {
             head_item: None,
             at_ms,
             last_at_ms: at_ms,
+            operator_at_ms: None,
             agent,
             model: None,
             effort: None,
@@ -2263,6 +2281,25 @@ impl ThreadBody {
             settled_ask: 0,
             heard: Vec::new(),
         }
+    }
+
+    /// When the operator last wrote in it themselves, of the messages the
+    /// body holds.
+    pub(crate) fn operator_at(&self) -> Option<u64> {
+        let waiting = self.queued.iter().map(|one| (&one.author, one.at_ms));
+        let said = self
+            .conversation
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::User { author, at_ms, .. } => Some((author, *at_ms)),
+                _ => None,
+            });
+        waiting
+            .chain(said)
+            .filter(|(author, _)| author.is_plain_operator())
+            .map(|(_, at_ms)| at_ms)
+            .max()
     }
 
     pub(crate) fn place(&mut self, head: &ThreadHead, line: &ThreadLine) -> u64 {
