@@ -98,7 +98,7 @@ export function BotAutomationScene({ at }: SceneProps) {
   const told = useMemo(() => story(t), [t]);
   const automations = useMemo(() => automationsAt(at, told), [at, told]);
   const talk = useMemo(() => talkAt(at, told), [at, told]);
-  // A thread's line reads the ↻ or ◷ of the automation that wakes it from the scene's automations, not the window's.
+  // A thread's line reads the bolt of the automation that wakes it from the scene's automations, not the window's.
   const reads = useMemo<ThreadAutoReads>(() => ({ useAuto: (thread) => (thread === undefined ? null : threadAuto(thread, automations)), useZone: () => undefined }), [automations]);
   const newest = useMemo(() => newestCards(talk.items, automations, TALK), [talk.items, automations]);
   const held = useMemo(() => (item: number) => {

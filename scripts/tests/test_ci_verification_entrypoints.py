@@ -168,16 +168,22 @@ if name == 'playwright' and '--list' in args:
 
     def test_ci_web_step_typechecks_once_and_stops_on_type_errors(self):
         self.enable_package_scripts()
-        name = "Web shell typecheck, lint, unit test, and build"
+        name = "Web shell typecheck, build, and lint"
         result = self.workflow_step("pr.yml", "checks", name)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.tool_calls("tsc", "web"), [["--noEmit"]])
         self.assertEqual(self.tool_calls("vite", "web"), [["build"]])
+        self.assertEqual(len(self.tool_calls("eslint", "web")), 1)
         self.record.unlink()
         result = self.workflow_step("pr.yml", "checks", name, FAIL_PROGRAM="tsc")
         self.assertEqual(result.returncode, 23, result.stderr)
         self.assertFalse(self.tool_calls("vite", "web"))
-        self.assertFalse(self.tool_calls("vitest", "web"))
+        self.record.unlink()
+        # The unit suite is another runner's, and typechecks nothing again.
+        result = self.workflow_step("pr.yml", "checks", "Web shell unit test")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.tool_calls("vitest", "web"), [["run"]])
+        self.assertFalse(self.tool_calls("tsc", "web"))
 
     def test_windows_runs_both_unit_suites_without_repeating_static_checks(self):
         self.enable_package_scripts()
@@ -208,20 +214,22 @@ if name == 'playwright' and '--list' in args:
     def test_web_shards_share_current_run_output_and_single_shard_keeps_its_build(self):
         lane = yaml.safe_load((ROOT / ".github/workflows/web-e2e.yml").read_text())
         daemon, build, e2e = (lane["jobs"][key] for key in ("build", "build-web", "e2e"))
-        self.assertEqual(build["if"], "${{ inputs.shards > 1 }}")
+        # One shard builds in place and `built-by` names a call that built; `shards: 0` only builds.
+        self.assertEqual(build["if"], "${{ inputs.shards != 1 && inputs.built-by == '' }}")
         self.assertEqual(daemon["if"], build["if"])
         for job in (daemon, build):
             self.assertNotIn("needs", job)
             self.assertNotIn("continue-on-error", job)
         self.assertEqual(e2e["needs"], ["build", "build-web"])
-        self.assertEqual(e2e["if"], "${{ !cancelled() && "
+        self.assertEqual(e2e["if"], "${{ inputs.shards > 0 && !cancelled() && "
                          "contains(fromJSON('[\"success\",\"skipped\"]'), needs.build.result) && "
                          "contains(fromJSON('[\"success\",\"skipped\"]'), needs.build-web.result) }}")
         self.assertNotIn("continue-on-error", build)
         # The daemon builds on the lane's runner and the shell on Linux for every lane.
         self.assertEqual(daemon["runs-on"], e2e["runs-on"])
         self.assertEqual(build["runs-on"], "ubuntu-latest")
-        self.assertEqual(build.get("env", {}), e2e.get("env", {}))
+        self.assertEqual(build.get("env", {}), {})
+        self.assertEqual(e2e["env"], {"PREBUILT": "${{ inputs.shards > 1 || inputs.built-by != '' }}"})
 
         def one(job, *, name=None, uses=None):
             return next(step for step in job["steps"]
@@ -242,16 +250,29 @@ if name == 'playwright' and '--list' in args:
             self.assertLess(job["steps"].index(prepare), job["steps"].index(shell))
             self.assertEqual(shell["timeout-minutes"], 5)
         self.assertNotIn("if", one(build, name="Build the web shell"))
-        self.assertEqual(one(e2e, name="Build the web shell")["if"], "${{ inputs.shards == 1 }}")
+        # A shard on built output compiles nothing: no build step runs, and neither does a cache only a build reads.
+        for step in e2e["steps"]:
+            builds = re.search(r"verify-cargo\.sh build|verify-web\.sh web build|build-relay-wasm\.sh", step.get("run") or "")
+            if builds or step.get("uses") in ("./.github/actions/rust-cache", "./.github/actions/vt-cache", "./.github/actions/relay-tools"):
+                with self.subTest(step=step.get("name") or step["uses"]):
+                    self.assertTrue(step["if"].startswith("env.PREBUILT != 'true'"))
         upload = one(build, name="Keep the web shell for the shards")
         download = one(e2e, name="Fetch the web shell from the build job")
         self.assertEqual(upload["uses"], "actions/upload-artifact@v7")
-        self.assertEqual(upload["with"], {"name": "web-dist-${{ inputs.lane }}", "path": "web/dist",
+        self.assertEqual(upload["with"], {"name": "web-dist-${{ inputs.lane }}",
+                                          "path": "web/dist\nweb/phone-dist\nhide-relay-protocol/pkg\n",
                                           "if-no-files-found": "error", "retention-days": 1})
         self.assertEqual(download["uses"], "actions/download-artifact@v8")
         # No token/run-id lookup: download-artifact defaults to this run.
-        self.assertEqual(download["with"], {"name": upload["with"]["name"], "path": "web/dist"})
-        self.assertEqual(download["if"], "${{ inputs.shards > 1 }}")
+        self.assertEqual(download["with"], {"name": "web-dist-${{ inputs.built-by || inputs.lane }}", "path": "."})
+        self.assertEqual(download["if"], "env.PREBUILT == 'true'")
+        programs = one(e2e, name="Fetch hided from the build job")
+        self.assertEqual(programs["with"], {"name": "hided-debug-${{ inputs.built-by || inputs.lane }}", "path": "target/debug"})
+        self.assertEqual(programs["if"], "env.PREBUILT == 'true'")
+        # Everything the shard runs was uploaded, and an artifact keeps no executable bit.
+        kept = one(daemon, name="Keep the binaries for the shards")["with"]["path"]
+        for program in one(e2e, name="Mark the binaries executable")["run"].split()[2:]:
+            self.assertIn(program, kept)
         self.assertLess(e2e["steps"].index(download),
                         e2e["steps"].index(one(e2e, name="End-to-end")))
         for step in (upload, download):
@@ -345,6 +366,26 @@ if name == 'playwright' and '--list' in args:
             with self.subTest(specs=specs, times=times):
                 self.assertEqual(run(specs, times).returncode, 2)
                 self.assertFalse(self.record.exists() and self.tool_calls("playwright", "desktop"))
+
+    def test_a_shard_on_built_output_makes_no_phone_app(self):
+        self.enable_package_scripts()
+        for prebuilt, made in (("true", []), ("false", [["scripts/build-phone.mjs"]])):
+            with self.subTest(prebuilt=prebuilt):
+                self.record.unlink(missing_ok=True)
+                result = self.workflow_step("web-e2e.yml", "e2e", "End-to-end",
+                                            RUNNER_TEMP=str(self.root), PREBUILT=prebuilt,
+                                            HIDE_E2E_SCREENSHOT_DIR=str(self.root / "screenshots"),
+                                            GREP="", SPECS="", REPEAT="", SHARD="1/1")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.tool_calls("node", "web"), made)
+                self.assertEqual(self.tool_calls("playwright", "web"), [["test"]])
+        # What it does without is made by the build jobs, by the same scripts.
+        lane = yaml.safe_load((ROOT / ".github/workflows/web-e2e.yml").read_text())["jobs"]
+        entry = (ROOT / "scripts/verify-web.sh").read_text()
+        peer = "bash scripts/verify-cargo.sh build -p hide-relay-protocol --example phone_peer"
+        self.assertIn(peer, entry)
+        self.assertIn(peer, [step.get("run") for step in lane["build"]["steps"]])
+        self.assertIn("bash scripts/verify-web.sh web build:phone", [step.get("run") for step in lane["build-web"]["steps"]])
 
     def test_web_shard_discovers_twice_and_prepares_phone_once(self):
         self.enable_package_scripts()

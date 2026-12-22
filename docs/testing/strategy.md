@@ -1,6 +1,6 @@
 # Choosing a test, waiting and ordering, reviewing a test
 
-- Code: `contracts/`, `hide-core/src/runtime/tests/`, `hided/tests/it/`, `hide-platform/tests/it/`, `web/e2e/wait.ts`, `scripts/check-timed-waits.py`, `scripts/timed-waits-baseline.json`
+- Code: `contracts/`, `hide-core/src/runtime/tests/`, `hided/tests/it/`, `hide-platform/tests/it/`, `web/e2e/wait.ts`, `web/src/mobile/testPage.ts`, `web/e2e/unit-runner.ts`, `scripts/check-timed-waits.py`, `scripts/timed-waits-baseline.json`
 - Index: [TESTING.md](../TESTING.md)
 
 ## Choose what to test and where
@@ -127,17 +127,21 @@ Keep one representative journey per user-visible flow; when a long spec carries 
 - Prefer subject IDs, request identity and generation or revision numbers over wall-clock comparisons and the last diagnostic string.
 - A value the page computes from its own clock (a countdown, an age, a duration) is read with that clock held: `page.clock.setFixedTime` in a web e2e, `vi.useFakeTimers({ toFake: ["Date"] })` with `vi.setSystemTime` in a unit test.
   The test and the page each read a real clock, and a minute or an hour turning between the two reads draws a different answer: `weekly-usage.spec.ts` drew `5d 3h` for `5d 4h` (with-hide/hide-private#315), `MissionMap.test.tsx` drew `held 26m` for `held 25m` (#354), and the phone's `sleep.test.tsx`, which loads the whole app between taking its time and drawing it, drew `Thinking·5s` for `Thinking·4s` on a Windows runner.
+- A web e2e that crosses the core's slow passes (agent sleep's decision, the memory read, the wait clock, the time between two memory waits) starts its daemon with `shortMinute` from `web/e2e/hided-fixture.ts`, so the core keeps a one-second minute (`hide_core::minute`, [ADR 0020](../adr/0020-agent-sleep.md#sleep-under-memory-pressure)): it waits for the same passes and asserts the same order.
+  Three specs that waited on the real minute took 204, 150 and 84 seconds each (2026-12-22); the runtime tests hold the real 60 seconds on a clock they set.
 - A desktop or web e2e seeds a record the daemon judges by its age relative to the real clock, never at a fixed date: the daemon reads its own clock, which the e2e cannot hold, while a unit test hands the store its `now` (`age_cards` in `hide-memory/src/store/upkeep.rs`).
   `memory-reconcile-fixture.ts` seeded its Memory cards on 2026-10-13, and on 2026-12-12, 60 days later, the daemon archived the lesson and preference cards the Memory tab test reads (main's push run 48911490433).
 - A test's time limit does not pay for loading the runtime it runs on.
-  Every web unit test file runs in a new Node process, and on a Windows runner the first ones read the Node binary from the slow system disk a few kilobytes at a time while their first test's limit ran.
-  `web/e2e/unit-node-binary.ts` reads the binary once, in vitest's own process before any worker starts, which moves that cold read out of the tests.
-  It is a mitigation: whether the cold read caused the 12 to 18 s first-test stalls of with-hide/hide-private#354 is not confirmed.
+  Every web unit test file has a thread of its own in one Node process (`pool` in `web/vite.config.ts`): with a process each, the first ones on a Windows runner read the Node binary from the slow system disk while their first test's limit ran (with-hide/hide-private#354).
   The iOS tests start WebKit's processes once (`WebKitStart` in `mobile/ios/App/HideShell/Tests/HideShellTests/`) before the first web view test's limit runs: in the new simulator each build creates, that start took 11 to 13 s of the test's 20 s, and 22 s once while the build machine ran other work.
-  A phone test file imports the whole phone app, and its first import transforms the app's module graph: that file pays it in a hook of its own, `importAppFirst` in `web/src/mobile/appImport.ts`, whose budget guards against a hang and does not bound the import's speed.
-  The hook it replaced ran under vitest's 10 s default for a hook and ran past it on a Windows runner.
-  Each test of such a file imports the app again after `vi.resetModules()`, so the hook also keeps the file icons, whose 1252 pictures are one module each and hold no state, across those resets, mocked with their own exports: they were half of every later import, and on a slow Windows runner tests of `prs.test.tsx` ran past 5 s (with-hide/hide#4070).
-  A module is kept only when nothing writes to it: the message catalogs are not, since i18next writes into the objects it is handed.
+  A phone test file imports the whole phone app once, in a hook of its own (`importAppFirst` in `web/src/mobile/testPage.ts`), whose budget guards against a hang and does not bound the import's speed: under vitest's 10 s default for a hook it ran past it on a Windows runner.
+  A test of it does not import the app again: `vi.resetModules()` before each cost 0.3 to 1 s a test, and two to four on a Windows runner beside other files, where tests ran past 5 s (with-hide/hide#4070).
+  `freshPage` starts the page over instead, through what the app itself does to leave a computer (`leaveHost` in `connection.ts`), and pairs each test with a computer of its own, so state one test leaves behind is a state a switch of computers leaves behind too: the pictures of the computer switched to were never read while one of the last was still being read, which this way found.
+  Only a test of what one load leaves for the next, as `keptList.test.tsx`, resets the modules.
+  `src/fileIcons.ts` names 1252 pictures, a module each, which every test file that draws a file would read one by one from vitest's main process; `web/vite.config.ts` gives a unit run the same names and addresses as one module.
+- A test that runs out of time ends alone.
+  vitest stops waiting for it but not its body, and an `act()` it was in stays open under every later one, so React drew nothing again in that file: one slow test of `DeskScreen.test.tsx` failed 147 more on Windows (with-hide/hide#4137).
+  `web/e2e/unit-runner.ts` keeps each test's `act()` calls with it, closes the open ones once vitest has its result, and never takes the body's next step; `web/e2e/unit-runner.unit.ts` holds it.
 - A barrier on what the page sent is not a barrier on what the daemon accepted.
   After a burst of clicks, `terminal_mouse` release frames counted at the page say the page sent them; hided may still hold a dozen on its socket, and the last `pane.focus` diagnostic the page has seen can be an earlier request's confirmation.
   Count replies only when each request produces exactly one matching reply and nothing else can produce one.

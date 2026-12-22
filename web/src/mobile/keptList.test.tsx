@@ -6,7 +6,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./appImport";
+import { importAppFirst } from "./testPage";
 import { PHONE_PROTOCOL } from "./phoneVersion";
 import type { PhoneAgent } from "./protocol";
 
@@ -45,7 +45,7 @@ const address = { protocol: "https:", host: "app.withhide.dev", pathname: `/p/${
 
 const save = (...rooms: string[]) => localStorage.setItem("hide.phone.hosts.v1", JSON.stringify(rooms.map((room) => ({ room, name: room === A ? "맥북" : "맥미니", noiseKey: "n".repeat(43), credential: `credential-${room[0]}`, protocol: PHONE_PROTOCOL, lastSeen: 1 }))));
 
-importAppFirst(FakeSocket);
+importAppFirst();
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

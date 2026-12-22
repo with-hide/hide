@@ -981,6 +981,7 @@ POLICY_ONLY = (
     # The contribution intake: forms, the approved list and the gate that reads it.
     ".github/ISSUE_TEMPLATE/*", ".github/DISCUSSION_TEMPLATE/*", ".github/APPROVED_CONTRIBUTORS",
     "scripts/tests/*",
+    "scripts/run-script-tests.py",
     # Scripts only `policy`, another workflow or nobody runs.
     "scripts/check-capability-readers-off-lock.sh",
     "scripts/check-harness-ignore-anchor.sh",

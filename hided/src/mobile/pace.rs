@@ -203,6 +203,11 @@ impl Pace {
         taken
     }
 
+    /// The messages sent on this connection so far, as an `ack` counts them.
+    pub fn messages(&self) -> u64 {
+        self.ledger.borrow().messages
+    }
+
     /// The phone has received `received` messages of this connection, and
     /// with them every envelope they left as. A count it already gave changes
     /// nothing; one past what was sent, or from a phone that never said it

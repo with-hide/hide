@@ -96,10 +96,14 @@ export type BotAutomationDialog = { bot: string; close: () => void; task?: boole
 export function AutomationForm({ section, automation, example = null, dialog = null, actions }: { section: AutomationsSection; automation: Automation | null; example?: AutomationExample | null; /** A new automation, or an edit, opened inside a bot's room, drawn inside its `DialogContent`. */ dialog?: BotAutomationDialog | null; actions: Actions }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
-  const [draft, setDraft] = useState<FormDraft>(() => (example && !automation
-    ? exampleDraft(example, section.last_choice, { name: t(EXAMPLE_WORDS[example].name), task: t(EXAMPLE_WORDS[example].task) })
-    : dialog?.draft && !automation ? draftFormOf(dialog.draft.values, section.last_choice)
-      : dialog && !automation ? botDraftFor(dialog.bot, section.last_choice) : draftOf(automation, section.last_choice)));
+  // A new automation's fields start here; an edit keeps only what was changed here over the automation as it is now.
+  const [changed, setChanged] = useState<Partial<FormDraft>>(() => {
+    if (automation) return {};
+    if (example) return exampleDraft(example, section.last_choice, { name: t(EXAMPLE_WORDS[example].name), task: t(EXAMPLE_WORDS[example].task) });
+    if (dialog?.draft) return draftFormOf(dialog.draft.values, section.last_choice);
+    return dialog ? botDraftFor(dialog.bot, section.last_choice) : draftOf(null, section.last_choice);
+  });
+  const draft: FormDraft = { ...draftOf(automation, section.last_choice), ...changed };
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [sending, setSending] = useState(false);
   const [touched, setTouched] = useState({ name: false, task: false });
@@ -158,7 +162,7 @@ export function AutomationForm({ section, automation, example = null, dialog = n
   const refused = preview.state === "refused" && !keptPast;
   const blocked = empty !== null || refused || sending;
   const change = (patch: Partial<FormDraft>) => {
-    setDraft((current) => ({ ...current, ...patch }));
+    setChanged((current) => ({ ...current, ...patch }));
     setRefusal(null);
   };
   const changeSchedule = (patch: Partial<ScheduleDraft>) => change({ schedule: { ...draft.schedule, ...patch } });

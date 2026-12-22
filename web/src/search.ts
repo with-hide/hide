@@ -14,8 +14,7 @@ import type { MessageKey } from "./i18n/catalogs";
 import { translate } from "./i18n/client";
 import { PR_LOOK } from "./prMark";
 import { machineName, ownMachineName, windowDeviceId, windowFirst, wslPlace } from "./screenMachine";
-import { isOnce, pauseReasonText, scheduleText } from "./automationWords";
-import type { AutomationBadge } from "./components/automation-mark";
+import { pauseReasonText, scheduleText } from "./automationWords";
 import type { InterfaceLanguage } from "./i18n/locale";
 import { listedWorkspaces, type AgentRow, type AutomationsSection, type Checkout, type DeskBot, type DeskThreadAsk, type DeskThreadRow, type DeskThreadsSection, type Device, type GithubSearchResult, type PrState, type PullRequest, type SessionWorkSearch, type SnapshotRest, type Task, type WorkSession, type Workspace } from "./snapshot";
 import { deskAskLine } from "./ownAsks";
@@ -84,8 +83,6 @@ export type SearchEntry = {
   /** A mission row's mission. */
   missionId?: string;
   automationId?: string;
-  /** A found automation's own mark, repeating or once. */
-  automationMark?: AutomationBadge;
   bot?: Pick<DeskBot, "id" | "default" | "name" | "look" | "photo">;
   botDot?: ReturnType<typeof botTileDot>;
   /** A bot's lasting conversation, which 이어서 lists as the bot's own row. */
@@ -462,7 +459,6 @@ export function automationEntries(section: AutomationsSection | null, language: 
     kind: "automation",
     group: AUTOMATIONS_GROUP,
     automationId: automation.id,
-    automationMark: isOnce(automation) ? "once" : "repeat",
     status: automation.paused ? { tone: "muted", label: pauseReasonText(automation.paused.reason, t) } : undefined,
   }));
 }

@@ -103,8 +103,8 @@ fn put_in(
     keep(state_dir)?;
     // A core still running when the item is replaced is the one the old
     // item ran; Task Scheduler ends a run without its program, so it is
-    // ended here by its pid, while the new item's core waits for the
-    // folder (`at_login`).
+    // stopped here, as `hide stop` stops it, while the new item's core
+    // waits for the folder (`at_login`).
     let previous = crate::state_file::read_state(state_dir)
         .ok()
         .flatten()
@@ -120,7 +120,7 @@ fn put_in(
         && previous.is_proven_running()
         && cfg!(windows)
     {
-        crate::core_install::starter::stop_pid(previous.pid)?;
+        crate::cli::stop_daemon(state_dir, &previous)?;
     }
     Ok(())
 }

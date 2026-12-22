@@ -1,6 +1,6 @@
 # Flaky tests, the repeat lane and nightly failures
 
-- Code: `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `web/e2e/repeat-budget-caps.json`, `web/scripts/e2e-test-lines.mjs`, `scripts/check-stress-report.py`, `.github/workflows/repeat-comparison.yml`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts`
+- Code: `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `web/scripts/e2e-test-lines.mjs`, `scripts/check-stress-report.py`, `.github/workflows/repeat-comparison.yml`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts`
 - Index: [TESTING.md](../TESTING.md)
 
 ## Flaky tests
@@ -97,7 +97,8 @@ A flaky test is isolated by its issue, never by leaving a required lane:
 ### The repeat lane
 
 A new test that fails one run in ten passes its own pull request nine times in ten, so retrying a failure cannot keep it out.
-The `repeat` lane (`repeat.yml`, called from `pr.yml`) runs the tests a pull request adds or changes many times with no retry, and one failed run fails the lane and so `verify`.
+The `repeat` lane runs the tests a pull request adds or changes many times with no retry, and one failed run fails the lane and so `verify`.
+`pr.yml` calls it in two halves: `repeat-count.yml` chooses how many times and on how many shards while the web lane's builds are made, and `repeat-run.yml` runs that choice on them, so a changed spec builds nothing of its own; `repeat.yml` is a hand run of the same two.
 Nothing is handed to the nightly.
 
 - **What counts as a changed test is a file, not a test.**
@@ -126,14 +127,11 @@ Nothing is handed to the nightly.
 - **The web specs' budget is 2400 recorded test-seconds for the pull request.**
   A web test costs seconds, from 1 to 150 of them, so a count of runs said nothing about how long the leg took: one spec of 132 runs at 38 s each held one runner for 84 minutes, and the web leg ended last in 28 % of the pull request runs that ran lanes (measured 2026-11-23 to 27).
   Playwright's own `--list` names the tests that will run (so a loop that declares tests counts as many as it runs), and each weighs its recorded seconds in the Linux table `web/e2e/shard-durations.json`, a test the table lacks weighing the table's median as `scripts/e2e-shard.py` weighs it.
-  For the count only, `web/e2e/repeat-budget-caps.json` limits a corrected timing to its previous budget weight when adopting the full value would reduce coverage in mixed changes.
-  The full time still sizes the shards, so actual planned work can exceed the count budget.
-  The summary shows both times.
-  One budget pass is the sum of the count weights, and each test runs `clamp(floor(2400 / one budget pass), 3, 10)` times: a 6.6-second spec runs 10 times on one shard, a spec of 286 seconds 8 times, and one of 630 seconds 3 times.
-  The specs run on as many of `web-e2e.yml`'s shards as keep each at 600 s of planned test time or less, at most four; when even three budget passes exceed 2400 seconds they run three times anyway, over the budget, on at most six.
-  A shard runs one group of the tests, dealt by `e2e-shard.py split` as the suite's shards are, for one part of the repeat, so a test heavier than a shard's share repeats on several runners: one test of 150 s runs its ten repeats as 4, 3 and 3 on three shards.
-  The repeat is cut only where dealing the tests alone needs more shards, and with no plan under 600 s the shards are the ones whose heaviest is lightest.
-  `web_plan` in `scripts/ci-repeat.py` makes the plan and `shard_share` gives each shard its group and repeat; over the 2026-11 table, 133 of the 146 specs plan one shard that builds in place, and none plans a shard over 600 s.
+  One pass is the sum of those seconds, and each test runs `clamp(floor(2400 / one pass), 3, 10)` times: a 6.6-second spec runs 10 times on one shard, a spec of 286 seconds 8 times, and one of 630 seconds 3 times.
+  The specs run on as many of `web-e2e.yml`'s shards as keep each at 300 s of planned test time or less, at most eight, which hold the whole budget; when even three passes exceed 2400 seconds they run three times anyway, on no more shards.
+  A shard runs one group of the tests, dealt by `e2e-shard.py split` as the suite's shards are, for one part of the repeat, so a test heavier than a shard's share repeats on several runners: one test of 75 s runs its ten repeats as 4, 3 and 3 on three shards.
+  The repeat is cut only where dealing the tests alone needs more shards, and with no plan under 300 s the shards are the ones whose heaviest is lightest.
+  `web_plan` in `scripts/ci-repeat.py` makes the plan and `shard_share` gives each shard its group and repeat; over the 2026-12 table, 167 of the 198 specs plan one shard, and none plans a shard over 300 s.
   The job summary says the tests, their seconds, the shards and the repeat chosen.
 - **The Rust modules and the unit test files repeated on Linux share a budget of 200 test runs; a Windows units leg has 200 of its own.**
   N is the number of tests that will run, not the number of files: each package's `vitest list` counts its unit tests, and `cargo nextest list` counts the Rust tests the final plan matches.
@@ -144,13 +142,13 @@ Nothing is handed to the nightly.
   A changed module of ignored tests alone lists none, so it runs its target whole with the ordinary tests, as a helper file does.
   A hand run that names such a module (`-f rust=hide-core:lib:engine::contract`) runs its ignored tests: the Rust job lists it again with `--run-ignored ignored-only` and passes that flag.
   A test is marked ignored because it needs something prepared that an ordinary run should not pay for, so a hand run that asks for ignored tests has the Rust job prepare them first, once, with `. scripts/prepare-ignored-tests.sh`: the built pane holder, its pinned ConPTY runtime on Windows, and the real login shells (`HIDE_TEST_ZSH_BIN`, `HIDE_TEST_FISH_BIN`, `HIDE_TEST_BASH_BIN`, `HIDE_TEST_TCSH_BIN`, `HIDE_TEST_CSH_BIN`).
-  `pr.yml`'s own two ignored steps source that one script too, so a test that needs one more thing is a change in one place; a lane that prepared its own again would drift from the other.
+  `rust.yml`'s `prepared tests` source that one script too, so a test that needs one more thing is a change in one place; a lane that prepared its own again would drift from the other.
   The count job's listing builds the changed crates' tests, the one build of them the lane makes: it packs each target of the plan into a nextest archive with the cargo arguments the listing used, so cargo only packs what it built (`rust_archive`), and the Rust job runs the archives as the `rust` lane's shards do ([The Rust lane's shards](runners-and-shards.md#the-rust-lanes-shards)).
   Before, the Rust job built the same tests again on its own runner, 2 to 4 minutes of every Rust repeat.
   Each test runs `clamp(floor(200 / N), 3, 10)` times: 5 tests run 10 times (50 runs), 20 run 10 (200), 50 run 4 (200), and 100 run 3 (300, the floor of 3 wins).
   Fewer than three repeats shows too little, so a pull request that changes more than 66 of them runs over 200.
   The job summary says how many tests were counted and the repeat chosen.
-- **Web specs** run through `web-e2e.yml` with `specs`, `repeat`, `shards` and `repeat-parts` (the same builds, fixtures and runner setup as the suite; one shard builds in place, and more wait for the daemon and shell build jobs) as `playwright test --retries=0 --repeat-each=<share> <spec>$...`, with the shard's `--test-list` and the same `e2e-shard.py check` as a suite shard when the tests are dealt into groups.
+- **Web specs** run through `web-e2e.yml` with `specs`, `repeat`, `shards` and `repeat-parts` (a pull request's on the suite's own builds, with the same fixtures and runner setup; a hand run's one shard builds in place) as `playwright test --retries=0 --repeat-each=<share> <spec>$...`, with the shard's `--test-list` and the same `e2e-shard.py check` as a suite shard when the tests are dealt into groups.
   Each shard keeps passes and declared skips by file, describe path and title.
   `repeat total` requires every shard, its assigned repeat count per test and the full repeat count for each name across shards.
   A pull request must also match the count job's filtered list by SHA-256. A manual run checks each shard against its own filtered listing on the chosen system.
@@ -162,7 +160,7 @@ Nothing is handed to the nightly.
   A hand run keeps the named module's filter, so a module with no runnable test fails; a module whose tests are all ignored is proved this way, which is how a fix to one is shown on the system it failed (`gh workflow run repeat.yml --ref <branch> -f rust='hide-core:lib:engine::contract' -f repeat=20`).
 - **A failed iteration fails the lane, whatever nextest's exit status.**
   `--stress-count N` exits 0 when the last iteration passes, so iterations 1 to N-1 can each fail and the command still ends successful: on 2026-11-14 a job ended green with `20/20 stress run iterations: 19 passed, 1 failed` in its log (run 43626029599).
-  `scripts/check-stress-report.py` reads the run's own JUnit report and its nextest log, and fails on any failed testcase or any failed iteration the summary counts; `repeat.yml` runs it after every repeated leg, and the remote mailbox and WSL device lanes take it for their own `--stress-count` runs.
+  `scripts/check-stress-report.py` reads the run's own JUnit report and its nextest log, and fails on any failed testcase or any failed iteration the summary counts; `repeat-run.yml` runs it after every repeated leg, and the remote mailbox and WSL device lanes take it for their own `--stress-count` runs.
   It also fails a run whose summary counts fewer iterations than were asked for, and one whose log holds no stress summary at all when a repeat was asked for, so a truncated run, or a step that never repeated anything, proves nothing.
 - **The gate is shown on a real runner, not assumed.**
   The remote mailbox lane runs `hided/tests/it/stress_gate_canary.rs` beside its own tests: with `canary-fail-iteration` naming a 1-based iteration it fails in that one and passes in the rest, so the run ends with a summary that counts a failure nextest itself exits 0 for, and a red job is the gate working.
@@ -196,7 +194,7 @@ Nothing is handed to the nightly.
   A named spec, file or module with no runnable test, a `grep` that keeps none, and a spec whose tests all skip fail rather than ending green with no work.
   A green run with completed tests is the evidence.
   The macOS runner is the scarce one (operator decision 2026-11-01), so ask for it only when macOS is what failed.
-  A hand run's web specs run on one shard, the repeat it named; the step cap for a web repeat is 120 minutes, which a pull request's 600-second shards stay far inside and a hand run of 100 repeats of a long spec can reach.
+  A hand run's web specs run on one shard, the repeat it named; the step cap for a web repeat is 120 minutes, which a pull request's 300-second shards stay far inside and a hand run of 100 repeats of a long spec can reach.
 
 #### Comparing a large Rust repeat
 

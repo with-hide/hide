@@ -107,6 +107,7 @@ Every socket a phone opens to a computer asks the same way and counts its own me
 An older computer ignores the field, says nothing, and the phone keeps sending `look_ack` alone; an older phone never asks, so a computer never waits for an `ack` that will not come.
 An older phone is still sent its first lists and list changes back to back and can still be refused over a large burst until its bundle updates; that transition path, and `look_ack` with it, is removed when `PHONE_PROTOCOL` is next raised.
 An `ack` past what was sent, or from a phone that did not ask, is refused and recorded as `scope.refused`.
+The `refused` that ends a connection is confirmed by the same `ack` whether or not the two agreed on pacing (`Acks.refused`), and the computer closes the connection once it hears that, or after three seconds; an older phone confirms it only on a connection it already paces.
 A bot connection from another computer (`hided/src/mobile/bot_relay.rs`) answers one command with one message of at most five envelopes, so it stays within the eight without a ledger.
 
 ### The Views' share

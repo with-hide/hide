@@ -33,14 +33,14 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal, type IDisposable, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { paneAcceptsInput } from "./deviceReach";
-import { afterComposition } from "./afterComposition";
+import { followComposition, type ComposedText } from "./composedText";
 import { followInputMethodEdits, type InputMethodEdits } from "./inputMethodEdits";
 import { submitExplorerImage, submitFiles } from "./attachments";
 import { copiedExplorerFile, isImageDrag, terminalPathText, type ExplorerDrag } from "./explorerDrag";
 import { useUiStore } from "./ui";
 import { localDeviceId } from "./snapshot";
 import { keySystem } from "./host";
-import { terminalKey } from "./keys";
+import { composingKey, terminalKey } from "./keys";
 import { noteWriteComplete, probeEnabled } from "./probe";
 import { loadTerminalRenderer } from "./terminalRenderer";
 import { cellWidth, holdTerminalFont, setTerminalFontFamily, terminalFontFamily, watchPixelRatio, type TerminalFont } from "./terminalFonts";
@@ -113,16 +113,10 @@ type Instance = {
   drawing: boolean;
   /** The copy text of a selection none of which is on screen, held in the textarea for ⌘C. */
   kept: string | null;
-  /**
-   * An input method just finished a composition and xterm has not sent it
-   * yet: it sends the composed text one task after `compositionend`, once the
-   * textarea holds the final syllable (its `CompositionHelper`).
-   */
-  commitPending: boolean;
-  /** Inputs waiting behind that commit or an earlier held input, in order. */
-  keysWaiting: number;
   /** Sends what an input method changes outside a composition; from the terminal's first open. */
   inputMethod: InputMethodEdits | null;
+  /** Sends what an input method composes; from the terminal's first open. */
+  composed: ComposedText | null;
   disposeHandlers: () => void;
 };
 
@@ -613,6 +607,8 @@ function letGo(paneId: string, instance: Instance) {
 }
 
 function disposeInstance(paneId: string, instance: Instance) {
+  // `clearLastScreen` waits for a write to be read, which can come after this: with no kept screen left it resets nothing.
+  setLast(instance, false);
   instance.disposeHandlers();
   instance.font.release();
   instance.renderer?.dispose();
@@ -1286,9 +1282,11 @@ function dispatchKey(instance: Instance, payload: ReturnType<typeof keyPayload>,
   });
 }
 
-/** Input waits behind xterm's own composition commit or earlier held input. */
+/** Sends an input the shell took, behind composed text that has ended: by the time another input comes, the textarea holds it whole. */
 function sendKey(instance: Instance, payload: ReturnType<typeof takeKeyPayload>, paste = false) {
-  if (payload) afterComposition(instance, () => dispatchKey(instance, payload, paste));
+  if (!payload) return;
+  instance.composed?.sendEnded();
+  dispatchKey(instance, payload, paste);
 }
 
 function pasteInput(instance: Instance, text: string, target = takeKeyPayload(instance.paneId)) {
@@ -1484,9 +1482,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     lastView: null,
     drawing: false,
     kept: null,
-    commitPending: false,
-    keysWaiting: 0,
     inputMethod: null,
+    composed: null,
     disposeHandlers: () => {},
   };
   // Right after a new tab or split was asked for, keys go to that request's
@@ -1495,6 +1492,10 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   const system = keySystem();
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true;
+    // ⌘ ends no composition, and the key it chords is the shell's: xterm reads
+    // either as the end of one, sends the text, and sends it again once the
+    // input method ends it.
+    if (composingKey(event) && (event.metaKey || event.key === "Meta")) return false;
     const action = terminalKey(event, system, hasCopyText(instance), { readsClipboard: instance.actions.readsClipboard });
     // A key that is not a modifier ends the text kept off screen, as it ends
     // a drawn selection; the chord that copies it keeps it for its own read.
@@ -1504,30 +1505,26 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     if (!copying && !MODIFIER_KEYS.has(event.key)) clearSelection(instance);
     // An input method's key outside a composition sends its change from
     // `inputMethodEdits`; xterm's own read of it would send the whole line.
-    if (!action) return !instance.inputMethod?.takes(event, instance.commitPending);
+    if (!action) return !instance.inputMethod?.takes(event, !!instance.composed?.pending);
     event.preventDefault();
     if (action.kind === "bytes") {
       send(action.bytes);
       return false;
     }
     if (action.kind === "paste") {
-      // Read now so the accepted target survives focus changes; the text
-      // itself waits behind the composition commit in `pasteInput`.
+      // Read now so the accepted target survives focus changes.
       void pasteClipboard(instance.paneId, "terminal");
       return false;
     }
-    const run = () => {
-      // Clearing the selection once it is copied lets the next Ctrl+C
-      // interrupt; a refused copy keeps it. Nothing selected copies nothing.
-      if (hasCopyText(instance)) {
-        void copySelection(instance.paneId, "terminal").then((copied) => {
-          if (!copied) return;
-          clearSelection(instance);
-          term.clearSelection();
-        });
-      }
-    };
-    afterComposition(instance, run);
+    // Clearing the selection once it is copied lets the next Ctrl+C
+    // interrupt; a refused copy keeps it. Nothing selected copies nothing.
+    if (hasCopyText(instance)) {
+      void copySelection(instance.paneId, "terminal").then((copied) => {
+        if (!copied) return;
+        clearSelection(instance);
+        term.clearSelection();
+      });
+    }
     return false;
   });
   // A selection xterm draws itself (a double or triple click, select-all)
@@ -1540,20 +1537,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
       setKept(instance, null);
     } else if (instance.selection) instance.selection.drawn = null;
   });
-  // xterm 6 flushes a pending composition before firing onKey, including
-  // when it has no text to send (CompositionHelper.keydown). The ordinary
-  // key's onData can then join input already waiting behind that commit.
-  term.onKey(() => { instance.commitPending = false; });
   term.onData((data) => {
     const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));
-    // While commitPending, keep xterm's commit and protocol replies direct.
-    // term.open installs xterm's compositionend listener before ours
-    // (CoreBrowserTerminal.ts:383; CompositionHelper.ts:149; the
-    // compositionend listener `attachTerminal` adds after `term.open`),
-    // so its flush task precedes our clearing task even without an onKey.
-    // Otherwise every follower uses the same hold, with no new allocation
-    // or task on the ordinary path when nothing is waiting.
-    if (!instance.commitPending && instance.keysWaiting > 0) return sendKey(instance, payload);
     if (payload) dispatchKey(instance, payload);
   });
   const linkProvider = registerTerminalLinks(term, () => instance.paneId, link, () => instance.actions);
@@ -1612,14 +1597,16 @@ export function attachTerminal(
     const area = shown.term.textarea;
     if (!area) throw new Error(`pane ${paneId}'s terminal opened without its input textarea`);
     shown.inputMethod = followInputMethodEdits(area, (data) => shown.term.input(data));
-    // Added after xterm's own listener, so this clearing task runs right
-    // after xterm's send of the composed text (`commitPending`).
-    area.addEventListener("compositionend", () => {
-      shown.commitPending = true;
-      setTimeout(() => {
-        shown.commitPending = false;
-      }, 0);
+    shown.composed = followComposition(shown.term, area, () => takeKeyPayload(shown.paneId), (target, text) => {
+      // A pane that closed takes its unfinished syllable with it: closing it
+      // was the operator's own act, and a key to it would read as lost.
+      if (!target || ("pane_id" in target && !shown.host && !attachedPaneIds().includes(target.pane_id))) return;
+      dispatchKey(shown, { ...target, bytes_base64: bytesBase64(new TextEncoder().encode(text)) });
     });
+    // On the way down, before xterm or a selection writes over the textarea.
+    // A press in the pane leaves an open composition to the input method, which ends it for that press.
+    for (const type of ["blur", "paste", "contextmenu"]) shown.element.addEventListener(type, () => shown.composed?.leave(), { capture: true });
+    shown.element.addEventListener("mousedown", () => shown.composed?.sendEnded(), { capture: true });
     shown.renderer = loadTerminalRenderer(shown.term, (reason) => {
       if (probeEnabled()) useShellStore.getState().noteDiagnostic(`terminal.renderer pane=${paneId} mode=dom reason=${reason}`);
     });
@@ -1664,6 +1651,7 @@ export function attachTerminal(
     // not find Ctrl+C taken for a copy nobody can see.
     endGesture(shown);
     clearSelection(shown);
+    shown.composed?.leave();
     parkingLot().append(shown.element);
     // A pane closed while shown left the core's list before its view
     // unmounted, so the park decides for itself instead of waiting for a
