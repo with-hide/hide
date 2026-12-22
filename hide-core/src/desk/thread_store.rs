@@ -1138,13 +1138,18 @@ impl ThreadLine {
         }
     }
 
-    /// A turn starts in the thread, and goes on with the run it works for. A
-    /// run whose turn failed or was stopped is over, whatever comes after.
-    pub(crate) fn run_turn_starts(&mut self) {
+    /// A turn `message` began starts in the thread, and goes on with the run
+    /// it works for. A run whose turn failed or was stopped is over, whatever
+    /// comes after, and so is one whose turn a stop of Hide cut short.
+    pub(crate) fn run_turn_starts(&mut self, message: Option<u64>) {
         if let Some(run) = &mut self.run
-            && run.ended == Some(RunTurnEnd::Done)
+            && Some(run.item) != message
         {
-            run.ended = None;
+            run.ended = match run.ended {
+                Some(RunTurnEnd::Done) => None,
+                None => Some(RunTurnEnd::Failed),
+                over => over,
+            };
         }
     }
 
