@@ -57,6 +57,9 @@ impl Runtime {
                 states.guest = Some(desk_thread_state(seat, &theirs));
                 joined.join(&theirs);
                 joined.guest_waits = seat.line_since_ms.is_some() || seat.can_go();
+                joined.guest_calls = self
+                    .desk_thread_ask(seat, &theirs)
+                    .is_some_and(|(_, read)| read.is_none());
                 joined.guest_work = super::threads::has_work(seat, &theirs);
             }
             if caller
@@ -2658,6 +2661,17 @@ mod tests {
             cards,
             [(seat_line, Some(thread))],
             "one 내 차례 line, in the thread"
+        );
+        // The dot and the count of the room's bot say that line, and the
+        // thread's own mark is the turn to take.
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let bot = section.bots.iter().find(|bot| bot.bot == "hide").unwrap();
+        assert_eq!((bot.turn, bot.counts.asking), (true, 1));
+        assert!(!section.reads.contains(&thread));
+        let row = section.rows.iter().find(|row| row.number == thread);
+        assert_eq!(
+            row.map(|row| (row.mark, row.mark_read)),
+            Some((crate::agent_state::RowMark::Turn, false))
         );
         assert!(super::super::tests::event(
             &mut runtime,

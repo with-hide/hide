@@ -1171,6 +1171,10 @@ pub(super) struct Facts {
     /// Its guest's seat waits in the seat line or to go on (PRD
     /// bot-to-bot-talk 5): the thread waits while it does.
     pub(super) guest_waits: bool,
+    /// Its guest's seat puts up a 내 차례 line of its own the operator has
+    /// still to take (a card that waits): the thread's turn as its own line
+    /// would be, though the line is named after the guest's seat.
+    pub(super) guest_calls: bool,
     /// Its guest's seat has work, which keeps the thread's words and its
     /// row as its own work would.
     pub(super) guest_work: bool,
@@ -1303,6 +1307,36 @@ pub(super) fn thread_mark(
     }
 }
 
+/// The mark thread `line` wears, and whether it is drawn read: its state's
+/// ([`thread_mark`]), but for a question the operator read. That one steps
+/// back under a reply to read that came after it, as a session's read
+/// question does under a turn that ended (`docs/status-model/questions.md`,
+/// A question laid on a row stays read): the thread wears the mark it would
+/// without the question, and once that is read rests on the dimmed turn
+/// again. `asks` says a 내 차례 line of it, its guest's included, is still
+/// the operator's to take, which nothing steps over. The one place that
+/// decides whether a thread is one to read ([`reads_as_finished`]).
+fn standing_mark(
+    line: &ThreadLine,
+    facts: &Facts,
+    asks: bool,
+    finished: bool,
+) -> (crate::agent_state::RowMark, bool) {
+    use crate::agent_state::RowMark;
+    let state = desk_thread_state(line, facts);
+    if state != DeskThreadState::Asking || asks {
+        return (thread_mark(state, line.unread(), finished), false);
+    }
+    let under = Facts {
+        asks: false,
+        ..*facts
+    };
+    match thread_mark(desk_thread_state(line, &under), line.unread(), finished) {
+        mark @ (RowMark::Done | RowMark::Unread) => (mark, false),
+        _ => (RowMark::Turn, true),
+    }
+}
+
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
 /// working for a mission it records that plans or runs, stopped, working
 /// (a session it started at work), done. It asks while it puts up a 내 차례 line, read
@@ -1386,12 +1420,12 @@ fn blocked_words(
 
 /// Whether thread `row` is a line to read (mission-132 bot-reads): a session
 /// whose parent is its bot, it stands there as a session's finished turn
-/// does, with a reply no window has read while it asks nothing and nothing
-/// of it is at work, its mark the one to read (`thread_mark`); a thread that
-/// asks stands in Needs You instead, and one at work among the working.
-fn reads_as_finished(row: &DeskThreadRow, ask: Option<&(DeskThreadAsk, Option<u64>)>) -> bool {
+/// does, with a reply no window has read, its mark the one to read
+/// ([`standing_mark`]); a thread that asks stands in Needs You instead, and
+/// one at work among the working.
+fn reads_as_finished(row: &DeskThreadRow) -> bool {
     use crate::agent_state::RowMark;
-    ask.is_none() && matches!(row.mark, RowMark::Done | RowMark::Unread)
+    matches!(row.mark, RowMark::Done | RowMark::Unread)
 }
 
 /// When thread `row`'s line to read stands by: its last reply, or the end of
@@ -2097,6 +2131,9 @@ impl Runtime {
         calls: bool,
     ) -> DeskThreadRow {
         let state = desk_thread_state(line, facts);
+        let asks = facts.guest_calls || ask.is_some_and(|(_, read)| read.is_none());
+        let (mark, stepped_back) =
+            standing_mark(line, facts, asks, self.desk_thread_finished(line));
         DeskThreadRow {
             number: line.number,
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
@@ -2151,9 +2188,9 @@ impl Runtime {
                 .then_some(line.line_since_ms)
                 .flatten(),
             unread: line.unread(),
-            mark: thread_mark(state, line.unread(), self.desk_thread_finished(line)),
-            mark_read: state == DeskThreadState::Asking
-                && !(calls && ask.is_some_and(|(_, read_reply)| read_reply.is_none())),
+            mark,
+            // Off, Hide Bot calls no one: what a thread asks is drawn read.
+            mark_read: mark == crate::agent_state::RowMark::Turn && (stepped_back || !calls),
             blocked: self.desk_thread_blocked(line),
             made: self
                 .desk
@@ -2236,22 +2273,26 @@ impl Runtime {
             // there as a thread does, under the bot's name (operator
             // 2026-12-18): talked to in its room, the bot is at work, and a
             // reply that came while no window showed it is a line to read.
-            if reads_as_finished(&row, ask.as_ref()) {
-                // A run's reply is read when the run ends with it
-                // (`desk_automation_read`), never a line to read before.
-                if calls && !waking.contains(&line.number) {
-                    reads.push((read_since(&row), row.number));
-                }
-            } else if matches!(
-                row.state,
-                DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
-            ) {
+            // A run's reply is read when the run ends with it
+            // (`desk_automation_read`), never a line to read before.
+            let finished = reads_as_finished(&row);
+            let to_read = finished && calls && !waking.contains(&line.number);
+            if to_read {
+                reads.push((read_since(&row), row.number));
+            } else if !finished
+                && matches!(
+                    row.state,
+                    DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
+                )
+            {
                 active.push(row.number);
             }
             match ask {
                 Some((ask, None)) => asks.push(ask),
-                Some((ask, Some(_))) => resting.push(ask),
-                None => {}
+                // A thread to read stands there alone, its read question
+                // behind it until that is read.
+                Some((ask, Some(_))) if !to_read => resting.push(ask),
+                Some(_) | None => {}
             }
             if line.is_conversation() {
                 conversations.push(row);
@@ -2274,6 +2315,7 @@ impl Runtime {
                 ask.asker = seat.lead.clone();
                 match rest {
                     None => asks.push(ask),
+                    Some(_) if to_read => {}
                     Some(_) => resting.push(ask),
                 }
             }
@@ -2339,7 +2381,7 @@ impl Runtime {
         let asking: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
         let reads: Vec<u64> = reads.into_iter().map(|(_, number)| number).collect();
         let counts = desk_thread_counts(&asking, &reads, &active, |_| true);
-        let mut bots = self.desk_bot_threads(&asking, &reads, &active, calls, newest);
+        let mut bots = self.desk_bot_threads(&asking, &reads, &active, newest);
         for row in conversations {
             if let Some(bot) = bots.iter_mut().find(|bot| bot.bot == row.bot) {
                 bot.conversation = Some(row);
@@ -2362,7 +2404,7 @@ impl Runtime {
             more: newest > 0,
             // Any thread's, a row left out of the section included (review
             // round 2, O4).
-            unread: shown.iter().copied().any(ThreadLine::unread),
+            unread: !reads.is_empty(),
             rows,
             live_rows: live.into_iter().map(|(_, row)| row).collect(),
             live_more,

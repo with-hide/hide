@@ -1711,6 +1711,62 @@ mod tests {
         assert_eq!(given(&bot), None);
     }
 
+    /// Operator report 2026-12-22: a reply that came after the question the
+    /// operator read lit the bot's green dot while no list held a line to
+    /// read, and opening the bot's room left it lit. The thread is one to
+    /// read until that reply is read, there alone, and then its question
+    /// rests again; the dot, the counts and the lists say the same at each
+    /// step, whichever way it is read.
+    #[test]
+    fn a_reply_after_a_read_question_is_a_line_to_read_as_its_bots_dot_says() {
+        use crate::agent_state::RowMark;
+        let stands = |bot: &Bot| {
+            let section = bot.runtime.snapshot.desk_threads.as_deref().unwrap();
+            let own = &section.bots[0];
+            let row = &section.rows[0];
+            assert_eq!(
+                own.unread,
+                !section.reads.is_empty(),
+                "the dot and the list"
+            );
+            assert_eq!(section.unread, own.unread);
+            assert_eq!(own.counts, section.counts);
+            assert_eq!(own.counts.reads as usize, section.reads.len());
+            (section.reads.clone(), row.mark, row.mark_read)
+        };
+        for read in [json!({"thread": 1}), json!({"bot": "hide"})] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            asked(&mut bot);
+            let question = DeskThreadAskKind::Bot {
+                line: QUESTION.into(),
+            };
+            assert_eq!(stands(&bot), (vec![], RowMark::Turn, false));
+            assert!(event(&mut bot.runtime, "desk_thread_seen", read.clone()));
+            assert_eq!(bot.resting(), std::slice::from_ref(&question));
+            assert_eq!(stands(&bot), (vec![], RowMark::Turn, true));
+
+            // Its session's letter wakes it: at work it is no line to read,
+            // its new reply is.
+            bot.letter("report", "The tests pass.");
+            let (tag, _) = bot.sends().pop().expect("the letter woke it");
+            bot.runtime.test_seat_report(SeatReport::Text {
+                tag,
+                text: "The tests pass; the merge still waits on you.".into(),
+            });
+            bot.runtime.compose_desk_threads();
+            assert_eq!(stands(&bot).0, Vec::<u64>::new());
+            ended(&mut bot.runtime, 0, tag);
+            assert_eq!(stands(&bot), (vec![1], RowMark::Done, false));
+            assert_eq!((bot.asks(), bot.resting()), (vec![], vec![]));
+            assert_eq!(bot.state(), DeskThreadState::Asking, "it still waits");
+
+            assert!(event(&mut bot.runtime, "desk_thread_seen", read));
+            assert_eq!(stands(&bot), (vec![], RowMark::Turn, true));
+            assert_eq!((bot.asks(), bot.resting()), (vec![], vec![question]));
+        }
+    }
+
     /// final.html 4, row 3: a card that waits stays in Needs You, read or
     /// not, until allowed or refused; it is no question to fold, and not on
     /// the list its bot reads.

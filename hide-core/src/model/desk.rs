@@ -3247,18 +3247,20 @@ pub struct DeskThreadsSection {
     /// they started at work that stand in neither 내 차례 nor 읽을 것
     /// (`reads`), oldest first.
     pub active: Vec<u64>,
-    /// A thread has a reply the operator has not read.
+    /// 읽을 것 holds a thread (`reads`).
     pub unread: bool,
     /// The threads' 내 차례 lines, oldest first.
     pub asks: Vec<DeskThreadAsk>,
     /// The lines the operator read, which left 내 차례 and rest in the 태스크
     /// list's 쉬는 중 (a question Hide AI read, the thread's own or a
-    /// session's), oldest first, until answered or the thread's next turn.
+    /// session's), oldest first, until answered or the thread's next turn;
+    /// none of a thread in `reads`, whose newer reply stands over it.
     pub resting: Vec<DeskThreadAsk>,
     /// The threads that hold a finished reply no window has read, each a
     /// line to read as a session's finished turn is, the thread being a
     /// session whose parent is its bot (mission-132 bot-reads): unread and
-    /// asking nothing, a finished reply over a session it started at work
+    /// asking nothing but a question the operator read before that reply, a
+    /// finished reply over a session it started at work
     /// included, by when that reply came, oldest first; 읽을 것, and the
     /// scope's `desk_reads` lists them.
     pub reads: Vec<u64>,
@@ -3282,7 +3284,8 @@ pub struct DeskBotThreads {
     pub conversation: Option<DeskThreadRow>,
     /// The latest row revision of this bot, including rows left out of a frame.
     pub rows_rev: u64,
-    /// A thread of it has a reply the operator has not read (B2).
+    /// 읽을 것 holds a thread of it (`reads`), one from outside included
+    /// (B2).
     pub unread: bool,
     /// A thread of it stands in Needs You (B2's orange dot).
     pub turn: bool,
