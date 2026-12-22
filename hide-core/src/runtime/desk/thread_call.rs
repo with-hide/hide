@@ -2470,10 +2470,9 @@ pub(super) mod tests {
     }
 
     /// The card of a question holds the answer given to it, so that message
-    /// stays; a failure after the box took a message back is no failure to
-    /// try again.
+    /// stays.
     #[test]
-    fn an_answer_to_a_card_stays_and_a_failure_after_the_take_back_says_nothing() {
+    fn a_stopped_message_that_answered_a_card_stays() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         answered_first(&mut runtime, &received);
@@ -2505,20 +2504,45 @@ pub(super) mod tests {
             Ok(json!({"back": null}))
         );
         end(&mut runtime, turn.tag, TurnOutcome::Cancelled);
+    }
 
-        let before = page(&mut runtime, 1)["items"].clone();
-        reply(&mut runtime, "잘못 보냄");
-        let wrong = sent(&received);
-        let stopped = call(&mut runtime, json!({"stop": {"thread": 1}})).unwrap();
-        taken(&mut runtime, 1, &stopped);
-        end(
-            &mut runtime,
-            wrong.tag,
-            TurnOutcome::Failed(Some("aborted".into())),
-        );
-        let read = page(&mut runtime, 1);
-        assert_eq!(read["items"], before, "no failure notice stands there");
-        assert_ne!(read["row"]["state"], "stopped");
+    /// An agent can answer a stop with an error. Whichever comes first, that
+    /// or the box's word, the message leaves and no failure stands where the
+    /// person only stopped; a failure nobody stopped is said as ever.
+    #[test]
+    fn a_failure_after_a_stop_reads_as_the_stop_and_any_other_is_said() {
+        let failed = || TurnOutcome::Failed(Some("aborted".into()));
+        for taken_first in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = started(root.path());
+            answered_first(&mut runtime, &received);
+            reply(&mut runtime, "다음");
+            let next = sent(&received);
+            end(&mut runtime, next.tag, TurnOutcome::Done);
+            let before = page(&mut runtime, 1)["items"].clone();
+
+            reply(&mut runtime, "잘못 보냄");
+            let wrong = sent(&received);
+            let stopped = call(&mut runtime, json!({"stop": {"thread": 1}})).unwrap();
+            if taken_first {
+                taken(&mut runtime, 1, &stopped);
+                end(&mut runtime, wrong.tag, failed());
+            } else {
+                end(&mut runtime, wrong.tag, failed());
+                taken(&mut runtime, 1, &stopped);
+            }
+            let read = page(&mut runtime, 1);
+            assert_eq!(read["items"], before, "taken first: {taken_first}");
+            assert_ne!(read["row"]["state"], "stopped");
+
+            reply(&mut runtime, "진짜 실패");
+            let real = sent(&received);
+            end(&mut runtime, real.tag, failed());
+            let read = page(&mut runtime, 1);
+            let last = read["items"].as_array().unwrap().last().unwrap().clone();
+            assert_eq!(last["notice"], "turn_failed", "{last}");
+            assert_eq!(read["row"]["state"], "stopped");
+        }
     }
 
     /// A first post with a message waiting behind it names the thread that

@@ -2467,8 +2467,8 @@ impl Runtime {
             .get(seat)
             .and_then(|seat| seat.turn.as_ref())
             .is_some_and(|turn| turn.own);
-        // A failure after its message went back to the box has nothing left
-        // to try again: the turn ended as stopped.
+        // An agent that answers a stop with an error failed at nothing the
+        // person asked for: a turn ■ was pressed on ended as stopped.
         let outcome = match outcome {
             TurnOutcome::Failed(_)
                 if self
@@ -2476,7 +2476,7 @@ impl Runtime {
                     .seats
                     .get(seat)
                     .and_then(|seat| seat.turn.as_ref())
-                    .is_some_and(|turn| self.desk_given_back_taken(turn)) =>
+                    .is_some_and(|turn| turn.stopping) =>
             {
                 TurnOutcome::Cancelled
             }
