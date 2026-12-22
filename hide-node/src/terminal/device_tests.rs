@@ -960,6 +960,61 @@ fn a_device_node_hands_a_marked_line_to_its_holder_as_a_paste() {
     assert_eq!(pane.next_write(), ("input", b"k".to_vec()));
 }
 
+/// A screen's wheels and keys over a device's pane go down its link in the
+/// order they were sent, and the device's node keeps a wheel turned before the
+/// pane's session is open as this machine's node does: joined, and written in
+/// its place among the keys once the session opens.
+#[test]
+fn a_wheel_over_a_devices_pane_before_its_attach_is_written_when_it_opens() {
+    let (proxy, link, _heard) = proxy();
+    link.release();
+    let wheel = |lines| {
+        proxy.control(TerminalControl::Scroll {
+            pane: "w1:p1".into(),
+            lines,
+            column: Some(1),
+            row: Some(1),
+            modifiers: 0,
+        })
+    };
+    proxy.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: None,
+        manual: false,
+    });
+    wheel(3);
+    wheel(2);
+    type_keys(&proxy, "w1:p1".into(), b"k".to_vec(), 1);
+    proxy.control(TerminalControl::Resize {
+        pane: "w1:p1".into(),
+        size: SIZE,
+    });
+    link.wait_for_lines(|lines| {
+        matches!(
+            lines.last(),
+            Some(TerminalDown::Control {
+                control: TerminalControl::Resize { .. }
+            })
+        )
+    });
+    let (node, opened) = node();
+    for line in link.written.lock().unwrap().iter() {
+        node.line(line.trim_ascii_end());
+    }
+    let pane = opened.recv_timeout(WAIT).expect("the pane attached");
+    let first = loop {
+        let line = pane.next_line();
+        if line["type"] != "terminal.resize" {
+            break line;
+        }
+    };
+    assert_eq!(
+        (&first["type"], &first["lines"]),
+        (&json!("terminal.scroll"), &json!(5))
+    );
+    assert_eq!(pane.next_input(), b"k");
+}
+
 /// The controls, views and redraws waiting for a device's link are capped
 /// (principle 15): with the link stalled, views past the count stop the
 /// queue growing, drop what waited, refuse later keys with a reason, and
