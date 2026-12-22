@@ -6348,7 +6348,11 @@ fn hex_decode(value: &str) -> Option<Vec<u8>> {
 }
 
 /// Makes the database file private before SQLite first opens it, so there
-/// is no moment it is readable by another account.
+/// is no moment it is readable by another account. The journal files beside
+/// it wait for this open's own connection ([`enforce_database_permissions`]):
+/// until then the last other connection to close removes them, and one found
+/// here could be gone, or going, by the time it is narrowed
+/// (with-hide/hide#4072).
 fn prepare_database_file(path: &Path) -> Result<(), MemoryError> {
     match hide_platform::fs::private::create_new_file(path) {
         Ok(_) => {}
@@ -6360,29 +6364,33 @@ fn prepare_database_file(path: &Path) -> Result<(), MemoryError> {
             )));
         }
     }
-    enforce_database_permissions(path)
+    restrict_database_file(path)
 }
 
 /// The database and the journal files SQLite made beside it are the
-/// account's alone.
+/// account's alone. Asked while this process has the database open, which
+/// keeps the journal files there.
 fn enforce_database_permissions(path: &Path) -> Result<(), MemoryError> {
     for candidate in [
         path.to_path_buf(),
         PathBuf::from(format!("{}-wal", path.display())),
         PathBuf::from(format!("{}-shm", path.display())),
     ] {
-        if !candidate.exists() {
-            continue;
+        if candidate.exists() {
+            restrict_database_file(&candidate)?;
         }
-        hide_platform::fs::private::restrict_to_owner(&candidate).map_err(|error| {
-            MemoryError::InvalidState(format!(
-                "database_permissions:{}:{}",
-                candidate.display(),
-                error.kind()
-            ))
-        })?;
     }
     Ok(())
+}
+
+fn restrict_database_file(path: &Path) -> Result<(), MemoryError> {
+    hide_platform::fs::private::restrict_to_owner(path).map_err(|error| {
+        MemoryError::InvalidState(format!(
+            "database_permissions:{}:{}",
+            path.display(),
+            error.kind()
+        ))
+    })
 }
 
 #[cfg(test)]
