@@ -412,8 +412,10 @@ describe("a bot's lasting conversation", () => {
       await press(CENTRE + " [data-desk-composer-stop]");
       expect(calls.made).toContainEqual({ stop: { thread: TALK } });
       await type(CENTRE, "다음");
-      await act(async () => finish({ ok: true, value: { back: { text: "처음", mentions: [], kept: [{ name: "a.md", bytes: 1, path: "/p/a.md" }] } } }));
+      expect(calls.made.some((call) => "stop_taken" in (call as DeskThreadCall))).toBe(false);
+      await act(async () => finish({ ok: true, value: { back: { text: "처음", mentions: [], kept: [{ name: "a.md", bytes: 1, path: "/p/a.md" }] }, item: 5 } }));
       expect(box(botBox(BOT))?.draft.text).toBe("처음\n다음");
+      expect(calls.made, "the core hears the box holds them").toContainEqual({ stop_taken: { thread: TALK, item: 5 } });
       expect(find(CENTRE + " [data-desk-attachment-remove='a.md']")).not.toBeNull();
       expect(box(threadBox(7))?.draft.text).toBe("답글");
     });
@@ -429,11 +431,29 @@ describe("a bot's lasting conversation", () => {
       await press("[data-desk-line='7'] [data-desk-line-open]");
       await draw([], { 7: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
       const answer = calls.answer;
-      calls.answer = (call) => ("stop" in (call as DeskThreadCall) ? { ok: true, value: { back: { text: "잘못 보냄", mentions: [], kept: [] }, thread_gone: true } } : answer(call));
+      calls.answer = (call) => ("stop" in (call as DeskThreadCall) ? { ok: true, value: { back: { text: "잘못 보냄", mentions: [], kept: [] }, item: 1, thread_leaves: true } } : answer(call));
+      await act(async () => {
+        useUiStore.getState().setDeskBox(threadBox(7), { draft: { text: "이어 쓰던 말", mentions: [] }, kept: [{ name: "b.md", bytes: 1, path: "/p/b.md" }] });
+        useUiStore.getState().setDeskBox(key, { draft: { text: "먼저 있던 말", mentions: [] } });
+      });
       await press(`${SIDE} [data-desk-composer-stop]`);
-      expect(box(key)?.draft.text).toBe("잘못 보냄");
+      // What the leaving thread's own box held follows its words, before what stood there.
+      expect(box(key)?.draft.text).toBe("잘못 보냄\n이어 쓰던 말\n먼저 있던 말");
+      expect(box(key)?.kept.map((file) => file.name)).toEqual(["b.md"]);
       expect(box(threadBox(7))).toBeUndefined();
       expect([useUiStore.getState().deskRoom.thread, useUiStore.getState().deskRoom.start]).toEqual([null, start]);
+    });
+
+    it("puts nothing in the box and tells the core nothing when the answer to ■ was lost", async () => {
+      rows = [row(7, "첫 장면 정하기", { state: "thinking", mark: "going" })];
+      await open();
+      await press("[data-desk-line='7'] [data-desk-line-open]");
+      await draw([], { 7: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+      const answer = calls.answer;
+      calls.answer = (call) => ("stop" in (call as DeskThreadCall) ? { ok: false, code: "socket_closed" } : answer(call));
+      await press(`${SIDE} [data-desk-composer-stop]`);
+      expect(box(threadBox(7))).toBeUndefined();
+      expect(calls.made.some((call) => "stop_taken" in (call as DeskThreadCall))).toBe(false);
     });
 
     it("stops a running thread from its dimmed box without taking the cursor there", async () => {

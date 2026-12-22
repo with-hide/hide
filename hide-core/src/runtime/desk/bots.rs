@@ -1342,6 +1342,9 @@ impl Runtime {
         let joined: Vec<u64> = numbers.iter().copied().chain(guests).collect();
         let numbers = joined.as_slice();
         self.desk_away_gone(numbers);
+        for number in numbers {
+            self.desk.given_back.remove(number);
+        }
         let seats: Vec<(usize, bool)> = self
             .desk
             .seats
