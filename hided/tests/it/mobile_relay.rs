@@ -455,9 +455,11 @@ async fn a_phone_revoked_while_away_is_refused_when_it_dials_and_then_the_link_g
     let code = state(&mut window, |s| s["qr"].is_string()).await;
     let qr = PairingQr::decode(code["qr"].as_str().unwrap()).unwrap();
     let mut away = Phone::open_at(&url, &qr, &[]).await;
+    // It confirms what it reads, as the app does: the first lists sent all at
+    // once to a phone that does not can pass the relay's eight envelopes.
     send_phone(
         &mut away,
-        json!({"client_kind":"phone","pair":qr.code,"name":"iPhone"}),
+        json!({"client_kind":"phone","pair":qr.code,"name":"iPhone","acks":true}),
     )
     .await;
     let paired = next_frame(&mut away).await.unwrap();
