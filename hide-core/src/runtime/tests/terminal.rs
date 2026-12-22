@@ -63,6 +63,33 @@ fn the_answer_to_an_attach_the_core_asked_for_is_kept_before_a_layout_holds_the_
     assert!(!runtime.request_terminal_control("w1:p9"));
 }
 
+/// with-hide/hide#4332: a machine's first pane is attached by its holder's
+/// start before any layout is read. A session read from before the pane was
+/// made lands between its node's two reports, and the core still asks for the
+/// attach once a layout lists the pane.
+#[test]
+fn a_first_pane_reported_around_a_session_without_it_is_attached_once_listed() {
+    let checkout_path = "/private/tmp/hide-first-pane";
+    let (mut runtime, _) = live_tab_order_runtime(checkout_path);
+    let terminals = record_terminals(&mut runtime);
+    let tab = ["w-order:t1"];
+    let before_it = serde_json::from_value(serde_json::json!({"agents": []})).unwrap();
+    report_terminal(&mut runtime, "w-order:t1:p", terminal_state("starting", 1));
+    runtime.ingest_session(Ok(before_it));
+    report_terminal(
+        &mut runtime,
+        "w-order:t1:p",
+        terminal_state("controlling", 1),
+    );
+    runtime.ingest_session(Ok(tab_order_payload(
+        checkout_path,
+        &tab,
+        &tab,
+        "w-order:t1",
+    )));
+    assert_eq!(terminals.attaches(), [("w-order:t1:p".to_owned(), false)]);
+}
+
 /// with-hide/hide-private#464: a project's creation reads the engine's session
 /// itself and shows the new pane before the event stream does. A session the
 /// stream publishes without that pane yet (its workspace held back while its

@@ -1757,10 +1757,19 @@ impl Runtime {
                 // asked for is kept even before a layout holds the pane: the
                 // core's own engine can make a pane's session ready before
                 // the session read that lists it, and its node reports an
-                // unchanged state only once.
-                if !self.pane_still_terminal(&pane)
-                    && !self.terminal_attach_requested.contains(&pane)
-                {
+                // unchanged state only once. A machine whose first pane is
+                // just made has no layout at all, and that lists none either:
+                // kept then, the state was forgotten by a session read before
+                // the pane was made, and the rest of the report, still on its
+                // way, said the pane was attached once its node had let it
+                // go, so the terminal stayed blank and took no key
+                // (with-hide/hide#4332).
+                let listed = if self.snapshot.pane_layouts.is_empty() {
+                    self.projects_terminal_pane(&pane)
+                } else {
+                    self.pane_still_terminal(&pane)
+                };
+                if !listed && !self.terminal_attach_requested.contains(&pane) {
                     return false;
                 }
                 if state.state == "closing" && !self.close_operation_holds_pane(&pane) {
@@ -1908,15 +1917,18 @@ impl Runtime {
     /// device's pane.
     pub(super) fn pane_still_terminal(&self, pane: &str) -> bool {
         if crate::address::is_device_scoped(pane) {
-            return self
-                .snapshot
-                .terminal
-                .panes
-                .iter()
-                .any(|projected| projected.pane_id == pane);
+            return self.projects_terminal_pane(pane);
         }
         self.snapshot.pane_layouts.is_empty()
             || self.layout_holding_pane(pane).is_some()
             || self.input_requests.awaits_layout(pane)
+    }
+
+    fn projects_terminal_pane(&self, pane: &str) -> bool {
+        self.snapshot
+            .terminal
+            .panes
+            .iter()
+            .any(|projected| projected.pane_id == pane)
     }
 }
