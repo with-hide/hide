@@ -2435,7 +2435,7 @@ mod tests {
             let started = now_ms();
             lister.list(&mut store, &node);
             assert_eq!(node.last_since(), stuck - LIST_OVERLAP_MS);
-            assert_eq!(node.take_read(), [read.clone()]);
+            assert_eq!(node.take_read(), [read]);
             let (listed, held) = listed_times(&store, device);
             assert!(listed.unwrap() >= started, "{device:?}");
             assert_eq!(held, Some(refused_at), "{device:?}");
