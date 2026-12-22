@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::automation_posts::{ROOM, automations, book, core, later, records, show};
 use super::seat::{EndCause, SeatOrder, TurnEnd, TurnOutcome};
-use super::tests::{event, opened_in, stop};
-use super::thread_call::tests::{call as thread_call, started};
+use super::tests::{event, opened_in, runtime, stop};
+use super::thread_call::tests::call as thread_call;
 use super::worker::Order;
 use super::{OpenError, Report, SeatReport};
 use crate::automations::{Outcome, RunState};
@@ -510,7 +510,11 @@ impl Machine<'_> {
     fn step(&mut self) {
         let at = self.pick(20);
         let thread = json!({"thread": self.work.thread});
-        eprintln!("step {at}");
+        let (turn, going) = (self.turn_s_run(), self.going());
+        eprintln!(
+            "step {at}, turn {}, of {turn:?}, going {going:?}",
+            self.turn.is_some()
+        );
         match at {
             0..=3 => {
                 let ids = self.ids();
@@ -683,20 +687,26 @@ impl Machine<'_> {
         self.work.runtime.snapshot_delta_payload(0);
     }
 
+    /// Hide reads the threads and then the automations' book, and only then
+    /// starts what sends messages (`handle.rs`).
     fn hide_starts_again(&mut self) {
         self.turn_ends(Ended::Failed);
         let automations = self.work.runtime.automation_book();
         self.work.runtime.desk.threads.test_saved();
-        let (runtime, received) = started(self.root);
-        self.work.runtime = runtime;
-        self.work.received = received;
-        self.work.runtime.desk.stored.settings.threads_cap = Some(2);
+        let (mut runtime, received) = runtime(self.root);
+        let mut desk = crate::desk::restore(&self.root.join("state"));
+        desk.stored.settings.enabled = true;
+        desk.stored.settings.threads_cap = Some(2);
+        runtime.install_desk_store(desk);
         let stored = crate::automations::Stored {
             automations,
             ..Default::default()
         };
-        book(&mut self.work.runtime, self.root, stored);
-        self.work.runtime.snapshot_delta_payload(0);
+        book(&mut runtime, self.root, stored);
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        runtime.snapshot_delta_payload(0);
+        self.work.runtime = runtime;
+        self.work.received = received;
     }
 
     /// The run whose own message began the turn under way.
@@ -775,8 +785,23 @@ impl Machine<'_> {
 /// order runs, the operator, failures and starts of Hide come in.
 #[test]
 fn runs_that_share_a_thread_keep_apart_in_any_order() {
+    let mut broke = Vec::new();
     for seed in SEEDS {
         eprintln!("seed {seed}");
+        let one = std::panic::catch_unwind(|| drive(seed));
+        if let Err(why) = one {
+            let why = why
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| why.downcast_ref::<&str>().map(|why| (*why).to_owned()));
+            broke.push((seed, why));
+        }
+    }
+    assert!(broke.is_empty(), "BROKE {broke:#?}");
+}
+
+fn drive(seed: u64) {
+    {
         let root = tempfile::tempdir().unwrap();
         let (mut work, first) = Work::new(root.path());
         let grant = work.open(&first);
