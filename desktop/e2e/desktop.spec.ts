@@ -537,14 +537,15 @@ test("uncaught: an exception and a rejection nothing in the host caught go to it
   }, secret);
   // What a test evaluates waits for the host's current work, so it never runs in the middle of it and leaves an
   // exception of its own here (`inLoopTurn`, fixture.ts).
-  const busy = app.evaluate(() => {
-    const state = globalThis as { hostBusy?: boolean };
-    state.hostBusy = true;
-    for (const until = Date.now() + 500; Date.now() < until; ); // wait-ok: the host busy in one turn while the next evaluation arrives
-    state.hostBusy = false;
-  });
-  expect(await app.evaluate(() => (globalThis as { hostBusy?: boolean }).hostBusy)).toBe(false);
-  await busy;
+  type Work = { hostWork?: "busy" | "done" };
+  await app.evaluate(() => void setTimeout(() => {
+    (globalThis as Work).hostWork = "busy";
+    for (const until = Date.now() + 500; Date.now() < until; ); // wait-ok: the host's own work, long enough for an evaluation to arrive in it
+    (globalThis as Work).hostWork = "done";
+  }, 50));
+  const seen = new Set<string>();
+  await expect.poll(async () => { const work = await app!.evaluate(() => (globalThis as Work).hostWork ?? "not started"); seen.add(work); return work; }, { intervals: [20] }).toBe("done");
+  expect([...seen]).not.toContain("busy");
   const uncaught = () => hostLog(run.env).filter((line) => line.event === "host.uncaught");
   await expect.poll(() => uncaught().map((line) => line.kind).sort()).toEqual(["uncaughtException", "unhandledRejection"]);
   const exception = uncaught().find((line) => line.kind === "uncaughtException")!;
