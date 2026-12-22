@@ -4,16 +4,6 @@ use hide_node_link::terminal::{
 
 use super::*;
 
-/// A wheel carries the pointer's cell and modifiers because the engine uses them
-/// when the application tracks the mouse. Coordinates are zero-based.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct ScrollRequest {
-    pub(crate) lines: i32,
-    pub(crate) column: Option<u16>,
-    pub(crate) row: Option<u16>,
-    pub(crate) modifiers: u8,
-}
-
 /// What the nodes were last told about the panes on screen, the agents
 /// asleep and the panes closing; each is sent again only when it changes.
 #[derive(Debug, Default)]
@@ -319,7 +309,6 @@ impl Runtime {
                 .control(TerminalControl::Forget { pane: pane_id });
         }
         self.reconcile_attachment_target();
-        self.wheel_before_attach.retain(|pane_id, _| keep(pane_id));
         self.terminal_sizes.retain(|pane_id, _| keep(pane_id));
         let tabs: HashSet<&str> = self
             .snapshot
@@ -348,7 +337,6 @@ impl Runtime {
     pub(super) fn terminal_state_len(&self) -> usize {
         self.terminal_states.len()
             + self.terminal_sizes.len()
-            + self.wheel_before_attach.len()
             + self.panes_closing.len()
             + self.failed_pane_retries.len()
             + self.failed_pane_retry_errors.len()
@@ -625,9 +613,9 @@ impl Runtime {
 
     /// Stores what a pane search found and moves the viewport to the match.
     ///
-    /// The scroll goes through the same router the wheel uses, because the engine
-    /// owns the pane's history and answers a viewport move with a fresh frame
-    /// whichever way this client reaches it.
+    /// The scroll is the wheel's own control, because the pane's holder owns
+    /// its history and answers a viewport move with a fresh frame whoever asks
+    /// for it; its node holds one for a pane still attaching.
     pub fn ingest_pane_find(
         &mut self,
         pane_id: &str,
@@ -657,13 +645,13 @@ impl Runtime {
         self.snapshot.find = next;
         if let Some((direction, lines)) = outcome.scroll {
             let lines = i32::from(lines) * if direction == "up" { 1 } else { -1 };
-            return self.scroll_pane(
-                pane_id,
-                ScrollRequest {
-                    lines,
-                    ..Default::default()
-                },
-            ) || changed;
+            self.terminals.control(TerminalControl::Scroll {
+                pane: pane_id.to_owned(),
+                lines,
+                column: None,
+                row: None,
+                modifiers: 0,
+            });
         }
         changed
     }
@@ -806,68 +794,6 @@ impl Runtime {
             .filter_map(|remote| remote.session.as_ref())
             .flat_map(|session| session.agents.iter());
         self.snapshot.navigator.agents.iter().chain(devices)
-    }
-    /// Moves a pane's view by a wheel's signed lines (positive shows older
-    /// lines), and whether that changed the snapshot.
-    ///
-    /// A controlled pane's session writes `terminal.scroll`, which the pane's
-    /// holder routes to the program's mouse handling or the history; the node
-    /// writes it. A pane with no session yet keeps the lines for its first
-    /// frame. Every scroll producer comes through here, so none of them drops
-    /// a wheel.
-    pub(super) fn scroll_pane(&mut self, pane_id: &str, request: ScrollRequest) -> bool {
-        if request.lines == 0 {
-            return false;
-        }
-        match self
-            .terminal_states
-            .get(pane_id)
-            .map(|state| state.state.as_str())
-        {
-            Some("controlling") => {
-                self.terminals.control(TerminalControl::Scroll {
-                    pane: pane_id.to_owned(),
-                    lines: request.lines,
-                    column: request.column,
-                    row: request.row,
-                    modifiers: request.modifiers,
-                });
-                false
-            }
-            _ => {
-                let first = !self.wheel_before_attach.contains_key(pane_id);
-                let pending = self
-                    .wheel_before_attach
-                    .entry(pane_id.to_owned())
-                    .or_insert(0);
-                *pending = pending.saturating_add(request.lines);
-                if first {
-                    self.push_diagnostic(
-                        "terminal.scroll_deferred",
-                        format!(
-                            "Pane {pane_id} was scrolled before its terminal attached; the wheel is sent with its first frame"
-                        ),
-                    );
-                }
-                first
-            }
-        }
-    }
-    /// Sends the wheel a pane held while it had no session, now that its
-    /// first frame shows which mode it attached in.
-    fn release_wheel_before_attach(&mut self, pane_id: &str) {
-        if self.wheel_before_attach.is_empty() {
-            return;
-        }
-        if let Some(lines) = self.wheel_before_attach.remove(pane_id) {
-            self.scroll_pane(
-                pane_id,
-                ScrollRequest {
-                    lines,
-                    ..Default::default()
-                },
-            );
-        }
     }
     /// Where a pane's socket requests go: this machine's engine, or the
     /// device's engine under the id that the engine knows the pane by. The error is
@@ -1701,8 +1627,7 @@ impl Runtime {
             // start while no layout the core had read held it (a Hide Bot
             // thread's spawn), so the core dropped that one report
             // (`ingest_terminal_report`) and holds it neither attached nor
-            // released, which would leave its wheel held for a frame that
-            // never comes (`scroll_pane`). The node answers an attach with
+            // released. The node answers an attach with
             // the pane's state, an unchanged one too. A tab's panes attach by
             // their layout (`request_terminal_control`).
             let before = self.terminal_intents.shown.iter().collect::<HashSet<_>>();
@@ -1833,10 +1758,6 @@ impl Runtime {
                 self.sync_transport_projection(&pane);
                 true
             }
-            TerminalReport::FirstFrame { pane, .. } => {
-                self.release_wheel_before_attach(&pane);
-                false
-            }
             TerminalReport::FrameShown { pane, at_unix_ms } => {
                 let age = unix_milliseconds().saturating_sub(at_unix_ms);
                 let at = Instant::now()
@@ -1956,41 +1877,4 @@ impl Runtime {
             || self.layout_holding_pane(pane).is_some()
             || self.input_requests.awaits_layout(pane)
     }
-    /// Sends a pointer event to a controlled pane's holder, which reports it
-    /// in the program's mouse mode or drops it when the program tracks none,
-    /// as a native terminal does. A pane with no session, or one closing, has
-    /// no program to tell: a pointer event is a gesture of the moment, never
-    /// kept for later.
-    pub(super) fn mouse_pane(&mut self, request: MouseRequest) {
-        let controlling = self
-            .terminal_states
-            .get(&request.pane_id)
-            .is_some_and(|state| state.state == "controlling");
-        if !controlling || self.close_operation_holds_pane(&request.pane_id) {
-            return;
-        }
-        self.terminals.control(TerminalControl::Mouse {
-            pane: request.pane_id,
-            action: request.action,
-            button: request.button,
-            column: request.column,
-            row: request.row,
-            modifiers: request.modifiers,
-            outside: request.outside,
-        });
-    }
-}
-
-/// A pointer event over a pane's zero-based cell (`terminal_mouse`).
-pub(super) struct MouseRequest {
-    pub(super) pane_id: String,
-    pub(super) action: hide_node_link::terminal::MouseAction,
-    pub(super) button: Option<hide_node_link::terminal::MouseButton>,
-    pub(super) column: u16,
-    pub(super) row: u16,
-    /// crossterm's bitset, as `terminal_scroll` carries it.
-    pub(super) modifiers: u8,
-    /// The cell under the pointer when a held button dragged it past the
-    /// grid's edge; `column` and `row` then name the grid's nearest cell.
-    pub(super) outside: Option<(i32, i32)>,
 }

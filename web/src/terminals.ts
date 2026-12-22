@@ -9,8 +9,9 @@
 // it (`retainTerminals`), never on a tab switch.
 //
 // The wheel is the engine's too (PRD S2 B19): the pane has no local scrollback,
-// so a wheel batch becomes one `terminal_scroll` per animation frame and the
-// core answers with the viewport it now shows.
+// so a wheel batch becomes one `terminal_scroll` per animation frame, which
+// goes to the pane's node beside the core, and the pane's holder answers with
+// the viewport it now shows.
 //
 // A pointer gesture follows the routing policy (PRD S2 B20), as a native
 // terminal routes it: a program that takes the pointer (the holder says so,
@@ -244,7 +245,7 @@ export function mountTerminalPreview(paneId: string, host: HTMLElement): boolean
 /** Keys that end nothing by themselves: the chord they begin may be Copy. */
 const MODIFIER_KEYS = new Set(["Meta", "Control", "Shift", "Alt", "AltGraph", "CapsLock", "Fn", "OS"]);
 
-/** The most lines one `terminal_scroll` carries (the core reads a u16). */
+/** The most lines one `terminal_scroll` carries (hided reads a u16). */
 const SCROLL_LINES_MAX = 65535;
 
 let parking: HTMLDivElement | null = null;

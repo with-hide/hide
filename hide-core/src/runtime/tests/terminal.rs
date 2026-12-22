@@ -302,55 +302,6 @@ fn runtime_owner_conflict_observes_ignores_stale_delivery_and_reconnects_once() 
     );
 }
 
-fn wheel_event(pane_id: &str, direction: &str, lines: u16) -> Vec<u8> {
-    serde_json::to_vec(&serde_json::json!({
-        "schema_version": SCHEMA_VERSION,
-        "kind": "terminal_scroll",
-        "payload": {"pane_id": pane_id, "direction": direction, "lines": lines}
-    }))
-    .expect("scroll event")
-}
-
-/// B2. A wheel that arrives before the pane has a session (its view has not
-/// reported a size, or the attach is still starting after a tab switch) is
-/// kept, said once, and sent with the pane's first frame through the mode it
-/// attached in; a burst is one summed scroll, not one per wheel.
-#[test]
-fn a_wheel_before_the_attach_is_sent_with_the_first_frame() {
-    let mut runtime = runtime();
-    let terminals = record_terminals(&mut runtime);
-    let pane = "w1:p1";
-    assert!(runtime.dispatch_json(&wheel_event(pane, "up", 3)));
-    for _ in 0..20 {
-        runtime.dispatch_json(&wheel_event(pane, "up", 3));
-    }
-    runtime.dispatch_json(&wheel_event(pane, "down", 3));
-    let deferred = runtime
-        .snapshot()
-        .status
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.kind == "terminal.scroll_deferred")
-        .count();
-    assert_eq!(deferred, 1, "a wheel burst filled the diagnostics list");
-
-    report_terminal(&mut runtime, pane, terminal_state("controlling", 1));
-    runtime.ingest_terminal_reports(vec![TerminalReport::FirstFrame {
-        pane: pane.to_owned(),
-        generation: 1,
-    }]);
-    let scrolls = terminals
-        .take()
-        .into_iter()
-        .filter_map(|control| match control {
-            TerminalControl::Scroll { pane, lines, .. } => Some((pane, lines)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(scrolls, [(pane.to_owned(), 60)]);
-    assert!(runtime.wheel_before_attach.is_empty());
-}
-
 /// B6. A device pane is searched through that device's engine under the id
 /// that the engine knows it by; a device that is not connected answers the reason
 /// in the find bar instead of searching this machine.
@@ -431,14 +382,12 @@ fn retiring_a_pane_clears_every_pane_keyed_terminal_state() {
         .insert(pane.into(), terminal_state("controlling", 7));
     runtime.terminal_sizes.insert(pane.into(), (80, 24));
     runtime.floor_reports.note(pane, Some(floor_report(1000.0)));
-    runtime.wheel_before_attach.insert(pane.into(), 3);
     runtime.panes_closing.insert(pane.into());
 
     assert!(runtime.retain_terminal_pane_state(|known| known != pane));
     assert!(!runtime.terminal_states.contains_key(pane));
     assert!(!runtime.terminal_sizes.contains_key(pane));
     assert!(!runtime.floor_reports.holds(pane));
-    assert!(!runtime.wheel_before_attach.contains_key(pane));
     assert!(!runtime.panes_closing.contains(pane));
     // Its node forgets it too, so an id the engine reuses starts clean.
     assert_eq!(

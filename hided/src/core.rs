@@ -3138,6 +3138,23 @@ impl CoreHandle {
         )
         .unwrap()
     }
+
+    /// Keeps the owner thread busy until the answered sender is dropped, as
+    /// long work there does, with every screen told of a change it has to
+    /// read from it.
+    pub(crate) fn hold_owner(&self) -> Sender<()> {
+        let (release, released) = mpsc::channel::<()>();
+        let (holding, held) = mpsc::channel();
+        self.commands
+            .send(Command::OnOwner(Box::new(move |_| {
+                holding.send(()).unwrap();
+                let _ = released.recv();
+            })))
+            .unwrap();
+        held.recv().unwrap();
+        self.notify.send(()).unwrap();
+        release
+    }
 }
 
 /// The runtime's part of a `hide session` command.
