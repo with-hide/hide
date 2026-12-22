@@ -93,7 +93,8 @@ An admitted mutation is committed to the file, with SQLite WAL and full synchron
 The store writes only when a batch of up to 32 admitted requests changed what it holds, and then only the rows that differ from what the file holds, found by comparing each record by id, in one transaction; an unchanged pass, such as a watch tick that moved nothing, writes nothing.
 A failed write answers each request of its batch `ledger_unavailable` and logs `ledger.write_failed` with the ids of the records it was to put or take away (B29); a write SQLite refused leaves the file as it was.
 A failed commit may or may not have kept the rows, so the store closes the file, opens it again as a start does and goes on from the ledger it holds (`worker::reread`, `ledger.reread` in the log), never from the memory the commit left in doubt; the same command sent again is then one letter whichever it was.
-While the file cannot be read, every letter command and bell is refused `ledger_unavailable`, and the store tries it again every second, so letters go again once the disk is back, with no restart.
+While the file cannot be read, every letter command and bell is refused `ledger_unavailable`, and the store's own pass tries it again, at most once a second, so letters go again once the disk is back, with no restart; a file that is gone or empty is waited for, never made again.
+The log tells a new reason (`ledger.unread`) and the read that ends it, and an upkeep that fails the same way on every pass once.
 The file's page cap sits above everything the size limit below lets through, so it only stops a write that limit did not bound, which then fails as any failed write does.
 
 The first start of a build with the store imports `delivery-ledger.json`, where builds before it kept the ledger (`hide_kit::layout::delivery_ledger`), in the one transaction that makes the tables (D-08, D-20).

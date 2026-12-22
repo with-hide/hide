@@ -1428,9 +1428,12 @@ fn run(
         );
     }
     let mut maintenance_at = 0;
-    // When the file whose last commit is in doubt is read again
-    // ([`reread`]), until it was; none while the file is known.
-    let mut reread_at: Option<u64> = None;
+    // The file whose last commit is in doubt, until it was read again
+    // ([`reread`]); none while the file is known.
+    let mut unread: Option<Unread> = None;
+    // The failure the log last told, until a change is saved: a disk that
+    // stays full fails the same upkeep every pass, and is told once.
+    let mut told: Option<Value> = None;
     // Remembers the ledger's capacity watermark `(agents, ended_agents,
     // letters, open_letters, spawns)` when observed registration hit either
     // `AGENT_LIMIT` or the 16 MiB `FILE_LIMIT`, so neither idle maintenance
@@ -1453,8 +1456,8 @@ fn run(
         let Some(runtime) = runtime.upgrade() else {
             break;
         };
-        if reread_at.is_some_and(|at| now() >= at) {
-            reread_at = reread(&mut store, &path, &runtime, &notifier);
+        if let Some(earlier) = unread.take_if(|unread| now() >= unread.again_at) {
+            unread = reread(&mut store, &path, &runtime, &notifier, Some(earlier));
         }
         let state = runtime
             .lock()
@@ -1567,19 +1570,25 @@ fn run(
         transitions |= upkept.any();
         let changed = fits.is_some();
         let candidate = Arc::new(candidate);
+        let known = told.as_ref().filter(|_| batch.is_empty());
         let mut saved = match (fits, &mut store) {
             (None, _) => Ok(()),
             (Some(Err(code)), _) => Err(ledger::SaveError::Validation(code)),
             (Some(Ok(())), Err(code)) => Err(ledger::SaveError::Validation(code.clone())),
-            (Some(Ok(())), Ok((file, kept))) => keep(file, kept, &candidate, &mut write),
+            (Some(Ok(())), Ok((file, kept))) => keep(file, kept, &candidate, known, &mut write),
         };
         if let Err(error) = &saved {
-            crate::diagnostic!(json!({"component":"delivery","kind":"ledger.save_failed",
-                    "code":error.code(),"persistence":error.diagnostic(),
-                    "requests":batch.len()}));
-            if error.uncertain() {
-                reread_at = reread(&mut store, &path, &runtime, &notifier);
+            let failure = error.diagnostic();
+            if known != Some(&failure) {
+                crate::diagnostic!(json!({"component":"delivery","kind":"ledger.save_failed",
+                    "code":error.code(),"persistence":failure,"requests":batch.len()}));
             }
+            told = Some(failure);
+            if error.uncertain() {
+                unread = reread(&mut store, &path, &runtime, &notifier, None);
+            }
+        } else if changed {
+            told = None;
         }
         if saved.is_ok() {
             if changed {
@@ -1677,34 +1686,52 @@ fn run(
     }
 }
 
+/// A file [`reread`] could not read: when it is tried again, and why not now.
+struct Unread {
+    again_at: u64,
+    why: String,
+}
+
 /// Reads the file again after a commit that may or may not have kept its
 /// rows, and publishes the ledger it holds, so letters go on from what the
 /// disk kept and never from the memory the commit left in doubt. While it
-/// cannot be read the core has no ledger, and the time to try again is
-/// answered.
+/// cannot be read the core has no ledger, and a later pass of the store tries
+/// it again; the log tells each new reason and the read that ends them.
 fn reread(
     store: &mut Result<(LedgerStore, Arc<Ledger>), String>,
     path: &std::path::Path,
     runtime: &Mutex<Runtime>,
     notifier: &ChangeNotifier,
-) -> Option<u64> {
+    earlier: Option<Unread>,
+) -> Option<Unread> {
     // The connection that failed closes first: its view of the file is the
     // one in doubt.
     *store = Err("ledger_unavailable".into());
-    *store = LedgerStore::open(path).map(|(file, held, _)| (file, Arc::new(held)));
-    let held = store.as_ref().ok().map(|(_, held)| Arc::clone(held));
-    let index = held
-        .as_deref()
-        .map(|held| Arc::new(super::correspondence::Correspondence::of(held)));
-    let mut guard = runtime.lock().ok()?;
-    let (Some(held), Some(index)) = (held, index) else {
-        guard.invalidate_delivery();
-        return Some(now().saturating_add(REREAD_MS));
+    let held = match LedgerStore::reopen(path) {
+        Ok((file, held)) => {
+            let held = Arc::new(held);
+            *store = Ok((file, Arc::clone(&held)));
+            held
+        }
+        Err(why) => {
+            if earlier.is_none_or(|earlier| earlier.why != why) {
+                crate::diagnostic!(json!({"component":"delivery","kind":"ledger.unread",
+                    "why":why}));
+            }
+            runtime.lock().ok()?.invalidate_delivery();
+            let again_at = now().saturating_add(REREAD_MS);
+            return Some(Unread { again_at, why });
+        }
     };
-    crate::diagnostic!(json!({"component":"delivery","kind":"ledger.reread",
-        "letters":held.letters.len()}));
-    let published = guard.publish_delivery_indexed(held, index, true);
-    drop(guard);
+    if earlier.is_some() {
+        crate::diagnostic!(json!({"component":"delivery","kind":"ledger.reread",
+            "letters":held.letters.len()}));
+    }
+    let index = Arc::new(super::correspondence::Correspondence::of(&held));
+    let published = runtime
+        .lock()
+        .ok()?
+        .publish_delivery_indexed(held, index, true);
     if published {
         notifier.notify();
     }
@@ -1713,17 +1740,20 @@ fn reread(
 
 /// Keeps `candidate` in the store's file in place of `kept`, the ledger the
 /// file holds: only the rows that differ (D-31). A failed write leaves `kept`
-/// as it was and logs what it was to keep, by id (B29).
+/// as it was and logs what it was to keep, by id (B29), unless it is the
+/// failure `known` the log already told.
 fn keep(
     file: &mut LedgerStore,
     kept: &mut Arc<Ledger>,
     candidate: &Arc<Ledger>,
+    known: Option<&Value>,
     write: &mut impl FnMut(&mut LedgerStore, &Changes<'_>) -> Result<(), ledger::SaveError>,
 ) -> Result<(), ledger::SaveError> {
     let changes = Changes::between(kept, candidate);
     let written = write(file, &changes);
     match &written {
         Ok(()) => *kept = Arc::clone(candidate),
+        Err(error) if known == Some(&error.diagnostic()) => {}
         Err(error) => {
             crate::diagnostic!(json!({"component":"delivery","kind":"ledger.write_failed",
                 "code":error.code(),"persistence":error.diagnostic(),
@@ -3927,8 +3957,9 @@ mod tests {
                 extended: Some(10),
             }))
         };
-        let (written, records) =
-            crate::diagnostics::capture(|| keep(&mut file, &mut kept, &candidate, &mut refuse));
+        let (written, records) = crate::diagnostics::capture(|| {
+            keep(&mut file, &mut kept, &candidate, None, &mut refuse)
+        });
         assert_eq!(written.unwrap_err().code(), "ledger_unavailable");
         assert!(Arc::ptr_eq(&kept, &held));
         let logged = records
@@ -3938,10 +3969,21 @@ mod tests {
         assert_eq!(logged["records"]["letters"]["ids"], json!([letter.id]));
         assert_eq!(logged["persistence"]["sqlite"], "io");
         assert!(!logged.to_string().contains("private"));
+        // The same failure on a pass nobody asked for is not told again.
+        let known = &logged["persistence"];
+        let (again, records) = crate::diagnostics::capture(|| {
+            keep(&mut file, &mut kept, &candidate, Some(known), &mut refuse)
+        });
+        assert!(again.is_err());
+        assert_eq!(records, Vec::<Value>::new());
         // The next write keeps the letter through the real file.
-        keep(&mut file, &mut kept, &candidate, &mut |file, changes| {
-            file.apply(changes)
-        })
+        keep(
+            &mut file,
+            &mut kept,
+            &candidate,
+            None,
+            &mut |file, changes| file.apply(changes),
+        )
         .unwrap();
         drop(file);
         assert_eq!(store::load(&path).unwrap(), *candidate);

@@ -5553,6 +5553,60 @@ pub(crate) mod tests {
         drop(worker);
     }
 
+    /// Two sends under one intent from a pane whose core was away are judged
+    /// as two sends here are: another body to the same agent takes the place
+    /// of the one that still waits, another agent gets a letter of its own,
+    /// and either applied again changes nothing.
+    #[test]
+    fn kept_letters_under_one_intent_leave_one_waiting_for_each_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, path) = fixture(root.path());
+        register_parent_and_child(&runtime, &path);
+        let (worker, client) = Worker::store(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+        )
+        .unwrap();
+        runtime.lock().unwrap().install_delivery_client(client);
+        let kept = |target: &str, body: &str| {
+            let command = Command::Send {
+                target: target.into(),
+                intent: "plan".into(),
+                body: body.into(),
+                kind: "report".into(),
+                now: false,
+                force: false,
+            };
+            let prepared = runtime.lock().unwrap().prepare_kept_letter(
+                crate::node::TEST_NODE,
+                "sender",
+                "sender-terminal",
+                command,
+            );
+            prepared.unwrap().run(Duration::from_secs(5), false)
+        };
+        let first = kept("parent", "first").unwrap();
+        let second = kept("parent", "second").unwrap();
+        assert_eq!(kept("parent", "second").unwrap()["id"], second["id"]);
+        let own = kept("sender", "second").unwrap();
+        drop(worker);
+        let letters = crate::delivery::store::load(&path).unwrap().letters;
+        let states: Vec<_> = letters
+            .iter()
+            .map(|letter| (json!(letter.id), letter.state))
+            .collect();
+        use crate::delivery::ledger::State;
+        assert_eq!(
+            states,
+            [
+                (first["id"].clone(), State::Superseded),
+                (second["id"].clone(), State::Pending),
+                (own["id"].clone(), State::Pending),
+            ]
+        );
+    }
+
     /// A letter answered `queued` while this core was away, whose agent
     /// nobody can find when the core is back, used to be dropped with a line
     /// in the log. It comes back to its sender as any letter with no

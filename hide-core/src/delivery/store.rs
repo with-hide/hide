@@ -125,15 +125,27 @@ impl LedgerStore {
     /// it holds, which is read and never written; one an earlier build wrote
     /// has its letters addressed (`upgrade`).
     pub fn open(path: &Path) -> Result<(Self, Ledger, Opened), String> {
-        let (mut store, mut opened) = Self::open_file(path)?;
+        Self::read_open(path, true).map_err(|why| refused(path, &why))
+    }
+
+    /// Opens the file this core already kept its ledger in, or says why it
+    /// cannot now, for the caller to try again. One that is gone, or holds
+    /// no tables, is refused: an empty ledger made in its place would lose
+    /// every letter.
+    pub(super) fn reopen(path: &Path) -> Result<(Self, Ledger), String> {
+        Self::read_open(path, false).map(|(store, ledger, _)| (store, ledger))
+    }
+
+    fn read_open(path: &Path, make: bool) -> Result<(Self, Ledger, Opened), String> {
+        let (mut store, mut opened) = Self::open_file(path, make)?;
         if opened == Opened::Existing {
-            opened = upgrade(&mut store.connection, path)?;
+            opened = upgrade(&mut store.connection)?;
         }
-        let read = read_from(&store.connection).map_err(|code| refused(path, &code))?;
+        let read = read_from(&store.connection)?;
         let ledger = store
             .fill_said(read)
             .and_then(|read| store.fill_answers(read))
-            .map_err(|error| refused(path, error.code()))?;
+            .map_err(|error| error.code().to_owned())?;
         Ok((store, ledger, opened))
     }
 
@@ -172,42 +184,44 @@ impl LedgerStore {
     }
 
     /// The file at `path` with this build's tables, as [`Self::open`] makes
-    /// it, without reading the ledger.
-    fn open_file(path: &Path) -> Result<(Self, Opened), String> {
+    /// it when `make`, without reading the ledger.
+    fn open_file(path: &Path, make: bool) -> Result<(Self, Opened), String> {
         let existed = path.exists();
+        if !existed && !make {
+            return Err("missing".to_owned());
+        }
         if existed && !hide_platform::fs::private::is_private(path).unwrap_or(false) {
-            return Err(refused(path, "not_private"));
+            return Err("not_private".to_owned());
         }
         hide_platform::fs::private::open_or_create_file(path)
-            .map_err(|_| refused(path, "create_failed"))?;
-        let mut connection = Connection::open(path).map_err(|error| failed(path, &error))?;
+            .map_err(|_| "create_failed".to_owned())?;
+        let mut connection = Connection::open(path).map_err(failed)?;
         connection
             .busy_timeout(Duration::from_secs(2))
-            .map_err(|error| failed(path, &error))?;
+            .map_err(failed)?;
         connection
             .execute_batch(&format!(
                 "PRAGMA journal_mode=WAL; PRAGMA synchronous={SYNCHRONOUS}; PRAGMA secure_delete=ON; \
                  PRAGMA max_page_count={STORE_PAGE_LIMIT}; \
                  PRAGMA journal_size_limit={LOG_KEPT_BYTES};"
             ))
-            .map_err(|error| failed(path, &error))?;
+            .map_err(failed)?;
         let check: String = connection
             .query_row("PRAGMA quick_check", [], |row| row.get(0))
-            .map_err(|error| failed(path, &error))?;
+            .map_err(failed)?;
         if check != "ok" {
-            return Err(refused(path, "corrupt"));
+            return Err("corrupt".to_owned());
         }
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|error| failed(path, &error))?;
+            .map_err(failed)?;
         let opened = match version {
             SCHEMA_VERSION => Opened::Existing,
-            0 => import(&mut connection, path)?,
-            _ => return Err(refused(path, "newer")),
+            0 if make => import(&mut connection, path)?,
+            0 => return Err("empty".to_owned()),
+            _ => return Err("newer".to_owned()),
         };
-        connection
-            .execute_batch(ADDITIVE)
-            .map_err(|error| failed(path, &error))?;
+        connection.execute_batch(ADDITIVE).map_err(failed)?;
         Ok((Self { connection }, opened))
     }
 
@@ -263,20 +277,20 @@ fn import(connection: &mut Connection, path: &Path) -> Result<Opened, String> {
     };
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|error| failed(path, &error))?;
+        .map_err(failed)?;
     transaction
         .execute_batch(SCHEMA)
         .and_then(|()| transaction.execute_batch(ADDITIVE))
-        .map_err(|error| failed(path, &error))?;
+        .map_err(failed)?;
     let mut ledger = imported.clone().unwrap_or_default();
     upgraded(&mut ledger, true);
     Changes::all(&ledger)
         .write(&transaction)
-        .map_err(|error| refused(path, error.code()))?;
+        .map_err(|error| error.code().to_owned())?;
     transaction
         .pragma_update(None, "user_version", SCHEMA_VERSION)
-        .map_err(|error| failed(path, &error))?;
-    transaction.commit().map_err(|error| failed(path, &error))?;
+        .map_err(failed)?;
+    transaction.commit().map_err(failed)?;
     crate::diagnostic!(json!({"component":"delivery","kind":"ledger.imported",
         "from_file":imported.is_some(),"letters":ledger.letters.len(),
         "agents":ledger.agents.len(),"spawns":ledger.spawns.len(),
@@ -293,28 +307,28 @@ fn import(connection: &mut Connection, path: &Path) -> Result<Opened, String> {
 /// letters that changed and the rest row with the mark, in one transaction;
 /// a file with the mark is left as it is. A start cut short before it
 /// commits finds the file without the mark again.
-fn upgrade(connection: &mut Connection, path: &Path) -> Result<Opened, String> {
+fn upgrade(connection: &mut Connection) -> Result<Opened, String> {
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|error| failed(path, &error))?;
+        .map_err(failed)?;
     let rest: String = transaction
         .query_row("SELECT body FROM ledger WHERE only = 1", [], |row| {
             row.get(0)
         })
-        .map_err(|error| failed(path, &error))?;
-    let rest: Value = serde_json::from_str(&rest).map_err(|_| refused(path, "unreadable"))?;
+        .map_err(failed)?;
+    let rest: Value = serde_json::from_str(&rest).map_err(|_| "unreadable".to_owned())?;
     if rest["addressed"] == true {
         return Ok(Opened::Existing);
     }
-    let before = read_records(&transaction).map_err(|code| refused(path, &code))?;
+    let before = read_records(&transaction)?;
     let mut ledger = before.clone();
     upgraded(&mut ledger, false);
     let mut changes = Changes::between(&before, &ledger);
     changes.rest = Some(split(&ledger).0);
     changes
         .write(&transaction)
-        .map_err(|error| refused(path, error.code()))?;
-    transaction.commit().map_err(|error| failed(path, &error))?;
+        .map_err(|error| error.code().to_owned())?;
+    transaction.commit().map_err(failed)?;
     Ok(Opened::Upgraded)
 }
 
@@ -985,8 +999,8 @@ fn refused(path: &Path, why: &str) -> String {
     "ledger_unavailable".into()
 }
 
-fn failed(path: &Path, error: &rusqlite::Error) -> String {
-    refused(path, code(error))
+fn failed(error: rusqlite::Error) -> String {
+    code(&error).to_owned()
 }
 
 #[cfg(test)]
