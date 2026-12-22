@@ -593,6 +593,10 @@
     "line": "Run by Hide Bot's agent only: asks the operator in its own thread, with up to 6 options and the pane of one of its sessions the question is about; the card and one line in Needs You stay until the operator answers, and the answer comes as the thread's next message.",
     "example": "hide thread ask \"Merge the fix?\" --option \"Merge\" --option \"Not yet\" --pane w1:p4"
   },
+  "thread answer": {
+    "line": "Run by Hide Bot's agent only, from its main conversation: passes the words of the operator's message it answers now to a question that waits over their message box, by the name that message gave it. Hide reads the words itself, so a bot never writes an answer; running it again changes nothing.",
+    "example": "hide thread answer '#12:40'"
+  },
   "thread call": {
     "line": "Run by Hide Bot's agent only: wakes another bot by its id with a message. From the bot's conversation it opens a thread that bot leads; from a thread it speaks there, the second bot joining as its guest. Each call costs one from the talk's count; the same intent counts once.",
     "example": "hide thread call b2 --body \"Write the release note in one line\" --intent note-1 --expect \"one line\""

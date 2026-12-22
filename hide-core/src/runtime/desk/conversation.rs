@@ -571,16 +571,15 @@ impl Runtime {
             return (Vec::new(), false);
         }
         let ids: std::collections::HashSet<_> = items.iter().map(DeskItem::id).collect();
-        // A reply of the main bot that tells runs' results points at their
-        // automations' threads (round-3 decision 13), which last and whose
-        // start may be on an older page or in no message: their rows come
-        // with the page that holds the reply.
+        // A reply of the main bot that tells threads' results is headed by
+        // their names, and a thread's start may be on an older page or in
+        // no message: their rows come with the page that holds the reply.
         let named: std::collections::HashSet<u64> = items
             .iter()
             .filter_map(|item| match item {
                 DeskItem::Reply {
-                    automation_threads, ..
-                } => Some(automation_threads.iter().copied()),
+                    told_threads, ..
+                } => Some(told_threads.iter().copied()),
                 _ => None,
             })
             .flatten()

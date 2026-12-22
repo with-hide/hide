@@ -142,7 +142,10 @@ impl Runtime {
             .map(|file| file.path.clone())
             .collect();
         let words = message.to_agent.as_ref().unwrap_or(&message.text).clone();
-        let text = sent_with_files(Kind::Message, words, &files);
+        let mut text = sent_with_files(Kind::Message, words, &files);
+        if line.is_conversation() {
+            text = self.desk_with_checks(thread, text, message.to_agent.is_none());
+        }
         let node = self.own_node();
         let held = self
             .desk

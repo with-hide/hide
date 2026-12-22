@@ -930,20 +930,50 @@ impl ThreadLine {
         self.folded.retain(|folded| *folded != item);
     }
 
-    /// The line lets go of the question it waits with, `body` saying so
-    /// first ([`ThreadBody::settled_ask`]); its card there is the caller's to
+    /// The questions its agents put to the operator that still wait, folded
+    /// ones too, the oldest first.
+    pub(crate) fn waiting_asks(&self) -> impl DoubleEndedIterator<Item = &ThreadAsk> {
+        self.ask.iter()
+    }
+
+    /// The waiting question on card `item`.
+    pub(crate) fn waiting_ask(&self, item: u64) -> Option<&ThreadAsk> {
+        self.waiting_asks().find(|ask| ask.item == item)
+    }
+
+    /// The line lets go of question `item`, `body` saying so first
+    /// ([`ThreadBody::settled_ask`]); its card there is the caller's to
     /// settle.
-    pub(crate) fn take_ask(&mut self, body: &mut ThreadBody) -> Option<ThreadAsk> {
-        let ask = self.ask.take()?;
-        self.unfold(ask.item);
+    pub(crate) fn take_ask(&mut self, body: &mut ThreadBody, item: u64) -> Option<ThreadAsk> {
+        let ask = self.drop_ask(item)?;
         body.settled_ask = body.settled_ask.max(ask.item);
         Some(ask)
     }
 
+    /// Question `item` waits no more, with no answer kept.
+    pub(crate) fn drop_ask(&mut self, item: u64) -> Option<ThreadAsk> {
+        let ask = self.ask.take_if(|ask| ask.item == item)?;
+        self.unfold(ask.item);
+        Some(ask)
+    }
+
+    /// `ask`, just asked, waits.
+    pub(crate) fn hold_ask(&mut self, ask: ThreadAsk) {
+        self.ask = Some(ask);
+    }
+
+    /// Those of [`Self::waiting_asks`] the operator did not fold.
+    pub(crate) fn open_asks(&self) -> impl DoubleEndedIterator<Item = &ThreadAsk> {
+        self.waiting_asks().filter(|ask| !self.folds(ask.item))
+    }
+
     /// Its agent's own question (`hide thread ask`) while it waits and the
-    /// operator did not fold it.
+    /// operator did not fold it: of several, the oldest they have not read,
+    /// else the oldest.
     pub(crate) fn open_ask(&self) -> Option<&ThreadAsk> {
-        self.ask.as_ref().filter(|ask| !self.folds(ask.item))
+        self.open_asks()
+            .find(|ask| !self.question_read(Some(ask.item)))
+            .or_else(|| self.open_asks().next())
     }
 
     /// A reply Hide AI read as a question still open the operator did not
@@ -961,7 +991,7 @@ impl ThreadLine {
     /// the thread has read the question it shows.
     pub(crate) fn newest_read(&self) -> Option<u64> {
         self.newest_reply()
-            .max(self.ask.as_ref().map(|ask| ask.item))
+            .max(self.waiting_asks().map(|ask| ask.item).max())
     }
 
     pub(crate) fn newest_reply(&self) -> Option<u64> {
@@ -1122,6 +1152,19 @@ impl ThreadLine {
     /// this one rule.
     pub(crate) fn can_go(&self) -> bool {
         !self.held() && ((self.queued > 0 && !self.paused) || self.once > 0)
+    }
+
+    /// Since when its work stands stopped with `다시 시도` left to the
+    /// operator, the name of that stop in its `확인할 것`: its turn failed or
+    /// its process ended. A sign-in is said by what it holds up, and the
+    /// main conversation's own stop stands in it with the same press.
+    pub(crate) fn stop_since(&self) -> Option<u64> {
+        (!self.is_conversation()
+            && matches!(
+                self.stopped,
+                Some(ThreadStopped::Failed | ThreadStopped::Process)
+            ))
+        .then_some(self.last_at_ms)
     }
 
     /// Whether its waiting messages are held until the operator acts: its

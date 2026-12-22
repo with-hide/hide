@@ -863,7 +863,8 @@ fn thread_exchange(command: &hide_core::DeskThreadCommand) -> (bool, Duration) {
         | Command::Open { .. }
         | Command::Stop { .. }
         | Command::Call { .. }
-        | Command::Ask { .. } => (true, THREAD_CHANGE_TIMEOUT),
+        | Command::Ask { .. }
+        | Command::Answer { .. } => (true, THREAD_CHANGE_TIMEOUT),
         Command::List { .. } | Command::Search { .. } | Command::Read { .. } | Command::Bots {} => {
             (false, TIMEOUT)
         }
@@ -1995,6 +1996,7 @@ mod tests {
                 intent: "k".into(),
             },
             hide_core::DeskThreadCommand::Stop { thread: 1 },
+            hide_core::DeskThreadCommand::Answer { thread: 1, item: 2 },
         ] {
             let (action, waits) = thread_exchange(&command);
             assert!(action, "{command:?}");

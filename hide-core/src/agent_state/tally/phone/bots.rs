@@ -18,8 +18,8 @@ use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::agent_state::work::family::SessionPull;
 use crate::model::{
-    DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskOutputKind,
-    DeskOutsidePlace, DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk,
+    DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskCheck, DeskCheckKind,
+    DeskOutputKind, DeskOutsidePlace, DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk,
     DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview,
     DeskThreadRow, DeskThreadState, DeskThreadsSection,
 };
@@ -129,11 +129,145 @@ pub struct PhoneBot {
     pub outside: Vec<DeskOutsidePlace>,
     /// Places left out of `outside`.
     pub outside_more: u32,
+    /// What waits on the operator over its main box, the oldest first
+    /// (`DeskBotThreads::checks`). Sent empty too, so a phone tells it from
+    /// a computer before it, whose list the phone makes of what it is sent.
+    pub checks: Vec<PhoneCheck>,
     /// The first sentence of its words, which the box's `@` lists beside its
     /// name (`DeskBotSnapshot::role`, PRD bot-to-bot-talk 3); absent for
     /// empty words and from a Mac before it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+}
+
+/// A [`DeskCheck`] as the phone is sent it: its words without a path, and
+/// the pane of a session left on the Mac.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneCheck {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_thread: Option<u64>,
+    pub title: String,
+    pub since_unix_ms: u64,
+    pub what: PhoneCheckKind,
+    pub folds: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub automation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_bot: Option<crate::model::DeskDeviceBot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lost: Option<crate::model::DeskLostWork>,
+}
+
+/// [`DeskCheckKind`] with the phone's words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PhoneCheckKind {
+    Question {
+        question: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        choices: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        item: Option<u64>,
+        writes: bool,
+        #[serde(skip_serializing_if = "is_false")]
+        more: bool,
+    },
+    Approval {
+        card: crate::model::DeskCardKind,
+    },
+    Session {
+        name: String,
+        line: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        subject: Option<crate::model::AskSubject>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        asks: Option<crate::model::DeskAskKind>,
+    },
+    Mission {
+        mission: String,
+        title: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+    },
+    Blocked {
+        line: String,
+    },
+    Stopped,
+    AutomationStopped {
+        id: String,
+        reason: crate::automations::PauseReason,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+}
+
+impl PhoneCheck {
+    fn of(check: &DeskCheck) -> Self {
+        let what = match &check.what {
+            DeskCheckKind::Question {
+                question,
+                choices,
+                item,
+                writes,
+                more,
+            } => PhoneCheckKind::Question {
+                question: pathless(question),
+                choices: choices.clone(),
+                item: *item,
+                writes: *writes,
+                more: *more,
+            },
+            DeskCheckKind::Approval { card } => PhoneCheckKind::Approval { card: *card },
+            DeskCheckKind::Session {
+                name,
+                line,
+                subject,
+                asks,
+                ..
+            } => PhoneCheckKind::Session {
+                name: name.clone(),
+                line: cut(line),
+                subject: subject.clone(),
+                asks: *asks,
+            },
+            DeskCheckKind::Mission {
+                mission,
+                title,
+                line,
+            } => PhoneCheckKind::Mission {
+                mission: mission.clone(),
+                title: cut(title),
+                line: line.as_deref().map(cut),
+            },
+            DeskCheckKind::Blocked { line } => PhoneCheckKind::Blocked { line: cut(line) },
+            DeskCheckKind::Stopped => PhoneCheckKind::Stopped,
+            DeskCheckKind::AutomationStopped { id, reason, note } => {
+                PhoneCheckKind::AutomationStopped {
+                    id: id.clone(),
+                    reason: *reason,
+                    note: note.as_deref().map(cut),
+                }
+            }
+        };
+        Self {
+            id: check.id.clone(),
+            thread: check.thread,
+            in_thread: check.in_thread,
+            title: check.title.clone(),
+            since_unix_ms: check.since_unix_ms,
+            what,
+            folds: check.folds,
+            automation: check.automation,
+            asker: check.asker.clone(),
+            device_bot: check.device_bot.clone(),
+            lost: check.lost,
+        }
+    }
 }
 
 /// Even a frame too full for its row identifies the room to read.
@@ -592,6 +726,7 @@ fn phone_bot(
         listed: threads.map_or(0, |of| of.listed),
         outside: threads.map(|of| of.outside.clone()).unwrap_or_default(),
         outside_more: threads.map_or(0, |of| of.outside_more),
+        checks: threads.map_or_else(Vec::new, |of| of.checks.iter().map(PhoneCheck::of).collect()),
         role: bot.role.as_deref().map(cut),
     }
 }

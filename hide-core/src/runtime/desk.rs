@@ -21,6 +21,7 @@
 mod ask;
 mod asked;
 pub(super) mod automation_threads;
+mod checks;
 mod away;
 mod bot_files;
 pub(super) mod bots;
@@ -1576,7 +1577,12 @@ impl Runtime {
                 || page
                     .held
                     .as_ref()
-                    .is_some_and(|question| question.id == payload.id);
+                    .is_some_and(|question| question.id == payload.id)
+                || self
+                    .desk_line_checks(line, &facts)
+                    .iter()
+                    .any(|check| check.folds && check.id == payload.id)
+                || self.automation_stopped_at(thread) == Some(item);
             if !foldable {
                 return refused("ask_not_open");
             }
@@ -2222,11 +2228,10 @@ impl Runtime {
             return Err("thread_not_found");
         };
         if let Some(card) = ask
-            && line.ask.as_ref().map(|waiting| waiting.item) != Some(card)
+            && line.waiting_ask(card).is_none()
         {
             return Err("desk_ask_not_waiting");
         }
-        let folded = line.ask.as_ref().is_some_and(|own| line.folds(own.item));
         let files = match again {
             Some(again) if files.is_empty() => body.conversation.attachments_of(again),
             _ => files,
@@ -2261,14 +2266,24 @@ impl Runtime {
         // question only when it is words, so an agent's command still runs
         // as one (B18), and never one the operator folded, which they put
         // away rather than answer: that message goes as it is.
-        let answers = prompt.is_none()
-            && (ask.is_some() || (kind == hide_desk::commands::Kind::Message && !folded));
-        let left_out = !answers && kind == hide_desk::commands::Kind::LeftOut;
+        // Of several standing over a main box only its bot can tell which
+        // one the words answer (`desk_typed_answers`).
+        let answered = match ask {
+            _ if prompt.is_some() => None,
+            Some(card) => Some(card),
+            None if kind != hide_desk::commands::Kind::Message => None,
+            None => match self.desk.threads.line(thread) {
+                Some(line) if line.is_conversation() => self.desk_typed_answers(line),
+                Some(line) => line.open_ask().map(|own| own.item),
+                None => None,
+            },
+        };
+        let left_out = answered.is_none() && kind == hide_desk::commands::Kind::LeftOut;
         // In the room, a command its agent listed that starts the session
         // over never goes: the room starts over with `새 주제로 시작`, which
         // carry and the summary read (mission-163, G5). Anywhere else it goes
         // as any command does.
-        let restart = !answers && self.desk_room_restart(thread, agent, text);
+        let restart = answered.is_none() && self.desk_room_restart(thread, agent, text);
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
@@ -2359,30 +2374,32 @@ impl Runtime {
         // An automation's call answered with one of its own two answers is
         // Hide's to act on: the answer stands in the conversation and no
         // agent wakes (round-3 불러 주기).
-        let call = answers
-            .then(|| self.desk_call_answer(thread, text))
-            .flatten();
+        let call = answered.and_then(|card| self.desk_call_answer(thread, card, text));
         // A question another bot asked here goes back to it, answered (PRD
         // bot-to-bot-talk 4): its guest, or the room's bot that called.
-        let asker = answers
-            .then(|| self.desk.threads.line(thread)?.ask.as_ref()?.by.clone())
-            .flatten()
+        let asker = answered
+            .and_then(|card| {
+                self.desk
+                    .threads
+                    .line(thread)?
+                    .waiting_ask(card)?
+                    .by
+                    .clone()
+            })
             .filter(|by| {
                 self.desk.bots.live(Some(by)).is_ok()
                     || crate::desk::thread_store::away::is_away(by)
             });
-        let to_agent = if answers {
+        let to_agent = answered.and_then(|card| {
             self.desk_answer_ask(
                 thread,
                 text,
                 id,
-                (way, ask.is_some()),
+                (card, way, ask.is_some()),
                 surface,
                 author.clone(),
             )
-        } else {
-            None
-        };
+        });
         if let Some((automation, again)) = call {
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return Err("thread_not_found");
@@ -2963,6 +2980,11 @@ impl Runtime {
         let sent = if place == hide_desk::Place::Conversation
             && kind == hide_desk::commands::Kind::Message
         {
+            // An answer pressed on a card is that card's, never another's.
+            let answers = message.as_ref().is_some_and(|message| {
+                message.author.is_plain_operator() && message.to_agent.is_none()
+            });
+            let sent = self.desk_with_checks(thread, sent, answers);
             self.desk_with_changes(thread, sent, open || opening.resume.is_some())
         } else {
             sent
@@ -4308,9 +4330,9 @@ impl Runtime {
             } else {
                 Vec::new()
             };
-            // The runs' results it took, which it told.
-            let automation_threads = if state == DeskReplyState::Done && !turn.cut {
-                self.desk_told_automation_threads(thread, &turn.read.results)
+            // The threads' results it took, which it told.
+            let told_threads = if state == DeskReplyState::Done && !turn.cut {
+                self.desk_told_threads(thread, &turn.read.results)
             } else {
                 Vec::new()
             };
@@ -4367,7 +4389,7 @@ impl Runtime {
                 automations,
                 files: turn.files,
                 automation_drafts: turn.drafts,
-                automation_threads,
+                told_threads,
                 changed_automations,
                 bot: None,
             });

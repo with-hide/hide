@@ -71,7 +71,7 @@ fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
         automations: Vec::new(),
         files: Vec::new(),
         automation_drafts: Vec::new(),
-        automation_threads: Vec::new(),
+        told_threads: Vec::new(),
         changed_automations: Vec::new(),
         bot: None,
     }

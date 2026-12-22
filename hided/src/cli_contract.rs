@@ -4226,8 +4226,37 @@ pub const COMMANDS: &[Spec] = &[
             "desk_ask_not_bot",
             "desk_pane_not_own",
             "desk_ask_unsaved",
+            "desk_ask_full",
             "desk_ask_other_device",
             "thread_not_found",
+        ],
+    },
+    // A bot's main conversation passes the operator's own words, those of
+    // the message it answers now, to a question over their message box, by
+    // the name that message gave it.
+    Spec {
+        words: &["thread", "answer"],
+        arguments: &[Arg {
+            name: "question",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_not_running",
+            "desk_answer_not_bot",
+            "desk_answer_no_words",
+            "desk_answer_on_card",
+            "desk_ask_not_waiting",
+            "desk_queued_full",
+            "desk_thread_unsaved",
+            "message_size",
         ],
     },
     // A bot wakes another bot by its id with a message (PRD
@@ -4430,6 +4459,7 @@ pub const VERBS: &[(&str, &str)] = &[
         "ask",
         "put a question to the operator and wait for their answer",
     ),
+    ("answer", "pass the operator's own words to a question"),
     ("add", "add a thing to the topic's list"),
     ("address", "set the address a device is reached at"),
     ("adopt", "take over an agent whose parent has ended"),

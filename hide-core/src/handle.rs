@@ -1549,6 +1549,38 @@ impl Core {
         Ok(answer)
     }
 
+    /// `hide thread answer`: a bot's main conversation passes the operator's
+    /// words of the message it answers now to a question that waits over its
+    /// box; the runtime reads those words and refuses any other caller or turn.
+    pub fn desk_thread_answer(
+        &self,
+        device: &str,
+        caller: &str,
+        thread: u64,
+        item: u64,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_answer") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let read = self.desk_thread_begin_call(Some(thread));
+        let answered = {
+            let mut runtime = lock_recover(&self.runtime);
+            let loaded = runtime.desk_thread_read_in(read);
+            let answered = runtime.desk_thread_answer(device, caller, (thread, item));
+            runtime.desk_thread_end_call(loaded);
+            answered
+        };
+        let (answer, written) = answered?;
+        notify_change(self);
+        // The bot is told the words went once they are on disk.
+        if let Some(written) = written {
+            written
+                .wait(DESK_ASK_SAVED_WITHIN)
+                .map_err(|_| "desk_thread_unsaved".to_owned())?;
+        }
+        Ok(answer)
+    }
+
     /// Hide's question for using the screen (mission-156 takeover): the
     /// caller's `hide app` step came back `needs_physical` and the desktop
     /// host holds request `id`; asked as `hide thread ask` asks, so it is

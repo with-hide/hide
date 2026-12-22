@@ -70,6 +70,11 @@ enum Call {
     TalkMore {
         thread: u64,
     },
+    /// `다시 시도` on a thread that stopped, by its line of `확인할 것` (the
+    /// desktop's own `retry`): pressed again after it went, it sends nothing.
+    Retry {
+        id: String,
+    },
     /// `지금 전달` on a waiting message its page says is `deliverable`
     /// (with-hide/hide#4185), the desktop's own `deliver`: the core gives a
     /// message once, so a repeat of the press is refused.
@@ -120,6 +125,7 @@ impl Call {
             | Call::Stop { .. }
             | Call::StopTaken { .. }
             | Call::TalkMore { .. }
+            | Call::Retry { .. }
             | Call::Deliver { .. } => None,
         }
     }
@@ -209,6 +215,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
         }}),
         Call::Topic { bot } if listed(bot) => json!({"topic": {"bot": bot}}),
         Call::TalkMore { thread } => json!({"talk_more": {"thread": thread}}),
+        Call::Retry { id } => json!({"retry": {"id": id}}),
         Call::Deliver { thread, id } => json!({"deliver": {"thread": thread, "id": id}}),
         Call::Stop { thread } => json!({"stop": {"thread": thread}}),
         Call::StopTaken { thread, item } => {
@@ -288,6 +295,7 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         | Call::Topic { .. }
         | Call::StopTaken { .. }
         | Call::TalkMore { .. }
+        | Call::Retry { .. }
         | Call::Deliver { .. }
         | Call::Approval { .. } => Ok(json!({"thread": value.get("thread")})),
     };
