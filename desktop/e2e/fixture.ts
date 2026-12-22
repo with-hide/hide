@@ -444,6 +444,7 @@ async function start(appDir: string, env: Record<string, string>, executablePath
     const fused = executablePath ?? process.env[FUSED_ELECTRON_ENV];
     if (!fused) throw new Error(`${FUSED_ELECTRON_ENV} is not set: the global setup makes the fused Electron an end-to-end launch runs on`);
     const app = await electron.launch({ executablePath: fused, args: ["-r", FOCUS_GUARD, ...(!executablePath ? [appDir] : []), ...BACKGROUND_SWITCHES, ...switches, `--hide-e2e-focus-report=${report}`], cwd: appDir, env });
+    inLoopTurn(app);
     // Taken now: `app.process()` throws once the app is closed. The home
     // retains this handle beyond test teardown if closing the app fails.
     const child = app.process();
@@ -463,6 +464,27 @@ async function start(appDir: string, env: Record<string, string>, executablePath
   } finally {
     owner.launching--;
   }
+}
+
+/**
+ * Runs what a spec evaluates in the main process in a turn of the host's own
+ * loop. The debugger Playwright drives the host through delivers an
+ * evaluation as an interrupt, which runs inside whatever the host is
+ * executing: one that closed a window or cleared a timer while Node was
+ * starting that timer, or Electron that window's `show`, left the host with
+ * an uncaught `timer._onTimeout is not a function` or `Object has been
+ * destroyed` no operator's app can have (with-hide/hide#3269, #3728).
+ * `app.close()` quits through `app.quit`, which `focus-guard.cjs` defers the
+ * same way.
+ */
+function inLoopTurn(app: ElectronApplication): void {
+  type Call = { body: string; arg: unknown };
+  const evaluate = app.evaluate as (body: (electron: unknown, call: Call) => unknown, call: Call) => Promise<unknown>;
+  app.evaluate = ((body: () => unknown, arg: unknown) =>
+    evaluate.call(app, async (electron, call) => {
+      await new Promise((resolve) => setImmediate(resolve));
+      return (0, eval)(`(${call.body})`)(electron, call.arg);
+    }, { body: String(body), arg })) as ElectronApplication["evaluate"];
 }
 
 /** Native visibility cannot be measured with a Playwright renderer attached:
@@ -545,15 +567,18 @@ export async function relaunch(env: Record<string, string>, { appDir = DESKTOP_D
 /**
  * The page that holds the shell. A browser display is a page of its own to
  * Playwright, and one a relaunch restores can be the first page it reports,
- * so the shell is found by what it draws rather than by order.
+ * so the shell is found by what it draws rather than by order. `address` names
+ * the page of another computer's screen, whose shell is this same web shell
+ * loaded over that computer's connection (`openComputer`).
  */
-export async function shellPage(app: ElectronApplication): Promise<Page> {
+export async function shellPage(app: ElectronApplication, address?: string): Promise<Page> {
   let shell: Page | null = null;
   await dumpOnFailure("shell wait", () => shellWaitSides(app), () =>
     expect
       .poll(
         async () => {
           for (const page of app.windows()) {
+            if (address !== undefined && page.url() !== address) continue;
             const drawn = await page.locator("[data-main-screen], [data-workspace-screen]").count().catch(() => 0);
             if (drawn > 0) {
               shell = page;
@@ -745,36 +770,6 @@ export function hostLog(env: Record<string, string>): { event: string; [key: str
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line) as { event: string });
-}
-
-/**
- * What the host was doing around an exception nothing caught (issue 2561).
- *
- * `timer._onTimeout is not a function` names Node's own dispatch, not the timer
- * that caused it. Node selects a timer, checks that it still has a callback,
- * and calls it later; anything that clears that callback in between makes the
- * call throw, and the stack then names only `listOnTimeout`. A run that only
- * keeps the stack cannot say which timer was armed or what else the main
- * process held, so both sides are written: the host's own log around the throw
- * and what Node still lists as active work.
- *
- * `process._getActiveHandles()` does not list timeouts (they are not handles),
- * so the timer side comes from `getActiveResourcesInfo()`, which names every
- * pending resource kind. That names no individual timer; when a later failure
- * needs one, the host has to record its own timers.
- */
-export async function hostTimerDump(app: ElectronApplication, env: Record<string, string>): Promise<unknown> {
-  const log = hostLog(env);
-  let resources: unknown;
-  try {
-    resources = await app.evaluate(() => {
-      const read = (process as unknown as { getActiveResourcesInfo?: () => string[] }).getActiveResourcesInfo;
-      return typeof read === "function" ? read() : "unavailable in this Node";
-    });
-  } catch (error) {
-    resources = { unavailable: String(error) };
-  }
-  return { uncaught: log.filter((line) => line.event === "host.uncaught"), resources, log: log.slice(-60) };
 }
 
 /**
