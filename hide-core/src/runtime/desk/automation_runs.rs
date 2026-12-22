@@ -737,7 +737,8 @@ impl Machine<'_> {
 
     /// One step, picked by the seed; what does not apply now passes.
     fn step(&mut self) {
-        let at = self.pick(22);
+        // The clock looks every second, so it comes oftenest of all.
+        let at = self.pick(28);
         let thread = json!({"thread": self.work.thread});
         let (turn, going) = (self.turn_s_run(), self.going());
         crate::diagnostic!(json!({
@@ -1071,8 +1072,11 @@ fn runs_that_share_a_thread_keep_apart_in_any_order() {
         // thread comes to rest with no run going, a call put off included.
         machine.work.now += 31 * 60 * 1000;
         for _ in 0..STEPS {
-            machine.answers_call(false);
-            machine.holds();
+            // A call may stand over many looks of the clock before that.
+            if machine.pick(3) == 0 {
+                machine.answers_call(false);
+                machine.holds();
+            }
             machine.end(TurnOutcome::Done);
             machine.holds();
             machine.goes_on();
