@@ -1102,12 +1102,16 @@ impl Runtime {
         {
             return Err("agent_not_offered");
         }
-        if [&edit.words, &edit.answer_style]
-            .into_iter()
-            .flatten()
-            .any(|words| words.len() > DESK_BOT_WORDS_BYTES)
-        {
-            return Err("desk_bot_words_long");
+        for (words, refused) in [
+            (&edit.words, "desk_bot_words_long"),
+            (&edit.answer_style, "desk_bot_answer_style_long"),
+        ] {
+            if words
+                .as_ref()
+                .is_some_and(|words| words.len() > DESK_BOT_WORDS_BYTES)
+            {
+                return Err(refused);
+            }
         }
         if [&edit.model, &edit.effort, &edit.profile]
             .into_iter()

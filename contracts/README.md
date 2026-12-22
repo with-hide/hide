@@ -135,7 +135,7 @@ Add a case when either side's rule gains a branch.
 
 # Bot answer style
 
-`bot-answer-style.json` is how every bot answers unless its operator writes otherwise, one sentence an entry, the same sentences in each interface language ([docs/ui-behavior/hide-bot/bots-and-notices.md](../docs/ui-behavior/hide-bot/bots-and-notices.md#the-bot-settings)).
+`bot-answer-style.json` is the default every bot answers by, to which its operator's own words are added and win where they differ, one sentence an entry, the same sentences in each interface language ([docs/ui-behavior/hide-bot/bots-and-notices.md](../docs/ui-behavior/hide-bot/bots-and-notices.md#the-bot-settings)).
 `hide-desk` compiles the English into what every bot is told, and the bot settings show the operator's language under `기본 스타일 보기` (`web/src/i18n/resources/deskBots.ts`), so the two never say different things.
 It is written by hand: change a sentence in every language together; `web/src/components/desk/bot-settings.test.tsx` refuses a language with another number of sentences.
 A changed English sentence is told once to every open bot session with its next message.

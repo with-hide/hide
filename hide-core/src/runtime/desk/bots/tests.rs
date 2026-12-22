@@ -196,7 +196,7 @@ fn a_bot_is_made_with_its_settings_and_each_cap_refuses_with_its_code() {
             &mut runtime,
             json!({"name": "Long", "answer_style": "x".repeat(8 * 1024 + 1)})
         ),
-        "desk_bot_words_long"
+        "desk_bot_answer_style_long"
     );
     assert_eq!(
         refused(

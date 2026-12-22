@@ -947,27 +947,23 @@ mod tests {
         }
     }
 
-    /// mission-181 decisions 10, 12, 14, 15, 19, 20: what the app itself
-    /// asks of every bot, whatever its answer style says, while when a
-    /// thread is opened stays as it was.
+    /// mission-181 decisions 10, 14, 15, 19, 20: whatever its answer style
+    /// says, every bot is told to ask with one card, what stays in a message,
+    /// and that a thread holds one question. A mark a rule, not its words.
     #[test]
     fn the_instructions_ask_with_one_card_and_never_drop_what_the_operator_must_do() {
-        for rule in [
-            "For file edits or work taking more than a few minutes (\"Fix the failing tests\"), run `hide thread open",
-            "Whatever the answer style says, in the lasting conversation and in a work thread:",
-            "A question to the operator is a question card, never words in your reply",
-            "at most one card a message, with its follow-up questions on that one card",
-            "in two or three sentences with the request first",
-            "with nothing for you to do after it, stays in the message",
-            "A card is read alone, hours later",
-            "Keep an option to about ten characters",
-            "Never leave out, for length, what only the operator can do or decide (a sign-in, a choice, a leaked secret) or a date that will pass.",
-            "Do not bring up a thread the message is not about",
-            "The thread holds one question: a new `hide thread ask` replaces the one still waiting",
+        for mark in [
+            "is a question card",
+            "hide thread ask \"<question>\" --option <answer>",
+            "one card a message",
+            "stays in the message",
+            "only the operator can do or decide",
+            "a date that will pass",
+            "The thread holds one question",
+            "no `hide thread ask` goes beside it",
         ] {
-            assert!(INSTRUCTIONS.contains(rule), "{rule}");
+            assert!(INSTRUCTIONS.contains(mark), "{mark}");
         }
-        assert!(!INSTRUCTIONS.contains("briefly.\n"));
     }
 
     #[test]

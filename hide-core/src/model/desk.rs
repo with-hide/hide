@@ -91,7 +91,7 @@ pub const DESK_BOTS_MAX: usize = 32;
 /// `desk_bot_name_empty`, a longer one `desk_bot_name_long`.
 pub const DESK_BOT_NAME_CHARS: usize = 24;
 /// A bot's always-added words, and its answer style, in bytes each: longer
-/// ones are refused `desk_bot_words_long`.
+/// ones are refused `desk_bot_words_long` and `desk_bot_answer_style_long`.
 pub const DESK_BOT_WORDS_BYTES: usize = 8 * 1024;
 /// A bot's photo, in bytes: a larger one is refused `desk_bot_photo_size`,
 /// and a file that is no picture `desk_bot_photo_type`.
