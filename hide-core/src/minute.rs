@@ -6,8 +6,9 @@
 //! It is 60 s on every machine of an operator. A test daemon under a fixture
 //! HOME may run a shorter one (`hided::env::HIDE_TEST_MINUTE_MS`), so an
 //! end-to-end test that crosses several of these passes waits for the passes
-//! and not for the clock. Nothing else is scaled by it: what a person or an
-//! agent asked for in minutes or hours keeps its own length.
+//! and not for the clock. Nothing else is scaled by it: the quiet a pane has
+//! before a bell rings protects a person who is typing, and what a person or
+//! an agent asked for in minutes or hours keeps its own length.
 
 use std::sync::OnceLock;
 

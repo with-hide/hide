@@ -157,7 +157,7 @@ test("a finished worker sleeps, a request letter wakes it into the same conversa
     await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a working node marks no one, so two minute passes sleep no one; a finish marks its worker at once");
     expect(await asleep(), `a working node sleeps no one; ${sleepRecords()}`).toBe(false);
     await ok(conductor, ["mission", "node", "fix", "--status", "dropped"]);
-    await expect.poll(asleep, { message: `the finished node's worker sleeps within the minute pass; ${sleepRecords()}`, timeout: 150_000, intervals: [500] }).toBe(true);
+    await expect.poll(asleep, { message: `the finished node's worker sleeps within the minute pass; ${sleepRecords()}`, timeout: 60_000, intervals: [500] }).toBe(true);
     const missionSleeps = diagnostics(live, '"agent_sleep.ending"').filter((record) => record.pane_id === worker.pane && record.trigger === "mission");
     expect(missionSleeps.length, `the node's finish put it to sleep; ${sleepRecords()}`).toBeGreaterThan(0);
     // The request still pending woke it once already, so it does not wake it again.

@@ -12,7 +12,7 @@ import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import type { HideAnswer } from "./agent-pane";
-import { agentIn, chooseCoreLanguage, closePane, withControl } from "./daemon-actions";
+import { agentIn, chooseCoreLanguage, closePane, corePaneFocus, withControl } from "./daemon-actions";
 import { startFixture } from "./engine-fixture";
 import { spawnChild } from "./fixture-agents";
 import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
@@ -87,6 +87,13 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     await enterWorkspace(page, "fixture");
     await expect(page.locator(`[data-pane-view="${lead}"]`)).toBeVisible({ timeout: 20_000 }); // wait-ok: the fixture daemon's first snapshot drawing the lead pane
 
+    // The operator watches the worker, so its wait does not sleep it while it asks about that wait below.
+    await page.locator("nav[data-sidebar]").getByRole("button", { name: /^Show the children of / }).first().click();
+    const row = page.locator(`nav[data-sidebar] [data-pane="${workerPane}"]`);
+    await row.locator("[data-agent-open]").click();
+    await expect(page.locator(`[data-pane-view="${workerPane}"]`)).toBeVisible({ timeout: 20_000 }); // wait-ok: the worker's pane drawn after its row's press
+    await withControl(live, (control) => control.until((rest) => corePaneFocus(rest) === workerPane || undefined, "the core showing the worker's pane", 20_000));
+
     // The worker's checkout is read once the core's catalog has it; before then the wait is refused as a folder Hide does not read.
     const command = `test -f ${workerFile}`;
     let made: Answer = { ok: false };
@@ -101,9 +108,9 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     expect(diagnostics(live, '"run.ended"').some((record) => record.subject === "wait-1" && record.code === 1), records()).toBe(true);
 
     // At rest and off the operator's screen, the waiting worker sleeps within the minute pass.
-    await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 150_000, intervals: [500] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
-    await page.locator("nav[data-sidebar]").getByRole("button", { name: /^Show the children of / }).first().click();
-    const row = page.locator(`nav[data-sidebar] [data-pane="${workerPane}"]`);
+    await page.locator(`nav[data-sidebar] [data-pane="${lead}"] [data-agent-open]`).click();
+    await expect(page.locator(`[data-pane-view="${lead}"]`)).toBeVisible({ timeout: 20_000 }); // wait-ok: the lead's pane drawn after its row's press
+    await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 60_000, intervals: [500] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
     await expect(row.locator('[data-agent-status="sleeping"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the sleeping row's moon once the snapshot carries the sleep
     const hover = async (words: string, shot: string) => {
       await page.mouse.move(800, 500);

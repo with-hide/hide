@@ -16,11 +16,12 @@
 # Clippy) runs beside `build` rather than before the tests: it reads nothing
 # the tests build, and a lint failure still fails the lane.
 #
-# `prepared` runs the real-shell tests and the oldest-gh and oldest-glab tests
-# from the same archive. They are ignored tests that need the built pane
-# holder and the login shells (scripts/prepare-ignored-tests.sh); a shard has
-# no compiler, and in `build` the holder's compile and their run held every
-# shard back by a minute and a half.
+# `prepared` runs the real-shell tests and the oldest-gh and oldest-glab
+# tests: hide-core's from the same archive, and hide-node's and hide-host's,
+# which a plan of hide-core alone does not pack, compiled there. They are
+# ignored tests that need the built pane holder and the login shells
+# (scripts/prepare-ignored-tests.sh); a shard has no compiler, and in `build`
+# their compile and run held every shard back by a minute and a half.
 #
 # A flaky test does not fail the lane: nextest's `ci` profile retries a failed
 # test once, and each job that runs tests files the ones that passed their
@@ -201,7 +202,7 @@ jobs:
         with:
           packages: zsh fish tcsh csh
           minutes: 4
-      # The pane holder is the one thing this job compiles.
+      # For the pane holder and the two small crates' tests this job compiles.
       - uses: ./.github/actions/rust-cache
         with:
           set: workspace
@@ -235,11 +236,15 @@ jobs:
         run: |
           # What these ignored tests need, in the one script the repeat lane
           # calls too (docs/TESTING.md, "The repeat lane").
-          # The `hide` they start is the archive's, unpacked before each run.
+          # The `hide` they start is the archive's, unpacked before its run.
           export HIDE_TEST_HIDE_BIN="$PWD/target/debug/hide"
           . scripts/prepare-ignored-tests.sh
-          bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/$ARCHIVE" -E 'binary_id(hide-node) & test(=ssh::host::bootstrap::tests::the_remote_command_starts_the_script_in_every_login_shell)' --run-ignored only --no-capture
-          bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/$ARCHIVE" -E '(binary_id(hide-host) & test(/^shell_integration::real_shell_tests::/)) | (binary_id(hide-core) & (test(/^engine::own::shell_line::real_shell_tests::/) | test(/^engine::contract::/)))' --run-ignored only --no-capture
+          # A plan packs its own crates and their dependents, so hide-core
+          # and hided whenever this step runs, and not always hide-node or
+          # hide-host: those two are compiled here, whatever the plan holds.
+          bash scripts/verify-cargo.sh nextest --profile ci -p hide-node --lib -E 'test(=ssh::host::bootstrap::tests::the_remote_command_starts_the_script_in_every_login_shell)' --run-ignored only --no-capture
+          bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(/^shell_integration::real_shell_tests::/)' --run-ignored only --no-capture
+          bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/$ARCHIVE" -E 'binary_id(hide-core) & (test(/^engine::own::shell_line::real_shell_tests::/) | test(/^engine::contract::/))' --run-ignored only --no-capture
       - name: Every gh command line on the oldest gh Hide supports
         # hide-host/src/gh.rs: each command line the node runs `gh` with
         # parses on `MINIMUM_VERSION` (hide-node-link/src/gh.rs), which
@@ -249,7 +254,7 @@ jobs:
         timeout-minutes: 10
         run: |
           gh_bin=$(bash scripts/fetch-gh.sh "$RUNNER_TEMP/gh-minimum")
-          HIDE_TEST_GH_BIN=$gh_bin bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/$ARCHIVE" -E 'binary_id(hide-host) & test(=gh::tests::every_command_line_parses_on_the_oldest_gh_hide_supports)' --run-ignored only --no-capture
+          HIDE_TEST_GH_BIN=$gh_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=gh::tests::every_command_line_parses_on_the_oldest_gh_hide_supports)' --run-ignored only --no-capture
       - name: Every glab command line on the oldest glab Hide supports
         # hide-host/src/glab.rs: each command line the node runs `glab` with
         # parses on `MINIMUM_VERSION` (hide-node-link/src/glab.rs), which
@@ -259,7 +264,7 @@ jobs:
         timeout-minutes: 10
         run: |
           glab_bin=$(bash scripts/fetch-glab.sh "$RUNNER_TEMP/glab-minimum")
-          HIDE_TEST_GLAB_BIN=$glab_bin bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/$ARCHIVE" -E 'binary_id(hide-host) & test(=glab::tests::every_command_line_parses_on_the_oldest_glab_hide_supports)' --run-ignored only --no-capture
+          HIDE_TEST_GLAB_BIN=$glab_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=glab::tests::every_command_line_parses_on_the_oldest_glab_hide_supports)' --run-ignored only --no-capture
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
         # Flaky tests); the App's token reads this run and files them. A run

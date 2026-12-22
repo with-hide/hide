@@ -1570,21 +1570,42 @@ class RustLane(unittest.TestCase):
         run = next(step["run"] for step in self.jobs["tests"]["steps"] if "--archive-file" in step.get("run", ""))
         self.assertIn("--partition 'slice:${{ matrix.shard }}/5'", run)
 
-    def test_the_prepared_tests_run_from_the_archive_on_the_plans_that_ran_them(self):
-        steps = self.jobs["prepared"]["steps"]
-        runs = [step for step in steps if "verify-cargo.sh nextest" in step.get("run", "")]
-        self.assertEqual(len(runs), 3)
-        for step in runs:
-            for line in step["run"].splitlines():
-                if "verify-cargo.sh nextest" in line and not line.lstrip().startswith("#"):
-                    with self.subTest(line=line.strip()[:120]):
-                        # An archive run builds nothing and takes no package flag.
-                        self.assertIn('--archive-file "$RUNNER_TEMP/$ARCHIVE" -E ', line)
-                        self.assertNotRegex(line, r" -p | --lib")
-                        self.assertIn("binary_id(", line)
-                        self.assertIn("--run-ignored only", line)
-            # The fetch can fail; a condition of the plan's crates is the only other one.
-            self.assertIn("steps.fetch.outcome == 'success' && (env.FULL == 'true' || contains(fromJSON(env.PACKAGES), 'hide-", step["if"])
+    def test_every_prepared_step_finds_its_tests_on_every_plan_that_runs_it(self):
+        # nextest fails a filter that selects nothing, and one that named a
+        # crate the plan did not pack would stop that crate's tests from
+        # running: a run from the archive names only crates the plan packs,
+        # and any other crate's tests are compiled where they run.
+        steps = [step for step in self.jobs["prepared"]["steps"] if "verify-cargo.sh nextest" in step.get("run", "")]
+        self.assertEqual(len(steps), 3)
+        ran = {}
+        for path in ("hide-core/src/waits.rs", "hide-node/src/ssh/host.rs", "hide-host/src/gh.rs", "hide-platform/src/fs.rs",
+                     "hided/src/lib.rs", "hide-holder/src/holder.rs", "scripts/verify-cargo.sh"):
+            result = plan(path)
+            packed = set(result["rust_packages"])
+            for step in steps:
+                condition = re.sub(r"^\$\{\{|\}\}$", "", step["if"]).strip()
+                code = condition.replace("!cancelled()", "True").replace("steps.fetch.outcome == 'success'", "True")
+                code = code.replace("env.FULL == 'true'", repr(result["full"])).replace("fromJSON(env.PACKAGES)", repr(sorted(packed)))
+                if not eval(code.replace("&&", "and").replace("||", "or"), {"__builtins__": {}, "contains": lambda held, one: one in held}):
+                    continue
+                for line in step["run"].splitlines():
+                    if "verify-cargo.sh nextest" not in line or line.lstrip().startswith("#"):
+                        continue
+                    self.assertIn("--run-ignored only", line)
+                    with self.subTest(path=path, line=line.strip()[:140]):
+                        if "--archive-file" in line:
+                            named = set(re.findall(r"binary_id\(([a-z-]+)\)", line))
+                            self.assertTrue(named)
+                            self.assertLessEqual(named, packed)
+                            self.assertNotRegex(line, r" -p | --lib")
+                        else:
+                            named = set(re.findall(r" -p ([a-z-]+)", line))
+                            self.assertTrue(named)
+                    ran.setdefault(path, set()).update(named)
+        # What each plan ran before the job was split from the build.
+        every = {"hide-core", "hide-node", "hide-host"}
+        self.assertEqual(ran, {path: every for path in ("hide-core/src/waits.rs", "hide-node/src/ssh/host.rs", "hide-host/src/gh.rs",
+                                                        "hide-platform/src/fs.rs", "scripts/verify-cargo.sh")})
 
     def test_the_call_passes_the_plan_and_ignores_no_failure(self):
         call = yaml.safe_load((ROOT / ".github/workflows/pr.yml").read_text())["jobs"]["rust"]

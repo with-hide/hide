@@ -123,7 +123,8 @@ It has four kinds of job, and the tests are built once.
   No shard builds: the script runs `cargo-nextest` itself for an archive, so `cargo`, rustup's proxy, installs no toolchain for it.
   A shard, and the repeat lane on an archived plan, run `rustc --version` once before the tests (`Install the pinned toolchain once`), because a test whose fixture compiles a program would otherwise make rustup's first install itself, several at once, and fail with "could not rename 'downloaded' file".
   `slice` deals the tests round-robin across every binary, so each shard holds a fifth of each binary, and the shards' counts add up to the tests one runner would run.
-- `prepared tests` runs the ignored tests of the lane, the real-shell tests and the oldest gh and glab ([lanes.md](lanes.md#the-oldest-gh-hide-supports)), from the same archive.
+- `prepared tests` runs the ignored tests of the lane: the real-shell tests and the oldest gh and glab ([lanes.md](lanes.md#the-oldest-gh-hide-supports)).
+  hide-core's come from the same archive, and hide-node's and hide-host's are compiled there, because a plan packs only its own crates and their dependents.
   They need the built pane holder, which `scripts/prepare-ignored-tests.sh` builds with cargo, and the login shells; the `hide` they start is the archive's.
   They ran in `build tests` until 2026-12-23, where the holder's build and their run held every shard back by a minute and a half.
 - `lint` checks the shared feature set, the licenses and advisories when the plan's `deny` says so, formatting and Clippy beside the build, not before the tests; it saves the `lint` set, Clippy's check of the dependencies, which no test build makes.

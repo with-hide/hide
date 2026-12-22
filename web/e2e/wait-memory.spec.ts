@@ -101,7 +101,7 @@ test("a worker's memory waits sleep it until its machine has the memory, and a s
     expect(made.value?.ended, "with 2 GB available the wait does not end at once").toBeUndefined();
 
     // At rest and off the operator's screen, the waiting worker sleeps within the minute pass.
-    await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 150_000, intervals: [500] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
+    await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 60_000, intervals: [500] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
     // The worker is the lead's child, folded under its row until shown.
     await page.locator("nav[data-sidebar]").getByRole("button", { name: /^Show the children of / }).first().click();
     // The sleeping row says what it waits on in its hover card, beside its moon.
@@ -157,7 +157,7 @@ test("a worker's memory waits sleep it until its machine has the memory, and a s
     await card.screenshot({ path: test.info().outputPath("wait-memory-node-unread.png") });
     await expect.poll(shown, { timeout: 20_000 }).toMatch(/room · working.*cannot read available memory/); // wait-ok: the same reading in the mission view
     // The worker sleeps on its plain wait meanwhile.
-    await expect.poll(lifecycle, { message: `the waiting worker sleeps again; ${records()}`, timeout: 150_000, intervals: [500] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
+    await expect.poll(lifecycle, { message: `the waiting worker sleeps again; ${records()}`, timeout: 60_000, intervals: [500] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
     await hover("waiting for free memory", "wait-memory-worker-asleep-plain");
 
     // Normal with 6 GB: the worker's older plain wait goes first, the node a minute later, and its Conductor is told.
