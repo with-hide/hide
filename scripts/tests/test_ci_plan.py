@@ -1324,7 +1324,7 @@ class Workflows(unittest.TestCase):
             "check-no-workstation-identity.sh", "check-worktree-removal-boundary.sh", "check-core-touches-no-machine.py",
             "check-iroh-stays-behind-the-seam.py", "check-code-host-seam.py", "check-timed-waits.py --base HEAD^1",
             "check-ai-prompt-language.py", "check-agent-screen-rules.py --base HEAD^1", "check-device-kits-single-source.py",
-            "check-agent-folders.sh", "check-herdr-names.py", "check-docs.py", "check-retired-spellings.py",
+            "check-agent-folders.sh", "-names.py", "check-docs.py", "check-retired-spellings.py",
             "check-shell-structure.py", "check-no-attribution.py --range", "check-pr-screenshots.py --pr-body",
         ],
         "checks": ["verify-web.sh web build", "verify-web.sh web lint", "verify-web.sh web test", "verify-web.sh desktop typecheck",
