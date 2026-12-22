@@ -613,6 +613,8 @@ function letGo(paneId: string, instance: Instance) {
 }
 
 function disposeInstance(paneId: string, instance: Instance) {
+  // `clearLastScreen` waits for a write to be read, which can come after this: with no kept screen left it resets nothing.
+  setLast(instance, false);
   instance.disposeHandlers();
   instance.font.release();
   instance.renderer?.dispose();
