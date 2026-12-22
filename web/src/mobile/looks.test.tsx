@@ -654,6 +654,9 @@ describe("the tray over the conversation's reply bar", () => {
       await press("footer [data-desk-thread-ask-answer]");
       expect(container.querySelector("footer [data-answer-band]")!.textContent).toContain("배포 전에 테스트를 다시 돌릴까요?");
       const field = container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+      // The press gives the field the keyboard in the page's next frame.
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      expect(document.activeElement).toBe(field);
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Yes");
         field.dispatchEvent(new Event("input", { bubbles: true }));
