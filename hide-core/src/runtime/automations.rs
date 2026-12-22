@@ -1393,18 +1393,28 @@ impl Runtime {
         self.automations_changed(true);
     }
 
-    /// The operator answered automation `id`'s call (불러 주기): `again`
-    /// calls once more `CALL_AGAIN_MS` from now, in the same thread, the run
-    /// still going; done ends the run by what it reported, and the
-    /// automation goes on as its schedule and its end have it.
-    pub(super) fn automation_call_answered(&mut self, id: &str, again: bool) {
+    /// The operator answered call `called` of automation `id` (불러 주기), an
+    /// item of its thread: `again` calls once more `CALL_AGAIN_MS` from now,
+    /// in the same thread, the run still going; done ends the run by what it
+    /// reported, and the automation goes on as its schedule and its end have
+    /// it.
+    pub(super) fn automation_call_answered(&mut self, id: &str, called: u64, again: bool) {
         let now = super::unix_milliseconds();
         let Some(automation) = self.automation_mut(id) else {
             return;
         };
-        // A call answered after its run ended (a folded one opened again)
-        // has no run left to call for.
-        let Some(number) = automation.active_run().map(|run| run.number) else {
+        // A call answered after its run ended (stopped while it stood, or a
+        // folded one opened again) has no run left to call for: one that
+        // goes now began after the call, which says nothing of it.
+        let Some(number) = automation
+            .active_run()
+            .filter(|run| {
+                let post = run.thread.as_ref();
+                post.and_then(|post| post.item)
+                    .is_some_and(|item| item < called)
+            })
+            .map(|run| run.number)
+        else {
             return;
         };
         if again {

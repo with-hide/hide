@@ -2376,7 +2376,7 @@ impl Runtime {
         } else {
             None
         };
-        if let Some((automation, again)) = call {
+        if let Some((automation, called, again)) = call {
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return Err("thread_not_found");
             };
@@ -2392,7 +2392,7 @@ impl Runtime {
                 call: None,
             });
             self.desk.threads.changed(thread);
-            self.automation_call_answered(&automation, again);
+            self.automation_call_answered(&automation, called, again);
             return Ok(id);
         }
         if let Some(asker) = asker {

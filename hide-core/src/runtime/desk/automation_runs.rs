@@ -400,6 +400,45 @@ fn a_run_that_calls_goes_until_it_is_answered_with_the_next_run_behind_it() {
     }
 }
 
+/// The answer to a call whose run was stopped says nothing of the run that
+/// goes now: that one ends by its own turn and its own call.
+#[test]
+fn an_old_call_s_answer_leaves_the_next_run_going() {
+    for choice in [0, 1] {
+        let root = tempfile::tempdir().unwrap();
+        let (mut work, first) = Work::new(root.path());
+        let grant = work.open(&first);
+        let id = work.add(grant, "#1");
+        let edit = json!({"call": "edit", "id": id, "notify": "call"});
+        automations(&mut work.runtime, edit).unwrap();
+        let run = work.run(&id);
+        work.end(&first, "watching", TurnOutcome::Done);
+        let called = work.sent().expect("the run's turn");
+        work.open(&called);
+        work.end(&called, "time to stretch", TurnOutcome::Done);
+        work.tick();
+        let ask = show(&mut work.runtime, &id)["thread"]["ask"].clone();
+        assert_eq!(ask["call"], true, "{ask}");
+        let stop = json!({"call": "run_stop", "id": id, "run": run});
+        automations(&mut work.runtime, stop).unwrap();
+        work.run(&id);
+        let next = work.sent().expect("the next run's turn");
+        work.open(&next);
+        let answer = json!({"send": {
+            "thread": 1, "text": ask["choices"][choice], "ask": ask["item"], "way": "choice",
+        }});
+        thread_call(&mut work.runtime, answer).unwrap();
+        work.tick();
+        let shown = show(&mut work.runtime, &id);
+        assert_eq!(shown["records"][0]["state"], "running", "{shown}");
+        assert!(shown["again_at_unix_ms"].is_null(), "{shown}");
+        work.end(&next, "stretch again", TurnOutcome::Done);
+        work.tick();
+        let ask = show(&mut work.runtime, &id)["thread"]["ask"].clone();
+        assert_eq!(ask["question"], "stretch again", "its own call: {ask}");
+    }
+}
+
 /// The operator's words given to a run's turn (`지금 전달`) leave the turn that
 /// run's; the next run's message is given to no turn but its own.
 #[test]
@@ -840,7 +879,12 @@ impl Machine<'_> {
         }) else {
             return;
         };
-        let run = self.going().into_iter().find(|(one, _)| *one == id);
+        // The call is the run's whose message it came after.
+        let book = self.work.runtime.automation_book();
+        let run = book.iter().find(|one| one.id == id).and_then(|one| {
+            let run = one.active_run()?;
+            (run.thread.as_ref()?.item? < item).then_some((id, run.number))
+        });
         thread_call(
             &mut self.work.runtime,
             json!({"send": {
