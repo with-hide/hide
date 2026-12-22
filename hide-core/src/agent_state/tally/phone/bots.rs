@@ -290,7 +290,13 @@ impl PhoneThreadMade {
                 .map(|one| PhoneMadeView {
                     id: one.output.id.clone(),
                     kind: one.output.kind,
-                    label: one.output.label.clone(),
+                    // A file's or a diff's View by its file alone, as the
+                    // phone's list of them names it: the desktop's tab says
+                    // which side a diff compares, in English.
+                    label: one.output.path.as_deref().map_or_else(
+                        || one.output.label.clone(),
+                        |path| hide_platform::path::wire_name(path).to_owned(),
+                    ),
                     seen: one.output.seen,
                 })
                 .collect(),
@@ -958,8 +964,9 @@ mod tests {
     }
 
     /// mission-135: what a thread's sessions made reaches the phone without
-    /// a View's file, page, checkout or device, and with each pull request
-    /// as every PR list draws it.
+    /// a View's path, page, checkout or device, a file's View named by its
+    /// file alone whatever its tab says, and with each pull request as every
+    /// PR list draws it.
     #[test]
     fn a_rows_made_reaches_the_phone_without_a_path() {
         use crate::model::{DeskJobOutput, DeskThreadOutput, DeskThreadPull, PrState};
@@ -1011,7 +1018,7 @@ mod tests {
             wire["made"],
             serde_json::json!({
                 "outputs": [
-                    {"id": "v1", "kind": "doc", "label": "v1 label", "seen": false},
+                    {"id": "v1", "kind": "doc", "label": "a.md", "seen": false},
                     {"id": "v2", "kind": "page", "label": "v2 label", "seen": false},
                 ],
                 "more": true,

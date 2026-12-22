@@ -274,7 +274,7 @@ export class DemoSocket implements PhoneSocket {
       case LOOK_CHANGES: {
         const files = CHANGES.map(({ file }) => file);
         const sum = (side: "added" | "removed") => files.reduce((total, file) => total + (file[side] ?? 0), 0);
-        this.later(ANSWER_MS, () => this.emit({ type: "look_changes", request_id: requestId, view_id: viewId, files, count: files.length, added: sum("added"), removed: sum("removed") }));
+        this.later(ANSWER_MS, () => this.emit({ type: "look_changes", request_id: requestId, view_id: viewId, files, count: files.length, added: sum("added"), removed: sum("removed"), opened: 0 }));
         return;
       }
       default:

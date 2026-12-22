@@ -567,6 +567,39 @@ mod tests {
         assert_eq!(listed.base_branch, None);
     }
 
+    /// The phone unfolds the file a diff View was opened on, named by its
+    /// absolute path, in a list whose paths are relative to the folder read:
+    /// a registered folder's as a checkout's.
+    #[test]
+    fn the_file_a_view_was_opened_on_is_found_below_a_registered_folder() {
+        let temporary = tempfile::tempdir().unwrap();
+        let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
+        git(&checkout, &["init", "-q"]);
+        let folder = checkout.join("registered");
+        std::fs::create_dir(&folder).unwrap();
+        for name in ["first.txt", "opened.txt"] {
+            std::fs::write(folder.join(name), "new\n").unwrap();
+        }
+        let opened_in = |root: &std::path::Path, file: &str| {
+            let prepared = crate::PreparedChanges {
+                request: request(&checkout, root, None),
+                committed: false,
+            };
+            let path = hide_platform::path::to_wire(&folder.join(file)).unwrap();
+            let changes = prepared.read(&path).unwrap();
+            changes.opened.map(|at| changes.files[at].path.clone())
+        };
+        assert_eq!(
+            opened_in(&folder, "opened.txt").as_deref(),
+            Some("opened.txt")
+        );
+        assert_eq!(
+            opened_in(&checkout, "opened.txt").as_deref(),
+            Some("registered/opened.txt")
+        );
+        assert_eq!(opened_in(&folder, "gone.txt"), None);
+    }
+
     /// A5, contract 3.2, B16: a View display names its diff by absolute
     /// path, the helper answers under the folder History reads, and the
     /// answer comes back under the path the display asked with. A diff

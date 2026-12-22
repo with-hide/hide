@@ -197,9 +197,9 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
 }
 
 /** The scenes of the 볼 것 tab and its viewers (PRD mobile-companion-ui B10-B19, B23, B26, B27), in the order the board draws them. */
-export type PhoneLookScene = "phone-looks" | "phone-look-changes" | "phone-look-doc" | "phone-look-image" | "phone-look-shot" | "phone-look-shot-refreshing" | "phone-look-page" | "phone-look-other" | "phone-look-large" | "phone-look-html-large" | "phone-look-failed" | "phone-look-closed" | "phone-look-refused" | "phone-look-ended" | "phone-look-device" | "phone-look-loading" | "phone-look-code" | "phone-look-pdf" | "phone-look-web" | "phone-look-outside" | "phone-look-kept" | "phone-look-budget" | "phone-look-turn";
+export type PhoneLookScene = "phone-looks" | "phone-look-changes" | "phone-look-doc" | "phone-look-image" | "phone-look-shot" | "phone-look-shot-refreshing" | "phone-look-page" | "phone-look-other" | "phone-look-large" | "phone-look-html-large" | "phone-look-failed" | "phone-look-closed" | "phone-look-refused" | "phone-look-ended" | "phone-look-device" | "phone-look-loading" | "phone-look-code" | "phone-look-opened" | "phone-look-pdf" | "phone-look-web" | "phone-look-outside" | "phone-look-kept" | "phone-look-budget" | "phone-look-turn";
 
-export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "phone-look-changes", "phone-look-doc", "phone-look-image", "phone-look-shot", "phone-look-shot-refreshing", "phone-look-page", "phone-look-other", "phone-look-large", "phone-look-html-large", "phone-look-failed", "phone-look-closed", "phone-look-refused", "phone-look-ended", "phone-look-device", "phone-look-loading", "phone-look-code", "phone-look-pdf", "phone-look-web", "phone-look-outside", "phone-look-kept", "phone-look-budget", "phone-look-turn"];
+export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "phone-look-changes", "phone-look-doc", "phone-look-image", "phone-look-shot", "phone-look-shot-refreshing", "phone-look-page", "phone-look-other", "phone-look-large", "phone-look-html-large", "phone-look-failed", "phone-look-closed", "phone-look-refused", "phone-look-ended", "phone-look-device", "phone-look-loading", "phone-look-code", "phone-look-opened", "phone-look-pdf", "phone-look-web", "phone-look-outside", "phone-look-kept", "phone-look-budget", "phone-look-turn"];
 
 const LOOK_AGENT = "l1";
 
@@ -252,7 +252,7 @@ const PAGE_SHOT = `data:image/svg+xml;utf8,${encodeURIComponent(
 
 export function phoneLooks(): LookRow[] {
   return [
-    { id: "v1", kind: "changes", name: "경로 구분자 수정", unseen: true, at: Date.now() - 3 * MINUTE },
+    { id: "v1", kind: "changes", name: "path.rs", unseen: true, at: Date.now() - 3 * MINUTE },
     { id: "v2", kind: "image", name: "memory-holder.png", unseen: true, at: Date.now() - 5 * MINUTE },
     { id: "v3", kind: "page", name: "랜딩 미리보기", unseen: true, at: Date.now() - 8 * MINUTE, url: "https://withhide.dev/preview" },
     { id: "v7", kind: "html", name: "설정 화면 목업.html", unseen: true, at: Date.now() - 9 * MINUTE },
@@ -267,9 +267,11 @@ const FILES: LookFile[] = [
   { path: "docs/diagram.pdf", status: "untracked", added: null, removed: null, binary: true },
 ];
 
+const MENU_PICTURES: LookFile[] = Array.from({ length: 14 }, (_, at) => ({ path: `assets/menu/menu-${at + 1}.png`, status: "modified", added: null, removed: null, binary: true }));
+
 const PAGE_ADDRESS = "https://withhide.dev/preview";
 const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks" | "phone-look-turn">, { id: string; content: LookContent; refreshing?: boolean; copy?: LookCopy }> = {
-  "phone-look-changes": { id: "v1", content: { state: "changes", list: "r-1", files: FILES, count: 4, added: 77, removed: 10, code: {} } },
+  "phone-look-changes": { id: "v1", content: { state: "changes", list: "r-1", files: FILES, opened: 0, count: 4, added: 77, removed: 10, code: {} } },
   "phone-look-doc": { id: "v4", content: { state: "text", markdown: true, text: INSTALL_GUIDE, truncated: false } },
   "phone-look-image": { id: "v2", content: { state: "image", url: CHART, size: 319_488 } },
   "phone-look-shot": { id: "v3", content: { state: "shot", url: PAGE_SHOT, size: 412_160, address: PAGE_ADDRESS, takenAt: Date.now() - 20_000, takenBy: "local" } },
@@ -287,7 +289,9 @@ const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks" | "phone-look-turn">,
   "phone-look-device": { id: "v1", content: { state: "device_unreachable" } },
   "phone-look-loading": { id: "v2", content: { state: "loading" } },
   // The results of one turn (mission-177, frames ② to ⑦), beside its own list (`TURN_ROWS`).
-  "phone-look-code": { id: "t1", content: { state: "changes", list: "r-2", files: CHANGES.map((change) => change.file), count: 2, added: 9, removed: 2, code: Object.fromEntries(CHANGES.map((change, at) => [at, { state: "code", lines: patchLines(change.hunks), cut: false }])) } },
+  "phone-look-code": { id: "t1", content: { state: "changes", list: "r-2", files: CHANGES.map((change) => change.file), opened: 0, count: 2, added: 9, removed: 2, code: Object.fromEntries(CHANGES.map((change, at) => [at, { state: "code", lines: patchLines(change.hunks), cut: false }])) } },
+  // The file the agent opened stands last of a list longer than the screen, whose first is a picture.
+  "phone-look-opened": { id: "t1", content: { state: "changes", list: "r-3", files: [...MENU_PICTURES, ...CHANGES.map((change) => change.file).reverse()], opened: MENU_PICTURES.length + CHANGES.length - 1, count: MENU_PICTURES.length + CHANGES.length, added: 9, removed: 2, code: { [MENU_PICTURES.length + CHANGES.length - 1]: { state: "code", lines: patchLines(CHANGES[0]!.hunks), cut: false } } } },
   "phone-look-pdf": { id: "t2", content: { state: "pdf", bytes: new TextEncoder().encode(sampleQuote()), size: 0 } },
   "phone-look-web": { id: "t3", content: { state: "web", url: "https://docs.example.com/payments/start", viewId: "t3" } },
   "phone-look-outside": { id: "t4", content: { state: "html", document: "<!doctype html><meta name=viewport content='width=device-width'><h2>주문 확인</h2><p>린넨 셔츠 2개 78,000원</p>", size: 0 } },
@@ -297,7 +301,7 @@ const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks" | "phone-look-turn">,
 
 /** What one turn left, as its rows under its words and its 볼 것 list draw them. */
 const TURN_ROWS: LookRow[] = [
-  { id: "t1", kind: "changes", name: "장바구니 합계 고치기", unseen: true, at: Date.now() - 2 * MINUTE },
+  { id: "t1", kind: "changes", name: "cart.ts", unseen: true, at: Date.now() - 2 * MINUTE },
   { id: "t2", kind: "pdf", name: "견적서.pdf", unseen: true, at: Date.now() - 3 * MINUTE },
   { id: "t3", kind: "page", name: "결제 연동 안내", unseen: true, at: Date.now() - 4 * MINUTE, url: "https://docs.example.com/payments/start", public: true },
   { id: "t4", kind: "html", name: "결제 화면 시안", unseen: false, at: Date.now() - 5 * MINUTE, outside: true },

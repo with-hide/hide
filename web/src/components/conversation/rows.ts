@@ -651,6 +651,11 @@ export function viewsUnderWords(rows: readonly ConversationRow[], listed: (id: s
   return out;
 }
 
+/** The Views a conversation's turns draw as rows, by id, from its top: the order `viewsUnderWords` stands them in. */
+export function viewsInOrder(lines: readonly ThreadLine[]): string[] {
+  return conversationTurns(lines).flatMap((turn) => turn.items).flatMap((item) => (item.kind === "views" ? item.lines.flatMap((line) => line.part.view_id ?? []) : []));
+}
+
 /** How tall a row is taken to be before it is drawn and measured, in pixels: close enough that a jump lands near. */
 export function rowEstimate(row: ConversationRow | undefined): number {
   if (!row) return 0;

@@ -777,9 +777,12 @@ describe("a result pressed in the conversation", () => {
     }
   });
 
-  it("opens the viewer, pages through the list in its order with the ends off, and goes back to the conversation", async () => {
+  it("opens the viewer, pages through the rows in the order they stand with the ends off, and goes back to the conversation", async () => {
     const { container, last, press, serve, unmount } = await openTurns();
+    // The list has the newest first, so the turn's first row is its last not seen.
+    const newestFirst = ["o3", "o2", "o1", "o4"].map((id) => OPENED.find((row) => row.id === id)!);
     try {
+      await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: newestFirst, omitted: 0 });
       const pager = () => container.querySelector("[data-phone-look-pager]")!.getAttribute("data-phone-look-pager");
       const off = (which: string) => container.querySelector<HTMLButtonElement>(`[data-phone-look-page="${which}"]`)!.disabled;
       await press('[data-phone-turn-look="o1"]');
@@ -788,13 +791,15 @@ describe("a result pressed in the conversation", () => {
       await press('[data-phone-look-page="next"]');
       expect(last("look_open")).toMatchObject({ view_id: "o2" });
       // It is seen now, which moves it in the list and not under the reader.
-      await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: OPENED.map((row) => (row.id === "o2" ? { ...row, unseen: false } : row)), omitted: 0 });
+      await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: newestFirst.map((row) => (row.id === "o2" ? { ...row, unseen: false } : row)), omitted: 0 });
       expect(pager()).toBe("2/4");
       // A page of the internet reached by paging waits for a press, and the computer is not asked for its picture.
       await press('[data-phone-look-page="next"]');
       expect(last("look_open")).toMatchObject({ view_id: "o2" });
       expect(container.querySelector('[data-phone-look-state="web"]')!.textContent).toContain("https://docs.example.com/start");
       await press('[data-phone-look-page="next"]');
+      // One no turn on screen shows comes after them.
+      expect(last("look_open")).toMatchObject({ view_id: "o4" });
       expect([pager(), off("previous"), off("next")]).toEqual(["4/4", false, true]);
       await press('[data-phone-back="conversation"]');
       expect(container.querySelector("[data-phone-viewing]")).toBeNull();
@@ -831,7 +836,34 @@ it("draws no pager for an agent's only View", async () => {
   }
 });
 
-it("folds each changed file, the first open with its numbered lines, and names the lines between two changes", async () => {
+it("unfolds the file the View was opened on and no other, names it after what the View is, and unfolds none once it is not in the change", async () => {
+  const { container, serve, last, press, unmount } = await openLooks([{ id: "v2", kind: "changes", name: "discount.ts", unseen: true, at: 1 }]);
+  const list = (opened: number | null): ServerFrame => ({
+    type: "look_changes", request_id: last("look_open").request_id as string, view_id: "v2", count: 3, added: 2, removed: 0, opened,
+    files: [
+      { path: "assets/menu.png", status: "modified", added: null, removed: null, binary: true },
+      { path: "src/cart.ts", status: "modified", added: 1, removed: 0, binary: false },
+      { path: "src/checkout/discount.ts", status: "modified", added: 1, removed: 0, binary: false },
+    ],
+  });
+  const open = () => [...container.querySelectorAll('[data-phone-look-fold][aria-expanded="true"]')].map((fold) => fold.closest("[data-phone-look-file]")!.getAttribute("data-phone-look-file"));
+  try {
+    await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", look_code: true });
+    await press('[data-phone-look="v2"]');
+    await serve(list(2));
+    expect(open()).toEqual(["src/checkout/discount.ts"]);
+    expect(last("look_code")).toMatchObject({ file: 2 });
+    expect(container.querySelector("[data-phone-viewing] h1")!.textContent).toBe("Changed code · discount.ts");
+    await press('[data-phone-back="looks"]');
+    await press('[data-phone-look="v2"]');
+    await serve(list(null));
+    expect(open()).toEqual([]);
+  } finally {
+    await unmount();
+  }
+});
+
+it("folds each changed file, the first open when the computer names none, with its numbered lines, and names the lines between two changes", async () => {
   const { container, serve, last, press, unmount } = await openLooks();
   try {
     await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", look_code: true });
@@ -935,6 +967,32 @@ describe("a View this phone kept", () => {
       await act(async () => socket.onmessage?.({ data: JSON.stringify({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off" }) }));
       expect(socket.sent.at(-1)).toMatchObject({ type: "look_open", view_id: "v1" });
       expect(usePhone.getState().detail!.look).toMatchObject({ refreshing: true });
+    } finally {
+      await unmount();
+    }
+  });
+
+  it.each([
+    ["does not say which file it was opened on", ["menu.png", "cart.ts", "discount.ts"], undefined, ["menu.png"]],
+    ["was read before the file changed", ["menu.png", "cart.ts"], null, []],
+    ["is empty", [], null, []],
+  ])("unfolds the opened file of the newer list over a change list that %s, and keeps what the reader pressed", async (_, before, opened, unfolded) => {
+    const { container, press, serve, last, settle, by, unmount } = await kept();
+    const { keepLook } = await import("./keptStore");
+    const files = (names: readonly string[]) => names.map((path) => ({ path, status: "modified" as const, added: 1, removed: 0, binary: false }));
+    const open = () => [...container.querySelectorAll('[data-phone-look-fold][aria-expanded="true"]')].map((fold) => fold.closest("[data-phone-look-file]")!.getAttribute("data-phone-look-file"));
+    try {
+      await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", look_code: true });
+      const row = ROWS.find((one) => one.id === "v2")!;
+      await keepLook(by, { scope: { device_id: "local", pane_id: "w1:p1" }, row, content: { state: "changes", list: "old", files: files(before), ...(opened === undefined ? {} : { opened }), count: before.length, added: 0, removed: 0, code: {} }, at: Date.now() });
+      await press('[data-phone-look="v2"]');
+      await settle(() => expect(container.querySelector('[data-phone-look-state="changes"]')).not.toBeNull());
+      expect(open()).toEqual(unfolded);
+      const fold = before.includes("cart.ts");
+      if (fold) await press('[data-phone-look-file="cart.ts"] [data-phone-look-fold]');
+      await serve({ type: "look_changes", request_id: last("look_open").request_id as string, view_id: "v2", files: files(["menu.png", "cart.ts", "discount.ts"]), opened: 2, count: 3, added: 3, removed: 0 });
+      expect(open()).toEqual(fold ? ["cart.ts", "discount.ts"] : ["discount.ts"]);
+      expect((await changesOnScreen()).code[2]).toEqual({ state: "loading" });
     } finally {
       await unmount();
     }

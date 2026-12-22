@@ -38,7 +38,7 @@ describe("a kept View", () => {
   it("comes back as it was drawn, a PDF's bytes and a change's read lines with it", async () => {
     const pdf: LookContent = { state: "pdf", bytes: new Uint8Array([37, 80, 68, 70, 0, 255]), size: 6 };
     const lines = { state: "code" as const, lines: [{ text: "+one", kind: "added" as const, oldLine: null, newLine: 1 }], cut: false };
-    const changes: LookContent = { state: "changes", list: "r", files: [], count: 0, added: 0, removed: 0, code: { 0: lines, 1: { state: "loading" }, 2: { state: "failed" } } };
+    const changes: LookContent = { state: "changes", list: "r", files: [], opened: null, count: 0, added: 0, removed: 0, code: { 0: lines, 1: { state: "loading" }, 2: { state: "failed" } } };
     await keep("pdf", pdf, NOW - 5);
     await keep("changes", changes);
     expect(await store.readKept(A, PANE, "pdf")).toEqual({ scope: PANE, row: row("pdf"), content: pdf, at: NOW - 5 });
@@ -61,7 +61,7 @@ describe("a kept View", () => {
   it("keeps the lines read before under a newer list that brought none, but not for a file whose change moved", async () => {
     const file = (path: string, added: number) => ({ path, status: "modified" as const, added, removed: 0, binary: false });
     const lines = (word: string) => ({ state: "code" as const, lines: [{ text: `+${word}`, kind: "added" as const, oldLine: null, newLine: 1 }], cut: false });
-    const list = (files: ReturnType<typeof file>[], code: Record<number, LookContent>): LookContent => ({ state: "changes", list: "r", files, count: files.length, added: 1, removed: 0, code });
+    const list = (files: ReturnType<typeof file>[], code: Record<number, LookContent>): LookContent => ({ state: "changes", list: "r", files, opened: 0, count: files.length, added: 1, removed: 0, code });
     await keep("v", list([file("a", 1), file("b", 1), file("c", 1)], { 0: lines("a"), 1: lines("b"), 2: lines("c") }));
     // The new list has one file more, `b` changed again, and only `c` was read before the day's share was spent.
     await keep("v", list([file("new", 4), file("a", 1), file("b", 2), file("c", 1)], { 1: { state: "budget_spent", opensAt: null }, 3: lines("c again") }));
