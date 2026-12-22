@@ -1148,21 +1148,20 @@ async fn screen_loop(
             return;
         }
     }
-    let first = match pull_snapshot(Arc::clone(&state.core), have_revision, granular).await {
-        Ok(pulled)
-            if socket
-                .send(Message::Text(pulled.envelope.into()))
-                .await
-                .is_ok() =>
-        {
-            have_revision = pulled.revision;
-            pulled.kind
-        }
-        _ => {
-            client_gone(&state, connection, renderer, desktop);
-            return;
-        }
+    let Ok(pulled) = pull_snapshot(Arc::clone(&state.core), have_revision, granular).await else {
+        client_gone(&state, connection, renderer, desktop);
+        return;
     };
+    if socket
+        .send(Message::Text(pulled.envelope.into()))
+        .await
+        .is_err()
+    {
+        client_gone(&state, connection, renderer, desktop);
+        return;
+    }
+    have_revision = pulled.revision;
+    let first = pulled.kind;
     // The one snapshot read under way, and whether the core changed again
     // since it began. The read waits for the core, so the loop goes on
     // carrying the screen's keys and wheel and its panes' output meanwhile.

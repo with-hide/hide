@@ -1963,10 +1963,8 @@ impl Inner {
         let Some(entry) = self.panes.get_mut(pane) else {
             return;
         };
-        if entry.screen_session().is_none() {
-            return;
-        }
-        if let Some(wheel) = entry.wheel.take()
+        if entry.screen_session().is_some()
+            && let Some(wheel) = entry.wheel.take()
             && let Some(session) = entry.screen_session()
             && let Err(refused) = wheel.write(session)
         {
