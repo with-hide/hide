@@ -90,6 +90,23 @@ fn a_first_pane_reported_around_a_session_without_it_is_attached_once_listed() {
     assert_eq!(terminals.attaches(), [("w-order:t1:p".to_owned(), false)]);
 }
 
+/// A machine's last pane leaves no layout once its close is drawn, and its
+/// node's word that it is closing still reaches the core, which asked for its
+/// attach.
+#[test]
+fn the_last_panes_closing_state_is_kept_once_no_layout_is_left() {
+    let mut runtime = runtime();
+    assert!(runtime.request_terminal_control("w1:p1"));
+    report_terminal(&mut runtime, "w1:p1", terminal_state("controlling", 1));
+    assert!(runtime.snapshot.pane_layouts.is_empty());
+    assert!(report_terminal(
+        &mut runtime,
+        "w1:p1",
+        terminal_state("closing", 1)
+    ));
+    assert_eq!(runtime.terminal_states["w1:p1"].state, "closing");
+}
+
 /// with-hide/hide-private#464: a project's creation reads the engine's session
 /// itself and shows the new pane before the event stream does. A session the
 /// stream publishes without that pane yet (its workspace held back while its
