@@ -2874,7 +2874,7 @@ impl Runtime {
             sent
         };
         let sent = if kind == hide_desk::commands::Kind::Message {
-            { self.desk_with_taken_back(thread, sent, session.as_deref()) }
+            self.desk_with_taken_back(thread, sent, session.as_deref())
         } else {
             sent
         };
