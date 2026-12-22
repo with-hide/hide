@@ -1545,6 +1545,36 @@ fn a_run_that_waits_on_its_session_stands_among_the_working() {
     assert!(!section.bots[0].unread);
 }
 
+/// A run whose turn failed leaves its cut reply to read as soon as the run
+/// ends, with nothing of Hide Bot's happening after it: the operator hears
+/// of a failed wake on every list.
+#[test]
+fn a_failed_run_s_reply_is_one_to_read_once_the_run_ends() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (_, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    let turn = sent(&received);
+    opened(&mut runtime, turn.adapter);
+    runtime.test_seat_report(SeatReport::Text {
+        tag: turn.tag,
+        text: "보는 중".into(),
+    });
+    runtime.test_seat_report(SeatReport::TurnEnded {
+        tag: turn.tag,
+        outcome: super::seat::TurnOutcome::Failed(None),
+    });
+    assert!(runtime.tick_automations(due + 60_000));
+    assert!(!runtime.automation_wakes(1), "the run ended");
+    runtime.snapshot_delta_payload(0);
+    let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+    assert_eq!(section.reads, [1]);
+    assert!(section.bots[0].unread);
+    let row = section.rows.iter().find(|row| row.number == 1).unwrap();
+    assert_eq!(row.mark, crate::agent_state::RowMark::Unread);
+}
+
 /// Round-3 decisions 15, 16: a thread a live automation wakes stays out of
 /// the main bot's thread changes, which still tell another thread's, and
 /// the sweep at the thread cap keeps it, however old, while its automation

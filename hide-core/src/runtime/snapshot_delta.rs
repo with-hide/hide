@@ -207,6 +207,7 @@ impl Runtime {
         self.publish_mission_asks();
         // An automation's runs follow their agents' panes; one that stopped
         // for a person is its own Needs You line (PRD automations D-12).
+        self.refresh_desk_runs();
         self.refresh_automations();
         self.publish_automation_asks();
         // A Hide Bot thread that asks is its own Needs You line (D-29).

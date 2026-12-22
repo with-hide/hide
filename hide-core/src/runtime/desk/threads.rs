@@ -136,6 +136,9 @@ pub(super) struct Threads {
     /// pass read them, so a mission that starts or stops asking composes
     /// the threads again; in memory only.
     mission_calls: Vec<(u64, String, u64)>,
+    /// The threads an automation's run went on in as the last pass read
+    /// them ([`Runtime::refresh_desk_runs`]).
+    waking: HashSet<u64>,
     /// How full each thread's session context is, as its agent last told
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
@@ -246,6 +249,7 @@ impl Default for Threads {
             made: BTreeMap::new(),
             child_work: BTreeMap::new(),
             mission_calls: Vec::new(),
+            waking: HashSet::new(),
             context: HashMap::new(),
             choice: HashMap::new(),
             over_cap: false,
@@ -2441,6 +2445,7 @@ impl Runtime {
             unreadable: threads.unreadable(),
             bots,
         };
+        self.desk.threads.waking = waking;
         // Arm a deadline only on the transition to a finished row. A
         // child's work may last much longer than its parent's last words.
         let now = crate::links::now_ms();
@@ -2919,6 +2924,17 @@ impl Runtime {
         self.request_republish();
         self.desk_load_owed_bodies();
         self.compose_desk_threads();
+    }
+
+    /// Composes the threads again when an automation's run began or ended in
+    /// one: 읽을 것 takes no reply of a run that goes on, and how a run ends
+    /// (answered, failed, stopped, its time skipped) is the automations'
+    /// record, no event of Hide Bot's. Run as every publish reads the
+    /// automations, before their lines are laid.
+    pub(in crate::runtime) fn refresh_desk_runs(&mut self) {
+        if self.automation_waking() != self.desk.threads.waking {
+            self.compose_desk_threads();
+        }
     }
 
     /// Composes the threads again when what the missions they record ask
