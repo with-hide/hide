@@ -7,6 +7,8 @@ import { nextTurn, prepareBotSeat, type SeatTurn } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
 import type { Stack } from "./hide-bot-stack";
 import { startHided } from "./hided-fixture";
+import { startLoopbackRelay } from "./loopback-relay";
+import { pairPhone } from "./phone-pair";
 import { enterWorkspace, screenshot } from "./wire";
 
 // `확인할 것` over a bot's main box (mission-181), on an isolated engine and hided whose bot is the stand-in seat: what a
@@ -16,9 +18,9 @@ import { enterWorkspace, screenshot } from "./wire";
 
 type Held = Stack & { seat: string };
 
-async function start(page: Page, name: string): Promise<Held> {
+async function start(page: Page, name: string, env: NodeJS.ProcessEnv = {}): Promise<Held> {
   const engine = await startFixture({ agents: false });
-  const first = await startHided(engine, name, undefined, {}, true);
+  const first = await startHided(engine, name, undefined, env, true);
   const { daemon, seat } = await prepareBotSeat(engine, first).catch((error) => {
     first.stop();
     engine.stop();
@@ -75,6 +77,8 @@ test("what threads ask stands over the main box and each answer given there reac
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
     const broken = await thread(held, "검사 돌려 줘", { fails: "network" });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
+    const title = await thread(held, "제목 지어 줘", { ask: "제목을 뭐라고 할까요?", choices: ["A안", "B안"] });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "4");
     await expect(page.locator(`${CHECKS} [data-desk-check]`), "the oldest is open").toHaveAttribute("data-desk-check", new RegExp(`^desk:${issue}:`));
     await expect(page.locator("[data-desk-talk-foot]")).toHaveCount(0);
     // The part has a most height and the box stays in view under it.
@@ -95,6 +99,17 @@ test("what threads ask stands over the main box and each answer given there reac
     await expect(checkOf(page, issue)).toHaveCount(0);
     expect(await answered(held, issue)).toEqual(["남기기"]);
     expect(await said(held, issue)).toEqual(["남기기"]);
+
+    // Words written for it: the box says which question it answers, and the words go to that thread and not to the bot.
+    await checkOf(page, title).click();
+    await page.locator(`${CHECKS} [data-desk-check-act="write"]`).click();
+    await expect(page.locator(`${CHECKS} [data-answering]`)).toHaveCount(1);
+    await type(page, "A안인데 짧게");
+    await expect(checkOf(page, title)).toHaveCount(0);
+    expect(await answered(held, title)).toEqual(["A안인데 짧게"]);
+    const written = await said(held, title);
+    expect(written, "one message, headed by the question it answers").toHaveLength(1);
+    expect(written[0]).toMatch(/제목을 뭐라고 할까요\?\s+A안인데 짧게$/);
 
     // Words just typed: the bot is given the question and passes them on, however often it runs the command.
     const name = await named(page, release);
@@ -149,5 +164,58 @@ test("each question is put away and back by itself, words the bot cannot place a
   } finally {
     held.daemon.stop();
     held.engine.stop();
+  }
+});
+
+test("the phone shows the same questions on two lines, answers one in the thread that asked, puts one away and back, and folds", async ({ page, browser }) => {
+  test.setTimeout(150_000);
+  const relay = await startLoopbackRelay();
+  let held: Held | null = null;
+  let context: Awaited<ReturnType<typeof pairPhone>>["context"] | null = null;
+  try {
+    held = await start(page, "bot-checks-phone", relay.env);
+    const issue = await thread(held, "지표 확인해 줘", { ask: "이 버그, 이슈로 남길까요?", choices: ["남기기", "그만두기"] });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+    const release = await thread(held, "릴리스 준비해 줘", { ask: "언제 낼까요? 화요일이면 검수가 하루 있고, 금요일이면 사흘 있어서 문서까지 손볼 수 있어요.", choices: ["화요일", "금요일"] });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
+    const broken = await thread(held, "검사 돌려 줘", { fails: "network" });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
+
+    const paired = await pairPhone(browser, held.daemon, relay, { locale: "ko-KR", viewport: { width: 390, height: 844 } });
+    context = paired.context;
+    const { phone } = paired;
+    await phone.locator('[data-phone-bot="hide"] button').tap();
+    const part = phone.locator("[data-desk-checks]");
+    await expect(part).toHaveAttribute("data-desk-checks", "3");
+    const row = (number: number) => part.locator(`:is([data-desk-check-row^="desk:${number}:"], [data-desk-check^="desk:${number}:"])`);
+    // The long question takes two lines, the stopped thread's words one.
+    const lines = async (number: number) => row(number).locator("span.line-clamp-2").evaluate((span) => Math.round(span.getBoundingClientRect().height / parseFloat(getComputedStyle(span).lineHeight)));
+    expect([await lines(release), await lines(broken)]).toEqual([2, 1]);
+    await expect(phone.locator('[data-phone-bot-input="bot:hide"]')).toBeInViewport({ ratio: 1 });
+    await screenshot(phone, "checks-phone-dark");
+    await phone.emulateMedia({ colorScheme: "light" });
+
+    await part.locator("[data-desk-checks-head]").tap();
+    await expect(part.locator("[data-desk-checks-list]")).toHaveCount(0);
+    await screenshot(phone, "checks-phone-folded-light");
+    await part.locator("[data-desk-checks-head]").tap();
+    await expect(part.locator("[data-desk-checks-list]")).toBeVisible();
+    await screenshot(phone, "checks-phone-light");
+
+    await part.locator("[data-desk-check-dismiss]").tap();
+    await expect(page.locator(CHECKS), "put away on the desktop too").toHaveAttribute("data-desk-checks", "2");
+    await part.locator("[data-desk-check-undo]").tap();
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
+
+    await part.locator('[data-desk-check-act="choice-1"]').tap();
+    await expect(row(issue)).toHaveCount(0);
+    await expect(checkOf(page, issue)).toHaveCount(0);
+    expect(await answered(held, issue)).toEqual(["그만두기"]);
+    expect(await said(held, issue)).toEqual(["그만두기"]);
+  } finally {
+    await context?.close();
+    held?.daemon.stop();
+    held?.engine.stop();
+    await relay.stop();
   }
 });
