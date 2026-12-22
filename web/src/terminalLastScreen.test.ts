@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
-import { attachTerminal, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, selectAllText, settleLastScreens, terminalFor, typeText } from "./terminals";
+import { attachTerminal, copySelection, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, selectAllText, settleLastScreens, terminalFor, typeText } from "./terminals";
 
 // A pane past the core's attach window is released and its terminal disposed; the operator coming back finds the screen
 // it was left on at once, and never takes it for a live one (mission-180).
@@ -102,7 +102,7 @@ it("coming back to a released pane shows its last screen before anything arrives
   expect(marked()).toBe(false);
 });
 
-it("a press, a selection and select all do nothing on a kept screen, while keys go to the pane", async () => {
+it("a press, select all and a copy take nothing of a kept screen, while keys go to the pane", async () => {
   await released();
   snapshot({ transport: "idle" });
   show();
@@ -111,6 +111,7 @@ it("a press, a selection and select all do nothing on a kept screen, while keys 
   for (const type of ["mousedown", "mouseup"]) cells.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail: 1 }));
   selectAllText("near");
   expect(terminalFor("near")!.hasSelection()).toBe(false);
+  expect(await copySelection("near", "terminal"), "nothing to copy").toBe(false);
   expect(sent.map((event) => event.kind)).not.toContain("terminal_mouse");
   typeText("near", "x");
   expect(sent.filter((event) => event.kind === "key").map((event) => event.payload)).toEqual([{ pane_id: "near", bytes_base64: btoa("x") }]);
