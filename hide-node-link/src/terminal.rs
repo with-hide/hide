@@ -501,6 +501,16 @@ pub trait TerminalRoutes: TerminalNode {
     /// node speaks an older protocol, or its terminal service did not
     /// start): its panes say so until a link with terminals is installed.
     fn terminals_unstarted(&self, device: &str, reason: &str);
+    /// The core moved the keyboard, or the operator chose where it is: no key
+    /// typed before now says where it is any more. Called under the core's
+    /// lock, and a screen sends its next key only once its move was taken, so
+    /// a key [`TerminalRoutes::typed_since_move`] answers for is a later one.
+    fn keyboard_moved(&self);
+    /// Whether the last key a screen typed since the keyboard last moved
+    /// went to `pane`. A node's word that a key moved the keyboard
+    /// ([`TerminalReport::Input`]) can reach the core after a later move, so
+    /// this, not when the word arrives, says which of the two came last.
+    fn typed_since_move(&self, pane: &str) -> bool;
 }
 
 impl TerminalReport {

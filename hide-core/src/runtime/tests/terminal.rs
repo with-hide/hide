@@ -511,7 +511,12 @@ fn a_device_pane_splits_right_on_its_devices_rectangles_by_the_cores_name() {
 /// it went, so the operator's next key into the old pane moves it back.
 #[test]
 fn the_nodes_hear_where_the_keyboard_went_without_a_key() {
-    let mut runtime = runtime();
+    let checkout_path = "/private/tmp/hide-nodes-hear-keyboard";
+    let (mut runtime, _) = live_tab_order_runtime(checkout_path);
+    runtime.ingest_session(Ok(super::session_navigation::split_tab_payload(
+        checkout_path,
+        "w-order:b",
+    )));
     let terminals = record_terminals(&mut runtime);
     let typed = |pane: &str| TerminalReport::Input {
         pane: pane.into(),
@@ -529,15 +534,18 @@ fn the_nodes_hear_where_the_keyboard_went_without_a_key() {
             })
             .collect::<Vec<_>>()
     };
-    assert!(runtime.ingest_terminal_reports(vec![typed("w1:p1")]));
+    assert!(runtime.ingest_terminal_reports(vec![typed("w-order:a")]));
     runtime.snapshot_delta_payload(0);
-    assert_eq!(focus_told(&terminals), [Some("w1:p1".to_owned())]);
+    assert_eq!(focus_told(&terminals), [Some("w-order:a".to_owned())]);
     // The engine moved the keyboard on its own; the screen kept typing in p1.
-    runtime.snapshot.terminal.pane_id = Some("w1:p2".into());
+    runtime.snapshot.terminal.pane_id = Some("w-order:b".into());
     runtime.snapshot_delta_payload(0);
-    assert_eq!(focus_told(&terminals), [Some("w1:p2".to_owned())]);
-    assert!(runtime.ingest_terminal_reports(vec![typed("w1:p1")]));
-    assert_eq!(runtime.snapshot.terminal.pane_id.as_deref(), Some("w1:p1"));
+    assert_eq!(focus_told(&terminals), [Some("w-order:b".to_owned())]);
+    assert!(runtime.ingest_terminal_reports(vec![typed("w-order:a")]));
+    assert_eq!(
+        runtime.snapshot.terminal.pane_id.as_deref(),
+        Some("w-order:a")
+    );
     // The editor took the keyboard: no pane has it, and a key into the
     // terminal it left brings it back.
     runtime.snapshot_delta_payload(0);
@@ -545,7 +553,7 @@ fn the_nodes_hear_where_the_keyboard_went_without_a_key() {
     runtime.snapshot.focused.surface = Surface::RightPanel;
     runtime.snapshot_delta_payload(0);
     assert_eq!(focus_told(&terminals), [None]);
-    assert!(runtime.ingest_terminal_reports(vec![typed("w1:p1")]));
+    assert!(runtime.ingest_terminal_reports(vec![typed("w-order:a")]));
     assert_eq!(runtime.snapshot.focused.surface, Surface::Terminal);
     // Nothing moved: nothing is told again.
     runtime.snapshot_delta_payload(0);

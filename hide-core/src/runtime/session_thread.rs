@@ -2606,6 +2606,10 @@ mod tests {
         fn install_device(&self, _: &str, _: Arc<dyn hide_node_link::terminal::TerminalNode>) {}
         fn remove_device(&self, _: &str) {}
         fn terminals_unstarted(&self, _: &str, _: &str) {}
+        fn keyboard_moved(&self) {}
+        fn typed_since_move(&self, _: &str) -> bool {
+            true
+        }
     }
 
     fn runtime(node: &Arc<ScriptedNode>) -> Runtime {
