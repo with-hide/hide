@@ -2193,8 +2193,11 @@ pub struct Runtime {
     /// project counter; equal generations reuse the cached answer indefinitely.
     github_generations: HashMap<String, u64>,
     worktree_project_generations: HashMap<String, u64>,
+    /// The last turn an agent ended in each checkout, by project path and
+    /// checkout path (`worktrees::WorktreeProjectRequest::turn_ends`).
+    worktree_turn_ends: HashMap<String, BTreeMap<String, u64>>,
     /// This machine's panes whose agent was working at the last scope
-    /// refresh: one that stops has its project's worktrees read again, since
+    /// refresh: one that stops has the checkout it is in read again, since
     /// Git's watch does not see an edit left unstaged (PRD
     /// project-panel-results D-21, B17).
     turn_working_panes: HashSet<String>,
@@ -2999,6 +3002,7 @@ impl Runtime {
             disk_usage: Vec::new(),
             github_generations: HashMap::new(),
             worktree_project_generations: HashMap::new(),
+            worktree_turn_ends: HashMap::new(),
             turn_working_panes: HashSet::new(),
             ledger_spends: None,
             ledger_sessions: None,

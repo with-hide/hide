@@ -68,6 +68,11 @@ pub struct WorktreeProjectRequest {
     pub remote_default: Option<String>,
     /// An explicit read of this project, independent of other repositories.
     pub generation: u64,
+    /// The number of the last turn an agent ended in each of its checkouts,
+    /// by path, counted up over the project. The read that follows one
+    /// measures again the checkouts whose number moved since the read before
+    /// it and no other, however many ended while a read ran.
+    pub turn_ends: BTreeMap<String, u64>,
 }
 
 /// One project's freshness key: its request and OS watch generation.
@@ -751,6 +756,12 @@ impl WorktreeReader {
         self.git_watch.rest();
     }
 
+    /// Waits for the read in flight, so a test's next poll takes its answer.
+    #[cfg(test)]
+    pub(crate) fn join_pending(&mut self) {
+        self.inner.join_pending();
+    }
+
     pub fn read_if_due(&mut self, request: WorktreeRequest) -> Option<WorktreeAnswer> {
         self.read_if_due_at(request, Instant::now())
     }
@@ -854,8 +865,19 @@ impl WorktreeReader {
     }
 }
 
-/// The last answer per requested root, with the observation that produced it.
-type ProjectCache = BTreeMap<PathBuf, (u64, ProjectObservation, Option<ProjectWorktreesSnapshot>)>;
+/// The last answer per requested root.
+type ProjectCache = BTreeMap<PathBuf, CachedProject>;
+
+/// One project's last answer, with the generation and the observation that
+/// produced it.
+struct CachedProject {
+    generation: u64,
+    observation: ProjectObservation,
+    project: Option<ProjectWorktreesSnapshot>,
+    /// The turn ends the last read that answered had asked for: one a read
+    /// failed on is asked again by the next.
+    turn_ends: BTreeMap<String, u64>,
+}
 
 /// The worker's read: every project whose observation moved is read again,
 /// every other one is answered from the last read. The cache lives with the
@@ -876,32 +898,60 @@ fn read_observed(
         .map(|observation| {
             let root = observation.request.root_path.clone();
             let cached = cache.get(&root);
-            if let Some((cached_generation, cached, project)) = cached
-                && cached_generation == generation
-                && cached == observation
+            if let Some(cached) = cached
+                && cached.generation == *generation
+                && cached.observation == *observation
             {
-                return (root, project.clone());
+                return (root, cached.project.clone());
             }
             // Only an explicit read (a refresh, an Overview opening) asks
             // every worktree again; a Git change or a new base is read from
-            // the worktrees whose inputs moved. So is a project's first read
+            // the worktrees whose inputs moved, and a turn's end from the
+            // checkouts it ended in. So is a project's first read
             // when nothing has asked an explicit one since the core started
             // (both generations start at 0): its node kept what it measured
             // across the restart, and reuses only what did not move.
             let reuse_unchanged = match cached {
-                Some((cached_generation, cached, _)) => {
-                    cached_generation == generation
-                        && cached.request.generation == observation.request.generation
+                Some(cached) => {
+                    cached.generation == *generation
+                        && cached.observation.request.generation == observation.request.generation
                 }
                 None => *generation == 0 && observation.request.generation == 0,
             };
-            let project = read(node, &observation.request, reuse_unchanged);
+            let read_before = cached.map(|cached| &cached.turn_ends);
+            let ended = observation
+                .request
+                .turn_ends
+                .iter()
+                .filter(|(path, last)| {
+                    read_before.and_then(|before| before.get(*path)) != Some(*last)
+                })
+                .map(|(path, _)| path.clone())
+                .collect();
+            let project = read(node, &observation.request, reuse_unchanged, ended);
             if let Some(project) = project.as_ref() {
-                log_new_failures(None, cached.and_then(|(_, _, last)| last.as_ref()), project);
+                log_new_failures(
+                    None,
+                    cached.and_then(|cached| cached.project.as_ref()),
+                    project,
+                );
             }
+            let answered = project
+                .as_ref()
+                .is_some_and(|project| project.unavailable_reason.is_none());
+            let turn_ends = if answered {
+                observation.request.turn_ends.clone()
+            } else {
+                read_before.cloned().unwrap_or_default()
+            };
             cache.insert(
                 root.clone(),
-                (*generation, observation.clone(), project.clone()),
+                CachedProject {
+                    generation: *generation,
+                    observation: observation.clone(),
+                    project: project.clone(),
+                    turn_ends,
+                },
             );
             (root, project)
         })
@@ -1060,6 +1110,7 @@ fn read(
     node: &dyn crate::node_access::NodeLink,
     project: &WorktreeProjectRequest,
     reuse_unchanged: bool,
+    remeasure: Vec<String>,
 ) -> Option<ProjectWorktreesSnapshot> {
     let unavailable = |reason: String| {
         Some(ProjectWorktreesSnapshot {
@@ -1082,6 +1133,7 @@ fn read(
             base_override: project.base_override.clone(),
             remote_default: project.remote_default.clone(),
             reuse_unchanged,
+            remeasure,
         },
         WORKTREES_TIMEOUT,
     ) {
@@ -1106,7 +1158,7 @@ fn read_project(
         bases,
         (base_override, None),
         &hide_host::worktrees::Measured::default(),
-        false,
+        hide_host::worktrees::Remeasure::Every,
     ))
 }
 
@@ -1527,6 +1579,7 @@ mod tests {
                 base_override: None,
                 remote_default: None,
                 generation: 0,
+                turn_ends: BTreeMap::new(),
             })
             .collect()
     }
@@ -1571,6 +1624,57 @@ mod tests {
         assert_eq!(asked(0, 0), [true], "nothing explicit was asked");
         assert_eq!(asked(1, 0), [false], "a refresh");
         assert_eq!(asked(0, 1), [false], "an Overview opening");
+    }
+
+    /// A turn's end names its checkout in the one read after it. A read the
+    /// node could not answer has not asked, so the next one names it again.
+    #[test]
+    fn a_turns_end_is_asked_once_and_again_after_a_read_that_failed() {
+        struct Failing {
+            fails: std::sync::atomic::AtomicBool,
+            named: std::sync::Mutex<Vec<Vec<String>>>,
+        }
+        impl crate::node_access::NodeLink for Failing {
+            fn call(
+                &self,
+                call: Call,
+                _timeout: Duration,
+            ) -> Result<hide_node_link::link::LinkAnswer, hide_node_link::link::LinkError>
+            {
+                if let Call::Worktrees { remeasure, .. } = call {
+                    self.named.lock().unwrap().push(remeasure);
+                }
+                if self.fails.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(hide_node_link::link::LinkError::NotConnected("busy".into()));
+                }
+                let answer = hide_node_link::worktrees::RepositoryWorktrees::default();
+                Ok(serde_json::json!(Some(answer)).into())
+            }
+        }
+        let node = Failing {
+            fails: false.into(),
+            named: std::sync::Mutex::default(),
+        };
+        let cache = std::sync::Mutex::default();
+        let mut request = projects(&["/a"]).remove(0);
+        let mut git_generation = 0;
+        let mut read = |request: &WorktreeProjectRequest, fails: bool| {
+            node.fails
+                .store(fails, std::sync::atomic::Ordering::Relaxed);
+            git_generation += 1;
+            let observation = ProjectObservation {
+                request: request.clone(),
+                git_generation,
+            };
+            read_observed(&node, &cache, &(0, 0, vec![observation]));
+            node.named.lock().unwrap().pop().unwrap()
+        };
+        assert_eq!(read(&request, false), Vec::<String>::new());
+        request.turn_ends.insert("/a/one".into(), 1);
+        assert_eq!(read(&request, true), ["/a/one"]);
+        request.turn_ends.insert("/a/two".into(), 2);
+        assert_eq!(read(&request, false), ["/a/one", "/a/two"]);
+        assert_eq!(read(&request, false), Vec::<String>::new());
     }
 
     /// A node that answers each `Worktrees` call with `answer`, counting the

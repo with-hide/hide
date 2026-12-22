@@ -72,11 +72,11 @@ def listing(*tests):
 
 
 class WebBudget(unittest.TestCase):
-    """2400 recorded test-seconds of web specs, on shards of 600 s or less.
+    """2400 recorded test-seconds of web specs, on shards of 300 s or less.
 
     The expected numbers are worked by hand from the contract: repeat =
     clamp(floor(2400 / one pass), 3, 10); shards = the fewest that keep each at
-    600 s or less, at most 4, or at most 6 when even 3 repeats exceed 2400.
+    300 s or less, and never more than 8, which hold the whole budget.
     """
 
     def plan(self, table, *tests):
@@ -95,56 +95,34 @@ class WebBudget(unittest.TestCase):
         self.assertEqual((plan["tests"], plan["seconds"], plan["repeat"]), (3, 60.0, 10))
         self.assertEqual(repeat.e2e_shard.weights(["a.spec.ts › new"], table), {"a.spec.ts › new": 20.0})
 
-    def test_timing_correction_cannot_cut_repeats_of_a_mixed_change(self):
-        table = repeat.e2e_shard.read_table(ROOT / repeat.WEB_TABLE)
-        tests = [name for name in table if name.startswith(("wait-memory.spec.ts › ", "wait-run.spec.ts › "))]
-        plan = self.plan(table, *tests)
-        # Both specs previously ran ten times. Charging their new combined
-        # 324 s to the repeat budget would cut both to seven.
-        self.assertEqual((plan["seconds"], plan["repeat"]), (324, 10))
-        self.assertGreater(plan["shards"], 1)
-        self.assertLessEqual(plan["shards"], repeat.WEB_MAX_SHARDS)
-
-    def test_a_spec_under_600_s_of_repeats_runs_on_one_shard(self):
+    def test_a_spec_under_300_s_of_repeats_runs_on_one_shard(self):
         plan = self.plan({"a.spec.ts › one": 6.6})
         self.assertEqual((plan["repeat"], plan["shards"], plan["parts"], plan["heaviest"]), (10, 1, 1, 66.0))
 
-    def test_the_shards_are_as_many_as_keep_each_at_600_s(self):
-        # 8 tests of 30 s: one pass 240 s, 10 repeats, 2400 s: four groups of
-        # two tests each plan 600 s, so four shards; three would plan 900.
+    def test_the_shards_are_as_many_as_keep_each_at_300_s(self):
+        # 8 tests of 30 s: one pass 240 s, 10 repeats, 2400 s: a shard for each
+        # test plans 300 s, so eight; seven would plan 600.
         table = {f"a.spec.ts › t{index}": 30 for index in range(8)}
         plan = self.plan(table)
-        self.assertEqual((plan["repeat"], plan["shards"], plan["heaviest"]), (10, 4, 600.0))
-        # Half the seconds fits in two shards.
+        self.assertEqual((plan["repeat"], plan["shards"], plan["heaviest"]), (10, 8, 300.0))
+        # Half the seconds fits in four shards.
         table = {f"a.spec.ts › t{index}": 15 for index in range(8)}
-        self.assertEqual((self.plan(table)["shards"], self.plan(table)["heaviest"]), (2, 600.0))
+        self.assertEqual((self.plan(table)["shards"], self.plan(table)["heaviest"]), (4, 300.0))
 
     def test_one_test_heavier_than_a_shard_repeats_on_several(self):
-        # 150 s x 10 = 1500 s: no dealing of one test splits it, so the ten
+        # 75 s x 10 = 750 s: no dealing of one test splits it, so the ten
         # repeats are cut into 4 + 3 + 3 on three shards.
-        plan = self.plan({"a.spec.ts › slow": 150})
-        self.assertEqual((plan["repeat"], plan["shards"], plan["parts"], plan["heaviest"]), (10, 3, 3, 600.0))
+        plan = self.plan({"a.spec.ts › slow": 75})
+        self.assertEqual((plan["repeat"], plan["shards"], plan["parts"], plan["heaviest"]), (10, 3, 3, 300.0))
         self.assertEqual([repeat.shard_share(shard, 3, 3, 10) for shard in (1, 2, 3)],
                          [(1, 1, 4), (1, 1, 3), (1, 1, 3)])
 
-    def test_within_the_budget_the_shards_stop_at_four(self):
-        # 2 tests of 240 s: one pass 480 s, 5 repeats, 2400 s; within the
-        # budget, at most four shards of 600 s each.
-        table = {"a.spec.ts › one": 240, "a.spec.ts › two": 240}
+    def test_three_repeats_over_the_budget_run_anyway_on_no_more_shards(self):
+        # 32 tests of 50 s: one pass 1600 s, 3 x 1600 = 4800 s over 2400: still
+        # three repeats, on eight shards of 600 s each.
+        table = {f"a.spec.ts › t{index:02}": 50 for index in range(32)}
         plan = self.plan(table)
-        self.assertEqual((plan["repeat"], plan["shards"]), (5, 4))
-        self.assertLessEqual(plan["heaviest"], 720.0)
-
-    def test_three_repeats_over_the_budget_run_anyway_on_at_most_six_shards(self):
-        # 30 tests of 50 s: one pass 1500 s, 3 x 1500 = 4500 s over 2400: still
-        # three repeats, and six shards plan 750 s each, the most there may be.
-        table = {f"a.spec.ts › t{index:02}": 50 for index in range(30)}
-        plan = self.plan(table)
-        self.assertEqual((plan["repeat"], plan["shards"], plan["heaviest"]), (3, 6, 750.0))
-        # Over the budget yet under 600 s a shard at five: five, not six.
-        table = {f"a.spec.ts › t{index:02}": 40 for index in range(25)}
-        plan = self.plan(table)
-        self.assertEqual((plan["repeat"], plan["shards"], plan["heaviest"]), (3, 5, 600.0))
+        self.assertEqual((plan["repeat"], plan["shards"], plan["heaviest"]), (3, 8, 600.0))
 
     def test_every_shard_holds_a_test_and_a_run_and_every_group_runs_every_repeat(self):
         for seconds in ([1], [100], [700], [50] * 30, [5, 90, 200], [600, 1, 1]):
@@ -768,7 +746,7 @@ class KnownFlaky(unittest.TestCase):
 
     def test_a_hand_run_reads_no_issue_and_a_pull_request_reads_them_with_its_own_token(self):
         import yaml
-        jobs = yaml.safe_load((ROOT / ".github/workflows/repeat.yml").read_text())["jobs"]
+        jobs = yaml.safe_load((ROOT / ".github/workflows/repeat-count.yml").read_text())["jobs"]
         self.assertEqual(jobs["count"]["permissions"], {"contents": "read", "issues": "read"})
         steps = {step.get("id") or step.get("name"): step for step in jobs["count"]["steps"]}
         count = steps["rust-count"]
@@ -781,7 +759,7 @@ class KnownFlaky(unittest.TestCase):
             self.assertIn("steps.rust-count.outputs.rust-count != '0'", steps[name]["if"])
         self.assertIn('--rust-left-out "${RUST_LEFT_OUT:-0}"', steps["repeat"]["run"])
         pr = yaml.safe_load((ROOT / ".github/workflows/pr.yml").read_text())["jobs"]
-        self.assertEqual(pr["repeat"]["with"]["rust-files"], "${{ needs.plan.outputs.repeat-rust-files }}")
+        self.assertEqual(pr["repeat-count"]["with"]["rust-files"], "${{ needs.plan.outputs.repeat-rust-files }}")
         self.assertEqual(pr["plan"]["outputs"]["repeat-rust-files"], "${{ steps.plan.outputs.repeat-rust-files }}")
 
 
@@ -961,7 +939,8 @@ class KnownFlakyWeb(unittest.TestCase):
 
     def test_the_web_leg_is_handed_the_tests_left_out_and_inverts_them_out(self):
         import yaml
-        jobs = yaml.safe_load((ROOT / ".github/workflows/repeat.yml").read_text())["jobs"]
+        jobs = {**yaml.safe_load((ROOT / ".github/workflows/repeat-count.yml").read_text())["jobs"],
+                **yaml.safe_load((ROOT / ".github/workflows/repeat-run.yml").read_text())["jobs"]}
         steps = {step.get("id") or step.get("name") or step.get("uses"): step for step in jobs["count"]["steps"]}
         # The merge commit and its base, for the diff.
         self.assertEqual(steps["actions/checkout@v7"]["with"], {"fetch-depth": 2})
@@ -972,7 +951,7 @@ class KnownFlakyWeb(unittest.TestCase):
         self.assertEqual(steps["repeat"]["env"]["WEB_LIST"], "${{ steps.web-flaky.outputs.web-list }}")
         self.assertIn('--web-left-out "${WEB_LEFT_OUT:-0}"', steps["repeat"]["run"])
         self.assertEqual(jobs["count"]["outputs"]["web-leave-out"], "${{ steps.web-flaky.outputs.web-leave-out || '[]' }}")
-        self.assertEqual(jobs["web"]["with"]["leave-out"], "${{ needs.count.outputs.web-leave-out }}")
+        self.assertEqual(jobs["web"]["with"]["leave-out"], "${{ fromJSON(inputs.choice).web-leave-out }}")
         lane = yaml.safe_load((ROOT / ".github/workflows/web-e2e.yml").read_text())
         self.assertEqual(lane[True]["workflow_call"]["inputs"]["leave-out"]["default"], "[]")
         run = next(step for step in lane["jobs"]["e2e"]["steps"] if step.get("name") == "End-to-end")
@@ -1039,19 +1018,20 @@ class Resolve(unittest.TestCase):
 class Command(unittest.TestCase):
     """The script as the workflow runs it."""
 
-    def run_script(self, *args, stdin=None, needs=None):
+    def run_script(self, *args, stdin=None, needs=None, choice=None):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "output"
             result = subprocess.run(
                 [sys.executable, str(SCRIPT), *args], input=stdin, text=True, capture_output=True,
-                env={**os.environ, "GITHUB_OUTPUT": str(output), **({"NEEDS": json.dumps(needs)} if needs is not None else {})},
+                env={**os.environ, "GITHUB_OUTPUT": str(output),
+                     **{name: json.dumps(value) for name, value in (("NEEDS", needs), ("CHOICE", choice)) if value is not None}},
             )
             written = output.read_text(encoding="utf-8") if output.exists() else ""
         return result, dict(line.split("=", 1) for line in written.splitlines())
 
     def test_hand_and_pr_decisions_always_write_both_run_flags(self):
         with tempfile.TemporaryDirectory() as directory:
-            # One test of 150 s: 10 repeats on 3 shards; 8 of 30 s: 10 on 4.
+            # One test of 150 s: 10 repeats on 5 shards; 8 of 30 s: 10 on 8.
             table = Path(directory) / "durations.json"
             table.write_text(json.dumps({"s3.spec.ts › slow": 150, **{f"s3.spec.ts › t{i}": 30 for i in range(8)}}))
             slow, many = Path(directory) / "slow.txt", Path(directory) / "many.txt"
@@ -1062,11 +1042,11 @@ class Command(unittest.TestCase):
                 ("workflow_dispatch", "web/e2e/s3.spec.ts", "[]", ["--repeat", "10"], ("true", "false", "0", "10", "1", "1")),
                 ("workflow_dispatch", "", '[{"package":"hided","module":"seat"}]', ["--repeat", "3"],
                  ("false", "true", "3", "0", "0", "0")),
-                ("pull_request", "web/e2e/s3.spec.ts", "[]", [*web_only, str(slow)], ("true", "false", "0", "10", "3", "3")),
+                ("pull_request", "web/e2e/s3.spec.ts", "[]", [*web_only, str(slow)], ("true", "false", "0", "10", "5", "5")),
                 # The web specs are planned by their seconds and the Rust
                 # tests by their count, each with its own repeat.
                 ("pull_request", "web/e2e/s3.spec.ts", '[{"package":"hided","module":"seat"}]',
-                 [*web_only, str(many), "--rust-count", "47"], ("true", "true", "4", "10", "4", "1")),
+                 [*web_only, str(many), "--rust-count", "47"], ("true", "true", "4", "10", "8", "1")),
                 ("pull_request", "", "[]", [], ("false", "false", "0", "0", "0", "0")),
             ]:
                 with self.subTest(event=event, expected=expected):
@@ -1115,7 +1095,7 @@ class Command(unittest.TestCase):
             result, outputs = self.run_script(*args)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn("::warning::", result.stderr)
-            self.assertEqual((outputs["web-repeat"], outputs["web-shards"]), ("10", "4"))
+            self.assertEqual((outputs["web-repeat"], outputs["web-shards"]), ("10", "5"))
 
     def test_a_pr_selection_needs_a_real_positive_count(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1140,15 +1120,15 @@ class Command(unittest.TestCase):
                     self.assertEqual(outputs, {})
 
     def test_the_workflow_verdict_exits_nonzero_for_a_successful_zero_run(self):
-        needs = {"count": {"result": "success", "outputs": {"run-web": "true", "run-units": "false", "run-rust": "false",
-                                                            "repeat": "0", "web-repeat": "10", "units-legs": "[]"}},
-                 "web": {"result": "success", "outputs": {"completed": "0"}}, "units": {"result": "skipped"},
+        choice = {"run-web": "true", "run-units": "false", "run-rust": "false",
+                  "repeat": "0", "web-repeat": "10", "units-legs": "[]"}
+        needs = {"web": {"result": "success", "outputs": {"completed": "0"}}, "units": {"result": "skipped"},
                  "rust": {"result": "skipped"}}
-        result, _ = self.run_script("verdict", needs=needs)
+        result, _ = self.run_script("verdict", needs=needs, choice=choice)
         self.assertEqual(result.returncode, 1)
         self.assertIn("0 completed test runs", result.stderr)
         needs["web"]["outputs"]["completed"] = "10"
-        result, _ = self.run_script("verdict", needs=needs)
+        result, _ = self.run_script("verdict", needs=needs, choice=choice)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_hand_run_resolves_to_outputs_the_jobs_read(self):
@@ -1243,6 +1223,10 @@ class Command(unittest.TestCase):
 class Verdict(unittest.TestCase):
     """Chosen tests cannot disappear between selection and a green workflow."""
 
+    def verdict(self, needs):
+        """As `repeat-run.yml` asks it: what the count chose, and how each leg ended."""
+        return repeat.verdict(needs["count"]["outputs"], {leg: needs[leg] for leg in ("web", "units", "rust")})
+
     def needs(self, event, kind, completed="30", result="success"):
         selected = {"web": kind == "web", "units": kind == "units", "rust": kind == "rust"}
         decision = repeat.choose(event, "web/e2e/s3.spec.ts" if selected["web"] else "",
@@ -1261,13 +1245,13 @@ class Verdict(unittest.TestCase):
         for event in ("workflow_dispatch", "pull_request"):
             for kind in ("web", "units", "rust"):
                 with self.subTest(event=event, kind=kind):
-                    repeat.verdict(self.needs(event, kind))
+                    self.verdict(self.needs(event, kind))
                     for count in ("", "0", "null", "-1", "1", "29"):
                         with self.subTest(completed=count), self.assertRaises(ValueError):
-                            repeat.verdict(self.needs(event, kind, completed=count))
+                            self.verdict(self.needs(event, kind, completed=count))
                     for outcome in ("skipped", "cancelled", "failure"):
                         with self.subTest(outcome=outcome), self.assertRaises(ValueError):
-                            repeat.verdict(self.needs(event, kind, result=outcome))
+                            self.verdict(self.needs(event, kind, result=outcome))
 
     def test_a_pull_request_runs_a_file_linux_lists_no_test_of_on_windows_at_the_repeat_listed_there(self):
         linux, windows = "desktop/src/main/env.test.ts", "desktop/e2e/windows-processes.unit.ts"
@@ -1282,16 +1266,16 @@ class Verdict(unittest.TestCase):
                     "rust": {"result": "skipped"},
                     "units": {"result": "success", "outputs": {key: value for key, value in outputs.items() if value is not None}}}
 
-        repeat.verdict(needs())
+        self.verdict(needs())
         # The Windows leg is held to the repeat it chose, the Linux leg to the count's.
         for units in ({"completed-windows": "0"}, {"completed-windows": None}, {"completed-windows": "15"},
                       {"repeat-windows": "0"}, {"repeat-windows": None}, {"repeat-linux": "5", "completed-linux": "25"}):
             with self.subTest(units=units), self.assertRaises(ValueError):
-                repeat.verdict(needs(**units))
+                self.verdict(needs(**units))
         # Windows files alone: no Linux leg, and no shared repeat.
         alone = repeat.choose("pull_request", "", [], "", None, "", [windows], "0", [windows])
         self.assertEqual((alone["repeat"], alone["run-units"], len(json.loads(alone["units-legs"]))), (0, "true", 1))
-        repeat.verdict({"count": {"result": "success", "outputs": alone}, "web": {"result": "skipped"}, "rust": {"result": "skipped"},
+        self.verdict({"count": {"result": "success", "outputs": alone}, "web": {"result": "skipped"}, "rust": {"result": "skipped"},
                         "units": {"result": "success", "outputs": {"completed-windows": "20", "repeat-windows": "10"}}})
 
     def test_files_moved_elsewhere_must_be_selected_and_a_linux_file_must_list_tests(self):
@@ -1305,28 +1289,29 @@ class Verdict(unittest.TestCase):
         self.assertEqual(json.loads(decision["units-legs"]),
                          [{"os": "windows", "runner": "windows-latest", "files": ["web/e2e/windows-sockets.unit.ts"], "repeat": 7}])
 
-    def test_missing_decisions_failed_count_and_missing_jobs_fail_closed(self):
+    def test_missing_decisions_and_missing_jobs_fail_closed(self):
         for field in ("run-web", "run-units", "run-rust", "repeat", "web-repeat", "units-legs"):
             needs = self.needs("workflow_dispatch", "web")
             del needs["count"]["outputs"][field]
             with self.subTest(field=field), self.assertRaises((ValueError, KeyError)):
-                repeat.verdict(needs)
-        needs = self.needs("pull_request", "rust")
-        needs["count"]["result"] = "failure"
-        with self.assertRaises(ValueError):
-            repeat.verdict(needs)
-        del needs["count"]
+                self.verdict(needs)
+        # A failed count hands its caller no choice, and a missing leg has no result.
         with self.assertRaises(KeyError):
-            repeat.verdict(needs)
+            repeat.verdict({}, self.needs("pull_request", "rust"))
+        for leg in ("web", "units", "rust"):
+            needs = self.needs("pull_request", "rust")
+            del needs[leg]
+            with self.subTest(leg=leg), self.assertRaises(KeyError):
+                self.verdict(needs)
 
     def test_only_a_pr_with_nothing_chosen_may_skip_every_leg(self):
         decision = repeat.choose("pull_request", "", [], "", None, "")
         needs = {"count": {"result": "success", "outputs": decision},
                  "web": {"result": "skipped"}, "units": {"result": "skipped"}, "rust": {"result": "skipped"}}
-        repeat.verdict(needs)
+        self.verdict(needs)
         for field in ("repeat", "web-repeat"):
             with self.subTest(field=field), self.assertRaises(ValueError):
-                repeat.verdict({**needs, "count": {"result": "success", "outputs": {**decision, field: "10"}}})
+                self.verdict({**needs, "count": {"result": "success", "outputs": {**decision, field: "10"}}})
 
     def test_each_leg_is_proved_against_its_own_repeat(self):
         # The web specs repeat 3 times and the Rust tests 4: 30 web runs prove
@@ -1341,10 +1326,10 @@ class Verdict(unittest.TestCase):
                     "web": {"result": "success", "outputs": {"completed": web}},
                     "rust": {"result": "success", "outputs": {"completed": rust}}}
 
-        repeat.verdict(needs("30", "200"))
+        self.verdict(needs("30", "200"))
         for web, rust in (("40", "200"), ("30", "30")):
             with self.subTest(web=web, rust=rust), self.assertRaises(ValueError):
-                repeat.verdict(needs(web, rust))
+                self.verdict(needs(web, rust))
 
     def test_the_required_verify_aggregate_receives_a_failed_repeat_lane(self):
         lanes = {"lanes": '["repeat"]'}
@@ -1612,8 +1597,8 @@ class IgnoredPreparation(unittest.TestCase):
 
     def test_both_lanes_prepare_ignored_tests_with_that_script_and_nothing_of_their_own(self):
         windows = self.workflow("windows-check.yml")["tests"]
-        rust = self.workflow("rust.yml")["build"]
-        repeat = self.workflow("repeat.yml")["rust"]
+        rust = self.workflow("rust.yml")["prepared"]
+        repeat = self.workflow("repeat-run.yml")["rust"]
         for job, lane in ((rust, "rust"), (windows, "windows-check"), (repeat, "rust")):
             with self.subTest(lane=lane):
                 sourced = self.steps_running(job, ". scripts/prepare-ignored-tests.sh")
@@ -1657,7 +1642,7 @@ class IgnoredPreparation(unittest.TestCase):
         self.assertEqual(mixed, {})
 
     def test_the_repeat_lane_prepares_only_where_the_plan_asked_for_an_ignored_test(self):
-        repeat = self.workflow("repeat.yml")["rust"]
+        repeat = self.workflow("repeat-run.yml")["rust"]
         step = self.steps_running(repeat, "plan-lines")[0]["run"]
         # The same decision the `--run-ignored` flag comes from, so a plan
         # with no ignored test builds nothing.
@@ -1675,7 +1660,7 @@ class RustLegRuns(unittest.TestCase):
 
     def workflow(self):
         import yaml
-        return yaml.safe_load((ROOT / ".github/workflows/repeat.yml").read_text())["jobs"]["rust"]
+        return yaml.safe_load((ROOT / ".github/workflows/repeat-run.yml").read_text())["jobs"]["rust"]
 
     def steps_where(self, predicate):
         return [step for step in self.workflow()["steps"] if predicate(step)]
@@ -1796,7 +1781,9 @@ class RustArchive(unittest.TestCase):
 
     def workflow(self):
         import yaml
-        return yaml.safe_load((ROOT / ".github/workflows/repeat.yml").read_text())["jobs"]
+        # The count job is one workflow and the legs it plans another.
+        return {**yaml.safe_load((ROOT / ".github/workflows/repeat-count.yml").read_text())["jobs"],
+                **yaml.safe_load((ROOT / ".github/workflows/repeat-run.yml").read_text())["jobs"]}
 
     def test_the_count_job_keeps_the_archives_it_packed_after_the_listing(self):
         steps = self.workflow()["count"]["steps"]
@@ -1809,15 +1796,15 @@ class RustArchive(unittest.TestCase):
 
     def test_a_pull_requests_rust_leg_runs_the_archive_and_builds_nothing(self):
         steps = self.workflow()["rust"]["steps"]
-        archived = "needs.count.outputs.rust-archived == 'true'"
+        archived = "fromJSON(inputs.choice).rust-archived == 'true'"
         # The caches a build reads are a hand run's alone.
         for action in ("./.github/actions/rust-cache", "./.github/actions/vt-cache"):
             step = next(step for step in steps if step.get("uses") == action)
-            self.assertEqual(step["if"], "needs.count.outputs.rust-archived != 'true'")
+            self.assertEqual(step["if"], "fromJSON(inputs.choice).rust-archived != 'true'")
         fetched = next(step for step in steps if step.get("uses", "").startswith("actions/download-artifact"))
         self.assertEqual((fetched["if"], fetched["with"]["name"]), (archived, "rust-repeat-tests"))
         run = next(step for step in steps if "plan-lines" in (step.get("run") or ""))
-        self.assertEqual(run["env"]["ARCHIVED"], "${{ needs.count.outputs.rust-archived }}")
+        self.assertEqual(run["env"]["ARCHIVED"], "${{ fromJSON(inputs.choice).rust-archived }}")
         script = run["run"]
         self.assertIn('target=(--archive-file "$RUNNER_TEMP/rust-repeat/$archive")', script)
         # An archive run takes no package flag: `-p` is only in the build branch.
@@ -1830,13 +1817,14 @@ class WebLegShards(unittest.TestCase):
 
     def test_the_web_leg_takes_the_planned_shards_parts_and_repeat(self):
         import yaml
-        jobs = yaml.safe_load((ROOT / ".github/workflows/repeat.yml").read_text())["jobs"]
+        jobs = {**yaml.safe_load((ROOT / ".github/workflows/repeat-count.yml").read_text())["jobs"],
+                **yaml.safe_load((ROOT / ".github/workflows/repeat-run.yml").read_text())["jobs"]}
         web = jobs["web"]["with"]
         self.assertEqual(jobs["web"]["uses"], "./.github/workflows/web-e2e.yml")
-        self.assertEqual(web["shards"], "${{ fromJSON(needs.count.outputs.web-shards) }}")
-        self.assertEqual(web["repeat-expected"], "${{ needs.count.outputs.web-expected }}")
-        self.assertEqual(web["repeat-parts"], "${{ fromJSON(needs.count.outputs.web-parts) }}")
-        self.assertEqual(web["repeat"], "${{ needs.count.outputs.web-repeat }}")
+        self.assertEqual(web["shards"], "${{ fromJSON(fromJSON(inputs.choice).web-shards) }}")
+        self.assertEqual(web["repeat-expected"], "${{ fromJSON(inputs.choice).web-expected }}")
+        self.assertEqual(web["repeat-parts"], "${{ fromJSON(fromJSON(inputs.choice).web-parts) }}")
+        self.assertEqual(web["repeat"], "${{ fromJSON(inputs.choice).web-repeat }}")
         choose = next(step for step in jobs["count"]["steps"] if step.get("id") == "repeat")
         self.assertIn('--web-list "$WEB_LIST"', choose["run"])
 
