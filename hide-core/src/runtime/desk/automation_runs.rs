@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::mpsc::Receiver;
 
+use hide_desk::session::Steered;
 use serde_json::{Value, json};
 
 use super::automation_posts::{ROOM, automations, book, core, later, records, show};
@@ -170,6 +171,32 @@ impl Work {
         let seat = self.seat();
         self.runtime.desk_report(Report::Seat(seat, ended));
         self.runtime.snapshot_delta_payload(0);
+    }
+
+    /// `지금 전달` on waiting message `id`, whose agent, the process `grant`,
+    /// takes messages mid-turn and says `steered` of it.
+    fn deliver(&mut self, grant: u64, id: u64, steered: Steered) -> Result<Value, String> {
+        let seat = self.seat();
+        self.runtime.desk.seats.get_mut(seat).unwrap().steers = true;
+        let thread = self.thread;
+        let deliver = json!({"deliver": {"thread": thread, "id": id}});
+        let pressed = thread_call(&mut self.runtime, deliver)?;
+        let handed = SeatReport::Handed {
+            grant,
+            message: id,
+            steered,
+        };
+        self.runtime.desk_report(Report::Seat(seat, handed));
+        Ok(pressed)
+    }
+
+    /// The thread's waiting messages, each with whether it is a run's.
+    fn waiting(&self) -> Vec<(u64, bool)> {
+        let body = self.runtime.desk.threads.body(self.thread);
+        body.into_iter()
+            .flat_map(|body| &body.queued)
+            .map(|message| (message.id, message.author.run().is_some()))
+            .collect()
     }
 
     fn write(&mut self, text: &str) {
@@ -370,6 +397,40 @@ fn a_run_that_calls_goes_until_it_is_answered_with_the_next_run_behind_it() {
         work.tick();
         assert_eq!(work.state(&one), "succeeded", "{behind}");
         assert!(work.sent().is_none(), "no answer wakes an agent");
+    }
+}
+
+/// The operator's words given to a run's turn (`지금 전달`) leave the turn that
+/// run's; the next run's message is given to no turn but its own.
+#[test]
+fn words_given_to_a_run_s_turn_stay_in_it_and_a_run_s_message_is_given_to_none() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, [one, two], first) = both_wait(root.path());
+    let grant = work.open(&first);
+    work.write("only the open ones");
+    let [(run, true), (mine, false)] = work.waiting()[..] else {
+        panic!("{:?}", work.waiting());
+    };
+    assert_eq!(
+        work.deliver(grant, run, Steered::Taken),
+        Err("desk_not_deliverable".to_owned())
+    );
+    work.deliver(grant, mine, Steered::Taken).unwrap();
+    assert_eq!(work.waiting(), [(run, true)]);
+    work.report(grant, Outcome::Found, "one").unwrap();
+    work.end(&first, "two are open", TurnOutcome::Done);
+    let second = work.sent().expect("the second run's turn");
+    let grant = work.open(&second);
+    work.report(grant, Outcome::Found, "two").unwrap();
+    work.end(&second, "it is merged", TurnOutcome::Done);
+    work.tick();
+    for (id, note) in [(&one, "one"), (&two, "two")] {
+        let run = &records(&mut work.runtime, id)[0];
+        assert_eq!(
+            (&run["state"], &run["note"]),
+            (&json!("succeeded"), &json!(note)),
+            "{run}"
+        );
     }
 }
 
@@ -676,7 +737,7 @@ impl Machine<'_> {
 
     /// One step, picked by the seed; what does not apply now passes.
     fn step(&mut self) {
-        let at = self.pick(21);
+        let at = self.pick(22);
         let thread = json!({"thread": self.work.thread});
         let (turn, going) = (self.turn_s_run(), self.going());
         crate::diagnostic!(json!({
@@ -746,8 +807,27 @@ impl Machine<'_> {
                 let again = self.pick(2) == 0;
                 self.answers_call(again);
             }
+            20 => self.gives(),
             _ => self.work.tick(),
         }
+    }
+
+    /// The operator gives a waiting message to the turn under way: their own
+    /// words join it, and a run's message never does.
+    fn gives(&mut self) {
+        self.opened();
+        let waiting = self.work.waiting();
+        if self.turn.is_none() || waiting.is_empty() {
+            return;
+        }
+        let (id, of_a_run) = waiting[self.pick(waiting.len())];
+        let steered = match self.pick(3) {
+            0 => Steered::NotTaken,
+            1 => Steered::Unknown,
+            _ => Steered::Taken,
+        };
+        let given = self.work.deliver(self.grant, id, steered);
+        assert!(!of_a_run || given.is_err(), "a run's message joined a turn");
     }
 
     /// The operator answers the call that stands, if one does.
