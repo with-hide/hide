@@ -7,7 +7,7 @@ import type { AgentScope } from "./agentScope";
 
 import { addressUrl } from "./browserViews";
 import { checkoutPlaces } from "./navigation";
-import { deviceConnected, frontDeviceId, localDeviceId } from "./devices";
+import { frontDeviceId, localDeviceId } from "./devices";
 import type { TFunction } from "i18next";
 import { statusText } from "./agentStatus";
 import type { MessageKey } from "./i18n/catalogs";
@@ -24,6 +24,7 @@ import { missionCounts } from "./missions";
 import { askSubjectText } from "./askSubject";
 import { pullLabel } from "./codeHost";
 import { botTileDot, botTiles, botsOf, HIDE_FACE, rowBot } from "./deskBots";
+import { threadStateWord } from "./deskThreads";
 import type { DeskSection } from "./snapshot";
 import type { Notices } from "./notices";
 import { peerReasonKey, type PeerRow } from "./guestWork";
@@ -87,10 +88,16 @@ export type SearchEntry = {
   automationMark?: AutomationBadge;
   bot?: Pick<DeskBot, "id" | "default" | "name" | "look" | "photo">;
   botDot?: ReturnType<typeof botTileDot>;
+  /** A bot's lasting conversation, which 이어서 lists as the bot's own row. */
+  conversation?: DeskThreadRow;
   thread?: { number: number; bot: string; reply?: boolean; row?: DeskThreadRow };
   /** The first-post excerpt participates in search but is shown only in the preview. */
   searchText?: string;
-  visitedAt?: number;
+  /** When the operator last asked something of it themselves (a session's or a bot thread's), which 이어서 lists by. */
+  askedAt?: number;
+  /** The time drawn at the row's end. */
+  at?: number;
+  /** The delegated sessions the operator asked something of, folded into this row. */
   foldedChildren?: number;
   /** Where a pull request or issue lives on GitHub; a result the core searched is opened there. */
   url?: string | null;
@@ -115,7 +122,7 @@ export type SearchEntry = {
   command?: "start_agent" | "open_url" | "more";
   /** A GitHub search result: its row is opened on GitHub, never in Hide. */
   external?: boolean;
-  /** A Recent row of a device that is not connected: drawn dimmed, found by arrows, and ↵ does nothing (PRD cmdk-recent D-11). */
+  /** A row that cannot be opened here: drawn dimmed, found by arrows, and ↵ does nothing. */
   dimmed?: boolean;
 };
 
@@ -239,6 +246,7 @@ export function agentEntry(scope: SearchDevice, agent: AgentRow, place: string |
     deviceId: scope.device.id,
     chip: deviceChip(scope, front),
     agent,
+    askedAt: agent.request?.request?.sender.kind === "operator" ? agent.request.request.at_unix_ms : undefined,
     status: agentStatus(agent, t),
   };
 }
@@ -299,41 +307,6 @@ export function checkoutEntry(scope: SearchDevice, workspace: Workspace, checkou
     workspace,
     checkout,
   };
-}
-
-/** Saved checkout visits keep the current catalog name, or the saved name while disconnected. */
-export function recentEntries(rest: SnapshotRest | null): SearchEntry[] {
-  const records = rest?.ui_state?.recent_checkouts;
-  if (!rest || !records?.length) return [];
-  const front = frontDeviceId(rest);
-  const scopes = searchDevices(rest);
-  const entries: SearchEntry[] = [];
-  for (const record of records) {
-    const scope = scopes.find((candidate) => candidate.device.id === record.device_id);
-    if (!scope) continue;
-    if (!deviceConnected(rest, scope.device.id)) {
-      entries.push({
-        id: `checkout:${record.checkout_id}`,
-        title: record.branch,
-        subtitle: record.project_name,
-        kind: "checkout",
-        group: RECENT_GROUP,
-        deviceId: record.device_id,
-        checkoutId: record.checkout_id,
-        chip: deviceChip(scope, front),
-        dimmed: true,
-      });
-      continue;
-    }
-    for (const workspace of scope.workspaces) {
-      const checkout = workspace.checkouts.find((candidate) => candidate.id === record.checkout_id);
-      if (checkout) {
-        entries.push({ ...checkoutEntry(scope, workspace, checkout, front, true), group: RECENT_GROUP });
-        break;
-      }
-    }
-  }
-  return entries;
 }
 
 export function pullRequestEntry(scope: SearchDevice, workspace: Workspace, pr: PullRequest, front: string, t: TFunction<"translation">): SearchEntry {
@@ -494,6 +467,29 @@ export function automationEntries(section: AutomationsSection | null, language: 
   }));
 }
 
+/** A bot thread's state at its row's end, in the words its other lists use; a reply not read yet says so. */
+function threadStatus(row: DeskThreadRow, t: TFunction<"translation">): EntryStatus {
+  if (row.state === "done" && row.unread) return { tone: "done", label: t("desk.list.unread") };
+  return { tone: THREAD_TONE[row.state], label: threadStateWord(row.state, row.wait, t) };
+}
+
+const THREAD_TONE: Record<DeskThreadRow["state"], Tone> = { asking: "attention", thinking: "working", working: "working", waiting: "muted", stopped: "failed", done: "muted" };
+
+/** A bot's lasting conversation as a row that opens it: the bot's name and face, and that it is its conversation rather than one of its threads. */
+export function conversationEntry(room: SearchEntry, row: DeskThreadRow, t: TFunction<"translation">): SearchEntry {
+  return {
+    id: `thread:${row.number}`,
+    kind: "thread",
+    group: THREADS_GROUP,
+    title: room.title,
+    subtitle: t("search.botConversation"),
+    bot: room.bot,
+    thread: { number: row.number, bot: rowBot(row), row },
+    askedAt: row.operator_at_unix_ms,
+    status: threadStatus(row, t),
+  };
+}
+
 export function botSearchEntries(desk: DeskSection, threads: DeskThreadsSection | null, notices: Notices, t: TFunction<"translation">): SearchEntry[] {
   const bots: readonly NonNullable<SearchEntry["bot"]>[] = desk.bots === undefined ? [HIDE_FACE] : botsOf(desk);
   const tiles = new Map(botTiles(bots, threads, notices).map((tile) => [tile.bot.id, { bot: tile.bot, dot: botTileDot(tile) }]));
@@ -505,6 +501,7 @@ export function botSearchEntries(desk: DeskSection, threads: DeskThreadsSection 
     subtitle: "",
     bot,
     botDot: dot,
+    conversation: threads?.bots?.find((one) => one.bot === id)?.conversation ?? undefined,
   }));
   if (!threads) return rooms;
   const asks = new Map(threads.asks.map((ask) => [ask.thread, ask]));
@@ -526,6 +523,8 @@ export function botSearchEntries(desk: DeskSection, threads: DeskThreadsSection 
       bot,
       botDot: tile?.dot,
       thread: { number, bot: botId, reply: ask !== undefined, row },
+      askedAt: row?.operator_at_unix_ms,
+      status: row ? threadStatus(row, t) : undefined,
       searchText: [row?.text, ask ? deskAskLine(ask, t) : undefined].filter(Boolean).join("\n"),
     };
   });

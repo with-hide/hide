@@ -231,9 +231,11 @@ test("cycles: ⌃Tab and ⌥Tab commit once, on releasing the held modifier", as
   await expect(checkout("gamma")).toHaveAttribute("aria-current", "true");
   await exactlyOnce(sent, "focus_tab", focused + 1, page);
 
-  // ⌥⇧Tab walks backward: from gamma, one back past the end is beta.
+  // ⌥⇧Tab walks backward past the end: the bot never opened, then beta.
   focused = sent.get("focus_tab") ?? 0;
   await page.keyboard.down("Alt");
+  await page.keyboard.press("Shift+Tab");
+  await expect(cycleRow("projects")).toHaveAttribute("data-cycle-row", "desk:hide");
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.up("Alt");
   await expect(checkout("beta")).toHaveAttribute("aria-current", "true");

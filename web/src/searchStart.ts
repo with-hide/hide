@@ -8,11 +8,14 @@ import { missionAskText } from "./missionList";
 import { allAgents, elsewhereNeedsYou } from "./navigation";
 import { askBotLine, ownAskKey, standOwnAsks, type OwnAsk } from "./ownAsks";
 import { projectRows } from "./projects";
-import { recentPanes, type PaletteVisit } from "./recent";
-import { BOTS_GROUP, COMMANDS_GROUP, FRONT_PROJECT_GROUP, NEEDS_YOU_GROUP, RECENT_GROUP, foldSection, recentEntries, startAgentEntry, type SearchEntry, type SearchSection } from "./search";
-import type { AgentRow, DeskJob, DeskSection, SnapshotRest } from "./snapshot";
+import { remoteContext, remoteView } from "./remote";
+import { BOTS_GROUP, COMMANDS_GROUP, FRONT_PROJECT_GROUP, NEEDS_YOU_GROUP, RECENT_GROUP, conversationEntry, foldSection, startAgentEntry, type SearchEntry, type SearchSection } from "./search";
+import type { AgentRow, DeskJob, DeskSection, DeskThreadsSection, SnapshotRest } from "./snapshot";
+import type { useUiStore } from "./ui";
 
 const START_ROWS = 3;
+/** 이어서 holds the last conversations a person still has in mind (operator 2026-12-22). */
+const CONTINUE_ROWS = 5;
 
 export function paletteNeedsYou(rest: SnapshotRest | null, agents: AgentRow[], asks: OwnAsk[], entries: SearchEntry[], desk: DeskSection | null, t: TFunction<"translation">): SearchEntry[] {
   const front = frontDeviceId(rest);
@@ -40,7 +43,7 @@ export function paletteNeedsYou(rest: SnapshotRest | null, agents: AgentRow[], a
           subtitle: askBotLine(own.ask, own.ask.bot ? bot : null, t),
           bot,
           botDot: thread?.botDot,
-          visitedAt: own.ask.since_unix_ms ?? undefined,
+          at: own.ask.since_unix_ms ?? undefined,
           thread: { number: own.ask.thread, bot: rowBot(own.ask), reply: true, row: thread?.thread?.row },
         }];
       }
@@ -55,62 +58,66 @@ export function paletteNeedsYou(rest: SnapshotRest | null, agents: AgentRow[], a
   return [...shown, ...entries.filter((entry) => entry.peer)].slice(0, START_ROWS);
 }
 
-function continueEntries(rest: SnapshotRest | null, entries: SearchEntry[], savedBranches: SearchEntry[], visits: readonly PaletteVisit[], needsYou: SearchEntry[], jobs: readonly DeskJob[]): SearchEntry[] {
-  const byId = new Map([...savedBranches, ...entries].map((entry) => [entry.id, entry]));
-  const threadByPane = new Map(jobs.flatMap((job) => job.pane_id && job.thread != null ? [[job.pane_id, job.thread] as const] : []));
-  const seen = new Set(needsYou.map((entry) => entry.thread ? `thread:${entry.thread.number}` : entry.id));
-  const usedVisits = new Set<string>();
-  const shown: SearchEntry[] = [];
-  const add = (entry: SearchEntry, visitedAt?: number) => {
-    if (usedVisits.has(entry.id)) return;
-    usedVisits.add(entry.id);
-    const agent = entry.agent;
-    const ownerThread = entry.paneId ? threadByPane.get(entry.paneId) : undefined;
-    if (agent?.delegated || ownerThread !== undefined) {
-      const ancestors = agent?.lineage_path_pane_ids ?? (agent?.lineage_parent_pane_id ? [agent.lineage_parent_pane_id] : []);
-      const parent = ownerThread !== undefined ? byId.get(`thread:${ownerThread}`)
-        : ancestors.map((pane) => byId.get(`agent:${pane}`)).find((one) => one?.agent && !one.agent.delegated);
-      if (!parent) return;
-      const folded = shown.find((one) => one.id === parent.id);
-      if (folded) folded.foldedChildren = (folded.foldedChildren ?? 0) + 1;
-      else if (shown.length < START_ROWS && !seen.has(parent.id)) {
-        seen.add(parent.id);
-        shown.push({ ...parent, foldedChildren: 1, visitedAt });
-      }
-      return;
-    }
-    if (seen.has(entry.id) || shown.length === START_ROWS || (entry.checkout && !entry.checkout.branch)) return;
-    seen.add(entry.id);
-    shown.push({ ...entry, visitedAt });
-  };
-  for (const visit of visits) {
-    const entry = byId.get(visit.id);
-    if (entry) add(entry, visit.at);
+/** The conversations the operator is looking at as ⌘K opens, by entry id: 이어서 goes on with another one. None under a layer that covers them. */
+export function conversationsInFront(rest: SnapshotRest | null, ui: Pick<ReturnType<typeof useUiStore.getState>, "screen" | "overviewOpen" | "searchOver" | "deskRoom">, threads: DeskThreadsSection | null): string[] {
+  if (ui.overviewOpen || ui.searchOver === "settings") return [];
+  if (ui.screen?.kind === "desk") {
+    const { left, thread, bot } = ui.deskRoom;
+    const talk = thread ?? threads?.bots?.find((one) => one.bot === bot)?.conversation?.number;
+    return [...(left?.session ? [`agent:${left.session.pane}`] : []), ...(talk === undefined ? [] : [`thread:${talk}`])];
   }
-  // Saved sections have their own ranks and carry no cross-kind visit time.
-  for (const pane of recentPanes(rest)) {
-    const entry = byId.get(`agent:${pane}`);
-    if (entry) add(entry);
-  }
-  for (const checkout of savedBranches) add(checkout);
-  return shown.map((entry) => {
-    if (entry.checkout) return { ...entry, title: entry.checkout.branch ?? entry.checkout.label, subtitle: entry.workspace?.label ?? "" };
-    if (entry.agent) return { ...entry, subtitle: entry.place ?? "" };
-    return entry;
-  });
+  if (ui.screen?.kind !== "workspace") return [];
+  const remote = remoteContext(rest);
+  const pane = remote ? remoteView(remote.session, rest?.workspace_view)?.focusedPaneId : rest?.focused?.pane_id;
+  return pane ? [`agent:${pane}`] : [];
 }
 
-function projectEntries(device: string, project: string, entries: SearchEntry[], recent: SearchEntry[]): SearchEntry[] {
-  const continued = new Set(recent.map((entry) => entry.id));
+/**
+ * The sessions, bot threads and bots' own conversations the operator last asked something of themselves, newest first
+ * (operator 2026-12-22). What another agent or an automation sent moves none of them, and one only looked at is ⌃Tab's.
+ * `taken` are the ones standing above and the ones in front.
+ */
+function continueEntries(entries: SearchEntry[], taken: Iterable<string>, jobs: readonly DeskJob[], t: TFunction<"translation">): SearchEntry[] {
+  const talks = entries.flatMap((entry) => entry.conversation ? [conversationEntry(entry, entry.conversation, t)] : []);
+  const all = [...entries, ...talks];
+  const byId = new Map(all.map((entry) => [entry.id, entry]));
+  const threadByPane = new Map(jobs.flatMap((job) => job.pane_id && job.thread != null ? [[job.pane_id, job.thread] as const] : []));
+  const seen = new Set(taken);
+  const shown: SearchEntry[] = [];
+  const asked = all.filter((entry) => entry.askedAt !== undefined).sort((left, right) => right.askedAt! - left.askedAt!);
+  for (const entry of asked) {
+    const agent = entry.agent;
+    const ownerThread = entry.paneId ? threadByPane.get(entry.paneId) : undefined;
+    const child = agent?.delegated || ownerThread !== undefined;
+    const ancestors = agent?.lineage_path_pane_ids ?? (agent?.lineage_parent_pane_id ? [agent.lineage_parent_pane_id] : []);
+    // A delegated session or a bot thread's stands under what started it, as the lists fold it.
+    const row = !child ? entry
+      : ownerThread !== undefined ? byId.get(`thread:${ownerThread}`)
+        : ancestors.map((pane) => byId.get(`agent:${pane}`)).find((one) => one?.agent && !one.agent.delegated);
+    if (!row) continue;
+    const listed = shown.find((one) => one.id === row.id);
+    if (listed) {
+      if (child) listed.foldedChildren = (listed.foldedChildren ?? 0) + 1;
+      continue;
+    }
+    if (seen.has(row.id) || shown.length === CONTINUE_ROWS) continue;
+    seen.add(row.id);
+    // The row's own state stands at its end, so its bot's tile dot, which speaks for all the bot's threads, does not.
+    shown.push({ ...row, at: entry.askedAt, botDot: undefined, ...(row.agent ? { subtitle: row.place ?? "" } : {}), ...(child ? { foldedChildren: 1 } : {}) });
+  }
+  return shown;
+}
+
+function projectEntries(device: string, project: string, entries: SearchEntry[]): SearchEntry[] {
   const inProject = entries.filter((entry) => entry.deviceId === device && entry.workspaceId === project);
   const pulls = inProject.filter((entry) => entry.pr);
-  const branches = inProject.flatMap((entry): SearchEntry[] => entry.checkout?.branch && !continued.has(entry.id)
+  const branches = inProject.flatMap((entry): SearchEntry[] => entry.checkout?.branch
     ? [{ ...entry, title: entry.checkout.branch, subtitle: "" }] : []);
   return [...pulls, ...branches];
 }
 
 /** A mission's own change node assigns its branch in this project on this device. A lineage badge only names where a child ran. */
-function visibleWork(rest: SnapshotRest | null, entries: SearchEntry[]) {
+function visibleWork(rest: SnapshotRest | null, entries: SearchEntry[]): SearchEntry[] {
   const branchKey = (device: string | undefined, project: string | undefined, branch: string) => JSON.stringify([device, project, branch]);
   const missionBranches = new Set<string>();
   for (const mission of rest?.missions?.items ?? []) {
@@ -134,22 +141,23 @@ function visibleWork(rest: SnapshotRest | null, entries: SearchEntry[]) {
     const head = entry.pr?.head_branch;
     return !head || !managedBranches.has(branchKey(entry.deviceId, entry.workspaceId, head));
   };
-  return { entries: entries.filter(eligible), savedBranches: recentEntries(rest).filter(eligible) };
+  return entries.filter(eligible);
 }
 
-export function emptySearchSections({ rest, entries, visits, needsYou, project, expanded, jobs = [], t }: {
+export function emptySearchSections({ rest, entries, front, needsYou, project, expanded, jobs = [], t }: {
   rest: SnapshotRest | null;
   entries: SearchEntry[];
-  visits: readonly PaletteVisit[];
+  /** The conversations in front (`conversationsInFront`). */
+  front: readonly string[];
   needsYou: SearchEntry[];
   project: { id: string; device: string } | null;
   expanded: boolean;
   jobs?: readonly DeskJob[];
   t: TFunction<"translation">;
 }): SearchSection[] {
-  const visible = visibleWork(rest, entries);
-  const recent = continueEntries(rest, visible.entries, visible.savedBranches, visits, needsYou, jobs);
-  const work = project ? projectEntries(project.device, project.id, visible.entries, recent) : [];
+  const above = needsYou.map((entry) => entry.thread ? `thread:${entry.thread.number}` : entry.id);
+  const recent = continueEntries(entries, [...above, ...front], jobs, t);
+  const work = project ? projectEntries(project.device, project.id, visibleWork(rest, entries)) : [];
   const pulls = work.filter((entry) => entry.pr).length;
   const projectName = entries.find((entry) => entry.kind === "project" && entry.deviceId === project?.device && entry.workspaceId === project?.id)?.workspace?.label;
   const projectGroup = foldSection({ group: FRONT_PROJECT_GROUP, heading: projectName, caption: t("search.projectCounts", { branches: work.length - pulls, pulls }), entries: work }, START_ROWS, expanded, t);

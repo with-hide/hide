@@ -2176,6 +2176,7 @@ impl Runtime {
                         .closed_at_unix_ms
                 })
                 .max(),
+            operator_at_unix_ms: line.operator_at(),
             last_reply_at_unix_ms: line.last_reply_at_ms,
             agent: line
                 .agent
@@ -3849,6 +3850,7 @@ mod tests {
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,
+            operator_at_ms: None,
             agent: Some(AdapterId::CLAUDE),
             model: None,
             effort: None,

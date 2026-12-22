@@ -382,7 +382,6 @@
     "vendor/portable-pty/src/win/psuedocon.rs": {"max": 4, "reason": "attribution"},
     "web/e2e/agent-onboarding.spec.ts": {"max": 1, "reason": "test"},
     "web/e2e/bundled-app.ts": {"max": 1, "reason": "test"},
-    "web/e2e/cmdk.spec.ts": {"max": 1, "reason": "test"},
     "web/e2e/engine-fixture.ts": {"max": 3, "reason": "test"},
     "web/e2e/grok-cursor-hooks.spec.ts": {"max": 13, "reason": "test"},
     "web/e2e/platform-fixture.ts": {"max": 4, "reason": "test"},

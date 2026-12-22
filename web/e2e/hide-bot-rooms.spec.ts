@@ -130,6 +130,31 @@ test("the recent chord walks the threads the operator was in, each a row of its 
     await expect(highlighted).toHaveAttribute("data-cycle-row", "desk:hide:1");
     await release();
     await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
+
+    // Recent projects and bots: the room in front first, so one chord goes to the project behind it and the next one
+    // back to the room, the thread it was left with still at its right.
+    const projects = held("recent_project");
+    const walkProjects = async () => { for (const key of projects.modifiers) await page.keyboard.down(key); await page.keyboard.press(projects.key); };
+    const releaseProjects = async () => { for (const key of [...projects.modifiers].reverse()) await page.keyboard.up(key); };
+    const project = page.locator('[data-cycle="projects"] [aria-selected=true]');
+    await walkProjects();
+    await expect(project).toContainText("fixture");
+    await expect(page.locator('[data-cycle="projects"] [data-cycle-row="desk:hide"]')).toContainText("#1 ");
+    await screenshot(page, "hide-bot-rooms-recent-projects");
+    await releaseProjects();
+    await expect(page.locator("[data-workspace-screen]")).toBeVisible();
+
+    // ⌘K goes on with the threads, whose lines an older Hide kept with no time of the operator's own words.
+    await page.keyboard.press(chord("search"));
+    const recentThreads = page.locator('[data-palette-group="recent"] [data-palette-row^="thread:"]');
+    await expect.poll(() => recentThreads.evaluateAll((all) => all.map((row) => row.getAttribute("data-palette-row")))).toEqual(["thread:2", "thread:1"]);
+    await screenshot(page, "cmdk-continue-threads");
+    await page.keyboard.press("Escape");
+
+    await walkProjects();
+    await expect(project).toHaveAttribute("data-cycle-row", "desk:hide");
+    await releaseProjects();
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
   } finally {
     daemon.stop();
     engine.stop();

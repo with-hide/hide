@@ -856,6 +856,7 @@ mod tests {
             last_at_unix_ms: number,
             moved_at_unix_ms: number,
             ended_at_unix_ms: None,
+            operator_at_unix_ms: None,
             last_reply_at_unix_ms: None,
             agent: Some(AdapterId::CLAUDE),
             title: format!("thread {number}"),
