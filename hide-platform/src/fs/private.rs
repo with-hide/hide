@@ -1725,7 +1725,7 @@ mod sys {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
@@ -1744,11 +1744,11 @@ mod tests {
         (file, opens)
     }
 
-    fn record() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    fn record() -> (tempfile::TempDir, PathBuf) {
         let folder = tempfile::tempdir().unwrap();
-        let (path, next) = (folder.path().join("record"), folder.path().join("next"));
+        let path = folder.path().join("record");
         fs::write(&path, "first").unwrap();
-        (folder, path, next)
+        (folder, path)
     }
 
     /// with-hide/hide#3542: a whole-file write gives the name another file,
@@ -1757,10 +1757,9 @@ mod tests {
     #[test]
     fn a_file_replaced_as_it_is_opened_is_opened_as_the_one_now_there() {
         use std::io::Read;
-        let (_folder, path, next) = record();
+        let (_folder, path) = record();
         let replace = || {
-            fs::write(&next, "second").unwrap();
-            fs::rename(&next, &path).unwrap();
+            crate::fs::atomic::write_file(&path, b"second", crate::fs::Access::Private).unwrap();
         };
         let (file, opens) = opened(&path, |before| {
             if before == 0 {
@@ -1778,9 +1777,11 @@ mod tests {
 
     /// The file opened again is held to the whole rule: a second name, a
     /// link, or nothing at the name is answered as it is on a first open.
+    #[cfg(unix)]
     #[test]
     fn a_file_opened_again_is_refused_for_what_a_first_one_is() {
-        let (folder, path, next) = record();
+        let (folder, path) = record();
+        let next = folder.path().join("next");
         let target = folder.path().join("operator.json");
         fs::write(&target, "kept").unwrap();
         let becomes = |put: &dyn Fn()| {

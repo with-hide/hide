@@ -468,7 +468,7 @@ impl WriterLife {
     /// that has the holder answer after one.
     #[cfg(test)]
     pub(super) fn typed_is_written(&self) -> bool {
-        self.0.flight.written()
+        self.0.flight.all_returned()
     }
 
     /// Its reader read something the holder sent: every typed write that

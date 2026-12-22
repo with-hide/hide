@@ -42,7 +42,7 @@ impl Flight {
 
     /// Whether every write handed over has returned.
     #[cfg(test)]
-    pub fn written(&self) -> bool {
+    pub fn all_returned(&self) -> bool {
         self.waiting.load(Ordering::Acquire) == 0
     }
 

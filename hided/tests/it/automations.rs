@@ -126,7 +126,8 @@ async fn serving(port: u16) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_automation_that_is_on_keeps_an_idle_daemon_until_none_is_on() {
     let dir = tempfile::tempdir().unwrap();
-    // Made on a daemon that is kept alive: the idle one ends a second after
+    // Made on a daemon that is kept alive, so the idle one starts with it
+    // stored and only its removal is done there: the idle one ends a second after
     // its start with nothing on, which a slow window would come after
     // (with-hide/hide#4119).
     let making = hided::start_daemon(Env {
