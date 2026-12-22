@@ -8682,7 +8682,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         windows,
-        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
     )]
     fn a_given_back_conversation_whose_pane_is_busy_resumes_in_a_new_tab_of_its_workspace() {
         let root = tempfile::tempdir().unwrap();

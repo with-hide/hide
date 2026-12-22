@@ -778,7 +778,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         windows,
-        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
     )]
     fn a_session_each_herdr_release_saved_moves_under_herdr_s_own_ids() {
         for release in ["0.9.5", "0.9.1", "0.8.2"] {
@@ -830,7 +830,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         windows,
-        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
     )]
     fn a_workspace_that_does_not_hold_together_is_left_out_and_the_rest_move() {
         let mut session: Value = serde_json::from_str(&fixture("0.9.5")).unwrap();
@@ -879,7 +879,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         windows,
-        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
     )]
     fn a_workspace_the_engine_already_holds_is_left_out_with_why() {
         let converted = convert(
@@ -901,7 +901,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         windows,
-        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
     )]
     fn a_workspace_saved_before_tabs_moves_under_a_new_id() {
         let text = serde_json::json!({
@@ -948,7 +948,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         windows,
-        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
     )]
     fn an_import_adds_herdr_s_workspaces_beside_the_engine_s_and_converges() {
         let dir = tempfile::tempdir().unwrap();
@@ -1005,7 +1005,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         windows,
-        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
     )]
     fn an_import_beside_a_running_herdr_saves_no_agent_and_hands_each_back() {
         let dir = tempfile::tempdir().unwrap();
@@ -1041,7 +1041,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         windows,
-        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
     )]
     fn a_waiting_conversation_goes_back_to_its_pane() {
         let dir = tempfile::tempdir().unwrap();
