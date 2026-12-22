@@ -1286,10 +1286,20 @@ fn read_lenient(path: &Path) -> PaneFile {
 }
 
 /// Writes a pane's file in place, private to the account, under a held lock.
+///
+/// The new bytes go over the old ones and the file is cut to them after,
+/// never emptied first: ext4 sends a file that was emptied and written again
+/// to the disk as it is closed (`auto_da_alloc`), and the next update waits
+/// for that write. Eight updates took 0.3 s that way beside sixteen programs
+/// that sync, and 0.1 ms this way, so events of one pane ran out of
+/// [`LOCK_WAIT`] and lost their counts (with-hide/hide#3292). A write cut
+/// off part way leaves a file no event can read either way, which the next
+/// one starts over ([`read_lenient`]).
 fn write_file(path: &Path, file: &PaneFile) -> io::Result<()> {
+    let bytes = serde_json::to_vec(file)?;
     let mut handle = hide_platform::fs::private::open_or_create_file(path)?;
-    handle.set_len(0)?;
-    handle.write_all(&serde_json::to_vec(file)?)
+    handle.write_all(&bytes)?;
+    handle.set_len(bytes.len() as u64)
 }
 
 /// One lock file beside the records, not the record itself: Windows locks a
