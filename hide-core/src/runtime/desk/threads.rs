@@ -136,6 +136,9 @@ pub(super) struct Threads {
     /// pass read them, so a mission that starts or stops asking composes
     /// the threads again; in memory only.
     mission_calls: Vec<(u64, String, u64)>,
+    /// The threads an automation's run went on in as the last pass read
+    /// them ([`Runtime::refresh_desk_runs`]).
+    waking: HashSet<u64>,
     /// How full each thread's session context is, as its agent last told
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
@@ -246,6 +249,7 @@ impl Default for Threads {
             made: BTreeMap::new(),
             child_work: BTreeMap::new(),
             mission_calls: Vec::new(),
+            waking: HashSet::new(),
             context: HashMap::new(),
             choice: HashMap::new(),
             over_cap: false,
@@ -1171,6 +1175,10 @@ pub(super) struct Facts {
     /// Its guest's seat waits in the seat line or to go on (PRD
     /// bot-to-bot-talk 5): the thread waits while it does.
     pub(super) guest_waits: bool,
+    /// Its guest's seat puts up a 내 차례 line of its own the operator has
+    /// still to take (a card that waits): the thread's turn as its own line
+    /// would be, though the line is named after the guest's seat.
+    pub(super) guest_calls: bool,
     /// Its guest's seat has work, which keeps the thread's words and its
     /// row as its own work would.
     pub(super) guest_work: bool,
@@ -1303,6 +1311,39 @@ pub(super) fn thread_mark(
     }
 }
 
+/// The mark thread `line` wears, and whether it is drawn read: its state's
+/// ([`thread_mark`]), but for a question the operator read. That one steps
+/// back under a reply to read that came after it, as a session's read
+/// question does under a turn that ended (`docs/status-model/questions.md`,
+/// A question laid on a row stays read): the thread wears the mark it would
+/// without the question, and once that is read rests on the dimmed turn
+/// again. `calls_now` says a 내 차례 line of it, its guest's included, is
+/// still the operator's to take, which nothing steps over; `lists` whether
+/// 읽을 것 takes the thread at all: while it does not, no reply of it is one
+/// to read, so its mark and its group are what they are without it.
+fn standing_mark(
+    line: &ThreadLine,
+    facts: &Facts,
+    calls_now: bool,
+    lists: bool,
+    finished: bool,
+) -> (crate::agent_state::RowMark, bool) {
+    use crate::agent_state::RowMark;
+    let state = desk_thread_state(line, facts);
+    let unread = lists && line.unread();
+    if state != DeskThreadState::Asking || calls_now {
+        return (thread_mark(state, unread, finished), false);
+    }
+    let under = Facts {
+        asks: false,
+        ..*facts
+    };
+    match thread_mark(desk_thread_state(line, &under), unread, finished) {
+        mark @ (RowMark::Done | RowMark::Unread) => (mark, false),
+        _ => (RowMark::Turn, true),
+    }
+}
+
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
 /// working for a mission it records that plans or runs, stopped, working
 /// (a session it started at work), done. It asks while it puts up a 내 차례 line, read
@@ -1384,14 +1425,21 @@ fn blocked_words(
     )
 }
 
+/// Whether a 내 차례 line of a thread is still the operator's to take: its
+/// own (`ask`) not read, or its guest's.
+fn calls_now(facts: &Facts, ask: Option<&(DeskThreadAsk, Option<u64>)>) -> bool {
+    facts.guest_calls || ask.is_some_and(|(_, read)| read.is_none())
+}
+
 /// Whether thread `row` is a line to read (mission-132 bot-reads): a session
 /// whose parent is its bot, it stands there as a session's finished turn
-/// does, with a reply no window has read while it asks nothing and nothing
-/// of it is at work, its mark the one to read (`thread_mark`); a thread that
-/// asks stands in Needs You instead, and one at work among the working.
-fn reads_as_finished(row: &DeskThreadRow, ask: Option<&(DeskThreadAsk, Option<u64>)>) -> bool {
+/// does, with a reply no window has read, its mark the one to read
+/// ([`standing_mark`]), the one decision its row, the lists and its bot's
+/// dot read; a thread that asks stands in Needs You instead, and
+/// one at work among the working.
+fn reads_as_finished(row: &DeskThreadRow) -> bool {
     use crate::agent_state::RowMark;
-    ask.is_none() && matches!(row.mark, RowMark::Done | RowMark::Unread)
+    matches!(row.mark, RowMark::Done | RowMark::Unread)
 }
 
 /// When thread `row`'s line to read stands by: its last reply, or the end of
@@ -2059,7 +2107,9 @@ impl Runtime {
 
     pub(super) fn desk_thread_row_of(&self, line: &ThreadLine, facts: &Facts) -> DeskThreadRow {
         let ask = self.desk_thread_ask(line, facts);
-        self.desk_thread_row_with_ask(line, facts, ask.as_ref(), self.desk_threads_call())
+        let calls = self.desk_threads_call();
+        let lists = calls && !self.automation_wakes(line.number);
+        self.desk_thread_row_with_ask(line, facts, ask.as_ref(), (calls, lists))
     }
 
     /// Whether Hide Bot's threads call the operator. Off, Hide Bot calls no
@@ -2089,14 +2139,22 @@ impl Runtime {
         })
     }
 
+    /// Thread `line`'s row with the pick of its 내 차례 line made (`ask`),
+    /// whether the threads call the operator (`calls`) and whether 읽을 것
+    /// takes this one (`lists`): never while they do not call, nor while an
+    /// automation's run goes on in it, whose reply is read when the run ends
+    /// with it (`desk_automation_read`).
     fn desk_thread_row_with_ask(
         &self,
         line: &ThreadLine,
         facts: &Facts,
         ask: Option<&(DeskThreadAsk, Option<u64>)>,
-        calls: bool,
+        (calls, lists): (bool, bool),
     ) -> DeskThreadRow {
         let state = desk_thread_state(line, facts);
+        let calls_now = calls_now(facts, ask);
+        let finished = self.desk_thread_finished(line);
+        let (mark, read) = standing_mark(line, facts, calls_now, lists, finished);
         DeskThreadRow {
             number: line.number,
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
@@ -2118,6 +2176,7 @@ impl Runtime {
                         .closed_at_unix_ms
                 })
                 .max(),
+            operator_at_unix_ms: line.operator_at(),
             last_reply_at_unix_ms: line.last_reply_at_ms,
             agent: line
                 .agent
@@ -2144,6 +2203,12 @@ impl Runtime {
             ending: self.desk_thread_ending_of(line.number, facts),
             work: self.desk_thread_running_work(line.number),
             state,
+            answering: self
+                .desk
+                .seats
+                .of(line.number)
+                .and_then(|seat| self.desk.seats.get(seat))
+                .is_some_and(|seat| seat.turn.is_some()),
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)
                 .flatten(),
@@ -2151,9 +2216,9 @@ impl Runtime {
                 .then_some(line.line_since_ms)
                 .flatten(),
             unread: line.unread(),
-            mark: thread_mark(state, line.unread(), self.desk_thread_finished(line)),
-            mark_read: state == DeskThreadState::Asking
-                && !(calls && ask.is_some_and(|(_, read_reply)| read_reply.is_none())),
+            mark,
+            // Off, Hide Bot calls no one: what a thread asks is drawn read.
+            mark_read: mark == crate::agent_state::RowMark::Turn && (read || !calls),
             blocked: self.desk_thread_blocked(line),
             made: self
                 .desk
@@ -2224,7 +2289,9 @@ impl Runtime {
         for line in shown.iter().copied() {
             let facts = fact(line.number);
             let ask = self.desk_thread_ask(line, facts);
-            let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref(), calls);
+            let lists = calls && !waking.contains(&line.number);
+            let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref(), (calls, lists));
+            let calls_now = calls_now(facts, ask.as_ref());
             states.push((line.number, row.state));
             // Off, its ask and its unread reply stand on no list.
             let ask = ask.filter(|_| calls);
@@ -2236,12 +2303,12 @@ impl Runtime {
             // there as a thread does, under the bot's name (operator
             // 2026-12-18): talked to in its room, the bot is at work, and a
             // reply that came while no window showed it is a line to read.
-            if reads_as_finished(&row, ask.as_ref()) {
-                // A run's reply is read when the run ends with it
-                // (`desk_automation_read`), never a line to read before.
-                if calls && !waking.contains(&line.number) {
-                    reads.push((read_since(&row), row.number));
-                }
+            let to_read = reads_as_finished(&row);
+            // One group alone: a thread to read or whose turn is the
+            // operator's rests no read question beside it.
+            let rests = !to_read && !calls_now;
+            if to_read {
+                reads.push((read_since(&row), row.number));
             } else if matches!(
                 row.state,
                 DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
@@ -2250,8 +2317,8 @@ impl Runtime {
             }
             match ask {
                 Some((ask, None)) => asks.push(ask),
-                Some((ask, Some(_))) => resting.push(ask),
-                None => {}
+                Some((ask, Some(_))) if rests => resting.push(ask),
+                Some(_) | None => {}
             }
             if line.is_conversation() {
                 conversations.push(row);
@@ -2274,7 +2341,8 @@ impl Runtime {
                 ask.asker = seat.lead.clone();
                 match rest {
                     None => asks.push(ask),
-                    Some(_) => resting.push(ask),
+                    Some(_) if rests => resting.push(ask),
+                    Some(_) => {}
                 }
             }
             if at >= newest {
@@ -2336,10 +2404,16 @@ impl Runtime {
             self.desk.thread_states = by_number;
             self.desk.thread_states_rev += 1;
         }
-        let asking: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
+        // The threads that ask, each once: a guest's card is its thread's.
+        let mut asked = HashSet::new();
+        let asking: Vec<u64> = asks
+            .iter()
+            .map(|ask| ask.in_thread.unwrap_or(ask.thread))
+            .filter(|thread| asked.insert(*thread))
+            .collect();
         let reads: Vec<u64> = reads.into_iter().map(|(_, number)| number).collect();
         let counts = desk_thread_counts(&asking, &reads, &active, |_| true);
-        let mut bots = self.desk_bot_threads(&asking, &reads, &active, calls, newest);
+        let mut bots = self.desk_bot_threads(&asking, &reads, &active, newest);
         for row in conversations {
             if let Some(bot) = bots.iter_mut().find(|bot| bot.bot == row.bot) {
                 bot.conversation = Some(row);
@@ -2362,7 +2436,7 @@ impl Runtime {
             more: newest > 0,
             // Any thread's, a row left out of the section included (review
             // round 2, O4).
-            unread: shown.iter().copied().any(ThreadLine::unread),
+            unread: !reads.is_empty(),
             rows,
             live_rows: live.into_iter().map(|(_, row)| row).collect(),
             live_more,
@@ -2378,6 +2452,7 @@ impl Runtime {
             unreadable: threads.unreadable(),
             bots,
         };
+        self.desk.threads.waking = waking;
         // Arm a deadline only on the transition to a finished row. A
         // child's work may last much longer than its parent's last words.
         let now = crate::links::now_ms();
@@ -2856,6 +2931,17 @@ impl Runtime {
         self.request_republish();
         self.desk_load_owed_bodies();
         self.compose_desk_threads();
+    }
+
+    /// Composes the threads again when an automation's run began or ended in
+    /// one: 읽을 것 takes no reply of a run that goes on, and how a run ends
+    /// (answered, failed, stopped, its time skipped) is the automations'
+    /// record, no event of Hide Bot's. Run as every publish reads the
+    /// automations, before their lines are laid.
+    pub(in crate::runtime) fn refresh_desk_runs(&mut self) {
+        if self.automation_waking() != self.desk.threads.waking {
+            self.compose_desk_threads();
+        }
     }
 
     /// Composes the threads again when what the missions they record ask
@@ -3779,9 +3865,11 @@ mod tests {
             head_is_start: false,
             moving: false,
             took_back: None,
+            named: Vec::new(),
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,
+            operator_at_ms: None,
             agent: Some(AdapterId::CLAUDE),
             model: None,
             effort: None,

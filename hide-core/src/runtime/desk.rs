@@ -2073,6 +2073,7 @@ impl Runtime {
             opener: opener.clone(),
             source,
             stopped,
+            operator_at_ms: opener.is_plain_operator().then_some(at_ms),
             head_item: Some(id),
             model: selection.model,
             effort: selection.effort,
@@ -2286,6 +2287,9 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
+        if author.is_plain_operator() {
+            line.operator_at_ms = Some(crate::links::now_ms());
+        }
         // Thread 1 moved with no agent takes the one it was admitted on; a
         // hotkey message's pick moves its thread only at its own turn
         // (`desk_hotkey_switch`).

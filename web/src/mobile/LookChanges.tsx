@@ -12,7 +12,7 @@ import { openLookFile } from "./connection";
 import { countState, diffRows, openedFile, splitPath, type DiffRow, type LookContent } from "./lookContent";
 import { useOpensAgain } from "./Looks";
 import type { LookFile } from "./protocol";
-import { usePhone } from "./store";
+import { outOfReach, usePhone } from "./store";
 
 type Changes = Extract<LookContent, { state: "changes" }>;
 
@@ -39,7 +39,7 @@ export function ChangesBody({ content }: { content: Changes }) {
   }
   const toggle = (path: string) => setPressed((now) => new Map(now).set(path, !open(path)));
   return (
-    <div ref={box} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background" data-phone-look-state="changes">
+    <div ref={box} className="min-h-0 flex-1 overflow-auto overscroll-contain [overflow-anchor:none] bg-background" data-phone-look-state="changes">
       <ul className="divide-y divide-border border-b border-border">
         {content.files.map((file, index) => {
           const code = content.code[index];
@@ -81,7 +81,8 @@ export function ChangesBody({ content }: { content: Changes }) {
 /**
  * The opened file's row at the top of the screen as its list comes, and again once its lines are in under it (`waits` ends): a row near
  * the end has no room under it to stand at the top before then. A list read again (`list`) places it anew, and a reader who scrolled
- * away from where it was placed is left there.
+ * away from where it was placed is left there. The box holds no line of its own accord (`overflow-anchor`): as lines come in over the
+ * one it held, the browser would scroll by itself, which reads here as the reader's scroll.
  */
 function useBroughtIntoView(list: string, waits: boolean) {
   const box = useRef<HTMLDivElement>(null);
@@ -136,7 +137,7 @@ export const LINES_AT_ONCE = 400;
 /** An open file's lines, asked for as it opens and again when the list was read anew (`list`); or why there are none. */
 function FileLines({ file, code, list }: { file: number; code: LookContent | undefined; list: string }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const again = useOpensAgain(code?.state === "budget_spent" ? code.opensAt : null);
   const missing = code === undefined;
   useEffect(() => {
@@ -165,7 +166,7 @@ function FileLines({ file, code, list }: { file: number; code: LookContent | und
       return (
         <div className="flex items-center justify-between gap-md px-lg pb-md" data-phone-look-lines="failed">
           <p role="alert" className="min-w-0 text-body text-muted-foreground">{t("mobile.look.failed")}</p>
-          <Button variant="secondary" size="sm" className="min-h-(--size-touch-target) shrink-0" disabled={!connected} data-phone-look-lines-retry="true" onClick={() => openLookFile(file)}>{t("mobile.look.retry")}</Button>
+          <Button variant="secondary" size="sm" className="min-h-(--size-touch-target) shrink-0" disabled={away} data-phone-look-lines-retry="true" onClick={() => openLookFile(file)}>{t("mobile.look.retry")}</Button>
         </div>
       );
   }

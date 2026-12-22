@@ -8,16 +8,25 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
+import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.view.View;
 import android.webkit.WebView;
 import androidx.browser.customtabs.CustomTabsIntent;
+import androidx.browser.customtabs.CustomTabsSessionToken;
 import androidx.lifecycle.Lifecycle;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
@@ -66,12 +75,13 @@ public class OpenWebTest {
         instrumentation.addMonitor(browser);
         AtomicReference<WebView> view = new AtomicReference<>();
         scenario.onActivity((activity) -> {
-            activity.setAppearance("dark");
             view.set(activity.getBridge().getWebView());
             view.get().loadDataWithBaseURL("https://localhost/open-web-test", PAGE, "text/html", "utf-8", null);
         });
         webView = view.get();
         until("typeof window.ask === 'function'");
+        // Once the app's own page is gone, which sets its own choice as it starts.
+        scenario.onActivity((activity) -> activity.setAppearance("dark"));
     }
 
     @After
@@ -101,6 +111,69 @@ public class OpenWebTest {
     }
 
     @Test
+    public void thePageGoesOnUnderTheTabWhileTheBrowserKeepsTheAppAndHearsThatThePersonLeftBoth() throws Exception {
+        // The real browser: the monitor's answer in its place would bring the app's activity to the front again.
+        browserStarts = true;
+        assertEquals("opened", ask("'https://localhost:9/'"));
+        // What Chrome asks for before it binds the app's service under its tab: a session of the app's own, which only a
+        // held connection keeps, and a service another app may bind.
+        assertNotNull(CustomTabsSessionToken.getSessionTokenFromIntent(asked.get(0)));
+        Intent keeper = asked.get(0).getParcelableExtra("android.support.customtabs.extra.KEEP_ALIVE");
+        assertTrue(instrumentation.getTargetContext().getPackageManager().getServiceInfo(keeper.getComponent(), 0).exported);
+        untilHeld(true);
+        untilWindowGone();
+
+        // Bound here as Chrome binds it once its own first-run screens are past, which this test does not wait for.
+        ServiceConnection binding = new ServiceConnection() {
+            @Override
+            public void onServiceConnected(ComponentName name, IBinder binder) {}
+
+            @Override
+            public void onServiceDisconnected(ComponentName name) {}
+        };
+        assertTrue(instrumentation.getTargetContext().bindService(keeper, binding, Context.BIND_AUTO_CREATE));
+        until("document.visibilityState === 'visible'");
+
+        shell("input keyevent KEYCODE_HOME");
+        instrumentation.getTargetContext().unbindService(binding);
+        until("document.visibilityState === 'hidden'");
+
+        shell("am start -n " + instrumentation.getTargetContext().getPackageName() + "/" + ShellActivity.class.getName());
+        untilFront(true);
+        until("document.visibilityState === 'visible'");
+        untilHeld(false);
+    }
+
+    @Test
+    public void aPersonWhoLeavesBeforeTheTabComesFindsNoTabAndTheBrowserIsLetGo() throws Exception {
+        AtomicReference<String> answer = new AtomicReference<>();
+        PluginCall call = new PluginCall(null, "HideApp", "1", "openWeb", new JSObject().put("url", "https://example.com/")) {
+            @Override
+            public void resolve() {
+                answer.set("opened");
+            }
+
+            @Override
+            public void reject(String message, String code) {
+                answer.set(code);
+            }
+        };
+        // In one turn of the main thread, which the browser's own answer waits behind.
+        scenario.onActivity((activity) -> {
+            ((HideAppPlugin) activity.getBridge().getPlugin("HideApp").getInstance()).openWeb(call);
+            instrumentation.callActivityOnPause(activity);
+        });
+        long deadline = SystemClock.uptimeMillis() + 30_000;
+        while (answer.get() == null) {
+            if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("the call was never answered");
+            SystemClock.sleep(100); // wait-ok: the next look at the answer
+        }
+        assertEquals("busy", answer.get());
+        assertTrue(asked.toString(), asked.isEmpty());
+        untilHeld(false);
+    }
+
+    @Test
     public void anAddressThatIsNotAnHttpsPageOpensNothing() throws Exception {
         for (String url : List.of("'http://example.com/'", "'tel:+15550100'", "'intent://x#Intent;scheme=https;end'", "'https://localhost/'", "'https:'", "''", "undefined")) {
             assertEquals(url, "refused_address", ask(url));
@@ -114,7 +187,7 @@ public class OpenWebTest {
         browserStarts = true;
         PageScript.run(webView, "ask('https://localhost:9/first'); ask('https://localhost:9/second')");
         until("answers.length === 2");
-        assertEquals("\"opened,busy\"", PageScript.read(webView, "answers.join()"));
+        assertEquals("\"busy,opened\"", PageScript.read(webView, "answers.sort().join()"));
         untilFront(false);
         assertEquals("busy", ask("'https://localhost:9/second'"));
         assertEquals(1, asked.size());
@@ -156,6 +229,26 @@ public class OpenWebTest {
         }
     }
 
+    private void untilWindowGone() {
+        AtomicReference<Integer> window = new AtomicReference<>();
+        long deadline = SystemClock.uptimeMillis() + 30_000;
+        do {
+            if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("the app's window never went away");
+            SystemClock.sleep(100); // wait-ok: the next look at the window's own state
+            instrumentation.runOnMainSync(() -> window.set(webView.getWindowVisibility()));
+        } while (window.get() == View.VISIBLE);
+    }
+
+    /** Until Android lists the app among those bound to the browser's tab service, or no longer does. */
+    private void untilHeld(boolean held) throws Exception {
+        String app = instrumentation.getTargetContext().getPackageName();
+        long deadline = SystemClock.uptimeMillis() + 30_000;
+        while (shell("dumpsys activity services " + BROWSER).contains(app + "/") != held) {
+            if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("the browser was " + (held ? "never held" : "never let go"));
+            SystemClock.sleep(100); // wait-ok: the next look at Android's own list
+        }
+    }
+
     private void until(String condition) throws Exception {
         long deadline = SystemClock.uptimeMillis() + 30_000;
         while (!"true".equals(PageScript.read(webView, "Boolean(" + condition + ")"))) {
@@ -164,10 +257,10 @@ public class OpenWebTest {
         }
     }
 
-    /** Runs a shell command to its end. */
-    private void shell(String command) throws Exception {
+    /** Runs a shell command to its end and answers what it printed. */
+    private String shell(String command) throws Exception {
         try (InputStream output = new ParcelFileDescriptor.AutoCloseInputStream(instrumentation.getUiAutomation().executeShellCommand(command))) {
-            output.readAllBytes();
+            return new String(output.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 }

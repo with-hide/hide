@@ -45,10 +45,12 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind, QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, automationOf, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
-import { openWebPage } from "./webPage";
+import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
+import { awayClock } from "./link";
+import { openWebPage, underWebPage } from "./webPage";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { Acks, ASKS_ACKS } from "./acks";
@@ -59,6 +61,7 @@ import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
+import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
@@ -102,6 +105,8 @@ let attempt = 0;
 let retryTimer: number | null = null;
 /** Set when hided refused the phone for good: no retry until the page reloads. */
 let stopped = false;
+/** How long this computer has been out of reach, as every screen says it (`link.ts`): counted while the page is looked at. */
+const clock = awayClock((away) => patch({ away }));
 /** At most one sleep command from this phone waits for a dispatch answer. */
 let sleepTimer: number | null = null;
 
@@ -175,8 +180,9 @@ function askHided(w: Watch): void {
 function checkWatch(w: Watch): void {
   if (watch !== w) return;
   w.timer = null;
-  // A hidden page may have been suspended; its silence proves nothing, and the way back asks again.
-  if (hidden()) {
+  // A hidden page may have been suspended; its silence proves nothing, and the way back asks again. One under the app's own browser
+  // still runs and is watched as a seen one, so hided keeps hearing it.
+  if (hidden() && !underWebPage()) {
     armWatch(w, IDLE_MS);
     return;
   }
@@ -263,6 +269,7 @@ export function send(message: PhoneMessage): boolean {
 }
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
+bindBoxes(keptBy);
 bindStills(send, () => newRequestId());
 
 function scheduleRetry(): void {
@@ -313,6 +320,7 @@ function connect(): void {
     else if (reason === "unsupported_version") { stopped = true; patch({ screen: "version" }); }
   });
   socket = ws;
+  if (!hidden()) clock.lost();
   startWatch(ws);
   ws.onopen = () => {
     ws.send(JSON.stringify(first));
@@ -347,10 +355,19 @@ function connect(): void {
       credential = frame.credential;
       storeCredential(frame.credential);
     }
-    if (frame.type === "pong") return;
+    const by = keptBy();
+    if (frame.type === "pong") {
+      if (frame.id === FIRST_LISTS_PING) {
+        const gone = dropUnheard();
+        if (by) dropFrames(by, gone);
+      }
+      return;
+    }
+    if (by) keepFrame(by, frame);
     if (frame.type === "hello") {
       acks.hello(frame);
       attempt = 0;
+      clock.rest();
       pushConnected();
       if (relayHost) {
         // The join let this bundle in only at its own protocol, so that is the computer's now; the start page opens it there next time.
@@ -365,6 +382,9 @@ function connect(): void {
         watch.silentLimit = typeof frame.silent_limit_ms === "number" && frame.silent_limit_ms > 0 ? frame.silent_limit_ms : null;
       }
       applyFrame(frame);
+      if (by && frame.look_code !== true) dropFrames(by, ["usage"]);
+      // Something from before this connection stands: the answer says when all of it has been said anew or is gone.
+      if (usePhone.getState().unheard.length > 0) send({ type: "ping", id: FIRST_LISTS_PING });
       // A computer that takes no files (an older one, or one put back) keeps none of the bar's.
       if (frame.attachments === true) uploadsConnected();
       else dropFiles();
@@ -471,7 +491,7 @@ function acknowledge(ws: PhoneSocket, ack: string): void {
   } catch { lose(ws); }
 }
 
-/** The socket is gone, closed or given up: the screen says so and the retries go on (B23). */
+/** The socket is gone, closed or given up: the retries go on, and the screen says so by how long it lasts (`link.ts`, B23). */
 function settleLoss(ws: PhoneSocket, refused: boolean): void {
   // A socket another one has replaced settles nothing of the new one.
   if (socket !== ws) return;
@@ -499,8 +519,11 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   if (state.prPending) patch({ prPending: null, prNotice: { key: state.prPending.key, notice: prFailure("offline") } });
   if (state.automationPending) patch({ automationPending: null, automationNotice: { id: state.automationPending.id, notice: automationFailure("offline") } });
   if (state.prDelegate?.pending) patch({ prDelegate: { ...state.prDelegate, pending: null, error: startFailure("offline") } });
-  patch({ connected: false, unreachable: !refused || state.refusal === "mobile_off", ...NOTHING_WAITS, ...(state.stopWaits ? { inputError: inputFailure("stop_unsent") } : {}) });
-  if (!refused || state.refusal === "mobile_off") scheduleRetry();
+  const retries = !refused || state.refusal === "mobile_off";
+  // The count starts first, so no screen sees this loss at the step the last one ended at.
+  if (retries && !hidden()) clock.lost();
+  patch({ connected: false, ...NOTHING_WAITS, ...(state.stopWaits ? { inputError: inputFailure("stop_unsent") } : {}) });
+  if (retries) scheduleRetry();
 }
 
 function onRefused(reason: string): void {
@@ -508,10 +531,12 @@ function onRefused(reason: string): void {
   const refusal = refusalOf(reason);
   if (refusal === "mobile_off") {
     // Mobile was switched off on the Mac: the phone stays paired and keeps retrying (B7).
-    patch({ refusal: "mobile_off", connected: false, unreachable: true });
+    clock.refused();
+    patch({ refusal: "mobile_off", connected: false });
     return;
   }
   stopped = true;
+  clock.rest();
   stopWatch();
   if (refusal === "revoked") {
     credential = null;
@@ -519,7 +544,7 @@ function onRefused(reason: string): void {
     void forgetPush();
   }
   // What stands over the screens, a kept View and a sent file, is this computer's too: it leaves with them.
-  patch({ screen: "refused", refusal, connected: false, unreachable: false, keptOpen: null, sentLook: null });
+  patch({ screen: "refused", refusal, connected: false, keptOpen: null, sentLook: null });
 }
 
 function openPending(): void {
@@ -584,7 +609,7 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation", offLi
   if (!sameKey(state.detail?.key ?? null, key)) dropFilesOf(REPLY_BAR);
   // The detail is drawn over every page, a thread's 볼 것 among them, and owns the 볼 것 on screen (`lookOn`): a thread's list left up
   // under it, its read just dropped, is closed, so a View pressed in the detail is the agent's.
-  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null, ...(offList === undefined ? {} : { offList }) }, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
+  patch({ pendingOpen: null, detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null, ...(offList === undefined ? {} : { offList }) }, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
   send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true, turn_end: true });
 }
@@ -623,7 +648,7 @@ export function closeDetail(): void {
   send({ type: "close" });
 }
 
-/** The pairing this page's Views are kept under: none for the sample host, nor before this phone is let in. */
+/** The pairing this page's Views and its boxes' words are kept under: none for the sample host, nor before this phone is let in. */
 function keptBy(): KeptBy | null {
   return !demo && relayHost && credential ? { room: relayHost.room, credential } : null;
 }
@@ -1173,9 +1198,10 @@ export function sendReply(text: string): boolean {
   // The files picked on the reply bar; a bot box's are its own.
   const attached = replyFiles(REPLY_BAR);
   if (!attached) return false;
-  const problem = replyProblem(text, state.answer, detail.key, attached.stages.length);
+  const lines = takesLines(state);
+  const problem = replyProblem(text, lines, detail.key, attached.stages.length);
   if (problem) {
-    patch({ inputError: inputFailure(problem, state.answer) });
+    patch({ inputError: inputFailure(problem, lines) });
     return false;
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is still the same reply's.
@@ -1362,7 +1388,7 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   const strip = reason === "terminal_empty" || (reason === "terminal_holds" && usePhone.getState().detail?.leftover != null);
   // A stop that was taken leaves the line the input before it was refused with.
   const said = pending.kind === "interrupt" ? usePhone.getState().inputError : null;
-  patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? said : inputFailure(reason, usePhone.getState().answer) });
+  patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? said : inputFailure(reason, takesLines(usePhone.getState())) });
   if (pending?.kind === "text") {
     const detail = usePhone.getState().detail;
     if (ok && detail && lastReply) filesTaken(lastReply.files);
@@ -1733,7 +1759,7 @@ function startDemo(): void {
   demo = true;
   stopped = false;
   document.documentElement.dataset.phoneDemo = "true";
-  patch({ demo: true, screen: "app", macName: translate("mobile.demo.host"), unreachable: false });
+  patch({ demo: true, screen: "app", macName: translate("mobile.demo.host") });
   connect();
 }
 
@@ -1766,8 +1792,10 @@ async function startRelay(): Promise<void> {
       const host = saved.find((one) => one.room === query.get("host"));
       if (ask !== asked) return;
       if (!host) { window.location.replace("/"); return; }
+      const kept = await keptOf(host);
+      if (ask !== asked) return;
+      enter(host, kept);
       void sweepKept(saved.filter((one) => one.credential).map((one) => one.room));
-      enter(host);
     }
   } catch { if (ask === asked) patch({ screen: "unpaired", relayError: "storage" }); }
 }
@@ -1779,15 +1807,26 @@ function listenToPage(): void {
   // A network change ends every direct door's rest after a failure: the next attempt tries it first again.
   window.addEventListener("online", () => { directMayRetry(); wake(); });
   window.addEventListener("offline", () => { if (socket) lose(socket); });
-  document.addEventListener("visibilitychange", () => { if (!hidden()) { directMayRetry(); wake(); } });
+  document.addEventListener("visibilitychange", () => {
+    if (hidden()) {
+      // The way back starts a count of its own: how long nobody looked is not how long the person has waited.
+      if (!usePhone.getState().connected && usePhone.getState().refusal !== "mobile_off") { clock.rest(); patch({ away: "retrying" }); }
+      writeKept();
+      return;
+    }
+    directMayRetry();
+    wake();
+    // Only while a connection is being made: a page that waits for a press, as a pairing does before 연결, has lost nothing.
+    if (socket && !usePhone.getState().connected) clock.lost();
+  });
   window.addEventListener("pagehide", stop);
   window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
   // Back and forward between computers this page switched to in place follow the address as a load of it would.
   window.addEventListener("popstate", () => {
     const query = new URLSearchParams(window.location.search);
     if (query.get("host") === relayHost?.room) { asked += 1; return; }
-    void keptHost(query.get("host")).then((host) => {
-      if (host !== undefined) { if (host) switchTo(host, query); else window.location.reload(); }
+    void keptHost(query.get("host")).then((found) => {
+      if (found !== undefined) { if (found) switchTo(found.host, query, found.kept); else window.location.reload(); }
     });
   });
 }
@@ -1815,15 +1854,22 @@ function openAsked(query: URLSearchParams): void {
   }
 }
 
-/** Connects this page to a saved computer: the one path a page load and an in-place switch take. */
-function enter(host: PairedHost): void {
+/** The last list this phone kept of `host`, read before the page is put on it so both are drawn at once. */
+async function keptOf(host: PairedHost): Promise<KeptFrame[]> {
+  return host.credential ? keptFrames({ room: host.room, credential: host.credential }) : [];
+}
+
+/** Connects this page to a saved computer, on its last list (`kept`): the one path a page load and an in-place switch take. */
+function enter(host: PairedHost, kept: readonly KeptFrame[]): void {
   relayHost = host;
   credential = host.credential;
   // A revoked device opened from a link or a notification says so without dialing it.
   if (!credential) { stopped = true; patch({ screen: "refused", refusal: "revoked" }); return; }
   stopped = false;
   attempt = 0;
-  patch({ screen: "app", macName: host.name, room: host.room, unreachable: !navigator.onLine });
+  applyKept(kept);
+  patch({ screen: "app", macName: host.name, room: host.room });
+  void restoreWords();
   connect();
 }
 
@@ -1833,7 +1879,7 @@ function enter(host: PairedHost): void {
  * from nothing of the old computer, and the new one is entered. A computer of another phone protocol is found at its join, before
  * anything is sent, and loads the start page then (`connect`).
  */
-function switchTo(host: PairedHost, query: URLSearchParams): void {
+function switchTo(host: PairedHost, query: URLSearchParams, kept: readonly KeptFrame[]): void {
   stop();
   // A pairing this page was making is the computer before's: its one-time code never reaches the next one.
   relayPair = null;
@@ -1841,11 +1887,12 @@ function switchTo(host: PairedHost, query: URLSearchParams): void {
   forgetRequests();
   dropTransfer();
   forgetUploads();
+  leaveWords();
   forgetPushResult();
   forgetAppPushResult();
   resetForHost(listScopeOf(query));
   openAsked(query);
-  enter(host);
+  enter(host, kept);
 }
 
 /** The wait for an agent this phone just started to appear in the list. */
@@ -1883,27 +1930,31 @@ export function openAddress(address: string): void {
     openAsked(query);
     return;
   }
-  void keptHost(room).then((host) => {
-    if (host === undefined) return;
-    if (!host) { window.location.assign(address); return; }
+  void keptHost(room).then((found) => {
+    if (found === undefined) return;
+    if (!found) { window.location.assign(address); return; }
     window.history.pushState(null, "", `${window.location.pathname}?${query}`);
-    switchTo(host, query);
+    switchTo(found.host, query, found.kept);
   });
 }
 
 /** Every ask for a computer, counted: the saved list is read before one is entered, and an ask made meanwhile replaces it. */
 let asked = 0;
 
-/** The saved computer `room` names, null when this phone keeps none (or cannot read its list), undefined when a newer ask came first. */
-async function keptHost(room: string | null): Promise<PairedHost | null | undefined> {
+/** The saved computer `room` names with its last list, null when this phone keeps none (or cannot read which it keeps), undefined when a newer ask came first. */
+async function keptHost(room: string | null): Promise<{ host: PairedHost; kept: KeptFrame[] } | null | undefined> {
   const ask = ++asked;
   const host = await hostStore().list().then((hosts) => hosts.find((saved) => saved.room === room) ?? null, () => null);
-  return ask === asked ? host : undefined;
+  const kept = host ? await keptOf(host) : [];
+  if (ask !== asked) return undefined;
+  return host ? { host, kept } : null;
 }
 
 /** End timers and sockets before a host switch; no pending command crosses hosts. */
 export function stop(): void {
   stopped = true;
+  clock.rest();
+  writeKept();
   if (retryTimer !== null) window.clearTimeout(retryTimer);
   retryTimer = null;
   clearSleepTimer();

@@ -90,14 +90,15 @@ export function gatherGroups(sources: readonly GatherSource[]): GatheredGroup[] 
 }
 
 /**
- * Another computer's state in the view: null once its list arrived (its rows say the rest), else the one line it shows. A computer
- * not heard from yet is connecting; one whose relay announced another phone protocol needs an update, whatever its socket does next.
+ * Another computer's state in the view: null while its rows say the rest, through a short loss too (`link.ts`), else the one line it
+ * shows. A computer not heard from yet is connecting, as one lost for longer is; one whose relay announced another phone protocol needs
+ * an update, whatever its socket does next.
  */
 export function hostLine(presence: Presence | undefined): HostLine | null {
   if (!presence) return "connecting";
   if (presence.protocolMismatch !== undefined) return "update";
-  if (!presence.online) return "offline";
-  return presence.gathered ? null : "connecting";
+  if (!presence.online && (presence.away === undefined || presence.away === "unreachable")) return "offline";
+  return presence.gathered && presence.away !== "reconnecting" ? null : "connecting";
 }
 
 /** An automation of another computer that stopped for a person: what its row in 내 차례 says, and which page it opens. */
@@ -141,10 +142,13 @@ function botFaceOf(bot: BotFaceOf): BotFaceOf {
 /** A Hide Bot thread's finished reply to read, with the bot that wrote it, as its own list draws it (`BotReadRow`). */
 export type GatheredBotRead = { row: PhoneThreadRow; bot: BotFaceOf };
 
-/** The threads `threads` names, in its order, each with its row and bot from the `bots` frame; one the frame does not carry is not kept. */
+/**
+ * The threads `threads` names, in its order, each with its row and bot from the `bots` frame, a bot's lasting conversation by the row
+ * that rides with its bot; one the frame does not carry is not kept.
+ */
 export function botReadsOf(bots: readonly PhoneBot[], rows: readonly PhoneThreadRow[], threads: readonly number[]): GatheredBotRead[] {
   return threads.flatMap((thread) => {
-    const row = rows.find((one) => one.number === thread);
+    const row = rows.find((one) => one.number === thread) ?? bots.find((one) => one.conversation?.number === thread)?.conversation?.row;
     const bot = row && bots.find((one) => one.id === row.bot);
     return row && bot ? [{ row, bot: botFaceOf(bot) }] : [];
   });

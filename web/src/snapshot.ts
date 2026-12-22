@@ -974,8 +974,8 @@ export type PaneRow = {
 export type TabAgent = Pick<AgentRow, "agent_kind" | "mark" | "demand" | "activity" | "emphasized" | "wait" | "status_code" | "profile"> & { state: Pick<AgentState, "mark_tone"> };
 
 export type Tab = {
-  /** `named_by_operator`: the manual name is one the operator gave through Rename, which keeps the tab when its agents leave. */
-  sidebar?: { manual_name: string | null; number: number; named_by_operator: boolean; focused_pane_id?: string };
+  /** `named_by_operator`: the manual name is one the operator gave through Rename, which keeps the tab when its agents leave; `program` is what the focused pane runs in front of its shell, absent while the shell waits. */
+  sidebar?: { manual_name: string | null; number: number; named_by_operator: boolean; focused_pane_id?: string; program?: string | null };
   agent?: TabAgent | null;
   id: string | null;
   workspace_id: string | null;
@@ -4380,6 +4380,8 @@ export type DeskThreadRow = {
   origin?: DeskThreadOrigin;
   at_unix_ms: number;
   last_at_unix_ms: number;
+  /** When the operator last wrote in it themselves, never a program, a bot or an automation; absent when they never did, and from an older core. */
+  operator_at_unix_ms?: number;
   last_reply_at_unix_ms?: number;
   /** null only for thread 1 moved from an older Desk that named no agent, until its first reply. */
   agent: DeskAgentId | null;
@@ -4421,6 +4423,8 @@ export type DeskThreadRow = {
   background?: number;
   background_rows?: SubagentRow[];
   state: DeskThreadState;
+  /** Its seat runs a turn, a card it waits on and its opening included: it is in `desk_live`, which a phone is not sent and reads here. Absent otherwise and from an older core. */
+  answering?: boolean;
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;
   /** Since when it waits for a seat, before a turn starts: what the room's working line counts from; absent from an older core. */

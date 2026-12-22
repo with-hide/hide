@@ -6,7 +6,7 @@ import { hostLook, hostRepository, projectHost, pullHost, pullLabel } from "./co
 import { deviceScope } from "./agentScope";
 import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "./i18n/client";
-import { ChevronDownIcon, ChevronRightIcon, CornerUpLeftIcon, EllipsisIcon, FolderGit2Icon, FolderIcon, Loader2Icon, PanelsTopLeftIcon, PinIcon, PlusIcon, RefreshCwIcon, ServerIcon, SettingsIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, CornerUpLeftIcon, EllipsisIcon, FolderGit2Icon, FolderIcon, Loader2Icon, PanelsTopLeftIcon, PinIcon, PlusIcon, RefreshCwIcon, ServerIcon, SettingsIcon, SquareTerminalIcon } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { automationNames, drawnInTree, hideAiCheckoutOf, originLine } from "./hideAiOrigin";
 import type { Actions } from "./actions";
@@ -42,7 +42,7 @@ import { SidebarDeskAskRow, SidebarDeskThreadRow } from "./components/sidebar-de
 import { RAIL_ELBOW, TreeRails } from "./components/agent-tree";
 import { SubagentTreeRow } from "./components/subagent-row";
 import { siblingsShown, sidebarTreeLines } from "./sidebarTree";
-import { drawnCollection, moveSidebarKey, sidebarNamedGroups, sidebarTabGroups, type DrawnSegment, type SidebarCollection, type SidebarTabGroup } from "./sidebarTabs";
+import { waitingTerminalNumber, drawnCollection, moveSidebarKey, sidebarNamedGroups, sidebarTabGroups, type DrawnSegment, type SidebarCollection, type SidebarTabGroup } from "./sidebarTabs";
 import { groupFoldKey, useGroupFolds, useGroupName } from "./groupTabs";
 import { tabSurface } from "./recent";
 import { SleepingSessionRow } from "./components/sleeping-session-row";
@@ -1792,7 +1792,12 @@ function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSi
   const tab = group.tab;
   const thread = useThreadTab(checkout, tab?.id);
   const naming = tab?.sidebar;
-  const name = naming ? naming.manual_name ?? t("sidebar.tabNumber", { number: naming.number }) : checkout.strip.find((entry) => entry.source_id === tab?.id)?.label ?? t("groups.newTab");
+  // A tab line holds no agent, only terminals: unnamed, it says what its focused pane runs, else `Terminal` while the shell waits.
+  // Two waiting shells are told apart by number, the second reading `Terminal 2` (operator 2026-12-22).
+  const running = naming && !naming.manual_name ? naming.program ?? null : null;
+  const waiting = tab?.id ? waitingTerminalNumber(checkout, deviceId, context.agents, tab.id) : null;
+  const terminal = waiting === null ? t("sidebar.terminalTab") : t("sidebar.terminalTabNumbered", { number: waiting });
+  const name = naming ? naming.manual_name ?? running ?? terminal : checkout.strip.find((entry) => entry.source_id === tab?.id)?.label ?? t("groups.newTab");
   // A tab the operator kept with no agent left says its name alone, never a count of none.
   const label = group.count === 0 ? name : t("sidebar.tabAgents", { name, count: group.count });
   const center = guideCenter(glyphColumn, glyphSize);
@@ -1823,8 +1828,8 @@ function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSi
           <Hint label={label} reveals>
             <RowOverlayButton hover={false} data-sidebar-tab={tab!.id!} disabled={removing} aria-label={label} className="rounded-sm" onClick={open} />
           </Hint>
-          <span aria-hidden="true" className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 text-subtle-foreground" style={{ left: `calc(${inset} + var(--size-agent-mark) / 2)` }}><PanelsTopLeftIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
-          <span aria-hidden="true" data-sidebar-tab-name="true" className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center text-caption text-subtle-foreground" style={{ left: `calc(${inset} + var(--size-agent-mark) + var(--spacing-xs))` }}><span className="truncate">{name}</span></span>
+          <span aria-hidden="true" className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 text-subtle-foreground" style={{ left: `calc(${inset} + var(--size-agent-mark) / 2)` }}><SquareTerminalIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
+          <span aria-hidden="true" data-sidebar-tab-name="true" data-sidebar-tab-program={running ?? undefined} className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center text-caption text-subtle-foreground" style={{ left: `calc(${inset} + var(--size-agent-mark) + var(--spacing-xs))` }}><span className="truncate">{name}</span></span>
         </div> : null}
     </>
   );

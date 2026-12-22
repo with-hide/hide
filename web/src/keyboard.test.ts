@@ -1,10 +1,12 @@
 import { emptyScope } from "../test/legacyAgentScope";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
-import { commitCycle, panelCycle, projectCycle } from "./keyboard";
+import { DESK_ROOM_CLOSED } from "./deskRoom";
+import { commitCycle, observeRecent, panelCycle, projectCycle, reconcileHeldCycle } from "./keyboard";
 import { currentSurface, observeEntries, resetRecent } from "./recent";
-import type { SnapshotRest } from "./snapshot";
+import type { DeskSection, DeskThreadsSection, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
+import { useUiStore } from "./ui";
 
 // This Mac holds api (tab l1); the device `mini` holds web (tabs t1, t2), and
 // `build-box` is registered but not connected, so it holds nothing current.
@@ -100,5 +102,59 @@ describe("Recent Panels across devices (PRD home-device-rail B39)", () => {
       ["api", null],
       ["web", "mini"],
     ]);
+  });
+});
+
+describe("bots' rooms among Recent Projects (operator 2026-12-22)", () => {
+  const desk = (enabled = true) => ({
+    settings: { enabled }, bots: [{ id: "deploy", name: "Deploy" }, { id: "hide", name: "Hide", default: true }],
+    lane: { bot_sides: { deploy: { thread: 8, tab: "threads" } } },
+  }) as unknown as DeskSection;
+  const deskThreads = { rows: [{ number: 8, bot: "deploy", title: "Sign the build" }], live_rows: [], asks: [], bots: [] } as unknown as DeskThreadsSection;
+  const actions = () => createActions(() => true);
+  const show = (screen: "desk" | "workspace") => {
+    useUiStore.setState({ screen: { kind: screen } });
+    observeRecent(useShellStore.getState().rest, true);
+  };
+  const titles = () => projectCycle(useShellStore.getState().rest)!.items.map((item) => item.title);
+  let saved: [ReturnType<typeof useShellStore.getState>, ReturnType<typeof useUiStore.getState>];
+
+  beforeEach(() => {
+    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "" });
+    saved = [useShellStore.getState(), useUiStore.getState()];
+    resetRecent();
+    useShellStore.setState({ rest: world("local"), desk: desk(), deskThreads });
+    useUiStore.setState({ deskRoom: DESK_ROOM_CLOSED });
+    show("workspace");
+  });
+  afterEach(() => {
+    useShellStore.setState(saved[0], true);
+    useUiStore.setState(saved[1], true);
+    resetRecent();
+    vi.unstubAllGlobals();
+  });
+
+  it("lists every bot after the projects, naming the thread its room comes back with, and none while Hide Bot is off", () => {
+    expect(titles()).toEqual(["api", "web", "Deploy", "Hide"]);
+    expect(projectCycle(useShellStore.getState().rest)!.items[2]!.detail).toMatchObject({ kind: "desk", opens: "#8 Sign the build", bot: { id: "deploy" } });
+    useShellStore.setState({ desk: desk(false) });
+    expect(titles()).toEqual(["api", "web"]);
+  });
+
+  it("goes to a bot's room as it was left, and one chord from there comes back to the project just left", () => {
+    commitCycle({ ...projectCycle(useShellStore.getState().rest)!, index: 2 }, actions());
+    expect(useUiStore.getState()).toMatchObject({ screen: { kind: "desk" }, deskRoom: { bot: "deploy", thread: 8 } });
+    observeRecent(useShellStore.getState().rest, true);
+    expect(titles()).toEqual(["Deploy", "api", "web", "Hide"]);
+    show("workspace");
+    expect(titles()).toEqual(["api", "Deploy", "web", "Hide"]);
+  });
+
+  it("drops a bot deleted while the list is held", () => {
+    const held = { ...projectCycle(useShellStore.getState().rest)!, index: 2 };
+    useShellStore.setState({ desk: { ...desk(), bots: desk().bots!.slice(1) } as DeskSection });
+    const after = reconcileHeldCycle(held, useShellStore.getState().rest)!;
+    expect(after.items.map((item) => item.title)).toEqual(["api", "web", "Hide"]);
+    expect(after.items[after.index]?.title).toBe("Hide");
   });
 });

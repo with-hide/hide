@@ -3,22 +3,21 @@ import type { TFunction } from "i18next";
 import { useMemo, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { rowBot } from "./deskBots";
-import { AgentMark } from "./AgentMark";
 import { DeviceChip } from "./components/device-chip";
 import { formatSpan } from "./components/elapsed";
 import { MissionPrMark } from "./components/mission-pr";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
-import { checkerState, checkerWords, itemNames, launchSession, missionNumber, nodeSpans, nodeWorkWords, runWords, shortCommit, workerAsleep, type ItemNames, type NodeLook, type NodeResult, type RunProfile } from "./missions";
+import { itemNames, launchSession, missionNumber, nodeSpans, nodeWorkWords, runWords, shortCommit, workerAsleep, type ItemNames, type NodeLook, type NodeResult, type RunProfile } from "./missions";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { machineName, windowDeviceId } from "./screenMachine";
-import type { Mission, MissionChecker, MissionNode, MissionWorker } from "./snapshot";
+import type { Mission, MissionNode, MissionWorker } from "./snapshot";
 import { useShellStore } from "./store";
 
 // The parts a mission's map, its node panel and the Conductor pane's popover
-// draw alike: a node's result, its worker's live row, a look's word, a node's
-// times and one checker of a review or verification.
+// draw alike: a node's result, its worker's live row, a look's word and a
+// node's times.
 
 /** Every way to visit the Conductor follows the address on the mission, even when no pane row exists. */
 export function conductorLink({ conductor }: Mission, actions: Actions, t: TFunction<"translation">) {
@@ -113,30 +112,6 @@ export function useNodeSpans(mission: Mission, node: MissionNode, end: number): 
     return span == null ? [] : [t(`mission.time.${part}`, { span: formatSpan(span) })];
   });
   return parts.join(" · ");
-}
-
-const CHECKER_TONE = { pass: "text-muted-foreground", fail: "text-mission-failed", running: "text-mission-working", waiting: "text-muted-foreground" } as const;
-
-/** One checker: its agent's face, the model and effort it runs, and where its check is. */
-export function CheckerRow({ mission, kind, checker }: { mission: Mission; kind: "review" | "verify"; checker: MissionChecker }) {
-  const { t } = useInterfaceTranslation();
-  const state = checkerState(checker.state, !!checker.agent_id);
-  const run = useRunWords(mission, checker.pane_id, checker.machine, checker.worker, checker.worker.agent);
-  const device = useMissionDeviceName(checker.machine);
-  const status = checkerWords(kind, state, t);
-  return (
-    <span className="flex min-w-0 flex-col gap-xxs" data-node-checker={checker.worker.agent} data-checker-state={state}>
-      <span className="flex min-w-0 items-center gap-xs">
-        <AgentMark kind={checker.worker.agent} profile={run?.profile} />
-        {run ? <RunText run={run} className="flex-1" /> : <span className="flex-1" />}
-        <span className={cn("shrink-0", CHECKER_TONE[state])}>
-          {state === "pass" ? "✓ " : state === "fail" ? "✕ " : ""}
-          {status}
-        </span>
-      </span>
-      <MissionDevice name={device} />
-    </span>
-  );
 }
 
 /** What runs in a pane: its words, the mark a plan's words carry, the two as one line for a hover or a name, and the profile's name of the item that speaks. */

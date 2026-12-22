@@ -24,7 +24,7 @@ import { BotFace } from "./BotFace";
 import { asksOf, looksOf } from "./gather";
 import { DeviceTag } from "./parts";
 import { noticeText, ownMark, type GroupId, type PhoneAutomation } from "./protocol";
-import { automationOf, openAutomation, usePhone } from "./store";
+import { automationOf, openAutomation, outOfReach, usePhone } from "./store";
 
 /** The schedule line's colour by what it says: a run going, a stop a person must fix, or the plain schedule. */
 const LINE_TONE = { working: "text-status-working", warning: "text-warning", quiet: "text-muted-foreground" } as const;
@@ -92,7 +92,7 @@ function RowNotice({ id }: { id: string }) {
 export function AutomationAskRows({ ids, computer }: { ids: readonly string[]; computer?: string }) {
   const { t } = useInterfaceTranslation();
   const automations = usePhone((s) => s.automations);
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const asking = asksOf(automations ?? [], ids).flatMap((ask) => {
     const automation = automationOf(automations, ask.id);
     return automation?.paused ? [{ automation, paused: automation.paused }] : [];
@@ -107,7 +107,7 @@ export function AutomationAskRows({ ids, computer }: { ids: readonly string[]; c
               then `자동화 <why> · 고치고`, the computer's letters, and [다시 켜기] at the right. */}
           <div className="pointer-events-none relative flex items-start gap-sm">
             <AutomationAskBody name={automation.name} once={isOnce(automation)} reason={paused.reason} computer={computer} />
-            <span className="my-xxs flex shrink-0"><ResumeButton automation={automation} connected={connected} /></span>
+            <span className="my-xxs flex shrink-0"><ResumeButton automation={automation} away={away} /></span>
           </div>
           <RowNotice id={automation.id} />
         </li>
@@ -192,7 +192,7 @@ export function AutomationLookBody({ name, group, automation, computer }: { name
 }
 
 /** [▶ 다시 켜기] in words, as the desktop's screen draws it, so it is not read as [지금 실행] (B25). */
-function ResumeButton({ automation, connected }: { automation: PhoneAutomation; connected: boolean }) {
+function ResumeButton({ automation, away }: { automation: PhoneAutomation; away: boolean }) {
   const { t } = useInterfaceTranslation();
   const pending = usePhone((s) => s.automationPending);
   const waiting = pending?.id === automation.id && pending.action === "resume";
@@ -200,7 +200,7 @@ function ResumeButton({ automation, connected }: { automation: PhoneAutomation; 
     <Button
       variant="secondary"
       className="pointer-events-auto min-h-(--size-touch-target) shrink-0 text-body"
-      disabled={!connected || pending !== null}
+      disabled={away || pending !== null}
       data-phone-automation-press="resume"
       onClick={() => pressAutomation(automation.id, "resume")}
     >

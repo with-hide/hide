@@ -1,4 +1,4 @@
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 // One agent's detail on the phone (PRD mobile-companion B24-B28, D-18): the
 // row's head; the agent's conversation from its own transcript, the
 // operator's messages as ❯ blocks and the agent's Markdown at full width, with
@@ -9,6 +9,7 @@ import { OfflineText } from "./OfflineText";
 // pane without one shows its terminal alone. The quick keys and one-line
 // reply are on every detail, whatever its group.
 
+import { agentAdapter } from "../agentAdapters";
 import { pullLabel } from "../codeHost";
 import { AnsiUp } from "ansi_up";
 import { CircleAlertIcon, MoonIcon } from "lucide-react";
@@ -64,7 +65,7 @@ import {
   type PhoneAgent,
   agentSince,
 } from "./protocol";
-import { agentOf, openMission, usePhone } from "./store";
+import { agentOf, openMission, outOfReach, takesLines, usePhone } from "./store";
 import { agentLinks, progress } from "./missionModel";
 import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
 import { chipWords, missionStalled, missionToneOf } from "../missions";
@@ -96,6 +97,12 @@ function shownTab(detail: NonNullable<ReturnType<typeof usePhone.getState>["deta
   return tab === "conversation" && !hasConversation ? "terminal" : tab;
 }
 
+/**
+ * Whether the agent's detail opens on its conversation, as far as its row tells: one of the open computer's own whose session Hide reads,
+ * which is every agent with an adapter; a connected device's has its terminal alone. The computer's answer decides from then on.
+ */
+const opensOnConversation = (agent: Pick<PhoneAgent, "device_label" | "agent_kind">): boolean => agent.device_label === null && agentAdapter(agent.agent_kind) !== undefined;
+
 /** A detail tab: drawn a control tall, pressed a touch target tall through the band its `after` adds above and below. */
 const TAB = "relative h-(--size-control) px-sm text-body after:absolute after:inset-x-0 after:-inset-y-sm after:content-['']";
 
@@ -110,21 +117,21 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const detail = usePhone((s) => s.detail);
   const groups = usePhone((s) => s.groups);
   const folded = usePhone((s) => s.folded);
-  const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
   const agent = agentOf(groups, detail?.key ?? null, folded);
   const rows = detail?.rows ?? null;
   const conversation = detail?.conversation ?? null;
   // The shell under a sleeping agent is not who the operator was talking to: its state stands in the terminal's place, nothing can
   // be sent and its conversation is not offered; the Views it opened stay open on the computer, so 볼 것 still reads them.
   const sleep = agent?.sleep ?? null;
-  const hasConversation = conversation !== null && conversation !== "none" && !sleep;
+  // Until the computer answers, the row says which of the two the agent opens on, so a kept row pressed before it opens as it stays.
+  const reading = conversation === null && (agent ? opensOnConversation(agent) : detail?.offList !== undefined);
+  const hasConversation = (reading || (conversation !== null && conversation !== "none")) && !sleep;
   const hasLooks = (detail?.looks?.rows.length ?? 0) > 0;
   const unseen = detail?.looks?.rows.filter((row) => row.unseen).length ?? 0;
   const tab = detail ? shownTab(detail, hasConversation) : "conversation";
   // A View stands over whichever tab it was pressed on, the conversation or 볼 것, and its back returns there.
   const viewing = detail?.look ?? null;
-  const showsConversation = !viewing && tab === "conversation" && conversation !== "none";
+  const showsConversation = !viewing && tab === "conversation" && hasConversation;
   // A pane that left the list is gone for the reply bar too (B28); one opened by its address that no frame holds (a thread's
   // mission session, mission-147) is gone only when the computer says so.
   const gone = rows?.state === "gone" || (groups !== null && !agent && detail?.offList === undefined);
@@ -134,7 +141,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const rowsNote = onTerminal && rows ? rowsProblem(rows.state) : null;
   const unlisted = gone && !onTerminal;
   const note = rowsNote ?? (unlisted ? AGENT_UNLISTED : gone && !rows ? rowsProblem("gone") : null);
-  const offline = unreachable && !connected;
+  const offline = usePhone(outOfReach);
   const open = detail ? `${detail.key.device_id}|${detail.key.pane_id}` : null;
   const answers = question !== null && question.agent === open && showsConversation ? question : null;
   const answerQuestion = (ask: AskLine | null) => {
@@ -148,7 +155,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
       setText={setText}
       answers={answers}
       onAnswers={answerQuestion}
-      disabled={gone || !connected || sleep !== null}
+      ended={gone || sleep !== null}
       about={viewing ? { name: viewing.row.name, kind: viewing.row.kind } : null}
       offline={offline}
       keys={onTerminal}
@@ -216,11 +223,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
         ) : null}
       </PageHead>
       {agent && !sleep ? <AgentStrip key={`${agent.device_id}|${agent.pane_id}`} agent={agent} /> : null}
-      {offline ? (
-        <div role="status" className="shrink-0 bg-secondary px-lg py-sm text-subhead text-subtle-foreground" data-phone-unreachable="true">
-          <OfflineText />
-        </div>
-      ) : null}
+      <ConnectionLine className="px-lg" />
       {noteLine}
       {sleep && detail && tab !== "looks" ? (
         <SleepState sleep={sleep} agentKey={detail.key} />
@@ -231,14 +234,10 @@ export function Detail({ onBack }: { onBack: () => void }) {
         </div>
       ) : !showsConversation ? (
         <Scrollback text={rows?.text ?? ""} more={rows?.more ?? false} lines={rows?.lines ?? 0} loading={!rows} alternateScreen={rows?.alternateScreen ?? false} conversation={hasConversation} />
-      ) : conversation ? (
-        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={composing ? null : (detail?.ask ?? null)} disabled={gone || !connected || sleep !== null} bar={bar} />
       ) : (
-        <div className="min-h-0 flex-1 bg-background px-lg py-md">
-          <p className="text-body text-muted-foreground">{t("mobile.loading")}</p>
-        </div>
+        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={composing ? null : (detail?.ask ?? null)} disabled={gone || offline || sleep !== null} bar={bar} />
       )}
-      {showsConversation && conversation ? null : bar(null)}
+      {showsConversation ? null : bar(null)}
     </main>
   );
 }
@@ -315,10 +314,10 @@ const STRIP_TONE: Partial<Record<PhoneAgent["mark"], string>> = {
  */
 function SleepState({ sleep, agentKey }: { sleep: AgentSleep; agentKey: AgentKey }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const action = usePhone((s) => s.sleepAction);
   const mine = action?.sleepId === sleepTarget(agentKey) ? action : null;
-  const blocked = !connected || !!mine?.requestId;
+  const blocked = away || !!mine?.requestId;
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-sm bg-background px-lg text-center" data-phone-sleep={sleep.state}>
       {sleep.state === "failed" ? (
@@ -445,6 +444,8 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
   );
 }
 
+const NOT_READ: Conversation = { messages: [], updates: [], parts: {}, sessions: {}, before: null };
+
 /**
  * The agent's conversation (mission-135 tray-phone): the desktop's own (`ThreadView`) at the phone's size, from the lines the
  * desktop's reader makes of what the computer sent (`phoneLines`), the owl's line while the agent works, its own question card at
@@ -452,8 +453,9 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
  * (`open_asks`), the Views not looked at yet (볼 것's list, opening on 볼 것) and what it still runs, a running child opening its
  * detail. A pull to the top reads the page before.
  */
-function SessionConversation({ conversation, agent, answering, onAnswer, ask, disabled, bar }: { conversation: Conversation; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; bar: (tray: ReactNode) => ReactNode }) {
+function SessionConversation({ conversation: read, agent, answering, onAnswer, ask, disabled, bar }: { /** Null while it is being read; the reply box stands from then, so its arrival takes no words or keyboard away. */ conversation: Conversation | null; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; bar: (tray: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
+  const conversation = read ?? NOT_READ;
   const { before } = conversation;
   // The phone holds at most `MAX_MESSAGES` messages and reads no page past them: the conversation then has nothing more to
   // read before them, so a question or running work asked further up reads as not in it, and the line says the cap.
@@ -468,7 +470,7 @@ function SessionConversation({ conversation, agent, answering, onAnswer, ask, di
   const looks = usePhone((s) => s.detail?.looks?.rows ?? null);
   // A computer that puts no session's question away from the phone shows no `×`.
   const folds = usePhone((s) => s.sessionAskFolds);
-  const answersLines = usePhone((s) => s.answer);
+  const answersLines = usePhone(takesLines);
   // The one working decision the desktop reads too: the row's own, from a computer that sends it.
   const working = agent ? agentWorking(agent) : false;
   const commandSince = working && running?.kind === "command" ? running.since_ms : null;
@@ -516,6 +518,7 @@ function SessionConversation({ conversation, agent, answering, onAnswer, ask, di
         childRows={childRows}
         face={PHONE_FACE}
         lines={lines}
+        reading={read === null}
         bots={bots}
         composer={null}
         inputBox={bar}
@@ -594,8 +597,9 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ text, setText, answers, onAnswers, disabled, about, offline, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; disabled: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
+function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
   const { t } = useInterfaceTranslation();
+  const disabled = ended || offline;
   const [composing, setComposingHere] = useState(false);
   const setComposing = (next: boolean) => {
     setComposingHere(next);
@@ -611,7 +615,7 @@ function ReplyBar({ text, setText, answers, onAnswers, disabled, about, offline,
   const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
   const filesReady = files.every((file) => file.state === "ready");
   // A computer that answers from the phone takes a reply of several lines, as long as one phone message holds.
-  const lines = usePhone((s) => s.answer);
+  const lines = usePhone(takesLines);
   const agentKey = usePhone((s) => s.detail?.key ?? null);
   // Replies sent while the agent works wait over the bar, and ■ stops its turn, on a computer that holds them (PRD desk-queue D-11).
   const queues = usePhone((s) => s.queues);
@@ -660,7 +664,8 @@ function ReplyBar({ text, setText, answers, onAnswers, disabled, about, offline,
           placeholder={
             answers ? t("desk.asks.write") : about && offline ? t("mobile.look.replyOffline") : about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
           }
-          disabled={disabled}
+          disabled={ended}
+          away={offline}
           lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { void pickFiles().then((picked) => attachPicked(REPLY_BAR, picked)); }} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{

@@ -9,7 +9,7 @@ import { cn } from "../lib/utils";
 import { leaveHostPush } from "./appPush";
 import type { StartError } from "./StartScreens";
 import { hostStore, removeHost, dropHostPush, ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
-import { watchHost, type Presence } from "./presence";
+import { overLast, watchHost, type Presence } from "./presence";
 import { Landing, DeviceIdentity } from "./Landing";
 import { PHONE_PROTOCOL } from "./phoneVersion";
 import { MovingOwl } from "../components/moving-owl";
@@ -41,7 +41,7 @@ export function HostList({ t, active, machines = [], activeRoom = null, card = f
     const followVisibility = () => {
       stop();
       if (!document.hidden) stops = hosts?.filter((host): host is PairedHost & { credential: string } => host.room !== activeRoom && host.credential !== null).map((host) =>
-        watchHost(host, (next) => { if (next.revoked) revoked(host.room); else setPresence((all) => ({ ...all, [host.room]: next })); })) ?? [];
+        watchHost(host, (next) => { if (next.revoked) revoked(host.room); else setPresence((all) => ({ ...all, [host.room]: overLast(all[host.room], next) })); })) ?? [];
     };
     followVisibility();
     document.addEventListener("visibilitychange", followVisibility);
@@ -70,18 +70,20 @@ export function HostList({ t, active, machines = [], activeRoom = null, card = f
           <Button variant="text" className="min-h-(--size-touch-target) px-none text-body" onClick={() => window.location.assign(ADD_DEVICE_LINK)}>{t("mobile.relay.reconnect")}</Button>
         </span>
       </div>)}</div>;
-      const viewing = host.room === activeRoom && state?.online === true;
+      // A computer that was connected keeps its word and counts through a short loss, as its rows do (`link.ts`).
+      const up = state?.online === true || (state?.away === "retrying" && state.gathered !== undefined);
+      const viewing = host.room === activeRoom && up;
       // A computer whose phone protocol differs says both versions in its state's place (the warning dot says it needs updating).
       const mismatch = state?.protocolMismatch !== undefined ? t("mobile.relay.versions", { app: PHONE_PROTOCOL, device: state.protocolMismatch }) : null;
-      const word = mismatch ?? (state?.online
-        ? state.needs === undefined ? t("mobile.relay.connecting") : t(viewing ? "mobile.devices.viewing" : "mobile.connected")
+      const word = mismatch ?? (up
+        ? state?.needs === undefined ? t("mobile.relay.connecting") : t(viewing ? "mobile.devices.viewing" : "mobile.connected")
         : seen ? t("mobile.relay.lastSeen", { time: new Date(seen).toLocaleString() }) : t("mobile.relay.neverSeen"));
       return <div key={host.room} className="flex min-w-0 flex-col">
         {withMenu(host, <Button variant="ghost" className={cn("h-auto min-h-(--size-touch-target) w-full min-w-0 justify-start gap-md py-sm text-left font-normal text-foreground", rowBox, viewing && "ring-2 ring-inset ring-primary")}
           data-phone-host="true" data-phone-host-viewing={viewing ? "true" : undefined} onClick={() => choose(host)}>
           <DeviceTile icon={LaptopIcon} />
-          <TwoLines name={host.name} dot={mismatch ? "warning" : state?.online ? "on" : "off"} word={word} hint={mismatch ? t("mobile.relay.updateTitle") : undefined}
-            counts={!mismatch && state?.online && state.needs !== undefined ? <Counts t={t} needs={state.needs} working={state.working ?? 0} /> : null} />
+          <TwoLines name={host.name} dot={mismatch ? "warning" : up ? "on" : "off"} word={word} hint={mismatch ? t("mobile.relay.updateTitle") : undefined}
+            counts={!mismatch && up && state?.needs !== undefined ? <Counts t={t} needs={state.needs} working={state.working ?? 0} /> : null} />
         </Button>)}
         {host.room === activeRoom ? <ReachedDevices t={t} devices={machines} /> : null}
       </div>;

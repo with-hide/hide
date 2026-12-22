@@ -125,6 +125,8 @@ mod key_routing;
 mod kit_store;
 #[path = "tests/labels.rs"]
 mod labels;
+#[path = "tests/late_key.rs"]
+mod late_key;
 #[path = "tests/launch_choice.rs"]
 mod launch_choice;
 #[path = "tests/launched_brief.rs"]
@@ -458,6 +460,14 @@ impl hide_node_link::terminal::TerminalRoutes for RecordedTerminals {
             .lock()
             .unwrap()
             .push(format!("unstarted:{device}"));
+    }
+
+    fn keyboard_moved(&self) {}
+
+    /// A test reports a key as it is typed; one that reports a key late
+    /// takes the router's own answer (`tests/late_key.rs`).
+    fn typed_since_move(&self, _: &str) -> bool {
+        true
     }
 }
 

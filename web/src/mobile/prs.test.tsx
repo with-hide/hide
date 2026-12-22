@@ -73,6 +73,8 @@ async function connect(items: PhonePr[], feedback: PhonePrFeedback | null = null
   const click = (selector: string) => act(async () => q(selector)!.click());
   const sent = (type: string) => socket.sent.filter((message) => message.type === type);
   const lose = () => act(async () => socket.onclose?.());
+  /** The loss has lasted long enough to be said (`link.ts`; its timing is connection.test.ts's). */
+  const lasts = () => act(async () => store.patch({ away: "reconnecting" }));
   // Unmounting ends the connection's timers and socket too: a reconnect left running would open its socket in the next test's
   // page, which would then serve frames to it.
   const unmount = () =>
@@ -80,7 +82,7 @@ async function connect(items: PhonePr[], feedback: PhonePrFeedback | null = null
       root.unmount();
       connection.stop();
     }).then(() => container.remove());
-  return { container, socket, serve, prs, q, click, sent, lose, connection, store, unmount };
+  return { container, socket, serve, prs, q, click, sent, lose, lasts, connection, store, unmount };
 }
 
 importAppFirst(FakeSocket);
@@ -401,10 +403,12 @@ it("hands a pull request to an agent with the desktop card's prompt, the remembe
 
 it("keeps the last list and page dimmed under the unreachable line, and turns Merge, hand-over and Look again off", async () => {
   const refused = pr(1, { card: card({ write: { action: "merge", head: HEAD, method: "squash", phase: "failed", reason: "unreachable" } }) });
-  const { container, click, q, lose, unmount } = await connect([refused, pr(2)]);
+  const { container, click, q, lose, lasts, unmount } = await connect([refused, pr(2)]);
   try {
     await click('[data-phone-tab="prs"]');
     await lose();
+    expect(container.querySelector("[data-phone-unreachable], [aria-busy='true']")).toBeNull();
+    await lasts();
     expect(container.querySelector("[data-phone-unreachable]")).not.toBeNull();
     expect(container.querySelectorAll("[data-phone-pr]")).toHaveLength(2);
     await click(`[data-phone-pr="${keyOf(1)}"]`);

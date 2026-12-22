@@ -8,6 +8,27 @@ import type { PhoneAgentUsage, PhoneUsage } from "./protocol";
 
 const MAX_RINGS = 3;
 
+/**
+ * `now` with each limit it has not read yet (`loading`, a Hide that has just started) as it last stood: such a frame says nothing of that
+ * limit, so its ring stays until a reading, or why there is none, comes.
+ */
+export function overReadings(now: PhoneUsage, last: PhoneUsage | null | undefined): PhoneUsage {
+  if (!last) return now;
+  const held = (cell: LimitCell, before: LimitCell | undefined) => (cell.state === "loading" && before ? before : cell);
+  return {
+    preferences: now.preferences,
+    agents: now.agents.map((row) => {
+      const before = last.agents.find((one) => one.agent === row.agent);
+      const profiles = row.profiles?.map((profile) => (profile.limits ? { ...profile, limits: held(profile.limits, before?.profiles?.find((one) => one.label === profile.label)?.limits) } : profile));
+      return { ...row, limits: held(row.limits, before?.limits), ...(profiles ? { profiles } : {}) };
+    }),
+  };
+}
+
+/** Whether every limit of `usage` was read, or said why not: only then is it worth keeping in place of the copy before it. */
+export const readWhole = (usage: Pick<PhoneUsage, "agents">): boolean =>
+  usage.agents.every((row) => row.limits.state !== "loading" && (row.profiles ?? []).every((profile) => profile.limits?.state !== "loading"));
+
 export type UsageRing = { agent: string; window: WindowKind; percent: number };
 
 /** The agents of one computer the rings and the sheet both draw from, in the desktop's order: those with limits (`hasLimits`) it does not hide. */

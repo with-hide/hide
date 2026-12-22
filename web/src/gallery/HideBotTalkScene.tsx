@@ -29,7 +29,7 @@ export const HIDE_BOT_TALK_SCENES = [
   { state: "start", label: "새 스레드 from a message, not sent yet: the quote, its box, and the dashed line under the message" },
   { state: "sent", label: "The new thread sent: named by Hide AI, its replies, and its line resting" },
   { state: "blocked", label: "A thread whose agent signed out: its box says why and offers Settings, the conversation's box takes the cursor; a stopped line offers 다시 시도, a waiting one 취소" },
-  { state: "lines", label: "Every state a thread's line has: thinking, its work running, asking, a question read, a reply to read, resting, waiting, stopped, not sent" },
+  { state: "lines", label: "Every state a thread's line has: thinking, its work running, asking, a question read, a reply to read, resting, waiting, stopped, its bot and its work both at work, a question read over its work, not sent" },
   { state: "many", label: "Seven threads from one message: the finished ones fold into 지난 스레드 n개 더 보기, and unfold with 접기" },
   { state: "mine", label: "My messages as bubbles at the right: a thread's line right under my bubble with no title, box or branch (Doop 23 A), the bot answering twice under one head, a long message of mine folded to six lines with 더 보기, and a long answer of the bot's whole" },
   { state: "records", label: "A tool call and a letter as one folded line inside the bot's own reply, on both sides" },
@@ -373,7 +373,7 @@ function blockedMorning(at: Clock, now: number): Drawn {
 function everyLine(state: "lines" | "many", at: Clock, now: number): Drawn {
   const child = (pane: string, title: string, agent: string): DeskThreadChildSession => ({ job: `job-${pane}`, pane_id: `w1:${pane}`, title, agent_kind: agent, mark: "going", started_at_unix_ms: now - 5 * MINUTE });
   const start = (index: number) => ({ item: state === "many" ? 2 : 2 + index * 2 });
-  const read: DeskThreadAsk = { ...askOf(at("09:20")), id: "desk:133:3", thread: 133 };
+  const read = (thread: number): DeskThreadAsk => ({ ...askOf(at("09:20")), id: `desk:${thread}:3`, thread });
   const rows = [
     row(129, "지난 영상 댓글 분석", at("10:01"), start(0), { state: "thinking", mark: "going", working_line: "댓글 86개를 주제별로 나누는 중" }),
     row(131, "예고편 만들기", at("10:02"), start(1), { state: "working", mark: "waiting", last_at_unix_ms: at("10:16"), missions: [TRAILER], child_work: { missions: [TRAILER], sessions: [child("p1", "자막 글꼴 찾기", "codex")] } }),
@@ -383,13 +383,16 @@ function everyLine(state: "lines" | "many", at: Clock, now: number): Drawn {
     row(132, "영상 제목 정하기", now, start(5), { summary: "‘자는 동안 봇한테 일을 맡겨 봤어요’로 정함" }),
     row(138, "자막 글꼴 후보", at("10:10"), start(6), { state: "waiting", mark: "waiting", wait: 2, waiting_since_unix_ms: at("10:10"), replies: 0 }),
     row(137, "배경 음악 후보", at("10:17"), start(7), { state: "stopped", mark: "quiet" }),
+    row(141, "지난 영상 자막 고치기", at("10:18"), start(8), { state: "thinking", mark: "going", working_line: "명령 실행 중", child_work: { sessions: [child("p2", "자막 오탈자 찾기", "claude")] } }),
+    row(142, "예고편 다시 자르기", at("10:19"), start(9), { state: "thinking", mark: "going", working_line: "명령 실행 중", child_work: { missions: [TRAILER], sessions: [child("p3", "컷 후보 고르기", "codex"), child("p4", "음악 맞추기", "claude")] } }),
+    row(143, "협찬 문의 정리", at("10:20"), start(10), { state: "asking", mark: "turn", mark_read: true, child_work: { sessions: [child("p5", "지난 문의 모으기", "codex")] } }),
   ];
-  const labels = ["생각 중, 일하는 중", "맡긴 일이 도는 중", "내 차례", "읽어 둔 질문", "읽을 것", "지난 스레드", "대기", "멈춤", "아직 안 보낸 새 스레드"];
+  const labels = ["생각 중, 일하는 중", "맡긴 일이 도는 중", "내 차례", "읽어 둔 질문", "읽을 것", "지난 스레드", "대기", "멈춤", "봇도 세션도 일하는 중", "봇과 미션과 세션이 일하는 중", "읽어 둔 질문과 도는 세션", "아직 안 보낸 새 스레드"];
   const past = ["커뮤니티 글 초안", "지난달 조회수 정리", "협찬 메일 답장"].map((title, index) => row(120 + index, title, at("09:30"), { item: 2 }, { summary: "정리해서 올렸어요" }));
   return {
     talk: state === "many" ? [me(1, at("10:00"), "이번 주에 할 일을 나눠서 맡아 줘."), bot(2, at("10:01"), "일곱 가지로 나눠서 시작할게요.")] : labels.flatMap((label, index) => [me(1 + index * 2, at("10:00"), label), bot(2 + index * 2, at("10:01"), "맡아 둘게요.")]),
-    rows: state === "many" ? [...past, rows[0]!, rows[2]!, rows[5]!, rows[4]!] : rows, asks: [askOf(at("10:17"))], resting: state === "many" ? [] : [read], live: { 129: live(now - 2 * MINUTE) }, missions: [trailer(now, 2, "자막 넣는 중")], sides: {},
-    room: ROOM, boxes: state === "many" ? {} : { [startBox({ conversation: TALK, item: 18 })]: written("이 질문으로 영상 제목 세 개만 뽑아 줘") },
+    rows: state === "many" ? [...past, rows[0]!, rows[2]!, rows[5]!, rows[4]!] : rows, asks: [askOf(at("10:17"))], resting: state === "many" ? [] : [read(133), read(143)], live: { 129: live(now - 2 * MINUTE) }, missions: [trailer(now, 2, "자막 넣는 중")], sides: {},
+    room: ROOM, boxes: state === "many" ? {} : { [startBox({ conversation: TALK, item: 24 })]: written("이 질문으로 영상 제목 세 개만 뽑아 줘") },
   };
 }
 

@@ -18,7 +18,7 @@ import { openAddress } from "./connection";
 import { hostLink } from "./hosts";
 import { disableNotifications, enableNotifications, pushSupported, refreshBrowserPush, syncPush, useBrowserPush } from "./push";
 import { AboutSection, DisplaySection, ROW_INSET, Section, ValueRow } from "./SettingsParts";
-import { usePhone } from "./store";
+import { outOfReach, usePhone } from "./store";
 import { PageHead } from "./layout";
 
 /** The browser keeps its own receiving choice, independently of the desktop's pause switch. */
@@ -100,14 +100,14 @@ export function SettingsScreen({ openSheet = null, onBack }: { /** The gallery's
   const demo = usePhone((s) => s.demo);
   const devices = usePhone((s) => s.devices);
   const room = usePhone((s) => s.room);
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const local = devices.find((device) => device.local);
   const inApp = appHost();
   return (
     <main className="flex min-h-full flex-col" data-phone-settings="true">
       <PageHead back={{ label: t("common.back"), onClick: onBack, tag: "settings" }} title={t("mobile.settings.title")} />
       <Section title={t("mobile.settings.computers")} data-phone-settings-section="computers" note={demo ? t("mobile.demo.panelNote") : undefined}>
-        {demo ? <DemoHostRows /> : <HostList t={t} card demo choose={(host) => openAddress(hostLink(host))} activeRoom={room} machines={devices} active={{ online: connected, lastSeen: null, needs: local?.needs_you, working: local?.working }} />}
+        {demo ? <DemoHostRows /> : <HostList t={t} card demo choose={(host) => openAddress(hostLink(host))} activeRoom={room} machines={devices} active={{ online: !away, lastSeen: null, needs: local?.needs_you, working: local?.working }} />}
       </Section>
       <Section title={t("mobile.settings.notifications")} data-phone-settings-section="notifications">
         {inApp ? appPushAvailable() ? <AppNotifications />

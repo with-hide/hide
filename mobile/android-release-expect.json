@@ -18,7 +18,8 @@
   "exported": [
     { "kind": "activity", "name": "me.grab.hide.android.ShellActivity", "permission": null },
     { "kind": "receiver", "name": "com.google.firebase.iid.FirebaseInstanceIdReceiver", "permission": "com.google.android.c2dm.permission.SEND" },
-    { "kind": "receiver", "name": "androidx.profileinstaller.ProfileInstallReceiver", "permission": "android.permission.DUMP" }
+    { "kind": "receiver", "name": "androidx.profileinstaller.ProfileInstallReceiver", "permission": "android.permission.DUMP" },
+    { "kind": "service", "name": "me.grab.hide.android.WebTabService", "permission": null }
   ],
   "excludedDomains": ["root", "file", "database", "sharedpref", "external", "device_root", "device_file", "device_database", "device_sharedpref"],
   "forbiddenDexStrings": ["hide_debug_", "hide-debug-", "ShellTestActivity"],

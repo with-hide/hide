@@ -45,9 +45,10 @@ impl Runtime {
     /// nothing with ([`Turn::untouched`]), back to the box: their words,
     /// chips and files in the order they were sent, the files held as a
     /// taken-back post's are. One that stays whatever the agent did is left
-    /// out: no words of the operator's, one that answered a question card,
-    /// which holds that answer, and a thread's first post with anything else
-    /// in the thread, which it names. None when none is left.
+    /// out: no words of the operator's, one that picked bots with `@`
+    /// (`ThreadLine::named`), one that answered a question card, which holds
+    /// that answer, and a thread's first post with anything else in the
+    /// thread, which it names. None when none is left.
     pub(super) fn desk_give_back(
         &mut self,
         seat: usize,
@@ -56,9 +57,11 @@ impl Runtime {
     ) -> Option<DeskThreadStopped> {
         let turn = self.desk.seats.get(seat)?.turn.as_ref()?;
         let (tag, acts, began) = (turn.tag, turn.acts(), turn.message);
+        let named = &self.desk.threads.line(thread)?.named;
         let mut messages = untouched;
         messages.retain(|message| {
-            self.desk_operator_message(thread, *message).is_some()
+            !named.contains(message)
+                && self.desk_operator_message(thread, *message).is_some()
                 && !self.desk_answered_a_card(thread, *message)
         });
         let thread_leaves = match self.desk_leaves_with(thread, &messages, None) {

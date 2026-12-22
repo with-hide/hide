@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { computerTurn, settleComputer, useAppNoticeSweep } from "./appNotices";
 import { useConnectableHosts } from "./Gathered";
 import type { PhoneBotAsk } from "./protocol";
-import { usePhone } from "./store";
+import { heardLists, usePhone } from "./store";
 
 const NO_ASKS: readonly PhoneBotAsk[] = [];
 
@@ -17,7 +17,7 @@ const NO_ASKS: readonly PhoneBotAsk[] = [];
 export function useAppNotices(on: boolean): void {
   const hosts = useConnectableHosts();
   const room = usePhone((s) => s.room);
-  const connected = usePhone((s) => s.connected);
+  const heard = usePhone(heardLists);
   const groups = usePhone((s) => s.groups);
   const omitted = usePhone((s) => s.agentsOmitted);
   const notices = usePhone((s) => s.notices);
@@ -25,6 +25,6 @@ export function useAppNotices(on: boolean): void {
   const standing = usePhone((s) => s.noticeStanding);
   const fronts = useAppNoticeSweep(on ? hosts : null, room);
   useEffect(() => {
-    if (on && groups && connected && room) void settleComputer(room, computerTurn(groups, omitted, notices, asks, standing));
-  }, [on, groups, connected, room, omitted, notices, asks, standing, fronts]);
+    if (on && groups && heard && room) void settleComputer(room, computerTurn(groups, omitted, notices, asks, standing));
+  }, [on, groups, heard, room, omitted, notices, asks, standing, fronts]);
 }

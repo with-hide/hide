@@ -1,9 +1,13 @@
 // What a bot's boxes on the phone hold, send and keep when an answer is lost or words are written meanwhile (contract B6, B22): the
 // calls as they leave the phone, with no screen. `botsTab.test.tsx` holds what the boxes draw.
-import { beforeEach, expect, it } from "vitest";
-import { bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, sendBot, type BotBox } from "./botThreads";
+import "fake-indexeddb/auto";
+import { IDBFactory } from "fake-indexeddb";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, sendBot, stopBot, type BotBox } from "./botThreads";
+import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
+import { readList } from "./keptStore";
 import type { PhoneMessage } from "./protocol";
-import { patch, setBotDraft, usePhone } from "./store";
+import { openBot, openBotThreads, openThread, patch, popBack, setBotDraft, usePhone } from "./store";
 import { addFile, BATCH_BYTES, bindUploads, FILE_BYTES, onAttachAck, removeFile, REPLY_BAR, reserveFile, resetUploads } from "./uploads";
 
 const START = { kind: "start" as const, bot: "deploy", start: { conversation: 90, item: 5 } };
@@ -15,14 +19,20 @@ let computer = 0;
 let calls: Sent[] = [];
 let uploads: Extract<PhoneMessage, { type: "attach_begin" }>[] = [];
 
+const pairing = () => ({ room: usePhone.getState().room!, credential: "credential" });
+bindBoxes(pairing);
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
 beforeEach(() => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  leaveWords();
   calls = [];
   uploads = [];
   let next = 0;
   resetUploads();
   refuseWaitingBotCalls();
   // Another computer each time: a press left unanswered is kept by its computer.
-  patch({ connected: true, room: `computer-${(computer += 1)}`, files: [], fileNotices: {}, botDrafts: {}, botRefusal: null, botOpen: "deploy", startOpen: 5, threadOpen: null, backTrail: [] });
+  patch({ connected: true, room: `computer-${(computer += 1)}`, files: [], fileNotices: {}, botDrafts: {}, botRefusal: null, botStopping: null, botOpen: "deploy", startOpen: 5, threadOpen: null, backTrail: [] });
   bindBotThreads((message) => { calls.push(message as unknown as Sent); return true; }, () => `key-${(next += 1)}`);
   bindUploads((message) => { if (message.type === "attach_begin") uploads.push(message); return true; });
 });
@@ -207,4 +217,158 @@ it("sends an answer written in the conversation's box to the thread that asked, 
   answer({ ok: true, value: { thread: 43 } });
   expect(draftOf(boxKey(TALK))).toBeUndefined();
   expect(usePhone.getState().answeredHere.at(-1)).toMatchObject({ box: boxKey(TALK), thread: 43 });
+});
+
+// ■ (operator, 2026-12-22): what it gives back is on this phone and in its box before the computer is told so, which until then keeps
+// it in the conversation.
+const row = (number: number, origin?: object) => ({ number, bot: "deploy", rev: 1, ...(origin ? { origin } : {}) });
+/** The bot's conversation is 90, and thread 14 stands beside it. */
+const held = (origin?: object) => patch({ bots: { agents: [], bots: [{ id: "deploy", conversation: { number: 90, rev: 1 } }], rows: [row(14, origin)], asks: [] } as never });
+/** The phone's own writes so far are done, and what waited on them went on. */
+const settle = async () => { await readList(pairing()); await Promise.resolve(); };
+const back = async (text: string, more: object = {}) => { answer({ ok: true, value: { back: text, item: 7, ...more } }); await settle(); };
+const asked = () => calls.map((one) => one.call as Record<string, unknown>).filter((call) => !("send" in call));
+/** The page loaded again on the same computer: its memory gone, what the phone keeps still there. */
+async function reload(): Promise<void> {
+  await settle();
+  leaveWords();
+  patch({ botDrafts: {} });
+  await restoreWords();
+}
+
+it("puts what ■ gave back before the words written since, on the phone too, and then says the box holds it", async () => {
+  held();
+  const talk = boxKey(TALK);
+  setBotDraft(talk, { text: "그리고" });
+  stopBot(90);
+  stopBot(90);
+  expect(asked()).toEqual([{ stop: { thread: 90 } }]);
+  answer({ ok: true, value: { back: "이거 봐 줘", item: 7 } });
+  expect([draftOf(talk)?.text, asked().length], "nothing before it is on the phone").toEqual(["그리고", 1]);
+  await settle();
+  expect(asked()).toEqual([{ stop: { thread: 90 } }, { stop_taken: { thread: 90, item: 7 } }]);
+  expect(draftOf(talk)?.text).toBe("이거 봐 줘\n그리고");
+  await reload();
+  expect(draftOf(talk)?.text).toBe("이거 봐 줘\n그리고");
+});
+
+it("holds the words ■ gave back through a page loaded again, as edited since, until they are sent or cleared", async () => {
+  held();
+  const talk = boxKey(TALK);
+  for (const gone of [() => { press(TALK); answer({ ok: true, value: { thread: 90 } }); }, () => setBotDraft(talk, { text: "" })]) {
+    stopBot(90);
+    await back("잘못 보냄");
+    setBotDraft(talk, { text: "고친 말" });
+    await reload();
+    expect(draftOf(talk)?.text).toBe("고친 말");
+    gone();
+    await reload();
+    expect(draftOf(talk)).toBeUndefined();
+  }
+});
+
+it.each([
+  ["whose answer was lost", async () => { const lost = calls.at(-1)!.request_id; refuseWaitingBotCalls(); onBotThreadResult({ type: "bot_thread_result", request_id: lost, ok: true, value: { back: "보낸 말", item: 7 } } as never); await settle(); }],
+  ["too long for a phone's message", () => back("가".repeat(8000))],
+  ["the computer gives none of", async () => { answer({ ok: true, value: { back: null } }); await settle(); }],
+  ["this phone could not write", async () => { vi.spyOn(console, "warn").mockImplementation(() => undefined); const broken = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); }); await back("보낸 말"); broken.mockRestore(); }],
+  ["a page moved to another computer was given", async () => { answer({ ok: true, value: { back: "보낸 말", item: 7 } }); patch({ room: "elsewhere" }); await settle(); }],
+])("leaves a message %s in the conversation and the box as it was", async (_, stopped) => {
+  held();
+  setBotDraft("thread:14", { text: "쓰던 말" });
+  stopBot(14);
+  await stopped();
+  expect(asked()).toEqual([{ stop: { thread: 14 } }]);
+  expect(usePhone.getState()).toMatchObject({ botDrafts: { "thread:14": { text: "쓰던 말" } }, botStopping: null });
+});
+
+// The same press sent again would be answered from its claim and never reach the bot, so the words would be gone from the box. The
+// computer keeps a message without the space a phone's keyboard leaves at its end.
+it("sends words ■ took back as a new message, one whose own send was never answered too, and holds them once", async () => {
+  held();
+  const talk = boxKey(TALK);
+  setBotDraft(talk, { text: "잘못 보냄 " });
+  press(TALK);
+  const first = calls.at(-1)!;
+  refuseWaitingBotCalls();
+  stopBot(90);
+  await back("잘못 보냄");
+  expect(draftOf(talk)?.text).toBe("잘못 보냄");
+  press(TALK);
+  expect(last().text).toBe("잘못 보냄");
+  expect(last().intent).not.toBe(first.call.send.intent);
+});
+
+// Issue 4185: a turn given words while it ran gives several back at once, on lines of their own, and the lost send may be one of them.
+it.each([
+  ["one of them", "둘째 ", "첫째\n둘째"],
+  ["only the start of one", "둘", "첫째\n둘째\n둘"],
+])("puts several messages ■ gave back into the box in their order, each once, when the send never answered is %s", async (_, lost, boxed) => {
+  held();
+  const talk = boxKey(TALK);
+  setBotDraft(talk, { text: lost });
+  press(TALK);
+  refuseWaitingBotCalls();
+  stopBot(90);
+  await back("첫째\n둘째");
+  expect(draftOf(talk)?.text).toBe(boxed);
+  expect(asked().filter((call) => "stop_taken" in call)).toEqual([{ stop_taken: { thread: 90, item: 7 } }]);
+  press(TALK);
+  expect(last().text).toBe(boxed);
+});
+
+const STARTED = { conversation: 90, item: 5, opened_by: "operator", asked_in: "thread" };
+
+// A new thread's lost press is asked about by its intent, which the computer would answer with the thread that just left.
+it("sends a new thread's words ■ took back as a new thread, though their first send was never answered", async () => {
+  held(STARTED);
+  setBotDraft(start, { text: "첫 글" });
+  press(START);
+  const first = last();
+  refuseWaitingBotCalls();
+  openThread("deploy", 14);
+  stopBot(14);
+  await back("첫 글", { thread_leaves: true });
+  expect(draftOf(start)?.text).toBe("첫 글");
+  press(START);
+  expect(last()).toMatchObject({ start: START.start, text: "첫 글" });
+  expect(last().intent).not.toBe(first.intent);
+});
+
+it.each([
+  ["the new thread's box under the message it started from", STARTED, start, { threadOpen: null, startOpen: 5 }],
+  ["its bot's box when it was asked in the conversation", { ...STARTED, asked_in: "conversation" }, boxKey(TALK), { threadOpen: null, startOpen: null, botOpen: "deploy" }],
+])("puts the words of a thread that leaves with its only message into %s, and opens that page once the computer let it go", async (_, origin, box, open) => {
+  held(origin);
+  patch({ startOpen: null });
+  openThread("deploy", 14);
+  setBotDraft("thread:14", { text: "이어 쓰던 말" });
+  pick("thread:14", "b.txt");
+  setBotDraft(box, { text: "먼저 있던 말" });
+  stopBot(14);
+  await back("첫 글", { thread_leaves: true });
+  expect(draftOf(box)?.text).toBe("첫 글\n이어 쓰던 말\n먼저 있던 말");
+  expect([filesOf(box), draftOf("thread:14")]).toEqual([["b.txt"], undefined]);
+  expect(asked().at(-1)).toEqual({ stop_taken: { thread: 14, item: 7 } });
+  expect(usePhone.getState().threadOpen).toBe(14);
+  answer({ ok: true, value: { thread: 14 } });
+  expect(usePhone.getState()).toMatchObject(open);
+});
+
+it("leaves the screen a person went to alone when the thread they stopped leaves, and back from its bot's conversation goes on", async () => {
+  held({ ...STARTED, asked_in: "conversation" });
+  patch({ startOpen: null, botOpen: null, tab: "agents" });
+  openBot("deploy");
+  openBotThreads("deploy");
+  openThread("deploy", 14);
+  const stopped = async () => { stopBot(14); await back("첫 글", { thread_leaves: true }); };
+  await stopped();
+  openThread("deploy", 15);
+  answer({ ok: true, value: { thread: 14 } });
+  expect(usePhone.getState().threadOpen).toBe(15);
+  popBack();
+  await stopped();
+  answer({ ok: true, value: { thread: 14 } });
+  expect(usePhone.getState()).toMatchObject({ botOpen: "deploy", threadOpen: null, threadsOpen: false });
+  expect(popBack()).toEqual({ kind: "list", tab: "agents" });
 });

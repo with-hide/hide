@@ -1,9 +1,13 @@
-// A layout for tests of a session conversation, which a test window does not lay out: the conversation draws only
+// A layout for tests of a conversation, a session's or a Hide Bot one, which a test window does not lay out: the conversation draws only
 // the rows its viewport and their measured heights reach (issue 3101), so a test gives it a viewport and each row a
 // height, as a window would. Imported by tests only.
 
 import { act } from "react";
 import { vi } from "vitest";
+
+/** The box a conversation scrolls in, and a row it draws near its viewport. */
+const BOX = "[data-desk-thread-conversation], [data-desk-chat-scroll], [data-desk-thread-scroll]";
+const ROW = "li[data-index]";
 
 /**
  * Gives the conversation's scroll box a viewport of `viewport` pixels and each row `row` pixels (or the height `row`
@@ -13,14 +17,14 @@ import { vi } from "vitest";
  */
 export function layOutConversation({ viewport = 100_000, row = 40 }: { viewport?: number; row?: number | ((row: HTMLElement) => number) } = {}): void {
   const rowHeight = typeof row === "number" ? () => row : row;
-  const height = (element: HTMLElement) => (element.hasAttribute("data-desk-thread-conversation") ? viewport : element.hasAttribute("data-thread-row") ? rowHeight(element) : null);
+  const height = (element: HTMLElement) => (element.matches(BOX) ? viewport : element.matches(ROW) ? rowHeight(element) : null);
   const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")!.get!;
   const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!.get!;
   const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!.get!;
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return height(this) ?? offsetHeight.call(this); });
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return height(this) ?? clientHeight.call(this); });
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
-    return this.hasAttribute("data-desk-thread-conversation") ? Number.parseFloat(this.querySelector("ol")?.style.height || "0") : scrollHeight.call(this);
+    return this.matches(BOX) ? Number.parseFloat(this.querySelector<HTMLElement>("ol[data-desk-thread-lines], [data-desk-chat-field]")?.style.height || "0") : scrollHeight.call(this);
   });
   // A test window has no `scrollTo` on an element at all.
   if (!("scrollTo" in Element.prototype)) Object.defineProperty(Element.prototype, "scrollTo", { configurable: true, writable: true, value: () => undefined });
@@ -63,7 +67,7 @@ export function watchResizes(): { laidOut: () => Promise<void> } {
 /** The operator scrolls the conversation inside `container` to `top`, or to its foot, as a wheel would. */
 export function scrollConversation(container: ParentNode, top: number | "end"): Promise<void> {
   return act(async () => {
-    const box = container.querySelector<HTMLElement>("[data-desk-thread-conversation]")!;
+    const box = container.querySelector<HTMLElement>(BOX)!;
     box.scrollTop = top === "end" ? box.scrollHeight - box.clientHeight : top;
     box.dispatchEvent(new Event("scroll"));
   });
@@ -71,5 +75,5 @@ export function scrollConversation(container: ParentNode, top: number | "end"): 
 
 /** The rows the conversation inside `container` draws now. */
 export function drawnRows(container: ParentNode): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>("[data-thread-row]"));
+  return Array.from(container.querySelectorAll<HTMLElement>(ROW));
 }

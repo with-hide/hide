@@ -57,6 +57,9 @@ impl Runtime {
                 states.guest = Some(desk_thread_state(seat, &theirs));
                 joined.join(&theirs);
                 joined.guest_waits = seat.line_since_ms.is_some() || seat.can_go();
+                joined.guest_calls = self
+                    .desk_thread_ask(seat, &theirs)
+                    .is_some_and(|(_, read)| read.is_none());
                 joined.guest_work = super::threads::has_work(seat, &theirs);
             }
             if caller
@@ -2659,6 +2662,36 @@ mod tests {
             [(seat_line, Some(thread))],
             "one 내 차례 line, in the thread"
         );
+        // The dot and the count of the room's bot say that line, and the
+        // thread's own mark is the turn to take.
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let bot = section.bots.iter().find(|bot| bot.bot == "hide").unwrap();
+        assert_eq!((bot.turn, bot.counts.asking), (true, 1));
+        assert_eq!(section.asking, [thread], "by the thread's own number");
+        assert!(!section.reads.contains(&thread));
+        let row = section.rows.iter().find(|row| row.number == thread);
+        assert_eq!(
+            row.map(|row| (row.mark, row.mark_read)),
+            Some((crate::agent_state::RowMark::Turn, false))
+        );
+        // Its lead's own question, read or not, puts the thread in no second
+        // group and counts it no second time.
+        for read in [true, false] {
+            let line = runtime.desk.threads.line_mut(thread).unwrap();
+            let reply = line.last_reply.unwrap();
+            line.seen = if read { reply } else { 0 };
+            line.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+                reply,
+                line: "Which build?".into(),
+                question: true,
+            });
+            runtime.compose_desk_threads();
+            let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+            assert_eq!(section.asking, [thread]);
+            assert_eq!(section.counts.asking, 1);
+            assert!(section.resting.is_empty() && !section.reads.contains(&thread));
+        }
+        runtime.desk.threads.line_mut(thread).unwrap().verdict = None;
         assert!(super::super::tests::event(
             &mut runtime,
             "desk_approval",
@@ -3195,6 +3228,46 @@ mod tests {
             item,
             DeskItem::Ask { bot: Some(bot), answer: None, .. } if bot == "b1"
         )));
+    }
+
+    /// A box holds `@마케팅` as words alone, so a message that picked a bot
+    /// stays where it is when ■ stops it, in a thread that bot leads and in
+    /// one another bot leads, however long it waited; the message after it
+    /// goes back as any other.
+    #[test]
+    fn a_stopped_message_that_picked_a_bot_stays_and_the_one_after_it_goes_back() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = bots(root.path());
+        let stopped = |runtime: &mut Runtime, thread: u64| {
+            call(runtime, json!({"stop": {"thread": thread}})).unwrap()["back"].clone()
+        };
+        let led = json!({"send": {"bot": "hide", "start": "new", "text": "@마케팅 소개 써 줘", "intent": "a", "to": ["b1"]}});
+        call(&mut runtime, led).unwrap();
+        let led = sent(&received).thread;
+        assert_eq!(stopped(&mut runtime, led), Value::Null);
+
+        call(
+            &mut runtime,
+            json!({"send": {"text": "변경 내역 정리해 줘"}}),
+        )
+        .unwrap();
+        let post = sent(&received);
+        let thread = post.thread;
+        for send in [
+            json!({"thread": thread, "text": "@Hide @마케팅 같이 봐 줘", "to": ["hide", "b1"]}),
+            json!({"thread": thread, "text": "그다음 말"}),
+        ] {
+            call(&mut runtime, json!({ "send": send })).unwrap();
+        }
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        said(&mut runtime, seat, post.tag, "정리했어요.");
+        runtime.desk_dispatch();
+        assert_eq!(stopped(&mut runtime, thread), Value::Null);
+        let tag = runtime.desk_turn_tag(seat).unwrap();
+        said(&mut runtime, seat, tag, "");
+        runtime.desk_queued_resume(thread);
+        runtime.desk_dispatch();
+        assert_eq!(stopped(&mut runtime, thread)["text"], "그다음 말");
     }
 
     /// PRD 3, 화면 7, and the Conductor's rule for the guest's seat: the

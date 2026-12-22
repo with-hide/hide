@@ -497,3 +497,28 @@ fn a_refused_sign_in_puts_a_delivered_message_back_in_the_line() {
     assert_eq!(texts, ["둘째", "셋째"]);
     assert!(bot.users().is_empty());
 }
+
+/// Of several messages a turn did nothing with, one that picked a bot with
+/// `@` stays in the conversation, as one that began a turn does, and the rest
+/// go back.
+#[test]
+fn a_stop_leaves_a_delivered_message_that_picked_a_bot_and_gives_back_the_others() {
+    let root = tempfile::tempdir().unwrap();
+    let mut bot = bot(root.path(), true);
+    bot.says("전부 돌릴게요.");
+    let line = bot.runtime.desk.threads.line_mut(1).unwrap();
+    line.named.push(bot.waiting);
+    bot.deliver().unwrap();
+    bot.answered(Steered::Taken);
+    for text in ["셋째", "넷째"] {
+        bot.waiting = waits(&mut bot.runtime, text);
+        bot.deliver().unwrap();
+        bot.answered(Steered::Taken);
+    }
+    let stopped = call(&mut bot.runtime, json!({"stop": {"thread": 1}})).unwrap();
+    assert_eq!(stopped["back"]["text"], "셋째\n넷째");
+    let taken = json!({"stop_taken": {"thread": 1, "item": stopped["item"]}});
+    call(&mut bot.runtime, taken).unwrap();
+    bot.ends(TurnOutcome::Cancelled);
+    assert_eq!(bot.users(), ["둘째"]);
+}

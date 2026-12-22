@@ -32,7 +32,7 @@ import { copyOnPhone } from "./parts";
 import type { PhoneBot, PhoneThreadRow } from "./protocol";
 import { readMoreRows, useRoomRows, type RoomRows } from "./roomRows";
 import { useMissionWords } from "./rowMissions";
-import { closeBot, heldRow, openBotThreads, openStart, openThread, setBotDraft, usePhone } from "./store";
+import { closeBot, heldRow, openBotThreads, openStart, openThread, outOfReach, setBotDraft, usePhone } from "./store";
 
 const NO_PULLS: readonly SessionPull[] = [];
 const NO_JOBS: Readonly<Record<string, never>> = {};
@@ -88,7 +88,7 @@ function Lines({ rows, draft, actions, onDraft }: { rows: readonly DeskThreadRow
  */
 function RoomHead({ bot }: { bot: PhoneBot }) {
   const { t } = useInterfaceTranslation();
-  const takes = usePhone((s) => s.switches && s.connected);
+  const takes = usePhone((s) => s.switches && !outOfReach(s));
   const topic = takes && (bot.conversation ?? null) !== null;
   return (
     <PageHead
@@ -116,12 +116,12 @@ function EmptyRoom({ bot, box, sends }: { bot: PhoneBot; box: BotBox; sends: boo
 /** The held threads could not be read again after one changed. */
 function StaleRows({ room }: { room: RoomRows }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   if (!room.retry) return null;
   return (
     <div className="flex items-center gap-sm px-lg pt-lg" role="status">
       <span className="text-caption text-warning">{t("desk.list.readFailed")}</span>
-      <Button variant="outline" size="sm" className="min-h-(--size-touch-target)" disabled={!connected} data-phone-bot-room-retry onClick={room.retry}>{t("common.retry")}</Button>
+      <Button variant="outline" size="sm" className="min-h-(--size-touch-target)" disabled={away} data-phone-bot-room-retry onClick={room.retry}>{t("common.retry")}</Button>
     </div>
   );
 }
@@ -225,7 +225,7 @@ function PostsRoom({ bot }: { bot: PhoneBot }) {
   return (
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
       <RoomHead bot={bot} />
-      <ConnectionLine dim={dim} waiting={false} />
+      <ConnectionLine />
       <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         <StaleRows room={room} />
         {posts.length === 0 && room.reading ? (
@@ -242,10 +242,10 @@ function PostsRoom({ bot }: { bot: PhoneBot }) {
 /** `이전 스레드 더 보기`, with why the last read brought none. */
 export function MoreRows({ room, bot }: { room: RoomRows; bot: PhoneBot }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   return (
     <span className="flex flex-col items-center gap-xs">
-      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={room.reading || !connected} data-phone-bot-more="true" onClick={() => readMoreRows(bot)}>{t("desk.list.more")}</Button>
+      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={room.reading || away} data-phone-bot-more="true" onClick={() => readMoreRows(bot)}>{t("desk.list.more")}</Button>
       {room.failed ? <span className="text-caption text-warning" role="status" data-phone-bot-more-failed="true">{t("desk.list.readFailed")}</span> : null}
     </span>
   );

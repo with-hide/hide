@@ -1,7 +1,8 @@
 import type { Catalog, Catalogs } from "../schema";
 
 export const shellEnglish = {
-  "sidebar.tabNumber": "Tab {{number}}",
+  "sidebar.terminalTab": "Terminal",
+  "sidebar.terminalTabNumbered": "Terminal {{number}}",
   "sidebar.tabAgents_one": "{{name}}, {{count}} agent",
   "sidebar.tabAgents_other": "{{name}}, {{count}} agents",
   "sidebar.resolvedHint": "Resolved · {{label}}",
@@ -14,7 +15,7 @@ export const shellEnglish = {
   "shell.recentThread": "{{bot}} · Thread",
   "shell.recentThreadItems": "Recent in this thread",
   "shell.globalRecentPanels": "Global Recent Panels",
-  "shell.recentProjects": "Recent Projects",
+  "shell.recentProjects": "Recent projects and bots",
   "shell.paneStatusUnknown": "{{label}}: status unknown.",
   "shell.stopWorkClose": "Stop work and close",
   "shell.closeOnlyResult": "Children keep running and move into your list.",
@@ -224,7 +225,8 @@ export const shellEnglish = {
 } as const;
 
 const ko = {
-  "sidebar.tabNumber": "탭 {{number}}",
+  "sidebar.terminalTab": "터미널",
+  "sidebar.terminalTabNumbered": "터미널 {{number}}",
   "sidebar.tabAgents_one": "{{name}}, 에이전트 {{count}}개",
   "sidebar.tabAgents_other": "{{name}}, 에이전트 {{count}}개",
   "sidebar.resolvedHint": "해결됨 · {{label}}",
@@ -237,7 +239,7 @@ const ko = {
   "shell.recentThread": "{{bot}} · 스레드",
   "shell.recentThreadItems": "이 스레드에서 최근",
   "shell.globalRecentPanels": "전체 최근 패널",
-  "shell.recentProjects": "최근 프로젝트",
+  "shell.recentProjects": "최근 프로젝트 · 봇",
   "shell.paneStatusUnknown": "{{label}}: 상태를 알 수 없어요.",
   "shell.stopWorkClose": "작업을 중지하고 닫기",
   "shell.closeOnlyResult": "자식 에이전트는 계속 실행되고 내 목록으로 옮겨져요.",
@@ -447,7 +449,8 @@ const ko = {
 } satisfies Catalog<typeof shellEnglish>;
 
 const zhCN = {
-  "sidebar.tabNumber": "标签页 {{number}}",
+  "sidebar.terminalTab": "终端",
+  "sidebar.terminalTabNumbered": "终端 {{number}}",
   "sidebar.tabAgents_one": "{{name}}，{{count}} 个智能体",
   "sidebar.tabAgents_other": "{{name}}，{{count}} 个智能体",
   "sidebar.resolvedHint": "已解决 · {{label}}",
@@ -460,7 +463,7 @@ const zhCN = {
   "shell.recentThread": "{{bot}} · 话题",
   "shell.recentThreadItems": "此线程中的最近项目",
   "shell.globalRecentPanels": "全局最近使用的面板",
-  "shell.recentProjects": "最近使用的项目",
+  "shell.recentProjects": "最近使用的项目和机器人",
   "shell.paneStatusUnknown": "{{label}}：状态未知。",
   "shell.stopWorkClose": "停止工作并关闭",
   "shell.closeOnlyResult": "子智能体会继续运行，并移至你的列表。",
@@ -670,7 +673,8 @@ const zhCN = {
 } satisfies Catalog<typeof shellEnglish>;
 
 const ja = {
-  "sidebar.tabNumber": "タブ {{number}}",
+  "sidebar.terminalTab": "ターミナル",
+  "sidebar.terminalTabNumbered": "ターミナル {{number}}",
   "sidebar.tabAgents_one": "{{name}}、エージェント {{count}}件",
   "sidebar.tabAgents_other": "{{name}}、エージェント {{count}}件",
   "sidebar.resolvedHint": "解決済み · {{label}}",
@@ -683,7 +687,7 @@ const ja = {
   "shell.recentThread": "{{bot}} · スレッド",
   "shell.recentThreadItems": "このスレッドの最近の項目",
   "shell.globalRecentPanels": "全体の最近使用したパネル",
-  "shell.recentProjects": "最近使用したプロジェクト",
+  "shell.recentProjects": "最近使用したプロジェクトとボット",
   "shell.paneStatusUnknown": "{{label}}: 状態が不明です。",
   "shell.stopWorkClose": "作業を停止して閉じる",
   "shell.closeOnlyResult": "子エージェントは実行を続け、あなたの一覧に移ります。",

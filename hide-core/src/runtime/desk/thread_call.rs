@@ -707,6 +707,15 @@ impl Runtime {
                 (thread, item)
             }
         };
+        if !send.to.is_empty()
+            && let (Some(item), Some(line)) = (item, self.desk.threads.line_mut(thread))
+        {
+            // At most the line's cap of messages waits behind the one at work.
+            let over = line.named.len().saturating_sub(DESK_QUEUED_MAX);
+            line.named.drain(..over);
+            line.named.push(item);
+            self.desk.threads.line_changed(thread);
+        }
         // A message spoken in talk mode, from a window or a phone, is voice
         // used; a dictation that only filled a box is counted by the daemon.
         if send.spoken {
@@ -1458,7 +1467,14 @@ impl Runtime {
         if !self.desk.stored.settings.enabled {
             return Err("desk_off".into());
         }
-        if self.desk.threads.body(thread).is_none() {
+        // A guest's seat and a leaving bot's thread stand on no screen, so no
+        // box of a window or a phone stops them.
+        let shown = self
+            .desk
+            .threads
+            .line(thread)
+            .is_some_and(|line| line.listed() && !self.desk.bots.leaving(line.bot.as_deref()));
+        if !shown || self.desk.threads.body(thread).is_none() {
             return Err("thread_not_found".into());
         }
         let stopped = self.desk_stop(thread, true);
@@ -1736,7 +1752,7 @@ pub(super) mod tests {
     use serde_json::{Value, json};
 
     use super::super::seat::{EndCause, SeatOrder, SeatReport, TurnOutcome};
-    use super::super::tests::{event, opened, sent, stop};
+    use super::super::tests::{event, opened, opened_in, sent, stop};
     use super::super::worker::{Order, Report};
     use crate::desk::AdapterId;
     use crate::model::{DESK_KEPT_MAX, DESK_QUEUED_MAX, DeskThreadCommand};
@@ -2302,6 +2318,29 @@ pub(super) mod tests {
             call(&mut runtime, again.clone()).unwrap();
             assert_eq!(call(&mut runtime, again), Err("attachments".into()));
         }
+    }
+
+    /// A box that is sent no running turn draws ■ by the row alone: from the
+    /// send, its seat still opening, to the turn's end. A guest's seat, which
+    /// stands on no screen, is stopped by none.
+    #[test]
+    fn a_row_says_its_turn_runs_from_the_send_to_the_end_and_a_hidden_seat_takes_no_stop() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "먼저"}})).unwrap();
+        let first = sent(&received);
+        assert_eq!(page(&mut runtime, 1)["row"]["answering"], true);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        assert_eq!(page(&mut runtime, 1)["row"]["answering"], true);
+        let host = &mut runtime.desk.threads.line_mut(1).unwrap().host;
+        *host = Some(2);
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Err("thread_not_found".into())
+        );
+        runtime.desk.threads.line_mut(1).unwrap().host = None;
+        end(&mut runtime, first.tag, TurnOutcome::Done);
+        assert!(page(&mut runtime, 1)["row"].get("answering").is_none());
     }
 
     /// The answer to ■ can be lost on its way (the window reloaded, Hide
@@ -4166,18 +4205,30 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         call(&mut runtime, json!({"send": {"text": "다른 글"}})).unwrap();
-        sent(&received);
+        let other = sent(&received);
         let ask = json!({"send": {"text": "고유한낱말 질문", "source": "hotkey", "context": "screen secret"}});
         assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 2);
         // The context waits in the line behind the other thread's turn, where a read would show it.
         let page = call(&mut runtime, json!({"read": {"thread": 2}})).unwrap();
         assert!(!page.to_string().contains("screen secret"), "{page}");
-        let line = runtime.desk.threads.line_mut(2).unwrap();
-        line.last_reply = Some(9);
-        line.last_reply_to_read = Some(9);
-        line.seen = 0;
+        let answers = |runtime: &mut Runtime, turn: super::super::seat::Send| {
+            let seat = runtime.desk.seats.of(turn.thread).unwrap();
+            opened_in(runtime, seat, turn.adapter);
+            let tag = turn.tag;
+            let text = "봤어요".into();
+            let outcome = TurnOutcome::Done;
+            runtime.desk_report(Report::Seat(seat, SeatReport::Text { tag, text }));
+            runtime.desk_report(Report::Seat(seat, SeatReport::TurnEnded { tag, outcome }));
+            runtime.desk_dispatch();
+        };
+        answers(&mut runtime, other);
+        event(&mut runtime, "desk_thread_seen", json!({"thread": 1}));
+        let asked = sent(&received);
+        assert_eq!(asked.thread, 2);
+        answers(&mut runtime, asked);
         runtime.compose_desk_threads();
         let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        assert_eq!(section.reads, [2]);
         let hide = section.bots.iter().find(|bot| bot.bot == "hide").unwrap();
         assert!(hide.unread, "its bot's dot says the unread answer");
         let place = crate::model::BotConversation::Room("hide".into());
