@@ -179,7 +179,7 @@ export function WaitRing({ className }: { className: string }) {
   return <span aria-hidden="true" className={cn("shrink-0 rounded-full border-[length:calc(var(--size-hairline)*1.5)] border-border motion-safe:animate-spin", className)} />;
 }
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, band = null, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, voice = null, talkSend, talkCompact = false, busy = false, lead = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, band = null, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, voice = null, talkSend, talkCompact = false, busy = false, lead = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onEnterEmpty, onStop, onMenuOpenChange, waits = null, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -271,6 +271,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   onSendApart?: () => void;
   /** The box cannot send now but takes the words: send's name says they wait and go once the way is open (contract, Q-5). */
   waits?: string | null;
+  /** ↵ pressed once more in the empty box: the first waiting message goes to the running turn (`지금 전달`, with-hide/hide issue 4185); absent when none can. */
+  onEnterEmpty?: () => void;
   onStop?: () => void;
   onMenuOpenChange?: (open: boolean) => void;
   children?: ReactNode;
@@ -389,6 +391,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     // Enter sends and Shift+Enter starts a line, while Desk answers too (the message waits for its turn); a key that ends an IME composition only commits it, and the `@` menu takes its own Enter.
     if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey || composingKey(event) || (menuOpen && !menuEmpty)) return;
     event.preventDefault();
+    // A press of its own, bare: a key held since the send, a chord and an open menu's ↵ give nothing.
+    if (empty && onEnterEmpty && !menuOpen && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) return onEnterEmpty();
     // ↵ while send waits sends nothing and the words stay.
     if (!blocked) (onSendApart && holdsFieldModifier(event, keySystem()) ? onSendApart : onSend)();
   };

@@ -3297,6 +3297,15 @@ impl Runtime {
             .iter()
             .position(|message| message.once)
             .or_else(|| (!line.paused && !body.queued.is_empty()).then_some(0));
+        // Nobody can say any more whether the agent took it into its last
+        // turn: the line stops, and the operator says whether it goes.
+        if at.is_some_and(|at| body.queued[at].handing) {
+            if let Some(line) = self.desk.threads.line_mut(number) {
+                line.paused = true;
+            }
+            self.desk.threads.changed(number);
+            return true;
+        }
         // A hotkey message runs on what the small window showed when it was
         // sent, and its conversation moves there only now, at its own turn.
         let pick = at.and_then(|at| body.queued[at].hotkey.as_ref()?.pick.clone());
@@ -3402,6 +3411,7 @@ impl Runtime {
                 spoken: false,
                 call: None,
                 placed: false,
+                handing: false,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;

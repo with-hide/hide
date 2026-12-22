@@ -64,6 +64,8 @@ type Waiting =
   | { kind: "send"; from: BotBox; box: string; sent: Unanswered; unanswered: string }
   /** `새 주제로 시작`, which the core settles once however often it is pressed: its divider comes back with the page. */
   | { kind: "topic" }
+  /** `지금 전달`: the thread's page says what became of the message. */
+  | { kind: "deliver" }
   /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4): whether the core took it. */
   | { kind: "more"; settle: (answer: TalkMoreAnswer) => void }
   /** An answer to approval card `id` of a thread, whose page says how it was answered. */
@@ -378,6 +380,11 @@ export function startTopic(bot: string): boolean {
   return call(requestId(), { topic: { bot } }, { kind: "topic" });
 }
 
+/** `지금 전달` on waiting message `id` of thread `thread`, the desktop's own `deliver` (with-hide/hide issue 4185); refused, it waits as it did. */
+export function deliverFromPhone(thread: number, id: number): boolean {
+  return call(requestId(), { deliver: { thread, id } }, { kind: "deliver" });
+}
+
 /**
  * `3번 더` on thread `thread`'s question once its talk between bots used its count up (PRD bot-to-bot-talk 4), the
  * desktop's own `talk_more`, to a computer whose hello says `bot_talk`; taken, or why not. The core refuses
@@ -487,6 +494,7 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       return;
     }
     case "topic":
+    case "deliver":
       return;
     case "approval":
       if (!frame.ok && frame.code !== "approval_unknown") return patch({ botRefusal: { box: cardBox(pending.thread, pending.id), code: frame.code ?? "failed" } });

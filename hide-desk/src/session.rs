@@ -43,6 +43,8 @@ pub struct Opened {
     /// A resume was asked for and the agent could not load it.
     pub resume_failed: bool,
     pub choices: Choices,
+    /// The agent takes a message into the turn it is running ([`steer`]).
+    pub steers: bool,
     /// The context window of each model the session lists, which only Grok
     /// names ([`crate::context`]).
     pub windows: Windows,
@@ -113,6 +115,7 @@ pub fn open(
         .pointer("/agentCapabilities/loadSession")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let steers = steers(&initialized);
     let params = new_session_params(cwd);
     let mut resume_failed = resume.is_some() && !can_load;
     let mut opened = None;
@@ -147,6 +150,7 @@ pub fn open(
         resumed,
         resume_failed,
         choices: choices(&answer),
+        steers,
         windows: answer.get("models").map(Windows::read).unwrap_or_default(),
         prelude: answer
             .pointer("/_meta/piAcp/startupInfo")
@@ -252,6 +256,65 @@ pub fn prompt(
         json!({"sessionId": session_id, "prompt": [{"type": "text", "text": text}]}),
         tag,
     )
+}
+
+/// Whether an agent's `initialize` answer says it takes a message into its
+/// running turn (`_meta.steering.supported`), the one sign Desk goes by,
+/// never the agent's name.
+pub fn steers(initialized: &Value) -> bool {
+    initialized
+        .pointer("/_meta/steering/supported")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// What became of a message given to the running turn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Steered {
+    /// The turn has it.
+    Taken,
+    /// The agent never took it: no turn of a prompt ran any more, or it
+    /// refused the request before it read it. It is Hide's to send still.
+    NotTaken,
+    /// No answer says whether it did.
+    Unknown,
+}
+
+/// How long the agent may take to say whether it took a message.
+pub const STEER_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Gives `text` to the turn under way and waits for the agent's word on it.
+/// `promptRequired` keeps a turn that just ended from starting another on
+/// its own, so the message stays Hide's.
+pub fn steer(connection: &Connection, session_id: &str, text: &str) -> Steered {
+    let answer = connection.call(
+        "_session/steering",
+        json!({
+            "sessionId": session_id,
+            "prompt": [{"type": "text", "text": text}],
+            "_meta": {"steering": {"idleBehavior": "promptRequired"}},
+        }),
+        STEER_TIMEOUT,
+    );
+    steered(&answer)
+}
+
+fn steered(answer: &Result<Value, CallError>) -> Steered {
+    match answer {
+        Ok(answer) => match answer.get("outcome").and_then(Value::as_str) {
+            Some("injected") => Steered::Taken,
+            Some("promptRequired") => Steered::NotTaken,
+            _ => Steered::Unknown,
+        },
+        // JSON-RPC's refusals of the request itself: no such method, or
+        // params it does not read. Any other error can come after the agent
+        // took the message.
+        Err(CallError::Rejected(rejected)) if matches!(rejected.code, -32602 | -32601) => {
+            Steered::NotTaken
+        }
+        Err(CallError::Busy) => Steered::NotTaken,
+        Err(_) => Steered::Unknown,
+    }
 }
 
 /// Ends the turn under way; its prompt answers `cancelled`.
@@ -704,6 +767,38 @@ pub fn stop_reason(answer: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::adapter::AdapterId;
+
+    #[test]
+    fn an_agent_takes_a_message_mid_turn_only_when_it_says_so_and_only_its_word_settles_it() {
+        assert!(steers(&json!({"_meta": {"steering": {"supported": true}}})));
+        for silent in [
+            json!({}),
+            json!({"_meta": null}),
+            json!({"_meta": {"steering": {"supported": false}}}),
+        ] {
+            assert!(!steers(&silent), "{silent}");
+        }
+        let refused = |code| {
+            Err(CallError::Rejected(crate::rpc::RpcError {
+                code,
+                message: String::new(),
+            }))
+        };
+        for (answer, becomes) in [
+            (Ok(json!({"outcome": "injected"})), Steered::Taken),
+            (
+                Ok(json!({"outcome": "promptRequired", "reason": "noRunningTurn"})),
+                Steered::NotTaken,
+            ),
+            (Ok(json!({"outcome": "startedNewTurn"})), Steered::Unknown),
+            (refused(-32601), Steered::NotTaken),
+            (refused(-32603), Steered::Unknown),
+            (Err(CallError::Unanswered), Steered::Unknown),
+            (Err(CallError::Closed("ended".into())), Steered::Unknown),
+        ] {
+            assert_eq!(steered(&answer), becomes, "{answer:?}");
+        }
+    }
 
     #[test]
     fn model_and_effort_choices_are_read_by_category() {

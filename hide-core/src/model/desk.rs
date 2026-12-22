@@ -1371,6 +1371,28 @@ pub struct DeskQueuedMessage {
     /// nothing more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub placed: bool,
+    /// `지금 전달` gave it to the running turn, and the agent has not said
+    /// whether it took it: its seat holds that wait (`Seat::handing`), and
+    /// with none there nobody can say any more, so it is never sent again
+    /// but by the operator (with-hide/hide#4185).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub handing: bool,
+}
+
+/// A waiting message as a page shows it: what can be done with it now.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeskWaitingMessage {
+    #[serde(flatten)]
+    pub message: DeskQueuedMessage,
+    /// `지금 전달` gives it to the turn that runs (with-hide/hide#4185).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deliverable: bool,
+    /// It is on its way to the running turn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub delivering: bool,
+    /// Why it did not go, as a session's waiting line says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<&'static str>,
 }
 
 /// What a hotkey message carries for `hide app` (`DeskQueuedMessage::hotkey`).
@@ -3495,6 +3517,9 @@ pub enum DeskThreadCall {
     /// answered with the thread, refused `desk_talk_not_out` when its talk
     /// has calls left or none.
     TalkMore(DeskThreadTalkMore),
+    /// `지금 전달` on a waiting message: the running turn reads it, without
+    /// ending (with-hide/hide#4185).
+    Deliver(DeskThreadDeliver),
     /// An answer to an approval card in a thread (`desk_approval`, the
     /// window's own event, asked as a call so its refusal comes back): a
     /// phone answers a card with it. Answered with the thread, or refused as
@@ -3516,6 +3541,14 @@ pub struct DeskThreadApproval {
     /// The line written with a refusal.
     #[serde(default)]
     pub text: Option<String>,
+}
+
+/// The waiting message `지금 전달` gives to the running turn, by its item id.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadDeliver {
+    pub thread: u64,
+    pub id: u64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -4096,7 +4129,7 @@ pub struct DeskThreadPage {
     pub more: bool,
     /// The replies waiting their turn; a post still waiting for a seat is
     /// taken back with `cancel`, not from here.
-    pub queued: Vec<DeskQueuedMessage>,
+    pub queued: Vec<DeskWaitingMessage>,
     pub queued_max: usize,
     pub queued_paused: bool,
     pub queued_held: bool,

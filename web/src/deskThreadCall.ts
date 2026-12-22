@@ -45,7 +45,9 @@ export type DeskThreadCall =
   | { bot_edit: DeskBotEdit & { id: string } }
   | { bot_delete: { id: string } }
   /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4): three more calls, the call the count stopped goes and the question closes as answered; sent only to a core whose `desk.bot_talk` says so, refused `desk_talk_not_out` when its talk has calls left. */
-  | { talk_more: { thread: number } };
+  | { talk_more: { thread: number } }
+  /** `지금 전달` on waiting message `id`, one its page says is `deliverable`: the turn that runs reads it (with-hide/hide issue 4185). */
+  | { deliver: { thread: number; id: number } };
 
 /**
  * A bot's settings as a window sends them (PRD Hide Bot 2 B4, B6, B8, B9): each field named is set and each left out
@@ -83,7 +85,7 @@ type Answer<C> = C extends { send: unknown } | { open: unknown }
         ? DeskThreadCancelled
         : C extends { stop: unknown }
         ? DeskThreadStopped
-        : C extends { delete: unknown } | { topic: unknown } | { talk_more: unknown }
+        : C extends { delete: unknown } | { topic: unknown } | { talk_more: unknown } | { deliver: unknown }
           ? { thread: number }
           : C extends { gone: unknown }
           ? { gone: number[] }

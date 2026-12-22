@@ -1521,6 +1521,22 @@ it("pages past the phone items it keeps, shows a history gap and returns from th
   }
 });
 
+// with-hide/hide issue 4185: the desktop's own `지금 전달`, a finger's height tall, where the computer says the running turn takes it.
+it("gives a waiting message to the running turn from its button, where the page offers it", async () => {
+  const { q, all, serve, click, calls, answer, unmount } = await connect();
+  try {
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: { ...page(), queued: [{ id: 50, text: "폰만 돌려", deliverable: true }, { id: 51, text: "그다음" }] } });
+    expect(all("[data-desk-thread-queued-deliver]")).toHaveLength(1);
+    expect(q("[data-desk-thread-queued-deliver]")!.className).toContain("min-h-(--size-touch-target)");
+    await click("[data-desk-thread-queued-deliver]");
+    expect(calls().at(-1)!.call).toEqual({ deliver: { thread: 12, id: 50 } });
+  } finally {
+    await unmount();
+  }
+});
+
 it("says when a thread could not be read, keeps a page already shown, and reads it again on a press", async () => {
   const { q, all, serve, click, calls, answer, unmount } = await connect();
   try {

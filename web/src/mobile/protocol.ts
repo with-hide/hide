@@ -11,7 +11,7 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
-import type { Automation, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationRecord, AutomationRun, AutomationSchedule, AutomationUntil, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
+import type { Automation, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationRecord, AutomationRun, AutomationSchedule, AutomationUntil, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, InputQueueFailure, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { AcpSessionUpdate, DeskSelection, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
@@ -870,6 +870,8 @@ export type BotThreadCall =
   | { topic: { bot: string } }
   /** `3번 더` on a talk's last question, to a computer whose hello says `bot_talk` (PRD bot-to-bot-talk). */
   | { talk_more: { thread: number } }
+  /** `지금 전달` on waiting message `id`, one its page says is `deliverable` (with-hide/hide issue 4185). */
+  | { deliver: { thread: number; id: number } }
   /**
    * The answer to a waiting approval card, one of its own `options` by id, or none for `거절…` on a card with no refusing one;
    * `text` the line written with a refusal. To a computer whose hello says `bot_approval`; refused `approval_unknown` for a card
@@ -931,7 +933,7 @@ export type PhoneThreadPage = {
   /** Older items of the thread exist before `items`. */
   more: boolean;
   newer?: boolean;
-  queued: { id: number; text: string; connection?: string; from?: string; /** Spoken in talk mode; absent when typed and from an older Mac. */ spoken?: boolean }[];
+  queued: { id: number; text: string; connection?: string; from?: string; /** Spoken in talk mode; absent when typed and from an older Mac. */ spoken?: boolean; /** The desktop page's own (`DeskQueuedMessage`): `지금 전달` gives it to the running turn, it is on its way there, or no one can say whether it went; each absent otherwise and from an older Mac. */ deliverable?: boolean; delivering?: boolean; failure?: InputQueueFailure }[];
   /** How many queued replies were cut to their start (`…`) to fit one frame; each is still listed. */
   queued_cut?: number;
   /** How full the thread's session context is, which the reply box draws as the desktop's does; absent while unknown or from an older computer. */

@@ -3533,6 +3533,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
+     * `지금 전달` on waiting message `id`, or ↵ in the empty box for the first one (with-hide/hide issue 4185): the running turn
+     * reads it without ending. Refused (the turn ended meanwhile), it waits as it did and goes in its turn.
+     */
+    deskDeliver(thread: number, id: number) {
+      void callDeskThreads({ deliver: { thread, id } }).then((answer) => {
+        if (!answer.ok) useShellStore.getState().noteDiagnostic(`desk deliver: ${answer.code}`);
+      });
+    },
+
+    /**
      * ■ in a conversation's or a thread's box, or on its line: ends that answer and nothing it started (B7, PRD hide-bot-threads
      * B33). When the core gives the message back, the bot having done nothing but think, its words stand in its box
      * before any typed since, and its files are held there as a taken-back post's are. A thread that held only that

@@ -65,6 +65,13 @@ enum Call {
     TalkMore {
         thread: u64,
     },
+    /// `지금 전달` on a waiting message its page says is `deliverable`
+    /// (with-hide/hide#4185), the desktop's own `deliver`: the core gives a
+    /// message once, so a repeat of the press is refused.
+    Deliver {
+        thread: u64,
+        id: u64,
+    },
     /// The answer to an approval card in a thread, one of the agent's own
     /// options or a refusal with its line: the desktop's `desk_approval`,
     /// judged by the core, whose refusal comes back.
@@ -95,7 +102,8 @@ impl Call {
             | Call::List { .. }
             | Call::Threads(_)
             | Call::Topic { .. }
-            | Call::TalkMore { .. } => None,
+            | Call::TalkMore { .. }
+            | Call::Deliver { .. } => None,
         }
     }
 }
@@ -184,6 +192,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
         }}),
         Call::Topic { bot } if listed(bot) => json!({"topic": {"bot": bot}}),
         Call::TalkMore { thread } => json!({"talk_more": {"thread": thread}}),
+        Call::Deliver { thread, id } => json!({"deliver": {"thread": thread, "id": id}}),
         Call::Approval {
             thread,
             id,
@@ -251,9 +260,11 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         Call::Threads(_) => {
             serde_json::to_value(PhoneThreadsPage::of_wire(value).map_err(|_| "unavailable")?)
         }
-        Call::Send(_) | Call::Topic { .. } | Call::TalkMore { .. } | Call::Approval { .. } => {
-            Ok(json!({"thread": value.get("thread")}))
-        }
+        Call::Send(_)
+        | Call::Topic { .. }
+        | Call::TalkMore { .. }
+        | Call::Deliver { .. }
+        | Call::Approval { .. } => Ok(json!({"thread": value.get("thread")})),
     };
     shown.map_err(|_| "unavailable")
 }
@@ -738,6 +749,15 @@ mod tests {
             CoreCall::Call(call) => match *call {
                 hide_core::DeskThreadCall::TalkMore(more) => assert_eq!(more.thread, 4),
                 _ => panic!("three more"),
+            },
+            CoreCall::Files(_) => panic!("no files"),
+        }
+        match asked(json!({"deliver": {"thread": 4, "id": 9}})) {
+            CoreCall::Call(call) => match *call {
+                hide_core::DeskThreadCall::Deliver(deliver) => {
+                    assert_eq!((deliver.thread, deliver.id), (4, 9));
+                }
+                _ => panic!("deliver"),
             },
             CoreCall::Files(_) => panic!("no files"),
         }

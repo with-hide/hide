@@ -211,6 +211,14 @@ pub struct PhoneQueued {
     /// Spoken in talk mode, as its post will be (`PhoneItem::User::spoken`).
     #[serde(skip_serializing_if = "is_false")]
     pub spoken: bool,
+    /// `지금 전달` gives it to the turn that runs, the desktop page's own
+    /// (`DeskWaitingMessage`), as the two below.
+    #[serde(skip_serializing_if = "is_false")]
+    pub deliverable: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub delivering: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -536,6 +544,12 @@ struct QueuedIn {
     mentions: Vec<DeskMention>,
     #[serde(default)]
     spoken: bool,
+    #[serde(default)]
+    deliverable: bool,
+    #[serde(default)]
+    delivering: bool,
+    #[serde(default)]
+    failure: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -789,6 +803,9 @@ impl PhoneThreadPage {
                     connection: queued.author.connection_name().map(str::to_owned),
                     text: plain_mentions(&queued.text, &queued.mentions),
                     spoken: queued.spoken,
+                    deliverable: queued.deliverable,
+                    delivering: queued.delivering,
+                    failure: queued.failure.clone(),
                 })
                 .collect(),
             queued_cut: 0,

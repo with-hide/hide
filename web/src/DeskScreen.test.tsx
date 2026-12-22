@@ -3013,6 +3013,60 @@ describe("Hide Bot's room", () => {
       expect(document.body.textContent).not.toContain("The waiting line is full");
     });
 
+    // with-hide/hide issue 4185: `지금 전달` gives a waiting message to the turn that runs; ↵ once more in the empty box gives the
+    // first one, and nothing but a press of its own does.
+    describe("지금 전달", () => {
+      const delivered = () => threadCalls.made.flatMap((call) => ("deliver" in (call as DeskThreadCall) ? [(call as Extract<DeskThreadCall, { deliver: unknown }>).deliver] : []));
+      const two = () => thread([], { queued: [{ ...waiting(5, "하나"), deliverable: true }, { ...waiting(6, "둘"), deliverable: true }] });
+      const press = (init: KeyboardEventInit) => act(async () => { replyBox().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init })); });
+
+      it("gives the message its button stands on, and the first one on ↵ in the empty box", async () => {
+        await render(desk(), undefined, two());
+        const buttons = document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-thread-queued-deliver]`);
+        expect([...buttons].map((button) => button.textContent)).toEqual(["Send now↵", "Send now"]);
+        await act(async () => buttons[1]!.click());
+        await press({});
+        expect(delivered()).toEqual([{ thread: 1, id: 6 }, { thread: 1, id: 5 }]);
+        expect(posts()).toEqual([]);
+      });
+
+      it.each<[string, KeyboardEventInit]>([
+        ["a key held since the send", { repeat: true }],
+        ["the ↵ that ends a composition", { isComposing: true }],
+        ["a composing key an input method reports as 229", { keyCode: 229 }],
+        ["⌘↵", { metaKey: true }],
+        ["Ctrl+↵", { ctrlKey: true }],
+        ["Shift+↵", { shiftKey: true }],
+      ])("gives nothing on %s", async (_, init) => {
+        await render(desk(), undefined, two());
+        await press(init);
+        expect([delivered(), posts()]).toEqual([[], []]);
+      });
+
+      it("sends what the box holds on ↵, never the waiting one", async () => {
+        setReplyDraft("셋");
+        await render(desk(), undefined, two());
+        await press({});
+        expect([delivered(), (posts() as { text: string }[]).map((post) => post.text)]).toEqual([[], ["셋"]]);
+      });
+
+      it("offers nothing where the running turn takes no message, and says one is on its way", async () => {
+        await render(desk(), undefined, thread([], { queued: [waiting(5, "하나")] }));
+        await press({});
+        expect([document.querySelector("[data-desk-thread-queued-deliver]"), delivered()]).toEqual([null, []]);
+        await show(desk(), thread([], { queued: [{ ...waiting(5, "하나"), delivering: true }] }));
+        const line = document.querySelector(`${OPEN} [data-desk-thread-queued]`)!;
+        expect(line.textContent).toContain("On its way");
+        expect(line.querySelector("button")).toBeNull();
+      });
+
+      it("stops the line at a message no one can say was taken, with why", async () => {
+        await render(desk(), undefined, thread([], { queued: [{ ...waiting(5, "하나"), failure: "uncertain" as const }], paused: true }));
+        expect(document.querySelector("[data-queue-line-failure='uncertain']")?.textContent).toBe("Hide could not tell whether it was sent");
+        expect(document.querySelector("[data-queue-send='5']")).not.toBeNull();
+      });
+    });
+
     it("groups waiting posts by program and distinguishes the operator's own post", async () => {
       const via = (id: number, from: string) => ({ ...waiting(id, "next"), author: { kind: "operator" as const, from } });
       await render(desk(), undefined, thread([], { queued: [waiting(3, "first"), via(4, "Muse"), via(5, "Muse"), via(6, "Other")] }));
