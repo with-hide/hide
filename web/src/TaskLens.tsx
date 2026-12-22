@@ -42,7 +42,7 @@ import { SidebarProjectFilter, useSidebarProject } from "./SidebarProjectFilter"
 import { prMarkParts } from "./prMark";
 import { Hint } from "./components/ui/tooltip";
 import { deviceConnected, frontDeviceId, tileDevices } from "./devices";
-import { automationBadge, automationNames, automationRun, hideAiWords, homeTurnLine, taskLine } from "./hideAiOrigin";
+import { automationNames, automationRun, hideAiWords, homeTurnLine, taskLine } from "./hideAiOrigin";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
 import { numberedPanes, numberOf } from "./numbering";
@@ -580,7 +580,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
         className="pl-xs"
         mark={<>
           {starMark ? <RevisitStar slot /> : read ? <StatusMark mark="turn" read human={agent.human_turn !== undefined} /> : <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} />}
-          <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} />
+          <AgentRowMark kind={agent.agent_kind} automation={automationRun(agent)} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} />
         </>}
         head={<>
           <button ref={focus} type="button" data-task-focus="row" disabled={disabled} aria-current={selected || beside ? "true" : undefined} data-desk-beside={beside ? "true" : undefined} aria-expanded={open ?? undefined} aria-label={name}

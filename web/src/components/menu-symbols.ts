@@ -4,9 +4,10 @@ import {
   FileTextIcon, FolderOpenIcon, GitForkIcon, HashIcon, ListChecksIcon, MaximizeIcon,
   MinimizeIcon, MoonIcon, NetworkIcon, PanelBottomIcon, PanelLeftIcon,
   PanelRightIcon, PanelTopIcon, PencilIcon, PinIcon, PlayIcon, PlusIcon,
-  RefreshCwIcon, RotateCwIcon, SearchIcon, SquareDashedIcon, SquareTerminalIcon, StarIcon, StarOffIcon, Trash2Icon,
+  RefreshCwIcon, SearchIcon, SquareDashedIcon, SquareTerminalIcon, StarIcon, StarOffIcon, Trash2Icon,
   WaypointsIcon, XIcon,
 } from "lucide-react";
+import { AutomationIcon } from "./automation-mark";
 
 /** The same action has the same symbol in every menu; labels still name it. */
 export const menuSymbols = {
@@ -18,7 +19,7 @@ export const menuSymbols = {
   rename: PencilIcon, pin: PinIcon, resume: PlayIcon, add: PlusIcon, refresh: RefreshCwIcon,
   find: SearchIcon, select: SquareDashedIcon, star: StarIcon, unstar: StarOffIcon, terminal: SquareTerminalIcon, delete: Trash2Icon, close: XIcon,
   overview: WaypointsIcon, plan: ListChecksIcon, mention: AtSignIcon, pair: Columns2Icon,
-  group: BriefcaseBusinessIcon, desk: DiamondIcon, repeat: RotateCwIcon,
+  group: BriefcaseBusinessIcon, desk: DiamondIcon, automation: AutomationIcon,
 } as const;
 
 export type MenuSymbol = keyof typeof menuSymbols;

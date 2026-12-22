@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronRightIcon, PlusIcon, RepeatIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { AUTO_GROUPS, autoGroups, upcomingAutomations, type AutoFacts, type AutoGroup } from "../../autoCard";
@@ -9,6 +9,7 @@ import type { Automation, DeskAutomationMention } from "../../snapshot";
 import { AutomationRemoveDialog } from "../automation-remove-dialog";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent } from "../ui/dialog";
+import { AutomationIcon } from "../automation-mark";
 import { RowButton } from "../ui/row-button";
 import { AutoCard, AutoRow, type AutoCardPresses, type AutoCardSize } from "./auto-card";
 import { GLANCE_ROW, GlanceEmpty, GlanceGroup, GlanceMore, GlanceSlot } from "./glance-panel";
@@ -227,7 +228,7 @@ export function AutomationMentionChip({ mention, automation, zone, size, onOpen 
       }}
       data-desk-automation-chip={automation.id}
     >
-      <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+      <AutomationIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
       <span className="truncate font-semibold text-foreground">{automation.name}</span>
       {size === "phone" ? null : <span className="truncate">· {parts.slice(1).join(" · ")}</span>}
     </Button>
