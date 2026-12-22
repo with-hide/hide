@@ -424,6 +424,30 @@ describe("Hide Bot's room", () => {
   // Contract B19 (drawing 01; operator decision 2026-12-10, thread #85; mission-168 frame 17): the head's counts are one
   // pill of the core's groups in the sidebar's order, the same threads stand as one `지금 n` list at 개요's top in that
   // order, and the pill brings the 개요 tab back at that top.
+  // Operator 2026-12-22: 개요 with nothing going on leads back into what was talked about last.
+  it("lists the three threads that moved last at 개요's top while nothing goes on, and gives the place to 지금 n once something does", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    const moved = Date.now();
+    const row = (number: number, minutes: number) => ({ ...threadRowOf(thread(), 1), number, title: `post ${number}`, text: `post ${number}`, state: "done" as const, mark: "quiet" as const, unread: false, last_at_unix_ms: moved - minutes * 60_000 });
+    const counts = { asking: 0, reads: 0, active: 0 };
+    const section = { ...threadsOf(null, 1), rows: [row(3, 1), row(4, 90), row(5, 40), row(6, 5)], bots: [{ bot: "hide", unread: false, turn: false, more: false, listed: 4, outside: [], counts }], counts, asking: [], reads: [], active: [], asks: [] };
+    await act(async () => useShellStore.setState({ deskThreads: section }));
+    const listed = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-glance-recent] [data-desk-thread-row]")].map((line) => line.dataset.deskThreadRow);
+    expect(listed()).toEqual(["3", "6", "5"]);
+    await press("[data-desk-thread-row='6'] [data-desk-thread-row-open]");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ tab: "threads", thread: 6 });
+    await act(async () => useUiStore.getState().setDeskRoom(() => openBot(DESK_ROOM_CLOSED, "hide")));
+    expect(document.body.querySelector("[data-desk-glance-recent-all]")?.textContent).toBe("All 4");
+    await press("[data-desk-glance-recent-all]");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ tab: "threads", thread: null });
+    await act(async () => useUiStore.getState().setDeskRoom(() => openBot(DESK_ROOM_CLOSED, "hide")));
+    const going = { ...counts, active: 1 };
+    await act(async () => useShellStore.setState({ deskThreads: { ...section, rows: section.rows.map((one) => (one.number === 4 ? { ...one, state: "working" as const, mark: "going" as const } : one)), bots: [{ ...section.bots[0]!, counts: going }], counts: going, active: [4] } }));
+    expect(document.body.querySelector("[data-desk-glance-recent]")).toBeNull();
+    expect(document.body.querySelector("[data-desk-now-count] [data-desk-thread-row]")?.getAttribute("data-desk-thread-row")).toBe("4");
+  });
+
   it("lists what goes on now under one `지금 n` at 개요's top, in the sidebar's order, and the head's pill brings it back", async ({ onTestFinished }) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 15, 12) });
     onTestFinished(() => { vi.useRealTimers(); });
