@@ -5,7 +5,7 @@
 // temporary directory.
 
 import { _electron as electron, test as base, expect, type ElectronApplication, type Page } from "@playwright/test";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -485,44 +485,6 @@ function inLoopTurn(app: ElectronApplication): void {
       await new Promise((resolve) => setImmediate(resolve));
       return (0, eval)(`(${call.body})`)(electron, call.arg);
     }, { body: String(body), arg })) as ElectronApplication["evaluate"];
-}
-
-/** Native visibility cannot be measured with a Playwright renderer attached:
- * its focus emulation holds a visible capturer even when BrowserWindow hides.
- * The private main-process probe observes the DOM without a renderer session.
- */
-export async function launchNative(env: Record<string, string>, probe: string): Promise<() => Promise<void>> {
-  assertIsolated(env);
-  const owner = isolations.get(env.HOME!);
-  if (!focusReports || !owner) throw new Error("native launch needs an active isolated desktop fixture");
-  for (const child of owner.candidates) {
-    if (child.exitCode !== null || child.signalCode !== null) owner.candidates.delete(child);
-  }
-  if (owner.candidates.size + owner.launching >= MAX_CANDIDATES_PER_HOME) throw new Error("too many native candidates");
-  if (env.HIDE_CLI_PATH === bundledExecutable("hide")) linkBundle();
-  fixtureLoginShellPath(env.HOME!, env.PATH!);
-  const fused = process.env[FUSED_ELECTRON_ENV];
-  if (!fused) throw new Error(`${FUSED_ELECTRON_ENV} is not set`);
-  const report = path.join(focusReports.dir, `launch-${focusReports.apps.length + 1}.jsonl`);
-  owner.launching++;
-  try {
-    // The probe exits on stdin EOF even if its worker is killed before cleanup.
-    const child = spawn(fused, ["-r", FOCUS_GUARD, "-r", probe, DESKTOP_DIR, `--${SHOW_INACTIVE_SWITCH}`, "--disable-backgrounding-occluded-windows", `--hide-e2e-focus-report=${report}`], { cwd: DESKTOP_DIR, env, stdio: ["pipe", "ignore", "ignore"] });
-    const owned = ownUntilWorkerExit(() => { child.kill("SIGKILL"); });
-    owner.candidates.add(child);
-    child.once("exit", () => owned.disown());
-    await new Promise<void>((resolve, reject) => {
-      child.once("spawn", resolve);
-      child.once("error", (error) => {
-        if (!child.pid) { owner.candidates.delete(child); owned.disown(); }
-        reject(error);
-      });
-    });
-    // End only the recorded candidate; isolate() stops its private daemon.
-    const close = async () => { child.kill("SIGKILL"); await endChild(child); owned.disown(); };
-    focusReports.apps.push({ close, child });
-    return close;
-  } finally { owner.launching--; }
 }
 
 /** `appDir` is the app folder to run, the desktop package unless a test copies it. */
