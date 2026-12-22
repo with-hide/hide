@@ -192,9 +192,9 @@ impl Runtime {
             moved
                 .and_then(|moved| moved.get(pane))
                 .is_some_and(|moved| moved.into.as_deref() == Some(session))
-                || rows.iter().any(|row| {
-                    row.pane_id == pane && row.session_id.as_deref() == Some(session)
-                })
+                || rows
+                    .iter()
+                    .any(|row| row.pane_id == pane && row.session_id.as_deref() == Some(session))
         };
         if let Some(pane) = proved.filter(|pane| holds(pane)) {
             return Some(pane.to_owned());

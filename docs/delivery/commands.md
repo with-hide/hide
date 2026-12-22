@@ -133,7 +133,7 @@ A full box refuses the send `outbox_full`, a box the node could not write `outbo
 
 Claude Code's `/bg` and `←` move a conversation out of its pane into a background session that runs under Claude Code's own supervisor.
 The pane's session writes `continued-in` and nothing more, and the pane then shows that background session, another one or Claude Code's list of them, or, after `/bg`, a shell until `claude attach` is typed there (Claude Code 2.1.348, with-hide/hide#4066).
-Claude Code does not say which background session a pane shows, so Hide does not follow the conversation there (operator decision 2026-12-16): a letter typed into the pane could reach another conversation.
+Claude Code does not say which background session a pane shows, so Hide types nothing for such an agent into its pane (operator decision 2026-12-16): a letter typed there could reach another conversation.
 The registration of the session a read found moved is in its agent's background instead (`AgentsInBackground::holds` in `hide-core/src/runtime/in_background.rs`, laid by each machine's observation pass from its session reads, `LabelOverlay::continued_elsewhere`), on this machine and on a connected device alike, and every surface reads that one fact:
 
 - `hide agent list`, `hide agent show` and `hide ps` answer `runtime` (`hide ps`'s `state`) `background` with `connection` `disconnected`, and `hide agent show`'s `state.activity` is `unknown`, since the pane's row draws what the pane shows.
@@ -141,6 +141,15 @@ The registration of the session a read found moved is in its agent's background 
 - `hide letter send` to it is refused at once with `target_in_background`, whose next action says why and that it is reachable again once its session is resumed in its pane; nothing is stored to be typed into whatever the pane shows, and a paired Hide's letter to it is refused the same way, the retry of one this core kept before it moved included (`Letter::ended_in_background`).
 - A letter that waited for it ends `no_recipient` with `bell_failure.code` `target_in_background`, `maybe_typed` when a bell of it was typed, is on its way, or failed in a way that may have typed it (`Letter::note_failure`, the one rule every bell failure keeps), which its sender reads under `returned` in `hide inbox` and in `hide letter show`; no bell or notice is typed into the pane meanwhile (`Hold::Background`).
 - `hide agent end` leaves its pane open, since the pane may show the operator the conversation that runs on outside it, and answers `"pane": "background"` with nothing archived.
+
+The `continued-in` record names the background session the conversation went on in (`TurnTracker::continued_in`), and that session is still the pane's agent's (operator decision 2026-12-23):
+
+- The pane's conversation, on the desktop and the phone, reads that session's file from the move on, whose first records Claude Code copies from the pane's own back to its last compaction, and the pane's own again once it is taken up there (`AgentsInBackground::went_on_in`, `ThreadReference::read_in`); a conversation open as it moves goes on in place.
+- A View a command of the background session opens, with `hide file open`, `hide diff open` or `hide browser open`, is that agent's: its row has it to look at, and the session's own `hide view list` and page commands read it as theirs (`Runtime::view_caller`).
+  The pane the daemon proves such a command by is no answer: Claude Code runs one supervisor for every background session, under the pane that started it first and with that pane's environment, so every one of them is proved as that pane's.
+  The command names its session beside the proof (`CLAUDE_CODE_SESSION_ID`, read only where `CLAUDE_JOB_DIR` says a background session runs it, `hide_agent_hooks::pane::background_session`), and the core looks for the pane whose conversation it is; with none, the View is nobody's, as a plain shell's open is, except that a proved pane whose own session Hide does not know keeps it.
+  The session decides that alone: which Workspace the command acts on, and who a letter or a spawn is from, stay the proof's.
+- The questions the pane's session put to the operator leave its row, since they are answered in the background session and only a turn of the pane's session closes them ([A question still waiting](../status-model/questions.md#a-question-still-waiting)).
 
 It ends when a process takes the session up in its pane again, as `claude --resume <session>` there does after `claude stop <background id>`: the resume's `SessionStart` hook writes its record in the session's own file, the read finds it (`WakeMark::Boot`), and letters reach the agent again; a turn of the session's own does the same.
 Claude Code 2.1.348 has no other way back to the pane's own session: Esc in its list attaches the background session in the pane, which keeps the conversation in the background.

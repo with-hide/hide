@@ -77,6 +77,10 @@ export type ConsumptionCell =
       observed_at_ms: number;
     };
 export type WorkspaceRequestId = string;
+/**
+ * The coding agent's background session the command ran in, as its own environment names it. It decides whose the command's Views are and nothing else: the credential alone says which Workspace the command acts on.
+ */
+export type BackgroundSession = string;
 export type WorkspaceCommand =
   | {
       action: "open_file";
@@ -857,6 +861,7 @@ export interface WorkspaceQuery {
   type: "workspace_query";
   request_id: WorkspaceRequestId;
   query: "info" | "view_list";
+  background_session?: BackgroundSession;
 }
 /**
  * One pane-scoped document or View transition. Repeating the same request ID and command returns its recorded result within the ten-minute retry window.
@@ -865,6 +870,7 @@ export interface WorkspaceAction {
   type: "workspace_action";
   request_id: WorkspaceRequestId;
   command: WorkspaceCommand;
+  background_session?: BackgroundSession;
 }
 /**
  * `hide links`: a read of the link record on a capability-authenticated WebSocket, answered as a workspace_result without a shell. The caller checkout's Project is the scope unless all_projects is set; a target only another Project holds is refused with other_project, and one the record never saw with not_found.

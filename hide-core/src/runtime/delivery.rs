@@ -634,16 +634,12 @@ impl Runtime {
                 writes_in_flight: previous.map_or(0, |old| old.writes_in_flight),
                 session,
                 session_value,
-                thread: super::session_thread::ThreadReference::of(agent, account).map(
-                    |thread| {
-                        let background = self.agents_in_background.went_on_in(
-                            device,
-                            &pane_id,
-                            thread.session(),
-                        );
-                        thread.read_in(background)
-                    },
-                ),
+                thread: super::session_thread::ThreadReference::of(agent, account).map(|thread| {
+                    let background =
+                        self.agents_in_background
+                            .went_on_in(device, &pane_id, thread.session());
+                    thread.read_in(background)
+                }),
                 host_scope: host_scope
                     .filter(|scope| scope.len() <= 4096)
                     .map(str::to_owned),

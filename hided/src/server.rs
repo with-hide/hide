@@ -2678,10 +2678,9 @@ async fn scoped_client_loop(
                         let screen_notes = Arc::clone(&state.screen_notes);
                         let query_token = token.clone();
                         let command_request_id = request_id.clone();
-                        let background_session =
-                            value[crate::workspace_cli::BACKGROUND_SESSION]
-                                .as_str()
-                                .map(str::to_owned);
+                        let background_session = value[crate::workspace_cli::BACKGROUND_SESSION]
+                            .as_str()
+                            .map(str::to_owned);
                         let caller_node = source.as_ref().map(|(node, _)| node.clone());
                         let command_relay = Arc::clone(&chosen);
                         let roots = Arc::clone(&state.roots);
@@ -3138,11 +3137,7 @@ async fn scoped_client_loop(
                                         })?,
                                     ScopedRequest::Query(query) => {
                                         let mut result = core
-                                            .workspace_query(
-                                                &cap.context.device_id,
-                                                &viewer,
-                                                query,
-                                            )
+                                            .workspace_query(&cap.context.device_id, &viewer, query)
                                             .map_err(|refusal| {
                                                 (refusal.reason.to_owned(), refusal.next_action)
                                             })?;

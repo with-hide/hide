@@ -760,11 +760,35 @@ fn what_a_background_session_opens_is_its_own_agents_to_look_at() {
     use super::agent_background::{WENT_ON_IN, moved, read_overlay};
     use crate::workspace_control::{Query, background_caller_id};
     for (case, moved_pane, session, sender_session, opener) in [
-        ("another pane's", Some("recipient"), WENT_ON_IN, true, Some("recipient")),
-        ("the proved pane's", Some("sender"), WENT_ON_IN, true, Some("sender")),
-        ("no pane's", Some("recipient"), "started-elsewhere", true, None),
+        (
+            "another pane's",
+            Some("recipient"),
+            WENT_ON_IN,
+            true,
+            Some("recipient"),
+        ),
+        (
+            "the proved pane's",
+            Some("sender"),
+            WENT_ON_IN,
+            true,
+            Some("sender"),
+        ),
+        (
+            "no pane's",
+            Some("recipient"),
+            "started-elsewhere",
+            true,
+            None,
+        ),
         ("unread as yet", None, WENT_ON_IN, true, None),
-        ("of a pane with no known session", None, WENT_ON_IN, false, Some("sender")),
+        (
+            "of a pane with no known session",
+            None,
+            WENT_ON_IN,
+            false,
+            Some("sender"),
+        ),
     ] {
         let (_root, runtime) = fixture(false);
         let mut guard = runtime.lock().unwrap();
@@ -801,7 +825,10 @@ fn what_a_background_session_opens_is_its_own_agents_to_look_at() {
                 .iter()
                 .map(|by| (by.pane_id.as_deref(), by.here))
                 .collect::<Vec<_>>(),
-            opener.map(|pane| (Some(pane), true)).into_iter().collect::<Vec<_>>(),
+            opener
+                .map(|pane| (Some(pane), true))
+                .into_iter()
+                .collect::<Vec<_>>(),
             "{case}"
         );
     }
