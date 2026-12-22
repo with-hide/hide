@@ -133,7 +133,7 @@ Use [docs/README.md](../../docs/README.md) to find current guides and distinguis
 Run the same required lanes CI runs.
 These are the local equivalents; the remote `verify` result still depends on the actual CI run.
 CI's `plan` job picks the lanes a pull request needs from the paths it changes, and `verify` requires exactly those; a push to main and the nightly run every lane, and [docs/TESTING.md](../../docs/TESTING.md#which-lanes-a-pull-request-runs) owns the rules.
-Across its lanes CI runs the Rust suite, the unit suites, the invariant checks, the whole web end-to-end (six shards, dealt by recorded durations: `scripts/e2e-shard.py`) and the remote mailbox lane on Linux; on macOS, the platform hide ships on, only the Electron end-to-end (`desktop e2e`, two shards dealt the same way by the suite's macOS durations, for a change to what the app runs: the desktop host, the web shell or a crate) and the OS contract's macOS leg (for a change to `hide-platform`), while the nightly runs the web end-to-end, the remote mailbox lane and the rest of the OS contract there; and on Windows `windows check` (compile, daemon and unit suites, three jobs that start together), `windows e2e` (the browser `@platform` tests, in three shards dealt by the suite's Windows durations) and `windows desktop` (the Electron app's `@platform` tests).
+Across its lanes CI runs the Rust suite, the unit suites, the invariant checks, the whole web end-to-end (sixteen shards, dealt by recorded durations: `scripts/e2e-shard.py`) and the remote mailbox lane on Linux; on macOS, the platform hide ships on, only the Electron end-to-end (`desktop e2e`, two shards dealt the same way by the suite's macOS durations, for a change to what the app runs: the desktop host, the web shell or a crate) and the OS contract's macOS leg (for a change to `hide-platform`), while the nightly runs the web end-to-end, the remote mailbox lane and the rest of the OS contract there; and on Windows `windows check` (compile, daemon and unit suites, three jobs that start together), `windows e2e` (the browser `@platform` tests, in three shards dealt by the suite's Windows durations) and `windows desktop` (the Electron app's `@platform` tests).
 `.github/workflows/pr.yml` says why; `nightly.yml` (Linux and Windows every day, macOS on Monday and Thursday) configures the `@platform` web tests on macOS and Windows, the full desktop suite on macOS, the desktop `@platform` tests on Linux and Windows, the remote mailbox lane on macOS, the performance lane on macOS and package checks on all three, and calls `verify` with its other lanes (agy and the journey run directly once per system), where a test fails the nightly only when it fails its retry too.
 Read the executed jobs and their skips before claiming an OS is verified; a configured matrix is not execution evidence.
 
@@ -144,13 +144,13 @@ bash scripts/verify-cargo.sh test                # hide-core (labels included), 
 bash scripts/verify-web.sh                       # web and desktop typecheck, lint, test and build
 bash scripts/verify-cargo.sh build -p hided -p hide-agent-hooks -p hide-holder
 bash scripts/verify-web.sh web build
-bash scripts/verify-web.sh web e2e                # Playwright against a local hided on the core's own engine, its panes in the `hide-holder` beside it, for the S2 flows and the S3 Explorer, editor, viewers, attach, watch and reconnect flows (one worker, because each spec starts its own hided, pane holders and browser; CI deals the same tests out to six Linux shards by their recorded durations, `scripts/e2e-shard.py`, docs/TESTING.md "Balancing the e2e shards")
+bash scripts/verify-web.sh web e2e                # Playwright against a local hided on the core's own engine, its panes in the `hide-holder` beside it, for the S2 flows and the S3 Explorer, editor, viewers, attach, watch and reconnect flows (one worker, because each spec starts its own hided, pane holders and browser; CI deals the same tests out to sixteen Linux shards by their recorded durations, `scripts/e2e-shard.py`, docs/TESTING.md "Balancing the e2e shards")
 bash scripts/verify-cargo.sh cli
 bash scripts/verify-web.sh desktop e2e            # Playwright `_electron` against a private hided and its pane holders; windows never activate the app except in `@needs-focus` specs, which `--grep-invert @needs-focus` skips; CI deals the macOS suite out to two shards by `desktop/e2e/shard-durations.json`
 MEASURE_SCENARIO=keys HIDE_MEASURE_RUN_DIR=agents/runs/<slug>/measure/<attempt> bash scripts/web-shell-measure/run.sh   # key echo, key count and resources with five attached panes on the core's own engine; review-required evidence, not a CI check
 bash scripts/check-harness-ignore-anchor.sh
 bash scripts/check-capability-readers-off-lock.sh
-python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+python3 scripts/run-script-tests.py                  # every scripts/tests file, side by side; a word after it picks files by name
 python3 scripts/ci-plan.py plan --event pull_request --base origin/main --head HEAD   # the lanes CI would plan, only when HEAD is a merge commit; otherwise it plans every lane
 bash scripts/check-no-workstation-identity.sh
 bash scripts/check-worktree-removal-boundary.sh
@@ -172,7 +172,7 @@ bash scripts/verify-cargo.sh test-scoped -p hide-platform # the OS contract
 The web build typechecks before bundling, so CI's web checks and the no-argument web gate run that build once before lint and unit tests, rather than repeating the same typecheck.
 Desktop's build does not typecheck, so its separate typecheck stays.
 Linux `checks` owns both packages' OS-independent typecheck and lint; `windows check` runs both Vitest suites and its native Rust contracts without repeating typecheck or lint.
-The multi-shard web e2e lane builds `web/dist` once in parallel with the daemon and downloads both into each shard; a single shard still builds both in place.
+The multi-shard web e2e lane builds the shell and the phone app once in parallel with the daemon and downloads them into each shard; a single shard still builds in place.
 For build-free discovery use `bash scripts/verify-web.sh desktop e2e-list --reporter=list` (add the same test filters as the execution).
 Desktop CI discovers and checks each shard with `e2e-list`, then executes with `desktop e2e`, which always builds the current host once before Playwright.
 Direct local `desktop e2e` and both packages' standalone build/e2e scripts keep their preparation; no command opts execution into stale desktop output.

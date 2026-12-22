@@ -309,7 +309,7 @@ impl Runtime {
             return Some(AutomationTurn::Stopped(line.stopped));
         }
         let state = self.desk_thread_state_of(thread);
-        let Some(run) = line.run.filter(|run| run.item == item) else {
+        let Some(run) = line.run.as_ref().filter(|run| run.item == item) else {
             // The body is kept while a run goes (`automation_wakes`); until
             // it is read in, the run waits.
             let Some(body) = self.desk.threads.body(thread) else {
@@ -345,7 +345,7 @@ impl Runtime {
     /// agent may still say how it ended; none once its turn failed or was
     /// stopped.
     pub(in crate::runtime) fn desk_run_at_work(&self, thread: u64) -> Option<u64> {
-        let run = self.desk.threads.line(thread)?.run?;
+        let run = self.desk.threads.line(thread)?.run.as_ref()?;
         matches!(run.ended, None | Some(RunTurnEnd::Done)).then_some(run.item)
     }
 
@@ -354,7 +354,8 @@ impl Runtime {
     /// is over: it ends by its own turn, and what it found returns to the
     /// main bot before this one's reply takes its place.
     pub(super) fn desk_run_starts(&mut self, thread: u64, item: u64, id: &str) {
-        let before = self.desk.threads.line(thread).and_then(|line| line.run);
+        let line = self.desk.threads.line(thread);
+        let before = line.and_then(|line| line.run.clone());
         if let Some(before) = before {
             let turn = match before.ended {
                 Some(RunTurnEnd::Done) => AutomationTurn::Answered,
@@ -369,7 +370,11 @@ impl Runtime {
         }
         let speaks = self.automation_run_speaks(id);
         if let Some(line) = self.desk.threads.line_mut(thread) {
-            line.run = Some(ThreadRun { item, ended: None });
+            line.run = Some(ThreadRun {
+                automation: id.to_owned(),
+                item,
+                ended: None,
+            });
             line.reporting = speaks;
         }
     }

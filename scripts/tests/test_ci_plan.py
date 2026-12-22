@@ -763,7 +763,7 @@ class NamedPaths(unittest.TestCase):
             "agents/prd/x/prd.md",
             ".gitignore", "web/.gitignore", "LICENSE", "NOTICE", ".github/pull_request_template.md", ".github/dependabot.yml",
             ".github/ISSUE_TEMPLATE/bug.yml", ".github/DISCUSSION_TEMPLATE/ideas.yml", ".github/APPROVED_CONTRIBUTORS",
-            "scripts/tests/test_ci_plan.py", "scripts/check-harness-ignore-anchor.sh",
+            "scripts/tests/test_ci_plan.py", "scripts/run-script-tests.py", "scripts/check-harness-ignore-anchor.sh",
             "scripts/web-shell-measure/run.sh",
             # The design contract's generators and checks, which `design-contract.yml` runs.
             "scripts/gen-tokens.mjs",
@@ -1130,12 +1130,13 @@ def runner_jobs(block):
     """How many runner jobs one `pr.yml` job starts: a reusable workflow starts its own."""
     if "uses: ./.github/workflows/rust.yml" in block:
         rust = yaml.safe_load((ROOT / ".github/workflows/rust.yml").read_text())["jobs"]
-        # The build, its test shards and the lint beside them.
+        # The build, its test shards and prepared tests, and the lint beside them.
         return sum(len(job.get("strategy", {}).get("matrix", {}).get("shard", [None])) for job in rust.values())
     if "uses: ./.github/workflows/web-e2e.yml" in block:
         shards = int(re.search(r"\n      shards: (\d+)", block).group(1))
-        # With more than one shard parallel daemon and web builds precede them.
-        return shards + (2 if shards > 1 else 0)
+        # Parallel daemon and web builds precede more than one shard, unless
+        # the shards run on another call's; no shard is those builds alone.
+        return shards + (2 if shards != 1 and "built-by:" not in block else 0)
     if "uses: ./.github/workflows/desktop-e2e.yml" in block:
         shards = int(re.search(r"\n      shards: (\d+)", block).group(1))
         # With more than one shard the cargo build and the web shell build, two
@@ -1149,11 +1150,11 @@ def runner_jobs(block):
         return len(json.loads(systems.strip("'")))
     if "uses: ./.github/workflows/relay-protocol.yml" in block:
         return 3
-    if "uses: ./.github/workflows/repeat.yml" in block:
-        # The count, the unit tests' run, the Rust modules' run and the
-        # verdict, and the web specs' run at its most: its daemon and shell
-        # builds, as many shards as an over-budget plan may take, and their total.
-        return 4 + 2 + ci.ci_repeat.WEB_OVER_BUDGET_MAX_SHARDS + 1
+    if "uses: ./.github/workflows/repeat-run.yml" in block:
+        # The unit tests' run, the Rust modules' run and the verdict, and the
+        # web specs' run at its most: every shard a plan may take, on the
+        # suite's builds, and their total.
+        return 3 + ci.ci_repeat.WEB_MAX_SHARDS + 1
     if "uses: ./.github/workflows/windows-check.yml" in block:
         # The compile, the Rust tests and the unit suites, each on its own runner.
         return len(yaml.safe_load((ROOT / ".github/workflows/windows-check.yml").read_text())["jobs"])
@@ -1175,7 +1176,46 @@ def runner_jobs(block):
         if not re.search(INCLUDE_MACOS, block):
             count -= len(re.findall(r"\n    if: \$\{\{ inputs\.include-macos \}\}", package))
         return count
-    return 1
+    parts = re.search(r"\n        part: \[([^\]]+)\]", block)
+    return len(parts.group(1).split(",")) if parts else 1
+
+
+# The jobs of `pr.yml` that only prepare a lane: they run with it and are no
+# lane of the plan. One that fails skips its lane, which `aggregate` refuses.
+PREPARES = {"web-build": "web-e2e", "repeat-count": "repeat"}
+
+
+def workflow_jobs(name):
+    return yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))["jobs"]
+
+
+def commands(job):
+    """Every command line a job's steps run, a called workflow's jobs included; comments are not commands."""
+    if "uses" in job:
+        return [line for called in workflow_jobs(PurePosixPath(job["uses"]).name).values() for line in commands(called)]
+    return [line.strip() for step in job["steps"] for line in (step.get("run") or "").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")]
+
+
+def needed(jobs, name):
+    """Every job that has ended before `name` starts."""
+    direct = jobs[name].get("needs", [])
+    direct = [direct] if isinstance(direct, str) else direct
+    return set(direct).union(*(needed(jobs, other) for other in direct))
+
+
+def widest(jobs, runners):
+    """The most runners `jobs` hold at once: the heaviest set of them none of which waits for another."""
+    before = {name: needed(jobs, name) for name in jobs}
+    most = 0
+    # A job that shares no `needs` but its first is free of the others, so the
+    # sets are tried only among the jobs that wait for one another.
+    linked = [name for name in jobs if any(name in before[other] or other in before[name] for other in jobs if other != name)]
+    for picked in range(1 << len(linked)):
+        chosen = [name for index, name in enumerate(linked) if picked >> index & 1]
+        if not any(one in before[other] for one in chosen for other in chosen):
+            most = max(most, sum(runners[name] for name in chosen))
+    return most + sum(runners[name] for name in jobs if name not in linked)
 
 
 class Workflows(unittest.TestCase):
@@ -1228,12 +1268,171 @@ class Workflows(unittest.TestCase):
 
     def test_every_lane_has_a_job_that_asks_the_plan_and_verify_waits_on_it(self):
         jobs = pr_jobs()
-        for lane in ci.LANES:
-            with self.subTest(lane=lane):
-                self.assertIn(f"if: contains(fromJSON(needs.plan.outputs.lanes), '{lane}')", jobs[lane])
+        for job, lane in {**{lane: lane for lane in ci.LANES}, **PREPARES}.items():
+            with self.subTest(job=job):
+                self.assertRegex(jobs[job], rf"\n    if: .*contains\(fromJSON\(needs\.plan\.outputs\.lanes\), '{lane}'\)")
         verify = re.search(r"needs: \[([^\]]*)\]", jobs["verify"]).group(1)
         self.assertEqual(sorted(name.strip() for name in verify.split(",")), sorted(["plan", *ci.LANES]))
-        self.assertEqual(set(jobs), {"plan", "verify", *ci.LANES})
+        self.assertEqual(set(jobs), {"plan", "verify", *ci.LANES, *PREPARES})
+
+    def test_a_lane_whose_preparation_failed_is_skipped_and_verify_refuses_it(self):
+        jobs = workflow_jobs("pr.yml")
+        self.assertEqual(jobs["web-e2e"]["needs"], ["plan", "web-build"])
+        # No status function in its condition, so a failed or cancelled build skips it.
+        self.assertNotRegex(jobs["web-e2e"]["if"], r"(always|cancelled|failure)\(")
+        self.assertEqual(jobs["repeat"]["needs"], ["plan", "web-build", "repeat-count"])
+        condition = re.sub(r"^\$\{\{|\}\}$", "", jobs["repeat"]["if"]).strip()
+
+        def runs(count, build, lanes='["repeat"]', cancelled=False):
+            code = condition.replace("fromJSON(needs.plan.outputs.lanes)", repr(json.loads(lanes)))
+            code = code.replace("needs.repeat-count.result", repr(count)).replace("needs.web-build.result", repr(build))
+            code = re.sub(r"fromJSON\('([^']+)'\)", r"\1", code).replace("!cancelled()", repr(not cancelled)).replace("&&", "and")
+            return eval(code, {"__builtins__": {}, "contains": lambda held, one: one in held})
+
+        # A changed Rust or unit test plans no web lane, so its build is skipped.
+        for build in ("success", "skipped"):
+            self.assertTrue(runs("success", build))
+        for count, build in (("failure", "success"), ("skipped", "success"), ("success", "failure"), ("success", "cancelled")):
+            with self.subTest(count=count, build=build):
+                self.assertFalse(runs(count, build))
+        self.assertFalse(runs("success", "success", lanes='["policy"]'))
+        self.assertFalse(runs("success", "success", cancelled=True))
+        for lane in PREPARES.values():
+            with self.subTest(lane=lane), self.assertRaisesRegex(ValueError, f"{lane}: planned, expected success, got skipped"):
+                result = plan("web/e2e/new-tab.spec.ts")
+                ci.aggregate(needs_for(result, **{lane.replace("-", "_"): "skipped"}))
+
+    def test_every_plan_that_repeats_a_web_spec_builds_what_it_runs_on(self):
+        # `web-build` runs with the `web-e2e` lane, and the repeat of a changed spec has no build of its own.
+        for path in ("web/e2e/new-tab.spec.ts", "web/e2e/wait-memory.spec.ts"):
+            for status in ("A", "M"):
+                result = plan(path, status=status)
+                self.assertTrue(result["repeat"]["web"])
+                self.assertIn("web-e2e", result["lanes"])
+        lane = workflow_jobs("pr.yml")
+        self.assertEqual(lane["web-build"]["with"], {"lane": "linux", "runner": "ubuntu-latest", "shards": 0})
+        for job in ("web-e2e", "repeat"):
+            self.assertEqual(lane[job]["with"]["built-by"], lane["web-build"]["with"]["lane"])
+
+    # The checks each lane of a pull request runs, by the words of their
+    # commands. A lane split over more runners, or handed another job's build,
+    # keeps every one of them: this list was read from `pr.yml` before its
+    # lanes were split on 2026-12-23, and a check leaves it only with a reason.
+    CHECKS = {
+        "policy": [
+            "scripts/run-script-tests.py", "check-harness-ignore-anchor.sh", "check-capability-readers-off-lock.sh",
+            "check-no-workstation-identity.sh", "check-worktree-removal-boundary.sh", "check-core-touches-no-machine.py",
+            "check-iroh-stays-behind-the-seam.py", "check-code-host-seam.py", "check-timed-waits.py --base HEAD^1",
+            "check-ai-prompt-language.py", "check-agent-screen-rules.py --base HEAD^1", "check-device-kits-single-source.py",
+            "check-agent-folders.sh", "-names.py", "check-docs.py", "check-retired-spellings.py",
+            "check-shell-structure.py", "check-no-attribution.py --range", "check-pr-screenshots.py --pr-body",
+        ],
+        "checks": ["verify-web.sh web build", "verify-web.sh web lint", "verify-web.sh web test", "verify-web.sh desktop typecheck",
+                   "verify-web.sh desktop lint", "verify-web.sh desktop test", "verify-web.sh mobile test"],
+        "rust": [
+            "nextest-archive", "--partition 'slice:", "the_remote_command_starts_the_script_in_every_login_shell",
+            "test(/^shell_integration::real_shell_tests::/)", "test(/^engine::own::shell_line::real_shell_tests::/)",
+            "test(/^engine::contract::/)", "every_command_line_parses_on_the_oldest_gh_hide_supports",
+            "every_command_line_parses_on_the_oldest_glab_hide_supports", "verify-cargo.sh hakari", "verify-cargo.sh deny",
+            "verify-cargo.sh lint", "verify-cargo.sh fmt-check", "verify-cargo.sh clippy",
+        ],
+        "web-e2e": ["e2e-shard.py split", "e2e-shard.py check", 'verify-web.sh web "$action"', "ci-flaky-report.py --suite web"],
+        "repeat": ["ci-repeat.py web-known-flaky", "ci-repeat.py units-plan", "ci-repeat.py rust-plan", "ci-repeat.py choose",
+                   'verify-web.sh web "$action"', "ci-repeat.py total", 'verify-web.sh "$package" test --retry=0',
+                   "--retries 0 --stress-count", "check-stress-report.py", "ci-repeat.py verdict"],
+        "docs": ["scripts/docs/check-all.mjs --ci"],
+        "android": ["testDebugUnitTest assembleDebug"],
+    }
+
+    def test_each_kind_of_change_still_runs_every_check_it_ran(self):
+        jobs = workflow_jobs("pr.yml")
+        for path, lanes in {
+            "docs/TESTING.md": {"policy"},
+            "web/src/Overview.tsx": {"policy", "checks", "docs", "web-e2e"},
+            "web/e2e/new-tab.spec.ts": {"policy", "checks", "web-e2e", "repeat"},
+            "web/src/searchDetail.test.ts": {"policy", "checks", "web-e2e", "repeat"},
+            "hide-core/src/lib.rs": {"policy", "rust", "web-e2e"},
+            "hided/tests/it/handshake.rs": {"policy", "rust", "web-e2e", "repeat"},
+            "desktop/src/main/index.ts": {"policy", "checks"},
+            "mobile/android/app/build.gradle": {"policy", "checks", "android"},
+            "site/src/pages/index.astro": {"policy", "docs"},
+            "scripts/verify-web.sh": {"policy", "rust", "checks", "docs", "android", "web-e2e"},
+            ".github/workflows/pr.yml": set(self.CHECKS),
+        }.items():
+            with self.subTest(path=path):
+                planned = set(plan(path)["lanes"])
+                self.assertEqual(planned & set(self.CHECKS), lanes)
+        for lane, checks in self.CHECKS.items():
+            ran = [line for job in [lane, *(job for job, prepared in PREPARES.items() if prepared == lane)]
+                   for line in commands(jobs[job])]
+            for check in checks:
+                with self.subTest(lane=lane, check=check):
+                    self.assertTrue(any(check in line for line in ran), f"no job of {lane} runs {check}")
+
+    def test_policy_installs_the_toolchain_before_the_script_tests_run_beside_each_other(self):
+        steps = workflow_jobs("pr.yml")["policy"]["steps"]
+        runs = [step.get("run") for step in steps]
+        installed, suite = runs.index("rustc --version"), runs.index("python3 scripts/run-script-tests.py")
+        self.assertLess(installed, suite)
+        # Wherever the suite runs, the install ran.
+        self.assertEqual(steps[installed]["if"], steps[suite]["if"])
+
+    def test_the_parts_of_the_split_lanes_leave_no_step_out(self):
+        checks = workflow_jobs("pr.yml")["checks"]
+        parts = checks["strategy"]["matrix"]["part"]
+        named = [re.findall(r"matrix\.part == '([^']+)'", step.get("if", "")) for step in checks["steps"]]
+        # Each verification step belongs to one part that runs, and each part has a step.
+        for step, part in zip(checks["steps"], named):
+            if re.search(r"verify-web\.sh (web|desktop|mobile) ", step.get("run") or ""):
+                with self.subTest(step=step.get("name")):
+                    self.assertEqual(len(part), 1)
+                    self.assertIn(part[0], parts)
+        self.assertEqual({part for found in named for part in found}, set(parts))
+        # The web lane's matrix has an entry for every shard count a caller asks for.
+        lists = re.search(r"fromJSON\('(\[\[\].*\]\])'\)", workflow_jobs("web-e2e.yml")["e2e"]["strategy"]["matrix"]["shard"]).group(1)
+        for count, shards in enumerate(json.loads(lists)):
+            self.assertEqual(shards, list(range(1, count + 1)))
+        most = max(workflow_jobs("pr.yml")["web-e2e"]["with"]["shards"], ci.ci_repeat.WEB_MAX_SHARDS)
+        self.assertLessEqual(most, len(json.loads(lists)) - 1)
+
+    def runners(self, result):
+        """The most runners the pull request run `result` plans holds at once."""
+        lanes, repeated = result["lanes"], result["repeat"]
+        blocks, jobs = pr_jobs(), workflow_jobs("pr.yml")
+        chosen = {name: job for name, job in jobs.items()
+                  if name in lanes or PREPARES.get(name) in lanes}
+        held = {}
+        for name, job in chosen.items():
+            held[name] = runner_jobs(blocks[name])
+            if job.get("uses") == "./.github/workflows/rust.yml":
+                called = workflow_jobs("rust.yml")
+                held[name] = widest(called, {one: len(body.get("strategy", {}).get("matrix", {}).get("shard", [None]))
+                                             for one, body in called.items()})
+            elif job.get("uses") == "./.github/workflows/repeat-run.yml":
+                # Each leg runs only for what changed, the web specs on every
+                # shard a plan may take; the verdict waits for them all.
+                held[name] = widest(workflow_jobs("repeat-run.yml"),
+                                    {"web": ci.ci_repeat.WEB_MAX_SHARDS if repeated["web"] else 0,
+                                     "units": bool(repeated["units"]), "rust": bool(repeated["rust"] + repeated["rust_sources"]),
+                                     "verdict": 1})
+        for job in chosen.values():
+            needs = job.get("needs", [])
+            job["needs"] = [one for one in ([needs] if isinstance(needs, str) else needs) if one in chosen]
+        return widest(chosen, held)
+
+    def test_two_common_pull_requests_and_a_merge_group_run_at_once_inside_the_organizations_limit(self):
+        # Every pull request together shares the organization's jobs at once
+        # (docs/testing/lanes.md, "How many jobs a run starts"), so the shards
+        # that shorten one run must leave another, and a merge group, its place.
+        guide = (ROOT / "docs/testing/runners-and-shards.md").read_text(encoding="utf-8")
+        limit = int(re.search(r"The organization runs (\d+) jobs at once", guide).group(1))
+        for path, most in (("docs/TESTING.md", 1), ("web/src/Overview.tsx", 20), ("web/e2e/new-tab.spec.ts", 27),
+                           ("hide-core/src/lib.rs", 29), ("hided/src/lib.rs", 30)):
+            with self.subTest(path=path):
+                self.assertEqual(self.runners(pr_plan(path)), most)
+                self.assertLessEqual(2 * most, limit)
+        group = self.runners({"lanes": ci.MERGE_GROUP_LANES, "repeat": ci.NO_REPEAT})
+        self.assertLessEqual(self.runners(pr_plan("hide-core/src/lib.rs")) + self.runners(pr_plan("web/src/Overview.tsx")) + group, limit)
 
     def test_the_nightly_runs_each_macos_check_once(self):
         nightly = (ROOT / ".github/workflows/nightly.yml").read_text()
@@ -1283,7 +1482,7 @@ class Workflows(unittest.TestCase):
     def test_the_most_a_pull_request_starts_is_the_count_testing_md_states(self):
         jobs = pr_jobs()
         # A merge group's own two checks never run on a pull request.
-        most = 2 + sum(runner_jobs(jobs[lane]) for lane in ci.PATH_LANES)
+        most = 2 + sum(runner_jobs(jobs[job]) for job in (*ci.PATH_LANES, *PREPARES))
         # The 2026-10-05 run started 23 jobs. Since then the macOS desktop
         # suite's second shard and the fifth and sixth web shards were added
         # because the suites outgrew their shards' step caps, which a smaller
@@ -1336,7 +1535,13 @@ class Workflows(unittest.TestCase):
         # pull request that changes a spec no longer waits on one runner
         # repeating it for up to 91 minutes (docs/TESTING.md, "The repeat lane").
         # The macOS desktop lane's two builds (see above) are two of the 81.
-        self.assertLessEqual(most, 81, "a run starts more jobs than the suites and native SDK contracts need")
+        # To end a common run inside 13 minutes, not 20 (2026-12-23): the web
+        # lane's nine shards became sixteen, the Rust lane's three became five
+        # with the tests that need a prepared holder on a runner of their own,
+        # and the web unit suite left the other web checks, eleven more in all.
+        # The repeat of changed specs gave its two builds back, since it runs
+        # on the suite's, and may take two more shards (from 81 to 92).
+        self.assertLessEqual(most, 92, "a run starts more jobs than the suites and native SDK contracts need")
         testing = (ROOT / "docs/testing/lanes.md").read_text()
         self.assertIn(f"starts at most {most} jobs", testing)
 
@@ -1354,8 +1559,8 @@ class RustLane(unittest.TestCase):
         self.lane = yaml.safe_load((ROOT / ".github/workflows/rust.yml").read_text())
         self.jobs = self.lane["jobs"]
 
-    def test_the_build_three_shards_and_the_lint_each_run_or_fail_the_call(self):
-        self.assertEqual(set(self.jobs), {"build", "tests", "lint"})
+    def test_the_build_its_shards_the_prepared_tests_and_the_lint_each_run_or_fail_the_call(self):
+        self.assertEqual(set(self.jobs), {"build", "tests", "prepared", "lint"})
         for name, job in self.jobs.items():
             with self.subTest(job=name):
                 # A job-level condition could skip it while the call passes.
@@ -1363,14 +1568,52 @@ class RustLane(unittest.TestCase):
                 self.assertFalse(job.get("continue-on-error", False))
         # A shard is skipped only when the build failed or was cancelled,
         # which fails the call.
-        self.assertEqual(self.jobs["tests"]["needs"], "build")
+        for name in ("tests", "prepared"):
+            self.assertEqual(self.jobs[name]["needs"], "build")
         self.assertNotIn("needs", self.jobs["build"])
         self.assertNotIn("needs", self.jobs["lint"])
         strategy = self.jobs["tests"]["strategy"]
-        self.assertEqual(strategy["matrix"], {"shard": [1, 2, 3]})
+        self.assertEqual(strategy["matrix"], {"shard": [1, 2, 3, 4, 5]})
         self.assertFalse(strategy["fail-fast"])
         run = next(step["run"] for step in self.jobs["tests"]["steps"] if "--archive-file" in step.get("run", ""))
-        self.assertIn("--partition 'slice:${{ matrix.shard }}/3'", run)
+        self.assertIn("--partition 'slice:${{ matrix.shard }}/5'", run)
+
+    def test_every_prepared_step_finds_its_tests_on_every_plan_that_runs_it(self):
+        # nextest fails a filter that selects nothing, and one that named a
+        # crate the plan did not pack would stop that crate's tests from
+        # running: a run from the archive names only crates the plan packs,
+        # and any other crate's tests are compiled where they run.
+        steps = [step for step in self.jobs["prepared"]["steps"] if "verify-cargo.sh nextest" in step.get("run", "")]
+        self.assertEqual(len(steps), 3)
+        ran = {}
+        for path in ("hide-core/src/waits.rs", "hide-node/src/ssh/host.rs", "hide-host/src/gh.rs", "hide-platform/src/fs.rs",
+                     "hided/src/lib.rs", "hide-holder/src/holder.rs", "scripts/verify-cargo.sh"):
+            result = plan(path)
+            packed = set(result["rust_packages"])
+            for step in steps:
+                condition = re.sub(r"^\$\{\{|\}\}$", "", step["if"]).strip()
+                code = condition.replace("!cancelled()", "True").replace("steps.fetch.outcome == 'success'", "True")
+                code = code.replace("env.FULL == 'true'", repr(result["full"])).replace("fromJSON(env.PACKAGES)", repr(sorted(packed)))
+                if not eval(code.replace("&&", "and").replace("||", "or"), {"__builtins__": {}, "contains": lambda held, one: one in held}):
+                    continue
+                for line in step["run"].splitlines():
+                    if "verify-cargo.sh nextest" not in line or line.lstrip().startswith("#"):
+                        continue
+                    self.assertIn("--run-ignored only", line)
+                    with self.subTest(path=path, line=line.strip()[:140]):
+                        if "--archive-file" in line:
+                            named = set(re.findall(r"binary_id\(([a-z-]+)\)", line))
+                            self.assertTrue(named)
+                            self.assertLessEqual(named, packed)
+                            self.assertNotRegex(line, r" -p | --lib")
+                        else:
+                            named = set(re.findall(r" -p ([a-z-]+)", line))
+                            self.assertTrue(named)
+                    ran.setdefault(path, set()).update(named)
+        # What each plan ran before the job was split from the build.
+        every = {"hide-core", "hide-node", "hide-host"}
+        self.assertEqual(ran, {path: every for path in ("hide-core/src/waits.rs", "hide-node/src/ssh/host.rs", "hide-host/src/gh.rs",
+                                                        "hide-platform/src/fs.rs", "scripts/verify-cargo.sh")})
 
     def test_the_call_passes_the_plan_and_ignores_no_failure(self):
         call = yaml.safe_load((ROOT / ".github/workflows/pr.yml").read_text())["jobs"]["rust"]

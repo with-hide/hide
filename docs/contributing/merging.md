@@ -61,7 +61,7 @@ The queue is the ruleset `main merge queue` (merge commits, all groups green, up
 The repository allows auto-merge because `gh pr merge` adds a pull request to a queue through GitHub's auto-merge request; with it off, the command fails with "Auto merge is not allowed for this repository" and adds nothing.
 It was first turned on 2026-10-05 with every lane on each group and turned off the next day: with the organization's 20 concurrent jobs then, a pull request waited a median 47.6 minutes from ready to merged, of which 12.6 were its own runs.
 In its place a script ran the same checks as a group runs now on the lead's Mac, one at a time under a shared lock, about five minutes each.
-The organization's plan now runs 60 jobs at once; from 2026-11-02 to 2026-11-05 a Linux or Windows job waited a median of no time and 0.8 minutes at the 90th percentile, and a green pull request waited a median 11 and a 90th-percentile 70 minutes for the lead to merge it.
+The organization's plan runs more jobs at once since then ([the limit](../testing/runners-and-shards.md#where-the-macos-runners-went)); from 2026-11-02 to 2026-11-05 a Linux or Windows job waited a median of no time and 0.8 minutes at the 90th percentile, and a green pull request waited a median 11 and a 90th-percentile 70 minutes for the lead to merge it.
 A trial on 2026-11-05 merged one queued pull request 5 minutes 20 seconds after it was added, refused one of three added together for importing a value one merged ahead had removed, and merged the other two 7 minutes 15 seconds after they were added.
 
 The check does not prove a behavior that only the two changes together break, which only the unit and end-to-end suites would see.
