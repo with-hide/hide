@@ -1206,7 +1206,11 @@ describe("a bot's lasting conversation", () => {
       rows = [row(7, "첫 장면")];
       side = { items: [bot(2, "세션을 열게요"), { kind: "job", id: 3, job_id: "job" } as unknown as DeskItem], spawned: [{ job_id: "job", pane_id: null, card }], cards: [card] };
       vi.spyOn(document, "hasFocus").mockReturnValue(true);
-      vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 10, left: 0, right: 10, width: 10, height: 10, x: 0, y: 0 } as DOMRect);
+      // Only the card and the box it stands in have a size: a message's own text measured would ask jsdom for text rects.
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const size = this.dataset.deskJobId !== undefined || this.dataset.deskThreadScroll !== undefined ? 10 : 0;
+        return { top: 0, bottom: size, left: 0, right: size, width: size, height: size, x: 0, y: 0 } as DOMRect;
+      });
       const frame = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
       const marked = () => events.filter((event) => event.kind === "desk_job_read").length;
       await openOn("a");
