@@ -216,6 +216,15 @@ pub(crate) enum ThreadStopped {
     Failed,
 }
 
+/// What ■ took back that the agent still remembers.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct TookBack {
+    /// The agent's session that holds the messages.
+    pub session: String,
+    /// How each begins, oldest first, which says which one is meant.
+    pub words: Vec<String>,
+}
+
 /// One thread in the index: every fact its state, counts, unread and row are
 /// read from, so no rule needs its body.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -251,10 +260,10 @@ pub(crate) struct ThreadLine {
     pub head_is_start: bool,
     #[serde(skip)]
     pub moving: bool,
-    /// The agent's session that holds a message ■ took back to its box: the
-    /// next one that goes there says so (`desk_with_taken_back`).
+    /// The messages ■ took back to its box that the agent's session holds:
+    /// the next one that goes there says so (`desk_with_taken_back`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub taken_back: Option<String>,
+    pub took_back: Option<TookBack>,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -742,7 +751,7 @@ impl ThreadLine {
             reporting: false,
             head_is_start: false,
             moving: false,
-            taken_back: None,
+            took_back: None,
             head_item: None,
             at_ms,
             last_at_ms: at_ms,

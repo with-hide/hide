@@ -3778,7 +3778,7 @@ mod tests {
             reporting: false,
             head_is_start: false,
             moving: false,
-            taken_back: None,
+            took_back: None,
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,

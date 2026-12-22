@@ -350,6 +350,8 @@ fn a_stop_right_after_a_delivery_gives_back_the_delivered_message_alone() {
     for held in [true, false] {
         let root = tempfile::tempdir().unwrap();
         let mut bot = bot(root.path(), true);
+        bot.runtime
+            .test_seat_report(SeatReport::Prompted { tag: bot.turn.tag });
         bot.says("전부 돌릴게요.");
         bot.deliver().unwrap();
         bot.answered(Steered::Taken);
@@ -374,6 +376,13 @@ fn a_stop_right_after_a_delivery_gives_back_the_delivered_message_alone() {
         let kept: &[&str] = if held { &[] } else { &["둘째"] };
         assert_eq!(bot.users(), kept);
         assert!(bot.prompts().is_empty());
+        // The agent is told which one went, not "the last": the message that
+        // began the turn still stands.
+        let go_on = json!({"send": {"thread": 1, "text": "계속해"}});
+        call(&mut bot.runtime, go_on).unwrap();
+        let next = bot.prompts().remove(0);
+        assert_eq!(next.contains("\"둘째\""), held, "{next}");
+        assert!(!next.contains("먼저") && next.ends_with("계속해"), "{next}");
     }
 }
 

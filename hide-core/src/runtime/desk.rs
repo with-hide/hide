@@ -4239,10 +4239,10 @@ impl Runtime {
             && turn.kind == hide_desk::commands::Kind::Message
             && (state == DeskReplyState::Done || turn.answer.written() > 0 || turn.acted())
             && let Some(line) = self.desk.threads.line_mut(thread)
-            && line.taken_back == session
+            && line.took_back.as_ref().map(|took| &took.session) == session.as_ref()
         {
             // The agent took this turn's prompt, and the word with it.
-            line.taken_back = None;
+            line.took_back = None;
         }
         let talked = talk::Talked {
             talking: turn.talking.take(),
