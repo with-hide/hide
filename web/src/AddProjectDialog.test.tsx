@@ -109,7 +109,7 @@ it("asks once about a folder outside home and sends it again with the confirmati
   await again.unmount();
 });
 
-// with-hide/hide#3420: another add, an agent's or another window's, landing while the question stands closed the dialog.
+// with-hide/hide issue 3420: another add, an agent's or another window's, landing while the question stands closed the dialog.
 it("keeps the question about a folder when another project is added meanwhile", async () => {
   const picked = "/Volumes/Work/app";
   window.hideHost = { kind: "electron", platform: "darwin", pickFolder: vi.fn(async () => picked) } as never;
