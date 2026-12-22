@@ -2,6 +2,7 @@ import type { Catalog, Catalogs } from "../schema";
 
 export const shellEnglish = {
   "sidebar.terminalTab": "Terminal",
+  "sidebar.terminalTabNumbered": "Terminal {{number}}",
   "sidebar.tabAgents_one": "{{name}}, {{count}} agent",
   "sidebar.tabAgents_other": "{{name}}, {{count}} agents",
   "sidebar.resolvedHint": "Resolved · {{label}}",
@@ -225,6 +226,7 @@ export const shellEnglish = {
 
 const ko = {
   "sidebar.terminalTab": "터미널",
+  "sidebar.terminalTabNumbered": "터미널 {{number}}",
   "sidebar.tabAgents_one": "{{name}}, 에이전트 {{count}}개",
   "sidebar.tabAgents_other": "{{name}}, 에이전트 {{count}}개",
   "sidebar.resolvedHint": "해결됨 · {{label}}",
@@ -448,6 +450,7 @@ const ko = {
 
 const zhCN = {
   "sidebar.terminalTab": "终端",
+  "sidebar.terminalTabNumbered": "终端 {{number}}",
   "sidebar.tabAgents_one": "{{name}}，{{count}} 个智能体",
   "sidebar.tabAgents_other": "{{name}}，{{count}} 个智能体",
   "sidebar.resolvedHint": "已解决 · {{label}}",
@@ -671,6 +674,7 @@ const zhCN = {
 
 const ja = {
   "sidebar.terminalTab": "ターミナル",
+  "sidebar.terminalTabNumbered": "ターミナル {{number}}",
   "sidebar.tabAgents_one": "{{name}}、エージェント {{count}}件",
   "sidebar.tabAgents_other": "{{name}}、エージェント {{count}}件",
   "sidebar.resolvedHint": "解決済み · {{label}}",

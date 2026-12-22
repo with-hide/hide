@@ -32,10 +32,10 @@ export function GroupTabsScene({ params }: { params: URLSearchParams }) {
     const ungrouped = { ...review, id: "hide:main:t4", sidebar: { number: 4, manual_name: null, named_by_operator: false }, panes: review.panes.slice(1) };
     review.panes = review.panes.slice(0, 1);
     checkout.tabs.push(ungrouped);
-    // Two tabs holding only terminals: one whose shell waits, one running a server (docs/ui-behavior/sidebar.md, the terminal tab line).
+    // Three tabs holding only terminals: two whose shells wait, numbered from the second, and one running a server (docs/ui-behavior/sidebar.md, the terminal tab line).
     if (state === "terminal") {
       const terminal = (id: string, number: number, program: string | null): Tab => ({ ...review, id, label: program ?? `Tab ${number}`, agent: null, panes: [{ ...review.panes[0]!, id: `${id}:pane` }], sidebar: { number, manual_name: null, named_by_operator: false, focused_pane_id: `${id}:pane`, program } });
-      checkout.tabs.push(terminal("hide:main:t5", 5, null), terminal("hide:main:t6", 6, "node"));
+      checkout.tabs.push(terminal("hide:main:t5", 5, null), terminal("hide:main:t6", 6, "node"), terminal("hide:main:t7", 7, null));
     }
     const plain = state === "plain" || state === "plain-start" || state === "terminal";
     const draft = state === "tab" || state === "narrow" || state === "plain-start";

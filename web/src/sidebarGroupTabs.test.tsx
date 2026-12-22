@@ -127,7 +127,7 @@ it("draws a bot's group under the operator's own tabs with no ungrouped header, 
   }
 });
 
-it("names a terminal tab by what its focused pane runs, and Terminal while its shell waits", async () => {
+it("names a terminal tab by what its focused pane runs, and Terminal, numbered from the second, while its shell waits", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const tokens = (JSON.parse(tokensText) as { tokens: Record<string, { value: number }> }).tokens;
@@ -135,7 +135,7 @@ it("names a terminal tab by what its focused pane runs, and Terminal while its s
   for (const name of sizes) document.documentElement.style.setProperty(name, `${tokens[name]?.value}px`);
   const local: Device = { id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() };
   const terminal = (id: string, program: string | null): Tab => ({ id, workspace_id: "project", checkout_id: "checkout", label: program ?? "Tab 1", empty: false, delegated: false, panes: [{ id: `${id}-pane` }], sidebar: { manual_name: null, number: 1, named_by_operator: false, focused_pane_id: `${id}-pane`, program } } as Tab);
-  const checkout: Checkout = { id: "checkout", workspace_id: "project", path: "/fixture", label: "Fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "idle", strip: [], next_tab_label: "Tab 3", tabs: [terminal("idle", null), terminal("server", "node")], agent_scope: emptyScope(), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["idle", "server"] }] } };
+  const checkout: Checkout = { id: "checkout", workspace_id: "project", path: "/fixture", label: "Fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "idle", strip: [], next_tab_label: "Tab 3", tabs: [terminal("idle", null), terminal("server", "node"), terminal("second", null)], agent_scope: emptyScope(), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["idle", "server", "second"] }] } };
   const workspace: Workspace = { id: "project", label: "Fixture", path: "/fixture", device_id: "local", registered: true, temporary: false, pinned: false, is_git: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] };
   const shell = useShellStore.getState(), ui = useUiStore.getState();
   const container = document.createElement("div"); document.body.append(container); const root = createRoot(container);
@@ -148,6 +148,7 @@ it("names a terminal tab by what its focused pane runs, and Terminal while its s
     expect(line("idle")?.hasAttribute("data-sidebar-tab-program")).toBe(false);
     expect(line("server")?.textContent).toBe("node");
     expect(line("server")?.getAttribute("data-sidebar-tab-program")).toBe("node");
+    expect(line("second")?.textContent).toBe("Terminal 2");
   } finally {
     await act(async () => root.unmount()); container.remove();
     useShellStore.setState(shell, true); useUiStore.setState(ui, true); vi.unstubAllGlobals();
