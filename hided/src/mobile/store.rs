@@ -260,10 +260,26 @@ impl PhoneRecord {
     }
 }
 
+/// A phone this computer let go that has not heard it yet
+/// (`Phones::owes_goodbye`): no name, address or push registration, only
+/// what recognises its credential when it dials again.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct EndedPhone {
+    pub id: String,
+    /// The hash its record held. `None` stands for phones an older build let
+    /// go without keeping any, whose number nobody knows.
+    pub credential_sha256: Option<String>,
+    pub ended_at_ms: u64,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct PhonesFile {
     #[serde(default)]
     pub phones: Vec<PhoneRecord>,
+    /// The phones let go and not told yet. Absent from a file an older build
+    /// wrote, which reads past it and drops it with its next write.
+    #[serde(default)]
+    pub ended: Option<Vec<EndedPhone>>,
 }
 
 pub fn settings_path(state_dir: &Path) -> PathBuf {
@@ -382,6 +398,7 @@ mod tests {
                 opens_list: false,
                 reads_notice_state: false,
             }],
+            ended: None,
         };
         write(&path, &file).unwrap();
         assert!(hide_platform::fs::private::is_private(&path).unwrap());

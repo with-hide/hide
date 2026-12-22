@@ -325,6 +325,9 @@ struct Inner {
     relay_link: Option<relay::Link>,
     /// Renderer connections with Settings › Devices open.
     observers: HashSet<u64>,
+    /// The connections a revoke's refusal was just sent on, with their phone:
+    /// the phone closes its own socket once it read that (`peer_left`).
+    telling: HashMap<u64, String>,
     /// Notices for an iOS app phone that found no relay link, kept until one is up (`Held`).
     held: HashMap<String, VecDeque<Held>>,
     /// Which waiting root's notice is current (`LiveNotices`).
@@ -399,14 +402,19 @@ impl Inner {
         network && self.phone_roads_needed()
     }
 
-    /// Whether the relay socket is needed: phone roads or live bot demand.
+    /// Whether the relay socket is needed: phone roads, live bot demand, or a
+    /// phone that was let go and has not heard it, which only a refusal over
+    /// the link can tell (`Phones::owes_goodbye`). That last one opens no
+    /// direct door and keeps no program running.
     /// Keys are prepared for this demand even before networking is enabled.
     fn relay_socket_needed(
         &self,
         bot_relay_demand: &hide_core::access::BotRelayDemand,
         now_ms: u64,
     ) -> bool {
-        self.phone_roads_needed() || bot_relay_demand.is_live(now_ms)
+        self.phone_roads_needed()
+            || bot_relay_demand.is_live(now_ms)
+            || self.phones.owes_goodbye(now_ms)
     }
 
     /// Whether the relay socket runs for that demand on this host.
@@ -759,6 +767,7 @@ impl Mobile {
                 }));
             }
         }
+        phones.owe_older_goodbyes(settings.relay_keys.is_some(), now_ms());
         let push_mode = settings.push_mode;
         let bot_relay_demand = config.core.bot_relay_demand();
         let look_budget = look_budget::LookBudget::load(store::views_path(&config.state_dir));
@@ -779,6 +788,7 @@ impl Mobile {
                 relay_keys: None,
                 relay_link: None,
                 observers: HashSet::new(),
+                telling: HashMap::new(),
                 held: HashMap::new(),
                 live: LiveNotices::default(),
                 notices: crate::notifier::Notifier::new(crate::notifier::Rung::load(
@@ -1797,9 +1807,10 @@ impl Mobile {
             .values()
             .map(|phone| phone.phone_id.clone())
             .collect();
-        let revoked = {
+        let (revoked, waited) = {
             let mut inner = self.lock();
-            inner.phones.sweep(now_ms(), &connected)
+            let revoked = inner.phones.sweep(now_ms(), &connected);
+            (revoked, inner.phones.drop_late_goodbyes(now_ms()))
         };
         for phone in &revoked {
             hide_core::diagnostic!(json!({
@@ -1807,7 +1818,7 @@ impl Mobile {
                 "reason": "inactive_7_days", "had_subscription": phone.reachable(),
             }));
         }
-        if !revoked.is_empty() {
+        if !revoked.is_empty() || waited {
             self.roads_changed();
             self.publish();
         }
@@ -1977,7 +1988,7 @@ impl Mobile {
             let mut inner = self.lock();
             inner.inputs.remove(phone_id);
             inner.held.remove(phone_id);
-            let removed = inner.phones.revoke(phone_id);
+            let removed = inner.phones.revoke(phone_id, now_ms());
             if removed.is_some() {
                 inner
                     .notices
@@ -2092,6 +2103,40 @@ impl Mobile {
         }
     }
 
+    /// A phone that dialed with `credential` was refused as revoked, so it
+    /// knows. The relay link may have waited for that alone, and ends once
+    /// this connection closes (`relay::serve_link`).
+    pub(super) fn refused_as_revoked(&self, credential: &str) {
+        let heard = self.lock().phones.refused_credential(credential);
+        self.goodbye_heard(heard);
+    }
+
+    /// A phone revoked while connected is being told on `connection`.
+    pub(super) fn telling(&self, connection: u64, phone_id: &str) {
+        self.lock().telling.insert(connection, phone_id.to_owned());
+    }
+
+    /// The phone's end of `connection` closed. After a revoke's refusal that
+    /// is the phone having read it; a phone that reads nothing (its app
+    /// suspended) leaves the connection open and is told when it dials next.
+    pub(super) fn peer_left(&self, connection: u64) {
+        let heard = {
+            let mut inner = self.lock();
+            let phone = inner.telling.remove(&connection);
+            phone.is_some_and(|phone| inner.phones.heard_goodbye(&phone))
+        };
+        self.goodbye_heard(heard);
+    }
+
+    fn goodbye_heard(&self, heard: bool) {
+        if heard {
+            hide_core::diagnostic!(json!({
+                "component": "mobile_phone", "kind": "phone.revoke_heard",
+            }));
+            self.roads_changed();
+        }
+    }
+
     pub fn phone(&self, id: &str) -> Option<PhoneRecord> {
         self.lock().phones.get(id).cloned()
     }
@@ -2142,6 +2187,7 @@ impl Mobile {
         // The files a phone uploaded that no reply committed go with its
         // connection, as a desktop window's do.
         self.config.attachments.release(connection);
+        self.lock().telling.remove(&connection);
         let removed = self.live().remove(&connection);
         if removed
             .as_ref()

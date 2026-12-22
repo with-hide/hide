@@ -384,18 +384,40 @@ pub(super) fn refusal_logged(kind: &str, phone_id: Option<&str>, reason: &str) {
     }));
 }
 
-async fn refuse(socket: &mut Socket, reason: &str) {
+/// Sends why the phone is refused; false when it could not leave.
+async fn refuse(socket: &mut Socket, reason: &str) -> bool {
     let refusal = json!({"type": "refused", "reason": reason});
-    let _ = tokio::time::timeout(SEND_LIMIT, async {
-        let _ = send_frame(socket, &refusal, "unadmitted").await;
+    tokio::time::timeout(SEND_LIMIT, async {
+        let sent = send_frame(socket, &refusal, "unadmitted").await;
         let _ = socket
             .send(Message::Close(Some(CloseFrame {
                 code: CLOSE_REFUSED,
                 reason: reason.to_owned().into(),
             })))
             .await;
+        sent
     })
-    .await;
+    .await
+    .unwrap_or(false)
+}
+
+/// How long a phone revoked while connected has to close its end, which every
+/// phone app does as it reads the refusal.
+const READ_REFUSAL_LIMIT: Duration = Duration::from_secs(3);
+
+/// Whether the phone closed its end within `READ_REFUSAL_LIMIT`; what it
+/// still says is read past, since it is let in no more.
+async fn left(socket: &mut Socket) -> bool {
+    tokio::time::timeout(READ_REFUSAL_LIMIT, async {
+        while let Some(said) = socket.recv().await {
+            if said.is_err() {
+                return false;
+            }
+        }
+        true
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Whether a first frame is a phone's.
@@ -1385,7 +1407,9 @@ pub(super) async fn serve_socket(
             Ok(phone) => (phone, None),
             Err(reason) => {
                 refusal_logged("phone.refused", None, reason);
-                refuse(&mut socket, reason).await;
+                if refuse(&mut socket, reason).await {
+                    mobile.refused_as_revoked(token);
+                }
                 return;
             }
         }
@@ -1405,7 +1429,10 @@ pub(super) async fn serve_socket(
     }
     let _registration = Registration(Arc::clone(&mobile), connection);
     if let Err(reason) = mobile.still_admitted(&phone.id) {
-        refuse(&mut socket, reason).await;
+        mobile.telling(connection, &phone.id);
+        if refuse(&mut socket, reason).await {
+            mobile.peer_left(connection);
+        }
         return;
     }
     let asked = Asked::of(&first);
@@ -1632,8 +1659,16 @@ async fn run(
         tokio::select! {
             biased;
             _ = close.notified() => {
-                let reason = if mobile.phone(phone_id).is_some() { "mobile_off" } else { "revoked" };
-                refuse(socket, reason).await;
+                if mobile.phone(phone_id).is_some() {
+                    refuse(socket, "mobile_off").await;
+                    return;
+                }
+                mobile.telling(connection, phone_id);
+                // The phone closes once it read why, which the relay link says
+                // (`peer_left`, ending this task) and the direct door shows here.
+                if refuse(socket, "revoked").await && left(socket).await {
+                    mobile.peer_left(connection);
+                }
                 return;
             }
             incoming = socket.recv() => {

@@ -389,8 +389,14 @@ async fn relay_pairs_encrypts_reconnects_revokes_and_stops() {
         json!({"phone_id":paired["phone_id"]}),
     )
     .await;
-    closed(&mut device, 1).await;
-    // With no phone left and no QR asked for, the relay link goes.
+    // The phone reads why and closes its end, as its app does.
+    assert_eq!(
+        receive(&mut device, &mut second, "refused").await["reason"],
+        "revoked"
+    );
+    control(&mut device, ServerMessage::PeerLeft { connection: 1 }).await;
+    // With no phone left to let in or to tell and no QR asked for, the relay
+    // link goes.
     state(&mut shell, |s| s["relay"]["state"] == "off").await;
     assert!(matches!(
         next(&mut device).await,
@@ -405,6 +411,69 @@ async fn relay_pairs_encrypts_reconnects_revokes_and_stops() {
             .await
             .is_err()
     );
+    running.stop();
+}
+
+/// A phone revoked while its app was closed hears so when it dials again
+/// (operator 2026-12-22): the relay link outlives the last phone until then,
+/// over a restart too. With no link the relay answers that no computer is
+/// there, which the phone reads as this one being switched off.
+#[tokio::test]
+async fn a_phone_revoked_while_away_is_refused_when_it_dials_and_then_the_link_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let running = hided::start_daemon(env(dir.path(), port)).await.unwrap();
+    let mut window = shell(&running).await;
+    event(&mut window, "mobile_observe", json!({"observing":true})).await;
+    event(&mut window, "mobile_show_code", json!({})).await;
+    let mut device = accept(&listener).await;
+    let code = state(&mut window, |s| s["qr"].is_string()).await;
+    let qr = PairingQr::decode(code["qr"].as_str().unwrap()).unwrap();
+    let mut away = phone(
+        &mut device,
+        &qr,
+        1,
+        json!({"client_kind":"phone","pair":qr.code,"name":"iPhone"}),
+    )
+    .await;
+    let paired = receive(&mut device, &mut away, "paired").await;
+    control(&mut device, ServerMessage::PeerLeft { connection: 1 }).await;
+    state(&mut window, |s| s["phones"][0]["connected"] == false).await;
+    event(
+        &mut window,
+        "mobile_revoke",
+        json!({"phone_id":paired["phone_id"]}),
+    )
+    .await;
+    state(&mut window, |s| s["phones"] == json!([])).await;
+    drop(window);
+    running.stop();
+    drop(device);
+
+    let running = hided::start_daemon(env(dir.path(), port)).await.unwrap();
+    let mut window = shell(&running).await;
+    let mut device = accept(&listener).await;
+    let mut back = phone(
+        &mut device,
+        &qr,
+        1,
+        json!({"client_kind":"phone","token":paired["credential"]}),
+    )
+    .await;
+    // The first and only thing it is sent: nothing opens for it.
+    let Some(Message::Binary(bytes)) = next(&mut device).await else {
+        panic!("the refusal");
+    };
+    let refusal: Value =
+        serde_json::from_slice(&back.recv_message(&bytes, 0).unwrap().unwrap()).unwrap();
+    assert_eq!(refusal, json!({"type":"refused","reason":"revoked"}));
+    closed(&mut device, 1).await;
+    state(&mut window, |s| s["relay"]["state"] == "off").await;
+    assert!(matches!(
+        next(&mut device).await,
+        None | Some(Message::Close(_))
+    ));
     running.stop();
 }
 
