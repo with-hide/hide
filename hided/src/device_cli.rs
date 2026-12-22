@@ -1468,6 +1468,20 @@ fn draw(command: &DeviceCommand, value: &Value) -> String {
     }
 }
 
+/// A retry's answer for a person: whether it started an attempt, and the
+/// device after it.
+fn retried_lines(value: &Value) -> String {
+    format!(
+        "{}{}",
+        if value["started"] == true {
+            "Started an attempt: "
+        } else {
+            "No new attempt: "
+        },
+        device_line(&value["device"])
+    )
+}
+
 /// What an app that once ran on a machine left on its account, before
 /// anything is taken off.
 fn app_left_lines(value: &Value) -> String {
