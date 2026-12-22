@@ -10,7 +10,7 @@
 // `sidebar-header.tsx`, the Needs You row), so it reads as the screen the
 // operator will open, and plays example work, never theirs.
 
-import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, GlobeIcon, MoonIcon, RepeatIcon, RotateCwIcon, SunIcon, WaypointsIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, GlobeIcon, MoonIcon, RotateCwIcon, SunIcon, WaypointsIcon } from "lucide-react";
 import { scheduleText } from "../../automationWords";
 import type { AutomationSchedule } from "../../snapshot";
 import { useInterfaceTranslation } from "../../i18n/translator";
@@ -18,6 +18,7 @@ import { cn } from "../../lib/utils";
 import { AgentLogo } from "../agent-logo";
 import { formatElapsed } from "../elapsed";
 import { StatusMark } from "../status-mark";
+import { AutomationIcon } from "../automation-mark";
 import { Badge } from "../ui/badge";
 import { Toast } from "../ui/toast";
 import { ScenePointer } from "./pointer";
@@ -75,7 +76,7 @@ export function AutomationScene({ at }: SceneProps) {
           <span className="min-w-0 flex-1 truncate">{t("missionScreen.title")}</span>
         </div>
         <div className={cn("flex h-(--size-tab-strip) items-center gap-sm px-md text-body", looked ? "text-subtle-foreground" : "bg-selected text-foreground")}>
-          <RepeatIcon className="size-(--size-icon) shrink-0" />
+          <AutomationIcon className="size-(--size-icon) shrink-0" />
           <span className="min-w-0 flex-1 truncate">{t("automationScreen.title")}</span>
           {done && !looked ? <span className="wns-pop text-caption tabular-nums text-foreground">1</span> : null}
         </div>
@@ -117,7 +118,6 @@ export function AutomationScene({ at }: SceneProps) {
                   ) : null}
                 </span>
                 <span className="flex min-w-0 items-center gap-xs text-caption text-subtle-foreground">
-                  <RepeatIcon className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
                   <span className="shrink-0">{scheduleText(example.schedule, language, t)}</span>
                   <span className="text-muted-foreground">·</span>
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">{t("whatsNewScene.automation.briefing.task")}</span>
@@ -144,7 +144,7 @@ export function AutomationScene({ at }: SceneProps) {
           <div className="flex flex-col overflow-hidden rounded-md border border-border">
             {EXAMPLES.map(({ key, schedule }, index) => (
               <div key={key} className={cn("wns-rise flex items-center gap-sm px-md py-sm transition-colors", index > 0 && "border-t border-border", index === 0 && at >= HOVER && (at >= PRESS ? "bg-selected" : "bg-accent"))} style={{ animationDelay: `${index * 180}ms` }}>
-                <RepeatIcon className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
+                <AutomationIcon className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate text-body">{t(`whatsNewScene.automation.${key}.name`)}</span>
                 <span className="shrink-0 text-caption text-subtle-foreground">{scheduleText(schedule, language, t)}</span>
               </div>

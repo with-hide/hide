@@ -1,6 +1,6 @@
-import { autoKind, quietPause } from "./autoCard";
+import { quietPause } from "./autoCard";
 import { StatusMark } from "./components/status-mark";
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, ChartColumnIcon, CircleAlertIcon, ClockIcon, FolderOpenIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, RepeatIcon, SquareIcon, SunriseIcon, Trash2Icon, type LucideIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, ChartColumnIcon, CircleAlertIcon, FolderOpenIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, SquareIcon, SunriseIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { AgentMark } from "./AgentMark";
@@ -141,10 +141,10 @@ const LIST_GRID = "grid grid-cols-[repeat(auto-fill,minmax(var(--size-automation
 const EXAMPLE_ICONS = { report: ChartColumnIcon, briefing: SunriseIcon, ci: CircleAlertIcon } as const satisfies Record<AutomationExample, LucideIcon>;
 
 /**
- * The list (B2, B3, B38, mission-104 S-1): `↻ 반복 N`, the repeating
+ * The list (B2, B3, B38, mission-104 S-1): `반복 N`, the repeating
  * automations in the core's order as cards of the agent's logo, its name with
  * the unseen dot and ▶ to run it now, its next run over its schedule, its task
- * in two lines, and its last results beside its folder; then `◷ 한 번 N`, the
+ * in two lines, and its last results beside its folder; then `한 번 N`, the
  * once automations still waiting, nearest first, each card's largest line its
  * date; then `▸ 끝난 한 번짜리 N개`, folded, the done ones one row each. A
  * group with nothing in it is not drawn; a paused card is dimmed. With none,
@@ -199,15 +199,13 @@ function Table({ section, actions }: { section: AutomationsSection; actions: Act
   );
 }
 
-/** One group of the list under its mark, name and count: `↻ 반복 3`, `◷ 한 번 2` in the once colour (S-1). */
+/** One group of the list under its name and count: `반복 3`, `한 번 2` in the once colour (S-1). */
 function Group({ kind, count, children }: { kind: "repeating" | "once"; count: number; children: ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const Icon = kind === "once" ? ClockIcon : RepeatIcon;
   const name = t(kind === "once" ? "automationScreen.group.once" : "automationScreen.group.repeating");
   return (
     <section className="flex min-w-0 flex-col gap-sm" aria-label={name} data-automation-group={kind} data-automation-group-count={count}>
       <h2 className={cn("flex items-center gap-xs text-caption font-semibold", kind === "once" ? "text-automation-once" : "text-muted-foreground")}>
-        <Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
         <span>{name}</span>
         <span className="tabular-nums">{count}</span>
       </h2>
@@ -279,7 +277,7 @@ function Empty() {
                   <span className="truncate text-body font-medium text-foreground">{name}</span>
                   <span className="line-clamp-2 break-keep text-caption text-muted-foreground">{t(EXAMPLE_WORDS[key].task)}</span>
                 </span>
-                <span className="flex shrink-0 items-center gap-xxs text-caption text-subtle-foreground"><RepeatIcon aria-hidden="true" className="size-(--size-icon-sm)" />{scheduleText(AUTOMATION_EXAMPLES[key], language, t)}</span>
+                <span className="shrink-0 text-caption text-subtle-foreground">{scheduleText(AUTOMATION_EXAMPLES[key], language, t)}</span>
               </RowButton>
             );
           })}
@@ -292,7 +290,7 @@ function Empty() {
 
 /**
  * One automation's card (B3): the logo, the name with ▶, the next run as its largest line over the schedule, then the task; a
- * repeating one ends with its newest results and its folder. A once one still waiting (S-1) reads its own date over `◷ 한 번` in
+ * repeating one ends with its newest results and its folder. A once one still waiting (S-1) reads its own date over `한 번` in
  * the once colour, and has no results yet to show.
  */
 function AutomationCard({ automation, actions }: { automation: Automation; actions: Actions }) {
@@ -317,10 +315,7 @@ function AutomationCard({ automation, actions }: { automation: Automation; actio
       <span className="pointer-events-none relative flex min-w-0 flex-col gap-xxs">
         <span className="sr-only">{t("automationScreen.col.next")}</span>
         <NextTime automation={automation} words={words} large />
-        <span className={cn("flex min-w-0 items-center gap-xs text-caption", once ? "text-automation-once" : "text-subtle-foreground")}>
-          {once ? <ClockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" /> : <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />}
-          <span className="min-w-0 truncate">{scheduleText(automation.reads_as, words.language, t)}</span>
-        </span>
+        <span className={cn("min-w-0 truncate text-caption", once ? "text-automation-once" : "text-subtle-foreground")}>{scheduleText(automation.reads_as, words.language, t)}</span>
       </span>
       <span className="pointer-events-none relative line-clamp-2 break-words text-caption text-muted-foreground" title={automation.task}>{automation.task}</span>
       {once ? null : <span className="pointer-events-none relative mt-auto flex min-w-0 items-center gap-sm border-t border-border pt-sm text-caption text-subtle-foreground">
@@ -586,10 +581,7 @@ function Facts({ automation, actions, place }: { automation: Automation; actions
         <div className="flex min-w-0 shrink-0 flex-col gap-lg missions-split:col-start-2 missions-split:row-span-2 missions-split:row-start-1 missions-split:min-h-0 missions-split:shrink missions-split:overflow-hidden" data-automation-detail-side="true">
           <dl className="grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border missions-split:grid-cols-1" data-automation-facts="true">
             <Fact label={t("automationScreen.detail.schedule")}>
-              <span className="flex min-w-0 items-center gap-xs">
-                {isOnce(automation) ? <ClockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-automation-once" /> : <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />}
-                <span className="truncate">{scheduleWithDate(automation.reads_as, words.language, t)}</span>
-              </span>
+              <span className="min-w-0 truncate">{scheduleWithDate(automation.reads_as, words.language, t)}</span>
             </Fact>
             <Fact label={t("automationScreen.detail.next")}><NextTime automation={automation} words={words} /></Fact>
             {runner ? (
@@ -731,7 +723,7 @@ function ThreadLineOf({ automation, thread, actions }: { automation: Automation;
   const row = useShellStore((s) => s.deskThreads?.rows.find((one) => one.number === thread.number) ?? s.deskThreads?.live_rows.find((one) => one.number === thread.number) ?? null);
   return (
     <div className="min-w-0 pt-xs" data-automation-thread-line={automation.id}>
-      <AutomationThreadLine kind={autoKind(automation)} thread={thread.number} row={row} zone={zone} onOpen={() => actions.openDeskThread(thread.number, thread.bot)} />
+      <AutomationThreadLine thread={thread.number} row={row} zone={zone} onOpen={() => actions.openDeskThread(thread.number, thread.bot)} />
     </div>
   );
 }
