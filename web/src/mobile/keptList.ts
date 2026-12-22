@@ -10,8 +10,8 @@ const TYPES = ["agents", "missions", "prs", "automations", "bots", "notices", "u
 export type KeptFrameType = (typeof TYPES)[number];
 export type KeptFrame = Extract<ServerFrame, { type: KeptFrameType }>;
 
-/** A busy computer sends its list anew at every change; the phone writes the newest of each kind once in this long. */
-const WRITE_MS = 3_000;
+/** A busy computer sends its list anew at every change; the phone writes the newest of each kind at most once in this long. */
+const WRITE_MS = 1_000;
 /** How long opening a computer waits for its kept list. Storage that does not answer costs this much and no more. */
 export const READ_MS = 1_000;
 

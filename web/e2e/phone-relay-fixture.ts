@@ -410,3 +410,13 @@ export async function pairRelay(page: Page, relay: Awaited<ReturnType<typeof sta
   await page.getByRole("button", { name: /^(Connect|연결)$/ }).click();
   await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
 }
+
+/** What the phone keeps on its disk (`keptStore.ts`): how many records its Views and its last lists take, and every word of them, so one left in the clear anywhere is found. */
+export const keptOnDisk = (page: Page) => page.evaluate(async () => {
+  const database = await new Promise<IDBDatabase>((resolve, reject) => { const open = indexedDB.open("hide-phone-looks"); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });
+  const read = async (names: string[]) => (await Promise.all(names.map((name) => new Promise<unknown[]>((resolve) => { const all = database.transaction(name).objectStore(name).getAll(); all.onsuccess = () => resolve(all.result); })))).flat();
+  const [looks, lists] = [await read(["heads", "bodies"]), await read(["lists"])];
+  database.close();
+  const words = (value: unknown): string => value instanceof ArrayBuffer || value instanceof Uint8Array ? new TextDecoder("latin1").decode(value) : value && typeof value === "object" ? Object.values(value).map(words).join("\n") : String(value);
+  return { looks: looks.length, lists: lists.length, words: words([looks, lists]) };
+});
