@@ -1830,9 +1830,14 @@ fn settle(
         };
         results.push(result);
     }
-    // The upkeep alone can take a full ledger past the size limit.
+    // A request that landed left the whole copy within the size limit, and
+    // nothing changed it since; the upkeep alone can take a full ledger past
+    // it.
+    let landed = accepted.contains(&true);
     let fits = (candidate != *state).then(|| {
-        rooms.push(crate::coordination::room::for_size(&mut candidate, &holds)?);
+        if !landed {
+            rooms.push(crate::coordination::room::for_size(&mut candidate, &holds)?);
+        }
         Ok(())
     });
     Settled {
