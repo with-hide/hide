@@ -656,7 +656,7 @@ mod tests {
             &Err("the registry could not be read".to_owned()),
         );
         let profiles = &unreadable.snapshot.status.machine_profiles;
-        assert_eq!(profiles.state, "failed");
+        assert_eq!(profiles.state, MachineProfilesState::Failed);
         assert!(profiles.error.is_some());
         assert!(profiles.profiles.is_empty());
         assert_eq!(step(&unreadable), Some(crate::model::FirstRunStep::Devices));

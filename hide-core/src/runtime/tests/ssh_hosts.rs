@@ -333,7 +333,7 @@ fn an_include_folder_that_cannot_be_opened_fails_the_first_run_read_with_retry()
     });
     let runtime = shared.lock().unwrap();
     let listing = &runtime.snapshot().status.machine_profiles;
-    assert_eq!(listing.state, "failed");
+    assert_eq!(listing.state, crate::model::MachineProfilesState::Failed);
     assert!(listing.error.is_some());
     assert!(listing.profiles.is_empty());
     assert_eq!(
