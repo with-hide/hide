@@ -548,6 +548,15 @@ fn an_older_question_of_the_bot_s_does_not_stand_in_place_of_hide_s() {
     assert!(turn.text.contains("언제 할까요?"), "{}", turn.text);
 }
 
+/// What goes once the started Hide knows its letters: a thread that owes a
+/// turn has its words read in first when they are away, which they are as
+/// soon as the start's own save of them is on disk.
+fn letters_read(bot: &mut Bot) -> Vec<(u64, String)> {
+    bot.read_in();
+    bot.runtime.desk_dispatch();
+    bot.sends()
+}
+
 /// A turn Hide started on a session's letter is given the letter again, as
 /// before, and asks nothing: nothing took it. Its agent may have answered it
 /// or done half of it, so it is told to look first, that once, whichever turn
@@ -579,7 +588,7 @@ fn a_turn_a_letter_woke_is_given_it_again_and_asked_nothing() {
             assert!(send(&mut bot.runtime, Some(1), json!({"text": "하나 더"})));
             has(&mut bot, sends[0].0);
         }
-        let sends = bot.sends();
+        let sends = letters_read(&mut bot);
         assert_eq!(sends.len(), 1, "{sends:?}");
         let text = &sends[0].1;
         let (had, new) = text
@@ -606,8 +615,8 @@ fn a_letter_no_agent_got_goes_again_with_no_word_of_work_done() {
     let mut bot = Bot::stored(root.path());
     bot.letter("request", "merge now?");
     assert_eq!(bot.sends().len(), 1);
-    let bot = bot.restart(root.path());
-    let sends = bot.sends();
+    let mut bot = bot.restart(root.path());
+    let sends = letters_read(&mut bot);
     assert_eq!(sends.len(), 1, "{sends:?}");
     assert!(sends[0].1.contains("merge now?"), "{}", sends[0].1);
     assert!(!sends[0].1.contains(look), "{}", sends[0].1);

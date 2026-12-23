@@ -2149,7 +2149,7 @@ pub(super) mod tests {
 
         /// Thread 1's body read in off the lock, as any reader brings it
         /// (`Runtime::desk_thread_read_in`).
-        fn read_in(&mut self) {
+        pub(in crate::runtime::desk) fn read_in(&mut self) {
             let dir = self
                 .runtime
                 .desk
