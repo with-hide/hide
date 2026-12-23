@@ -308,7 +308,8 @@ export function runText(run: RunFacts, language: InterfaceLanguage, t: Translate
       return { tone: "failed", text: pause ? pauseReasonText(pause, t) : t("automation.record.failed", { count: run.attempt }) };
     }
     case "stopped":
-      return stoppedText(run, t);
+      // A person ended it, or the core of another machine read it and stopped it.
+      return { tone: "stopped", text: run.reason === "automation_machine_changed" ? t("automation.record.stoppedMachine") : t("automation.record.stopped") };
   }
 }
 
@@ -330,15 +331,10 @@ function sharedThreadRunText(run: RunFacts, thread: AutomationRunThread, t: Tran
   switch (run.state) {
     case "succeeded": return threadRunText({ ...thread, state: "done" }, t);
     case "failed": return threadRunText({ ...thread, state: "stopped" }, t);
-    case "stopped": return { ...threadRunText(thread, t), ...stoppedText(run, t) };
+    case "stopped": return { ...threadRunText(thread, t), tone: "stopped", text: t("automation.record.threadEnded", { thread: thread.number }) };
     case "starting":
     case "running": return threadRunText({ ...thread, state: thread.state === "asking" ? "asking" : "working" }, t);
   }
-}
-
-/** A person ended it, or the core of another machine read it and stopped it. */
-function stoppedText(run: RunFacts, t: Translate): { tone: "stopped"; text: string } {
-  return { tone: "stopped", text: run.reason === "automation_machine_changed" ? t("automation.record.stoppedMachine") : t("automation.record.stopped") };
 }
 
 /**

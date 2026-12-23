@@ -150,7 +150,7 @@ describe("a bot run's thread", () => {
       return [tone, text];
     };
     expect(read("failed", "done", 41)).toEqual(["failed", "#170 · 실패"]);
-    expect(read("stopped", "done", 41)).toEqual(["stopped", "멈춤 · 사람이 끝냄"]);
+    expect(read("stopped", "done", 41)).toEqual(["stopped", "#170 · 멈춤"]);
     expect(read("succeeded", "stopped", 41)).toEqual(["ok", "#170 · 끝남"]);
     expect(read("succeeded", "asking", 41)).toEqual(["ok", "#170 · 끝남"]);
     // A call put off leaves its thread at rest while its run still goes.

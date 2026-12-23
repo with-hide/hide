@@ -125,7 +125,7 @@ const TONE: Record<Exclude<RecordTone, "running">, { icon: typeof CheckIcon; cla
   ok: { icon: CheckIcon, className: "text-success" },
   failed: { icon: XIcon, className: "text-destructive" },
   skipped: { icon: MinusIcon, className: "text-muted-foreground" },
-  stopped: { icon: SquareIcon, className: "text-muted-foreground" },
+  stopped: { icon: SquareIcon, className: "fill-current text-muted-foreground" },
   asking: { icon: CircleAlertIcon, className: "text-warning" },
 };
 
