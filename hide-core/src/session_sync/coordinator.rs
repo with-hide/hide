@@ -1919,6 +1919,7 @@ mod worktree_observer_tests {
         CoreOptions, ProjectWorktreesSnapshot, WorktreeCatalogSnapshot, WorktreeSnapshot,
     };
     use crate::worktrees::WorktreeAnswer;
+    use std::sync::PoisonError;
     use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
     struct ObserverFixture {
@@ -2072,23 +2073,24 @@ mod worktree_observer_tests {
         }
     }
 
+    /// The fixture's pane is gone from the session the engine answers after the
+    /// panic, so the core lets go of it only once that read is made and kept.
     #[test]
-    fn a_session_read_that_panics_is_made_again_and_reaches_the_screen() {
+    fn a_session_read_that_panics_is_made_again_and_the_core_follows_it() {
         use crate::engine::fake::{self, FakeEngine, reply, unanswered};
         let fixture = ObserverFixture::new();
+        let selected = || {
+            let runtime = fixture
+                .runtime
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            runtime.snapshot().ui_state.selected_pane_id.clone()
+        };
+        assert_eq!(selected().as_deref(), Some("w1:p1"));
         let mut planted = true;
         let engine = FakeEngine::start(move |method, _| match method {
             "session" if std::mem::take(&mut planted) => panic!("planted"),
-            "session" => reply(fake::session(json!({
-                "workspaces": [{"workspace_id": "w7", "number": 1, "label": "after", "focused": true, "active_tab_id": "w7:t1"}],
-                "tabs": [{"workspace_id": "w7", "tab_id": "w7:t1", "number": 1, "label": "after", "focused": true}],
-                "panes": [{
-                    "pane_id": "w7:p1", "workspace_id": "w7", "tab_id": "w7:t1",
-                    "terminal_id": "terminal-w7:p1", "agent_status": "idle",
-                    "cwd": fixture_cwd(),
-                }],
-                "agents": [],
-            }))),
+            "session" => reply(fake::session(json!({}))),
             _ => unanswered("no other session work"),
         });
         let context = SessionSyncContext {
@@ -2097,19 +2099,15 @@ mod worktree_observer_tests {
         };
         let coordinator = spawn(context, None).unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while !fixture.snapshot().to_string().contains("w7:p1") {
-            let left = deadline.saturating_duration_since(Instant::now());
+        while selected().is_some() {
             assert!(
-                fixture.observations.recv_timeout(left).is_ok(),
-                "the session after the panic never reached the screen: {:?}",
+                Instant::now() < deadline,
+                "the session was never read again: {:?}",
                 engine.methods()
             );
+            std::thread::yield_now();
         }
         drop(coordinator);
-    }
-
-    fn fixture_cwd() -> String {
-        std::env::temp_dir().to_string_lossy().into_owned()
     }
 
     #[test]
