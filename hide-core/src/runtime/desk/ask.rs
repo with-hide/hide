@@ -1390,8 +1390,8 @@ mod tests {
     /// pull request's number are a question.
     #[test]
     fn a_question_is_named_by_its_name_alone() {
-        assert_eq!(named_question("#1:5"), Some((1, 5)));
-        assert_eq!(named_question("#1:5:12"), Some((1, 5)));
+        assert_eq!(super::named_question("#1:5"), Some((1, 5)));
+        assert_eq!(super::named_question("#1:5:12"), Some((1, 5)));
         for words in [
             "#4398: merge it?",
             "#1:5 merge it?",
@@ -1400,7 +1400,7 @@ mod tests {
             "#1:5:",
             "#1:5:2:3",
         ] {
-            assert_eq!(named_question(words), None, "{words}");
+            assert_eq!(super::named_question(words), None, "{words}");
         }
     }
 
