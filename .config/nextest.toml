@@ -82,3 +82,20 @@ success-output = "final"
 [[profile.ci.overrides]]
 filter = 'binary_id(hide-holder::it) & (test(/^memory::/) | test(/^idle::/) | test(/^meaning::a_color_question/))'
 success-output = "final"
+
+# macOS checks a new executable at its first start, one at a time for the
+# whole machine (docs/testing/rust-tests.md, rule 8). On the Mac mini a debug
+# `hided` of 499 MB took 7 to 14 s as the clone `fs::copy` makes and 3 s
+# re-signed (2026-12-24). Most tests of these modules start one to three fresh
+# copies of it, so side by side they waited for each other past the 30 s a core
+# update gives a new core, and everything else that started a new file waited
+# behind all of them. The checks take turns whatever the tests do, so running
+# these one at a time costs little. A stripped copy (`support/shipped.rs`) took
+# 2 s and stays out.
+[test-groups]
+macos-new-hided = { max-threads = 1 }
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'binary_id(hided::it) & test(/^(always_on_update|bot_at_work|connect_build)::/)'
+test-group = 'macos-new-hided'

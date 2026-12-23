@@ -136,6 +136,13 @@ async fn a_bot_at_work_keeps_an_idle_daemon_until_it_rests() {
             object(frame, &|one| one["id"] == AGENT && one["state"] == "ready").map(|_| ())
         })
         .await;
+    // An agent the machine itself has would come before the stand-in.
+    window
+        .send(
+            "desk_select",
+            json!({"agent": AGENT, "model": null, "effort": null}),
+        )
+        .await;
     let sent = window
         .ask(
             "desk_thread_call",
