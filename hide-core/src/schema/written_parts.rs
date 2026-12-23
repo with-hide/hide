@@ -66,6 +66,14 @@ fn close(schema: &mut Value) {
 }
 
 fn close_inside(schema: &mut Value) {
+    // A tuple, which draft 7 spells `items` and the draft read here does not.
+    if let Some(map) = schema.as_object_mut()
+        && let Some(Value::Array(mut parts)) = map.get("items").cloned()
+    {
+        parts.iter_mut().for_each(close);
+        map.remove("items");
+        map.insert("prefixItems".into(), Value::Array(parts));
+    }
     if let Some(Value::Object(properties)) = schema.get_mut("properties") {
         properties.values_mut().for_each(close);
     }
