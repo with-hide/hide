@@ -43,8 +43,10 @@ fn a_restored_shell_that_ends_at_once_keeps_its_conversation_for_the_next_restor
     let mut there = listed(&next);
     there.sort();
     assert_eq!(there, both);
-    let left: Vec<NotResumed> = next.session(WAIT).unwrap().not_resumed();
-    assert_eq!(left.len(), 2, "both are said not to run: {left:?}");
+    let session = next.session(WAIT).unwrap();
+    let left: Vec<NotResumed> = session.kept();
+    assert_eq!(left.len(), 2, "both are said to be held: {left:?}");
+    assert!(session.not_resumed().is_empty(), "neither is given up");
     for pane in &rebooted.panes {
         assert!(restore_error(&next, pane).is_some());
         assert!(saved_agent(&next, pane).is_some(), "{pane} keeps its agent");
@@ -138,9 +140,226 @@ fn a_kept_pane_says_so_and_retry_resumes_its_conversation() {
     }
 }
 
+/// The core of a daemon over the engine of `rebooted`: the Codex pane's agent
+/// is registered as the parent of the Claude Code pane's, watches it and has a
+/// letter waiting for it.
+struct Family {
+    // Stopped first, while what it works on is there.
+    _worker: crate::delivery::worker::Worker,
+    client: crate::delivery::worker::Client,
+    runtime: Arc<Mutex<crate::runtime::Runtime>>,
+    _root: tempfile::TempDir,
+}
+
+const PARENT: &str = "agent-1";
+const CHILD: &str = "agent-2";
+
+impl Family {
+    fn of(rebooted: &Rebooted) -> Self {
+        use crate::coordination::AgentRecord;
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, path) = crate::runtime::delivery::tests::fixture(root.path());
+        let (worker, client) = crate::delivery::worker::Worker::store(
+            Arc::downgrade(&runtime),
+            crate::handle::ChangeNotifier::noop(),
+            path,
+        )
+        .unwrap();
+        let [claude, codex] = &rebooted.panes;
+        let record = |id: &str, pane: &str, kind: &str, session: &str, parent: Option<&str>| {
+            let actor = crate::delivery::Actor {
+                pane_id: pane.into(),
+                name: id.into(),
+                kind: kind.into(),
+                device_id: crate::node::TEST_NODE.into(),
+                session: crate::engine::tokens::session_digest(session),
+            };
+            AgentRecord {
+                id: id.into(),
+                name: Some(id.into()),
+                machine: actor.device_id.clone(),
+                host_scope: "scope".into(),
+                native_machine: "fixture-machine".into(),
+                session: session.into(),
+                instance: pane.into(),
+                pane: pane.into(),
+                parent: parent.map(Into::into),
+                origin: None,
+                project: None,
+                actor,
+                ended: false,
+                ended_explicitly: false,
+                terminal_id: None,
+                forked: false,
+                successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
+            }
+        };
+        let mut ledger = crate::delivery::ledger::Ledger {
+            agents: vec![
+                record(PARENT, codex, "codex", "s-codex", None),
+                record(CHILD, claude, "claude", "s-claude", Some(PARENT)),
+            ],
+            next_id: 3,
+            ..Default::default()
+        };
+        let [parent, child] = [0, 1].map(|at: usize| ledger.agents[at].actor.clone());
+        crate::delivery::mailbox::send(
+            &mut ledger,
+            &parent,
+            &child,
+            "waits",
+            "go on",
+            "request",
+            None,
+            1,
+        )
+        .unwrap();
+        crate::delivery::watch::start(&mut ledger, &parent, &child, 1).unwrap();
+        ledger.validate().unwrap();
+        runtime
+            .lock()
+            .unwrap()
+            .publish_delivery(Arc::new(ledger), false);
+        Self {
+            _worker: worker,
+            client,
+            runtime,
+            _root: root,
+        }
+    }
+
+    /// The core reads `engine`'s session as its coordinator does, and the
+    /// store passes on what the read ended.
+    fn reads(&self, engine: &OwnEngine) {
+        let session = engine.session(WAIT).unwrap();
+        let node = crate::node::TEST_NODE;
+        {
+            let mut core = self.runtime.lock().unwrap();
+            core.take_heal(node, engine, 1);
+            core.note_healing(node, &session.healing, 1);
+            core.observe_delivery_laid(node, &session.project(), Some("scope"), None);
+        }
+        self.client
+            .submit(
+                crate::delivery::worker::Effect::HumanClaim,
+                Duration::from_secs(5),
+            )
+            .unwrap();
+    }
+
+    /// The live registrations of the child's conversation, each with its
+    /// parent, and whether the letter to it still waits.
+    fn child(&self) -> (Vec<(String, Option<String>)>, bool) {
+        let ledger = self.runtime.lock().unwrap().delivery_state().unwrap();
+        let live = ledger
+            .agents
+            .iter()
+            .filter(|record| !record.ended && record.session == "s-claude")
+            .map(|record| (record.id.clone(), record.parent.clone()))
+            .collect();
+        (
+            live,
+            ledger.letters[0].state == crate::delivery::ledger::State::Pending,
+        )
+    }
+
+    /// Whether the parent still watches the child, and whether the watch
+    /// reads it now.
+    fn watched(&self) -> (bool, bool) {
+        let mut core = self.runtime.lock().unwrap();
+        let read = core
+            .delivery_watch_work()
+            .iter()
+            .any(|work| work.observation.is_some());
+        (core.delivery_state().unwrap().watches.len() == 1, read)
+    }
+}
+
+/// The restart of `rebooted` in which the Claude Code pane's shell ends as its
+/// resume is on its way, so the pane is kept.
+fn kept_claude(rebooted: &Rebooted) -> (Arc<Holders>, OwnEngine<'static>) {
+    let (holders, next) = rebooted.restart();
+    let (admitted, outcome) = holders.hold_input();
+    next.restored().unwrap();
+    admitted.recv_timeout(Duration::from_secs(10)).unwrap();
+    end(&holders, &rebooted.panes[0]);
+    outcome
+        .send(Err(HolderError::Unreachable {
+            message: "the pane's shell ended".to_owned(),
+        }))
+        .unwrap();
+    (holders, next)
+}
+
+/// with-hide/hide#4435: the shell of a child agent ends before the agent a
+/// restart brings back has rested, and Retry goes on with the same
+/// conversation in the same pane. It is the same agent, as after the restart
+/// alone: under its parent, with the letter that waited for it and the watch
+/// on it, both while its pane waits for Retry and after.
+#[test]
+fn retry_on_a_kept_pane_keeps_the_agents_parent_its_letters_and_its_watch() {
+    let rebooted = Rebooted::claude_and_codex();
+    let [claude, codex] = &rebooted.panes;
+    let family = Family::of(&rebooted);
+    let same = (vec![(CHILD.to_owned(), Some(PARENT.to_owned()))], true);
+    let (holders, next) = kept_claude(&rebooted);
+    settles("the parent's resume is typed", || {
+        holders.typed(codex).starts_with("codex")
+    });
+
+    family.reads(&next);
+    assert_eq!(family.child(), same, "while its pane waits for Retry");
+    assert_eq!(family.watched(), (true, false));
+
+    let before = holders.typed(claude).len();
+    next.retry_failed_pane(WAIT, claude).unwrap();
+    settles("the retry types the resume", || {
+        holders.typed(claude)[before..].starts_with("claude --resume s-claude")
+    });
+    family.reads(&next);
+    assert_eq!(family.child(), same, "after Retry");
+    assert_eq!(family.watched(), (true, true));
+}
+
+/// The operator closes the kept pane instead of pressing Retry: nothing can
+/// bring its agent back there, so its registration ends with the letter that
+/// waited for it.
+#[test]
+fn closing_a_kept_pane_ends_the_registration_and_returns_its_letters() {
+    let rebooted = Rebooted::claude_and_codex();
+    let family = Family::of(&rebooted);
+    let (_holders, next) = kept_claude(&rebooted);
+    family.reads(&next);
+    next.close_pane(WAIT, &rebooted.panes[0]).unwrap();
+    family.reads(&next);
+    assert_eq!(family.child(), (Vec::new(), false));
+    assert_eq!(family.watched(), (false, false));
+}
+
+/// The same pane, but Retry cannot go on with the conversation, since its
+/// folder is gone: its agent is not the pane's any more, and its registration
+/// ends with the letter that waited for it.
+#[test]
+fn retry_that_does_not_resume_the_conversation_ends_the_registration() {
+    let rebooted = Rebooted::claude_and_codex();
+    let [claude, _] = &rebooted.panes;
+    let family = Family::of(&rebooted);
+    let (_holders, next) = kept_claude(&rebooted);
+    family.reads(&next);
+
+    std::fs::remove_dir_all(rebooted._root.path().join("repo")).unwrap();
+    next.retry_failed_pane(WAIT, claude).unwrap();
+    family.reads(&next);
+    assert_eq!(family.child(), (Vec::new(), false));
+}
+
 /// A pane whose shell could not start, as with its folder or the holder
 /// program gone, is not said to keep a conversation, though it holds an
-/// agent: what is wrong has to be put right first.
+/// agent: what is wrong has to be put right first. The agent is held all the
+/// same, for Retry or the next restore, so its registration waits for it.
 #[test]
 fn a_pane_whose_shell_cannot_start_is_not_said_to_keep_its_conversation() {
     let rebooted = Rebooted::claude_and_codex();
@@ -159,6 +378,7 @@ fn a_pane_whose_shell_cannot_start_is_not_said_to_keep_its_conversation() {
         assert!(saved_agent(&next, pane).is_some(), "{pane} holds its agent");
         assert_eq!(says_kept(&next, pane), [(true, false); 2], "{pane}");
     }
+    assert_eq!(next.session(WAIT).unwrap().kept().len(), 2);
 }
 
 /// What a person ends closes as it did: the shell under an agent that came

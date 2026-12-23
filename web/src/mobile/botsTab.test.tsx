@@ -2062,7 +2062,7 @@ it("starts a thread from a held message, whose draft stays under it as a dashed 
   try {
     await openTalk(phone);
     await hold(q, 5);
-    expect([...document.body.querySelectorAll("[data-phone-message-action]")].map((one) => one.textContent)).toEqual(["Open a thread here", "Copy post", "Reply with quote"]);
+    expect([...document.body.querySelectorAll("[data-phone-message-action]")].map((one) => one.textContent)).toEqual(["Reply", "Copy post", "Open a thread here"]);
     expect(q('[data-desk-message-hold="5"]')!.hasAttribute("data-desk-message-raised")).toBe(true);
     await pick("start");
     expect(q("[data-desk-origin-words]")?.textContent).toBe("Anything else?");

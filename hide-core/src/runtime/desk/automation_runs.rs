@@ -539,6 +539,66 @@ fn a_call_put_off_rings_at_its_time_after_hide_starts_again() {
     }
 }
 
+/// What automation `id`'s row says its run waits on the operator for.
+fn row_asks(work: &Work, id: &str) -> Option<String> {
+    let ask = show(&mut work.core(), id)["thread"]["ask"].clone();
+    ask["question"].as_str().map(str::to_owned)
+}
+
+/// with-hide/hide#4436: two automations wake one thread and one's run calls
+/// the operator: its row alone says so, while the other rests and while its
+/// run works behind the call.
+#[test]
+fn a_call_is_on_the_row_of_the_automation_whose_run_calls_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, [called, other]) = put_off(root.path(), true);
+    work.now += 60_000;
+    for _ in 0..3 {
+        work.tick();
+    }
+    let words = Some("time to stretch".to_owned());
+    assert_eq!(row_asks(&work, &called), words);
+    assert_eq!(row_asks(&work, &other), None, "it waits on nothing");
+    work.run(&other);
+    let behind = work.sent().expect("the other's turn");
+    work.open(&behind);
+    assert_eq!(row_asks(&work, &called), words);
+    assert_eq!(row_asks(&work, &other), None, "it works");
+}
+
+/// The same for what a run's agent asks in its turn, which stands while the
+/// other automation's run, waiting behind it, has its own turn and after a
+/// start of Hide.
+#[test]
+fn a_runs_question_stays_on_its_own_automations_row() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, first) = Work::new(root.path());
+    let grant = work.open(&first);
+    let [asks, other] = ["#1", "#2"].map(|name| work.add(grant, name));
+    work.run(&asks);
+    work.run(&other);
+    work.end(&first, "watching", TurnOutcome::Done);
+    let turn = work.sent().expect("the first run's turn");
+    let caller = crate::workspace_control::desk_caller_id(work.open(&turn));
+    let node = work.core().node.as_str().to_owned();
+    work.core()
+        .desk_thread_ask_command(&node, &caller, "merge it?", &["now".to_owned()], None)
+        .unwrap();
+    let words = Some("merge it?".to_owned());
+    assert_eq!(row_asks(&work, &asks), words);
+    assert_eq!(row_asks(&work, &other), None, "its message waits");
+    work.end(&turn, "I asked", TurnOutcome::Done);
+    let behind = work.sent().expect("the other run's turn");
+    work.open(&behind);
+    assert_eq!(row_asks(&work, &asks), words);
+    assert_eq!(row_asks(&work, &other), None, "it works");
+    work.end(&behind, "it is merged", TurnOutcome::Done);
+    work.start_again(root.path());
+    work.tick();
+    assert_eq!(row_asks(&work, &asks), words, "after a start of Hide");
+    assert_eq!(row_asks(&work, &other), None, "after a start of Hide");
+}
+
 /// A run whose thread's words cannot be read ends failed and says so, the one
 /// that goes there and the one about to begin, and is not read for again.
 #[test]

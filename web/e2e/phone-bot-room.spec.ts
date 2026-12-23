@@ -343,7 +343,7 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
   };
   await hold(29);
   const sheet = page.locator("[data-phone-message-sheet]");
-  await expect(sheet.locator("[data-phone-message-action]")).toHaveText(["여기서 스레드 열기", "글 복사", "인용해 답글"]);
+  await expect(sheet.locator("[data-phone-message-action]")).toHaveText(["답하기", "글 복사", "여기서 스레드 열기"]);
   await expect.poll(async () => {
     const [raised, tools] = [await message(29).boundingBox(), await sheet.boundingBox()];
     return raised!.y + raised!.height <= tools!.y;

@@ -19,7 +19,8 @@ The headings after the table keep every section name and anchor this file had, s
 | [The input ladder and input an agent did not take](delivery/input-ladder.md) | `hide-core/src/delivery/ladder.rs`, `hide-core/src/delivery/typed.rs`, `hide-core/src/runtime/typed_input.rs`, `hide-core/src/runtime/blocked_children.rs`, `hide-core/src/agent_state/escalation.rs`, `hide-core/src/coordination/executor.rs` |
 | [Notices, persistence and watches](delivery/notices-persistence-watch.md) | `hide-core/src/runtime/status_cells.rs`, `hide-core/src/delivery/store.rs`, `hide-core/src/delivery/ledger.rs`, `hide-core/src/delivery/watch.rs`, `hide-core/src/delivery/worker.rs` |
 | [Code-owned identities, View feedback and names](delivery/identities-and-views.md) | `hide-core/src/coordination/human_turn.rs`, `hide-core/src/access.rs`, `hided/src/access.rs`, `hide-core/src/runtime/desk/opens.rs`, `hided/src/pane_auth.rs`, `hided/src/desk_host.rs`, `contracts/delivery-envelope.json` |
-| [Registering and spawning an agent](delivery/registration.md) | `hide-core/src/coordination/mod.rs`, `hide-core/src/coordination/executor.rs`, `hide-core/src/coordination/end.rs`, `hide-core/src/runtime/agent_show.rs`, `hide-core/src/runtime/closed_registrations.rs`, `hide-kit/src/panes/reservation.rs` |
+| [Registering and spawning an agent](delivery/registration.md) | `hide-core/src/coordination/mod.rs`, `hide-core/src/coordination/executor.rs`, `hide-core/src/coordination/end.rs`, `hide-core/src/runtime/agent_show.rs`, `hide-kit/src/panes/reservation.rs` |
+| [When a registration ends, and what continues it](delivery/registration-end.md) | `hide-core/src/coordination/mod.rs`, `hide-core/src/coordination/room.rs`, `hide-core/src/runtime/closed_registrations.rs`, `hide-core/src/runtime/delivery.rs`, `hide-core/src/session_sync/projection.rs` |
 | [Whether a spawn's agent has Hide's hook](delivery/start-hook.md) | `hide-core/src/runtime/start_hook.rs`, `hide-core/src/coordination/executor.rs`, `hide-kit/src/lib.rs`, `hide-kit/src/record.rs` |
 | [Pane commands, worktree removal and verification](delivery/pane-commands.md) | `hide-core/src/pane_command.rs`, `hide-core/src/runtime/pane_command.rs`, `hide-core/src/worktree_command.rs`, `hide-core/src/coordination/identity_wait.rs`, `hided/src/pane_cli.rs` |
 | [What runs now and another machine's agents](delivery/ps-and-machines.md) | `hide-core/src/runtime/ps.rs`, `hide-node-link/src/address.rs`, `hide-core/src/runtime/mission_report.rs`, `hided/src/peer_core.rs`, `hided/tests/it/pairing/core_letters.rs` |
@@ -139,6 +140,10 @@ Moved to [Code-owned identities, View feedback and names](delivery/identities-an
 ## Agent registration and spawning
 
 Moved to [Registering and spawning an agent](delivery/registration.md#agent-registration-and-spawning).
+
+## The end of a registration
+
+Moved to [When a registration ends, and what continues it](delivery/registration-end.md#the-end-of-a-registration).
 
 ### A registration that waits for its agent's session
 

@@ -175,10 +175,16 @@ impl Runtime {
         self.letters_closed().cloned().collect()
     }
 
-    /// The ids of the registrations whose agent is closed, which read closed.
+    /// The ids of the registrations whose agent is closed, which read closed,
+    /// and of those whose pane holds its agent with no shell running
+    /// (`Runtime::kept_registrations`): nothing of either runs until a person
+    /// brings it back, by Reopen closed or by the pane's Retry. The letters
+    /// waiting for a held one are kept, as for one a restart is bringing back
+    /// ([`Self::delivery_closed`] names the closed alone).
     pub(crate) fn closed_registration_ids(&self) -> std::collections::BTreeSet<String> {
         self.closed_registrations()
             .map(|registration| registration.id.clone())
+            .chain(self.kept_registrations().map(|record| record.id.clone()))
             .collect()
     }
 

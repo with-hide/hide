@@ -1701,7 +1701,8 @@ impl Tab {
 }
 
 /// Why `pane` runs nothing of an agent, when it does: a restore that did not
-/// resume its agent names that; otherwise its shell alone holds the
+/// resume its agent names that, and whether the pane still holds the agent
+/// for a Retry or the next restore; otherwise its shell alone holds the
 /// terminal, with no agent listed (`listed`), no resume still to type and no
 /// agent that left it still possibly running (`agents::Left`).
 fn no_agent(pane: &Pane, listed: bool) -> Option<NoAgent> {
@@ -1709,9 +1710,11 @@ fn no_agent(pane: &Pane, listed: bool) -> Option<NoAgent> {
         return None;
     }
     match &pane.restored {
-        Some(Restored::NotResumed(left) | Restored::Cut(left)) => {
-            Some(NoAgent::NotResumed(left.clone()))
-        }
+        Some(Restored::NotResumed(left) | Restored::Cut(left)) => Some(if pane.agent.is_some() {
+            NoAgent::Kept(left.clone())
+        } else {
+            NoAgent::NotResumed(left.clone())
+        }),
         Some(Restored::Resume(_)) => None,
         None => (pane.live.facts.shell_foreground && pane.live.left.is_none())
             .then_some(NoAgent::Exited),
