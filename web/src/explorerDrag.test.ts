@@ -8,6 +8,14 @@ describe("Explorer terminal input", () => {
     expect(terminalPathText("//server/share/a b.txt")).toBe('"//server/share/a b.txt" ');
   });
 
+  // with-hide/hide#4376: the cases of `typed_path` (`hide-shell/src/quote.rs`) in the spelling a drag has.
+  it("types a Windows path with nothing escaped, in single quotes once a name holds what PowerShell would run", () => {
+    expect(terminalPathText("C:/a/$(calc) `x`.png")).toBe("'C:/a/$(calc) `x`.png' ");
+    expect(terminalPathText("C:/a/it's $5.png")).toBe("'C:/a/it''s $5.png' ");
+    expect(terminalPathText("C:/a/\u201Cb\u201D.png")).toBe("'C:/a/\u201Cb\u201D.png' ");
+    expect(terminalPathText("//wsl$/Ubuntu/a.txt")).toBe("'//wsl$/Ubuntu/a.txt' ");
+  });
+
   it("refuses control characters and non-absolute paths", () => {
     for (const path of ["relative.txt", "/project/a\ncommand", "/project/a\rcommand", "/project/\u001b[200~"]) {
       expect(() => terminalPathText(path)).toThrow("invalid_path");
