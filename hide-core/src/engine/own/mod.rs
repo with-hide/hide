@@ -34,7 +34,7 @@ use hide_node_link::holders::{
 };
 use hide_node_link::prompt::{PROMPT_SUBMIT_DELAY, prompt_text};
 
-use super::keys::PaneKey;
+use super::keys::{PaneKey, chord_bytes};
 use super::{
     AgentLaunch, AgentState, Answer, CreatedWorktree, DeliveryAgent, Engine, EngineError, Env,
     Gate, OpenedWorktree, PaneJoinResult, PanePlace, PaneProcessGroup, PaneProof, PaneSession,
@@ -1829,20 +1829,17 @@ pub(crate) fn types_keys(keys: &[&str]) -> bool {
     typed_keys(keys).is_ok()
 }
 
-/// The bytes of a single character, or the control byte of a Ctrl chord of
-/// a letter (`ctrl+o` or `ctrl-o`).
+/// The bytes of a single character, or of a key with modifiers
+/// ([`chord_bytes`]), a Ctrl chord of a letter also as `ctrl-o`.
 fn typed_bytes(key: &str) -> Option<Vec<u8>> {
     let mut chars = key.chars();
     if let (Some(single), None) = (chars.next(), chars.next()) {
         return Some(single.to_string().into_bytes());
     }
-    let lower = key.trim().to_ascii_lowercase();
-    let letter = lower
-        .strip_prefix("ctrl+")
-        .or_else(|| lower.strip_prefix("ctrl-"))?;
-    match letter.as_bytes() {
-        [letter @ b'a'..=b'z'] => Some(vec![letter & 0x1f]),
-        _ => None,
+    let lower = key.to_ascii_lowercase();
+    match lower.strip_prefix("ctrl-") {
+        Some(letter) => chord_bytes(&format!("ctrl+{letter}")),
+        None => chord_bytes(&lower),
     }
 }
 
@@ -7420,6 +7417,10 @@ mod tests {
     /// The `agent.start` and `agent.prompt` refusals: a busy pane takes
     /// no start, and a prompt waits for the agent to show and not to ask.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows ends a pasted letter with other keys, which the engine contract runs in PowerShell"
+    )]
     fn a_busy_pane_takes_no_start_and_a_prompt_is_pasted_only_into_a_ready_agent() {
         use hide_node_link::holders::ScreenState;
         let holders = Arc::new(Holders::default());
@@ -8697,6 +8698,10 @@ mod tests {
     /// workspace; nothing is typed over the program, and the give-back is
     /// settled, so nothing waits for the next import.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_given_back_conversation_whose_pane_is_busy_resumes_in_a_new_tab_of_its_workspace() {
         let root = tempfile::tempdir().unwrap();
         let place = place(root.path());

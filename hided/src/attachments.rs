@@ -1070,6 +1070,10 @@ mod tests {
     /// layout names for a window's attachments, with the operator's own
     /// file names and sizes beside their staged paths.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture's file name holds a quote, which no Windows file name may (#4377)"
+    )]
     fn a_desk_message_s_files_are_moved_to_desk_s_own_folder_with_their_names() {
         let (dir, service) = attachments();
         let id = "0b7a3c52-9a1e-4f7d-8c2b-1a2b3c4d5e6f";
@@ -1286,6 +1290,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_stage_id_that_names_a_path_is_refused() {
         let (_dir, service) = attachments();
         for id in ["../escape", "/tmp/absolute", "a/b", "", ".", ".."] {

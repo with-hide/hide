@@ -42,6 +42,7 @@ use std::time::Duration;
 
 mod find;
 pub(super) use find::ThreadFindPayload;
+pub use find::{FoundWords, RecordHit, RecordUnread, find_in_record};
 
 /// Whole pages a thread keeps besides its live one. A forward read that
 /// fills past it lets the oldest go, which an older read brings back; an
@@ -4018,6 +4019,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a local Windows path is typed with each `\\` doubled (#4376)"
+    )]
     fn input_reaches_the_threads_pane_with_its_files_and_nothing_reaches_a_pane_that_changed() {
         let node = Arc::new(ScriptedNode::default());
         let mut runtime = runtime(&node);

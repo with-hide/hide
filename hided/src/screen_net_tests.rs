@@ -1893,6 +1893,10 @@ async fn a_device_listener_carries_its_bound_credential_over_the_existing_pair_s
 // HTTP/1.x body in a paired screen still loses the endpoint's reset at the
 // existing Page carrier. Pin this boundary so its replacement must update it.
 #[tokio::test]
+#[cfg_attr(
+    windows,
+    ignore = "Windows drops what a reset connection sent and was not read"
+)]
 async fn a_paired_opaque_close_delimited_body_still_ends_cleanly_after_an_endpoint_reset() {
     let (_host, _guest, net, key) = pair().await;
     let endpoint = TcpListener::bind("127.0.0.1:0").await.unwrap();

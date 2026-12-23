@@ -55,16 +55,23 @@ pub(crate) fn open_regular(dir: &Dir, relative: &Path) -> HostResult<std::fs::Fi
     }
     let failed =
         |error: &std::io::Error| HostError::io(error, "The selected file could not be read");
-    let file = dir
-        .open_with(relative, &options)
-        .map_err(|error| failed(&error))?
-        .into_std();
-    let metadata = file.metadata().map_err(|error| failed(&error))?;
-    if !metadata.is_file() {
-        return Err(HostError::new(
+    let not_a_file = || {
+        HostError::new(
             ErrorCode::NotAFile,
             "Only existing regular files can be read",
-        ));
+        )
+    };
+    let file = match dir.open_with(relative, &options) {
+        Ok(file) => file.into_std(),
+        // Windows opens no folder as a file and says only "access denied".
+        Err(_) if dir.metadata(relative).is_ok_and(|found| found.is_dir()) => {
+            return Err(not_a_file());
+        }
+        Err(error) => return Err(failed(&error)),
+    };
+    let metadata = file.metadata().map_err(|error| failed(&error))?;
+    if !metadata.is_file() {
+        return Err(not_a_file());
     }
     Ok(file)
 }

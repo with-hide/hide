@@ -1504,6 +1504,10 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows renames no folder or file that is held open"
+    )]
     fn restored_ancestor_names_do_not_restore_read_authority() {
         let home = tempfile::tempdir().unwrap();
         let cwd = home.path().join("project");

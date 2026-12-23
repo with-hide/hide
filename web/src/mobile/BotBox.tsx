@@ -27,6 +27,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
 import { boxKey, botSendFits, selectBot, sendBot, talkBot, type BotBox } from "./botThreads";
+import { useFindWriting } from "./FindBar";
 import { Composer } from "./layout";
 import { BotPicks } from "./BotPicks";
 import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskThreadBlocked, ThreadChoice } from "../snapshot";
@@ -173,6 +174,7 @@ const NO_AGENTS: readonly DeskAgent[] = [];
 export function BotBoxComposer({ box, placeholder, label, agent = null, bar = null, pickFirst = false, sends = true, context = null, tray = null, blocked = null, agents = NO_AGENTS, waiting = false, busy: answering = false, onStop, stopping = false }: { box: BotBox; placeholder: string; label: string; agent?: string | null; /** The tray over a thread's box (`ThreadAsks`), directly over the field and tucked behind its top edge, as over the desktop's. */ tray?: ReactNode; /** The box's agent bar (`useBotBar`), under its words as on the desktop. */ bar?: ReactNode; /** No agent chosen: the line under the box asks for one and nothing is sent until one is. */ pickFirst?: boolean; /** Whether send goes now (`useBotBar`): it waits while the chosen agent takes no message. */ sends?: boolean; context?: DeskContextUsage | null; /** What holds the conversation's agent up, that only a person can undo. */ blocked?: DeskThreadBlocked | null; /** The agents another can be picked from; none from a computer that takes no pick from the phone. */ agents?: readonly DeskAgent[]; /** Messages wait on the computer for the block to lift. */ waiting?: boolean; /** The conversation answers now (its turn runs, or messages wait): talk mode's 답하는 중. */ busy?: boolean; /** ■ beside send while the conversation's turn runs, as the agent's reply bar has it; send then puts the words in the waiting line. */ onStop?: () => void; /** ■ was pressed and is on its way. */ stopping?: boolean }) {
   const { t, i18n } = useInterfaceTranslation();
   const [composing, setComposing] = useState(false);
+  const finding = useFindWriting();
   const key = boxKey(box);
   const draft = usePhone((s) => s.botDrafts[key]);
   const text = draft?.text ?? "";
@@ -222,7 +224,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
-        {composing ? null : tray}
+        {composing || finding ? null : tray}
         <BotPicks box={box} boxKey={key} draft={draft} />
         <div className="relative min-w-0">
         {dictating ? (

@@ -62,6 +62,10 @@ fn serve(home: &Path, requests: &[Value]) -> BTreeMap<u64, Value> {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+)]
 fn a_device_lists_its_changed_sessions_and_answers_their_link_facts_only() {
     let home = tempfile::tempdir().unwrap();
     let home_path = hide_platform::fs::identity::canonical(home.path()).unwrap();

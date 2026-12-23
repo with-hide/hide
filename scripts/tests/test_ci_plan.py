@@ -1133,12 +1133,18 @@ def pr_jobs():
 INCLUDE_MACOS = r"include-macos: \$\{\{ needs\.plan\.outputs\.macos == 'true' \}\}"
 
 
+def matrix_runners(jobs):
+    """How many runners each of a called workflow's jobs takes: one for each entry of its matrix."""
+    matrices = {name: job.get("strategy", {}).get("matrix", {}) for name, job in jobs.items()}
+    return {name: len(matrix.get("shard") or matrix.get("include") or [None]) for name, matrix in matrices.items()}
+
+
 def runner_jobs(block):
     """How many runner jobs one `pr.yml` job starts: a reusable workflow starts its own."""
-    if "uses: ./.github/workflows/rust.yml" in block:
-        rust = yaml.safe_load((ROOT / ".github/workflows/rust.yml").read_text())["jobs"]
-        # The build, its test shards and prepared tests, and the lint beside them.
-        return sum(len(job.get("strategy", {}).get("matrix", {}).get("shard", [None])) for job in rust.values())
+    called = re.search(r"uses: \./\.github/workflows/((?:rust|windows-check)\.yml)", block)
+    if called:
+        # The builds, their test shards and prepared tests, and what runs beside them.
+        return sum(matrix_runners(workflow_jobs(called.group(1))).values())
     if "uses: ./.github/workflows/web-e2e.yml" in block:
         shards = int(re.search(r"\n      shards: (\d+)", block).group(1))
         # Parallel daemon and web builds precede more than one shard, unless
@@ -1162,9 +1168,6 @@ def runner_jobs(block):
         # web specs' run at its most: every shard a plan may take, on the
         # suite's builds, and their total.
         return 3 + ci.ci_repeat.WEB_MAX_SHARDS + 1
-    if "uses: ./.github/workflows/windows-check.yml" in block:
-        # The compile, the Rust tests and the unit suites, each on its own runner.
-        return len(yaml.safe_load((ROOT / ".github/workflows/windows-check.yml").read_text())["jobs"])
     if "uses: ./.github/workflows/wsl-device.yml" in block:
         # Windows cannot build the Linux programs the distribution runs.
         return 2
@@ -1411,10 +1414,9 @@ class Workflows(unittest.TestCase):
         held = {}
         for name, job in chosen.items():
             held[name] = runner_jobs(blocks[name])
-            if job.get("uses") == "./.github/workflows/rust.yml":
-                called = workflow_jobs("rust.yml")
-                held[name] = widest(called, {one: len(body.get("strategy", {}).get("matrix", {}).get("shard", [None]))
-                                             for one, body in called.items()})
+            if name in ("rust", "windows-check"):
+                called = workflow_jobs(PurePosixPath(job["uses"]).name)
+                held[name] = widest(called, matrix_runners(called))
             elif job.get("uses") == "./.github/workflows/repeat-run.yml":
                 # Each leg runs only for what changed, the web specs on every
                 # shard a plan may take; the verdict waits for them all.
@@ -1533,8 +1535,7 @@ class Workflows(unittest.TestCase):
         # lint (seven with the web lane's nine shards, from 62 to 69), so the
         # two longest Linux lines end about 13 minutes into a run, not 20
         # (docs/TESTING.md, "The Rust lane's shards").
-        # The Windows lane's one job became its compile, its Rust tests and its
-        # unit suites on three runners (from 69 to 71), so a pull request with a
+        # The Windows lane's one job became three (from 69 to 71), so a pull request with a
         # Windows path ends near the Linux lines, not 27 minutes in
         # (docs/TESTING.md, "Where the Windows runners went").
         # The repeat lane's web specs moved onto `web-e2e.yml`'s shards, at
@@ -1548,7 +1549,11 @@ class Workflows(unittest.TestCase):
         # and the web unit suite left the other web checks, eleven more in all.
         # The repeat of changed specs gave its two builds back, since it runs
         # on the suite's, and may take two more shards (from 81 to 92).
-        self.assertLessEqual(most, 92, "a run starts more jobs than the suites and native SDK contracts need")
+        # The Windows lane's one Rust job became two builds, five shards and the
+        # tests that need a prepared holder, and its compile job went, since the
+        # builds are the compile; its second web shard, there since issue #3458,
+        # is counted now (from 92 to 99).
+        self.assertLessEqual(most, 99, "a run starts more jobs than the suites and native SDK contracts need")
         testing = (ROOT / "docs/testing/lanes.md").read_text()
         self.assertIn(f"starts at most {most} jobs", testing)
 
@@ -1667,11 +1672,11 @@ class RustLane(unittest.TestCase):
 
 
 class WindowsCheckLane(unittest.TestCase):
-    """The Windows lane is one `verify` lane over `windows-check.yml`'s three jobs.
+    """The Windows lane is one `verify` lane over `windows-check.yml`'s jobs.
 
     `verify` sees only the call's result, and a called workflow fails when one of
     its jobs fails but not when one is skipped, so every job runs
-    unconditionally, waits on none of the others, and ignores no failure.
+    unconditionally or is skipped only by a failed build, and ignores no failure.
     """
 
     def setUp(self):
@@ -1681,57 +1686,77 @@ class WindowsCheckLane(unittest.TestCase):
     def commands(self, job):
         return "\n".join(step.get("run", "") for step in self.jobs[job]["steps"])
 
-    def test_compile_rust_tests_and_unit_suites_each_start_at_once_and_run_or_fail_the_call(self):
-        self.assertEqual(set(self.jobs), {"compile", "tests", "web"})
+    def test_the_builds_their_shards_the_prepared_tests_and_the_unit_suites_each_run_or_fail_the_call(self):
+        waits = {"build-core": None, "build-other": None, "web": None, "tests-core": "build-core",
+                 "tests-other": "build-other", "prepared": ["build-core", "build-other"]}
+        self.assertEqual({name: job.get("needs") for name, job in self.jobs.items()}, waits)
         for name, job in self.jobs.items():
             with self.subTest(job=name):
                 self.assertEqual(job["runs-on"], "windows-latest")
                 # A job-level condition could skip it while the call passes.
                 self.assertNotIn("if", job)
-                self.assertNotIn("needs", job)
                 self.assertFalse(job.get("continue-on-error", False))
+                self.assertFalse(job.get("strategy", {}).get("fail-fast", False))
         call = yaml.safe_load((ROOT / ".github/workflows/pr.yml").read_text())["jobs"]["windows-check"]
         self.assertEqual(call["uses"], "./.github/workflows/windows-check.yml")
         self.assertEqual(call["name"], "windows check")
         self.assertFalse(call.get("continue-on-error", False))
         self.assertEqual(call["secrets"], {"HIDE_ISSUES_APP_KEY": "${{ secrets.HIDE_ISSUES_APP_KEY }}"})
 
-    def test_each_check_runs_in_exactly_one_job(self):
-        self.assertIn("verify-cargo.sh check --workspace --all-targets", self.commands("compile"))
-        tests = self.commands("tests")
-        self.assertIn("nextest --profile ci $TEST_TARGETS --no-run", tests)
-        self.assertIn("ci-flaky-report.py --suite rust", tests)
-        self.assertIn(". scripts/prepare-ignored-tests.sh", tests)
-        for suite in ("web", "desktop"):
-            self.assertIn(f"verify-web.sh {suite} test", self.commands("web"))
-        self.assertIn("node --test site/tests/cli-install.test.mjs", self.commands("web"))
-        # A cargo or vitest command a job runs, no other job runs.
-        for name in self.jobs:
-            for line in self.commands(name).splitlines():
-                line = line.strip()
-                if not line.startswith(("bash scripts/verify-cargo.sh", "bash scripts/verify-web.sh")):
-                    continue
-                with self.subTest(job=name, command=line[:80]):
-                    self.assertEqual([other for other in self.jobs if line in self.commands(other)], [name])
-        # Only the Rust tests read the selection the test binaries were built for.
-        self.assertEqual([name for name, job in self.jobs.items() if "TEST_TARGETS" in job.get("env", {})], ["tests"])
-        self.assertNotIn("$TEST_TARGETS", self.commands("compile") + self.commands("web"))
+    def test_the_two_archives_hold_the_whole_workspace_and_their_shards_run_all_of_each(self):
+        # Nothing else compiles the workspace for Windows, so a crate neither
+        # archive holds would be neither compiled nor tested there.
+        for part, packages in (("core", "-p hide-core"), ("other", "--workspace --exclude hide-core")):
+            with self.subTest(part=part):
+                build, tests = self.jobs[f"build-{part}"], self.jobs[f"tests-{part}"]
+                self.assertEqual(build["env"], {"PART": part, "PACKAGES": packages})
+                self.assertIn('nextest-archive "$RUNNER_TEMP/$PART.tar.zst" $PACKAGES', self.commands(f"build-{part}"))
+                self.assertEqual(tests["env"]["PART"], part)
+                run = self.commands(f"tests-{part}")
+                self.assertIn('--archive-file "$RUNNER_TEMP/$PART.tar.zst"', run)
+                # The slices are as many as the shards, whatever their number.
+                self.assertIn("--partition 'slice:${{ matrix.shard }}/${{ strategy.job-total }}'", run)
+                shards = tests["strategy"]["matrix"]["shard"]
+                self.assertEqual(shards, list(range(1, len(shards) + 1)))
+                self.assertTrue(tests["name"].endswith("/%d" % len(shards)))
+        # Beside the unit suites' two; the runners are every pull request's.
+        self.assertEqual(widest(self.jobs, matrix_runners(self.jobs)), 8)
 
-    def test_a_failed_setup_step_stops_no_check_the_one_job_ran_after_it(self):
-        # A failed setup step stops no check the one job would have run after it:
-        # the test build, the web setup and the install run unless cancelled,
-        # and every check runs on what it needs (the build, the install).
-        conditions = {(name, step.get("name") or step.get("uses")): step.get("if")
-                      for name, job in self.jobs.items() for step in job["steps"]}
-        for key in (("tests", "Build the Windows test binaries"), ("web", "pnpm/action-setup@v6"),
-                    ("web", "actions/setup-node@v4"), ("web", "Install dependencies")):
+    def test_the_windows_tests_are_chosen_by_what_is_left_out_and_every_name_exists(self):
+        # A crate left out here runs whole in a Windows lane of its own.
+        core, other = (self.jobs[f"tests-{part}"]["env"]["TESTS"] for part in ("core", "other"))
+        elsewhere = "".join((ROOT / ".github/workflows" / name).read_text() for name in ("os-contract.yml", "vt.yml", "relay-protocol.yml"))
+        elsewhere += (ROOT / "scripts/check-relay-protocol.sh").read_text()
+        self.assertTrue(other.startswith("not ("))
+        for crate in re.findall(r"package\(([a-z-]+)\)", other):
+            with self.subTest(crate=crate):
+                self.assertRegex(elsewhere, rf"-p {crate}(?![\w-])")
+        self.assertTrue(core.startswith("not test("))
+        kept = re.search(r"runtime::tests::\(([^)]+)\)", core)[1].split("|")
+        for module in kept:
+            with self.subTest(module=module):
+                tests = ROOT / "hide-core/src/runtime/tests"
+                self.assertTrue((tests / f"{module}.rs").exists() or (tests / module / "mod.rs").exists())
+
+    def test_the_prepared_tests_run_one_at_a_time_from_the_archives_and_compile_nothing(self):
+        runs = [step["run"] for step in self.jobs["prepared"]["steps"] if "verify-cargo.sh" in step.get("run", "")]
+        self.assertEqual(len(runs), 2)
+        for run in runs:
+            self.assertIn(". scripts/prepare-ignored-tests.sh", run)
+            self.assertRegex(run, r"--archive-file .*--run-ignored only .*--test-threads 1")
+            # The script builds what its caller does not name.
+            for name in ("HIDE_TEST_HOLDER_BIN", "HIDE_TEST_HIDE_BIN"):
+                self.assertLess(run.index(name), run.index(". scripts/prepare-ignored-tests.sh"))
+
+    def test_the_unit_suites_run_on_what_their_setup_left(self):
+        web = self.commands("web")
+        for suite in ("web", "desktop"):
+            self.assertIn(f"verify-web.sh {suite} test", web)
+        self.assertIn("node --test site/tests/cli-install.test.mjs", web)
+        conditions = {step.get("name") or step.get("uses"): step.get("if") for step in self.jobs["web"]["steps"]}
+        for key in ("pnpm/action-setup@v6", "actions/setup-node@v4", "Install dependencies"):
             with self.subTest(step=key):
                 self.assertEqual(conditions[key], "${{ !cancelled() }}")
-        test_steps = [step for step in self.jobs["tests"]["steps"] if "$TEST_TARGETS -E" in step.get("run", "")]
-        self.assertEqual(len(test_steps), 34)
-        for step in test_steps:
-            with self.subTest(step=step["name"][:60]):
-                self.assertEqual(step.get("if"), "${{ !cancelled() && steps.tests.outcome == 'success' }}")
         # The desktop app suite runs in the first of the web job's two shards only (issue #3458).
         for step in self.jobs["web"]["steps"]:
             if "verify-web.sh" in step.get("run", "") and " test" in step["run"]:

@@ -1779,3 +1779,18 @@ fn reconnect_pane_on_failed_pane_retries_engine_and_attaches_for_local_and_remot
     assert_eq!(terminals.attaches(), vec![(remote_id.to_owned(), true)]);
     assert_eq!(remote_fake.calls().len(), 1);
 }
+
+/// A phone shows only what happened to the pane it has open, so the failure
+/// names its pane.
+#[test]
+fn a_nodes_terminal_failure_names_its_pane() {
+    let mut runtime = runtime();
+    runtime.ingest_terminal_reports(vec![TerminalReport::Error {
+        pane: "remote:mini:pane:w1:p1".to_owned(),
+        kind: "terminal.input_unconfirmed".to_owned(),
+        message: "fixture".to_owned(),
+    }]);
+    let error = serde_json::to_value(&runtime.snapshot.status.last_error).unwrap();
+    assert_eq!(error["kind"], "terminal.input_unconfirmed");
+    assert_eq!(error["pane_id"], "remote:mini:pane:w1:p1");
+}
