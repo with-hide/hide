@@ -102,6 +102,15 @@
         {
           "kind": "change",
           "text": {
+            "en": "Hide stays far more responsive while many agents work: long bot conversations open more than four times faster, and scrolling catches much less often.",
+            "ko": "에이전트가 여럿 일해도 화면이 훨씬 덜 버벅여요. 긴 봇 대화는 네 배 넘게 빨리 열리고, 스크롤이 걸리는 일도 크게 줄었어요.",
+            "zh-CN": "许多智能体同时工作时，界面卡顿明显减少。较长的机器人对话打开速度快了四倍以上，滚动卡住的情况也大幅减少。",
+            "ja": "たくさんのエージェントが動いていても、画面がずっと引っかかりにくくなりました。長いボットの会話は4倍以上速く開き、スクロールが止まることも大きく減りました。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
             "en": "Bots answer with the conclusion first and in plain words, and a new Answer style box in a bot's settings lets you set its tone and form.",
             "ko": "봇이 결론부터 쉬운 말로 답해요. 봇 설정에 생긴 '답변 스타일' 칸에서 말투와 형식을 직접 정할 수도 있어요.",
             "zh-CN": "机器人会先说结论，用简单的话回答。机器人设置里新增了“回答风格”，可以自己决定语气和形式。",
@@ -183,10 +192,10 @@
         {
           "kind": "change",
           "text": {
-            "en": "Long bot conversations open about four times faster, a terminal tab you come back to shows its last screen at once, and scrolling stays smooth while agents start and stop.",
-            "ko": "긴 봇 대화가 네 배쯤 빨리 열려요. 오래된 터미널 탭으로 돌아오면 마지막 화면이 바로 보이고, 에이전트가 여럿 움직여도 스크롤이 덜 끊겨요.",
-            "zh-CN": "较长的机器人对话打开速度快了约四倍。回到较早的终端标签时会立即显示上次的画面，许多智能体同时活动时滚动也更流畅。",
-            "ja": "長いボットの会話が約4倍速く開きます。前のターミナルのタブに戻ると最後の画面がすぐ表示され、エージェントが動いていてもスクロールがなめらかです。"
+            "en": "A terminal tab you come back to shows its last screen at once.",
+            "ko": "오래된 터미널 탭으로 돌아오면 마지막 화면이 바로 보여요.",
+            "zh-CN": "回到较早的终端标签时，会立即显示上次的画面。",
+            "ja": "前のターミナルのタブに戻ると、最後の画面がすぐ表示されます。"
           }
         },
         {
