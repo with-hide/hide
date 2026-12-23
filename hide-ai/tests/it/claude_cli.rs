@@ -807,6 +807,10 @@ fn account_models() -> hide_ai::ModelCatalog {
 /// give a session started with none, never Hide AI's, and a CLI that does
 /// not say leaves the list without one. Reading it runs no hook of theirs.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn the_default_model_is_the_one_the_accounts_settings_run() {
     let default = |catalog: hide_ai::ModelCatalog| {
         let marked: Vec<String> = catalog

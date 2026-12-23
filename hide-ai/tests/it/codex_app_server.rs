@@ -816,6 +816,10 @@ fn an_items_model_list_is_read_with_its_accounts_login_and_through_its_wrapper()
 /// Codex recommends, and none where that file cannot be read. No second
 /// app-server is started to ask.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn the_default_model_is_the_one_the_accounts_configuration_names() {
     let account = tempfile::tempdir().unwrap();
     let starts = account.path().join("starts");
