@@ -18,7 +18,7 @@ import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { childrenOf } from "./components/agent-tree-popover";
 import { AgentPrMark } from "./components/pr-mark";
 import { MissionChip } from "./components/mission-chip";
-import { RowPlace, SessionRowBody } from "./components/session-row";
+import { RowDevice, RowPlace, SessionRowBody } from "./components/session-row";
 import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
@@ -26,7 +26,6 @@ import { automationOwnAsks, deskOwnAsks, listedRests, listedWorks, missionOwnAsk
 import { noticesOf } from "./notices";
 import { SidebarPeerUpdateRow } from "./components/sidebar-peer-update-row";
 import { SidebarDeskAskRow, SidebarDeskThreadRow, useFrontDeskAsks, useFrontDeskReads } from "./components/sidebar-desk-ask-row";
-import { DeviceChip } from "./components/device-chip";
 import { RowLineText } from "./components/row-line-text";
 import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
@@ -773,7 +772,7 @@ function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions):
     </span> : null;
   const foot = place || entry.device || look ? <>
     {place}
-    {entry.device ? <DeviceChip label={entry.device} className="max-w-2/5" /> : null}
+    {entry.device ? <RowDevice label={entry.device} /> : null}
     {look ? <LookChip look={look} onOpen={() => actions.openLook(agent.pane_id, look)} /> : null}
   </> : null;
   return { detail, foot, below: human ? <HumanTurnDone turn={human} actions={actions} className="mt-xxs" /> : null };
@@ -868,7 +867,7 @@ function ChildRow({ parent, child, depth, place, open, selected, disabled, actio
         // Inside the tree its project is the root's, so line three is only another checkout's branch, another device and the View it opened.
         foot={child.state.branch_badge || device || child.look ? <>
           {child.state.branch_badge ? <BranchPart agent={child} branch={child.state.branch_badge} /> : null}
-          {device ? <span className="flex min-w-0 max-w-2/5" data-task-device={device}><DeviceChip label={device} /></span> : null}
+          {device ? <RowDevice label={device} data-task-device={device} /> : null}
           {child.look ? <LookChip look={child.look} onOpen={() => actions.openLook(child.pane_id, child.look!)} /> : null}
         </> : null}
       >

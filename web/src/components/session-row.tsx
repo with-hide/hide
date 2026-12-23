@@ -110,10 +110,11 @@ export function RowPlace({ children, ...data }: { children: ReactNode } & Record
 
 /**
  * A row's device chip at the end of its third line. A short line is shared in order, not by share: how a run ended and
- * the place keep what they can, and the chip takes only what is left, from its mark and a letter up to two fifths.
+ * the place keep what they can, and the chip takes only what is left, from its mark and a letter up to its whole name.
+ * It grows into that room rather than shrinking out of it: a shrink is shared, and a share of a pixel cuts a word.
  */
 export function RowDevice({ label, ...rest }: { label: string; "aria-hidden"?: "true" } & Record<`data-${string}`, string | undefined>) {
-  return <span className="pointer-events-none flex min-w-0 max-w-2/5 shrink-0 grow basis-xxxl" {...rest}><DeviceChip label={label} className="max-w-full" /></span>;
+  return <span className="pointer-events-none flex min-w-0 max-w-max shrink-0 grow basis-xxxl" {...rest}><DeviceChip label={label} className="max-w-full" /></span>;
 }
 
 /**

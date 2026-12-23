@@ -7,6 +7,7 @@ import { AgentMark } from "../AgentMark";
 import { StatusMark } from "../components/status-mark";
 import { RevisitStarShape } from "../components/revisit-mark";
 import { DeviceChip } from "../components/device-chip";
+import { RowDevice } from "../components/session-row";
 import { Badge } from "../components/ui/badge";
 import { tileMonogram } from "../tileMonogram";
 import { HumanTurnCopy, type CopyText } from "../components/human-turn-copy";
@@ -106,8 +107,8 @@ export function AgentTitle({ agent }: { agent: PhoneAgent }) {
 }
 
 /**
- * A device on a row's place line (mission-131). The SSH device an agent or a mission runs on is the desktop row's own `DeviceChip`
- * after the project, at most two fifths of the line. `computer`, the gathered view's mark of the paired computer whose work the row
+ * A device on a row's place line (mission-131). The SSH device an agent or a mission runs on is the desktop row's own (`RowDevice`)
+ * after the project. `computer`, the gathered view's mark of the paired computer whose work the row
  * is (`gather.ts`), is its short form, the letters the desktop's device rail draws for it (`tileMonogram`), at the head of the line
  * before the project, and only while the list mixes computers (`computerChip`); the `모든 기기 ▾` list pairs each computer's letters
  * with its name.
@@ -117,11 +118,7 @@ export function DeviceTag({ label, computer = false }: { label: string; computer
     // The rail tile's face at the line's size: its fill, its weight and its colour, without the badge's border.
     return <Badge aria-hidden="true" variant="secondary" className="border-transparent font-semibold" data-phone-computer={label}>{tileMonogram(label)}</Badge>;
   }
-  return (
-    <span className="flex min-w-0 max-w-2/5 shrink-0" data-phone-device={label}>
-      <DeviceChip label={label} className="max-w-full" />
-    </span>
-  );
+  return <RowDevice label={label} data-phone-device={label} />;
 }
 
 /**

@@ -119,7 +119,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   );
 }
 
-/** Brings question `shown` into the list's view as it opens, from its top where it is longer than the view: its buttons stand at the view's end. */
+/** Brings question `shown` to the top of the list's view as it opens, unless all of it is in sight already: a longer one's buttons stand at the view's end. */
 function useOpenInSight(shown: string | undefined, folded: boolean) {
   const ref = useRef<HTMLOListElement>(null);
   useLayoutEffect(() => {
@@ -128,9 +128,7 @@ function useOpenInSight(shown: string | undefined, folded: boolean) {
     if (!list || !card) return;
     const view = list.getBoundingClientRect();
     const at = card.getBoundingClientRect();
-    const above = at.top - view.top;
-    if (above < 0) list.scrollTop += above;
-    else if (at.bottom > view.bottom) list.scrollTop += Math.min(at.bottom - view.bottom, above);
+    if (at.top < view.top || at.bottom > view.bottom) list.scrollTop += at.top - view.top;
   }, [shown, folded]);
   return ref;
 }

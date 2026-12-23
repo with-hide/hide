@@ -1019,7 +1019,11 @@ fn automation_past_phone_frame() -> Cells {
             } else {
                 format!("a{at:03}")
             };
-            automation(&id, false, paused("login_expired"))
+            // The last one stopped last, so it is among the newest a paired
+            // machine is told of.
+            let mut stopped = paused("login_expired");
+            stopped["paused"]["at_unix_ms"] = json!(at + 1);
+            automation(&id, false, stopped)
         })
         .collect();
     let runtime = automations(book);
