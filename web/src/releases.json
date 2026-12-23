@@ -129,6 +129,15 @@
         {
           "kind": "change",
           "text": {
+            "en": "When a bot's agent has used up its limit, the bot says whose limit it is, and when it opens if that is known. You can go on with another agent right there.",
+            "ko": "봇을 맡은 에이전트가 사용 한도를 다 쓰면 누구의 한도인지, 알 수 있으면 언제 풀리는지도 알려 줘요. 그 자리에서 다른 에이전트로 이어 갈 수 있어요.",
+            "zh-CN": "机器人使用的智能体额度用完时，会告诉你是谁的额度，知道恢复时间时也会一并显示。可以当场换另一个智能体继续。",
+            "ja": "ボットを動かすエージェントが使用上限に達すると、どのエージェントの上限か、わかる場合はいつ戻るかも知らせます。その場で別のエージェントに引き継げます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
             "en": "A bot's room opens pictures as tabs beside the conversation, its Overview lists the last threads while the bot rests, and pressing a tab again goes back to its list.",
             "ko": "봇 방에서 그림이 대화 옆 탭으로 열려요. 봇이 쉴 때는 개요에 최근 스레드가 보이고, 보고 있는 탭을 다시 누르면 목록으로 돌아가요.",
             "zh-CN": "机器人房间里的图片会在对话旁的标签中打开。机器人空闲时，概览会列出最近的线程；再按一次当前标签就能回到列表。",
@@ -219,6 +228,15 @@
         {
           "kind": "fix",
           "text": {
+            "en": "When Hide restarts twice in a row, an agent whose work was cut is still told to go on with it.",
+            "ko": "Hide가 연달아 다시 시작돼도, 일이 끊긴 에이전트에게 이어서 하라는 말이 빠지지 않아요.",
+            "zh-CN": "即使 Hide 连续重启两次，工作被打断的智能体也会收到继续工作的提示。",
+            "ja": "Hide が続けて再起動しても、作業が途切れたエージェントに「続けて」と伝え忘れなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
             "en": "One unexpected error inside Hide no longer leaves the window open with Git, letters or every command stopped.",
             "ko": "Hide 안에서 예상 못 한 오류가 한 번 나도, 창은 떠 있는데 Git, 편지, 명령이 멈춰 버리는 일이 없어요.",
             "zh-CN": "Hide 内部出现一次意外错误时，不会再出现窗口还在、但 Git、信件或命令全部停住的情况。",
@@ -264,10 +282,19 @@
         {
           "kind": "fix",
           "text": {
-            "en": "Two automations that share one bot thread each keep their own result, and one question no longer shows as several cards.",
-            "ko": "한 스레드를 같이 쓰는 자동화들의 결과가 서로 섞이지 않고, 같은 질문이 여러 장으로 보이지 않아요.",
-            "zh-CN": "共用一个线程的多个自动化会各自保留结果，同一个问题也不会再显示成好几张卡片。",
-            "ja": "ひとつのスレッドを共有する自動化の結果が混ざらず、同じ質問が何枚ものカードで表示されなくなりました。"
+            "en": "A bot asks you one thing once, and no longer brings back a question you put away.",
+            "ko": "봇이 같은 것을 여러 번 묻지 않고, 치워 둔 질문을 다시 꺼내지 않아요.",
+            "zh-CN": "机器人不会就同一件事反复询问，也不会再提起你已收起的问题。",
+            "ja": "ボットが同じことを何度も聞かず、片付けた質問をまた持ち出さなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Two automations that share one bot thread each keep their own result.",
+            "ko": "한 스레드를 같이 쓰는 자동화들의 결과가 서로 섞이지 않아요.",
+            "zh-CN": "共用一个线程的多个自动化会各自保留结果。",
+            "ja": "ひとつのスレッドを共有する自動化の結果が混ざらなくなりました。"
           }
         },
         {
@@ -286,6 +313,15 @@
             "ko": "느린 연결로 붙은 컴퓨터도 3분 만에 실패하지 않고 Hide 업데이트를 끝까지 받아요.",
             "zh-CN": "连接较慢的电脑也能完成 Hide 更新，不会在三分钟后失败。",
             "ja": "接続が遅いコンピュータでも、3分で失敗せずに Hide の更新を最後まで受け取れます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "An agent that fails to start on a connected computer no longer leaves an empty tab behind.",
+            "ko": "연결한 컴퓨터에서 에이전트가 시작되지 못해도 빈 탭이 남지 않아요.",
+            "zh-CN": "在已连接的电脑上启动智能体失败时，不会再留下空标签页。",
+            "ja": "接続したコンピュータでエージェントの起動に失敗しても、空のタブが残らなくなりました。"
           }
         },
         {
