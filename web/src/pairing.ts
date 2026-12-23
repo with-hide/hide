@@ -6,9 +6,11 @@
 // and the paired machines in the snapshot's `navigator.peers`. This only
 // words them, so each rule is tested without a browser.
 
-import type { PeerUpdate } from "./generated/snapshot";
 import type { MessageKey } from "./i18n/catalogs";
 import type { SnapshotRest } from "./snapshot";
+import type { Peer, PeerSshBlocked } from "./generated/snapshot";
+
+export type { Peer, PeerHide, PeerSshBlocked } from "./generated/snapshot";
 
 /** The daemon's `pairing` frame (hide-peer `pairing::View`). */
 export type PairingView = {
@@ -90,68 +92,6 @@ export type SwitchCondition =
   | { kind: "linger_admin"; command: string };
 
 export type PairRequest = { key: string; state: "waiting" | "declined" | "unanswered" | "unreachable" };
-
-/** A machine this one is paired with (hide-core `PeerMachine`). */
-export type Peer = {
-  /** Its connection id. */
-  key: string;
-  device_id: string;
-  /** The name it is shown under: the one the operator chose, else its own. */
-  name: string;
-  /** `name` is the one the operator chose (`PeerMachine::named`); absent from an older daemon. */
-  named?: boolean;
-  /**
-   * The system it said it runs on in its last hello, spelled as a device's
-   * `host.platform` (hide-core `PeerMachine::system`); absent before a hello
-   * of a build that says it.
-   */
-  system?: string;
-  /** This machine opens it. */
-  opens?: "confirming" | "active" | "paused" | "paused_there" | "removing" | "unpaired" | null;
-  /** It opens this machine. */
-  opened_by?: "active" | "paused" | null;
-  connected: boolean;
-  path?: "direct" | "tailscale" | "relay" | "local" | "ssh" | null;
-  reason?: "relay_unreachable" | "relay_monthly_limit" | null;
-  /**
-   * Which side must update before the two connect, or where this machine's
-   * update of the Hide there stands: the one it started there (B23), or the
-   * one it asked of that computer's app (issue 3786).
-   */
-  update?: PeerUpdate | null;
-  /** Its Hide while the two are connected (hide-core `PeerMachine::hide`); absent from an older daemon. */
-  hide?: PeerHide | null;
-  /**
-   * The device of this computer that is this machine and still reaches it
-   * over SSH or WSL (hide-core `PeerMachine::helper_device`): that device's
-   * row and tile are the machine's only ones.
-   */
-  helper_device?: string | null;
-  /**
-   * This computer's SSH route to it, while the route waits for the operator
-   * (hide-core `PeerMachine::ssh`): why it did not connect over SSH. Never
-   * the alias, which is this computer's own.
-   */
-  ssh?: { blocked: PeerSshBlocked } | null;
-  /**
-   * Connected, and both builds copy settings (hide-core `PeerMachine::settings_copy`):
-   * a computer that opens this one may copy its settings here. Absent from an older daemon.
-   */
-  settings_copy?: boolean;
-};
-
-/**
- * A connected computer's Hide (hide-core `PeerHide`): the version its hello
- * named, whether that release is older than this computer's, how it takes
- * an update (`contracts/snapshot-wire-enums.json`: `peer_takes`), whether it
- * keeps itself matched to the computers that open it, and whether its build
- * tells any of this (one from before tells nothing, and its screen takes
- * none of this build's asks).
- */
-export type PeerHide = { version: string; older: boolean; takes: "auto" | "manual" | "source"; auto_match: boolean; tells: boolean };
-
-/** Why an SSH route waits for the operator (`contracts/snapshot-wire-enums.json`: `peer_ssh_blocked`). */
-export type PeerSshBlocked = "sign_in" | "check_host_key" | "reopen_hide" | "update_there" | "retry" | "not_saved";
 
 /**
  * Why this machine's update of the Hide it started on `peer` did not happen,

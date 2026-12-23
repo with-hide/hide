@@ -19,11 +19,12 @@ import type { Device, GuestPanes, PeerWork } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
+import { blankDevice, blankPeer } from "../blankRows";
 
 const key = (letter: string) => letter.repeat(64);
 const PEERS: Peer[] = [
-  { key: key("a"), device_id: "macbook", name: "MacBook", opens: null, opened_by: "active", connected: false, path: null },
-  { key: key("c"), device_id: "windows-pc", name: "Windows PC", opens: "active", opened_by: null, connected: true, path: "direct" },
+  { ...blankPeer(), key: key("a"), device_id: "macbook", name: "MacBook", opens: null, opened_by: "active", connected: false, path: null },
+  { ...blankPeer(), key: key("c"), device_id: "windows-pc", name: "Windows PC", opens: "active", opened_by: null, connected: true, path: "direct" },
 ];
 const PANE = "guest:macbook:pane:w1:p1";
 const GUEST_PANES: GuestPanes[] = [{
@@ -51,7 +52,7 @@ const PEER_WORK: PeerWork[] = [{
     { kind: "automation", id: "migrate:1", title: "사진 옮기기", detail: "사진 1,204장을 모두 옮겼어요.", run: { state: "succeeded", attempt: 1, started_at_unix_ms: 1, ended_at_unix_ms: 240_001 }, changed_at_unix_ms: 1 },
   ],
 }];
-const LOCAL: Device = { agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: null, kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null };
+const LOCAL: Device = { ...blankDevice(), agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: null, kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null };
 const PROJECT = { id: "shop", label: "shop-api", path: "/work/shop-api", device_id: "local", checkouts: [{ id: "shop-main", path: "/work/shop-api", tabs: [] }] };
 
 export function GuestWorkScene({ params }: { params: URLSearchParams }) {

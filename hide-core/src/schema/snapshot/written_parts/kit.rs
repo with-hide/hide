@@ -165,7 +165,7 @@ fn store_cell_ref() -> StoreCellRef {
     }
 }
 
-fn kit_snapshot() -> KitSnapshot {
+pub(super) fn kit_snapshot() -> KitSnapshot {
     KitSnapshot {
         unavailable: Some(KitUnavailable::Standalone),
         busy: true,
@@ -222,7 +222,7 @@ fn profile_answer() -> ProfileAnswer {
     }
 }
 
-fn first_run() -> FirstRun {
+pub(super) fn first_run() -> FirstRun {
     FirstRun {
         version: 1,
         step: FirstRunStep::Agents,
@@ -238,7 +238,7 @@ fn first_run_project_form() -> FirstRunProjectForm {
     }
 }
 
-fn first_run_choices() -> FirstRunChoices {
+pub(super) fn first_run_choices() -> FirstRunChoices {
     FirstRunChoices {
         agents: Some(vec![text("agents")]),
         devices: Some(vec![text("devices")]),

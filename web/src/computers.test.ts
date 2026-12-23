@@ -2,8 +2,9 @@ import { expect, it } from "vitest";
 import { computerTiles, numberedComputers, screenState, screenStateKey } from "./computers";
 import { peerState, type Peer } from "./pairing";
 import type { SnapshotRest } from "./snapshot";
+import { blankPeer } from "./blankRows";
 
-const peer = (over: Partial<Peer>): Peer => ({ key: "k", device_id: "host-a", name: "studio", opens: "active", opened_by: null, connected: true, ...over });
+const peer = (over: Partial<Peer>): Peer => ({ ...blankPeer(), key: "k", device_id: "host-a", name: "studio", opens: "active", opened_by: null, connected: true, ...over });
 
 // PRD device-connect-iroh D-37, B47: this computer, its devices and its
 // paired machines are one group, numbered together; a paired machine's tile

@@ -6,6 +6,7 @@
 //! within [`REPORT_TIMEOUT`], so a daemon that is gone or does not answer
 //! costs the agent's turn that long and no more (B13).
 
+use schemars::JsonSchema;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -104,8 +105,9 @@ pub const ASKED_COMMAND_LIMIT: usize = 1024;
 /// [`ASKED_COMMAND_LIMIT`] bytes with `cut` saying so. An agent that records
 /// the call in its session file only once it is allowed (Codex) names it
 /// nowhere else while the operator is asked.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "AgentAsked")]
 pub struct HookAsked {
     pub command: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -268,8 +270,9 @@ pub const SUBAGENT_TASK_LIMIT: usize = 120;
 /// One subagent a session runs, as its hook heard of it: the agent's id for
 /// it, the agent's name for its kind and the task it was given when the agent
 /// says them, and when the hook first heard it run.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "SubagentRow")]
 pub struct HookSubagent {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

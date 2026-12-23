@@ -245,7 +245,10 @@ fn unreadable_ssh_configuration_is_reported_on_the_device_row() {
     let runtime = shared.lock().unwrap();
     let row = device(&runtime, "hide-test-alias-that-does-not-exist");
     assert_eq!(row.state, "unavailable");
-    assert_eq!(row.problem.as_deref(), Some("cannot_connect"));
+    assert_eq!(
+        row.problem,
+        Some(crate::model::DeviceProblem::CannotConnect)
+    );
     let message = row.message.clone().expect("failure reason");
     assert!(
         message.contains("bad configuration option"),
@@ -696,8 +699,11 @@ fn a_consent_from_before_the_hide_command_asks_again() {
     runtime.refresh_device_snapshots();
     let host = &device(&runtime, "studio").host;
     assert_eq!(
-        (host.consent.as_str(), host.state.as_str()),
-        ("outdated", "not_allowed")
+        (host.consent, host.state),
+        (
+            crate::model::HostConsentState::Outdated,
+            crate::model::DeviceHostState::NotAllowed
+        )
     );
 
     let event = serde_json::to_vec(&serde_json::json!({
@@ -708,7 +714,7 @@ fn a_consent_from_before_the_hide_command_asks_again() {
     .expect("consent event");
     runtime.dispatch_json(&event);
     let host = &device(&runtime, "studio").host;
-    assert_eq!(host.consent, "granted");
+    assert_eq!(host.consent, crate::model::HostConsentState::Granted);
     assert_eq!(
         host.cli_dir.as_deref(),
         Some(crate::remote::DEFAULT_CLI_DIR)
@@ -1502,7 +1508,7 @@ fn a_paired_machine_that_is_away_is_dialed_only_each_time_its_connection_is_back
     assert!(runtime.node_link(MACHINE).is_err());
     assert_eq!(runtime.device_host_generation(MACHINE), away);
     let host = runtime.host_snapshot(MACHINE);
-    assert_eq!(host.state, "unavailable");
+    assert_eq!(host.state, crate::model::DeviceHostState::Unavailable);
     assert_eq!(host.message.as_deref(), Some(PEER_NOT_CONNECTED));
     assert_eq!(runtime.helper_link_wait(MACHINE), Some(LinkWait::Returns));
     assert_eq!(
@@ -1945,7 +1951,11 @@ fn a_paired_machines_device_names_the_system_its_hello_told() {
 
     assert!(told(&mut runtime, Some("windows x86_64")));
     let row = device(&runtime, "windows-pc");
-    assert_ne!(row.host.state, "ready", "its node has not answered");
+    assert_ne!(
+        row.host.state,
+        crate::model::DeviceHostState::Ready,
+        "its node has not answered"
+    );
     assert_eq!(row.host.platform.as_deref(), Some("windows x86_64"));
 
     assert!(told(&mut runtime, Some("linux x86_64")));

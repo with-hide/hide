@@ -25,6 +25,7 @@ import type { Device, DeviceHost } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
+import { blankPeer } from "../blankRows";
 
 /** What the showing Mac calls the PC in the remote case. */
 const SHOWN_AS = "window";
@@ -34,11 +35,11 @@ const PC_HOST: DeviceHost = { consent: "this_machine", helper_root: null, cli_di
 
 /** The window's computer, as the PC's core lists it. */
 const MAC_KEY = "ab".repeat(32);
-const MAC: Peer = { key: MAC_KEY, device_id: "macbook", name: "MacBook Pro", opened_by: "active", connected: true, settings_copy: true };
+const MAC: Peer = { ...blankPeer(), key: MAC_KEY, device_id: "macbook", name: "MacBook Pro", opened_by: "active", connected: true, settings_copy: true };
 
 /** The MacBook Pro's store as the copy carries it: twelve skills, two from git and the rest from folders, and three MCP servers. */
 const STORE = [
-  { kind: "skill", name: "archify", source: { kind: "git", url: "https://github.com/acme/archify", commit: "4f2a9c1" }, on: true, digest: "a1" },
+  { kind: "skill", name: "archify", source: { kind: "git", url: "https://github.com/acme/archify", commit: "4f2a9c1", path: "" }, on: true, digest: "a1" },
   { kind: "skill", name: "release-notes", source: { kind: "git", url: "https://github.com/acme/release-notes", commit: "9b31e07" }, on: true, digest: "a2" },
   ...["review", "plan", "explain", "ship", "triage", "pdf", "slides", "notes", "sql", "deploy"].map((name, index) => ({ kind: "skill", name, source: { kind: "folder", path: `~/skills/${name}` }, on: true, digest: `b${index}` })),
   ...["github", "linear", "postgres"].map((name, index) => ({ kind: "mcp", name, source: { kind: "pasted" }, on: true, digest: `c${index}` })),

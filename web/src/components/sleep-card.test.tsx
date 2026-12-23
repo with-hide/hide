@@ -63,7 +63,7 @@ it("says a failed wake and why, and offers Retry and a new session", async () =>
 
 const session = (extra: Partial<SleepingSession>): SleepingSession => ({
   sleep_id: "sleep-1", node_id: "mac", checkout_path: "/repo", kind: "pi", identity_label: "Agent two", group: "seen",
-  phase: "sleeping", since_unix_ms: 0, reason: null, wake_available: true, checking: false, ...extra,
+  phase: "sleeping", since_unix_ms: 0, reason: null, wake_available: true, checking: false, session_id: "", ...extra,
 });
 
 it("wakes a session whose sleep closed its pane in a new pane, and tells the caller to follow it", async () => {

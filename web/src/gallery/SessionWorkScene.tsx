@@ -134,7 +134,7 @@ export function SessionWorkScene({ params }: { params: URLSearchParams }) {
     base.rest.navigator!.focused_checkout_id = project.checkouts[0]!.id;
     const asking = params.get("case") === "now-ask";
     base.agents = [legacyAgentRow({ ...base.agents.find((row) => row.pane_id === "a1")!, pane_id: "a1", agent_kind: "claude", session_id: SESSION.session_id, identity_label: record.title!, group: "working", mark: "going", activity: "working", status_code: asking ? "question" : "working", detail: "Mac 로컬 검증 결과와 남은 항목을 정리하고 있어요.", message: "Mac 로컬 검증 결과와 남은 항목을 정리하고 있어요.", changed_at_unix_ms: Date.now() - 60_000,
-      request: { verb: "working", verb_since_unix_ms: AT + 266 * MIN, request: { text: "메뉴 PRD 써줘. 전후 화면 포함", cut: false, images: 0, at_unix_ms: AT + 266 * MIN, sender: { kind: "operator" } }, request_summary: "메뉴 PRD 써줘. 전후 화면 포함", later_by: null, pull_requests: [] } })];
+      request: { verb: "working", verb_since_unix_ms: AT + 266 * MIN, request: { text: "메뉴 PRD 써줘. 전후 화면 포함", cut: false, images: 0, at_unix_ms: AT + 266 * MIN, sender: { kind: "operator" } }, request_summary: "메뉴 PRD 써줘. 전후 화면 포함", later_by: null, pull_requests: [], recent_turns: [] } })];
     // The pane's second row: its request and what it does now, or the question it asks (D-41).
     base.rest.terminal = { headers: { a1: { working: !asking, notice: null, band: asking ? { kind: "answer", reason: "숨긴 항목을 오른쪽 끝에 둘까요, 더보기에 넣을까요?", since_unix_ms: AT + 270 * MIN, read: false, action: null, more: 0 } : null, progress: "결정표 쓰는 중", request: { text: "메뉴 PRD 써줘. 전후 화면 포함", images: 0 } } } };
     if (params.get("case") !== "now-noplan") base.rest.plans = { items: [PLAN] };

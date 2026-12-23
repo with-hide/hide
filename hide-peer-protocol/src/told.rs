@@ -13,6 +13,7 @@
 //! lines are two lists because a build before `done_lines` refuses a list
 //! whose `lines` are more than its `lines_needs_you`.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The most agent rows, and the most lines of a group, one machine tells, the
@@ -49,7 +50,8 @@ pub const GROUPS: [&str; 2] = ["needs_you", "done"];
 pub const LINE_KINDS: [&str; 3] = ["mission", "automation", "bot"];
 
 /// One agent row of a machine's own work that waits on a person or is done.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PeerWorkRow")]
 pub struct WorkRow {
     /// The work's id on its own machine: the pane its core knows it by. The
     /// machine that opens the row hands it back to say which work to show.
@@ -131,7 +133,8 @@ fn small_object(value: &serde_json::Value, bytes: usize) -> bool {
 
 /// One of a machine's own mission, automation or Hide Bot lines in its
 /// 내 차례 or its 읽을 것, as that machine words it.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PeerWorkLine")]
 pub struct WorkLine {
     /// What the line is about there ([`LINE_KINDS`]).
     pub kind: String,
@@ -190,7 +193,7 @@ pub struct WorkLine {
 /// its own lines stand in each and the newest [`MAX_ROWS`] of those, all in
 /// the order its own lists stand them. The reader stands the lines among the
 /// rows by the rule of those lists, which its own lists follow too.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct Told {
     pub needs_you: u32,
     pub done: u32,

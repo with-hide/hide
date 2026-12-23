@@ -1,438 +1,108 @@
-import type { AgentScope } from "./agentScope";
-import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // The parts of the core's `rest` section the web shell reads, typed as the
 // core serializes them (hide-core/src/model.rs), plus the pure selectors that
 // resolve the operator's focused checkout, its visible tab and that tab's
 // layout. Every selector is a lookup: the snapshot carries every tab's layout,
 // so a tab switch never draws a waiting state (PRD S2 B3).
 
-import type { AgentLogoMode, DeskMentionThread, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadsPage as WireThreadsPage, DeskThreadsRead, DeskOutsidePlace, LinkOpen, PaneTurnRowMode, UsagePreferences } from "./generated/hided-ws";
+import type { DeskMentionThread, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadsPage as WireThreadsPage, DeskThreadsRead, DeskOutsidePlace } from "./generated/hided-ws";
 import type {
-  AddedAgent, AgentProfileAnswer, AgentSleep, AgentStatusCode, AgentWait, ArchivedSession, AskSubject,
-  AsyncOperation, BackgroundAi, ChangeRequestRef, ChangesSnapshot, Checkout, ConductorSettings, DescendantCounts,
-  DetailItem, EditorSnapshot, EditorTabSnapshot, ExplorerOperation, FirstRun, FirstRunChoices, ForkSource, HumanKind,
-  InactiveProjectGroup, InputQueueCleared, InputQueueFailure, InputRequest, IssueReference, IssueSettings, IssueWork,
-  Kit, LabelEnd, LookAt, MachineProfiles, Mission, MissionAttention, MissionAttentionReason, MissionBriefSnapshot,
-  MissionEventsSnapshot, MissionGate, MissionLettersHeldFor, MissionNode, MissionNodeMerge, MissionNodePr,
-  MissionNodeWork, MissionStatus, MissionWaitTarget, MissionsSnapshot, OverviewGraphChoices, OverviewGraphMetadata,
-  PaneFloor, PaneFocusRequest, PaneHeader, PaneLayout, PaneRow, PlansSnapshot, PrState, PrWork, ProjectAddReceipt,
-  PullRequest, RaiseVerb, RaisedAsk, RecentCheckout, RecentClosed, RecentPlace, RemainsSnapshot, RepositoryClone,
-  RequestVerb, RowMark, ScreenAsks, ScreenIntro, SessionPull, SessionPulls, SidebarLens, SidebarProject,
-  SidebarSection, SidebarSections, SleepCause, SleepWait, StatusTone, StoreAnswer, StoreAsk, StrayHandOff, Tab,
-  TaskOperation, TaskView, TerminalPane, ThreadCapability, ThreadChoice, ThreadUpdate, ToolWork, ViewLayoutSnapshot,
-  WorkSession, Workspace, WorkspaceRegistration, WorktreeRemoval, WslDistribution,
+  AgentPermission, AgentRow as WireAgentRow, AskSubject, AutomationBot, AutomationMethod, AutomationNotify,
+  AutomationOutcome, AutomationPauseReason, AutomationSchedule, AutomationUntil, ChangesSnapshot, Checkout,
+  DetailItem, Device, EditorSnapshot, EditorTabSnapshot, InputQueueCleared, InputQueueFailure, Mission,
+  MissionAttention, MissionAttentionReason, MissionGate, MissionNode, MissionNodeMerge, MissionNodePr,
+  MissionNodeWork, MissionStatus, NavigatorSections, PaneLayout, PaneRow, PrState, RemoteStatus, RestSections,
+  RowMark, ScreenAsks, SessionPull, SidebarLens, SidebarSection, SidebarSections, StatusSections, SubagentRow, Tab,
+  TerminalSections, ThreadChoice, ThreadUpdate, UiState, ViewLayoutSnapshot, WorkSession, Workspace,
 } from "./generated/snapshot";
 
 export type { DeskOutsidePlace, DeskThreadHit, DeskThreadSpot, DeskThreadsRead, DeskThreadsSearch, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadStart } from "./generated/hided-ws";
 
 // Generated from the core's own types (contracts/README.md, Snapshot types).
 export type {
-  AddedAgent, AgentActionRefusal, AgentChip, AgentProfileAnswer, AgentProfileInstall, AgentProfileLogin,
-  AgentProfileWire, AgentProfilesState, Runtime as AgentRuntime, AgentSleep, AgentSleepAction, AgentStatusCode, AgentUpdate,
+  AddedAgent, AgentActionRefusal, AgentChip, AgentCopy, AgentDefinitions, AgentHooks, AgentPermission,
+  AgentProfileAnswer, AgentProfileInstall, AgentProfileLogin, AgentProfileWire, AgentProfilesState, AgentPullRequest,
+  AgentRequest, AgentSleep, AgentSleepAction, AgentStartChoice, AgentState, AgentStatusCode, AgentTurn, AgentUpdate,
   AgentWait, AiFallback, AiProfileModels, AiProvider, AiRefusal, AiWeekly, ArchivedMember, ArchivedSession,
-  AskSubject, AsyncOperation, BackgroundAi, BacklogFailure, BacklogItem, BacklogOrigin, BacklogUndo, BotConversation,
-  BotThreadRef, BranchDiff, BranchLoss, CacheLayer, ChangeRequestRef, ChangedFileSnapshot, ChangedFileStatus,
-  ChangesSnapshot, Checkout, CheckoutAgentSummary, CleanupCellResult, CleanupCellSkip, CleanupInUse,
-  CleanupResultCode, CleanupRow, CodedFailure, CodexDaemonOff, ConductorCandidate, ConductorSettings, DeletionBlock,
-  DeletionDiscard, DeletionGate, DeletionWarning, DescendantCounts, DetailItem, DiffNotice, DiffSnapshot, DiskCell,
-  DiskCleanup, DiskCleanupPhase, DiskLayers, DocumentKind, DocumentsSection, EditorConflictSnapshot,
-  EditorDocumentSnapshot, EditorOpeningSnapshot, EditorSaveSnapshot, EditorSnapshot, EditorTabKind,
-  EditorTabSnapshot, ExplorerOperation, ExtraQuery, FirstRun, FirstRunChoices, FirstRunProjectForm, FirstRunStep,
+  AskSubject, AsyncOperation, Automation, AutomationAgent, AutomationBot, AutomationMethod, AutomationNotify,
+  AutomationOrigin, AutomationOutcome, AutomationOutcomes, AutomationPauseReason, AutomationQuestion,
+  AutomationRecord, AutomationRun, AutomationRunResult, AutomationRunState, AutomationRunThread, AutomationSchedule,
+  AutomationSpend, AutomationThread, AutomationUntil, AutomationWeekday, AutomationWoke, AutomationsSection,
+  BackgroundAi, BacklogFailure, BacklogItem, BacklogOrigin, BacklogUndo, BotConversation, BotThreadRef, BranchDiff,
+  BranchLoss, CacheLayer, ChangeRequestRef, ChangedFileSnapshot, ChangedFileStatus, ChangesSnapshot, Checkout,
+  CheckoutAgentSummary, CleanupCellResult, CleanupCellSkip, CleanupInUse, CleanupResultCode, CleanupRow,
+  CodedFailure, CodexDaemonOff, ConductorCandidate, ConductorSettings, CoreDiagnostic, DeletionBlock,
+  DeletionDiscard, DeletionGate, DeletionWarning, DescendantCounts, DetailItem, Device, DeviceCatalog, DeviceHost,
+  DeviceProblem, DeviceSwitchStep, DeviceTestStage, DiffNotice, DiffSnapshot, DiskCell, DiskCleanup,
+  DiskCleanupPhase, DiskLayers, DocumentKind, DocumentsSection, EditorConflictSnapshot, EditorDocumentSnapshot,
+  EditorOpeningSnapshot, EditorSaveSnapshot, EditorSnapshot, EditorTabKind, EditorTabSnapshot, EngineStatus,
+  EnvironmentStatus, ExplorerOperation, ExtraQuery, FirstRun, FirstRunChoices, FirstRunProjectForm, FirstRunStep,
   FirstRunWay, FlowResult, ForkSource, GithubFailureCategory, GithubSearch, GithubSearchResult, GithubStatus,
-  GlobalInstructionUnusable, GraphProjectKey, GraphScope, GraphSessionKey, HostDeclaration, HostOperation, HumanKind,
-  InactiveProjectGroup, InputQueue, InputQueueCleared, InputQueueFailure, InputQueueLine, InputRequest, Issue,
-  IssueComment, IssueDetail, IssueLabel, IssueLink, IssueReference, IssueSettings, IssueWork, Kit, KitAgent,
-  KitAgentAvailability, KitComponent, KitComponentId, KitComponentState, KitFeatureId, KitPiece, KitProblem,
-  KitRefusal, KitRefusalCause, KitStateVariable, KitUnavailable, KitWhy, LabelEnd, LabelEnd as WorkEnd, LayoutNode,
-  LineageStep, LinkFileState, LinkIssueSource, LinkPanel, LinkSessionRole, LinkSummaries, LinkTarget, LinkedSession,
-  LinkedView, LookAt, MachineAgentProfiles, MachineProfile, MachineProfileRefusal, MachineProfiles, MarkCounts,
-  McpPastedServer, McpPreview, McpReach, McpServer, MemoryAction, MemoryAsk, MemoryCard, MemoryCardKind,
-  MemoryChange, MemoryDocument, MemoryDocumentComparison, MemoryPromotionState, MemoryQuestion, MemoryRow,
-  MemorySection, MemoryStartFailure, MemoryUndoBlocked, MemoryUnread, MergeState, MissedWork, Mission, MissionAnswer,
-  MissionAnswerFailure, MissionAnswerHold, MissionAnswerState, MissionAttention, MissionAttentionReason,
-  MissionAttentionTo, MissionBlocked, MissionBriefSnapshot, MissionCheckRule, MissionChecker, MissionCriterion,
-  MissionCriterionKind, MissionCriterionState, MissionDelivery, MissionEvent, MissionEventKind,
-  MissionEventsSnapshot, MissionFixReason, MissionGate, MissionGateState, MissionGateVia, MissionGateWhen,
-  MissionHeldCellReason, MissionHeldLetters, MissionHeldNode, MissionHideAction, MissionHideMark, MissionIssue,
-  MissionLanding, MissionLandingAction, MissionLettersHeldFor, MissionMapFlow, MissionMergeBy, MissionMergeStep,
-  MissionNetParent, MissionNode, MissionNodeKind, MissionNodeLaunch, MissionNodeMerge, MissionNodePr,
-  MissionNodePreset, MissionNodeRepo, MissionNodeStack, MissionNodeStatus, MissionNodeWait, MissionNodeWarning,
-  MissionNodeWork, MissionOperatorAction, MissionOutside, MissionQuestion, MissionRecordedRole, MissionRepo,
-  MissionReviewRounds, MissionSafetyNet, MissionScope, MissionSkip, MissionStatus, MissionStopCause, MissionStrength,
-  MissionTurnAsk, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, MissionWaitingOn, MissionWarningKind,
-  MissionWorker, MissionsSnapshot, OpenedView, OverviewGraphChoices, OverviewGraphFocus, OverviewGraphLetter,
+  GlobalInstructionUnusable, GraphProjectKey, GraphScope, GraphSessionKey, GuestPanes, HideAi, HideAiCheckout,
+  HideAiHome, HideAiTask, HomeTurn, HostDeclaration, HostOperation, HumanKind, HumanTurnLead, InactiveProjectGroup,
+  InputQueue, InputQueueCleared, InputQueueFailure, InputQueueLine, InputRequest, Issue, IssueComment, IssueDetail,
+  IssueLabel, IssueLink, IssueReference, IssueSettings, IssueWork, Kit, KitAgent, KitAgentAvailability, KitComponent,
+  KitComponentId, KitComponentState, KitFeatureId, KitPiece, KitProblem, KitRefusal, KitRefusalCause,
+  KitStateVariable, KitUnavailable, KitWhy, LabelEnd, LabelEnd as WorkEnd, LayoutNode, LetterDirection, LetterLine,
+  LetterMark, LettersSince, LineMode, LineageStep, LinkFileState, LinkIssueSource, LinkPanel, LinkSessionRole,
+  LinkSummaries, LinkTarget, LinkedSession, LinkedView, LookAt, MachineAgentProfiles, MachineProfile,
+  MachineProfileRefusal, MachineProfiles, MarkCounts, McpPastedServer, McpPreview, McpReach, McpServer, MemoryAction,
+  MemoryAsk, MemoryCard, MemoryCardKind, MemoryChange, MemoryDocument, MemoryDocumentComparison,
+  MemoryPromotionState, MemoryQuestion, MemoryRow, MemorySection, MemoryStartFailure, MemoryUndoBlocked,
+  MemoryUnread, MergeState, MissedWork, Mission, MissionAnswer, MissionAnswerFailure, MissionAnswerHold,
+  MissionAnswerState, MissionAttention, MissionAttentionReason, MissionAttentionTo, MissionBlocked,
+  MissionBriefSnapshot, MissionCheckRule, MissionChecker, MissionCriterion, MissionCriterionKind,
+  MissionCriterionState, MissionDelivery, MissionEvent, MissionEventKind, MissionEventsSnapshot, MissionFixReason,
+  MissionGate, MissionGateState, MissionGateVia, MissionGateWhen, MissionHeldCellReason, MissionHeldLetters,
+  MissionHeldNode, MissionHideAction, MissionHideMark, MissionIssue, MissionLanding, MissionLandingAction,
+  MissionLettersHeldFor, MissionMapFlow, MissionMergeBy, MissionMergeStep, MissionNetParent, MissionNode,
+  MissionNodeKind, MissionNodeLaunch, MissionNodeMerge, MissionNodePr, MissionNodePreset, MissionNodeRepo,
+  MissionNodeStack, MissionNodeStatus, MissionNodeWait, MissionNodeWarning, MissionNodeWork, MissionOperatorAction,
+  MissionOutside, MissionQuestion, MissionRecordedRole, MissionRepo, MissionReviewRounds, MissionSafetyNet,
+  MissionScope, MissionSkip, MissionStatus, MissionStopCause, MissionStrength, MissionTurnAsk, MissionVerdict,
+  MissionWaitOutcome, MissionWaitTarget, MissionWaitingOn, MissionWarningKind, MissionWorker, MissionsSnapshot,
+  OpenAsk, OpenAsks, OpenedView, OverviewGraphChoices, OverviewGraphFocus, OverviewGraphLetter,
   OverviewGraphMetadata, OverviewGraphParty, PaneBand, PaneChildren, PaneConnection, PaneConnectionReason, PaneFind,
   PaneFindRoute, PaneFloor, PaneFloorRefusal, PaneFocusRequest, PaneFork, PaneHeader, PaneLayout, PaneNotice,
-  PaneReopenFailure, PaneRow, PaneTurnRequest, PlanDelegation, PlanDelegationState, PlanEvidence, PlanOutput,
-  PlanProgress, PlanReview, PlanStep, PlanStepStatus, PlanView, PlansSnapshot, PrCard, PrFeedback, PrGroup, PrLink,
-  PrMergeMethod, PrReviewer, PrReviewerState, PrSettlement, PrState, PrWork, PrWrite, ProjectAddReceipt,
-  ProjectAgentPresence, ProjectDisk, ProjectDiskLayers, ProjectIssues, ProjectMemory, ProjectSuggestions,
-  ProjectTasks, PullRequest, PullRequestWork, Purpose, RaiseVerb, RaisedAsk, RecentCheckout, RecentClosed,
-  RecentClosedPending, RecentPlace, RecordStatus, RecordView, RemainsSnapshot, RemovalNotice, RemovalStop, RepoPr,
-  RepositoryClone, RepositoryRef, RequestVerb, RowMark, RunAsk, RunSeen, ScreenAsks, ScreenIntro, SessionPull,
-  SessionPulls, SessionRecord, SessionRecordSection, SessionSearchCursor, SessionSearchHit, SessionSearchMatch,
-  SessionSearchOptions, SessionSearchStatus, SessionThreadFailure, SessionThreadFindSection,
-  SessionThreadHistorySection, SessionThreadInput, SessionThreadOlder, SessionThreadPane, SessionThreadSection,
-  SessionThreadState, SessionWorkSearch, SessionWorkSummary, SidebarLens, SidebarProject, SidebarSection,
-  SidebarSections, SleepCause, SleepWait, StatusTone, StoreAdoptConfirmation, StoreAnswer, StoreAsk, StoreCell,
-  StoreCellFailure, StoreCellState, StoreChange, StoreChangeOutcome, StoreColumn, StoreFile, StoreFoundCopy,
-  StoreFoundSkill, StoreItem, StoreItemKind, StorePassRefusal, StorePreview, StoreRefusalCause, StoreReport,
-  StoreSource, StoreSourceSpec, StoreTrash, StoreTrashCause, StoreUnmanaged, StoreUpdateDiff, StoreVersion,
-  StrayHandOff, StripTab, SuggestionApplyMode, SuggestionAttemptPhase, SuggestionAttemptPurpose, SuggestionBasis,
-  SuggestionBranch, SuggestionEvidence, SuggestionGroup, SuggestionImprovementKind, SuggestionLocal,
-  SuggestionLocalFailure, SuggestionMemory, SuggestionOutcome, SuggestionPlan, SuggestionQuantity, SuggestionRow,
-  SuggestionSettings, SuggestionSignal, SuggestionSignalSetting, SuggestionState, SuggestionsSection,
-  SuggestionsStatus, Tab, TabAgent, Task, TaskOperation, TaskRef, TaskSource, TaskSubIssue, TaskSubIssues, TaskView,
-  TerminalPane, ThreadCapability, ThreadChoice, ThreadChoiceValue, ThreadFindHit, ThreadLeftover, ThreadPage,
-  ThreadPart, ThreadSession, ThreadSource, ThreadUpdate, ToolWork, TurnOutcome, ViewAreaSnapshot, ViewComment,
-  ViewCommentAnchor, ViewDisplaySnapshot, ViewDisplayState, ViewFeedback, ViewFeedbackGroup, ViewFeedbackSend,
-  ViewFeedbackSendReason, ViewFeedbackSendState, ViewLayoutSnapshot, ViewNode, ViewOpener, ViewRect, ViewReopen,
-  ViewSplitSnapshot, WorkFlow, WorkOutput, WorkRequest, WorkSession, Workspace, WorkspaceRegistration, WorktreeDisk,
-  WorktreeRemoval, WorktreeRow, WslDistribution,
+  PaneReopenFailure, PaneRow, PaneTurnRequest, PeerLine, PeerWork, PlanDelegation, PlanDelegationState, PlanEvidence,
+  PlanOutput, PlanProgress, PlanReview, PlanStep, PlanStepStatus, PlanView, PlansSnapshot, PrCard, PrFeedback,
+  PrGroup, PrLink, PrMergeMethod, PrReviewer, PrReviewerState, PrSettlement, PrState, PrWork, PrWrite,
+  ProjectAddReceipt, ProjectAgentPresence, ProjectDisk, ProjectDiskLayers, ProjectIssues, ProjectMemory,
+  ProjectSuggestions, ProjectTasks, PullRequest, PullRequestWork, Purpose, RaiseVerb, RaisedAsk, RecentCheckout,
+  RecentClosed, RecentClosedPending, RecentPlace, RecordStatus, RecordView, RemainsSnapshot, RemotePaneFrame,
+  RemotePaneLayout, RemoteSession, RemoteStatus, RemovalNotice, RemovalStop, RepoPr, RepositoryClone, RepositoryRef,
+  RequestSender, RequestVerb, RowMark, RowTurn, RunAsk, RunSeen, Runtime as AgentRuntime, SaveImport as HerdrImport,
+  ScreenAsks, ScreenIntro, SessionGroup, SessionPull, SessionPulls, SessionRecord, SessionRecordSection,
+  SessionSearchCursor, SessionSearchHit, SessionSearchMatch, SessionSearchOptions, SessionSearchStatus,
+  SessionThreadFailure, SessionThreadFindSection, SessionThreadHistorySection, SessionThreadInput,
+  SessionThreadOlder, SessionThreadPane, SessionThreadSection, SessionThreadState, SessionWorkSearch,
+  SessionWorkSummary, ShownSignIn as DeviceSignIn, SidebarLens, SidebarProject, SidebarSection, SidebarSections,
+  SleepCause, SleepWait, SleepingSession, SshHost, SshHosts, StatusTone, StoreAdoptConfirmation, StoreAnswer,
+  StoreAsk, StoreCell, StoreCellFailure, StoreCellState, StoreChange, StoreChangeOutcome, StoreColumn, StoreFile,
+  StoreFoundCopy, StoreFoundSkill, StoreItem, StoreItemKind, StorePassRefusal, StorePreview, StoreRefusalCause,
+  StoreReport, StoreSource, StoreSourceSpec, StoreTrash, StoreTrashCause, StoreUnmanaged, StoreUpdateDiff,
+  StoreVersion, StrayHandOff, StripTab, SubagentRow, SuggestionApplyMode, SuggestionAttemptPhase,
+  SuggestionAttemptPurpose, SuggestionBasis, SuggestionBranch, SuggestionEvidence, SuggestionGroup,
+  SuggestionImprovementKind, SuggestionLocal, SuggestionLocalFailure, SuggestionMemory, SuggestionOutcome,
+  SuggestionPlan, SuggestionQuantity, SuggestionRow, SuggestionSettings, SuggestionSignal, SuggestionSignalSetting,
+  SuggestionState, SuggestionsSection, SuggestionsStatus, Tab, TabAgent, Task, TaskOperation, TaskRef, TaskSource,
+  TaskSubIssue, TaskSubIssues, TaskView, TerminalPane, ThreadCapability, ThreadChoice, ThreadChoiceValue,
+  ThreadFindHit, ThreadLeftover, ThreadPage, ThreadPart, ThreadSession, ThreadSource, ThreadUpdate, ToolWork,
+  TurnAnswer, TurnAnswerRead, TurnOutcome, UserTurnFact, ViewAreaSnapshot, ViewComment, ViewCommentAnchor,
+  ViewDisplaySnapshot, ViewDisplayState, ViewFeedback, ViewFeedbackGroup, ViewFeedbackSend, ViewFeedbackSendReason,
+  ViewFeedbackSendState, ViewLayoutSnapshot, ViewNode, ViewOpener, ViewRect, ViewReopen, ViewSplitSnapshot, WorkFlow,
+  WorkOutput, WorkRequest, WorkSession, Workspace, WorkspaceRegistration, WorktreeDisk, WorktreeRemoval, WorktreeRow,
+  WslDistribution,
 } from "./generated/snapshot";
 
-/**
- * One subagent an agent runs inside its own session, as its hook reported it
- * (docs/UI_BEHAVIOR.md, Subagents): what kind it is and what it was asked to
- * do when the agent says, and when it started. It has no pane, so nothing
- * about it opens anything.
- */
-export type SubagentRow = {
-  id: string;
-  /** The agent's own name for its kind (`Explore`); absent when the agent names none worth showing. */
-  kind?: string;
-  /** What it was asked to do, one short line; absent when the agent does not say. */
-  task?: string;
-  /** When the hook first heard it run; absent for one it heard of before it kept the time. */
-  started_unix_ms?: number;
-};
-
-/** Why a row's second line is on screen (`RowLine::mode`); see agentRow.ts. */
-export type LineMode = "request" | "news" | "waiting" | "kept" | "quiet" | "vanished" | "checks_passed" | "checks_failed";
-
-/** Agent decisions are projected by hide-core::agent_state, never reconstructed by the shell. */
-export type AgentState = {
-  session: { group: SessionGroup; line: string | null; unfinished: boolean };
-  attention: boolean; needs_you: boolean; root: boolean;
-  title_emphasized: boolean; selection_emphasizes_title: boolean;
-  asking: boolean; working: boolean; waits_on_children: boolean;
-  chip_tone: StatusTone; mark_tone: StatusTone;
-  line: { text: string; mode: LineMode; tone: StatusTone; pull_request?: number; subject?: AskSubject } | null;
-  branch_badge: string | null;
-  bucket: "turn" | "working" | "delegating" | "resting";
-  attention_rank: number;
-  search_tone: "attention" | "working" | "done" | "muted";
-  subtree: "working" | "waiting" | "unread" | "unknown" | "quiet";
-  link: "working" | "question" | "idle"; link_rank: 0 | 1 | 2;
-  verb: RequestVerb; request_todo: boolean; descendant_asking: number; request_since: number | null;
-  /** A Needs You row's second line: a verb and what to do; `more` counts the other asks under the same root. */
-  ask: { verb: RaiseVerb; what: string | null; more: number; subject?: AskSubject } | null;
-  /** Where the row stands among its siblings in a tree: asking, working, finished unread, the rest. */
-  tree_rank: number;
-};
-
-/** What Hide AI started an agent for, as codes the screen words (`memory_promote`, the card `m72`). */
-export type HideAiTask = { kind: string; target?: string };
-
-/**
- * The screen that owns what a Hide AI task does (PRD hide-ai-work-home D-10); a kind the core has no home for carries none.
- * A Memory promotion or a suggestion's home is the Hide AI tool's 제안 tab, where it is one of the rows (PRD hide-ai-suggestions D-02, B2);
- * an automation run's is the automation screen, where its terminal is (PRD automations D-11, B15).
- */
-export type HideAiHome = "suggestions" | "automations";
-
-/** What the home waits for the operator to do, beyond what the agent itself asks (D-14); the core decides it. */
-/** `branch_ready`: the agent committed on its branch and the operator decides (PRD hide-ai-branch-first-apply B3). */
-export type HomeTurn = { kind: "pr_review" | "ci_failed"; pr_number: number } | { kind: "branch_ready" };
-
-/**
- * Hide AI started this agent (PRD hide-ai-origin-mark D-01); `task` is absent for a start that named none.
- * With a `home` the row belongs to that screen: it is listed only while the operator has something to do,
- * `workspace_id` names the catalog Project whose home shows it and `turn` what that home waits for.
- */
-export type HideAi = { task?: HideAiTask; home?: HideAiHome; workspace_id?: string; turn?: HomeTurn; once?: boolean };
-
-/** A checkout Hide AI made for an agent it started, joined to a checkout by device and path. */
-/** A checkout Hide made for Hide AI's agent, or for one a connection started (`tool`, its name). */
-export type HideAiCheckout = { device_id: string; path: string; task?: HideAiTask; tool?: string };
-
-/** One agent's turn as the core makes it (`AgentTurnSnapshot`). Waiting is not working: nothing of it can be stopped. */
-export type RowTurn = {
-  phase: "working" | "asking" | "waiting" | "resting" | "unknown";
-  asks?: "permission" | "question";
-  waits_on?: "background" | "children" | "subagents" | "reply";
-  /** When the core saw this turn begin (epoch ms); absent at rest and for a turn whose start it did not see. */
-  started_at_unix_ms?: number;
-  /** At rest, the start of the last turn (else the session's latest request), which a resting row counts from; absent while a turn runs and from a core that predates it. */
-  rested_start_unix_ms?: number;
-  ended?: "done" | "interrupted" | "never_ran";
-  left: { background: number; children: number; subagents: number };
-};
-
-export type AgentRow = {
-  /** Absent on older cores; the shell offers no conversation toggle then. */
-  thread_capability?: ThreadCapability;
-  /** Opaque identity, also for readers whose reference is a path. */
-  thread_identity?: string;
-  /** Set by the core from the coordination record of the spawn, never from a branch name. */
-  hide_ai?: HideAi;
-  /** An external tool started this agent, or an agent of the tool started it under itself; set by the core from the same record. */
-  tool?: ToolWork;
-  /** The operator's lists leave this row out (`agent_state::listed_for_operator`); the core's scopes already did, and the phone reads it. */
-  unlisted?: boolean;
-  resolved?: { at_unix_ms: number; source: "operator" | "automatic" } | null;
-  /** Resolved within the last 24 hours, so Sessions still lists it. */
-  resolved_recent?: boolean;
-  /** The operator's ★ or a read, unanswered ask, and since when it waits (PRD revisit-group). */
-  revisit?: { starred: boolean; read_ask: boolean; since_unix_ms: number } | null;
-  escalation?: { cause: "parent_blocked" | "draft" | "child_blocked" | "observer_unconfirmed" | "input_unconfirmed" | "human_turn"; letter_id: string | null; since_unix_ms: number | null; human_notice: boolean } | null;
-  /** How many letters wait on this pane for a possible draft or a composer no read finds, once it has rested; absent while none waits (docs/delivery.md). */
-  letters_waiting?: number;
-  /** How many of Hide's own notices wait there for the same reasons, on the same mark; absent while none waits. */
-  notices_waiting?: number;
-  /** Why they wait: `draft`, which Deliver now lets through, or `unreadable`, a pane too narrow or covered for its composer to be read. */
-  letters_reason?: MissionLettersHeldFor;
-  /** On a lineage root: every raised descendant, lead first. */
-  raised?: RaisedAsk[];
-  /** The one mark a folded parent wears for its descendants: raised, else working, else none. */
-  descendant_mark?: { kind: "raised" | "working"; count: number } | null;
-  /** The pull requests this row's session holds or made and every descendant's, live or ended (`agent_state::work::family`); every PR mark of the row draws this list. */
-  pulls?: SessionPulls | null;
-  state: AgentState;
-  id: string;
-  pane_id: string;
-  identity_label: string;
-  /** The name of the profile the agent runs with (`b`), absent on its agent's built-in default; the title stays the default's (PRD agent-profiles B17). */
-  profile?: string;
-  /** Conversation display provenance, independent of lifecycle and hook health. */
-  record_connection?: "checking" | "confirmed" | "unconfirmed";
-  record_summary?: string;
-  /** The name the engine knows the agent by (`hide agent spawn --name`); absent when it was given none. */
-  given_name?: string;
-  agent_kind: string;
-  /** The checkout that physically owns this pane. */
-  checkout_label?: string | null;
-  /** The machine the row's pane is on and the id that machine gives the pane (`w9J:p52`), published by the core on every row. */
-  device_id: string;
-  device_pane_id: string;
-  /** Presentation-only device name attached by `allAgents`. */
-  device_label?: string;
-  mark: RowMark;
-  group: string;
-  /** The Views this agent opened that the operator has not looked at (PRD unseen-agent-views D-14); absent when none. */
-  look?: LookAt;
-  status_code: AgentStatusCode;
-  detail?: string | null;
-  /** Everything the agent last said through its hooks, uncut: the request, then the progress, one per line; absent when it said nothing. */
-  message?: string | null;
-  /** Native unanswered question/plan, bounded and session/state-proven by the core. */
-  user_turn?: UserTurnFact;
-  /** What the permission request the agent waits on asks to run, as its hook named it (Codex); the phone's approval card shows it. */
-  asked?: { command: string; cut?: boolean };
-  /** A question the core asks on this row for the agent (`AskSubject`); the row then has no sentence of its own. */
-  ask_subject?: AskSubject;
-  /** The questions the session put to the operator that still wait and that the operator sent nothing since, oldest first (`OpenAsksSnapshot`, status-model.md: A question still waiting): the row's `?N`, the pane's mark and the turn card's list; absent while none does. */
-  open_asks?: OpenAsks;
-  /** The person's turn this row leads with, its own or a descendant's (PRD ask-human); absent when none stands. */
-  human_turn?: HumanTurnLead;
-  /** When the core last saw this agent change state (epoch ms), retained for state ordering. */
-  changed_at_unix_ms: number | null;
-  /** Latest actual native request in the proven session (epoch ms). Absent when unknown; never fall back to state observation time. */
-  last_prompt_at_unix_ms?: number | null;
-  /** The core's ordering key: `changed_at_unix_ms` as thirteen digits, else the engine's state sequence zero-padded, so it sorts as text. */
-  last_activity?: string;
-  emphasized: boolean;
-  unread: boolean;
-  requires_close_confirmation?: boolean;
-  requires_close_status_check?: boolean;
-  unknown?: boolean;
-  demand?: string;
-  activity?: string;
-  /** The agent's turn, the one answer for whether it works, asks, waits or rests and since when (`AgentTurnSnapshot`,
-   * docs/adr/0064-one-turn-per-agent.md). */
-  turn?: RowTurn;
-  /** Work another agent delegated; ordinary children are Working or Seen, with core escalation as the exception (docs/status-model.md). */
-  delegated?: boolean;
-  lineage_parent_pane_id?: string | null;
-  /** Present on a fork the operator made with Fork agent: where it came from (PRD fork-operator-root). */
-  forked_from?: ForkSource | null;
-  /** The ancestors from the lineage root down to the parent, root first. */
-  lineage_path_pane_ids?: string[];
-  lineage_child_pane_ids?: string[];
-  /** Every live descendant pane in the order closing this row takes them, deepest first; absent when none (PRD close-agent-subtree D-20). */
-  close_descendant_pane_ids?: string[];
-  /** What every live descendant is doing, counted by state; unknown activity is in none. */
-  descendant_counts?: DescendantCounts;
-  direct_child_counts?: DescendantCounts;
-  /** Why a quiet row waits instead of being done or stopped: drawn as the still working dot in Working (docs/status-model.md); absent when it does not. */
-  wait?: AgentWait;
-  /** The background tasks a finished turn left running, which its line ends with (status-marks D-19); absent when none. */
-  background_left?: number;
-  /** The descendants still working under a root whose finished turn the operator has not read, which its line ends with; absent when none. */
-  children_left?: number;
-  /** How many subagents its session runs inside itself now, counted on its children chip; absent when none run and when Hide cannot read the count (docs/UI_BEHAVIOR.md, Subagents). */
-  subagents?: number;
-  /** The subagents counted in `subagents`, oldest first, as many as the core lists (it may list fewer than it counts); absent when none run. */
-  subagent_rows?: SubagentRow[];
-  /** The subagents still running under a finished turn the operator has not read, which its line ends with; absent when none. */
-  subagents_left?: number;
-  /** The open questions the operator already read that wait behind an unread row's own news or ask, `외 N건` at its line's end; absent at none and on every read row (docs/status-model.md, A question still waiting). */
-  asks_behind?: number;
-  /** How many things its `wait` waits on, which its line counts (`자식 2개 기다림`); absent for running checks and when it waits for nothing. */
-  wait_count?: number;
-  /** How many of its own subagents its wait waits on too, which a children wait's line adds (`자식 1개 · 서브에이전트 2개 기다림`); absent when none. */
-  wait_subagents?: number;
-  /** How deep under its lineage root; a root is 0. */
-  lineage_depth?: number;
-  /** Whether the operator has this row's descendants folded away; folded is the default. */
-  lineage_collapsed?: boolean;
-  /** The checkout this row runs in, set only when it differs from its parent's. */
-  lineage_worktree_badge?: string | null;
-  /** Present only while Hide holds this agent asleep (PRD agent-sleep); absent when awake. */
-  sleep?: AgentSleep;
-  /** The conversation id the engine recorded for this agent; absent when it recorded none. */
-  session_id?: string | null;
-  /** The agent searches its own conversation, so ⌘F asks the core where the search goes (`pane_find_open`). */
-  own_find?: boolean;
-  /** The request view's block (`AgentRequestSnapshot`); absent on a row the core has not laid it on. */
-  request?: AgentRequest;
-};
-
-export const USER_TURN_KINDS = ["plan_approval", "question"] as const;
-export type UserTurnFact = {
-  kind: typeof USER_TURN_KINDS[number];
-  /** `notes` is each choice's line under its label, absent when the agent wrote none; `pick_one` says the record asks one question whose one choice is picked (`hide_session::turns::UserTurnContent`). */
-  content: { text: string; choices: string[]; notes?: string[]; pick_one?: boolean; truncated: boolean } | null;
-};
+/** An agent's row, and the device's name `allAgents` puts beside it for the screens that list every machine's. */
+export type AgentRow = WireAgentRow & { device_label?: string };
 
 /** Every screen only a person ends, which the compiler holds complete. */
 const ASKS_ON_SCREEN: Record<ScreenAsks, true> = { folder_trust: true, sign_in: true, another_account: true, refused_send: true, usage_limit: true };
 export const SCREEN_ASKS = Object.keys(ASKS_ON_SCREEN) as readonly ScreenAsks[];
 
-/** The questions a row's session put to the operator that still wait (`OpenAsksSnapshot`). */
-export type OpenAsks = { session: WorkSession; items: OpenAsk[] };
-/** One question that still waits on the operator; `id` is the record's, which 무시하기 names; `quote` is the sentence of the agent's answer that asks it, absent on one recorded before Hide kept it. */
-export type OpenAsk = { id: string; text: string; at_unix_ms: number; quote?: string };
-
-/**
- * The person's turn a row leads with (`HumanTurnLead`, PRD ask-human D-09,
- * D-17, D-20): on the agent that declared it and on its lineage root. Done
- * settles `id`; `device_id` is where the declaring pane runs, absent for
- * this machine, and Done waits while it is not connected (D-21).
- */
-export type HumanTurnLead = { id: string; kind: HumanKind; place: string; pane_id: string; title: string; device_id?: string; since_unix_ms: number | null; own: boolean };
-
-export type SessionGroup = "needs_you" | "working" | "done" | "idle" | "resolved";
-
-/** Who sent the request a row shows (`RequestSender`). */
-export type RequestSender = { kind: "operator" } | { kind: "named"; name: string } | { kind: "agent" };
-
-/** The request view's part of an agent row (`AgentRequestSnapshot`, PRD overview-request-view). */
-export type AgentRequest = {
-  verb: RequestVerb;
-  /** When the row took this verb; kept across a restart (D-40). */
-  verb_since_unix_ms: number;
-  /** The label's line for the turn (B18, B47); absent with summaries off or no analysis. */
-  line?: string;
-  /** How the label read the turn's end. */
-  end?: LabelEnd;
-  /** The operator's last request, else the last one another agent sent. */
-  request: { text: string; cut: boolean; images: number; at_unix_ms: number; sender: RequestSender } | null;
-  /** The shown request in one line: the label's summary of it, or its own first line until there is one (PRD pane-last-request D-16). */
-  request_summary?: string | null;
-  /** Up to two turns before the shown request, newest first, for the turn card. */
-  recent_turns?: AgentTurn[];
-  /** Who sent a request after the operator's last one (B4). */
-  later_by: RequestSender | null;
-  /** The chip first (D-46), then the other live ones, then settled ones. */
-  pull_requests: AgentPullRequest[];
-  /** The agent's answer to the shown request once its turn is over (`TurnAnswerSnapshot`), for the turn card. */
-  answer?: TurnAnswer;
-  /** The letters and started agents since the shown request (`LettersSinceSnapshot`). */
-  letters?: LettersSince;
-};
-
-/** The agent's answer to the shown request: the label's line and the head of its last message. */
-export type TurnAnswer = {
-  /** The shown request's offset, which names the turn when the whole answer is read (`turn_answer_read`). */
-  offset: number;
-  end?: LabelEnd;
-  line?: string;
-  head?: string;
-  /** The message says more than `head` and can be read whole. */
-  whole: boolean;
-  at_unix_ms: number;
-};
-
-/** Which way a card line went, seen from the row's pane (`LetterDirection`). */
-export type LetterDirection = "sent" | "received" | "started";
-
-/** What a card line is marked with (`LetterMark`). */
-export type LetterMark = "waiting_answer" | "reply" | "block" | "report" | "question" | "progress";
-
-/** One line of the turn card's letter list (`LetterLineSnapshot`). */
-export type LetterLine = { direction: LetterDirection; peer: RequestSender; mark?: LetterMark; line?: string; at_unix_ms: number };
-
-/**
- * One agent the pane worked with since the request (`PeerLineSnapshot`): what
- * it last said that matters, or what the pane last sent it, with how many
- * blocks went between them and whether the pane started it.
- */
-export type PeerLine = { peer: RequestSender; mark?: LetterMark; line?: string; at_unix_ms: number; blocks?: number; started?: boolean };
-
-/**
- * The letters since the shown request: a line per agent (at most six, the
- * rest counted), and for the whole list the newest eight lines oldest first,
- * interim reports only counted.
- */
-export type LettersSince = { total: number; progress: number; letters: number; recent: LetterLine[]; peers: PeerLine[]; more_peers: number };
-
-/** A question a later turn put to the operator (`AskedSnapshot`); `current` when it ended the newest turn. */
-
-/** The whole answer the operator opened on a turn card (`turn_answer`), one at a time. */
-export type TurnAnswerRead = { pane_id: string | null; offset: number | null; phase: "reading" | "ready" | "failed" | null; text: string | null };
-
-/** A turn before the shown request (`TurnSnapshot`): the label's summary of its request and how it ended. */
-export type AgentTurn = {
-  request: string | null;
-  end: LabelEnd | null;
-  line: string | null;
-  at_unix_ms: number;
-};
-
-/** One of a row's pull requests (`AgentPullRequestSnapshot`). */
-export type AgentPullRequest = {
-  number: number;
-  /** The reference its host's unit made, by which its lines name it (`MR !12`); absent while the list carried none. */
-  reference?: ChangeRequestRef;
-  title: string;
-  url: string;
-  badge: PullRequest["badge"];
-  checks: NonNullable<PullRequest["checks"]>;
-  review?: PullRequest["review"];
-  head_branch: string;
-  closing_issues: IssueReference[];
-  /** Drawn as the row's chip or counted in its `+N` (D-43). */
-  live: boolean;
-  /** This row holds the pull request's duty (D-31). */
-  duty: boolean;
-  /** The row's session made it, as opposed to its branch having it. */
-  created: boolean;
-  settled_at_unix_ms: number | null;
-};
-
 /** Where the pane menu's fork puts the fork: its own tab, or beside the source. */
 export type ForkPlacement = "tab" | "side";
-
-/**
- * The agent kind and each kind's model the last start chose (`ui_state.agent_start`,
- * PRD home-device-rail D-18): every start surface preselects them. Null kind and no
- * model mean the CLI's own default.
- */
-export type AgentStartChoice = {
-  kind: string | null;
-  models: Partial<Record<string, string>>;
-};
 
 /** The sidebar's movable sections in default order (mission-170). */
 export const SIDEBAR_SECTIONS = ["shortcuts", "bots", "list"] as const satisfies readonly SidebarSection[];
@@ -531,242 +201,8 @@ export type MissionBrief<N extends MissionNodeBrief = MissionNodeBrief> =
   & Older<Pick<Mission, "id" | "status" | "decision" | "answer" | "answer_failed" | "landing_order" | "created_at_unix_ms" | "closed_at_unix_ms" | "conductor_letters" | "safety_net" | "skipped_alone" | "question" | "asks">, "conductor_letters" | "safety_net" | "skipped_alone" | "asks">
   & { conductor: Pick<Mission["conductor"], "present">; nodes: N[] };
 
-export type DeviceTestStage = { stage: string; state: string; detail: string };
-
-/**
- * Where a device's file and Git work runs (`DeviceHostSnapshot`). consent is
- * `this_machine`, `none`, `granted` or `outdated`; state is `ready`,
- * `connecting`, `not_allowed`, `identity_changed`, `unsupported` or
- * `unavailable`, with message saying why and what to do.
- */
-export type DeviceHost = {
-  consent: "this_machine" | "none" | "granted" | "outdated";
-  helper_root: string | null;
-  /** The folder the device's `hide` command is linked in, named like `helper_root`. */
-  cli_dir: string | null;
-  contract: number;
-  bound_identity: string | null;
-  granted_at_unix_ms: number | null;
-  state: "ready" | "connecting" | "not_allowed" | "identity_changed" | "unsupported" | "unavailable";
-  message: string | null;
-  platform: string | null;
-  helper_path: string | null;
-  /** Where a WSL device shows its Windows PC's drives (`/mnt`); absent on any other machine (`DeviceHostSnapshot::windows_drives`). */
-  windows_drives?: string | null;
-};
-
-export type Device = {
-  agent_scope: AgentScope;
-  id: string;
-  /**
-   * The name the operator registered the device under; null on the core's
-   * own row, which the shell names as its system does (`machineName`).
-   */
-  label: string | null;
-  /** `local` for the daemon's own machine, `remote` for an SSH device. */
-  kind: string;
-  /** `local`, or for an SSH device `ready`, `unavailable` or `disabled`. */
-  state: string;
-  message: string | null;
-  /** Why the last attempt did not connect, as the row draws it; null while ready or connecting. */
-  problem?: DeviceProblem | null;
-  /** What the connection attempt waits on from the operator now (B4-B12); null when it waits on nothing. */
-  sign_in?: DeviceSignIn | null;
-  ssh_alias: string | null;
-  /** The WSL distribution of this PC the device is (PRD wsl-device D-20); absent from an older daemon. */
-  wsl_distro?: string | null;
-  agent_count: number;
-  test: { state: string; checked_at_unix_ms: number | null; stages: DeviceTestStage[] } | null;
-  host?: DeviceHost;
-  /** What Hide's install kit has put on this machine (`KitSnapshot`). */
-  kit?: Kit;
-  /** The machine's own name, when the core knows it (`DeviceSnapshot::machine_name`). */
-  machine_name?: string | null;
-  /** A node that dials the core rather than a device the core dials (`DeviceSnapshot::dials_in`). */
-  dials_in?: boolean;
-  /** The connection id of the paired machine this device is (`DeviceSnapshot::peer_key`): its Settings row is the pairing's, and this device serves its rail tile and panes. */
-  peer_key?: string | null;
-  /** How many of the device's terminals its move could not take up again and closed (`DeviceSnapshot::not_carried`); absent when none. */
-  not_carried?: number | null;
-  /** The step its switch to the Hide on its machine is at while one runs (`DeviceSnapshot::switch_step`; `contracts/snapshot-wire-enums.json`: `device_switch_step`); absent otherwise and from an older daemon. */
-  switch_step?: DeviceSwitchStep | null;
-  /** It was a device reached over SSH or WSL, switched to its machine's own Hide (`DeviceSnapshot::switched`); absent for a machine paired by a link. */
-  switched?: boolean;
-};
-
-/** The steps of a device's switch, in the order hided runs them (`contracts/snapshot-wire-enums.json`: `device_switch_step`). */
-export type DeviceSwitchStep = "checking" | "starting" | "pairing" | "connecting" | "projects";
-
-/**
- * Why a device's SSH connection did not come up, by what the operator does
- * about it (`contracts/snapshot-wire-enums.json`: `device_problem`): sign in
- * (needed or refused), check the changed server key in a terminal, or retry.
- * A retry over ssh's last line, in `message`, is `cannot_connect`; the
- * retries ssh says nothing useful for carry their own value, for a sentence.
- */
-export type DeviceProblem = "sign_in_needed" | "sign_in_refused" | "host_key_changed" | "cannot_connect" | "ssh_missing" | "openssh_old" | "unsupported" | "hide_updated" | "windows_not_started";
-
-/**
- * What a device's connection waits on (`contracts/snapshot-wire-enums.json`:
- * `device_sign_in_kind`): a masked answer, trust in a server the
- * operator has not met, a yes or no, a security key's touch or a page in the
- * browser. The words are ssh's own; an answer is never part of it.
- */
-export type DeviceSignIn = { question: number; key_command: string | null } & (
-  | { kind: "secret"; prompt: string; key_file?: string }
-  | { kind: "host_key"; host: string; fingerprint: string }
-  | { kind: "confirm"; prompt: string }
-  | { kind: "touch"; prompt: string }
-  | { kind: "browser"; url: string }
-);
-
-/** The operator's reply to what ssh asks, on whichever screen shows it: the device row, a node window's strip, the move dialog. */
-export type SignInReply = { reply: "text"; text: string } | { reply: "accept" } | { reply: "cancel" };
-
 /** The flow version this build draws; the core keeps the same number (`FIRST_RUN_VERSION`). */
 export const FIRST_RUN_VERSION = 1;
-
-/** One pane's rectangle in a remote tab, as fractions of the tab's area (`RemotePaneLayoutFrame`). */
-export type RemotePaneFrame = { pane_id: string; x: number; y: number; width: number; height: number };
-
-/** A remote tab's geometry: the device's engine reports rectangles, not the local split tree (`RemotePaneLayoutSnapshot`). */
-export type RemotePaneLayout = {
-  workspace_id: string;
-  tab_id: string;
-  focused_pane_id: string;
-  zoomed: boolean;
-  frames: RemotePaneFrame[];
-};
-
-/**
- * What the core projected from one SSH device's engine (`RemoteSessionSnapshot`).
- * Every id is scoped to the target (`remote:<target>:workspace:…`, `…:tab:…`,
- * `…:pane:…`), so a remote id can never name a local pane, and the focus
- * fields are that engine's own.
- */
-export type RemoteSession = {
-  workspaces: Workspace[];
-  agents: AgentRow[];
-  active_tab_ids: Record<string, string>;
-  focused_workspace_id: string | null;
-  focused_checkout_id: string | null;
-  focused_tab_id: string | null;
-  focused_pane_id: string | null;
-  pane_layouts: RemotePaneLayout[];
-};
-
-export type RemoteStatus = {
-  target_id: string;
-  /** `connected`, `not_connected`, `stale`, `disabled`, `socket_missing`, or a failure word. */
-  state: string;
-  message: string | null;
-  /** The last session read from that host; kept while `stale`. */
-  session?: RemoteSession | null;
-  /** How far the device's helper has confirmed its projects (`device_catalog`). */
-  catalog?: DeviceCatalog;
-  /** Since when the device has not answered; absent while it is connected (Overview B4). */
-  unreachable_since_unix_ms?: number;
-};
-
-/**
- * `resolving`: the helper is being asked; `ready`: every directory is
- * confirmed; `unavailable`: the helper cannot be asked now (why is in the log).
- * An unconfirmed directory is listed as its engine workspace alone.
- */
-export type DeviceCatalog = {
-  state: "resolving" | "ready" | "unavailable";
-  refused: { path: string; message: string }[];
-};
-
-export type EngineStatus = {
-  state?: string;
-  message?: string | null;
-  expected_protocol?: number | null;
-  received_protocol?: number | null;
-  received_version?: string | null;
-};
-
-/**
- * What this machine's Herdr save offers to import into Hide's own engine, and what the last import came to (PRD
- * engine-bundle-4-herdr-removal D-7, D-8). `import` for a save, read only; `result` when only the last import's
- * left-out workspaces wait to be read. `herdr_running` says a Herdr runs on with the save's conversations open, so an
- * import opens them as shells.
- */
-export type HerdrImport = {
-  kind: "import" | "result";
-  stage: "offered" | "moving" | "failed" | "moved";
-  workspaces: number;
-  tabs: number;
-  agents: number;
-  /** Conversations an earlier import left open in their Herdr, which an import resumes now that it is closed (B15). */
-  waiting: number;
-  herdr_running: boolean;
-  failure: "unreadable" | null;
-  reason: string | null;
-  refused: { label: string; reason: string }[];
-  /** The device whose save this is; absent for this machine's (B18). */
-  device?: string;
-};
-
-export type EnvironmentStatus = {
-  key: string;
-  required: boolean;
-  format: string;
-  state: string;
-  absent_behavior: string;
-  message: string;
-};
-
-export type CoreDiagnostic = { kind: string; message: string; occurred_at: number };
-
-/** One concrete Host of `~/.ssh/config`: where `ssh -G` says it leads and the device that already uses it. */
-export type SshHost = {
-  alias: string;
-  /** `user@host:port`; null when it could not be resolved (`problem` says why). */
-  address: string | null;
-  /** The name of the registered device using this alias or reaching the same address. */
-  added_as: string | null;
-  problem: "ssh_missing" | "ssh_failed" | "timed_out" | null;
-};
-
-/** What the last read of `~/.hide/agents` left out: each file with one line that starts with its name, and why the folder itself could not be listed. */
-export interface AgentDefinitions {
-  /** Each file left out, `path` its whole path on the core's machine (absent from a core before mission-164). */
-  rejected: { file: string; path?: string; reason: string }[];
-  unreadable: string | null;
-  /** The operator's copies of built-in agents; absent when there is none. */
-  copies?: AgentCopy[];
-  /** Settings › Agents' 직접 추가 (mission-164): each agent a definition file adds, in the catalog's order; absent from an older core. */
-  added?: AddedAgent[];
-  /** Each added agent's picture by its id, a `data:` address; absent when none has one. */
-  logos?: Record<string, string>;
-  /**
-   * The names of the files 빼기 moved aside into `~/.hide/agents/removed`, one per name, the newest first, each with
-   * 되돌리기: at most 64, `set_aside_total` counting them all; absent from an older core.
-   */
-  set_aside?: string[];
-  set_aside_total?: number;
-}
-
-/** A copy (`based_on`) of a built-in agent: its kind, its definition's name and the built-in agent whose runtime it speaks (ADR 0018). */
-export type AgentCopy = { id: string; name: string; based_on: string };
-
-/** `idle` before the first `ssh_hosts_list`, `loading` while one runs (the last answer stays), `ready` once it is in. */
-export type SshHosts = {
-  state: "idle" | "loading" | "ready";
-  hosts: SshHost[];
-  /** The config names more concrete aliases than are listed. */
-  truncated: boolean;
-  /** This PC's WSL distributions; none off Windows. Absent from an older daemon. */
-  wsl?: WslDistribution[];
-  /** The distributions could not be read, which is never "no WSL" (B25). */
-  wsl_problem?: "unreadable" | null;
-};
-
-/** Each machine's hook parts are its kit rows (`Device.kit`); this section keeps what only the panes say. */
-export type AgentHooks = {
-  last_report_failure: string | null;
-};
 
 /**
  * An agent Desk talks to over ACP, by its kind name (PRD Desk 1차, D-79): one of the catalog's (`contracts/snapshot-wire-enums.json`
@@ -1044,67 +480,6 @@ export type { AccessConnection, AccessInvite, AccessMode, AccessSnapshot as Acce
 /** Dictation (`contracts/hided-ws.schema.json` `voice`): a window streams its microphone to its own machine's daemon and reads the text back phrase by phrase. Its frames go to the window that dictates, never into the snapshot. */
 export type { VoiceAudioHeader, VoiceError, VoiceFinal, VoiceModel, VoicePhrase, VoiceSession, VoiceStart, VoiceUtteranceEnd } from "./generated/hided-ws";
 
-/** A day of the week as a schedule names it (`contracts/snapshot-wire-enums.json` `automation_weekday`). */
-export type AutomationWeekday = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
-
-/**
- * When an automation runs (PRD automations D-06, B6): one of the form's
- * choices or a five-field cron line, `HH:MM` in the zone of the machine that
- * runs it. The core reads a cron line that equals a choice as that choice
- * (`reads_as`); the screen only words it.
- */
-export type AutomationSchedule =
-  | { kind: "daily"; time: string }
-  | { kind: "weekdays"; time: string }
-  | { kind: "weekly"; days: AutomationWeekday[]; time: string }
-  | { kind: "every_minutes"; minutes: number }
-  | { kind: "every_hours"; hours: number; time: string }
-  | { kind: "cron"; expr: string }
-  /** Once, at `date` (`YYYY-MM-DD`) and `time` on the machine's wall clock (mission-104): it runs one time and is then done. */
-  | { kind: "once"; date: string; time: string }
-  /**
-   * A bot automation's wait (mission-169): no time, but a pull request merged, its CI ended, a branch in its default branch,
-   * a mission or node done, or a check command exiting 0, which wakes its thread; once unless `repeat` (CI or a command).
-   */
-  | { kind: "wait"; target: MissionWaitTarget; repeat?: boolean };
-
-/** When a bot automation's wait last woke its thread, and how the wait ended (`wait_outcome`); a CI end names its head. */
-export type AutomationWoke = { at_unix_ms: number; outcome: string; checks?: string[]; head?: string };
-
-/** The agent, profile, model and effort every run starts with (D-07), as the agent start names them. */
-export type AutomationAgent = { kind: string; profile?: string; model?: string; effort?: string };
-
-/** Why an automation does not run on schedule (`automation_pause_reason`): only `operator` is quiet; the rest are its own Needs You line (D-12). */
-export type AutomationPauseReason = "operator" | "login_expired" | "folder_missing" | "agent_missing" | "folder_detached" | "machine_changed" | "folder_in_repository" | "bot_deleted" | "thread_deleted" | "unchecked";
-
-/** Where a bot automation's finding goes (`automation_notify`, round-3 decision 6): the main bot says it, it stays in its thread, or each run calls the operator; absent reads `found`. */
-export type AutomationNotify = "found" | "collect" | "call";
-
-/** How a bot automation's run ended as its agent reported it (`automation_outcome`, round-3 decision 4); a run that reported nothing counts as `found`. */
-export type AutomationOutcome = "found" | "nothing" | "unchecked" | "done";
-
-/** When a bot automation ends by itself: through a day (`YYYY-MM-DD`), or once a run reports `done`, with the condition as the bot wrote it; absent runs until it is turned off. */
-export type AutomationUntil = { date: string } | { done: string };
-
-/** How a bot automation's runs check what they look at, as the operator reads it: the card's 확인 line and its steps under 자세히. */
-/** How a bot automation's run checks (`--method`, `--method-step`), and when a run reports it could not check (`--method-miss`, round-3 카드 `못 봄` rule). */
-export type AutomationMethod = { line: string; steps?: string[]; miss?: string };
-
-/** What a bot automation's runs reported so far (round-3 decision 12): the last report (마지막 확인), the quiet runs since one last found something, when that was, and the runs in a row that could not check. */
-export type AutomationOutcomes = {
-  last?: { at_unix_ms: number; outcome: AutomationOutcome; note?: string };
-  quiet?: number;
-  found_at_unix_ms?: number;
-  unchecked?: number;
-};
-
-/** The question a bot automation's thread puts to the operator, whole: the bottom of the bot's conversation shows it, and its buttons answer the thread's one question (`item`, absent for a reply Hide AI read as one, which any reply answers); `call` is the automation's own call, whose two answers wake no agent. */
-/** `id` names it for `×` and `답하기` (`desk:<thread>:<item>`); absent for Hide's own question for using the screen and from an older core, whose card offers neither. */
-export type AutomationQuestion = { id?: string; item?: number; question: string; choices?: string[]; at_ms: number; call?: boolean };
-
-/** The bot's reply that holds an automation's card, and the draft there it was registered from (round-3 decision 13). */
-export type AutomationOrigin = { thread: number; item: number; draft?: number };
-
 /**
  * A bot automation's draft on a reply (round-3 카드): every line of the card, `schedule` absent while 언제 is the blank the
  * operator fills. Registering it is one `automation_call` `add` with these fields, the filled schedule, `run_now` for
@@ -1120,139 +495,8 @@ export type AutomationDraftCard = {
   method?: AutomationMethod;
 };
 
-/** The thread a bot automation wakes, its state now and the question it puts to the operator (round-3). */
-export type AutomationThread = { number: number; bot: string; state: DeskThreadState | null; ask?: AutomationQuestion };
-
 /** A run's mark on its message in a bot automation's thread: the run, and how it ended as its agent reported it; no `outcome` once a reply follows is a run that ended without reporting, which counts as found. */
 export type AutomationRunMark = { number: number; outcome?: AutomationOutcome; note?: string };
-
-/**
- * A bot automation's bot and its own picks (PRD bot-automation B1, D-04, D-15): the agent, model and effort its posts take,
- * absent to follow the bot's settings, and a registered project's folder (the core also takes its id, and shows the id it
- * keeps once no project has it), absent to follow the bot's default project.
- */
-export type AutomationBot = { id: string; agent?: { agent: DeskAgentId | null; model: string | null; effort: string | null; /** The agent's profile by id, absent for its built-in one (mission-132). */ profile?: string | null }; project?: string };
-
-/** A bot automation's run's thread and its state now (PRD bot-automation B13); `state` null once the thread is gone. */
-/** A bot run's post: its thread, the bot whose room holds it (the run's own, whatever the automation writes to since), and its state now. */
-export type AutomationRunThread = { number: number; bot: string; state: DeskThreadState | null; /** The run's own message in the thread, which a press on the run opens; absent for a run before one thread per automation. */ item?: number };
-
-export type AutomationRunState = "starting" | "running" | "succeeded" | "failed" | "stopped";
-
-export type AutomationRun = {
-  number: number;
-  trigger: "scheduled" | "manual" | "missed";
-  due_unix_ms?: number;
-  started_at_unix_ms: number;
-  ended_at_unix_ms?: number;
-  state: AutomationRunState;
-  /** The attempt going now or last (D-17), from 1. */
-  attempt: number;
-  /** Why the last attempt failed or the run ended, a code the screen words. */
-  reason?: string;
-  /** The terminal the screen shows for the run: its agent's pane while it runs or its terminal is open, else its conversation's opened again (B16, B17). */
-  pane_id?: string;
-  /** Its conversation is open again: `이어서 대화 중` (B17). */
-  opened: boolean;
-  /** Its conversation can be opened again. */
-  resumable: boolean;
-  conversation_missing: boolean;
-  branch?: string;
-  seen: boolean;
-  /** What its conversation spent, absent until Hide's usage ledger read it (D-26, B39). */
-  spend?: AutomationSpend;
-  /** The agent's last answer, one paragraph, only while a window shows the run (operator decision 2026-11-21). */
-  answer?: string;
-  /** What the run's agent opened for the operator, newest first, only while a window shows the run (operator choice 2026-11-24); a row is pressed by its `key`. */
-  results?: AutomationRunResult[];
-  /** Its agent opened something for the operator, which put the run in Needs You (B15); said for every run, absent when it opened nothing. */
-  has_results?: boolean;
-  /** A bot automation's run: the thread its post opened, whose state is its mark (PRD bot-automation B13). */
-  thread?: AutomationRunThread;
-  /** What a bot run's agent reported, and its line (round-3 decision 4). */
-  outcome?: AutomationOutcome;
-  note?: string;
-};
-
-/** One row of a run's 결과: the View's kind and name, and the key a press names it by (`automation_run_result_open`). */
-export type AutomationRunResult = { key: string; kind: "file" | "diff" | "browser"; label: string };
-
-/**
- * What a run's conversation spent as Hide's usage ledger read it from the agent's own records (D-26, B39): its new
- * tokens and their price in millionths of a dollar; `unpriced` when some calls had no price, so the price is a lower bound.
- */
-export type AutomationSpend = { tokens: number; micro_usd: number; unpriced: boolean };
-
-/**
- * One record of an automation, newest first: a run, the times skipped one after another for the same reason
- * (`count` from `at_unix_ms` to `last_unix_ms`, one time when 1), or the times missed while nothing could run them (D-15).
- */
-export type AutomationRecord =
-  | ({ kind: "run" } & AutomationRun)
-  | { kind: "skipped"; at_unix_ms: number; last_unix_ms: number; count: number; reason: { kind: "previous_running" } | { kind: "usage_limit"; agent: string } | { kind: "bot_off" } | { kind: "seats_full" } }
-  | { kind: "missed"; first_unix_ms: number; last_unix_ms: number; count: number; reason: "core_off" | "asleep" };
-
-export type Automation = {
-  id: string;
-  name: string;
-  task: string;
-  /** As chosen, which the form opens on. */
-  schedule: AutomationSchedule;
-  /** The choice it reads as. */
-  reads_as: AutomationSchedule;
-  /** None while it is paused, and for a once automation from the start of its run on. */
-  next_run_at_unix_ms: number | null;
-  /** The agent its runs start; a bot automation's is what its next post takes, its own pick or its bot's settings (PRD bot-automation B4). */
-  agent: AutomationAgent;
-  /** An agent automation's own folder (`default`) or a project's; `worktree` makes one per run. Absent for a bot automation. */
-  folder?: { path: string; default: boolean; worktree: boolean };
-  /** A bot automation's bot (PRD bot-automation B1); absent for an agent automation. */
-  bot?: AutomationBot;
-  paused?: { reason: AutomationPauseReason; at_unix_ms: number };
-  /** A run goes now: [지금 실행] is refused (B19). */
-  running: boolean;
-  /** A once automation whose time ran: it runs no more on its own (mission-104); a run by hand still goes (`running` says so). */
-  done: boolean;
-  /** The run of a done once automation whose end waits in Needs You (`automation_looks`); its record carries the agent's `answer`. */
-  look_run?: number;
-  unseen: number;
-  /** What the runs its records keep spent together, and how many of them the ledger read (B39); absent while it read none. */
-  recent_spend?: AutomationSpend & { runs: number };
-  records: AutomationRecord[];
-  /** A bot automation's thread, absent before its first run made it (round-3). */
-  thread?: AutomationThread;
-  /** The bot's reply that holds its card, and the draft there it was registered from. */
-  origin?: AutomationOrigin;
-  notify?: AutomationNotify;
-  until?: AutomationUntil;
-  method?: AutomationMethod;
-  outcomes?: AutomationOutcomes;
-  /** It ended by itself: its day passed or a run reported `done`. */
-  ended_at_unix_ms?: number;
-  /** A call asked again later runs then. */
-  again_at_unix_ms?: number;
-  /** When its wait last woke its thread (`마지막으로 깨운 때`); absent before the first wake and for a schedule. */
-  woke?: AutomationWoke;
-};
-
-/**
- * The `automations` section (PRD automations D-02): the automations of this
- * window's core, which runs them on its own machine (D-21). Its own section,
- * absent until the core restored its book.
- */
-export type AutomationsSection = {
-  items: Automation[];
-  /** Finished runs not looked at, over every automation: the sidebar row's number (B1). */
-  unseen: number;
-  /** The agent last chosen, the form's default (D-07). */
-  last_choice?: AutomationAgent;
-  /** The zone the schedules are read in, by its IANA name. */
-  zone?: string;
-  /** `~/hide/automations` on this machine, which the form names under its default folder (B5). */
-  own_folder_root?: string;
-  /** The saved automations could not be read and are kept as `file`, set aside or in its place; gone once an automation is made. */
-  unreadable?: { file: string; at_unix_ms: number };
-};
 
 /** The `desk` section: absent until hided starts Desk. */
 export type DeskSection = {
@@ -1800,353 +1044,15 @@ export type DeskThreadCancelled = { text: string; mentions: DeskMention[]; kept:
  */
 export type DeskThreadStopped = { back: DeskThreadCancelled | null; item?: number; thread_leaves?: boolean };
 
-/** A durable conversation intent, never a current pane or delivery target. */
-export type SleepingSession = {
-  sleep_id: string;
-  node_id: string;
-  /** The agent's own conversation id the sleep keeps; absent from a core before it was sent. */
-  session_id?: string;
-  checkout_path: string;
-  kind: string;
-  identity_label: string;
-  group: string;
-  phase: "saving_close" | "saving_close_ready" | "closing" | "close_unknown" | "sleeping" | "saving_wake" | "creating" | "saving_start" | "starting" | "wake_unknown" | "failed";
-  since_unix_ms: number;
-  reason: string | null;
-  wake_available: boolean;
-  checking: boolean;
-  /** Why Hide put it to sleep, when its hover says so; absent otherwise. */
-  cause?: SleepCause | null;
-  /** The open wait it sleeps on (PRD core-wait B18); absent for one asleep with no wait. */
-  wait?: SleepWait | null;
-};
-
 /**
- * One guest machine and its panes on this machine. A pane is drawn and typed
- * into by its `id`, `guest:<device_id>:pane:<pane>`, which is not the
- * `remote:` address of a pane on that machine.
+ * What the core sent of everything beside the sections with revisions of their own. The first frame of a window holds
+ * every field; a later one the fields that changed, each whole, which the store lays over what it held.
  */
-export type GuestPanes = {
-  /** The guest's device id, the id `navigator.peers` names it by. */
-  device_id: string;
-  /** Its connection id. */
-  key: string;
-  /**
-   * `folder`: the folder the pane was started in on this machine, once its node said it.
-   * `name`: what the guest's core shows the pane by (its agent's label, else its tab's name), once it told one.
-   * `branch`: the branch the guest's core says the pane stands on, once it told one.
-   * `mark`: the mark the guest's core draws the pane's row with, while it is connected and has told one.
-   * `agent`: the agent kind the guest's core says runs in the pane (`claude`, `codex`, ...), once it told one; absent for a plain terminal or an earlier build.
-   */
-  panes: { id: string; pane: string; since_unix_ms: number; folder?: string | null; name?: string | null; branch?: string | null; mark?: string | null; agent?: string | null }[];
-};
-
-/**
- * One piece of another machine's own work that waits on a person or is done,
- * as that machine told it (hide-core `peer_work::WorkRow`). `id` is the
- * work's id on its own machine, never a pane of this core's.
- */
-export type PeerWorkRow = {
-  id: string;
-  group: "needs_you" | "done";
-  title: string;
-  agent_kind: string;
-  place?: string | null;
-  mark: string;
-  status_code: string;
-  detail?: string | null;
-  read?: boolean;
-  changed_at_unix_ms?: number | null;
-  /** When its ask began, which its machine's own lists stand its own lines by; absent from a build before it. */
-  request_since_unix_ms?: number;
-  /** Where its task stands in that machine's 태스크 list, as one key that sorts as text (`tasks::Standing::key`); absent from a build before it. */
-  standing?: string;
-  /**
-   * Its second line as that machine's phones receive it, and what else the shared row rules read to word it (`detailLine`,
-   * `lineText`); absent from a build before them, which is worded by `detail` and its status as before (mission-135 peer).
-   */
-  line?: { text: string; mode: LineMode; tone?: "warning" | "news" | "subtle"; pull_request?: number; pull_reference?: ChangeRequestRef | null; subject?: AskSubject } | null;
-  turn?: Pick<RowTurn, "phase" | "left"> | null;
-  /** What it asks the operator, as that machine's raised rows draw it on their second line (`AskLine`). */
-  ask?: AgentRow["state"]["ask"];
-  wait?: AgentWait | null;
-  wait_count?: number;
-  wait_subagents?: number;
-  background_left?: number;
-  children_left?: number;
-  subagents_left?: number;
-  asks_behind?: number;
-};
-
-/**
- * One of another machine's own mission, automation or Hide Bot lines in its 내 차례 or 읽을 것, as that machine told it
- * (hide-peer-protocol `told::WorkLine`, mission-135 peer, mission-181): `kind` and `id` name it there, never a line of this core's.
- */
-export type PeerWorkLine = {
-  kind: string;
-  id: string;
-  title: string;
-  detail?: string | null;
-  changed_at_unix_ms?: number | null;
-  /** The project it works in, as its row there names it, or the bot a reply is from; absent when none, and from a build before it. */
-  place?: string | null;
-  /** A mission line's mission as that machine's phones receive it, which the shared mission rules word here; absent past its bytes and from a build before it. */
-  mission?: MissionBrief | null;
-  /**
-   * What a Hide Bot line asks, as its own row there reads it, worded here as this computer's own row is (`deskAskLine`), with
-   * the name of the bot whose room it is in; absent from a build before it, which is worded by `detail`, its notice's words.
-   */
-  ask?: (Pick<DeskThreadAsk, "device_bot" | "lost"> & { bot?: string; ask: import("./ownAsks").DeskAskWords }) | null;
-  /** The mark a thread's reply to read wears there, finished or cut; absent when its group says it. */
-  mark?: string | null;
-  /** A thread's last reply as its own row there reads it, worded here as this computer's own row is (`previewText`). */
-  reply?: Pick<DeskThreadRow, "summary" | "preview"> | null;
-  /** An automation's ended run as that machine's phones receive it, which says how it ended as this computer's own row does (`LookLine`). */
-  run?: Pick<AutomationRun, "state" | "attempt" | "reason" | "started_at_unix_ms" | "ended_at_unix_ms" | "thread"> | null;
-};
-
-/**
- * What one connected machine this one opens told of its own work (hide-core `peer_work::PeerWork`): its agent rows'
- * counts and first rows, and its own lines' count and first lines in 내 차례 and in 읽을 것, each absent from a build before them.
- */
-export type PeerWork = {
-  device_id: string;
-  key: string;
-  needs_you: number;
-  done: number;
-  rows?: PeerWorkRow[];
-  lines_needs_you?: number;
-  lines?: PeerWorkLine[];
-  lines_done?: number;
-  done_lines?: PeerWorkLine[];
-};
-
-export type SnapshotRest = {
-  overview_graph?: OverviewGraphMetadata;
-  /** Every mission and its map (PRD software-factory-conductor). */
-  missions?: MissionsSnapshot;
-  /** The events of the mission open as a card tab on a desk (PRD mission-plan-visibility D-22). */
-  mission_events?: MissionEventsSnapshot;
-  /** The brief of the one node whose folded box was opened; `text` is null when it holds none. */
-  mission_brief?: MissionBriefSnapshot;
-  /** The whole answer the operator opened on a turn card (`runtime/turn_answer.rs`). */
-  turn_answer?: TurnAnswerRead;
-  /** Each pane's own plan (PRD hide-plan). */
-  plans?: PlansSnapshot;
-  git_worktrees_loading?: boolean;
-  /** The Project tool's `남은 것`: the shown worktree's changes, read by its own path (PRD project-panel-results B9). */
-  remains?: RemainsSnapshot | null;
-  navigator?: {
-    agent_scope?: AgentScope;
-    /** The one notice list every screen draws and what each device's tile counts (hide-core `agent_state::notices`, mission-135). */
-    notices?: import("./notices").Notices;
-    /** How many siblings a tree shows under one parent before its "N more" (PRD agent-hierarchy-screens B12), held by the core. */
-    siblings_shown?: number;
-    focused_workspace_id?: string | null;
-    focused_checkout_id?: string | null;
-    /** The focused checkout's root, which the Explorer reveals under. */
-    root_path?: string | null;
-    /** History's registered-folder scope; it may be narrower than root_path. */
-    changes_root_path?: string | null;
-    workspaces?: Workspace[];
-    inactive_projects?: InactiveProjectGroup[];
-    /** Each device's projects with no agent and no sleeping conversation (D-01); opened by the `no_agents/<device>` fold key. */
-    no_agent_projects?: InactiveProjectGroup[];
-    agents?: AgentRow[];
-    hide_ai_checkouts?: HideAiCheckout[];
-    sleeping_sessions?: SleepingSession[];
-    /** Newest archived first (D-09). */
-    archived_sessions?: ArchivedSession[];
-    devices?: Device[];
-    /** The Hides this machine is paired with, as its daemon settled them (`peer_machines`); absent while there are none. */
-    peers?: import("./pairing").Peer[];
-    /** How this machine's own Hide takes an update and whether it keeps itself matched to the machines that open it (hide-core `OwnUpdates`, issue 3786); absent before its daemon told. */
-    own_updates?: { takes: "auto" | "manual" | "source"; auto_match: boolean };
-    /** The panes other machines' work runs in on this machine, by guest (hide-core `guest_panes`); absent while there are none. */
-    guest_panes?: GuestPanes[];
-    /** Each connected machine this one opens, with its own Needs You and Done (hide-core `peer_work`); absent while none told any. */
-    peer_work?: PeerWork[];
-    focused_device_id?: string | null;
-  };
-  connection?: { kind: string; state: string; target_id: string | null };
-  task_operation?: TaskOperation | null;
-  issue_work?: IssueWork;
-  pr_work?: PrWork;
-  repository_clone?: RepositoryClone | null;
-  worktree_removal?: WorktreeRemoval | null;
-  tab?: Tab;
-  zoomed?: string | null;
-  focused?: {
-    pane_id?: string | null;
-    /** The last operator `focus_pane` number the core applied, per page (`operatorFocus.ts`). */
-    operator_focus?: { client_id: string; sequence: number }[];
-  };
-  pane_layouts?: PaneLayout[];
-  /** What the core's pane floor says of the tabs on screen (docs/UI_BEHAVIOR.md, The pane floor); the shell only draws it. */
-  pane_floor?: PaneFloor;
-  terminal?: { headers?: Record<string, PaneHeader>; pane_id?: string | null; panes?: TerminalPane[]; input_requests?: InputRequest[] };
-  ui_state?: {
-    left_sidebar_visible?: boolean;
-    device_rail_visible?: boolean;
-    right_panel_visible?: boolean;
-    right_panel_section?: string;
-    workspace_registrations?: WorkspaceRegistration[];
-    pane_text_scales?: Record<string, number>;
-    editor_text_scale?: number;
-    expanded_paths?: string[];
-    /** Each SSH device's expanded Explorer folders; this machine's are `expanded_paths`. */
-    device_expanded_paths?: Record<string, string[]>;
-    /** The folder Add a project's folder list last showed on the core's machine (PRD device-add-project D-04). */
-    add_project_folder?: string | null;
-    /** The same for each device, by device id. */
-    device_add_project_folders?: Record<string, string>;
-    /** Projects whose checkouts the sidebar folds. */
-    collapsed_workspace_ids?: string[];
-    /** Checkouts whose agent rows the Projects list opened; absence is closed, where line two names the agents. */
-    expanded_checkout_ids?: string[];
-    /** Heads of another machine's work the operator folded, by its device id and the folder of the place it stands in (`""` outside every project); absence is open. */
-    folded_guest_work?: { device_id: string; folder: string }[];
-    session_collapsed_checkout_ids?: string[];
-    /** Agents whose children the sidebar tree opened; absence is folded. */
-    expanded_agent_pane_ids?: string[];
-    /** Agents whose children the sidebar's 태스크 list opened, kept apart from the 프로젝트 tree's (PRD sidebar-task-lens D-48). */
-    sessions_expanded_agent_pane_ids?: string[];
-    /** Which list the sidebar shows (D-10); absent reads as projects, retired `"prs"` as tasks. */
-    sidebar_lens?: SidebarLens;
-    /** How the 태스크 list groups (`task_view`, D-11); absent reads as status. */
-    task_view?: TaskView;
-    /** The project the sidebar's 태스크 list is narrowed to; absent or null is every project. */
-    sidebar_project?: SidebarProject | null;
-    /** Whether the sidebar's 태스크 list keeps only rows carrying a pull request; absent reads as false. */
-    task_pr_only?: boolean;
-    /** Per-device order, folded and hidden state for the sidebar's sections (`바로가기`, `봇`, `목록`; mission-170). */
-    sidebar_sections?: SidebarSections;
-    /** Practice mode's progress by chapter id (`practice_progress_set`): the chapter version played, the step reached, and whether the end was reached; absent reads as none. */
-    practice?: Record<string, { version: number; step: number; finished: boolean }>;
-    /** The sidebar's invitation to practice was closed with its × (`practice_invite_close`); absent reads as open. */
-    practice_invite_closed?: boolean;
-    /** The Overview Work map's remembered choices; absent reads as the defaults. */
-    overview_graph?: OverviewGraphChoices;
-    selected_path?: string | null;
-    selected_pane_id?: string | null;
-    accent_hex?: string;
-    /** `system`, `light` or `dark`; the page reads anything else as Dark. */
-    theme?: string;
-    /** Whether list rows and tabs draw the agent's logo (`contracts/snapshot-wire-enums.json`: `agent_logo_mode`); absent reads as hidden. */
-    agent_logo_mode?: AgentLogoMode;
-    /** How agent panes draw their turn row (`contracts/snapshot-wire-enums.json`: `pane_turn_row_mode`); absent reads as one line. */
-    pane_turn_row_mode?: PaneTurnRowMode;
-    /** `hide` or `neutral` (`contracts/snapshot-wire-enums.json`: `color_theme`); the page reads anything else as Hide. */
-    color_theme?: string;
-    /** Where a plain click on a web link opens (`contracts/snapshot-wire-enums.json`: `link_open`); absent, as from an older core, reads as Hide. */
-    link_open?: LinkOpen;
-    /** Core-confirmed explicit choice; null follows this client's system language. */
-    interface_language?: "en" | "ko" | "zh-CN" | "ja" | null;
-    /** The first-run agent choice (`contracts/snapshot-wire-enums.json`: `agent_onboarding`): absent until this Mac's kit answered, `pending` while its kit record waits for the operator's answer. */
-    agent_onboarding?: "pending" | "done" | null;
-    /** The agents left on in that choice. */
-    agent_onboarding_agents?: string[];
-    /** The first-run wizard's progress (PRD first-run-onboarding D-07): absent on a Mac that never had one; another flow `version` is not this build's to show. */
-    first_run?: FirstRun | null;
-    first_run_choices?: FirstRunChoices;
-    /** Settings > Notifications' Notify me when an agent needs me (D-21); the desktop app shows agent notifications only while it is on. */
-    desktop_notifications?: boolean;
-    product_analytics_enabled?: boolean;
-    /** Settings > General's gray counts on the tool rail's Project and Hide AI icons; absent reads as on. */
-    rail_counts_shown?: boolean;
-    usage?: UsagePreferences;
-    /** The screens whose one-line introduction was shown (B43). */
-    screen_intros_seen?: ScreenIntro[];
-    font_size?: number;
-    /** Every terminal's base size in pixels, 10 to 24, that a pane's own text scale multiplies. */
-    terminal_font_size?: number;
-    /** The installed font every terminal draws in ahead of the `--font-mono` token, as typed; empty for the token alone (`terminalFonts.ts`). */
-    terminal_font_family?: string;
-    /** The sidebar's width in CSS pixels, 220 to 440; the core refuses anything else (PRD sidebar-typography D-09). */
-    sidebar_width?: number;
-    /** The desktop app's macOS pane chords, in the removed native app's format. */
-    shortcut_bindings?: Record<string, string>;
-    browser_shortcut_bindings?: Record<string, string>;
-    /** Sleep idle agents after this many hours; null or absent is Never (PRD agent-sleep). */
-    agent_sleep_after_hours?: number | null;
-    /** Each local project's chosen issue source (`github` or `local`) by path; absent is the default. */
-    project_issue_sources?: Record<string, string>;
-    project_base_branches?: Record<string, string>;
-    project_settings?: Record<string, ProjectSettings>;
-    project_settings_writes?: Record<string, ProjectSettingsWrite & { device_id: string; root: string }>;
-    issue_settings?: IssueSettings;
-    conductor_settings?: ConductorSettings;
-    /** Settings › Agents › 권한 of this machine's agents by adapter id; an agent with none has full access. */
-    agent_permissions?: Record<string, AgentPermission>;
-    /** The same for each registered device's agents, by device id. */
-    device_agent_permissions?: Record<string, Record<string, AgentPermission>>;
-    agent_start?: AgentStartChoice;
-    /** The checkouts last brought to the front, newest first, up to ten (PRD cmdk-recent). */
-    recent_checkouts?: RecentCheckout[];
-    /** The places the operator has been, newest first, up to fifty: the recent place cycle's order (issue 301). */
-    recent_places?: RecentPlace[];
-    [key: string]: unknown;
-  };
-  status?: {
-    server_discovery?: { loading: boolean; failure: string | null };
-    engine?: EngineStatus;
-    /** What this machine's Herdr save offers to move into Hide's own engine; absent when nothing (B11). */
-    herdr_import?: HerdrImport | null;
-    /** What each device of Hide's own engine offers, each naming its `device` (B18). */
-    herdr_import_devices?: HerdrImport[];
-    remote?: RemoteStatus[];
-    environment?: EnvironmentStatus[];
-    agent_hooks?: AgentHooks;
-    background_ai?: BackgroundAi;
-    /** The Host entries Add device lists, read on an `ssh_hosts_list` event (PRD settings-cleanup D-19). */
-    ssh_hosts?: SshHosts;
-    /** The operator's agent definition files left out, with why (PRD engine-bundle-3-core-owns D-17, B24); absent until the core has read them. */
-    agent_definitions?: AgentDefinitions | null;
-    machine_profiles?: MachineProfiles;
-    /** What Settings › Agents' last profile request came to; absent until one was made. */
-    agent_profile_answer?: AgentProfileAnswer;
-    /** Each computer copying its settings onto this one, by its key, while it is connected (mission-121): its preview, how each chosen item ended and what is left to do here. */
-    settings_copy?: Record<string, import("./settingsCopy").SettingsCopy>;
-    /** What the latest store requests came to, oldest first and bounded; a request finds its own by id (PRD skill-mcp-manager). */
-    store_answers?: StoreAnswer[];
-    /** The installs and updates agents asked for that wait on the operator's confirm (B32). */
-    store_asks?: StoreAsk[];
-    /** The core's final automatic start choice for each project and agent. */
-    start_profiles?: Record<string, { device_id: string; root: string; profiles: Record<string, string> }>;
-    diagnostics?: CoreDiagnostic[];
-    async_operations?: AsyncOperation[];
-    /** Bounded read-only hover text; never an attachment or a focus request. */
-    pane_move_preview?: { request_id: string; tab_id: string; phase: "preparing" | "ready" | "failed"; panes: { pane_id: string; text: string }[]; message?: string | null } | null;
-    tab_rename?: { request_id: string; tab_id: string; label: string; phase: "pending" | "succeeded" | "failed" } | null;
-    /** The answer to the last `session_rename` (`SessionNameField`). */
-    session_rename?: { request_id: string; phase: "succeeded" | "failed" } | null;
-    /** The answer to the last `mission_rename` (`MissionTitleField`), with the refusal's code when it failed. */
-    mission_rename?: { request_id: string; phase: "succeeded" | "failed"; reason?: string | null } | null;
-    pane_focus_request?: PaneFocusRequest | null;
-    /** The answers to the latest `browser_open` events that named themselves, oldest first and bounded. */
-    browser_opens?: import("./viewLayout").BrowserOpenReceipt[];
-    /** The latest 마무리 맡기기 presses, oldest first and bounded (PRD project-panel-results B12, B13). */
-    stray_hand_offs?: StrayHandOff[];
-    /** The adds that named a request id (Add a project's importable list), oldest first and bounded, each with its own outcome (PRD device-add-project B25). */
-    project_adds?: ProjectAddReceipt[];
-    /** The core's most recent failure; the shell logs its detail (B5). */
-    last_error?: { kind: string; message: string; retryable: boolean; occurred_at: number; request_id?: string | null; confirm?: string | null; home?: true; /** The pane a terminal's failure is about. */ pane_id?: string } | null;
-  };
-  recent_closed?: RecentClosed;
-  explorer_operation?: ExplorerOperation | null;
-  /** The front Workspace's layout and tools (S6 D-10); absent when no Workspace is in front. */
-  workspace_view?: import("./workspace").WorkspaceView | null;
-  desk_view?: DeskViewSnapshot | null;
-  /** All retained Browser Views, including those outside the front Workspace. */
-  /**
-   * `tray`: the Agent tab whose desk holds the page, absent for one on no desk, which still loads (PRD lane-desk-pair-view D-37).
-   * `url` and `load`: a web page's address and the load the core last asked of it, so the host loads a page no desk on screen shows (B32); null and 0 for an outside HTML file.
-   */
-  browser_views?: { device_id: string; path: string; view_id: string; area_id: string; tray?: string | null; url?: string | null; load?: number }[];
-  /** Positive connected Workspace area authority from the core, including empty areas; incarnation changes on revoke/regrant. */
-  browser_scopes?: { device_id: string; path: string; area_id: string; incarnation: number }[];
-  /** The desktop grants every outside file's tab stands on, across every Workspace; absent while none does. */
-  external_grants?: string[];
+export type SnapshotRest = Partial<Omit<RestSections, "navigator" | "terminal" | "status" | "ui_state">> & {
+  navigator?: Partial<NavigatorSections>;
+  terminal?: Partial<TerminalSections>;
+  status?: Partial<StatusSections>;
+  ui_state?: Partial<UiState>;
 };
 
 /**
@@ -2310,9 +1216,6 @@ export function editorTabFor(editor: EditorSnapshot | null, tabId: string | null
 }
 
 const NO_PATHS: string[] = [];
-
-/** One agent's 권한 on one machine (`hide-core/src/agent_permission.rs`). */
-export type AgentPermission = { mode: "full" } | { mode: "ask" } | { mode: "custom"; text: string; options: string[] };
 
 const FULL_ACCESS: AgentPermission = { mode: "full" };
 

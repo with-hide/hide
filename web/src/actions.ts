@@ -91,7 +91,6 @@ import {
   type PrMergeMethod,
   type LookAt,
   type RecentPlace,
-  type SignInReply,
   type SuggestionApplyMode,
   type SuggestionQuantity,
 } from "./snapshot";
@@ -5569,3 +5568,6 @@ export function localNetworkLink(url: string): boolean {
     return false;
   }
 }
+
+/** The operator's reply to what ssh asks, on whichever screen shows it: the device row, a node window's strip, the move dialog. */
+export type SignInReply = { reply: "text"; text: string } | { reply: "accept" } | { reply: "cancel" };

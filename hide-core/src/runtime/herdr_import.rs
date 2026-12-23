@@ -19,7 +19,10 @@ use std::thread;
 use super::Runtime;
 use crate::handle::ChangeNotifier;
 use crate::herdr_import::{Look, Machine, Outcome, Seen, Server, Take, Taken};
-use crate::model::{HerdrImportRefusedSnapshot, HerdrImportSnapshot};
+use crate::model::{
+    HerdrImportRefusedSnapshot, HerdrImportSnapshot, SaveImportFailure, SaveImportKind,
+    SaveImportStage,
+};
 
 /// Whose save: this machine's (`None`) or a device's, by its id.
 type Place = Option<String>;
@@ -383,8 +386,6 @@ impl Runtime {
     }
 }
 
-const KIND_IMPORT: &str = "import";
-
 /// What the screen shows for `seen`, `None` when there is nothing to show
 /// (B11: no save, no question, no line).
 fn shown(seen: &Seen, taking: bool) -> Option<HerdrImportSnapshot> {
@@ -399,8 +400,12 @@ fn shown(seen: &Seen, taking: bool) -> Option<HerdrImportSnapshot> {
         _ => Vec::new(),
     };
     let base = HerdrImportSnapshot {
-        kind: KIND_IMPORT.to_owned(),
-        stage: if taking { "moving" } else { "offered" }.to_owned(),
+        kind: SaveImportKind::Import,
+        stage: if taking {
+            SaveImportStage::Moving
+        } else {
+            SaveImportStage::Offered
+        },
         workspaces: 0,
         tabs: 0,
         agents: 0,
@@ -413,8 +418,8 @@ fn shown(seen: &Seen, taking: bool) -> Option<HerdrImportSnapshot> {
     };
     match &seen.look {
         Look::Unreadable(reason) => Some(HerdrImportSnapshot {
-            stage: "failed".to_owned(),
-            failure: Some("unreadable".to_owned()),
+            stage: SaveImportStage::Failed,
+            failure: Some(SaveImportFailure::Unreadable),
             reason: Some(reason.clone()),
             ..base
         }),
@@ -432,8 +437,8 @@ fn shown(seen: &Seen, taking: bool) -> Option<HerdrImportSnapshot> {
         // An import's left-out workspaces wait to be read once nothing else is
         // offered (B11).
         Look::Nothing | Look::Offer(_) if !base.refused.is_empty() => Some(HerdrImportSnapshot {
-            kind: "result".to_owned(),
-            stage: "moved".to_owned(),
+            kind: SaveImportKind::Result,
+            stage: SaveImportStage::Moved,
             ..base
         }),
         Look::Nothing | Look::Offer(_) => None,

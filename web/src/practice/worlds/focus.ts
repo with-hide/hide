@@ -172,9 +172,9 @@ function view(model: FocusModel, base: NonNullable<WorldSnapshot["rest"]["worksp
     ...base,
     tray: {
       ...base.tray, tab_id: TAB, shown: false, count: opened ? 1 : 0,
-      pair: pair && { tab_id: TAB, pane_id: pair.pane, alone: !besidePage(model), shown: hasPage(model, pair.pane) ? 1 : 0, folded: [] },
+      pair: pair === null ? undefined : { tab_id: TAB, pane_id: pair.pane, alone: !besidePage(model), shown: hasPage(model, pair.pane) ? 1 : 0, folded: [] },
     },
-    pair_mode: { on: pair !== null, ratio: null },
+    pair_mode: { on: pair !== null },
     panes_with_views: opened ? [BUILDER] : [],
     layout,
   };

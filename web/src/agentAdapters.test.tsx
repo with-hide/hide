@@ -22,6 +22,7 @@ import type { Checkout, LinkPanel, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import type { DispatchFn } from "./ws";
 import { emptyScope } from "../test/legacyAgentScope";
+import { blankDevice } from "./blankRows";
 
 // Match the browser's lack of a canvas capability in jsdom, without a probe log.
 const canvas = vi.hoisted(() => {
@@ -145,7 +146,7 @@ it.each([[" CLAUDE_CODE ", "claude", "Claude Code"], [" CODEX ", "codex", "Codex
   const root = createRoot(container);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   try {
-    useShellStore.setState({ rest: { navigator: { workspaces: [project], devices: [{ agent_scope: emptyScope(), id: "local", kind: "local", label: "Local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null }] } } });
+    useShellStore.setState({ rest: { navigator: { workspaces: [project], devices: [{ ...blankDevice(), agent_scope: emptyScope(), id: "local", kind: "local", label: "Local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null }] } } });
     await act(async () => root.render(<TooltipProvider><LinkTimeline panel={panel} project={project} host={null} pr={null} milestones={[]} branchOf={() => "task"} onRetry={() => undefined} actions={actions} /></TooltipProvider>));
     // The row leads with its status mark and the agent's logo; the logo names the product, so the line carries only the state (PRD record-card-readability D-09, B17).
     expect(container.querySelector("[data-session-row] [data-agent-mark]")).not.toBeNull();

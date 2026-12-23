@@ -5,7 +5,7 @@ import { useShellStore } from "./store";
 const focus = (origin: string) => ({ schema_version: 2, kind: "focus_pane", payload: { pane_id: "p1", origin } });
 
 function snapshotFrame(operator_focus: { client_id: string; sequence: number }[]) {
-  return { type: "snapshot", payload: { revision: 1, rest: { focused: { pane_id: "p1", operator_focus } } } };
+  return { type: "snapshot", payload: { revision: 1, rest: { focused: { surface: "terminal" as const, pane_id: "p1", operator_focus } } } };
 }
 
 describe("operator focus numbering", () => {
@@ -24,7 +24,7 @@ describe("operator focus numbering", () => {
   it("reads only this page's number from the snapshot", () => {
     const rest = snapshotFrame([{ client_id: "someone-else", sequence: 9 }, { client_id: operatorFocusClientId, sequence: 3 }]).payload.rest;
     expect(appliedIn(rest)).toBe(3);
-    expect(appliedIn({ focused: { pane_id: "p1" } })).toBeNull();
+    expect(appliedIn({ focused: { pane_id: "p1", surface: "terminal" } })).toBeNull();
   });
 
   it("holds DOM focus back until the snapshot includes the last number sent", () => {

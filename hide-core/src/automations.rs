@@ -28,6 +28,8 @@
 pub(crate) mod schedule;
 
 use jiff::tz::TimeZone;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::model::InterfaceLanguage;
@@ -133,7 +135,9 @@ const MISSED_COUNT_CAP: u32 = 10_000;
 /// The agent, model and effort a run starts with (D-07), as the agent start
 /// names them.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationAgent"))]
 pub struct AgentChoice {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,7 +152,9 @@ pub struct AgentChoice {
 /// `~/hide/automations` (`default`), or a project's folder the operator
 /// chose, and then, in a Git project, a new worktree for each run when asked.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationFolder"))]
 pub struct Folder {
     pub path: String,
     #[serde(default)]
@@ -163,7 +169,9 @@ pub struct Folder {
 /// project of this machine by its id, which the post names as an
 /// `@project` chip would, none following the bot's default project.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationBot"))]
 pub struct BotRun {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,7 +193,9 @@ pub enum Runner {
 /// pause is quiet; the others are failures a person fixes, which the
 /// automation raises on its own Needs You line (D-12, B23).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AutomationPauseReason"))]
 pub enum PauseReason {
     Operator,
     LoginExpired,
@@ -241,7 +251,9 @@ impl PauseReason {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationPause"))]
 pub struct Pause {
     pub reason: PauseReason,
     pub at_unix_ms: u64,
@@ -249,7 +261,9 @@ pub struct Pause {
 
 /// What started a run (B19, B20).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AutomationTrigger"))]
 pub enum Trigger {
     Scheduled,
     Manual,
@@ -257,7 +271,9 @@ pub enum Trigger {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AutomationRunState"))]
 pub enum RunState {
     /// Its agent is being started (an attempt's start, or the next attempt's).
     Starting,
@@ -284,7 +300,9 @@ impl RunState {
 /// cache writes) and their price in millionths of a dollar; `unpriced` says
 /// some calls had no price, so the amount is a lower bound.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationSpend"))]
 pub struct Spend {
     pub tokens: u64,
     pub micro_usd: u64,
@@ -452,7 +470,9 @@ pub struct RunPost {
 /// its thread and item, and which of the reply's drafts the operator
 /// registered (`DraftCard`), none for one the bot made at once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationOrigin"))]
 pub struct Origin {
     pub thread: u64,
     pub item: u64,
@@ -465,7 +485,9 @@ pub struct Origin {
 /// 언제 is the blank the operator fills. The book holds nothing of it until
 /// the operator registers it, with one `add` naming it (`Draft::card`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationDraftCard"))]
 pub struct DraftCard {
     pub name: String,
     pub task: String,
@@ -488,7 +510,9 @@ pub const REPLY_DRAFTS: usize = 4;
 /// three values the book keeps. What a task says about when ("남아 있으면
 /// 매일") is the task's words, not a fourth value.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AutomationNotify"))]
 pub enum Notify {
     /// 볼 게 있을 때만: the main bot says a run that found something, at
     /// the bottom of its conversation; a quiet run says nothing.
@@ -520,7 +544,9 @@ impl Notify {
 /// When a bot automation ends by itself (round-3 `언제까지`); none runs it
 /// until the operator turns it off.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationUntil"))]
 pub enum Until {
     /// Through this day on the machine's wall clock: the last time on or
     /// before it is its last run.
@@ -534,7 +560,9 @@ pub enum Until {
 /// reads it (the card's 확인 line, and its steps under 자세히), including
 /// what counts as not able to check. Its first run settles it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationMethod"))]
 pub struct Method {
     pub line: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -550,7 +578,9 @@ pub struct Method {
 /// `hide automation report` (round-3 decision 4); a run that reported
 /// nothing counts as `Found` (decision 11).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AutomationOutcome"))]
 pub enum Outcome {
     /// 볼 것 있음.
     Found,
@@ -568,7 +598,9 @@ pub enum Outcome {
 /// a reply follows the message is a run that ended without reporting, which
 /// counts as found (decision 11). What the thread folds a quiet run by.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationRunMark"))]
 pub struct RunMark {
     pub number: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -582,6 +614,7 @@ pub struct RunMark {
 /// same time return together by (round-3 decision 9); none for a run made
 /// by hand.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Report {
     pub at_unix_ms: u64,
@@ -599,7 +632,9 @@ pub struct Report {
 /// whether its main bot was told it found nothing for long (round-3 `정리
 /// 묻기`), which a found run clears.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationOutcomes"))]
 pub struct Outcomes {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<Report>,
@@ -681,7 +716,9 @@ pub fn run_unseen(state: RunState, seen: bool) -> bool {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationSkipReason"))]
 pub enum SkipReason {
     /// The automation's run was still going (D-14).
     PreviousRunning,
@@ -698,7 +735,9 @@ pub enum SkipReason {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AutomationMissedReason"))]
 pub enum MissedReason {
     /// The core was not running.
     CoreOff,
@@ -838,6 +877,7 @@ pub struct BotRunState {
 /// for a pull request's CI the head whose checks ended, which a repeating
 /// one passes over when it waits again.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AutomationWoke"))]
 pub struct Woke {
     pub at_unix_ms: u64,
     #[serde(flatten)]
@@ -2032,7 +2072,9 @@ pub struct Stored {
 /// name in the state folder) rather than written over; `file` is the store's
 /// own name when it could not be set aside either.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationsUnreadable"))]
 pub struct Unreadable {
     pub file: String,
     pub at_unix_ms: u64,
@@ -2180,6 +2222,7 @@ impl Stored {
 /// automation as the table, the detail and the phone draw it, its records
 /// newest first, and what the form starts from. Its own revisioned section.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AutomationsSection"))]
 pub struct AutomationsSnapshot {
     pub items: Vec<AutomationSnapshot>,
     /// Finished runs not looked at, over every automation: the sidebar row's
@@ -2202,6 +2245,7 @@ pub struct AutomationsSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Automation"))]
 pub struct AutomationSnapshot {
     pub id: String,
     pub name: String,
@@ -2275,6 +2319,7 @@ pub struct AutomationSnapshot {
 
 /// The thread a bot automation wakes, as the snapshot names it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AutomationThread {
     pub number: u64,
     pub bot: String,
@@ -2289,6 +2334,7 @@ pub struct AutomationThread {
 /// the thread's one question (round-3 `놓치지 않기`). Hide places it as it
 /// stands; nothing rewrites it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AutomationQuestion {
     /// The question's own id (`desk:<thread>:<item>`), which `×` folds and
     /// an answer in words quotes; none for Hide's own question for using the
@@ -2310,6 +2356,7 @@ pub struct AutomationQuestion {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AutomationRecentSpend"))]
 pub struct RecentSpend {
     #[serde(flatten)]
     pub spend: Spend,
@@ -2317,7 +2364,9 @@ pub struct RecentSpend {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AutomationRecord"))]
 pub enum RecordSnapshot {
     /// Boxed: a run's snapshot is several times a skip's or a miss's.
     Run(Box<RunSnapshot>),
@@ -2337,6 +2386,7 @@ pub enum RecordSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AutomationRun"))]
 pub struct RunSnapshot {
     pub number: u64,
     pub trigger: Trigger,
@@ -2395,6 +2445,7 @@ pub struct RunSnapshot {
 /// none once the thread is gone (the cap took it, or its bot was deleted),
 /// and the bot whose room it is in.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AutomationRunThread"))]
 pub struct RunThread {
     pub number: u64,
     pub bot: String,
@@ -2409,6 +2460,7 @@ pub struct RunThread {
 /// One row of a run's 결과: the View's kind and name, and the `key` a press
 /// on it names it by (`RunResult::key`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AutomationRunResult"))]
 pub struct ResultSnapshot {
     pub key: String,
     pub kind: crate::view_layout::DisplayKind,

@@ -22,6 +22,7 @@ use hide_node_link::disk::{FolderRefusal, Layer, LayerFolder};
 use hide_node_link::git::GitCommand;
 use hide_node_link::protocol::Call;
 use hide_node_link::worktrees::Registered;
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
@@ -95,7 +96,8 @@ fn common_dir(node: &dyn NodeLink, root: &Path) -> PathBuf {
 }
 
 /// Where a review and its confirmation stand.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DiskCleanupPhase {
     #[default]
@@ -107,7 +109,8 @@ pub enum DiskCleanupPhase {
 }
 
 /// What became of a chosen worktree or cell.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CleanupOutcome {
     Removed,
@@ -119,7 +122,8 @@ pub enum CleanupOutcome {
 
 /// Why a worktree may not be removed, or was not: what a review found, and
 /// from `Changed` on what a confirmation did.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CleanupResultCode {
     Main,
@@ -147,7 +151,8 @@ pub enum CleanupResultCode {
 }
 
 /// Why a folder of a cell stayed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CleanupCellSkip {
     InUse,
@@ -172,7 +177,8 @@ impl From<FolderRefusal> for CleanupCellSkip {
 }
 
 /// What a checkout is in use by.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum InUseCode {
     AgentWorking,
@@ -187,8 +193,8 @@ pub enum InUseCode {
     Unverified,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "DiskCleanup")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DiskCleanup"))]
 pub struct CleanupSnapshot {
     pub id: u64,
     pub workspace_id: String,
@@ -223,22 +229,24 @@ pub struct CleanupSnapshot {
     pub merge_base: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct CleanupProgress {
     pub done: usize,
     pub total: usize,
 }
 
 /// Why a checkout cannot be emptied while it is being worked in.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "CleanupInUse")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CleanupInUse"))]
 pub struct InUse {
     pub code: InUseCode,
     pub name: Option<String>,
     pub port: Option<u16>,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct CleanupRow {
     pub path: String,
     pub branch: Option<String>,
@@ -269,8 +277,8 @@ pub struct CleanupRow {
 }
 
 /// What became of one chosen build-cache or dependency cell.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "CleanupCellResult")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CleanupCellResult"))]
 pub struct CellResult {
     pub path: String,
     pub layer: Layer,

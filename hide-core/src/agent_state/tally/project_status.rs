@@ -10,6 +10,7 @@ use crate::links::LinkSummariesSnapshot;
 use crate::model::{
     PrState, PullRequestBadge, PullRequestChecks, SidebarAgentSnapshot, WorkspaceSnapshot,
 };
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -17,7 +18,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// The most worktree marks one project publishes; the counts stay exact.
 pub const DOT_LIMIT: usize = 96;
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ProjectStatus {
     /// Whether this is a project's status; a checkout's or a device's scope
     /// carries none and leaves it off the wire.
@@ -42,8 +44,8 @@ pub const STRAY_LIMIT: usize = 64;
 /// is left: changes not committed, commits not pushed, or a pull request
 /// whose CI failed (PRD project-panel-results D-05). A pull request a
 /// reviewer only asked changes of is not one.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ProjectStray")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectStray"))]
 pub struct Stray {
     pub checkout_id: String,
     pub branch: Option<String>,
@@ -107,8 +109,8 @@ pub(crate) struct RecordedRun {
 
 /// The open pull requests the PRs list holds, by where each stands (B29).
 /// A draft counts in `open` and in no bar.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ProjectPrCounts")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectPrCounts"))]
 pub struct PrCounts {
     pub open: usize,
     pub mergeable: usize,
@@ -120,8 +122,8 @@ pub struct PrCounts {
 }
 
 /// The project's Git checkouts (B30).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ProjectGitCounts")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectGitCounts"))]
 pub struct GitCounts {
     pub worktrees: usize,
     /// Commits the primary checkout's upstream has that it does not; absent
@@ -138,7 +140,8 @@ pub struct GitCounts {
 }
 
 /// How a Git checkout stands, by the first that holds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CheckoutMark {
     Changed,
@@ -147,8 +150,8 @@ pub enum CheckoutMark {
     Clean,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ProjectGitDot")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectGitDot"))]
 pub struct Dot {
     pub checkout_id: String,
     /// `changed`, `unpushed`, `removable` or `clean`.

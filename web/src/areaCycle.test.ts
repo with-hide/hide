@@ -2,7 +2,7 @@ import { emptyScope } from "../test/legacyAgentScope";
 import { beforeEach, describe, expect, it } from "vitest";
 import { agentOrigin, areaCycle, focusedCycleScope, placeCycle, placeOrigin } from "./areaCycle";
 import { noteAreaFrame } from "./areaFrames";
-import { adjacentDisplay, areaGeometry } from "./areaLayout";
+import { adjacentDisplay, areaGeometry, type AreaItem, type AreaNode } from "./areaLayout";
 import { createActions } from "./actions";
 import { DESK_ROOM_CLOSED } from "./deskRoom";
 import { commitCycle, deskReturn, reconcileHeldCycle } from "./keyboard";
@@ -29,7 +29,7 @@ function draw(rest: SnapshotRest) {
   const sizes = { areaMinWidth: 100, areaMinHeight: 100, divider: 4, tabStrip: 30 };
   for (const kind of ["agent", "view"] as const) {
     const layout = kind === "agent" ? view.agent_layout! : view.layout!;
-    noteAreaFrame(kind, { workspace: { device_id: "local", path: "/fixture" }, layout, geometry: areaGeometry(layout.root, { x: 0, y: 0, width: 1200, height: 800 }, sizes), sizes } as never);
+    noteAreaFrame(kind, { workspace: { device_id: "local", path: "/fixture" }, layout, geometry: areaGeometry(layout.root as AreaNode<AreaItem>, { x: 0, y: 0, width: 1200, height: 800 }, sizes), sizes } as never);
   }
   useShellStore.setState({ rest });
 }
@@ -77,7 +77,7 @@ describe("focused-area recent tabs", () => {
     const view = rest.workspace_view!;
     view.layout!.root = { area: { id: "a1", active: "d1", displays: ["d1", "d2", "d3"].map((id) => ({ id, kind: "file", label: id, path: `/fixture/${id}`, state: "open", tab_id: null })) } } as never;
     // d2 is another pane's file: the core folds it while t1-pane is on the left.
-    view.tray.pair = { tab_id: "t1", pane_id: "t1-pane", folded: ["d2"] };
+    view.tray.pair = { tab_id: "t1", pane_id: "t1-pane", folded: ["d2"], alone: false, shown: 0 };
     draw(rest);
     const viewOwner = { kind: "view", workspace: "c", areaId: "a1" } as const;
     expect(ids(areaCycle(rest, viewOwner))).toEqual(["d1", "d3"]);
@@ -309,7 +309,7 @@ describe("recent place cycle: agent panes (issue 301)", () => {
     const cycle = placeCycle(rest, bar)!;
     expect(panes(cycle)).toEqual(["other-tab-pane", "outside-pane", "t2-pane"]);
     expect(cycle.index).toBe(-1);
-    rest.focused = { pane_id: "t1-side" };
+    rest.focused = { pane_id: "t1-side", surface: "terminal" };
     expect(agentOrigin(rest, bar)).toEqual({ paneId: "t1-side" });
     const held = { ...cycle, index: 0 };
     const fixture = rest.navigator!.workspaces![0]!.checkouts[0]!;

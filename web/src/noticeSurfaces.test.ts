@@ -121,7 +121,7 @@ function threadWorld(desk: Partial<DeskThreadsSection>, asks: boolean, reads = f
   return { family: "thread", world: { scope: { groups: { needs_you: asks ? 1 : 0, done: reads ? 1 : 0 }, desk_asks: asks ? [1] : [], desk_reads: reads ? [1] : [] }, desk, threadTabs: [1], phone: { bots: { asks: asks ? [asking as unknown as PhoneBotAsk] : [], resting: also.rests ? [asking as unknown as PhoneBotAsk] : [] } }, notices } };
 }
 
-function agentWorld(group: "needs_you" | "done" | "working" | "seen", kind: string): Fixture {
+function agentWorld(group: "needs_you" | "done" | "working" | "seen", kind: Notice["kind"]): Fixture {
   const counted = group === "needs_you" || group === "done";
   const notices = counted ? [listed(kind, { kind: "pane", device: LOCAL, pane_id: "w1:p1" }, group)] : [];
   return { family: "agent", world: { scope: { groups: { needs_you: group === "needs_you" ? 1 : 0, done: group === "done" ? 1 : 0 } }, notices } };

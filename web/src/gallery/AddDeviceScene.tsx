@@ -31,6 +31,7 @@ import { NOTHING_UNDER_WAY, type SshLook, type SwitchCondition } from "../pairin
 import type { Device, DeviceHost, DeviceProblem, DeviceSignIn, SshHosts, WslDistribution } from "../snapshot";
 import { useShellStore } from "../store";
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
+import { blankDevice } from "../blankRows";
 
 const distro = (name: string, over: Partial<WslDistribution> = {}): WslDistribution => ({ name, device_name: `WSL ${name}`, wsl_version: 2, default: false, added_as: null, problem: null, ...over });
 
@@ -46,12 +47,12 @@ const HOSTS: SshHosts = {
     distro("Debian", { added_as: "WSL Debian" }),
     distro("Fedora", { problem: "setup_unfinished" }),
     distro("Ubuntu-20.04", { wsl_version: 1, problem: "wsl1" }),
-  ],
+  ], wsl_problem: null,
 };
 
 const WSL_ID = "wsl-ubuntu-24-04-5d1c2a7e";
 const host = (platform: string): DeviceHost => ({ consent: "granted", helper_root: "~/.hide/host-helper", cli_dir: "~/.local/bin", contract: 1, bound_identity: null, granted_at_unix_ms: 1, state: "ready", message: null, platform, helper_path: null });
-const device = (id: string, over: Partial<Device>): Device => ({ agent_scope: EMPTY_GALLERY_SCOPE, id, label: null, kind: "remote", state: "ready", message: null, ssh_alias: null, agent_count: 0, test: null, ...over });
+const device = (id: string, over: Partial<Device>): Device => ({ ...blankDevice(), agent_scope: EMPTY_GALLERY_SCOPE, id, label: null, kind: "remote", state: "ready", message: null, ssh_alias: null, agent_count: 0, test: null, ...over });
 
 /** This PC, its WSL Ubuntu and an SSH studio, both connected. */
 const DEVICES: Device[] = [

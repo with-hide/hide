@@ -11,6 +11,8 @@
 //! turn's judged end kept, on a worker thread off the lock. One read runs at a
 //! time and only the newest asked waits behind it.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::sync::Arc;
 
 use hide_node_link::protocol::Call;
@@ -19,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use super::Runtime;
 use crate::links::ledger::{LedgerAnswer, LedgerCall, SessionIdentity};
 use crate::links::worker::LinkClient;
+use crate::model::ReadPhase;
 use crate::node_access::NodeLink;
 
 /// How long the session's node is given to answer.
@@ -26,12 +29,13 @@ const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The answer the operator opened, for one card at a time.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TurnAnswerRead"))]
 pub struct TurnAnswerReadSnapshot {
     pub pane_id: Option<String>,
     /// The offset of the request whose turn it answers.
     pub offset: Option<u64>,
-    /// `reading`, `ready` or `failed`; absent while nothing was asked.
-    pub phase: Option<String>,
+    /// Absent while nothing was asked.
+    pub phase: Option<ReadPhase>,
     pub text: Option<String>,
 }
 
@@ -64,7 +68,7 @@ impl Runtime {
         let shown = &self.snapshot.turn_answer;
         if shown.pane_id.as_deref() == Some(payload.pane_id.as_str())
             && shown.offset == Some(payload.offset)
-            && shown.phase.as_deref() != Some("failed")
+            && shown.phase != Some(ReadPhase::Failed)
         {
             return false;
         }
@@ -74,7 +78,7 @@ impl Runtime {
         self.snapshot.turn_answer = TurnAnswerReadSnapshot {
             pane_id: Some(payload.pane_id.clone()),
             offset: Some(payload.offset),
-            phase: Some("reading".into()),
+            phase: Some(ReadPhase::Reading),
             text: None,
         };
         let asked = match asked {
@@ -209,7 +213,7 @@ impl Runtime {
                 .unwrap_or_default();
             match result {
                 Ok(text) => {
-                    self.snapshot.turn_answer.phase = Some("ready".into());
+                    self.snapshot.turn_answer.phase = Some(ReadPhase::Ready);
                     self.snapshot.turn_answer.text = Some(text);
                 }
                 Err(code) => self.fail_turn_answer(&pane_id, &code),
@@ -230,7 +234,7 @@ impl Runtime {
             "component": "turn_card", "kind": "turn_answer.read_failed",
             "pane_id": pane_id, "code": code,
         }));
-        self.snapshot.turn_answer.phase = Some("failed".into());
+        self.snapshot.turn_answer.phase = Some(ReadPhase::Failed);
         self.snapshot.turn_answer.text = None;
     }
 }

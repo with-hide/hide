@@ -7,6 +7,7 @@
 import type { AgentRequest, AgentRow, AutomationsSection, DeskSection, DeskThreadRow, DeskThreadsSection, GithubSearchResult, RequestVerb, SnapshotRest } from "../snapshot";
 import scopes from "./cmdkScopes.json";
 import { galleryAgentState } from "./agentStates";
+import { blankAgentRow, turnOf } from "../blankRows";
 
 /** When the fixture's projects were last read from GitHub; the gallery scene moves it to a few minutes before it opens. */
 export const READ_AT = 1_000_000;
@@ -20,11 +21,11 @@ export const PR_260 = { number: 260, title: "Terminal links click path", url: "h
 /** The core's request block for an agent tied to each of `pulls` (its branch has it), as its PR mark draws them. */
 export const requestWith = (verb: RequestVerb, pulls: { number: number; title: string; url: string; head_branch: string }[]): AgentRequest => ({
   verb, verb_since_unix_ms: 0, request: null, later_by: null,
-  pull_requests: pulls.map(({ number, title, url, head_branch }) => ({ number, title, url, head_branch, badge: "open", checks: "pending", closing_issues: [], live: true, duty: true, created: false, settled_at_unix_ms: null })),
+  pull_requests: pulls.map(({ number, title, url, head_branch }) => ({ number, title, url, head_branch, badge: "open", checks: "pending", review: null, closing_issues: [], live: true, duty: true, created: false, settled_at_unix_ms: null })), request_summary: null, recent_turns: [],
 });
 
 const agent = (pane: string, label: string, extra: Partial<AgentRow> = {}): AgentRow =>
-  ({ state: galleryAgentState(pane, extra.detail, Date.now() - 60_000), id: `a-${pane}`, pane_id: pane, identity_label: label, agent_kind: "claude", mark: "going", group: "working", status_code: "working", changed_at_unix_ms: Date.now() - 60_000, emphasized: false, unread: false, activity: "working", ...extra }) as AgentRow;
+  ({ ...blankAgentRow(), turn: turnOf("working"), state: galleryAgentState(pane, extra.detail, Date.now() - 60_000), id: `a-${pane}`, pane_id: pane, identity_label: label, agent_kind: "claude", mark: "going", group: "working", status_code: "working", changed_at_unix_ms: Date.now() - 60_000, activity: "working", ...extra });
 
 export const PARENT = agent("p-parent", "codex workspace-write 원인 조사", { lineage_child_pane_ids: ["p-child"] });
 export const CHILD = agent("p-child", "mailbox 쓰기 명령 sandbox 오류 해결", { group: "done", status_code: "done", activity: "stopped", emphasized: true, lineage_parent_pane_id: "p-parent", request: requestWith("result", [PR_275]) });

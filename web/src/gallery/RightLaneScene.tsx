@@ -29,6 +29,7 @@ import { landingTaskTitles, landingUsage, partialWeek } from "./landingSceneData
 import { memorySceneProject } from "./MemoryScene";
 import { REFERENCE_FOLDS, sidebarScene } from "./sceneData";
 import { sceneParams, type SceneParams } from "./SidebarScene";
+import { blankWorkspaceView } from "../blankRows";
 
 const STATES = ["closed", "overlay", "explorer-overlay", "explorer-only", "expanded", "project", "project-partial", "project-empty", "memory", "changes", "narrow", "outside", "focus-outside", "seven-panes", "pane-list", "focus-pane-list", "session-tab", "focus-session-tab"] as const;
 type LaneState = (typeof STATES)[number];
@@ -159,8 +160,8 @@ export function RightLaneScene({ theme, scale, content, state }: SceneParams & {
     scene.rest.navigator!.focused_workspace_id = workspace.id;
     scene.rest.navigator!.focused_checkout_id = checkout.id;
     scene.rest.ui_state = { ...scene.rest.ui_state!, expanded_paths: Object.keys(listings), selected_path: lane.documents ? tabs[0]!.path : null };
-    scene.rest.workspace_view = {
-      device_id: "local", path: root, open, tray: { tab_id: listed ? checkout.tabs[0]!.id! : "t1", shown: lane.documents || lane.explorer === true, count: 0, ...(focus && pane ? { pair: { tab_id: listed ? checkout.tabs[0]!.id! : "t1", pane_id: listed ? "a1" : pane, alone: false, shown: displays.length, folded: listed ? ["d3"] : [] } } : {}) }, ...(focus ? { pair_mode: { on: true, ratio: null } } : {}), tool: lane.tool, document_width: null, explorer: lane.explorer === true, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+    scene.rest.workspace_view = { ...blankWorkspaceView(),
+      device_id: "local", path: root, open, tray: { tab_id: listed ? checkout.tabs[0]!.id! : "t1", shown: lane.documents || lane.explorer === true, count: 0, floats: false, ...(focus && pane ? { pair: { tab_id: listed ? checkout.tabs[0]!.id! : "t1", pane_id: listed ? "a1" : pane, alone: false, shown: displays.length, folded: listed ? ["d3"] : [] } } : {}) }, ...(focus ? { pair_mode: { on: true } } : {}), tool: lane.tool, document_width: null, explorer: lane.explorer === true, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
       layout: { root: { area: { id: "a1", active: sessionTab ? "d5" : displays[0]?.id ?? null, displays } }, active_area: "a1", limits: { areas: 4, depth: 3, displays: 32 }, display_count: displays.length },
       ...(listed ? { feedback: { comments: [], groups: [], opened: [
         { pane_id: "a1", view_id: "d2", kind: "file", label: "화면안.png", path: `${root}/docs/화면안.png`, comments: 0, unseen: true, opened_unix_ms: Date.now() - 60_000 },

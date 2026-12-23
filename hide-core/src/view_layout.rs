@@ -30,6 +30,7 @@
 //! action is one change (B18). The caps are the core's; the shell enforces
 //! pixel minimums on top of them because only it has the geometry.
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -64,7 +65,8 @@ pub const MAX_BROWSER_TITLE_CHARS: usize = 512;
 /// The page a browser display shows when it has nothing else to show.
 pub const BLANK_PAGE: &str = "about:blank";
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DisplayKind {
     File,
@@ -182,7 +184,8 @@ pub const MAX_EXTERNAL_NAME_CHARS: usize = 255;
 
 /// Which viewer an external file opens in, decided by the desktop host when
 /// it granted the file.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ExternalKind {
     Text,
@@ -195,7 +198,8 @@ pub enum ExternalKind {
 /// An outside file as the core knows it: the desktop host's grant and what
 /// the tab shows. The path stays in the desktop host, and in hided's memory
 /// for a file an agent opened.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ExternalFile {
     pub grant: String,
     pub name: String,
@@ -344,7 +348,8 @@ pub struct Display {
 
 /// The checkout a View of Desk's desk reads its file from: its machine and
 /// its folder, the two that key a Workspace.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewOrigin {
     pub device_id: String,
     pub path: String,
@@ -484,7 +489,8 @@ pub const KEPT_LABEL_LIMIT: usize = 256;
 /// (`missions::ViewLink::kept`) and a result of an automation's run
 /// (`automations::RunResult`) are the same record, its kind, name and
 /// address. The address limit is the owner's: what it is willing to keep.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct KeptView {
     pub kind: DisplayKind,
     pub label: String,

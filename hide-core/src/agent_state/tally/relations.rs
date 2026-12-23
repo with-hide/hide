@@ -1,12 +1,13 @@
 //! The command palette's lineage groups, independent of translated labels.
 use super::scope::{RowRef, row_references};
 use crate::model::{SidebarAgentSnapshot, WorkspaceSnapshot};
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AgentRelation")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentRelation"))]
 pub struct Group {
     pub issues: Vec<String>,
     pub project_id: String,
@@ -14,15 +15,16 @@ pub struct Group {
     pub rows: Vec<Row>,
 }
 /// What a row of a relation is to the pull request's checkout.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RelationTag {
     Here,
     Parent,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AgentRelationRow")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentRelationRow"))]
 pub struct Row {
     pub pane_id: String,
     pub occurrence: usize,

@@ -4005,7 +4005,9 @@ impl Runtime {
                 .remote
                 .iter()
                 .find(|status| status.target_id == key.0)
-                .is_some_and(|status| status.catalog.state == "ready");
+                .is_some_and(|status| {
+                    status.catalog.state == crate::model::DeviceCatalogState::Ready
+                });
             return (!catalog_ready).then(|| format!("Waiting for {label} to list its projects"));
         }
         let pinned = self

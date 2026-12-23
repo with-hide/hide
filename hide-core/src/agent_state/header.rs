@@ -2,11 +2,12 @@
 //! the operator in it, from existing core facts.
 //! No clock, I/O, delivery authority or terminal geometry lives here.
 use crate::model::{PaneSnapshot, SidebarAgentSnapshot, SleepState, TerminalPaneSnapshot};
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneHeader")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneHeader"))]
 pub struct Header {
     /// Why the terminal is not live, drawn in the pane's body.
     pub notice: Option<Notice>,
@@ -44,8 +45,8 @@ pub struct Header {
 
 /// The shown request in one line, the label's summary or its own first line,
 /// and its images, which the shell counts.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneTurnRequest")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneTurnRequest"))]
 pub struct TurnRequest {
     pub text: Option<String>,
     pub images: u32,
@@ -62,9 +63,10 @@ fn turn_request(agent: &SidebarAgentSnapshot) -> Option<TurnRequest> {
     })
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "PaneNoticeTone")]
+#[cfg_attr(test, schemars(rename = "PaneNoticeTone"))]
 pub enum NoticeTone {
     Error,
     Warning,
@@ -74,8 +76,8 @@ pub enum NoticeTone {
 /// The terminal's own state while it is not live: the device is away, the
 /// terminal could not be restored, the agent sleeps, the stream ended or has
 /// not started.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneNotice")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneNotice"))]
 pub struct Notice {
     pub kind: String,
     pub tone: NoticeTone,
@@ -85,9 +87,10 @@ pub struct Notice {
 }
 
 /// What the second row asks.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "PaneBandKind")]
+#[cfg_attr(test, schemars(rename = "PaneBandKind"))]
 pub enum BandKind {
     Approval,
     Answer,
@@ -99,8 +102,8 @@ pub enum BandKind {
 /// The operator's turn: the pane's own approval, answer, block or stop, or a
 /// raised descendant's ask. It stays until it is answered; reading the pane
 /// only marks it read.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneBand")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneBand"))]
 pub struct Band {
     pub kind: BandKind,
     pub reason: Option<String>,
@@ -121,8 +124,8 @@ pub struct Band {
     pub subject: Option<crate::model::AskSubject>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneBandAction")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneBandAction"))]
 pub struct Action {
     pub pane_id: String,
     pub label: String,

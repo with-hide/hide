@@ -98,7 +98,7 @@ fn graph_team_fold() -> GraphTeamFold {
     }
 }
 
-fn overview_graph_choices() -> OverviewGraphChoices {
+pub(super) fn overview_graph_choices() -> OverviewGraphChoices {
     OverviewGraphChoices {
         focus: OverviewGraphFocus::All,
         include_resting: true,

@@ -17,6 +17,8 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use hide_peer_protocol::told::{
@@ -41,6 +43,7 @@ const MAX_ID_BYTES: usize = 256;
 
 /// What this machine holds of one machine it opens.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PeerWork {
     /// The machine's product device id, the id `peers` names it by.
     pub device_id: String,

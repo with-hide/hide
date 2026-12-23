@@ -443,7 +443,7 @@ function viewOf(model: AgentsModel, view: NonNullable<WorldSnapshot["rest"]["wor
   return {
     ...desk,
     tray: { ...desk.tray, pair: { tab_id: tab.id, pane_id: model.pair, alone: !beside, shown: shown ? 1 : 0, folded: [] } },
-    pair_mode: { on: true, ratio: null },
+    pair_mode: { on: true },
     panes_with_views: beside ? [model.pair] : [],
   };
 }

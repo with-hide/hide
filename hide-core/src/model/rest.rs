@@ -116,6 +116,20 @@ macro_rules! section {
                 self.write(serializer, 0, RestForm::Fields)
             }
         }
+        /// Of the whole section; a change sends the fields that moved.
+        #[cfg(test)]
+        impl JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+            fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                let mut fields = serde_json::Map::new();
+                $(fields.insert(wire_key!($field $($wire)?).into(), generator.subschema_for::<$ty>().into());)*
+                $(fields.insert(stringify!($group).into(), generator.subschema_for::<$group_ty>().into());)*
+                let names: Vec<&String> = fields.keys().collect();
+                schemars::json_schema!({ "type": "object", "required": names, "properties": fields })
+            }
+        }
         impl Serialize for SectionWire<'_, $name> {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 self.section.write(serializer, self.have, self.form)

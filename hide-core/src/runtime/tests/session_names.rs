@@ -100,7 +100,10 @@ fn a_hide_name_shows_until_the_agent_renames_the_session_later() {
     assert_eq!(runtime.snapshot.navigator.agents[0].identity_label, "A");
     rename(&mut runtime, "r1", "  결제 버그 고치기 ");
     let receipt = runtime.snapshot.status.session_rename.clone().unwrap();
-    assert_eq!((&*receipt.request_id, &*receipt.phase), ("r1", "succeeded"));
+    assert_eq!(
+        (&*receipt.request_id, receipt.phase),
+        ("r1", crate::model::RenamePhase::Succeeded)
+    );
     assert_eq!(
         saved_names(&client),
         [(
@@ -140,7 +143,7 @@ fn an_empty_name_takes_the_session_back_to_its_automatic_name() {
             .as_ref()
             .unwrap()
             .phase,
-        "succeeded"
+        crate::model::RenamePhase::Succeeded
     );
     assert_eq!(title(&mut runtime, titles(None, None)), "자동 제목");
     assert_eq!(
@@ -168,7 +171,7 @@ fn a_session_no_row_or_ledger_knows_is_refused_and_a_bad_name_too() {
             .as_ref()
             .unwrap()
             .phase,
-        "failed"
+        crate::model::RenamePhase::Failed
     );
     assert!(
         runtime
@@ -195,7 +198,7 @@ fn a_session_no_row_or_ledger_knows_is_refused_and_a_bad_name_too() {
             .as_ref()
             .unwrap()
             .phase,
-        "failed"
+        crate::model::RenamePhase::Failed
     );
     assert_eq!(title(&mut runtime, titles(None, None)), "자동 제목");
 }
@@ -232,8 +235,8 @@ fn renaming_a_tab_that_holds_an_agent_renames_its_session() {
     });
     let receipt = runtime.snapshot.status.tab_rename.as_ref().unwrap();
     assert_eq!(
-        (&*receipt.request_id, &*receipt.phase),
-        ("tab", "succeeded")
+        (&*receipt.request_id, receipt.phase),
+        ("tab", crate::model::RenamePhase::Succeeded)
     );
     assert_eq!(
         saved_names(&client),
@@ -493,7 +496,7 @@ fn a_device_agents_row_and_tab_name_the_devices_session() {
             .as_ref()
             .unwrap()
             .phase,
-        "succeeded"
+        crate::model::RenamePhase::Succeeded
     );
     assert_eq!(laid(&mut runtime), "기기 행 이름");
 
@@ -504,7 +507,7 @@ fn a_device_agents_row_and_tab_name_the_devices_session() {
     });
     assert_eq!(
         runtime.snapshot.status.tab_rename.as_ref().unwrap().phase,
-        "succeeded"
+        crate::model::RenamePhase::Succeeded
     );
     assert_eq!(laid(&mut runtime), "기기 탭 이름");
     assert_eq!(

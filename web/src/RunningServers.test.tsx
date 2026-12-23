@@ -10,7 +10,7 @@ import type { Checkout, SnapshotRest, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import type { WorkspaceView } from "./workspace";
 import type { DispatchFn } from "./ws";
-import { blankCheckout, blankPane, blankWorkspace } from "./blankRows";
+import { blankCheckout, blankPane, blankWorkspace, blankWorkspaceView } from "./blankRows";
 
 // This flow does not render a terminal. Keep the real actions import while
 // answering xterm's canvas capability probe at the browser boundary.
@@ -21,8 +21,8 @@ const browserCanvas = vi.hoisted(() => {
 });
 afterAll(() => browserCanvas.restore());
 
-const view: WorkspaceView = {
-  device_id: "local", path: "/projects/studio", open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+const view: WorkspaceView = { ...blankWorkspaceView(),
+  device_id: "local", path: "/projects/studio", open: false, tray: { tab_id: "t1", shown: false, count: 0, floats: false }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
 };
 function checkout(servers: { host: string; port: number }[]): Checkout {
   return { ...blankCheckout(), agent_scope: emptyScope(),

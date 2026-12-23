@@ -13,6 +13,9 @@ import { holdsFieldModifier, keySystemOf, type Chord, type KeySystem } from "./s
 import type { DisplayPreferences } from "./displayPreferences";
 import { remoteBridge, type RemoteWork, type RemoteWorkResult, type ShownGuestPane } from "./remoteView";
 import type { HideAskBridge } from "./hostAsk";
+import type { ExternalKind } from "./generated/snapshot";
+
+export type { ExternalKind } from "./generated/snapshot";
 
 export type HostKind = "browser" | "electron";
 
@@ -147,8 +150,6 @@ export type BrowserBridge = {
 /** A path on this computer as the host found it: its physical path in the wire spelling (`/` between names, `C:/...` on Windows) and whether it is a folder; null when it does not exist. */
 export type ProbedPath = { real: string; kind: "file" | "directory" } | null;
 
-/** Which viewer an outside file opens in (PRD outside-path-in-hide D-02). */
-export type ExternalKind = "text" | "image" | "pdf" | "video" | "html";
 /** An outside file this window's host granted: never its path, which only `describe` gives this window. */
 export type ExternalGrant = { id: string; name: string; kind: ExternalKind };
 /** A granted file's read: its bytes, a text past the tab's size, or why it could not be read. */

@@ -5,6 +5,7 @@
 // the way the core does. One scene fills one document, because the stores it
 // seeds are the app's singletons.
 
+import { blankPeer } from "../blankRows";
 import { useLayoutEffect, useMemo, useState } from "react";
 import { createActions } from "../actions";
 import { TooltipProvider } from "../components/ui/tooltip";
@@ -235,7 +236,7 @@ function withLongPeerWork(rest: SnapshotRest, now: number): SnapshotRest {
     ...Array.from({ length: 62 }, (_, index) => ({ kind: "bot", id: `desk:${20 + index}`, title: `#${20 + index} 댓글에 답할 말 고르기`, place: "Hide", mark: "done", reply: { summary: `${index + 1}번째 답을 골랐어요.`, preview: { kind: "text" as const, text: "" } }, changed_at_unix_ms: at(2 * (62 - index)) })),
     { kind: "automation", id: "notes:1", title: "회의록 정리", detail: "회의록 세 개를 한 장으로 줄였어요.", run: run(1, 4), changed_at_unix_ms: at(1) },
   ];
-  const peers = [{ key: mini, device_id: device, name: "Mac-mini", opens: "active", opened_by: "active", connected: true, path: "direct" }];
+  const peers = [{ ...blankPeer(), key: mini, device_id: device, name: "Mac-mini", opens: "active", opened_by: "active", connected: true, path: "direct" }];
   const work = { device_id: device, key: mini, needs_you: 0, done: rows.length, rows, lines_done: 71, done_lines: lines };
   return { ...rest, navigator: { ...rest.navigator!, peers, peer_work: [work] } } as SnapshotRest;
 }

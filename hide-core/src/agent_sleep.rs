@@ -11,6 +11,7 @@
 //! row's name while the agent sleeps, and the sleeping row is drawn from it
 //! (B10). Nothing here clears or rewrites anything the engine keeps (B9).
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -161,7 +162,8 @@ impl<'a> FromIterator<(&'a str, Option<&'a str>)> for PaneSessions {
 }
 
 /// Why an agent was put to sleep, kept only where its row says it.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SleepCause {
     /// Its machine reported memory pressure, and it had rested longest there.

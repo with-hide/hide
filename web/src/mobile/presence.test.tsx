@@ -48,7 +48,7 @@ function Gathered({ hosts, activeRoom, watch }: { hosts: ConnectableHost[]; acti
 }
 
 /** A computer's notice list frame standing these items in 내 차례, counted as its core counts them. */
-function listing(items: [string, PhoneNotices["items"][number]["place"]][]): Extract<ServerFrame, { type: "notices" }> {
+function listing(items: [PhoneNotices["items"][number]["kind"], PhoneNotices["items"][number]["place"]][]): Extract<ServerFrame, { type: "notices" }> {
   return { type: "notices", items: items.map(([kind, place]) => notice(kind, place, "needs_you")), omitted: 0, needs_you: items.length };
 }
 

@@ -9,62 +9,13 @@
 import type { TFunction } from "i18next";
 import { agentProductName } from "./agentAdapters";
 import type { Peer } from "./pairing";
-import type { MissionScope, MissionStrength, StoreRefusalCause, StoreSource } from "./snapshot";
 import { refusalText } from "./settings/skillsMcp";
 import { accentNameOf } from "./theme";
+import type { CopiedSettings, SettingsCopyFollowUp, SettingsCopyItem, SettingsCopyRow } from "./generated/snapshot";
+
+export type { CopiedSettings, SettingsCopy, SettingsCopyFollowUp, SettingsCopyItem, SettingsCopyRow, SettingsNotCopied as SettingsCopyNotCopied } from "./generated/snapshot";
 
 type Translate = TFunction<"translation">;
-
-/** One part of the settings a copy carries, in the preview's order (`contracts/snapshot-wire-enums.json`: `settings_copy_item`). */
-export type SettingsCopyItem = "appearance" | "mission" | "models" | "hide_ai" | "sleep_after" | "issue_link" | "labs" | "skills" | "agents" | "profiles";
-
-type AiItem = { agent: string; profile?: string | null; model: string };
-
-/** The window's computer's settings, as its core handed them (hide-core `settings_copy::Settings`); an item it could not say is absent. */
-export type CopiedSettings = {
-  appearance?: { color_theme: "hide" | "neutral"; theme: "system" | "light" | "dark"; accent_hex: string; font_size: number; terminal_font_size: number; terminal_font_family: string; rail_counts_shown: boolean };
-  mission?: { concurrency: number; default_scope: MissionScope; clean_merged: boolean; default_strength: MissionStrength };
-  models?: { agent: string; profile?: string | null; model?: string | null; effort?: string | null; purpose: string }[];
-  hide_ai?: { enabled: boolean; runs_on?: AiItem | null; fallback: AiItem[] };
-  sleep_after?: { hours: number | null };
-  issue_link?: { closes_instruction: boolean };
-  labs?: { desk: boolean };
-  /** Its store of skills and MCP servers, with no file and no key value (hide-core `settings_copy::StoreItem`). */
-  skills?: { kind: "skill" | "mcp"; name: string; source: StoreSource; on: boolean; off_for?: string[]; digest: string }[];
-  agents?: { agent: string; on: boolean }[];
-  profiles?: { agent: string; name: string; account?: string | null; program?: string | null; variables: string[] }[];
-};
-
-/** One item of the store that did not arrive on the server, with the store's own reason. */
-export type SettingsCopyNotCopied = { kind: "skill" | "mcp"; name: string; cause: StoreRefusalCause };
-
-/**
- * One row of the preview: whether the server has it the same already, how a chosen one ended, and the agents it cannot turn on there;
- * for `skills` once it failed, each item that did not arrive, or why the whole row failed (`settings_copy_row_failure`).
- */
-export type SettingsCopyRow = {
-  item: SettingsCopyItem;
-  same: boolean;
-  outcome: "copied" | "failed" | null;
-  not_installed?: string[];
-  not_copied?: SettingsCopyNotCopied[];
-  failure?: "connection_ended" | "failed";
-};
-
-/** What is left to do on the server, each read from what it already knows (`settings_copy_follow_up`). */
-export type SettingsCopyFollowUp =
-  | { kind: "agent_sign_in"; agent: string }
-  | { kind: "profile_variable"; agent: string; profile: string; variable: string }
-  | { kind: "code_host_sign_in"; host: string; command: string }
-  | { kind: "mcp_key"; server: string; key: string };
-
-/** One computer's copy onto the server (`status.settings_copy[<its key>]`). */
-export type SettingsCopy = {
-  state: "asking" | "offered" | "failed" | "applying" | "applied";
-  from: CopiedSettings | null;
-  rows: SettingsCopyRow[];
-  follow_ups: SettingsCopyFollowUp[];
-};
 
 /** The items copied and then finished on the server: an MCP server's and a profile's key values are typed again there, an agent signs in there. */
 const FINISHED_THERE: readonly SettingsCopyItem[] = ["skills", "agents", "profiles"];

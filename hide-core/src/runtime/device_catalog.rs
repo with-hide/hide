@@ -336,7 +336,8 @@ impl Runtime {
             .iter()
             .find(|status| status.target_id == target)
             .is_some_and(|status| {
-                status.catalog.state == "ready" && status.catalog.refused.is_empty()
+                status.catalog.state == crate::model::DeviceCatalogState::Ready
+                    && status.catalog.refused.is_empty()
             })
     }
 

@@ -10,6 +10,8 @@
 //! address (`hide_node_link::address::guest_pane_id`), which the terminal
 //! router takes to that guest's tap.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The most guests a list holds: every guest a host grants
@@ -27,6 +29,7 @@ const MAX_FOLDER_BYTES: usize = 4096;
 
 /// One guest machine and its panes on this machine.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GuestPanes {
     /// The guest's product device id, the id `peers` names it by.
@@ -37,6 +40,7 @@ pub struct GuestPanes {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GuestPane {
     /// The pane's address on this machine: `guest:<device_id>:pane:<pane>`.
@@ -124,6 +128,7 @@ pub fn agent_is_carried(agent: &str) -> bool {
 /// for its work outside every project. Keyed by folder, as the 다른 체크아웃
 /// fold is, so it holds across navigator rebuilds.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct GuestWorkFold {
     pub device_id: String,
     pub folder: String,

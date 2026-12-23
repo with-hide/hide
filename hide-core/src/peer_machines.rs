@@ -7,6 +7,7 @@
 //! and `hide device list` read who opens this machine, whom it opens and
 //! whether the two are connected from the snapshot like everything else.
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +25,9 @@ const MAX_VERSION_BYTES: usize = 64;
 
 /// One paired machine and both directions of the pair.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "Peer"))]
 pub struct PeerMachine {
     /// Its connection id: 64 lower hex characters.
     pub key: String,
@@ -123,6 +126,7 @@ pub struct PeerMachine {
 /// A connected machine's Hide, as the daemon read it from the connection
 /// (with-hide/hide#3786).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PeerHide {
     /// The version its hello named.
@@ -146,6 +150,7 @@ pub struct PeerHide {
 /// (with-hide/hide#3786): what Settings › About shows on this machine's
 /// window and on a paired machine's view of it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OwnUpdates {
     pub takes: PeerTakes,
@@ -155,6 +160,7 @@ pub struct OwnUpdates {
 /// How a machine's Hide takes an update, as its app told (or, from a build
 /// that tells none, as its hello shows).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerTakes {
     /// An official install whose app updates itself with no one at it: a
@@ -170,6 +176,7 @@ pub enum PeerTakes {
 
 /// This machine's SSH route to a paired machine, as a row shows it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PeerSsh {
     pub blocked: PeerSshBlocked,
@@ -177,6 +184,7 @@ pub struct PeerSsh {
 
 /// Why an SSH route waits for the operator: what they do about it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerSshBlocked {
     /// The login asks something, which a route nobody pressed for never
@@ -198,6 +206,7 @@ pub enum PeerSshBlocked {
 
 /// Where the direction "this machine opens it" stands.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerOpens {
     /// Saved here; the host has not confirmed yet.
@@ -214,6 +223,7 @@ pub enum PeerOpens {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerOpenedBy {
     Active,
@@ -222,6 +232,7 @@ pub enum PeerOpenedBy {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerPath {
     Direct,
@@ -235,6 +246,7 @@ pub enum PeerPath {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerReason {
     /// This machine cannot reach the relay.
@@ -243,7 +255,8 @@ pub enum PeerReason {
     RelayMonthlyLimit,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerUpdate {
     /// This machine's Hide is the older one.

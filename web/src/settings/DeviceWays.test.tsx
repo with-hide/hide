@@ -13,20 +13,21 @@ import type { DispatchFn } from "../ws";
 import { DeviceMoveWatch } from "./DeviceSwitch";
 import { DevicesTab } from "./DevicesTab";
 import { SWITCH_ANSWER_WITHIN_MS } from "./switchWays";
+import { blankDevice, blankPeer } from "../blankRows";
 
 // The shell's modules reach xterm, which asks jsdom for a canvas it lacks.
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-const LOCAL: Device = { agent_scope: emptyScope(), id: "local", label: null, kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null };
-const host = (platform: string) => ({ platform }) as Device["host"];
+const LOCAL: Device = { ...blankDevice(), agent_scope: emptyScope(), id: "local", label: null, kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null };
+const host = (platform: string) => ({ platform, consent: "none", helper_root: null, cli_dir: null, contract: 0, bound_identity: null, granted_at_unix_ms: null, state: "connecting", message: null, helper_path: null }) as Device["host"];
 /** A device this computer reaches over SSH. */
-const helper = (over: Partial<Device> = {}): Device => ({ agent_scope: emptyScope(), id: "mini", label: "Mac mini", kind: "remote", state: "ready", message: null, ssh_alias: "mini", agent_count: 0, test: null, host: host("macos aarch64"), ...over });
+const helper = (over: Partial<Device> = {}): Device => ({ ...blankDevice(), agent_scope: emptyScope(), id: "mini", label: "Mac mini", kind: "remote", state: "ready", message: null, ssh_alias: "mini", agent_count: 0, test: null, host: host("macos aarch64"), ...over });
 const KEY = "ab".repeat(32);
 /** The same device once it was switched: its machine's own Hide, under the id it had. */
 const moved = (over: Partial<Device> = {}): Device => helper({ ssh_alias: null, peer_key: KEY, switched: true, ...over });
-const peer = (over: Partial<Peer> = {}): Peer => ({ key: KEY, device_id: "mini", name: "Mac mini", opens: "active", opened_by: null, connected: true, path: "direct", reason: null, update: null, ...over });
+const peer = (over: Partial<Peer> = {}): Peer => ({ ...blankPeer(), key: KEY, device_id: "mini", name: "Mac mini", opens: "active", opened_by: null, connected: true, path: "direct", reason: null, update: null, ...over });
 
 afterEach(() => {
   document.body.innerHTML = "";

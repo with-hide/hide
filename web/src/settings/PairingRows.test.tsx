@@ -11,13 +11,14 @@ import { useShellStore } from "../store";
 import type { DispatchFn } from "../ws";
 import { forgetFirewallAsk } from "./firewall";
 import { DevicesTab } from "./DevicesTab";
+import { blankPeer } from "../blankRows";
 
 // The shell's modules reach xterm, which asks jsdom for a canvas it lacks.
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-const peer = (over: Partial<Peer> = {}): Peer => ({ key: "ab".repeat(32), device_id: "windows-pc", name: "Windows PC", opens: "active", opened_by: null, connected: true, path: "direct", reason: null, update: null, ...over });
+const peer = (over: Partial<Peer> = {}): Peer => ({ ...blankPeer(), key: "ab".repeat(32), device_id: "windows-pc", name: "Windows PC", opens: "active", opened_by: null, connected: true, path: "direct", reason: null, update: null, ...over });
 const idle: PairingView = { offer: null, asks: [], join: null, requests: [] };
 const WORDS = ["바다", "연필", "구름", "사과"];
 

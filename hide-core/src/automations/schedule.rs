@@ -17,6 +17,8 @@
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// How far ahead a next time is looked for: a cron line with no time in five
@@ -42,7 +44,9 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// A day of the week, as the form and the CLI name it.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AutomationWeekday"))]
 pub enum Weekday {
     Sun,
     Mon,
@@ -93,6 +97,8 @@ impl Clock {
         })
     }
 }
+
+crate::schema::written_as_text!(Clock, Day);
 
 impl Serialize for Clock {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -161,7 +167,9 @@ impl<'de> Deserialize<'de> for Day {
 /// What the operator chose (B6): kept as chosen, so the form opens on it
 /// again, and read through [`Schedule::compile`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "AutomationSchedule"))]
 pub enum Schedule {
     Daily {
         time: Clock,

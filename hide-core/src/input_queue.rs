@@ -10,6 +10,7 @@
 //! the runtime holds under its lock; the file is written off it
 //! (`LatestFile`).
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -33,9 +34,10 @@ pub const UNDO_MS: u64 = 10_000;
 
 /// Why a line did not go, drawn under it while the line is paused (B23,
 /// B24).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "InputQueueFailure")]
+#[cfg_attr(test, schemars(rename = "InputQueueFailure"))]
 pub enum Failure {
     /// The engine never answered: the line may be in the conversation, so it
     /// is not typed again until the operator says so.
@@ -211,7 +213,8 @@ pub struct Queues {
 
 /// Why `되돌리기` could not bring a cleared line back: the waiting line would
 /// hold too much.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum QueueRefusal {
     QueueFull,

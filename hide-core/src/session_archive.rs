@@ -7,6 +7,7 @@
 //! close (D-02, B10). A record lives in `core-state.json` beside the
 //! dormant sleep records and is counted apart from them (D-18).
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
@@ -512,7 +513,8 @@ pub enum AdmitRefusal {
 pub const ARCHIVE_FULL: &str = "The archive is full and cannot make enough room while sessions are still in use. Nothing was closed.";
 
 /// Where an archived root stands, as its row draws it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ArchivedPhase {
     Archiving,
@@ -523,7 +525,8 @@ pub enum ArchivedPhase {
 }
 
 /// Where bringing an archived member back stands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ArchivedResume {
     Archived,
@@ -535,8 +538,8 @@ pub enum ArchivedResume {
 }
 
 /// One archived root as the 태스크 list and the record draw it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ArchivedSession")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ArchivedSession"))]
 pub struct ArchivedSessionSnapshot {
     pub id: String,
     pub device_id: String,
@@ -554,8 +557,8 @@ pub struct ArchivedSessionSnapshot {
     pub members: Vec<ArchivedMemberSnapshot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ArchivedMember")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ArchivedMember"))]
 pub struct ArchivedMemberSnapshot {
     pub session: crate::links::ledger::SessionIdentity,
     pub agent_kind: String,
@@ -568,7 +571,8 @@ pub struct ArchivedMemberSnapshot {
     pub reason: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ArchivedPullSnapshot {
     pub url: String,
     /// `url` as its host's unit names it, which the screen compares and

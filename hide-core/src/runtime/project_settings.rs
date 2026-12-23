@@ -65,7 +65,7 @@ impl Runtime {
             .iter()
             .find(|remote| remote.target_id == device)
             .ok_or("project_settings_device_unavailable")?;
-        if remote.catalog.state != "ready" {
+        if remote.catalog.state != crate::model::DeviceCatalogState::Ready {
             return Err("project_settings_project_unavailable");
         }
         remote

@@ -10,7 +10,10 @@
 //! is published once (engineering rule 11).
 
 use super::*;
-use crate::model::{SshHostSnapshot, SshHostsSnapshot, WslDistributionSnapshot, WslProblem};
+use crate::model::{
+    SshHostSnapshot, SshHostsSnapshot, SshHostsState, WslDistributionSnapshot, WslListingProblem,
+    WslProblem,
+};
 use crate::recover::lock;
 use crate::remote::{SshHostListing, WslListing};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +46,7 @@ impl Runtime {
                 "kind": "ssh_hosts.unavailable",
             }));
             self.snapshot.status.ssh_hosts = SshHostsSnapshot {
-                state: "ready".to_owned(),
+                state: SshHostsState::Ready,
                 ..SshHostsSnapshot::default()
             };
             return true;
@@ -62,7 +65,7 @@ impl Runtime {
             id,
             stop: Arc::clone(&stop),
         });
-        self.snapshot.status.ssh_hosts.state = "loading".to_owned();
+        self.snapshot.status.ssh_hosts.state = SshHostsState::Loading;
         let devices = Arc::clone(&self.devices);
         let spawned = thread::Builder::new()
             .name("hide-core-ssh-hosts".to_owned())
@@ -166,11 +169,7 @@ impl Runtime {
                 added_as: self
                     .ssh_host_registration(listing, entry)
                     .map(|registration| registration.label.clone()),
-                problem: entry
-                    .address
-                    .as_ref()
-                    .err()
-                    .map(|problem| problem.code().to_owned()),
+                problem: entry.address.as_ref().err().copied(),
             })
             .collect();
         let registrations = &self.snapshot.ui_state.device_registrations;
@@ -206,11 +205,11 @@ impl Runtime {
                     "kind": "wsl.listing_failed",
                     "message": reason,
                 }));
-                (Vec::new(), Some("unreadable".to_owned()))
+                (Vec::new(), Some(WslListingProblem::Unreadable))
             }
         };
         self.snapshot.status.ssh_hosts = SshHostsSnapshot {
-            state: "ready".to_owned(),
+            state: SshHostsState::Ready,
             hosts,
             truncated: listing.truncated,
             wsl,
