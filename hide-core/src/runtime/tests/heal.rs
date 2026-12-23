@@ -1049,3 +1049,128 @@ fn a_device_child_not_resumed_in_its_resumes_publish_is_counted_with_its_parent(
         told[0].1
     );
 }
+
+/// A parent and its children, registered on this machine as `agent-9` and
+/// `agent-1`, `agent-2`, and the runtime that reads its state from `state`.
+fn with_a_parent_and_children(state: &std::path::Path) -> Runtime {
+    let mut runtime = super::agent_sleep::restarted_on(&state.join("core-state.json"));
+    let registered_as = |id: &str, pane: &str, session: &str, parent: Option<&str>| {
+        let mut actor = actor(crate::node::TEST_NODE, pane, session);
+        actor.name = id.to_owned();
+        actor.session = crate::engine::tokens::session_digest(session);
+        AgentRecord {
+            session: session.into(),
+            name: Some(id.into()),
+            ..record(id, &actor, parent)
+        }
+    };
+    let ledger = crate::delivery::ledger::Ledger {
+        agents: vec![
+            registered_as("agent-9", "w1:p9", "s-9", None),
+            registered_as("agent-1", "w1:p1", "s-1", Some("agent-9")),
+            registered_as("agent-2", "w1:p2", "s-2", Some("agent-9")),
+        ],
+        next_id: 10,
+        ..Default::default()
+    };
+    runtime.publish_delivery(Arc::new(ledger), true);
+    let listed = |id: &str, pane: &str, session: &str| {
+        serde_json::json!({"id": id, "pane_id": pane, "agent": "claude", "agent_status": "idle",
+            "state_change_seq": 1,
+            "lineage_session": crate::engine::tokens::session_digest(session)})
+    };
+    let observed: crate::sidebar::SessionSnapshotPayload =
+        serde_json::from_value(serde_json::json!({"agents": [
+            listed("agent-9", "w1:p9", "s-9"),
+            listed("agent-1", "w1:p1", "s-1"),
+            listed("agent-2", "w1:p2", "s-2"),
+        ]}))
+        .unwrap();
+    runtime.observe_delivery_laid(crate::node::TEST_NODE, &observed, None, None);
+    runtime
+}
+
+/// What `recipient` is given at its next turn.
+fn given(runtime: &mut Runtime, recipient: &str) -> Vec<String> {
+    let ledger = runtime.delivery_state().ok();
+    runtime
+        .take_status_of(recipient, ledger.as_deref(), None)
+        .into_iter()
+        .map(|cell| cell.line)
+        .collect()
+}
+
+/// with-hide/hide#4380: Hide restarts again before the healed agent's next
+/// turn. The line that tells it to go on is still given, once: without it the
+/// agent sits at its prompt with its work cut off.
+#[test]
+fn a_line_to_go_on_outlives_a_second_restart_and_is_given_once() {
+    let state = tempfile::tempdir().unwrap();
+    let mut runtime = with_a_parent_and_children(state.path());
+    started_with(&mut runtime, state.path(), &[("w1:p1", "s-1", true)]);
+    let node = crate::node::TEST_NODE;
+    heal(&mut runtime, node, &["w1:p1".to_owned()], 1_000);
+    runtime.drive_heal_letters(1_500);
+    drop(runtime);
+
+    let mut runtime = with_a_parent_and_children(state.path());
+    runtime.drive_heal_letters(2_000);
+    let lines = given(&mut runtime, "agent-1");
+    assert_eq!(lines, ["Carry on with the work that was cut off."]);
+    runtime.drive_heal_letters(2_500);
+    drop(runtime);
+
+    let mut runtime = with_a_parent_and_children(state.path());
+    runtime.drive_heal_letters(3_000);
+    assert!(given(&mut runtime, "agent-1").is_empty(), "given once");
+}
+
+/// The same for a parent whose count still waits: one child could not be
+/// brought back and the other is on its way as Hide restarts again. The
+/// parent hears of both, rather than waiting on a child that is not coming.
+#[test]
+fn a_parents_count_outlives_a_second_restart() {
+    let state = tempfile::tempdir().unwrap();
+    let mut runtime = with_a_parent_and_children(state.path());
+    let panes = ["w1:p1".to_owned(), "w1:p2".to_owned()];
+    heal(&mut runtime, crate::node::TEST_NODE, &panes, 1_000);
+    runtime.heal_not_woken(&["agent-1".to_owned()]);
+    runtime.drive_heal_letters(1_500);
+    assert!(
+        given(&mut runtime, "agent-9").is_empty(),
+        "one is on its way"
+    );
+    drop(runtime);
+
+    let mut runtime = with_a_parent_and_children(state.path());
+    runtime.drive_heal_letters(2_000);
+    let lines = given(&mut runtime, "agent-9");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("Could not wake agent-1"), "{lines:?}");
+    assert!(lines[0].contains("agent-2"), "{lines:?}");
+}
+
+/// News Hide posted once for a fact it does not judge again, such as a
+/// mission's report it could not send, is kept until its receiver has it.
+#[test]
+fn news_not_given_yet_outlives_a_restart() {
+    let state = tempfile::tempdir().unwrap();
+    let mut runtime = with_a_parent_and_children(state.path());
+    let conductor = runtime.delivery_observations["w1:p9"].actor.clone();
+    let line = "Hide could not send mission mission-1's result report";
+    runtime
+        .post_status(
+            &conductor,
+            "mission-report:mission-1".into(),
+            line.into(),
+            true,
+            7,
+        )
+        .unwrap();
+    runtime.drive_heal_letters(1_500);
+    drop(runtime);
+
+    let mut runtime = with_a_parent_and_children(state.path());
+    runtime.drive_heal_letters(2_000);
+    assert_eq!(given(&mut runtime, "agent-9"), [line]);
+}
