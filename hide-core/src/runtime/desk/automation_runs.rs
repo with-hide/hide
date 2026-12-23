@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use hide_desk::session::Steered;
 use serde_json::{Value, json};
 
-use super::automation_posts::{ROOM, automations, book, core, later, records, show};
+use super::automation_posts::{ROOM, automations, book, core, later, over_the_box, records, show};
 use super::seat::{EndCause, SeatOrder, TurnEnd, TurnOutcome};
 use super::tests::{event, opened_in, runtime, stop};
 use super::thread_call::tests::call as thread_call;
@@ -250,6 +250,23 @@ impl Work {
         found.unwrap().bot_run.thread
     }
 
+    /// The operator presses `다시 시도` where the thread's stop stands;
+    /// whether one did.
+    fn try_again(&mut self) -> bool {
+        let since = self
+            .core()
+            .desk
+            .threads
+            .line(self.thread)
+            .unwrap()
+            .stop_since();
+        if let Some(since) = since {
+            let press = json!({"retry": {"thread": self.thread, "since": since}});
+            let _ = thread_call(&mut self.core(), press);
+        }
+        since.is_some()
+    }
+
     /// When automation `id` calls again.
     fn again(&mut self, id: &str) -> Option<u64> {
         show(&mut self.core(), id)["again_at_unix_ms"].as_u64()
@@ -486,8 +503,8 @@ fn put_off(root: &Path, behind: bool) -> (Work, [String; 2]) {
     (work, ids)
 }
 
-/// A call put off rings at its time with its run's words and ends by the
-/// answer though Hide started again meanwhile, with nothing in memory of its
+/// A call put off rings at its time with its run's words, over the main box
+/// too, and ends by the answer though Hide started again meanwhile, with nothing in memory of its
 /// thread, alone or with another run's turn after its own; the automation
 /// runs again only then.
 #[test]
@@ -508,10 +525,14 @@ fn a_call_put_off_rings_at_its_time_after_hide_starts_again() {
         let ask = show(&mut work.core(), &id)["thread"]["ask"].clone();
         assert_eq!(ask["question"], "time to stretch", "behind {behind}: {ask}");
         assert_eq!(work.state(&id), "running");
+        let rang = [(ask["id"].as_str().unwrap().to_owned(), true)];
+        assert_eq!(over_the_box(&mut work.core()), rang);
         // A call that stands lasts over a start too.
         work.start_again(root.path());
         work.tick();
+        assert_eq!(over_the_box(&mut work.core()), rang);
         work.answer(&id, 0);
+        assert!(over_the_box(&mut work.core()).is_empty());
         work.tick();
         assert_eq!(work.state(&id), "succeeded", "behind {behind}");
         automations(&mut work.core(), run).unwrap();
@@ -945,6 +966,31 @@ fn a_run_whose_turn_did_not_finish_never_ends_as_one_that_found_something() {
     }
 }
 
+/// `다시 시도` on a run whose turn failed begins a new run; the one that
+/// failed stays so.
+#[test]
+fn a_failed_run_tried_again_is_a_new_run() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, first) = Work::new(root.path());
+    let grant = work.open(&first);
+    let id = work.add(grant, "#1");
+    work.run(&id);
+    work.end(&first, "watching", TurnOutcome::Done);
+    let run = work.sent().expect("the run's turn");
+    work.open(&run);
+    work.end(&run, "", TurnOutcome::Failed(None));
+    work.tick();
+    assert_eq!(work.state(&id), "failed");
+    assert!(work.try_again(), "its stop stands with the press");
+    let again = work.sent().expect("the new run's turn");
+    work.open(&again);
+    work.end(&again, "it is merged", TurnOutcome::Done);
+    work.tick();
+    let runs = records(&mut work.core(), &id);
+    let states: Vec<&Value> = runs.iter().map(|run| &run["state"]).collect();
+    assert_eq!(states, [&json!("succeeded"), &json!("failed")]);
+}
+
 /// The same with the next run of the thread behind it, whose turn is its
 /// own: the one that failed stays failed and the next one's result counts.
 #[test]
@@ -1179,6 +1225,9 @@ impl Machine<'_> {
                 self.work.tick();
             }
             24 => self.hide_starts_again(),
+            25 => {
+                self.work.try_again();
+            }
             _ => self.work.tick(),
         }
     }

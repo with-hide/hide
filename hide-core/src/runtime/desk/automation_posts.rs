@@ -2077,7 +2077,7 @@ fn a_folded_call_ends_its_run_and_rings_no_more() {
 
 /// What waits over the default bot's main box, by its id and whether it is
 /// Hide's own call with its two answers.
-fn over_the_box(runtime: &mut Runtime) -> Vec<(String, bool)> {
+pub(super) fn over_the_box(runtime: &mut Runtime) -> Vec<(String, bool)> {
     use crate::model::DeskCheckKind;
     runtime.compose_desk_threads();
     let section = runtime.snapshot.desk_threads.as_deref().unwrap();
