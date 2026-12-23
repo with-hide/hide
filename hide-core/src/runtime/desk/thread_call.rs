@@ -735,15 +735,16 @@ impl Runtime {
         // in its thread's line: that becomes its conversation's for
         // `hide app` when the message's turn starts, never while it waits
         // behind a turn under way (mission-156 round 2, A2, review N1, N3).
-        // The message just taken is the last in the line (no turn starts
-        // before `desk_dispatch` below); a reply that did not join the line
-        // (a command left out) carries nothing.
+        // The message just taken stands in the line (no turn starts before
+        // `desk_dispatch` below), last but for one that goes in a cut turn's
+        // place; a reply that did not join the line (a command left out)
+        // carries nothing.
         if hotkey
             && let Some(body) = self.desk.threads.body_mut(thread)
             && let Some(message) = body
                 .queued
-                .last_mut()
-                .filter(|last| send.thread.is_none() || item == Some(last.id))
+                .iter_mut()
+                .rfind(|one| send.thread.is_none() || item == Some(one.id))
         {
             message.hotkey = Some(crate::model::DeskHotkeyAsk {
                 picked: send.picked.take(),

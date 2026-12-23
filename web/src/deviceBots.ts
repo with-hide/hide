@@ -102,9 +102,12 @@ export function lostWords(bot: { name: string; device?: string } | null, t: T, l
   };
 }
 
-/** Whether what waits in a thread's line goes only once the person answered Hide's question about cut work among `items`. */
-export function waitsForAnswer(items: readonly DeskItem[]): boolean {
-  return items.some((item) => item.kind === "ask" && item.lost !== undefined && !item.answer && !item.replaced);
+/**
+ * Whether what waits in thread `row`'s line goes only once the person answered Hide's question about cut work among
+ * `items`: one about a bot of this computer, since work lost with a device holds no line here.
+ */
+export function waitsForAnswer(items: readonly DeskItem[], row: DeviceRow | null | undefined): boolean {
+  return items.some((item) => item.kind === "ask" && item.lost !== undefined && !item.answer && !item.replaced && !row?.device_bots?.some((bot) => bot.id === item.bot));
 }
 
 /** The device a card of bot `bot` waits for: no answer reaches it until the two are connected again (`reconnecting`). */

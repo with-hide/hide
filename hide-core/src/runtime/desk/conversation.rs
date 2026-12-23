@@ -416,6 +416,7 @@ impl Runtime {
         // question goes with it (`cut.rs`).
         if line.cut_turn().is_some() {
             line.turn = None;
+            line.unheard = None;
         }
         // Nothing said since the last divider, a model line or a notice
         // aside, is the topic already begun.

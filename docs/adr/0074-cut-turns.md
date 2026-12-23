@@ -14,7 +14,7 @@ The operator decided on 2026-12-23 that Hide asks the person, in the words and w
 
 ### A turn under way
 
-A thread's index line keeps one mark while a turn runs in its seat (`ThreadLine::turn`, `ThreadTurn`): the message the turn answers, or none; whether Hide started it on what the thread is owed (`woken`); and the first number an item of its own can have (`from`).
+A thread's index line keeps one mark while a turn runs in its seat (`ThreadLine::turn`, `ThreadTurn`): the message the turn answers, or none; whether Hide started it on what the thread is owed (`woken`); the first number an item of its own can have (`from`); when it started; whether its prompt went into the agent's session (`prompted`); and whether the operator stopped it (`stopped`).
 It is the one record that a turn runs.
 How an automation's run ended (`ThreadRun::ended`) is the end of its last finished turn, read together with the mark (`ThreadLine::run_end`), and a hidden seat's `AskedSeat::behind` names only work left running after a turn.
 
@@ -27,6 +27,7 @@ A start settles each mark it finds from the thread's own words (`ThreadLine::set
 | --- | --- |
 | its message still waits in the line | it never began, and the message goes as any that waits |
 | a reply of the thread's own bot, numbered from `from` on, stands there | it ended with that reply |
+| neither, and the operator had pressed ■ | they stopped it, and nothing is asked |
 | neither | it was cut: the mark stays, with when it was found (`cut`) |
 
 A message that left the line in the body while the index still counts it waiting is cut too, since no agent has it.
@@ -36,14 +37,17 @@ The waiting cards of a process that is gone close at the same start.
 
 A cut turn stands as Hide's own question, one a thread, in the thread, over the bot's main box and on the phone: `이어서 시키기`, `그만하기`, or words of the person's own (`desk_cut_asks`).
 The question is an ordinary question card with `lost` set, so it is answered, counted and drawn by the rules a question has, and an older phone draws it as a plain one.
-It waits for a question that already stands in a thread, and stands beside others in a main conversation; where a question the bot itself asked in that turn still waits, that one stands alone, since its answer goes on with the work.
+It waits for a question that already stands in a thread, and stands beside others in a main conversation; where a question the bot itself asked since that turn began still waits, that one stands alone, since its answer goes on with the work.
 While the turn is cut nothing of the thread goes: what waits behind it, a session's letter and a result wait too (`ThreadLine::held`).
 In a main conversation, whose bot otherwise judges what typed words answer, the operator's next message is their own words for the cut turn, since its bot reads nothing meanwhile.
 
 - `이어서 시키기` goes ahead of what waits.
   It tells the agent that Hide stopped in the middle of its turn, to look at how far it got, and to do nothing that reached outside a second time; the message is not sent again, and a session that cannot be loaded is handed the conversation with it in it.
+  A turn cut before its prompt went has a message its agent never got, so that message is handed again, with its files.
 - `그만하기` sends nothing, and as with ■ the thread owes its conversation no result; what waited goes on.
 - Words of their own go in its place, after one line of what happened.
+
+The first message an agent may never have got stays on the line until a prompt reaches it (`ThreadLine::unheard`), and whatever goes to a session that goes on carries the messages from there, so another end of Hide before that loses none; `그만하기` drops them.
 
 What the person decided is written in the body beside the message that goes on (`cut_id` in `ThreadBody::heard`), before the index lets the mark go, so a stop between the two sends once and asks nothing again.
 A turn that goes on is a turn as any other, so one cut again is asked about again.
@@ -55,14 +59,17 @@ A bot another bot called has its question in the thread it was called in, a gues
 ### What is not asked
 
 - A turn Hide started on a session's letter, a session's end, a mission's input or a thread's result (`woken`): nothing took what it was given, so it is given again, as before, with one line that part of it may be done already and nothing outside is to be done twice.
+  Where that ends is marked, since a message that waited may follow it in the same prompt.
   Asking would stop a mission a bot conducts at every update until a person looked.
 - An automation's run: it failed, as its own report tells.
+  A turn is the run's while the automations' book says that run goes (`desk_cut_runs`); a turn after it, in the thread the automation wakes, is the thread's own and is asked about.
+  A run whose message waits behind a cut turn waits for the answer too.
 - Work a finished turn had left running in the background, on this machine; a hidden seat tells the device it works for, as before.
 
 ## Consequences
 
 Every turn waits for one write of the thread's body and the index before its prompt, which runs beside the opening of a seat that is not open yet.
 A thread file from before the mark asks about nothing it cut.
-An older Hide reads past the mark and loses no thread; the question it finds standing reads as the bot's own, whose answer goes to the bot.
-A bot at work holds the daemon with no window open ([ADR 0007](0007-daemon-lives-with-its-panes.md#the-daemon-lives-with-its-panes)), so the idle exit cuts no turn.
+An older Hide reads past the mark and loses no thread; the question it finds standing reads as the bot's own, whose answer goes to the bot, and where none stands yet a cut thread reads done there, and what waited behind the turn goes, as before the mark.
+A bot at work holds the daemon with no window open ([ADR 0007](0007-daemon-lives-with-its-panes.md#the-daemon-lives-with-its-panes)), so the idle exit cuts no turn; what holds it is logged as it changes (`idle.held`).
 A later Hide that takes a running bot over keeps what only it knows of the turn as optional fields of the mark, which this build reads past.

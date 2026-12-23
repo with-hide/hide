@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::access::Window;
-use crate::connect_stop::{StopOnDrop, isolated, json as answered};
+use crate::always_on_update::build_package;
+use crate::connect_stop::{StopOnDrop, isolated_program, json as answered};
 
 /// The stand-in agent's program and its definition's id: this test binary
 /// under another name, which says that it is the agent.
@@ -105,15 +106,21 @@ async fn serving(port: u16) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bot_at_work_keeps_an_idle_daemon_until_it_rests() {
     let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("home");
-    let state = dir.path().join("state");
+    let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
+    let home = root.join("home");
+    let state = root.join("state");
+    // Only an app's own daemon has the kit that switches an agent on.
+    let app = build_package(&root.join("app"));
     std::fs::create_dir_all(&home).unwrap();
     let agent = install(&home);
     let _stop = StopOnDrop {
         home: &home,
         state: &state,
     };
-    let mut connect = isolated(&home, &state);
+    let program = |name: &str| app.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    // A Windows job's first start of a new build is slow (`isolated`).
+    crate::stand_ins::ready_with_args(&program("hided"), &["node", "--version"]);
+    let mut connect = isolated_program(program("hide"), &home, &state);
     connect
         .arg("connect")
         .env("HIDE_IDLE_SECS", IDLE_SECS.to_string());

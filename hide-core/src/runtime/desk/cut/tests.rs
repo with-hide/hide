@@ -56,8 +56,16 @@ impl<'a> Hide<'a> {
             .collect()
     }
 
-    /// The one message handed to an agent, its session open.
+    /// The one message handed to an agent, which has it.
     fn works(&mut self) -> Send {
+        let send = self.opens();
+        self.report(send.thread, SeatReport::Prompted { tag: send.tag });
+        send
+    }
+
+    /// The one message due to an agent whose session is open and which has
+    /// not been given it yet.
+    fn opens(&mut self) -> Send {
         let mut sent = self.sent();
         assert_eq!(sent.len(), 1, "one message goes");
         let send = sent.remove(0);
@@ -254,6 +262,113 @@ fn left_it_sends_nothing_and_what_waited_goes() {
     }
 }
 
+/// A turn cut before its prompt went into the session: its agent has none of
+/// the message, so what goes on carries it, with its files, however often
+/// Hide ends again before the agent has it, the operator's own words in its
+/// place too. Once it was given, none of it goes again.
+#[test]
+fn a_message_its_agent_never_got_goes_with_what_goes_on() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.says(json!({"text": "하나를 해 줘"})).unwrap();
+    hide.opens();
+    let body = hide.runtime.desk.threads.body_mut(1).unwrap();
+    for item in &mut body.conversation.items {
+        if let DeskItem::User { attachments, .. } = item {
+            attachments.push(crate::model::DeskAttachment {
+                name: "표.csv".into(),
+                bytes: 1,
+                path: "/files/표.csv".into(),
+            });
+        }
+    }
+    hide.runtime.desk.threads.changed(1);
+    let first = |turn: &Send| {
+        assert_eq!(turn.resume.as_deref(), Some("claude-session"));
+        turn.text.contains("하나를 해 줘") && turn.text.contains("\"/files/표.csv\"")
+    };
+    for _ in 0..2 {
+        hide = hide.again();
+        hide.press(1, 0);
+        let turn = hide.opens();
+        assert!(
+            first(&turn)
+                && turn
+                    .text
+                    .contains("nothing that reached outside a second time"),
+            "{}",
+            turn.text
+        );
+    }
+    hide = hide.again();
+    hide.says(json!({"thread": 1, "text": "둘을 먼저 해 줘"}))
+        .unwrap();
+    let turn = hide.opens();
+    assert!(
+        first(&turn) && turn.text.contains("둘을 먼저 해 줘"),
+        "{}",
+        turn.text
+    );
+    hide = hide.again();
+    hide.press(1, 0);
+    let turn = hide.works();
+    assert!(
+        first(&turn) && turn.text.contains("둘을 먼저 해 줘"),
+        "{}",
+        turn.text
+    );
+    let said = hide.items(1);
+    let said = said
+        .iter()
+        .filter(|item| matches!(item, DeskItem::User { text, .. } if text == "하나를 해 줘"));
+    assert_eq!(said.count(), 1);
+
+    hide = hide.again();
+    hide.press(1, 0);
+    let turn = hide.works();
+    assert!(
+        !first(&turn) && !turn.text.contains("둘을 먼저"),
+        "{}",
+        turn.text
+    );
+}
+
+/// ■ was pressed and Hide ended before the agent said it stopped: the
+/// operator wanted nothing more of the turn, so nothing is asked.
+#[test]
+fn a_turn_the_operator_stopped_is_not_asked_about() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.says(json!({"text": "하나"})).unwrap();
+    hide.works();
+    call(&mut hide.runtime, json!({"stop": {"thread": 1}})).unwrap();
+    let mut hide = hide.again();
+    assert_eq!((hide.sent().len(), hide.asks()), (0, vec![]));
+    assert_eq!(hide.cards(1), []);
+    assert_ne!(hide.state(1), DeskThreadState::Thinking);
+}
+
+/// Words asked over another app's window go in a cut turn's place with what
+/// that window held.
+#[test]
+fn words_asked_over_a_window_go_in_its_place_with_what_it_held() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.says(json!({"text": "하나", "source": "conversation"}))
+        .unwrap();
+    hide.works();
+    let mut hide = hide.again();
+    let context = "Slack · #general";
+    hide.says(json!({"text": "이거 답장 써 줘", "source": "hotkey", "context": context}))
+        .unwrap();
+    let turn = hide.works();
+    assert!(
+        turn.text.contains("이거 답장 써 줘") && turn.text.contains(context),
+        "{}",
+        turn.text
+    );
+}
+
 /// Words of the operator's own go in place of both answers, written in the
 /// thread or in the main conversation's box, whose bot reads nothing while
 /// Hide asks; its next message waits for nothing more.
@@ -374,6 +489,42 @@ fn a_question_of_the_bot_s_own_stands_in_place_of_hide_s() {
     assert!(turn.text.contains("언제 할까요?"), "{}", turn.text);
 }
 
+/// A question the bot left standing from a turn before the cut one says
+/// nothing of the cut one: once it is answered, Hide asks.
+#[test]
+fn an_older_question_of_the_bot_s_does_not_stand_in_place_of_hide_s() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.says(json!({"text": "배포해 줘"})).unwrap();
+    let turn = hide.works();
+    let grant = hide.runtime.desk.seats.get(0).unwrap().grant.unwrap();
+    let node = hide.runtime.node.as_str().to_owned();
+    let caller = crate::workspace_control::desk_caller_id(grant);
+    let choices = ["지금".to_owned(), "나중에".to_owned()];
+    hide.runtime
+        .desk_thread_ask_command(&node, &caller, "언제 할까요?", &choices, None)
+        .unwrap();
+    hide.ends(&turn, "물어볼게요.");
+    let asked = crate::links::now_ms();
+    while crate::links::now_ms() == asked {
+        std::hint::spin_loop();
+    }
+    hide.report(
+        1,
+        SeatReport::OwnTurn {
+            tag: turn.tag + 1,
+            adapter: AdapterId::CLAUDE,
+            grant,
+        },
+    );
+    let mut hide = hide.again();
+    hide.says(json!({"thread": 1, "text": "지금"})).unwrap();
+    assert_eq!((hide.sent().len(), hide.asks().len()), (0, 1));
+    hide.press(1, 1);
+    let turn = hide.works();
+    assert!(turn.text.contains("언제 할까요?"), "{}", turn.text);
+}
+
 /// A turn Hide started on a session's letter is given the letter again, as
 /// before, and asks nothing: nothing took it. Its agent may have answered it
 /// or done half of it, so it is told to look first, that once.
@@ -383,15 +534,21 @@ fn a_turn_a_letter_woke_is_given_it_again_and_asked_nothing() {
     let mut bot = Bot::stored(root.path());
     bot.letter("request", "merge now?");
     assert!(bot.sends()[0].1.contains("merge now?"));
+    // Written after that turn began: the turn that was cut never had it.
+    assert!(send(&mut bot.runtime, Some(1), json!({"text": "새 부탁"})));
     let mut bot = bot.restart(root.path());
     let sends = bot.sends();
     assert_eq!(sends.len(), 1, "{sends:?}");
     let look = "do nothing that reached outside a second time";
+    let (had, new) = sends[0]
+        .1
+        .split_once("[What that turn had ends here.]")
+        .unwrap();
     assert!(
-        sends[0].1.contains("merge now?") && sends[0].1.contains(look),
-        "{}",
-        sends[0].1
+        had.contains("merge now?") && had.contains(look) && !had.contains("새 부탁"),
+        "{had}"
     );
+    assert!(new.contains("새 부탁") && !new.contains(look), "{new}");
     assert_eq!(bot.asks(), []);
     ended(&mut bot.runtime, 0, sends[0].0);
     assert!(send(&mut bot.runtime, Some(1), json!({"text": "고마워"})));

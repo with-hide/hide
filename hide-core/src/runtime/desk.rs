@@ -2485,6 +2485,15 @@ impl Runtime {
             });
             self.desk.threads.changed(thread);
             self.desk_talk_answered(thread, &asker, id)?;
+            // Where the words that go in a cut turn's place were asked.
+            if let Some(context) = context.filter(|_| lost)
+                && let Some(body) = self.desk.threads.body_mut(thread)
+                && let Some(next) = body.queued.iter_mut().find(|one| one.id == id)
+            {
+                let words = next.to_agent.as_deref().unwrap_or(text);
+                next.to_agent = Some(with_context(words, &context));
+                self.desk.threads.changed(thread);
+            }
             return Ok(id);
         }
         // A call or a handover reaches its agent as the core words it.
@@ -3130,17 +3139,13 @@ impl Runtime {
             sent
         };
         let sent = if kind == hide_desk::commands::Kind::Message {
+            let sent = self.desk_with_unheard(thread, sent, session.is_some(), message.as_ref());
             self.desk_with_taken_back(thread, sent, session.as_deref())
         } else {
             sent
         };
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
-        };
-        let sent = if kind == hide_desk::commands::Kind::Message && line.given_again() {
-            cut::given_again(&sent)
-        } else {
-            sent
         };
         let from = body.conversation.next_id + 1;
         let to_agent = message
@@ -3199,7 +3204,8 @@ impl Runtime {
             message,
             woken: message.is_none() && !read.is_empty(),
             from,
-            cut: None,
+            at_ms: now,
+            ..ThreadTurn::default()
         });
         let (resume, retell) = (opening.resume, opening.retell);
         let (model, effort) = match switching {
@@ -3328,11 +3334,13 @@ impl Runtime {
         if line.stopped == Some(ThreadStopped::Failed) {
             line.stopped = None;
         }
+        let now = crate::links::now_ms();
         line.turn = Some(ThreadTurn {
             from: body.conversation.next_id + 1,
+            at_ms: now,
+            prompted: true,
             ..ThreadTurn::default()
         });
-        let now = crate::links::now_ms();
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return false;
         };
@@ -3439,6 +3447,9 @@ impl Runtime {
         }
         self.order(Order::Seat(seat, SeatOrder::Cancel));
         if let Some((line, body)) = self.desk.threads.parts_mut(thread) {
+            if let Some(turn) = &mut line.turn {
+                turn.stopped = true;
+            }
             // Only an explicit stop withdraws a request. A refused login
             // also ends a turn as Cancelled, but the work still waits.
             line.reporting = false;
@@ -5147,8 +5158,17 @@ impl Runtime {
                 }
             }
             SeatReport::Prompted { tag } => {
-                if let Some(turn) = self.desk_turn_mut(seat, tag) {
-                    turn.prompted = true;
+                let Some(turn) = self.desk_turn_mut(seat, tag) else {
+                    return false;
+                };
+                turn.prompted = true;
+                let thread = turn.thread;
+                if let Some(line) = self.desk.threads.line_mut(thread)
+                    && let Some(mark) = line.turn.as_mut()
+                {
+                    mark.prompted = true;
+                    line.unheard = None;
+                    self.desk.threads.save_line();
                 }
                 return false;
             }

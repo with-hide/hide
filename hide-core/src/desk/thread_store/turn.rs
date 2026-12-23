@@ -25,6 +25,17 @@ pub(crate) struct ThreadTurn {
     /// on is this turn's end and none before it is.
     #[serde(default)]
     pub from: u64,
+    /// When it started.
+    #[serde(default)]
+    pub at_ms: u64,
+    /// Its prompt went into the agent's session. Until then, and while that
+    /// is not on disk yet, the agent may never have got its message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompted: bool,
+    /// The operator stopped it, and its agent has not said so yet: an end of
+    /// Hide before that cut nothing they still want.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
     /// Hide ended under it, as a start found: it runs no more. The person
     /// says whether its bot goes on, but for one that was `woken`, whose mark
     /// stays until the thread's next turn.
@@ -33,11 +44,6 @@ pub(crate) struct ThreadTurn {
 }
 
 impl ThreadLine {
-    /// Whether a turn runs in it now.
-    pub(crate) fn turn_runs(&self) -> bool {
-        self.turn.is_some_and(|turn| turn.cut.is_none())
-    }
-
     /// The turn an end of Hide cut that the person has not decided on.
     pub(crate) fn cut_turn(&self) -> Option<(ThreadTurn, DeskLostWork)> {
         let turn = self.turn.filter(|turn| !turn.woken)?;
@@ -50,12 +56,12 @@ impl ThreadLine {
             .is_some_and(|turn| turn.woken && turn.cut.is_some())
     }
 
-    /// How the run it works for ended; none while a turn of it is under way
-    /// or to come. A run whose turn failed or was stopped is over, whatever
-    /// comes after.
+    /// How the run it works for ended; none while a turn of it is under way,
+    /// to come, or cut with its run not told yet (`cut.rs`). A run whose turn
+    /// failed or was stopped is over, whatever comes after.
     pub(crate) fn run_end(&self) -> Option<RunTurnEnd> {
         let ended = self.run.as_ref()?.ended?;
-        (ended != RunTurnEnd::Done || !self.turn_runs()).then_some(ended)
+        (ended != RunTurnEnd::Done || self.turn.is_none()).then_some(ended)
     }
 
     /// The agent never took message `item`, which began the turn under way:
@@ -78,14 +84,17 @@ impl ThreadLine {
         }
     }
 
-    /// No turn runs at a start: a run's that did went with Hide and failed,
-    /// as its report says. An older Hide marked it by an end not written yet.
+    /// No turn runs at a start: a run's first that did went with Hide and
+    /// failed, as its report says, or was stopped before. An older Hide marked every one by an end
+    /// not written. A later one is its run's only while that run goes, which
+    /// the automations' book says (`Runtime::desk_cut_asks`).
     pub(super) fn settle_run(&mut self) {
         if self.run.as_ref().is_some_and(|run| run.ended.is_none()) {
-            self.turn.get_or_insert_default();
-        }
-        if self.run.is_some() && self.run_end().is_none() {
-            self.turn_ends(RunTurnEnd::Failed);
+            let stopped = self.turn.get_or_insert_default().stopped;
+            self.turn_ends(match stopped {
+                true => RunTurnEnd::Stopped,
+                false => RunTurnEnd::Failed,
+            });
         }
     }
 
@@ -105,8 +114,8 @@ impl ThreadLine {
 
     /// What became of the turn a stop of Hide found under way, as the words
     /// `body` say: one whose message still waits never began, one whose
-    /// reply stands there ended with it, what woke one is given again, and
-    /// any other is cut. Whether the line or the words changed.
+    /// reply stands there ended with it, one the operator stopped is over,
+    /// what woke one is given again, and any other is cut. Whether the line or the words changed.
     fn settle_turn(&mut self, body: &mut ThreadBody) -> bool {
         // A stop came between the two files as it began: its message left
         // the line in the words alone, and no agent has it.
@@ -133,6 +142,9 @@ impl ThreadLine {
             self.turn_untaken(item);
         } else if decided || body.ended_since(turn.from) {
             self.turn = None;
+            self.summarize(body);
+        } else if turn.stopped {
+            self.turn_ends(RunTurnEnd::Stopped);
             self.summarize(body);
         } else if turn.cut.is_none() {
             // A result a turn had been told rides an ordinary one alone.
@@ -292,6 +304,12 @@ mod tests {
             assert!(asked(&settled(turn, &[user.clone(), other], false, false)));
         }
         assert_eq!(settled(turn, &[], true, false).turn, None);
+        let stopped = ThreadTurn {
+            stopped: true,
+            ..turn
+        };
+        let line = settled(stopped, std::slice::from_ref(&user), false, false);
+        assert_eq!(line.turn, None, "the operator stopped it");
         assert_eq!(
             settled(cut, std::slice::from_ref(&user), false, true).turn,
             None
@@ -330,8 +348,10 @@ mod tests {
     }
 
     /// The one mark says that a run's turn is under way: while it stands the
-    /// run has no end, however its turn before ended, and a start fails it,
-    /// one an older Hide wrote included, which said so by an end not written.
+    /// run has no end, however its turn before ended. A start fails the run
+    /// its first turn was cut in, one an older Hide wrote included, which
+    /// said so by an end not written, and reads one the operator stopped as
+    /// that. Whose a later turn is, the automations' book says.
     #[test]
     fn a_run_s_turn_is_under_way_while_the_mark_stands_and_fails_at_a_start() {
         let line = |ended: Option<RunTurnEnd>, turn: Option<ThreadTurn>| {
@@ -350,18 +370,27 @@ mod tests {
             line(Some(RunTurnEnd::Done), None).run_end(),
             Some(RunTurnEnd::Done)
         );
-        for (ended, turn) in [(None, on), (None, None), (Some(RunTurnEnd::Done), on)] {
-            let mut line = line(ended, turn);
+        let stopped = Some(ThreadTurn {
+            stopped: true,
+            ..ThreadTurn::default()
+        });
+        for (turn, end) in [
+            (on, RunTurnEnd::Failed),
+            (None, RunTurnEnd::Failed),
+            (stopped, RunTurnEnd::Stopped),
+        ] {
+            let mut line = line(None, turn);
             line.settle_run();
-            assert_eq!(line.run_end(), Some(RunTurnEnd::Failed));
+            assert_eq!(line.run_end(), Some(end));
             assert_eq!(line.turn, None, "its report tells it, and nothing asks");
         }
         let mut rests = line(Some(RunTurnEnd::Done), None);
         rests.settle_run();
         assert_eq!(rests.run_end(), Some(RunTurnEnd::Done));
-        // The operator's own turn after a run that failed is no run's.
-        let mut own = line(Some(RunTurnEnd::Failed), on);
-        own.settle_run();
-        assert_eq!(own.turn, on);
+        for ended in [RunTurnEnd::Failed, RunTurnEnd::Done] {
+            let mut later = line(Some(ended), on);
+            later.settle_run();
+            assert_eq!(later.turn, on);
+        }
     }
 }

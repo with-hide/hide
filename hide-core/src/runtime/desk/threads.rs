@@ -15,7 +15,7 @@ use serde_json::json;
 
 use super::super::Runtime;
 use super::jobs::CardIndex;
-use super::parent::Read;
+use super::parent::{Fold, Read};
 use super::seat::SeatOrder;
 use super::seats::{Close, Seat};
 use super::worker::Order;
@@ -604,6 +604,12 @@ impl Threads {
         }
         self.next_rev += 1;
         self.revs.insert(number, self.next_rev);
+    }
+
+    /// Only what a start reads of a line moved, which no screen shows: the
+    /// index is saved and no `rev` moves.
+    pub(super) fn save_line(&self) {
+        self.save_index();
     }
 
     /// Only a line moved (`seen`, the seat line): the index is saved.
@@ -3520,6 +3526,15 @@ impl Runtime {
             return true;
         };
         self.desk_fold_told(number, &fold.read);
+        // An end of Hide cut the turn that had it already.
+        let again = self.desk.threads.line(number);
+        let fold = match again.is_some_and(ThreadLine::given_again) {
+            true => Fold {
+                text: super::cut::given_again(&fold.text),
+                ..fold
+            },
+            false => fold,
+        };
         let sent = match (&message, answer) {
             (_, Some(answer)) => format!("{}\n{answer}", fold.text),
             (Some(message), None) => format!("{}\n{}", fold.text, message.text),

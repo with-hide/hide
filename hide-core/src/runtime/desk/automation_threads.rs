@@ -325,6 +325,13 @@ impl Runtime {
         let (line, body) = self.desk.threads.parts(thread)?;
         let ended = match line.run.as_ref().filter(|run| run.item == item) {
             Some(_) => line.run_end(),
+            // Behind a turn an end of Hide cut it goes once the operator
+            // answered whether that goes on (`cut.rs`).
+            None if line.cut_turn().is_some()
+                && body.queued.iter().any(|message| message.id == item) =>
+            {
+                return Some(AutomationTurn::Working);
+            }
             None if body.queued.iter().any(|message| message.id == item) => {
                 // A line its process or its sign-in holds goes nowhere until
                 // the operator acts, whatever the lists read last.

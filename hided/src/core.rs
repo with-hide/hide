@@ -1387,10 +1387,13 @@ impl CoreHandle {
             .map_err(|_| "automations_unavailable".to_owned())?
     }
 
-    /// Whether an automation is on or a bot is at work.
-    pub fn holds_idle(&self) -> bool {
-        let mut holds = self.idle_holds.iter();
-        holds.any(|hold| hold.load(std::sync::atomic::Ordering::SeqCst))
+    /// What keeps the daemon with no screen: an automation that is on, or a
+    /// bot at work.
+    pub fn holds_idle(&self) -> Option<&'static str> {
+        let mut holds = ["automation", "bot"].into_iter().zip(&self.idle_holds);
+        holds
+            .find(|(_, hold)| hold.load(std::sync::atomic::Ordering::SeqCst))
+            .map(|(name, _)| name)
     }
 
     /// What the bots want of the relay and of the idle exit.

@@ -6,6 +6,7 @@
 //! state folder with no Herdr or Hide variables, so nothing reaches a live
 //! Herdr or daemon.
 
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -30,8 +31,8 @@ pub(crate) fn isolated(home: &Path, state: &Path) -> Command {
     isolated_program(env!("CARGO_BIN_EXE_hide"), home, state)
 }
 
-/// [`isolated`] for the build's `program`.
-fn isolated_program(program: &str, home: &Path, state: &Path) -> Command {
+/// [`isolated`] for the build's `program`, or a copy of it.
+pub(crate) fn isolated_program(program: impl AsRef<OsStr>, home: &Path, state: &Path) -> Command {
     let mut command = Command::new(program);
     for (key, _) in std::env::vars_os() {
         let upper = key.to_string_lossy().to_uppercase();
