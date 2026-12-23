@@ -111,9 +111,10 @@ test("Apply is the only way out: Escape and a click outside do nothing, and the 
     expect(read(path.join(home, ".claude", "settings.json"))).not.toContain("hide-subagents@");
     expect(fs.existsSync(path.join(home, ".grok", "hooks", "hide.json"))).toBe(false);
 
+    // The question stays, applying, until the kit's pass has landed.
     await page.locator("[data-onboarding-apply]").click();
-    await expect(modal(page)).toHaveCount(0);
     await expect.poll(() => read(path.join(home, ".claude", "settings.json")), { timeout: 60_000 }).toContain("hide-subagents@");
+    await expect(modal(page)).toHaveCount(0);
   } finally {
     daemon.stop();
   }

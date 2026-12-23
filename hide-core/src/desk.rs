@@ -9,13 +9,15 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::latest_file::{LatestFile, read_capped};
+use crate::latest_file::{LatestFile, read_or_set_aside};
 use crate::model::{
     DeskChoiceSnapshot, DeskCompaction, DeskItem, DeskNotice, DeskSelection, DeskSettings,
     DeskTurnLine,
 };
 
 pub(crate) mod bots;
+pub(crate) mod carry;
+pub(crate) use carry::{Carry, Summary};
 pub(crate) mod thread_store;
 
 pub use hide_desk::AdapterId;
@@ -146,10 +148,11 @@ const MAX_CALL_WORD_BYTES: usize = 256;
 const MAX_CALL_DIFF_BYTES: usize = 8 * 1024;
 
 /// The inputs a call keeps, the ones a line names it by (`subjectOf` and
-/// `commandOf` in `web/src/desk.ts`): a command, a term, a place.
-const CALL_INPUTS: [&str; 14] = [
+/// `commandOf` in `web/src/desk.ts`): a command, under `command` whichever
+/// word its agent used (`hide_session::calls::with_command`), a term, a
+/// place.
+const CALL_INPUTS: [&str; 13] = [
     "command",
-    "cmd",
     "pattern",
     "query",
     "q",
@@ -207,11 +210,11 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
             kept.insert(key.into(), json!(cut_text(value, MAX_CALL_WORD_BYTES)));
         }
     }
-    match call.get("rawInput") {
+    match call.get("rawInput").map(hide_session::calls::with_command) {
         Some(Value::String(input)) => {
             kept.insert(
                 "rawInput".into(),
-                json!(cut_text(input, MAX_CALL_TEXT_BYTES)),
+                json!(cut_text(&input, MAX_CALL_TEXT_BYTES)),
             );
         }
         Some(Value::Object(input)) => {
@@ -225,19 +228,12 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
                 if !CALL_INPUTS.contains(&key.to_lowercase().as_str()) {
                     continue;
                 }
-                let value = match value {
-                    Value::String(value) => value.clone(),
-                    // Codex's `command` is the words of the line, as an array.
-                    Value::Array(words) => words
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                    _ => continue,
+                let Value::String(value) = value else {
+                    continue;
                 };
                 let value = cut_text(&value, left);
                 left = left.saturating_sub(key.len() + value.len());
-                inputs.insert(key.clone(), Value::String(value));
+                inputs.insert(key, Value::String(value));
             }
             if !inputs.is_empty() {
                 kept.insert("rawInput".into(), Value::Object(inputs));
@@ -884,9 +880,50 @@ impl TurnLines {
     }
 }
 
+/// Context carried into a newly opened thread, also when it first
+/// waits for a seat or its process must be opened again.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Initial {
+    pub start: Option<u64>,
+    pub carried: Option<String>,
+}
+
+/// A durable receipt for a single completed turn. The result itself stays
+/// pending until a conversation turn ends normally. After the first attempt
+/// it rides an ordinary turn, without generating another wake.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadResult {
+    pub thread: u64,
+    pub reply: u64,
+    pub item: u64,
+    pub text: Option<String>,
+    pub attempted: bool,
+    /// The bot automations the thread's turn changed (its reply's
+    /// `changed_automations`, round-3 정한 것 3), taken with the result while
+    /// its body is loaded, so the main bot's reply that tells it carries
+    /// them however long the thread's body stays in memory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
+    /// A bot's call to the room's bot from a thread it opened (PRD
+    /// bot-to-bot-talk 3), whose `text` is the whole prompt, rather than a
+    /// result: its thread still owes its result.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub call: bool,
+}
+
 /// The conversation as Desk keeps it.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Conversation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<Summary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_retry: Option<carry::Retry>,
+    /// A conversation's received results. A present key with no text is a
+    /// receipt, kept across paging until the originating thread is removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<ThreadResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial: Option<String>,
     pub generation: u64,
     pub items: Vec<DeskItem>,
     /// Loss already reported by older builds, never incremented for paging.
@@ -908,6 +945,14 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Conversation, D::Error> {
     #[derive(Deserialize)]
     struct Loose {
+        #[serde(default)]
+        summary: serde_json::Value,
+        #[serde(default)]
+        summary_retry: serde_json::Value,
+        #[serde(default)]
+        results: Vec<ThreadResult>,
+        #[serde(default)]
+        initial: Option<String>,
         generation: u64,
         items: Vec<serde_json::Value>,
         dropped: u64,
@@ -919,6 +964,10 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
     }
     let loose = Loose::deserialize(deserializer)?;
     Ok(Conversation {
+        summary: Summary::read(loose.summary),
+        summary_retry: serde_json::from_value(loose.summary_retry).ok(),
+        results: loose.results,
+        initial: loose.initial,
         generation: loose.generation,
         items: decode_items(loose.items),
         dropped: loose.dropped,
@@ -982,6 +1031,10 @@ impl Conversation {
 
     /// Adds an item and stages older placements past a live cap.
     pub(crate) fn push(&mut self, item: DeskItem) {
+        if matches!(item, DeskItem::Topic { .. }) {
+            self.summary = None;
+            self.summary_retry = None;
+        }
         self.items.push(item);
         self.trim();
     }
@@ -1085,34 +1138,20 @@ impl Conversation {
 
     /// Takes an item out again, such as a message no agent received.
     pub(crate) fn remove(&mut self, id: u64) {
+        if self.summary.as_ref().is_some_and(|s| s.cover == id) {
+            self.summary = None;
+        }
+        if self.summary_retry.as_ref().is_some_and(|r| r.through == id) {
+            self.summary_retry = None;
+        }
         self.items.retain(|item| item.id() != id);
     }
 
-    /// The operator's messages and the replies, newest last, as the next
-    /// agent reads them; the oldest are left out past
-    /// [`MAX_CARRIED_BYTES`].
+    #[cfg(test)]
     pub(crate) fn carried(&self) -> Option<String> {
-        let mut lines = Vec::new();
-        let mut bytes = 0;
-        for item in self.items.iter().rev() {
-            let line = match item {
-                DeskItem::User { text, .. } => format!("Operator: {text}"),
-                DeskItem::Reply { agent, text, .. } if !item.holds_only_its_end() => {
-                    format!("{}: {text}", agent.label())
-                }
-                _ => continue,
-            };
-            if bytes + line.len() + 1 > MAX_CARRIED_BYTES {
-                break;
-            }
-            bytes += line.len() + 1;
-            lines.push(line);
-        }
-        if lines.is_empty() {
-            return None;
-        }
-        lines.reverse();
-        Some(lines.join("\n"))
+        let mut carry = self.carry();
+        carry.take(&self.items);
+        carry.finish(1)
     }
 }
 
@@ -1173,18 +1212,26 @@ pub(crate) struct Stored {
         deserialize_with = "named_leniently"
     )]
     pub named: Vec<NamedSession>,
-    /// Desk's own desk (PRD desk-own-desk D-02, D-10): its View areas, their
-    /// tabs and each area's tab in front, the same tree a Workspace's desk
-    /// keeps, each file naming its checkout (`Display::origin`). Read on its
-    /// own (`views_leniently`): a tree this build cannot read leaves Desk an
-    /// empty desk and the rest of the store as it was, and an older Hide
-    /// reads past the key.
+    /// The bots each device this one opens last told (PRD
+    /// bot-other-device), at most the devices it is paired with, 32 bots
+    /// each. An older Hide reads past the key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peer_bots: Vec<crate::runtime::PeerBots>,
+    /// The hidden seats of other devices whose thread here is gone, until
+    /// each device has heard it. An older Hide reads past the key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seats_gone: Vec<crate::runtime::SeatGone>,
+    /// Migration input only. Older builds left unowned tabs under `views`.
+    /// Never opened on directly, omitted once drained.
     #[serde(
         default,
         skip_serializing_if = "desk_views_empty",
         deserialize_with = "views_leniently"
     )]
     pub views: crate::view_layout::Layout,
+    /// Only while the first room has more old tabs than available places.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views_owner: Option<u64>,
     /// Each Hide Bot thread's own desk (operator decision 2026-12-04), the
     /// same tree as `views` under the thread's own key ([`DeskSlot`]): what
     /// its bot, its sessions and the operator opened in that thread. Only a
@@ -1264,11 +1311,8 @@ fn desk_views_empty(layout: &crate::view_layout::Layout) -> bool {
     layout.display_count() == 0
 }
 
-/// Which of Hide Bot's desks a View folder names (operator decision
-/// 2026-12-04): the room's own, for what is opened outside any thread (개요,
-/// a session opened from it), or a thread's, for what its bot, its sessions
-/// and the operator opened in that thread. Every place that asks whether a
-/// key is a desk, and which, reads [`DeskSlot::of_path`].
+/// Desk paths on the wire. `Room` is the alias older windows use before
+/// the first message. All storage uses the conversation or thread number.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum DeskSlot {
     #[default]
@@ -1768,23 +1812,35 @@ fn leave_out_outside_files(stored: &mut Stored) -> usize {
         .sum()
 }
 
-/// Leaves out of a stored Desk, read as JSON, what names an agent this build
-/// does not speak with (one Hide stopped supporting, as OpenCode in 1.3.0,
-/// or one a newer build added), so the rest of the store reads as it was: the
-/// selection and the default agent fall back to none, that agent's last
-/// session and choices go, and so do the conversation's items that name it.
-/// Answers how many values it left out.
-fn leave_out_unknown_agents(file: &mut serde_json::Value) -> usize {
+/// The agents [`Stored`] keeps a last session and the choices of: more than
+/// one machine's definition files name (the built-in ones and
+/// `hide_agent_adapter::definition::MAX_USER_FILES` of the operator's), so
+/// only kinds no file names any more are ever past it.
+pub(crate) const MAX_AGENTS_KEPT: usize = 128;
+
+/// Keeps the [`MAX_AGENTS_KEPT`] entries written last; the oldest go first.
+pub(crate) fn keep_newest_agents<T>(entries: &mut Vec<T>) {
+    let excess = entries.len().saturating_sub(MAX_AGENTS_KEPT);
+    entries.drain(..excess);
+}
+
+/// Leaves out of a stored Desk, read as JSON, what names as an agent a text
+/// that is no kind at all (one a later build's rule allows, or a hand edit),
+/// so the rest of the store reads as it was: the selection and the default
+/// agent fall back to none, and that text's last session and choices go. A
+/// conversation item that names one is dropped on its own
+/// ([`decode_items`]). Answers how many values it left out.
+fn leave_out_what_is_no_kind(file: &mut serde_json::Value) -> usize {
     use serde_json::Value;
-    let unknown = |value: Option<&Value>| {
+    let no_kind = |value: Option<&Value>| {
         value
             .and_then(Value::as_str)
-            .is_some_and(|id| AdapterId::parse(id).is_none())
+            .is_some_and(|id| AdapterId::named(id).is_none())
     };
     let mut left_out = 0;
     for (section, key) in [("selection", "agent"), ("settings", "default_agent")] {
         if let Some(section) = file.get_mut(section).and_then(Value::as_object_mut)
-            && unknown(section.get(key))
+            && no_kind(section.get(key))
         {
             section.insert(key.to_owned(), Value::Null);
             left_out += 1;
@@ -1793,30 +1849,20 @@ fn leave_out_unknown_agents(file: &mut serde_json::Value) -> usize {
     for list in ["sessions", "choices"] {
         if let Some(entries) = file.get_mut(list).and_then(Value::as_array_mut) {
             let before = entries.len();
-            entries.retain(|entry| !unknown(entry.get(0)));
+            entries.retain(|entry| !no_kind(entry.get(0)));
             left_out += before - entries.len();
         }
-    }
-    if let Some(items) = file
-        .get_mut("conversation")
-        .and_then(|conversation| conversation.get_mut("items"))
-        .and_then(Value::as_array_mut)
-    {
-        let before = items.len();
-        items.retain(|item| {
-            !["agent", "from", "to"]
-                .into_iter()
-                .any(|key| unknown(item.get(key)))
-        });
-        left_out += before - items.len();
     }
     left_out
 }
 
 fn decode(bytes: &[u8]) -> Result<Stored, String> {
+    // An agent kind is kept as written, whether or not this build speaks
+    // with it: which kinds are agents is known only once the definition
+    // files are read, after this store, and is asked where one is used.
     let mut file: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| format!("could not be decoded: {error}"))?;
-    let left_out = leave_out_unknown_agents(&mut file);
+    let left_out = leave_out_what_is_no_kind(&mut file);
     if left_out > 0 {
         crate::diagnostic!(serde_json::json!({
             "component": "desk",
@@ -1852,7 +1898,7 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
         )
     });
     stored.conversation.trim();
-    stored.sessions.truncate(AdapterId::all().count());
+    keep_newest_agents(&mut stored.sessions);
     stored.queue.truncate(MAX_QUEUE);
     // A start is a fact of the thread running it, which no hided before
     // this one left behind: read from the file, it waits again, and asking
@@ -1906,7 +1952,7 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
         .lane
         .bot_sides
         .retain(|_, side| *side != crate::model::DeskBotSide::default());
-    stored.choices.truncate(AdapterId::all().count());
+    keep_newest_agents(&mut stored.choices);
     for (_, choices) in &mut stored.choices {
         choices.models.truncate(hide_desk::session::MAX_CHOICES);
         choices.efforts.truncate(hide_desk::session::MAX_CHOICES);
@@ -1947,19 +1993,46 @@ pub(crate) struct Restored {
 pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
     use hide_kit::layout;
     let store = DeskStore::new(layout::desk_store(state_dir));
-    let mut stored = store.restore();
+    let read = store.read();
+    let unread = read.is_none();
+    let mut stored = read.unwrap_or_default();
     let bots_path = layout::desk_bots_store(state_dir);
     let bots_restored = bots::restore(&bots_path, &stored);
+    if unread && let Some(copy) = &bots_restored.list.copy {
+        // `desk.json` holds a copy of the default bot's agent. Unread or
+        // gone, it is no older Hide's change to it
+        // (`Runtime::desk_bot_copy_matched`): it counts as what this build
+        // last wrote there.
+        stored.settings.default_agent = copy.copied;
+    }
     // Hide Bot's threads, and the move of an older Desk's one conversation
     // into thread 1 (D-17).
     let threads_dir = layout::desk_threads_dir(state_dir);
-    let threads_restored = thread_store::restore(
-        &threads_dir,
-        &layout::desk_store(state_dir),
-        &layout::desk_store_backup(state_dir),
-        &mut stored,
-        bots_restored.list.first_thread,
-    );
+    let mut threads_restored = match &bots_restored.unreadable {
+        // Read against a list that lacks them, the made bots' conversations
+        // and threads would lose their lines at the next save.
+        Some(reason) => thread_store::ThreadsRestored::unread(reason.clone()),
+        None => thread_store::restore(
+            &threads_dir,
+            &layout::desk_store(state_dir),
+            &layout::desk_store_backup(state_dir),
+            &mut stored,
+            bots_restored.list.first_thread,
+        ),
+    };
+    if threads_restored.unreadable.is_none()
+        && let Err(reason) = thread_store::rooms::restore(
+            &threads_dir,
+            &bots_restored.list,
+            &stored.selection,
+            &mut threads_restored,
+        )
+    {
+        crate::diagnostic!(
+            serde_json::json!({"component":"desk","kind":"desk.rooms_unreadable","message":reason})
+        );
+        threads_restored.unreadable = Some(reason);
+    }
     Restored {
         folder: layout::desk_dir(state_dir),
         files: layout::desk_attachments(state_dir),
@@ -1994,21 +2067,25 @@ impl DeskStore {
     }
 
     /// The last run's Desk, read before the runtime lock is taken. A file
-    /// that cannot be read starts Desk empty and says why in the log.
-    pub(crate) fn restore(&self) -> Stored {
-        match read_capped(&self.path, READ_CAP)
-            .and_then(|bytes| bytes.map(|b| decode(&b)).transpose())
-        {
-            Ok(stored) => stored.unwrap_or_default(),
-            Err(message) => {
+    /// that cannot be read is kept, says why in the log and is none, as one
+    /// that is not there is.
+    fn read(&self) -> Option<Stored> {
+        match read_or_set_aside(&self.path, READ_CAP, decode) {
+            Ok(stored) => stored,
+            Err(unread) => {
                 crate::diagnostic!(serde_json::json!({
                     "component": "desk",
                     "kind": "desk_store.restore_failed",
-                    "message": message,
+                    "message": unread.to_string(),
                 }));
-                Stored::default()
+                None
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restore(&self) -> Stored {
+        self.read().unwrap_or_default()
     }
 
     pub(crate) fn save(&self, stored: Stored) {
@@ -2105,13 +2182,17 @@ mod tests {
         );
     }
 
-    /// 1.3.0 stops supporting OpenCode: a store an earlier build wrote while
-    /// OpenCode was Desk's agent reads, with what names OpenCode left out
-    /// (the selection, the default agent, its session and choices, its
-    /// replies and the switch to it) and everything else kept, where a
-    /// whole store that failed to read would start Desk empty.
+    /// An agent's kind is the id of a definition file, which is read after
+    /// this store and can be gone the next start (mission-164): a store
+    /// naming a kind this build lists no agent for (OpenCode, which 1.3.0
+    /// stopped supporting, or an operator's file since removed) reads whole
+    /// and is written back naming it, so the agent is there again when its
+    /// file is. Only an item of a kind this build does not make (the switch
+    /// to it) is passed by, and nothing else with it.
     #[test]
-    fn a_store_naming_an_agent_desk_no_longer_speaks_with_reads_without_it() {
+    fn a_store_naming_a_kind_no_agent_is_listed_for_reads_and_writes_back_as_written() {
+        let opencode = AdapterId::named("opencode").expect("a well-formed kind");
+        assert!(!opencode.listed());
         let mut stored = Stored::default();
         stored.conversation.push(user(1, "kept"));
         stored.conversation.push(reply(2, Vec::new()));
@@ -2129,15 +2210,88 @@ mod tests {
         value["choices"]
             .as_array_mut()
             .unwrap()
-            .push(serde_json::json!(["opencode", {}]));
+            .push(serde_json::json!(["opencode", {
+                "model_config": null, "models": [], "effort_config": null, "efforts": []
+            }]));
         let items = value["conversation"]["items"].as_array_mut().unwrap();
         let mut theirs = items[1].clone();
+        theirs["id"] = 3.into();
         theirs["agent"] = "opencode".into();
-        theirs["compaction"] = serde_json::json!({"done": true});
         items.push(theirs);
         items.push(serde_json::json!({
             "kind": "switch", "id": 4, "from": "claude", "to": "opencode", "carried": "none"
         }));
+
+        let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the store reads");
+
+        assert_eq!(read.selection.agent, Some(opencode));
+        assert_eq!(read.settings.default_agent, Some(opencode));
+        assert_eq!(
+            read.sessions,
+            [
+                (AdapterId::CLAUDE, "claude-session".to_owned()),
+                (opencode, "ses_1".to_owned())
+            ]
+        );
+        assert_eq!(
+            read.choices.iter().map(|one| one.0).collect::<Vec<_>>(),
+            [opencode]
+        );
+        let agents: Vec<_> = read
+            .conversation
+            .items
+            .iter()
+            .map(|item| match item {
+                DeskItem::User { .. } => "operator",
+                DeskItem::Reply { agent, .. } => agent.as_str(),
+                other => panic!("an item the store did not hold: {other:?}"),
+            })
+            .collect();
+        assert_eq!(agents, ["operator", "claude", "opencode"]);
+
+        let written: serde_json::Value = serde_json::from_slice(&encode(&read).unwrap()).unwrap();
+        assert_eq!(written["selection"]["agent"], "opencode");
+        assert_eq!(written["settings"]["default_agent"], "opencode");
+        assert_eq!(
+            written["sessions"][1],
+            serde_json::json!(["opencode", "ses_1"])
+        );
+        assert_eq!(written["choices"][0][0], "opencode");
+        assert_eq!(written["conversation"]["items"][2]["agent"], "opencode");
+    }
+
+    /// Review round 1 of mission-164: a text that is no kind at all (a later
+    /// build's rule for an id, a hand edit) costs the store only what names
+    /// it. Read as a kind it failed the whole file, and the next save wrote
+    /// the operator's selection, settings and conversation over.
+    #[test]
+    fn a_store_naming_a_text_that_is_no_kind_leaves_only_that_out() {
+        assert!(AdapterId::named("Open Code!").is_none());
+        let mut stored = Stored::default();
+        stored.conversation.push(user(1, "kept"));
+        stored.conversation.push(reply(2, Vec::new()));
+        stored
+            .sessions
+            .push((AdapterId::CLAUDE, "claude-session".into()));
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        value["selection"]["agent"] = "Open Code!".into();
+        value["settings"]["default_agent"] = "Open Code!".into();
+        value["sessions"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(["Open Code!", "ses_1"]));
+        value["choices"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(["Open Code!", {
+                "model_config": null, "models": [], "effort_config": null, "efforts": []
+            }]));
+        let items = value["conversation"]["items"].as_array_mut().unwrap();
+        let mut theirs = items[1].clone();
+        theirs["id"] = 3.into();
+        theirs["agent"] = "Open Code!".into();
+        items.push(theirs);
 
         let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the store reads");
 
@@ -2148,9 +2302,24 @@ mod tests {
             [(AdapterId::CLAUDE, "claude-session".to_owned())]
         );
         assert!(read.choices.is_empty());
+        assert_eq!(read.conversation.items.len(), 2);
+    }
+
+    /// The sessions and choices kept per agent are bounded (the kinds are
+    /// open now): past the cap the ones written longest ago go.
+    #[test]
+    fn the_agents_a_store_keeps_a_session_of_are_capped_at_the_newest() {
+        let mut stored = Stored::default();
+        for n in 0..MAX_AGENTS_KEPT + 3 {
+            let kind = AdapterId::named(&format!("agent-{n}")).expect("a well-formed kind");
+            stored.sessions.push((kind, format!("s{n}")));
+        }
+        let read = decode(&encode(&stored).unwrap()).expect("the store reads");
+        assert_eq!(read.sessions.len(), MAX_AGENTS_KEPT);
+        assert_eq!(read.sessions[0].1, "s3");
         assert_eq!(
-            read.conversation.items,
-            [user(1, "kept"), reply(2, Vec::new())]
+            read.sessions.last().unwrap().1,
+            format!("s{}", MAX_AGENTS_KEPT + 2)
         );
     }
 
@@ -2365,6 +2534,7 @@ mod tests {
                 name: "Desk".into(),
                 profile: None,
                 thread: None,
+                proved_terminal: None,
             },
             1,
         );
@@ -2539,6 +2709,7 @@ mod tests {
             name: "release-state-session".into(),
             profile: None,
             thread: Some(1),
+            proved_terminal: None,
         };
         for folder in folders {
             let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
@@ -2645,7 +2816,22 @@ mod tests {
             attachments: Vec::new(),
             author: Default::default(),
             intent: None,
+            spoken: false,
+            call: None,
         }
+    }
+
+    #[test]
+    fn a_room_handover_bounds_utf8_and_keeps_the_latest_placed_words_and_read_address() {
+        let mut carry = super::Carry::default();
+        let latest = "가".repeat(24_000) + "끝";
+        assert!(!carry.take(&[user(8, "earlier"), user(5, &latest)]));
+        let text = carry.finish(123).unwrap();
+        assert!(text.len() <= 64 * 1024);
+        assert!(text.contains("hide thread read 123 --before 5"));
+        assert!(text.contains("partial") && text.contains("Operator: "));
+        assert!(text.ends_with("끝"));
+        assert!(!text.contains("earlier"));
     }
 
     #[test]
@@ -3101,6 +3287,10 @@ mod tests {
     /// nothing of any other update; a fact the reader adds or renames fails
     /// here before Desk alone draws it blank.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture puts native paths into a session file's JSON unescaped"
+    )]
     fn desk_keeps_every_fact_the_reader_writes_for_a_real_claude_code_record() {
         let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
         let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
@@ -3191,6 +3381,10 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         }
     }
 
@@ -3362,6 +3556,29 @@ mod tests {
         assert_eq!(kept["_meta"]["hide"]["at_ms"], 42);
     }
 
+    /// A live call keeps its shell command under `command`, whichever word
+    /// its agent's adapter sent it under, as a session's thread does
+    /// (`hide_session::calls::with_command`): the screen reads that one word.
+    #[test]
+    fn a_kept_call_keeps_its_command_line_under_command_whatever_its_agent_named_it() {
+        for input in [
+            serde_json::json!({"command": "git status", "description": "Show changes"}),
+            serde_json::json!({"cmd": "git status", "workdir": "app"}),
+            serde_json::json!({"CommandLine": "git status", "Cwd": "/p"}),
+            serde_json::json!({"command": ["git", "status"]}),
+        ] {
+            let kept = kept_call(
+                &serde_json::json!({"toolCallId": "t1", "kind": "execute", "rawInput": input}),
+                1,
+            );
+            assert_eq!(
+                kept["rawInput"],
+                serde_json::json!({"command": "git status"}),
+                "{input}"
+            );
+        }
+    }
+
     #[test]
     fn a_kept_call_stays_within_one_line_however_large_the_call_is() {
         let long = "x".repeat(100_000);
@@ -3423,6 +3640,10 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -3463,6 +3684,10 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -3503,9 +3728,15 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         let carried = conversation.carried().unwrap();
-        assert_eq!(carried, "Operator: what runs now?\nCodex: two sessions");
+        assert!(carried.contains("hide thread read 1 --before 2"));
+        assert!(carried.ends_with("Operator: what runs now?\nCodex: two sessions"));
+        assert!(carried.contains("No summary") && carried.contains("before any external action"));
     }
 
     /// A queued spawn that names a profile is stored so that Desk 1.2.4
@@ -3685,6 +3916,7 @@ mod tests {
                 refusal: None,
                 runs: Vec::new(),
                 plan_runs: Vec::new(),
+                bot: None,
             }]
         );
         // What this build writes, an older one reads past: no value it
@@ -3705,6 +3937,7 @@ mod tests {
                         refusal: None,
                         runs: Vec::new(),
                         plan_runs: Vec::new(),
+                        bot: None,
                     }],
                     ..Conversation::default()
                 },
@@ -3754,6 +3987,7 @@ mod tests {
             refusal: None,
             runs: Vec::new(),
             plan_runs: Vec::new(),
+            bot: None,
         };
         assert!(card.text_bytes() > MAX_OPTIONS * MAX_OPTION_ID_BYTES);
         let mut stored = Stored::default();
@@ -4256,6 +4490,8 @@ mod restart_tests {
             attachments: Vec::new(),
             author: Default::default(),
             intent: None,
+            spoken: false,
+            call: None,
         });
         file["conversation"] = serde_json::to_value(&kept.conversation).unwrap();
         let read = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -4274,6 +4510,8 @@ mod restart_tests {
             attachments: Vec::new(),
             author: Default::default(),
             intent: None,
+            spoken: false,
+            call: None,
         });
         let known = serde_json::json!({
             "pane_id": "p1",
@@ -4327,6 +4565,10 @@ mod restart_tests {
             intent: None,
             hotkey: None,
             turn: None,
+            spoken: false,
+            call: None,
+            placed: false,
+            handing: false,
         };
         let mut stored = Stored::default();
         stored
@@ -4364,6 +4606,10 @@ mod restart_tests {
             intent: None,
             hotkey: None,
             turn: None,
+            spoken: false,
+            call: None,
+            placed: false,
+            handing: false,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4377,6 +4623,10 @@ mod restart_tests {
             intent: None,
             hotkey: None,
             turn: None,
+            spoken: false,
+            call: None,
+            placed: false,
+            handing: false,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

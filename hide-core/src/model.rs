@@ -913,6 +913,11 @@ pub struct LookView {
     pub unseen: bool,
     /// When the agent opened it while unseen, else when it was last looked at.
     pub at_unix_ms: u64,
+    /// When an agent last opened it, seen or not, by which the phone stands
+    /// it under the reply of the turn that opened it; absent for one opened
+    /// before Hide kept the time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opened_at_unix_ms: Option<u64>,
 }
 
 /// The Views a pane's agent has open, newest first, and how many more than
@@ -923,8 +928,19 @@ pub struct LookViews {
     pub omitted: usize,
 }
 
+/// Where the conversation of a pane's agent is read, beside the session the
+/// agent reports: the account that holds it, and the background session it
+/// went on in while it is there (docs/delivery/commands.md, An agent in its
+/// background).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaneConversation {
+    pub account: hide_agent_adapter::AccountKey,
+    pub continued_in: Option<String>,
+}
+
 /// One file of a checkout's change list, as the phone shows it: a name and
-/// line counts, never a line of code (PRD mobile-companion-ui D-08).
+/// line counts. Its changed lines are a read of their own
+/// (`PreparedChanges::read_diff`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct LookChange {
     /// Relative to the checkout root.
@@ -933,6 +949,15 @@ pub struct LookChange {
     /// Absent for a file git cannot count: an untracked file or a binary.
     pub added: Option<u32>,
     pub removed: Option<u32>,
+}
+
+/// A checkout's change list as a diff View reads it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LookChanges {
+    pub files: Vec<LookChange>,
+    /// The place in `files` of the file the View was opened on; none once it
+    /// is not in the change.
+    pub opened: Option<usize>,
 }
 
 /// Where a Send stands (B21, B27, B28, B20).
@@ -1460,6 +1485,12 @@ pub struct KitSnapshot {
     /// session of the cell's column that was running when the change landed
     /// still is.
     pub store_new_session: Vec<StoreCellRef>,
+    /// The agents definition files add that the machine's record keeps
+    /// switched off (`hide_kit::KitReport::added_off`), which Hide Bot reads
+    /// on the core's own machine; a screen reads each one's switch from
+    /// `status.agent_definitions.added`.
+    #[serde(skip)]
+    pub added_off: Vec<String>,
 }
 
 /// One cell of the store's table: an item and a column of its kind.
@@ -1997,6 +2028,7 @@ impl KitSnapshot {
             profiles: None,
             store: report.store.clone(),
             store_new_session: Vec::new(),
+            added_off: report.added_off.clone(),
         };
         snapshot.judge_reinstall();
         snapshot
@@ -3595,7 +3627,10 @@ pub fn display_tab_label(
         .unwrap_or_else(|| format!("Tab {}", automatic_number.unwrap_or(number)))
 }
 
-/// Sidebar names use only the operator's name, never a pane's automatic title.
+/// Sidebar names use only the operator's name, never a pane's automatic title;
+/// `program` is what the focused pane runs in front of its shell, absent while
+/// the shell itself holds the terminal, so a tab with no agent can say what it
+/// runs (docs/ui-behavior/sidebar.md, the terminal tab line).
 fn sidebar_tab_naming<S: serde::Serializer>(
     naming: &TabNaming,
     serializer: S,
@@ -3606,14 +3641,47 @@ fn sidebar_tab_naming<S: serde::Serializer>(
         manual_name: Option<&'a str>,
         number: u32,
         named_by_operator: bool,
+        program: Option<&'a str>,
     }
     SidebarName {
         focused_pane_id: &naming.focused_pane_id,
         manual_name: naming.manual_name(),
         number: naming.number,
         named_by_operator: naming.operator_name().is_some(),
+        program: naming
+            .processes
+            .get(&naming.focused_pane_id)
+            .map(String::as_str),
     }
     .serialize(serializer)
+}
+
+#[cfg(test)]
+mod sidebar_tab_naming_tests {
+    use super::TabNaming;
+    use serde::Serialize;
+
+    #[derive(Serialize)]
+    struct Sidebar(#[serde(serialize_with = "super::sidebar_tab_naming")] TabNaming);
+
+    fn sidebar(processes: &[(&str, &str)]) -> serde_json::Value {
+        serde_json::to_value(Sidebar(TabNaming {
+            focused_pane_id: "p1".into(),
+            number: 1,
+            processes: processes
+                .iter()
+                .map(|(pane, name)| ((*pane).into(), (*name).into()))
+                .collect(),
+            ..TabNaming::default()
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tab_line_names_what_its_focused_pane_runs_and_nothing_while_the_shell_waits() {
+        assert_eq!(sidebar(&[("p1", "node"), ("p2", "vim")])["program"], "node");
+        assert!(sidebar(&[("p2", "vim")])["program"].is_null());
+    }
 }
 
 /// One agent's turn as the core makes it, in one place
@@ -3756,7 +3824,7 @@ pub enum SessionEnd {
     Error,
     /// The account's usage limit refused the turn.
     Limit,
-    /// Its program ended and its pane went with it.
+    /// Its program ended: its pane went with it, or stays as a shell.
     Exited,
 }
 
@@ -4123,6 +4191,11 @@ pub enum PaneConnectionReason {
     /// whose read reports turns. Neither Settings nor Reopen fixes it; a new
     /// session does.
     SessionUnreadable,
+    /// The agent moved its conversation to its own background session,
+    /// outside the pane (Claude Code's `/bg` or `←`), so no letter reaches
+    /// it (with-hide/hide#4066). Resuming the session in the pane brings it
+    /// back; Reopen is not offered, since the background session runs on.
+    InBackground,
 }
 
 /// What a Reopen of a not connected pane is doing.
@@ -4535,6 +4608,13 @@ pub struct TerminalPaneSnapshot {
     pub transport_last_attempt_at_unix_ms: Option<u64>,
     pub transport_exit_category: Option<String>,
     pub transport_retry_decision: String,
+    /// True while an operator-requested Retry on a failed pane is running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retrying: bool,
+    /// Reason the last operator-requested Retry on a failed pane failed,
+    /// shown on the pane itself instead of a global error banner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -5586,16 +5666,163 @@ fn serialize_interface_language<S: serde::Serializer>(
         .serialize(serializer)
 }
 
+/// One movable top-level section of the sidebar (mission-170):
+/// - `Shortcuts`: `바로가기` (Overview, Missions, Automations)
+/// - `Bots`: `봇` (Hide Bot tiles)
+/// - `List`: `목록` (Projects | Tasks switch and its list; cannot be hidden)
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarSection {
+    Shortcuts,
+    Bots,
+    List,
+}
+
+impl SidebarSection {
+    pub const ALL: [Self; 3] = [Self::Shortcuts, Self::Bots, Self::List];
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "shortcuts" => Some(Self::Shortcuts),
+            "bots" => Some(Self::Bots),
+            "list" => Some(Self::List),
+            _ => None,
+        }
+    }
+
+    /// The list block is the sidebar's purpose and can only be moved or folded,
+    /// never hidden.
+    pub fn can_hide(self) -> bool {
+        !matches!(self, Self::List)
+    }
+}
+
+/// The sidebar's per-device section layout (`ui_state.sidebar_sections`,
+/// mission-170): display order of all three sections, which sections are folded
+/// to their head row, and which sections are hidden (restorable from Settings).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SidebarSections {
+    pub order: Vec<SidebarSection>,
+    #[serde(default)]
+    pub folded: Vec<SidebarSection>,
+    #[serde(default)]
+    pub hidden: Vec<SidebarSection>,
+}
+
+impl Default for SidebarSections {
+    fn default() -> Self {
+        Self {
+            order: SidebarSection::ALL.to_vec(),
+            folded: Vec::new(),
+            hidden: Vec::new(),
+        }
+    }
+}
+
+impl SidebarSections {
+    /// Decodes a stored JSON value from `core-state.json`. Unknown section
+    /// names, duplicates, missing sections in `order`, or `"list"` in `hidden`
+    /// are repaired instead of failing the load; the returned `bool` is `true`
+    /// when anything unrecognized or invalid was dropped or repaired.
+    pub fn read_stored(value: serde_json::Value) -> Result<(Self, bool), ()> {
+        let Some(map) = value.as_object() else {
+            return Err(());
+        };
+        let mut dropped = false;
+        let mut order = Vec::new();
+        if let Some(raw) = map.get("order") {
+            let Some(items) = raw.as_array() else {
+                return Err(());
+            };
+            for item in items {
+                match item.as_str().and_then(SidebarSection::parse) {
+                    Some(section) if !order.contains(&section) => order.push(section),
+                    _ => dropped = true,
+                }
+            }
+        }
+        for section in SidebarSection::ALL {
+            if !order.contains(&section) {
+                if map.contains_key("order") {
+                    dropped = true;
+                }
+                order.push(section);
+            }
+        }
+
+        let mut folded = Vec::new();
+        if let Some(raw) = map.get("folded") {
+            let Some(items) = raw.as_array() else {
+                return Err(());
+            };
+            for item in items {
+                match item.as_str().and_then(SidebarSection::parse) {
+                    Some(section) if !folded.contains(&section) => folded.push(section),
+                    _ => dropped = true,
+                }
+            }
+        }
+
+        let mut hidden = Vec::new();
+        if let Some(raw) = map.get("hidden") {
+            let Some(items) = raw.as_array() else {
+                return Err(());
+            };
+            for item in items {
+                match item.as_str().and_then(SidebarSection::parse) {
+                    Some(section) if section.can_hide() && !hidden.contains(&section) => {
+                        hidden.push(section);
+                    }
+                    _ => dropped = true,
+                }
+            }
+        }
+
+        Ok((
+            Self {
+                order,
+                folded,
+                hidden,
+            },
+            dropped,
+        ))
+    }
+
+    pub fn set_folded(&mut self, section: SidebarSection, folded: bool) -> bool {
+        let had = self.folded.contains(&section);
+        if had == folded {
+            return false;
+        }
+        if folded {
+            self.folded.push(section);
+        } else {
+            self.folded.retain(|entry| *entry != section);
+        }
+        true
+    }
+
+    pub fn set_hidden(&mut self, section: SidebarSection, hidden: bool) -> bool {
+        let had = self.hidden.contains(&section);
+        if had == hidden {
+            return false;
+        }
+        if hidden {
+            self.hidden.push(section);
+        } else {
+            self.hidden.retain(|entry| *entry != section);
+        }
+        true
+    }
+}
+
 /// Which list the sidebar shows under its head (PRD sidebar-task-lens
-/// D-10; lane-two-columns D-20): the projects tree, every task of the rail's
-/// device, or every pull request of its projects.
+/// D-10): the projects tree or every task of the rail's device.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarLens {
     #[default]
     Projects,
     Tasks,
-    Prs,
 }
 
 impl SidebarLens {
@@ -5603,8 +5830,16 @@ impl SidebarLens {
         match value {
             "projects" => Some(Self::Projects),
             "tasks" => Some(Self::Tasks),
-            "prs" => Some(Self::Prs),
             _ => None,
+        }
+    }
+
+    /// Reads a persisted `sidebar_lens` from `core-state.json`: the retired
+    /// `"prs"` tab opens as `Tasks` as a transition path.
+    pub fn parse_stored(value: &str) -> Option<Self> {
+        match value {
+            "prs" => Some(Self::Tasks),
+            _ => Self::parse(value),
         }
     }
 
@@ -5612,7 +5847,6 @@ impl SidebarLens {
         match self {
             Self::Projects => "projects",
             Self::Tasks => "tasks",
-            Self::Prs => "prs",
         }
     }
 }
@@ -5891,10 +6125,18 @@ pub struct UiStateSnapshot {
     /// How the 태스크 list groups its tasks (D-11), kept like the lens.
     #[serde(default)]
     pub task_view: TaskView,
-    /// The one project both of the sidebar's 태스크 and PR lists show, or
-    /// every project; kept like the lens.
+    /// The one project the sidebar's 태스크 list shows, or every project; kept
+    /// like the lens.
     #[serde(default)]
     pub sidebar_project: Option<SidebarProject>,
+    /// Whether the 태스크 list keeps only rows carrying a pull request; kept
+    /// like `sidebar_project` so it survives a reload.
+    #[serde(default)]
+    pub task_pr_only: bool,
+    /// Order, folded and hidden state for the sidebar's sections (`바로가기`,
+    /// `봇`, `목록`), kept per device in `core-state.json` (mission-170).
+    #[serde(default)]
+    pub sidebar_sections: SidebarSections,
     /// Practice mode's progress, by chapter id (`practice_progress_set`):
     /// the learner's place in each onboarding chapter, kept like the lens so
     /// a relaunch resumes it. At most [`PRACTICE_CHAPTER_LIMIT`] chapters.
@@ -6142,7 +6384,8 @@ pub struct UiStateSnapshot {
     /// The places the operator has been, newest first, at most
     /// `RECENT_PLACE_LIMIT`: the order Ctrl+Tab walks outside a View area
     /// (issue 301): the terminal panes the keyboard has been in, the missions
-    /// and automations whose detail was in front, and Desk. The shell reports
+    /// and automations whose detail was in front, and each bot's room and the
+    /// threads at its right. The shell reports
     /// each visit with `place_visit`; a remote pane is held by its
     /// device-scoped id. A store written before places existed holds its
     /// panes as `recent_pane_ids`, which load as pane places.
@@ -6183,11 +6426,16 @@ pub enum RecentPlace {
     Mission { mission_id: String },
     /// An automation whose detail the automation screen showed.
     Automation { automation_id: String },
-    /// A bot's room in Desk, each its own place. An order an earlier build
-    /// wrote names no bot, which is the default bot's room.
+    /// A bot's room in Desk, each its own place, or with `thread` one of
+    /// that bot's threads at the room's right, a place of its own beside the
+    /// room (operator 2026-12-18). An order an earlier build wrote names no
+    /// bot, which is the default bot's room; a build before thread places
+    /// reads one as its bot's room, since it ignores the field.
     Desk {
         #[serde(default = "default_place_bot")]
         bot: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<u64>,
     },
 }
 
@@ -6982,6 +7230,8 @@ impl Default for UiStateSnapshot {
             sidebar_lens: SidebarLens::default(),
             task_view: TaskView::default(),
             sidebar_project: None,
+            task_pr_only: false,
+            sidebar_sections: SidebarSections::default(),
             practice: BTreeMap::new(),
             practice_invite_closed: false,
             moving_cards: Vec::new(),
@@ -9016,6 +9266,57 @@ pub struct AgentDefinitionsSnapshot {
     /// names by their own definitions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub copies: Vec<CopiedDefinitionSnapshot>,
+    /// Settings › Agents' 직접 추가 (mission-164): each agent a definition
+    /// file adds beside the catalog's, in the catalog's order, as
+    /// `runtime/agent_definitions.rs` says which are listed.
+    pub added: Vec<AddedAgentSnapshot>,
+    /// Each added agent's picture by its id, a `data:` address; one whose
+    /// file names none, or whose picture could not be used, has no entry
+    /// and is drawn with the neutral mark.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub logos: std::collections::BTreeMap<String, String>,
+    /// The names of the files 빼기 moved aside into `~/.hide/agents/removed`,
+    /// one per name, the newest first, as the last folder read found them,
+    /// each listed with 되돌리기, which outlasts a restart: at most 64,
+    /// `set_aside_total` counting them all.
+    pub set_aside: Vec<String>,
+    pub set_aside_total: usize,
+}
+
+/// One agent a definition file adds, as Settings › Agents lists it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AddedAgentSnapshot {
+    pub id: String,
+    /// Its definition's `name`.
+    pub name: String,
+    /// The operator's file's name in the agent folder; none for a file that
+    /// ships with Hide.
+    pub file: Option<String>,
+    /// That file's whole path on the core's machine, which 파일 열기 opens.
+    pub path: Option<String>,
+    /// How Hide Bot talks to it, for a file that names `[acp]`; none for
+    /// one that does not, which Hide Bot cannot talk to.
+    pub talk: Option<AddedTalkSnapshot>,
+    /// Hide Bot lists and starts it: on unless the operator switched it
+    /// off here, which the core's machine's kit record keeps
+    /// (`hide_kit::KitReport::added_off`); always on for one with no
+    /// `talk`, which has no switch.
+    pub on: bool,
+}
+
+/// How an added agent's test went: the same answer `hide agent catalog`
+/// gives in its row's `acp`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AddedTalkSnapshot {
+    /// `passed`, `failed`, `pending` or `untested`.
+    pub test: &'static str,
+    /// Why a `failed` test did not pass, in the agent's or the session's
+    /// own words; for an `untested` one, the program `program_missing`
+    /// names.
+    pub reason: Option<String>,
+    /// Why an `untested` one was not run, for the screen to word:
+    /// `bot_off`, `program_missing`, `switched_off` or `no_acp`.
+    pub cause: Option<&'static str>,
 }
 
 /// A copy (`based_on`) of a built-in agent, as the snapshot and the phone's
@@ -9032,6 +9333,8 @@ pub struct CopiedDefinitionSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RejectedDefinitionSnapshot {
     pub file: String,
+    /// The file's whole path on the core's machine, which 파일 열기 opens.
+    pub path: String,
     /// One line that starts with the file's name.
     pub reason: String,
 }
@@ -9690,6 +9993,11 @@ pub struct LastErrorSnapshot {
     /// device's home itself, which the shell asks about in its own words.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub home: bool,
+    /// The pane a terminal's failure is about, as its row names it, so a
+    /// phone tells keys typed there that did not arrive only on that pane's
+    /// screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
 }
 
 impl Snapshot {
@@ -9874,6 +10182,7 @@ pub(crate) mod overview_graph_choices;
 /// Owned copy retained by the runtime to stamp revisions by comparison, so
 /// no mutation site needs dirty-tracking discipline.
 mod rest;
+mod rest_patch;
 mod session_thread;
 mod suggestions;
 pub use access::*;
@@ -9882,7 +10191,8 @@ pub use overview_graph::{GraphSession, OverviewGraphSnapshot};
 pub use overview_graph_choices::{
     OVERVIEW_GRAPH_LIST_LIMIT, OverviewGraphChange, OverviewGraphChoices,
 };
-pub use rest::{RestSections, RestWire};
+pub use rest::{RestForm, RestSections, RestWire};
+pub use rest_patch::{RestPatch, step as rest_patch_step};
 pub use session_thread::*;
 pub use suggestions::*;
 
@@ -9951,6 +10261,10 @@ pub struct SnapshotDeltaWire<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rest_format: Option<&'static str>,
     pub rest: Option<RestWire<'a>>,
+    /// The changed rows of the long lists, for a reader that asked for them;
+    /// `rest` beside it leaves those fields out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rest_patch: Option<&'a RestPatch>,
     /// Usage-only changes never resend the navigator or unrelated UI state.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<&'a crate::usage::model::UsageSnapshot>,
@@ -10017,8 +10331,18 @@ impl<'a> SnapshotDeltaWire<'a> {
         wire.rest = payload.rest.as_deref().map(|rest| RestWire {
             rest,
             have_revision: payload.have_revision,
-            legacy: false,
+            form: RestForm::Fields,
         });
+        wire
+    }
+
+    /// The granular delta with `patch` in place of the fields it patches.
+    pub fn patched(payload: &'a SnapshotDeltaPayload, patch: Option<&'a RestPatch>) -> Self {
+        let mut wire = Self::granular(payload);
+        if let Some(rest) = &mut wire.rest {
+            rest.form = RestForm::Rows;
+        }
+        wire.rest_patch = patch;
         wire
     }
 
@@ -10030,8 +10354,9 @@ impl<'a> SnapshotDeltaWire<'a> {
             rest: payload.rest.as_deref().map(|rest| RestWire {
                 rest,
                 have_revision: 0,
-                legacy: true,
+                form: RestForm::Legacy,
             }),
+            rest_patch: None,
             usage: payload.usage.as_deref(),
             editor: payload.editor.as_deref(),
             changes: payload.changes.as_deref(),
@@ -10690,14 +11015,22 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "session_group", &session_groups);
         checked.insert("session_group");
-        let lenses = [SidebarLens::Projects, SidebarLens::Tasks, SidebarLens::Prs];
+        let lenses = [SidebarLens::Projects, SidebarLens::Tasks];
         for variant in lenses {
             match variant {
-                SidebarLens::Projects | SidebarLens::Tasks | SidebarLens::Prs => {}
+                SidebarLens::Projects | SidebarLens::Tasks => {}
             }
         }
         assert_wire(&contract, "sidebar_lens", &lenses);
         checked.insert("sidebar_lens");
+        let sidebar_sections = SidebarSection::ALL;
+        for variant in sidebar_sections {
+            match variant {
+                SidebarSection::Shortcuts | SidebarSection::Bots | SidebarSection::List => {}
+            }
+        }
+        assert_wire(&contract, "sidebar_section", &sidebar_sections);
+        checked.insert("sidebar_section");
 
         let views = [TaskView::Status, TaskView::Project];
         for variant in views {
@@ -11391,6 +11724,7 @@ mod wire_enum_tests {
             PaneConnectionReason::SetupNeeded,
             PaneConnectionReason::UpdateAgent,
             PaneConnectionReason::SessionUnreadable,
+            PaneConnectionReason::InBackground,
         ];
         for variant in reasons {
             match variant {
@@ -11398,7 +11732,8 @@ mod wire_enum_tests {
                 | PaneConnectionReason::StartedBeforeHide
                 | PaneConnectionReason::SetupNeeded
                 | PaneConnectionReason::UpdateAgent
-                | PaneConnectionReason::SessionUnreadable => {}
+                | PaneConnectionReason::SessionUnreadable
+                | PaneConnectionReason::InBackground => {}
             }
         }
         assert_wire(&contract, "pane_connection_reason", &reasons);
@@ -12860,10 +13195,13 @@ mod wire_enum_tests {
         );
         checked.insert("device_sign_in_kind");
 
+        // The kinds with a declared route, which every shipped page was
+        // built with; a kind a definition file adds is its file's id and
+        // is no part of the contract (mission-164).
         assert_wire(
             &contract,
             "desk_agent",
-            &hide_desk::AdapterId::all().collect::<Vec<_>>(),
+            &hide_desk::AdapterId::builtins().collect::<Vec<_>>(),
         );
         checked.insert("desk_agent");
         let states = [
@@ -12969,10 +13307,37 @@ mod wire_enum_tests {
                 DeskNotice::TurnFailed,
                 DeskNotice::AttachmentsGone,
                 DeskNotice::CommandLeftOut,
+                DeskNotice::RestartInRoom,
+                DeskNotice::SwitchFailed,
                 DeskNotice::HistoryGap,
+                DeskNotice::GuestJoined,
+                DeskNotice::GuestLeft,
+                DeskNotice::SeatsFull,
+                DeskNotice::BotRefused,
             ],
         );
         checked.insert("desk_notice");
+        assert_wire(
+            &contract,
+            "desk_participant_role",
+            &[
+                DeskParticipantRole::Lead,
+                DeskParticipantRole::Guest,
+                DeskParticipantRole::Caller,
+            ],
+        );
+        checked.insert("desk_participant_role");
+        assert_wire(
+            &contract,
+            "desk_bot_unreachable",
+            &[
+                DeskBotUnreachable::NotConnected,
+                DeskBotUnreachable::NotPermitted,
+                DeskBotUnreachable::UpdateNeeded,
+                DeskBotUnreachable::Gone,
+            ],
+        );
+        checked.insert("desk_bot_unreachable");
         assert_wire(
             &contract,
             "session_end",
@@ -13324,6 +13689,8 @@ mod wire_enum_tests {
             PauseReason::MachineChanged,
             PauseReason::FolderInRepository,
             PauseReason::BotDeleted,
+            PauseReason::ThreadDeleted,
+            PauseReason::Unchecked,
         ];
         for variant in pauses {
             match variant {
@@ -13334,11 +13701,37 @@ mod wire_enum_tests {
                 | PauseReason::FolderDetached
                 | PauseReason::MachineChanged
                 | PauseReason::FolderInRepository
-                | PauseReason::BotDeleted => {}
+                | PauseReason::BotDeleted
+                | PauseReason::ThreadDeleted
+                | PauseReason::Unchecked => {}
             }
         }
         assert_wire(&contract, "automation_pause_reason", &pauses);
         checked.insert("automation_pause_reason");
+
+        use crate::automations::{Notify, Outcome};
+        let notifies = [Notify::Found, Notify::Collect, Notify::Call];
+        for variant in notifies {
+            match variant {
+                Notify::Found | Notify::Collect | Notify::Call => {}
+            }
+        }
+        assert_wire(&contract, "automation_notify", &notifies);
+        checked.insert("automation_notify");
+
+        let outcomes = [
+            Outcome::Found,
+            Outcome::Nothing,
+            Outcome::Unchecked,
+            Outcome::Done,
+        ];
+        for variant in outcomes {
+            match variant {
+                Outcome::Found | Outcome::Nothing | Outcome::Unchecked | Outcome::Done => {}
+            }
+        }
+        assert_wire(&contract, "automation_outcome", &outcomes);
+        checked.insert("automation_outcome");
 
         let missed = [MissedReason::CoreOff, MissedReason::Asleep];
         for variant in missed {

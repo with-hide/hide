@@ -215,10 +215,32 @@ pub enum FileReopenResult {
     Failed(String),
 }
 
-pub fn spawn_reopen(context: LiveContext, request: ReopenRequest) -> Result<(), String> {
+fn item_starts_codex(item: &ClosedItem) -> bool {
+    match item {
+        ClosedItem::Pane { pane, .. } => pane
+            .agent
+            .as_ref()
+            .is_some_and(|agent| crate::codex_launch::needs_kit_answer(&agent.kind)),
+        ClosedItem::Tab { panes, .. } => panes.iter().any(|pane| {
+            pane.agent
+                .as_ref()
+                .is_some_and(|agent| crate::codex_launch::needs_kit_answer(&agent.kind))
+        }),
+        ClosedItem::File { .. } | ClosedItem::Draft { .. } | ClosedItem::Tree { .. } => false,
+    }
+}
+
+pub fn spawn_reopen(context: LiveContext, mut request: ReopenRequest) -> Result<(), String> {
     thread::Builder::new()
         .name("hide-core-reopen-closed".to_owned())
         .spawn(move || {
+            if item_starts_codex(&request.item) {
+                request.codex_daemon = crate::codex_launch::refresh_local(
+                    &context.runtime,
+                    "codex",
+                    request.codex_daemon,
+                );
+            }
             let node = context.node.as_ref();
             let folders = |path: &str| crate::node_access::is_directory(node, path);
             let program = |kind: &str| {

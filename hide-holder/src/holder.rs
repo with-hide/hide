@@ -702,9 +702,11 @@ impl Holder {
             let _ = child.kill();
             return Err(format!("the program's session: {error}"));
         }
-        // Started: from here a failure ends the session it started.
-        let started = Started {
+        // Started: from here a failure ends and reaps the session it started.
+        let mut started = Started {
             session: Some(session),
+            child: Some(child),
+            pair: Some(pair),
             log: log.clone(),
         };
         // The program and `running` in one write of the record: the window
@@ -724,6 +726,10 @@ impl Holder {
                 .map_err(|reason| format!("the pane's record: {reason}"))?;
         }
         let running_at = clock.begun.elapsed();
+        let pair = started
+            .pair
+            .take()
+            .expect("a started PTY pair is kept once");
         drop(pair.slave);
         let master = pair.master;
         let reader = master
@@ -733,7 +739,7 @@ impl Holder {
             .take_writer()
             .map_err(|error| format!("the PTY's input: {error}"))?;
         let master = PtyMaster(Arc::new(Mutex::new(Some(master))));
-        let session = started.keep();
+        let (session, mut child) = started.keep();
 
         let (sender, events) = mpsc::channel();
         let pane = Arc::new(Mutex::new(pane));
@@ -1501,29 +1507,55 @@ impl Holder {
 }
 
 /// A session started but not yet handed to the holder: dropped on a failed
-/// start, it ends what it started.
+/// start, it ends what it started and reaps the direct child so Unix does not
+/// leave it exiting/zombie through the whole `TREE_END_LIMIT` wait.
 struct Started {
     session: Option<Session>,
+    child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
+    pair: Option<portable_pty::PtyPair>,
     log: Log,
 }
 
 impl Started {
-    fn keep(mut self) -> Session {
-        self.session.take().expect("a started session is kept once")
+    fn keep(mut self) -> (Session, Box<dyn portable_pty::Child + Send + Sync>) {
+        (
+            self.session.take().expect("a started session is kept once"),
+            self.child.take().expect("a started child is kept once"),
+        )
     }
 }
 
 impl Drop for Started {
     fn drop(&mut self) {
+        // On Unix, closing the PTY before ending the session unblocks a child
+        // stuck in kernel ttyclose/exit (?Es) when no PTY reader has started
+        // yet. On Windows, terminate the job first so closing ConPTY cannot
+        // block on unread console output.
+        #[cfg(unix)]
+        drop(self.pair.take());
+        let reaper = self.child.take().and_then(|mut child| {
+            thread::Builder::new()
+                .name("start-cleanup-reaper".to_owned())
+                .spawn(move || {
+                    let _ = child.wait();
+                })
+                .ok()
+        });
         if let Some(mut session) = self.session.take() {
             let ended = session.end(TREE_END_LIMIT);
-            if !matches!(ended, Ok(SessionEnd::Ended)) {
+            if matches!(ended, Ok(SessionEnd::Ended)) {
+                if let Some(reaper) = reaper {
+                    let _ = reaper.join();
+                }
+            } else {
                 self.log.event(
                     "holder.start_cleanup_unconfirmed",
                     &[("end", format!("{ended:?}").into())],
                 );
             }
         }
+        #[cfg(not(unix))]
+        drop(self.pair.take());
     }
 }
 

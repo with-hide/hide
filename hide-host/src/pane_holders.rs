@@ -413,7 +413,7 @@ mod tests {
                 message: "128 holders run".to_owned(),
             })
         }
-        fn terminate(&self, pane: &str) -> Result<(), HolderError> {
+        fn terminate(&self, pane: &str) -> Result<Option<u64>, HolderError> {
             Err(HolderError::NoPane {
                 message: format!("no {pane}"),
             })

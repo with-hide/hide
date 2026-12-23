@@ -289,9 +289,11 @@ fn tool_use(block: &Value, cwd: &str, thread: &mut Thread) {
             thread.plan(todos(input));
             return;
         }
+        // The record's own folder is where its shell stood when it ran the command.
         "Bash" | "PowerShell" => Call::new(id, name, ToolKind::Execute)
             .title(text("command"))
-            .shell(HookDialect::ClaudeCode),
+            .shell(HookDialect::ClaudeCode)
+            .cwd(cwd),
         "Read" => {
             let path = text("file_path");
             Call::new(id, name, ToolKind::Read)

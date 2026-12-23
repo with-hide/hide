@@ -1,11 +1,11 @@
-import { ChevronDownIcon, ChevronUpIcon, FolderIcon, HouseIcon, RepeatIcon, WaypointsIcon, XIcon } from "lucide-react";
+import type { TFunction } from "i18next";
+import { ChevronDownIcon, ChevronUpIcon, FolderIcon, HouseIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Actions } from "./actions";
 import { useInterfaceTranslation } from "./i18n/client";
 import { statusText } from "./agentStatus";
 import type { MessageKey } from "./i18n/catalogs";
-import type { TFunction } from "i18next";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
@@ -13,6 +13,7 @@ import { Toast, TOAST_INFO_MS } from "./components/ui/toast";
 import { Input } from "./components/ui/input";
 import { useShellStore } from "./store";
 import { editorTabFor, type SessionThreadFindSection } from "./snapshot";
+import { threadFindCount } from "./threadView";
 import { focusTerminal } from "./terminals";
 import { keyboardOwner } from "./viewFocus";
 import { useUiStore, type Cycle } from "./ui";
@@ -26,6 +27,7 @@ import type { SurfaceKind } from "./recent";
 import { commandLabel } from "./shortcutLabels";
 import { displayMark } from "./ViewAreas";
 import { AgentMark } from "./AgentMark";
+import { AutomationIcon } from "./components/automation-mark";
 import { BotFace, HideBotFace } from "./components/bot-mark";
 import { agentProductName } from "./agentAdapters";
 import { closeScope, closeSheet, stopWorkCopy, subtreeTitle, type StopWork, type Subtree } from "./close";
@@ -61,8 +63,11 @@ function cycleDetail(detail: CycleDetail, t: TFunction<"translation">): string {
     case "automation":
       return detail.unseen > 0 ? `${t("automationScreen.title")} · ${t("automationScreen.rowHint", { count: detail.unseen })}` : t("automationScreen.title");
     case "desk":
-      // Under the bot's name, what it is, so the row keeps its two lines as every other row does.
-      return detail.unread ? t("desk.list.unread") : t("desk.name");
+      // Under the bot's name, what it is, so the row keeps its two lines as every other row does; under a thread's
+      // title, its bot, as its row in ⌘K names it.
+      if (detail.opens) return detail.opens;
+      if (detail.unread) return t("desk.list.unread");
+      return detail.thread ? t("shell.recentThread", { bot: detail.bot?.name ?? t("desk.name") }) : t("desk.name");
     case "view":
       return t(SURFACE_LABEL[detail.surface]);
     case "text":
@@ -124,7 +129,7 @@ export function CycleOverlay() {
   );
 }
 
-/** What a row's `data-cycle-row` names: the surface, the pane, the mission, the automation or the bot room it brings forward, else its key. */
+/** What a row's `data-cycle-row` names: the surface, the pane, the mission, the automation, the bot room or its thread it brings forward, else its key. */
 function cycleRowId(item: CycleItem): string {
   switch (item.target.kind) {
     case "surface":
@@ -136,6 +141,8 @@ function cycleRowId(item: CycleItem): string {
     case "automation":
       return item.target.automationId;
     case "desk":
+      return item.target.thread === null ? `desk:${item.target.bot}` : `desk:${item.target.bot}:${item.target.thread}`;
+    case "bot":
       return `desk:${item.target.bot}`;
     case "thread": {
       const { item: one } = item.target;
@@ -167,7 +174,7 @@ function KindMark({ item, title }: { item: CycleItem; title: string }) {
   if (item.kind === "project") return <FolderIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "main") return <HouseIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "mission") return <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
-  if (item.kind === "automation") return <RepeatIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
+  if (item.kind === "automation") return <AutomationIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "desk") return item.detail.kind === "desk" && item.detail.bot ? <BotFace bot={item.detail.bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />;
   return displayMark({ kind: item.kind, label: title });
 }
@@ -666,19 +673,5 @@ export function AgentCloseNotice({ actions }: { actions: Actions }) {
       {item.message}
     </Toast>
   );
-}
-
-/**
- * What a conversation's find bar counts for `term`: `찾는 중` while the core reads the record, why it stopped short, or
- * the hit shown of all it found (`+` when the record holds more than was searched); nothing before the term is searched,
- * nor while the find section is another conversation's (`ours`).
- */
-function threadFindCount(find: SessionThreadFindSection | null, ours: (find: SessionThreadFindSection) => boolean, term: string, t: TFunction): string {
-  if (!find || !ours(find) || find.term !== term || term.trim() === "") return "";
-  if (find.searching) return t("shell.findSearching");
-  const count = `${find.index}/${find.total}${find.truncated ? "+" : ""}`;
-  if (find.unavailable_reason === "record_changed") return t("shell.findRecordChanged");
-  if (find.unavailable_reason) return `${count} · ${t("shell.findUnavailable")}`;
-  return count;
 }
 

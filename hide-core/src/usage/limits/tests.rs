@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 const CAPTURED_AT: u64 = 1_789_632_300;
 /// 2026-11-06T10:12:25Z, when the endpoint answer fixture was captured.
 const CLAUDE_API_CAPTURED_AT: u64 = 1_793_959_945;
+/// 2026-12-16T02:50:44Z, when agy 1.5.31's `/usage` answer was captured.
+const AGY_1_5_31_CAPTURED_AT: u64 = 1_797_389_444;
 /// What the node sends when the endpoint read failed and `/usage` answered.
 fn claude_text(text: &str, now_s: u64) -> Result<LimitReading, Cause> {
     parse(
@@ -46,10 +48,18 @@ fn every_declared_source_has_samples_covering_its_declared_windows() {
                     CAPTURED_AT,
                 ),
             ],
-            LimitSource::AntigravityUsage => vec![(
-                include_str!("../../../tests/fixtures/usage/antigravity/usage-1.4.0.json").into(),
-                1_792_100_000,
-            )],
+            LimitSource::AntigravityUsage => vec![
+                (
+                    include_str!("../../../tests/fixtures/usage/antigravity/usage-1.4.0.json")
+                        .into(),
+                    1_792_100_000,
+                ),
+                (
+                    include_str!("../../../tests/fixtures/usage/antigravity/usage-1.5.31.json")
+                        .into(),
+                    AGY_1_5_31_CAPTURED_AT,
+                ),
+            ],
         };
         let readings: Vec<_> = samples
             .iter()
@@ -149,6 +159,80 @@ fn captured_claude_session_and_weekly_lines_share_one_read() {
             label: "Fable".into()
         }
     );
+}
+/// Claude Code 2.1.352 and later print `day <n> of 7` between the percent and
+/// the reset of the all-models line, and nothing there on a model's line.
+#[test]
+fn a_captured_weekly_line_with_a_day_count_reads_as_the_model_line_beside_it() {
+    let frame: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/claude-usage/usage-2.1.353.json"
+    ))
+    .unwrap();
+    let reading = claude_text(frame["result"].as_str().unwrap(), CAPTURED_AT).unwrap();
+    // 2026-09-21T08:00:00Z
+    let open = |used_percent| WindowOutcome::Open {
+        used_percent,
+        resets_at_s: 1_789_977_600,
+    };
+    assert_eq!(outcome(&reading, WindowKind::Weekly), &open(24.0));
+    assert_eq!(reading.windows.last().unwrap().outcome, open(5.0));
+    assert_eq!(
+        outcome(&reading, WindowKind::FiveHour),
+        &WindowOutcome::NotOffered
+    );
+}
+#[test]
+fn a_usage_line_keeps_its_percent_and_reset_beside_any_other_segment() {
+    let unreadable = WindowOutcome::Unreadable {
+        cause: Cause::FormatChanged,
+    };
+    let open = WindowOutcome::Open {
+        used_percent: 24.0,
+        resets_at_s: 1_790_222_400,
+    };
+    let reset = "resets Sep 24 at 1pm (Asia/Seoul)";
+    for (printed, expected) in [
+        (format!("24% used · day 4 of 7 · {reset}"), &open),
+        (format!("24% used · {reset} · day 4 of 7"), &open),
+        (format!("76% left · one · two · {reset} · three"), &open),
+        (format!("24% used · {reset} · 2 resets left"), &open),
+        // No percent, no reset, or two that disagree is never guessed.
+        (format!("day 4 of 7 · {reset}"), &unreadable),
+        (format!("240% used · day 4 of 7 · {reset}"), &unreadable),
+        ("24% used · day 4 of 7".into(), &unreadable),
+        ("24% used · day 4 of 7 · resets soon".into(), &unreadable),
+        (
+            format!("24% used · {reset} · resets Sep 25 at 1pm (Asia/Seoul)"),
+            &unreadable,
+        ),
+        // A session at zero has not started, unless its reset is there in
+        // words this parser does not know.
+        ("0% used · hour 1 of 5".into(), &WindowOutcome::NotStarted),
+        ("0% used · next reset at 9pm".into(), &unreadable),
+        ("0% used · resets".into(), &unreadable),
+        (
+            "0% used · Resets Sep 24 at 1pm (Asia/Seoul)".into(),
+            &unreadable,
+        ),
+    ] {
+        let read = claude_text(
+            &format!("Current session: {printed}\nCurrent week (Fable): 5% used · {reset}"),
+            CAPTURED_AT,
+        )
+        .unwrap();
+        assert_eq!(outcome(&read, WindowKind::FiveHour), expected, "{printed}");
+        if expected == &WindowOutcome::NotStarted {
+            continue;
+        }
+        let read = claude_text(
+            &format!(
+                "Current week (all models): {printed}\nCurrent week (Fable): 5% used · {reset}"
+            ),
+            CAPTURED_AT,
+        )
+        .unwrap();
+        assert_eq!(outcome(&read, WindowKind::Weekly), expected, "{printed}");
+    }
 }
 #[test]
 fn a_partial_format_change_drops_only_that_window() {
@@ -363,6 +447,56 @@ fn agys_gemini_bucket_is_the_weekly_window_and_other_groups_are_scoped() {
             0
         ),
         Err(Cause::FormatChanged)
+    );
+}
+#[test]
+fn agys_gemini_five_hour_bucket_is_the_five_hour_window_and_an_unspent_group_reads_like_claudes() {
+    let reading = parse(
+        LimitSource::AntigravityUsage,
+        include_str!("../../../tests/fixtures/usage/antigravity/usage-1.5.31.json"),
+        AGY_1_5_31_CAPTURED_AT,
+    )
+    .unwrap();
+    // 2026-12-16T07:50:44Z, five hours after the capture: nothing spent yet.
+    assert_eq!(
+        outcome(&reading, WindowKind::FiveHour),
+        &WindowOutcome::Open {
+            used_percent: 0.0,
+            resets_at_s: 1_797_407_444
+        }
+    );
+    // 2026-12-20T00:01:24Z, with 40.05% of the week left.
+    let WindowOutcome::Open {
+        used_percent,
+        resets_at_s: 1_797_724_884,
+    } = outcome(&reading, WindowKind::Weekly)
+    else {
+        panic!("{reading:?}");
+    };
+    assert!((used_percent - 59.95).abs() < 0.01, "{used_percent}");
+    let scoped: Vec<_> = reading
+        .windows
+        .iter()
+        .filter(|w| w.scope != Scope::All)
+        .map(|w| (w.kind, &w.scope, &w.outcome))
+        .collect();
+    // Nothing spent and no reset: a five-hour window has not started and a
+    // weekly one is unreadable, as Claude Code's and Codex CLI's are.
+    let group = Scope::Model {
+        label: "Claude and GPT models".into(),
+    };
+    assert_eq!(
+        scoped,
+        [
+            (WindowKind::FiveHour, &group, &WindowOutcome::NotStarted),
+            (
+                WindowKind::Weekly,
+                &group,
+                &WindowOutcome::Unreadable {
+                    cause: Cause::FormatChanged
+                }
+            ),
+        ]
     );
 }
 #[test]

@@ -43,7 +43,9 @@ export async function startEngine(): Promise<EngineServer> {
  * same fixed prompt.
  */
 function startOwnEngine(): EngineServer {
-  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hide-e2e-own-")));
+  // `/tmp` as the desktop fixture's: the daemon reads a test-only setting only under a HOME there, and macOS's own temporary
+  // folder is another (`hide_kit::layout::fixture_home`).
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "hide-e2e-own-")));
   const after: (() => void)[] = [];
   let stopped = false;
   const { stop } = ownUntilWorkerExit(() => {

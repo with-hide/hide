@@ -95,7 +95,7 @@ impl Holds {
                 hold: *self.letters.get(&letter.id)?,
                 since_unix_ms: letter.created_at_unix_ms,
                 notice: false,
-                ringable: letter.attempts() < BELLS && !letter.handed,
+                ringable: letter.attempts() < BELLS,
             })
         });
         let notices = self.notices.values().map(|notice| Item {
@@ -259,7 +259,9 @@ pub(crate) fn held_for(hold: Hold) -> Option<HeldFor> {
         | Hold::Letter
         | Hold::ComposerUnread
         | Hold::Rides
-        | Hold::Queued => None,
+        | Hold::Queued
+        | Hold::Background
+        | Hold::OwedConfirmations => None,
     }
 }
 

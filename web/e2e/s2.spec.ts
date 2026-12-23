@@ -507,8 +507,9 @@ test("the shortcut sheet marks the moved chords and ⌘F reaches the agent's own
     // and so is the sidebar's Projects | Tasks switch (sidebar-task-lens D-19, D-32),
     // the pane's Show task steps (hide-plan B7), the Memory tool's toggle, Next and Previous tab,
     // Conversation ⇄ terminal is available with Desk off too (pane-conversation-toggle B10).
-    // The four directional terminal focus commands are listed too.
-    await expect(page.locator("[data-shortcut]")).toHaveCount(67);
+    // The four directional terminal focus commands are listed too, and Dictate, which a message box answers (mission-167).
+    await expect(page.locator("[data-shortcut]")).toHaveCount(68);
+    await expect(page.locator('[data-shortcut="voice_input"]')).toContainText("Message box only");
     // Pair view's ⌘. (PRD lane-desk-pair-view B18) is a row of its own.
     await expect(page.locator('[data-shortcut="pair_view"]')).toHaveCount(1);
     await expect(page.locator('[data-shortcut="desk_terminal"]')).toHaveCount(1);
@@ -619,6 +620,8 @@ test("starting a terminal in a sixth tab keeps the four retained tabs, and two r
         shown.push(tab);
         await expect.poll(() => attachedPanes(page)).toEqual(lastFiveShown(shown, tabPanes));
         await expect.poll(() => liveTerminals(page)).toEqual(lastFiveShown(shown, tabPanes));
+        // The text is the engine's own frame's, not the last screen the window kept (`terminal-last-screen.spec.ts`).
+        await expect(page.locator("[data-last-screen]")).toHaveCount(0);
         for (const paneId of tabPanes.get(tab)!) {
           if (typed.has(paneId)) await expect.poll(() => paneText(page, paneId)).toContain(typed.get(paneId)!);
         }

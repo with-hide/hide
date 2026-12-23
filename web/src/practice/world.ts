@@ -8,7 +8,7 @@ import type { DeskThreadCall } from "../deskThreadCall";
 import type { NodeUsage } from "../generated/hided-ws";
 import type { PhoneAsk } from "../mobile/protocol";
 import type { SentAttachment } from "../deskComposer";
-import type { ComposerFile, FileNotice } from "../mobile/uploads";
+import type { DrawnFile, FileNotice } from "../mobile/uploads";
 import type { Notice } from "../notices";
 import type { AccessSection, AgentRow, AutomationsSection, ChangesSnapshot, DeskJobsSection, DeskMentions, DeskSection, DeskThreadsSection, EditorSnapshot, LinkPanel, MemorySection, SessionRecordSection, SessionWorkSearch, SnapshotRest, SuggestionsSection } from "../snapshot";
 import type { PairingResult, PairingView } from "../pairing";
@@ -86,7 +86,7 @@ export type PracticePhoneScreen = {
    * may be sent. Its `+` comes to the world as `practice_phone_attach`, a file's `×` as `practice_phone_remove` (`{ id }`) and the
    * send as `practice_phone_send`. A world without one draws no bar.
    */
-  reply?: { text: string; files: ComposerFile[]; notice: FileNotice | null; sendable: boolean };
+  reply?: { text: string; files: DrawnFile[]; notice: FileNotice | null; sendable: boolean };
   /** The files over an operator's message, by its place in `said` (Doop 09). */
   attached?: Record<number, SentAttachment[]>;
 };

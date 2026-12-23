@@ -119,38 +119,57 @@ enum EndState {
 enum Holder {
     /// Being started: its socket may not listen yet.
     Starting,
+    /// A start attempt did not leave a running holder: waiting attaches fail
+    /// immediately instead of waiting out the start deadline.
+    Failed {
+        reason: String,
+    },
     Running {
         socket: PathBuf,
         end: EndState,
     },
 }
 
+/// Outcome of looking up a pane's holder socket, waiting while it is starting.
+#[derive(Debug, Eq, PartialEq)]
+enum SocketLookup {
+    Running(PathBuf),
+    None,
+    Failed(String),
+    TimedOut(String),
+}
+
 impl Known {
     /// The socket of `pane`'s holder, waiting until `deadline` for a start
     /// under way: a pane is drawn, and its view attaches, while its holder
     /// starts (the core's own engine answers a new tab or split first), and
-    /// that attach is the holder's to answer. `None` for a pane no holder
-    /// runs or starts before the core's own engine owns every pane; once it
-    /// does, the node waits for even an unseen pane, since the layout may be
-    /// drawn before its start is registered. A deadline is a holder failure.
-    fn socket_once_started(
-        &self,
-        pane: &str,
-        deadline: Instant,
-    ) -> Result<Option<PathBuf>, String> {
+    /// that attach is the holder's to answer. `SocketLookup::None` for a pane
+    /// no holder runs or starts before the core's own engine owns every pane;
+    /// once it does, the node waits for an unseen pane, since the layout may
+    /// be drawn before its start is registered, while a pane whose start
+    /// already failed returns [`SocketLookup::Failed`] at once without waiting
+    /// out `deadline`.
+    fn socket_once_started(&self, pane: &str, deadline: Instant) -> SocketLookup {
         let mut panes = self.lock();
         loop {
             match panes.get(pane) {
-                Some(Holder::Running { socket, .. }) => return Ok(Some(socket.clone())),
-                None if !self.owns_every_pane.load(Ordering::Acquire) => return Ok(None),
+                Some(Holder::Running { socket, .. }) => {
+                    return SocketLookup::Running(socket.clone());
+                }
+                Some(Holder::Failed { reason }) => {
+                    return SocketLookup::Failed(reason.clone());
+                }
+                None if !self.owns_every_pane.load(Ordering::Acquire) => {
+                    return SocketLookup::None;
+                }
                 None => {}
                 Some(Holder::Starting) => {}
             }
-            let left = deadline
-                .checked_duration_since(Instant::now())
-                .ok_or_else(|| {
-                    format!("Pane {pane}'s holder did not become ready before the start deadline")
-                })?;
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return SocketLookup::TimedOut(format!(
+                    "Pane {pane}'s holder did not become ready before the start deadline"
+                ));
+            };
             panes = self
                 .settled
                 .wait_timeout(panes, left)
@@ -167,23 +186,34 @@ impl Known {
     /// Whether a holder of `pane` is registered here: one that runs, or one
     /// being started, whether or not the holders own every pane.
     fn holds(&self, pane: &str) -> bool {
-        self.lock().contains_key(pane)
+        matches!(
+            self.lock().get(pane),
+            Some(Holder::Starting | Holder::Running { .. })
+        )
     }
 
     /// A start of `pane`'s holder begins; a pane that already runs keeps
-    /// its socket, since a start asked again answers it.
+    /// its socket, since a start asked again answers it. Any earlier failed
+    /// state is replaced so waiters block on the fresh start.
     fn starting(&self, pane: &str) {
-        self.lock()
-            .entry(pane.to_owned())
-            .or_insert(Holder::Starting);
+        let mut panes = self.lock();
+        if !matches!(panes.get(pane), Some(Holder::Running { .. })) {
+            panes.insert(pane.to_owned(), Holder::Starting);
+        }
     }
 
-    /// A start of `pane` that left nothing running ends: an open waiting on
-    /// it goes on without it.
-    fn not_started(&self, pane: &str) {
+    /// A start of `pane` that left nothing running ends: any open waiting on
+    /// it fails immediately with `reason` instead of waiting out the start
+    /// deadline, while a holder already running is untouched.
+    fn not_started(&self, pane: &str, reason: impl Into<String>) {
         let mut panes = self.lock();
-        if matches!(panes.get(pane), Some(Holder::Starting)) {
-            panes.remove(pane);
+        if !matches!(panes.get(pane), Some(Holder::Running { .. })) {
+            panes.insert(
+                pane.to_owned(),
+                Holder::Failed {
+                    reason: reason.into(),
+                },
+            );
         }
         drop(panes);
         self.settled.notify_all();
@@ -386,18 +416,23 @@ impl Attacher for PaneAttacher {
         size: Option<GridSize>,
     ) -> Result<Transport, OpenFailure> {
         let deadline = Instant::now() + hide_kit::panes::START_LIMIT;
-        match self
-            .known
-            .socket_once_started(pane_id, deadline)
-            .map_err(OpenFailure::retried)?
-        {
-            Some(socket) => open_watched(pane_id, &socket, size, Some(Arc::clone(&self.ends)))
-                .inspect_err(|failure| {
-                    if failure.category == "holder_unreachable" {
-                        self.known.tell_unreachable(pane_id);
-                    }
-                }),
-            None => Err(OpenFailure::retried(format!(
+        match self.known.socket_once_started(pane_id, deadline) {
+            SocketLookup::Running(socket) => {
+                open_watched(pane_id, &socket, size, Some(Arc::clone(&self.ends))).inspect_err(
+                    |failure| {
+                        if failure.category == "holder_unreachable" {
+                            self.known.tell_unreachable(pane_id);
+                        }
+                    },
+                )
+            }
+            SocketLookup::Failed(reason) => Err(OpenFailure {
+                category: "holder_start_failed",
+                message: format!("Pane {pane_id}'s holder did not start: {reason}"),
+                retried: false,
+            }),
+            SocketLookup::TimedOut(message) => Err(OpenFailure::retried(message)),
+            SocketLookup::None => Err(OpenFailure::retried(format!(
                 "Pane {pane_id} has no holder on this node"
             ))),
         }
@@ -987,17 +1022,22 @@ impl Holders {
         intent: &HolderIntent,
         previous: Option<u64>,
     ) -> Result<HolderReservation, StartRefusal> {
-        self.panes
-            .reserve(
-                guard,
-                &holder_pane(&intent.pane),
-                &intent.digest,
-                &intent.cwd,
-                previous,
-            )
-            .map(|record| HolderReservation {
+        self.known.starting(&intent.pane);
+        match self.panes.reserve(
+            guard,
+            &holder_pane(&intent.pane),
+            &intent.digest,
+            &intent.cwd,
+            previous,
+        ) {
+            Ok(record) => Ok(HolderReservation {
                 incarnation: record.incarnation,
-            })
+            }),
+            Err(refusal) => {
+                self.known.not_started(&intent.pane, refusal.to_string());
+                Err(refusal)
+            }
+        }
     }
 
     pub fn start_reserved(
@@ -1376,13 +1416,13 @@ impl Holders {
         let started = match started {
             Ok(started) => started,
             Err(refusal) => {
-                self.known.not_started(pane);
+                self.known.not_started(pane, refusal.to_string());
                 return Err(refusal);
             }
         };
         let (Started::Started(record) | Started::Existing(record)) = &started;
-        if record.end.is_some() {
-            self.known.not_started(pane);
+        if let Some(end) = &record.end {
+            self.known.not_started(pane, end.reason.name());
             self.report_ended(pane, record);
             return Ok(started);
         }
@@ -1606,19 +1646,23 @@ impl Holders {
         let mut alive = Vec::new();
         let mut waiting = Vec::new();
         let mut recoverable = Vec::new();
+        let mut exited = Vec::new();
         // A record is named by its holder id; the service, the reports and
         // the core name the pane by its own id.
         for (holder, judgment) in judged {
             let pane = core_pane(&holder);
-            let interrupted = match &judgment {
-                Judgment::Recoverable(record) | Judgment::Unconfirmed(record, _) => Some(record),
-                Judgment::Ended(record) if !finished(record.end.as_ref().map(|end| end.reason)) => {
-                    Some(record)
+            let replaceable = match &judgment {
+                Judgment::Recoverable(record) | Judgment::Unconfirmed(record, _) => {
+                    Some((record, &mut recoverable))
                 }
+                Judgment::Ended(record) if !finished(record.end.as_ref().map(|end| end.reason)) => {
+                    Some((record, &mut recoverable))
+                }
+                Judgment::Ended(record) if exited_unasked(record) => Some((record, &mut exited)),
                 _ => None,
             };
-            if let Some(record) = interrupted {
-                recoverable.push(RecoverablePane {
+            if let Some((record, list)) = replaceable {
+                list.push(RecoverablePane {
                     pane: pane.clone(),
                     cwd: record.reservation.as_ref().map(|intent| intent.cwd.clone()),
                     incarnation: record.incarnation,
@@ -1719,6 +1763,7 @@ impl Holders {
             // Told when asked (`LocalPanes`), since the owner numbers on.
             last_request: 0,
             closed: panes(closed),
+            exited,
             ended: panes(ended),
             present,
             recoverable,
@@ -1910,6 +1955,19 @@ fn finished(reason: Option<EndReason>) -> bool {
     )
 }
 
+/// Whether the program of a finished pane ended with no node asking for it:
+/// its holder writes `program_exited`, or that some of what it left outlived
+/// it, which a close can leave too, and then the record's intent is cancelled.
+fn exited_unasked(record: &PaneRecord) -> bool {
+    !record.cancelled()
+        && record.end.as_ref().is_some_and(|end| {
+            matches!(
+                end.reason,
+                EndReason::ProgramExited | EndReason::TreeEndUnconfirmed
+            )
+        })
+}
+
 /// Whether `record` names a holder that runs its pane now: the state a
 /// renewal ends a holder from, and the one a close that never took the pane
 /// leaves.
@@ -1975,7 +2033,10 @@ mod tests {
         // While the start runs the open waits, out to its deadline.
         let began = Instant::now();
         let wait = Duration::from_millis(30);
-        assert!(known.socket_once_started("w1:p2", began + wait).is_err());
+        assert!(matches!(
+            known.socket_once_started("w1:p2", began + wait),
+            SocketLookup::TimedOut(_)
+        ));
         assert!(
             began.elapsed() >= wait,
             "the lookup did not wait for the start"
@@ -1987,7 +2048,10 @@ mod tests {
                 known.socket_once_started("w1:p2", Instant::now() + Duration::from_secs(10))
             });
             known.insert("w1:p2", socket.clone());
-            assert_eq!(waiting.join().unwrap().unwrap(), Some(socket.clone()));
+            assert_eq!(
+                waiting.join().unwrap(),
+                SocketLookup::Running(socket.clone())
+            );
         });
         // No holder listens there, so the open itself fails, at the holder.
         assert!(attacher.open_transport("w1:p2", size).is_err());
@@ -1995,8 +2059,11 @@ mod tests {
         known.starting("w1:p3");
         thread::scope(|scope| {
             let open = scope.spawn(|| attacher.open_transport("w1:p3", size));
-            known.not_started("w1:p3");
-            assert!(open.join().unwrap().is_err());
+            known.not_started("w1:p3", "holder failed to start");
+            let err = open.join().unwrap().err().expect("failed start errors");
+            assert_eq!(err.category, "holder_start_failed");
+            assert!(!err.retried);
+            assert!(err.message.contains("holder failed to start"));
         });
         assert!(!attacher.keeps_own_size("w1:p3"));
 
@@ -2005,6 +2072,53 @@ mod tests {
             .err()
             .expect("a pane no holder runs is refused");
         assert!(refused.retried, "{}", refused.message);
+    }
+
+    #[test]
+    fn a_failed_holder_start_fails_attach_immediately_even_when_holders_own_every_pane() {
+        let known = Arc::new(Known::default());
+        known.owns_every_pane.store(true, Ordering::Release);
+        let attacher = PaneAttacher {
+            known: Arc::clone(&known),
+            ends: Arc::default(),
+        };
+        let size = Some(GridSize { rows: 24, cols: 80 });
+        let missing = tempfile::tempdir().unwrap();
+
+        known.starting("w1:p3");
+        known.not_started("w1:p3", "the records' lock was held for 5 s");
+        assert!(!attacher.holds("w1:p3"));
+
+        // Must fail immediately without waiting out START_LIMIT (10 s).
+        let began = Instant::now();
+        let err = attacher
+            .open_transport("w1:p3", size)
+            .err()
+            .expect("a failed pane must not attach");
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "attach waited {:?} on a failed holder",
+            began.elapsed()
+        );
+        assert_eq!(err.category, "holder_start_failed");
+        assert!(!err.retried);
+        assert!(err.message.contains("the records' lock was held for 5 s"));
+
+        // A retry calls `starting` again, replacing `Failed` so waiters block
+        // until the fresh holder is inserted.
+        known.starting("w1:p3");
+        assert!(attacher.holds("w1:p3"));
+        let socket = missing.path().join("w1_p3.sock");
+        thread::scope(|scope| {
+            let waiting = scope.spawn(|| {
+                known.socket_once_started("w1:p3", Instant::now() + Duration::from_secs(10))
+            });
+            known.insert("w1:p3", socket.clone());
+            assert_eq!(
+                waiting.join().unwrap(),
+                SocketLookup::Running(socket.clone())
+            );
+        });
     }
 
     /// An open that cannot reach a holder tells whoever asked, and fails as it
@@ -2039,12 +2153,15 @@ mod tests {
     fn an_unregistered_pane_of_the_only_engine_fails_at_its_deadline() {
         let known = Known::default();
         assert_eq!(
-            known.socket_once_started("w1:p1", Instant::now()).unwrap(),
-            None
+            known.socket_once_started("w1:p1", Instant::now()),
+            SocketLookup::None
         );
         known.owns_every_pane.store(true, Ordering::Release);
         assert!(known.contains("w1:p1"));
-        assert!(known.socket_once_started("w1:p1", Instant::now()).is_err());
+        assert!(matches!(
+            known.socket_once_started("w1:p1", Instant::now()),
+            SocketLookup::TimedOut(_)
+        ));
         assert!(
             known.lock().is_empty(),
             "a waiting attach retains no pane entry"

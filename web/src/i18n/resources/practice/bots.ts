@@ -1,14 +1,18 @@
 import type { Catalog, Catalogs } from "../../schema";
 
-// Flow 8's words (`practice/chapters/bots.ts`).
+// Flow 15's words (`practice/chapters/bots.ts`).
 
 const en = {
-  "practice.bots.title": "Bot connections",
+  "practice.bots.title": "Connect outside tools",
   "practice.bots.summary": "Connect an outside AI to one bot from its overview",
+  "practice.bots.open.quest": "Find talk from outside",
+  "practice.bots.open.kick": "Bot overview",
+  "practice.bots.open.title": "Talk from outside gathers here",
+  "practice.bots.open.text": "What outside AIs say to this bot stays apart from your conversation with it, under **Talk from outside** in its overview.",
   "practice.bots.create.quest": "Open Connect",
-  "practice.bots.create.kick": "Bot overview",
+  "practice.bots.create.kick": "Outside talks",
   "practice.bots.create.title": "Connect an AI to this bot",
-  "practice.bots.create.text": "Under **From elsewhere**, press **Connect**.",
+  "practice.bots.create.text": "Press **Connect** at the foot.",
   "practice.bots.name.quest": "Name it",
   "practice.bots.name.kick": "The name",
   "practice.bots.name.title": "The name the AI uses in Hide",
@@ -32,16 +36,20 @@ const en = {
   "practice.bots.waits.text": "The practice AI will join in a moment.",
   "practice.bots.joined.kick": "Connected",
   "practice.bots.joined.title": "The AI is connected",
-  "practice.bots.joined.text": "The connection now appears in the bot overview. To end it, choose **Disconnect** from **⋯**.",
+  "practice.bots.joined.text": "The connection now stands here by its name. To end it, choose **Disconnect** from **⋯**.",
 };
 
 const ko = {
-  "practice.bots.title": "봇 연결",
+  "practice.bots.title": "외부 도구 연결",
   "practice.bots.summary": "봇 개요에서 외부 AI를 봇 하나에 연결해요",
+  "practice.bots.open.quest": "바깥에서 온 대화 찾기",
+  "practice.bots.open.kick": "봇 개요",
+  "practice.bots.open.title": "밖에서 온 말이 모이는 곳이에요",
+  "practice.bots.open.text": "밖의 AI가 건 말은 나와 봇의 대화에 섞이지 않고, 개요의 **바깥에서 온 대화**에 모여요.",
   "practice.bots.create.quest": "연결하기 열기",
-  "practice.bots.create.kick": "봇 개요",
+  "practice.bots.create.kick": "외부 대화",
   "practice.bots.create.title": "이 봇에 외부 AI를 연결해요",
-  "practice.bots.create.text": "**다른 곳에서 온 대화**에서 **＋ 연결하기**를 누르세요.",
+  "practice.bots.create.text": "맨 아래 **＋ 연결하기**를 누르세요.",
   "practice.bots.name.quest": "이름 정하기",
   "practice.bots.name.kick": "이름",
   "practice.bots.name.title": "AI가 Hide에서 쓰는 이름",
@@ -65,16 +73,20 @@ const ko = {
   "practice.bots.waits.text": "잠시 후 연습용 AI가 연결돼요.",
   "practice.bots.joined.kick": "연결됨",
   "practice.bots.joined.title": "AI가 연결됐어요",
-  "practice.bots.joined.text": "봇 개요에 연결 이름이 나타났어요. 연결을 끊으려면 **⋯**에서 **끊기**를 누르세요.",
+  "practice.bots.joined.text": "여기에 연결 이름이 나타났어요. 연결을 끊으려면 이름 옆 **⋯**에서 **끊기**를 누르세요.",
 } satisfies Catalog<typeof en>;
 
 const zhCN = {
-  "practice.bots.title": "机器人连接",
+  "practice.bots.title": "连接外部工具",
   "practice.bots.summary": "从机器人概览将外部 AI 连接到一个机器人",
+  "practice.bots.open.quest": "找到来自外部的对话",
+  "practice.bots.open.kick": "机器人概览",
+  "practice.bots.open.title": "来自外部的话汇集在这里",
+  "practice.bots.open.text": "外部 AI 对此机器人说的话，不会混入你和机器人的对话，而是汇集在概览的**来自外部的对话**里。",
   "practice.bots.create.quest": "打开连接窗口",
-  "practice.bots.create.kick": "机器人概览",
+  "practice.bots.create.kick": "外部对话",
   "practice.bots.create.title": "将外部 AI 连接到此机器人",
-  "practice.bots.create.text": "在**来自别处的对话**中按**连接**。",
+  "practice.bots.create.text": "请按最下方的**连接**。",
   "practice.bots.name.quest": "起名字",
   "practice.bots.name.kick": "名称",
   "practice.bots.name.title": "AI 在 Hide 里使用的名称",
@@ -98,16 +110,20 @@ const zhCN = {
   "practice.bots.waits.text": "练习用 AI 即将连接。",
   "practice.bots.joined.kick": "已连接",
   "practice.bots.joined.title": "AI 已连接",
-  "practice.bots.joined.text": "连接名称已出现在机器人概览中。要断开连接，请在 **⋯** 中选择**断开连接**。",
+  "practice.bots.joined.text": "连接名称已出现在这里。要断开连接，请在名称旁的 **⋯** 中选择**断开连接**。",
 } satisfies Catalog<typeof en>;
 
 const ja = {
-  "practice.bots.title": "ボット接続",
+  "practice.bots.title": "外部ツールとつなぐ",
   "practice.bots.summary": "ボットの概要から外部 AI を 1 つのボットに接続します",
+  "practice.bots.open.quest": "外からの会話を探す",
+  "practice.bots.open.kick": "ボットの概要",
+  "practice.bots.open.title": "外部から届いた会話が集まります",
+  "practice.bots.open.text": "外部の AI からの話は、自分とボットの会話には混ざらず、概要の**外からの会話**に集まります。",
   "practice.bots.create.quest": "接続画面を開く",
-  "practice.bots.create.kick": "ボットの概要",
+  "practice.bots.create.kick": "外部の会話",
   "practice.bots.create.title": "このボットに外部 AI を接続します",
-  "practice.bots.create.text": "**ほかから来た会話**の**接続**を押します。",
+  "practice.bots.create.text": "一番下の**接続**を押します。",
   "practice.bots.name.quest": "名前を決める",
   "practice.bots.name.kick": "名前",
   "practice.bots.name.title": "AI が Hide で使う名前",
@@ -131,7 +147,7 @@ const ja = {
   "practice.bots.waits.text": "まもなく練習用 AI が接続します。",
   "practice.bots.joined.kick": "接続済み",
   "practice.bots.joined.title": "AI が接続しました",
-  "practice.bots.joined.text": "ボットの概要に接続名が表示されました。接続を終了するには **⋯** から**切断**を選びます。",
+  "practice.bots.joined.text": "ここに接続名が表示されました。接続を終了するには、名前の横の **⋯** から**切断**を選びます。",
 } satisfies Catalog<typeof en>;
 
 export default { en, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof en>;

@@ -7,9 +7,10 @@
 // removing stay with an agent. How a schedule and a next run read is
 // `automationWords.ts`, shared with the desktop.
 
-import { ClockIcon, Loader2Icon } from "lucide-react";
+import { quietPause } from "../autoCard";
+import { Loader2Icon } from "lucide-react";
 import { LookLine } from "../automationMarks";
-import { isOnce, nextRun, nextRunText, pauseReasonText, scheduleText, scheduleWithDate } from "../automationWords";
+import { nextRun, nextRunText, pauseReasonText, scheduleText, scheduleWithDate } from "../automationWords";
 import { AutomationMark } from "../components/automation-mark";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
@@ -23,7 +24,7 @@ import { BotFace } from "./BotFace";
 import { asksOf, looksOf } from "./gather";
 import { DeviceTag } from "./parts";
 import { noticeText, ownMark, type GroupId, type PhoneAutomation } from "./protocol";
-import { automationOf, openAutomation, usePhone } from "./store";
+import { automationOf, openAutomation, outOfReach, usePhone } from "./store";
 
 /** The schedule line's colour by what it says: a run going, a stop a person must fix, or the plain schedule. */
 const LINE_TONE = { working: "text-status-working", warning: "text-warning", quiet: "text-muted-foreground" } as const;
@@ -31,8 +32,8 @@ const LINE_TONE = { working: "text-status-working", warning: "text-warning", qui
 /**
  * The schedule as it reads and what comes next, the whole line in the state's colour (B3, B25, Doop 15): `· 도는 중` while a run
  * goes, `· <why> · 고치고` for what a person fixes, `· 멈춤` for the operator's own pause, else when it runs next in the
- * computer's zone, which the page says as `다음 <when>` (`page`). A once automation leads with the clock and its own date,
- * `◷ 12-02(수) 09:00 · 한 번`, which already says when it runs; once done it says `· 끝남` (mission-104 S-5).
+ * computer's zone, which the page says as `다음 <when>` (`page`). A once automation leads with its own date,
+ * `12-02(수) 09:00 · 한 번`, which already says when it runs; once done it says `· 끝남` (mission-104 S-5).
  */
 export function ScheduleLine({ automation, page = false, className }: { automation: PhoneAutomation; page?: boolean; className?: string }) {
   const { t, i18n } = useInterfaceTranslation();
@@ -43,14 +44,13 @@ export function ScheduleLine({ automation, page = false, className }: { automati
   const when = nextRunText(automation, Date.now(), zone, language, t);
   const once = automation.schedule.kind === "once";
   const after = next.kind === "running" ? when
-    : paused ? (paused.reason === "operator" ? pauseReasonText(paused.reason, t) : t("mobile.automations.ask", { reason: pauseReasonText(paused.reason, t) }))
+    : paused ? (quietPause(paused.reason) ? pauseReasonText(paused.reason, t) : t("mobile.automations.ask", { reason: pauseReasonText(paused.reason, t) }))
       : once && next.kind === "at" ? null
         : page && next.kind === "at" ? t("mobile.automations.nextAt", { when }) : when;
-  const tone = next.kind === "running" ? "working" : paused && paused.reason !== "operator" ? "warning" : "quiet";
+  const tone = next.kind === "running" ? "working" : paused && !quietPause(paused.reason) ? "warning" : "quiet";
   return (
-    <span className={cn("break-keep text-body", (once || automation.bot !== undefined) && "inline-flex flex-wrap items-center gap-xxs", LINE_TONE[tone], className)} data-phone-automation-next={next.kind} data-phone-automation-paused={paused?.reason} data-phone-automation-tone={tone} data-phone-automation-once={once ? "true" : undefined}>
+    <span className={cn("break-keep text-body", automation.bot !== undefined && "inline-flex flex-wrap items-center gap-xxs", LINE_TONE[tone], className)} data-phone-automation-next={next.kind} data-phone-automation-paused={paused?.reason} data-phone-automation-tone={tone} data-phone-automation-once={once ? "true" : undefined}>
       {automation.bot !== undefined ? <AutomationBot bot={automation.bot} /> : null}
-      {once ? <ClockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-automation-once" /> : null}
       <span>
         {once ? scheduleWithDate(automation.schedule, language, t) : scheduleText(automation.schedule, language, t)}
         {after === null ? null : <>{" · "}{after}</>}
@@ -91,7 +91,7 @@ function RowNotice({ id }: { id: string }) {
 export function AutomationAskRows({ ids, computer }: { ids: readonly string[]; computer?: string }) {
   const { t } = useInterfaceTranslation();
   const automations = usePhone((s) => s.automations);
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const asking = asksOf(automations ?? [], ids).flatMap((ask) => {
     const automation = automationOf(automations, ask.id);
     return automation?.paused ? [{ automation, paused: automation.paused }] : [];
@@ -105,8 +105,8 @@ export function AutomationAskRows({ ids, computer }: { ids: readonly string[]; c
           {/* One line of 내 차례 on the desktop's row (`SidebarAutomationAskRow`): the turn mark and the automation's mark, the name,
               then `자동화 <why> · 고치고`, the computer's letters, and [다시 켜기] at the right. */}
           <div className="pointer-events-none relative flex items-start gap-sm">
-            <AutomationAskBody name={automation.name} once={isOnce(automation)} reason={paused.reason} computer={computer} />
-            <span className="my-xxs flex shrink-0"><ResumeButton automation={automation} connected={connected} /></span>
+            <AutomationAskBody name={automation.name} reason={paused.reason} computer={computer} />
+            <span className="my-xxs flex shrink-0"><ResumeButton automation={automation} away={away} /></span>
           </div>
           <RowNotice id={automation.id} />
         </li>
@@ -153,12 +153,12 @@ export function PhoneLookLine({ automation }: { automation: Pick<PhoneAutomation
  * mark and the automation's mark, its name, `자동화 <why> · 고치고` on line two, and the computer's letters on line three while the
  * list mixes computers; the gathered view draws other computers' with it.
  */
-export function AutomationAskBody({ name, once, reason, computer }: { name: string; once: boolean; reason: NonNullable<PhoneAutomation["paused"]>["reason"]; computer?: string }) {
+export function AutomationAskBody({ name, reason, computer }: { name: string; reason: NonNullable<PhoneAutomation["paused"]>["reason"]; computer?: string }) {
   const { t } = useInterfaceTranslation();
   return (
     <SessionRowBody
       size="phone"
-      mark={<><StatusMark mark="turn" /><AutomationMark kind={once ? "once" : "repeat"} /></>}
+      mark={<><StatusMark mark="turn" /><AutomationMark /></>}
       head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{name}</span>}
       detail={
         <span className="min-w-0 break-keep">
@@ -173,14 +173,14 @@ export function AutomationAskBody({ name, once, reason, computer }: { name: stri
 }
 
 /**
- * A once automation whose run ended, on the desktop's row part (as `SidebarAutomationLookRow`): the group's mark and the clock,
+ * A once automation whose run ended, on the desktop's row part (as `SidebarAutomationLookRow`): the group's mark and the bolt,
  * its name, and how the run ended where a session's project stands, after the computer's letters.
  */
 export function AutomationLookBody({ name, group, automation, computer }: { name: string; group: GroupId; automation: Pick<PhoneAutomation, "look_run" | "records">; computer?: string }) {
   return (
     <SessionRowBody
       size="phone"
-      mark={<><StatusMark mark={ownMark(group)} /><AutomationMark kind="once" /></>}
+      mark={<><StatusMark mark={ownMark(group)} /><AutomationMark /></>}
       head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{name}</span>}
       foot={<>
         {computer ? <DeviceTag label={computer} computer /> : null}
@@ -191,7 +191,7 @@ export function AutomationLookBody({ name, group, automation, computer }: { name
 }
 
 /** [▶ 다시 켜기] in words, as the desktop's screen draws it, so it is not read as [지금 실행] (B25). */
-function ResumeButton({ automation, connected }: { automation: PhoneAutomation; connected: boolean }) {
+function ResumeButton({ automation, away }: { automation: PhoneAutomation; away: boolean }) {
   const { t } = useInterfaceTranslation();
   const pending = usePhone((s) => s.automationPending);
   const waiting = pending?.id === automation.id && pending.action === "resume";
@@ -199,7 +199,7 @@ function ResumeButton({ automation, connected }: { automation: PhoneAutomation; 
     <Button
       variant="secondary"
       className="pointer-events-auto min-h-(--size-touch-target) shrink-0 text-body"
-      disabled={!connected || pending !== null}
+      disabled={away || pending !== null}
       data-phone-automation-press="resume"
       onClick={() => pressAutomation(automation.id, "resume")}
     >

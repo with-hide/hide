@@ -83,7 +83,7 @@ jobs:
         timeout-minutes: 5
         env:
           HIDE_AGY_BINARY: ${{ steps.agy.outputs.agy }}
-        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'test(=agy_binary::the_real_agy_loads_hide_s_hook_block)' --run-ignored only --no-capture
+        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'test(=agy_binary::the_real_agy_loads_hide_s_hook_block)' --run-ignored only --success-output immediate --test-threads 1
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
         # Flaky tests); the App's token reads this run and files them. A run

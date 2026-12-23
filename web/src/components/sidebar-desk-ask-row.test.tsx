@@ -6,7 +6,7 @@ import { createActions } from "../actions";
 import { SCENE_BOTS } from "../gallery/botFixtures";
 import { clientI18n } from "../i18n/translator";
 import { deskReads, type DeskAsk, type DeskThreadLine } from "../ownAsks";
-import type { DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection, Mission, SnapshotRest } from "../snapshot";
+import type { Automation, DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection, Mission, SnapshotRest } from "../snapshot";
 import { missionsAsking } from "../../test/notices";
 import { useShellStore } from "../store";
 import { SidebarDeskAskRow, SidebarDeskThreadRow } from "./sidebar-desk-ask-row";
@@ -51,6 +51,18 @@ it("wears the asking bot's face, says what it asks on line two and names no bot 
   expect(lines()).toEqual(["서명 키를 새로 만들까요?"]);
 });
 
+// PRD bot-other-device, frames 3 and 5: a bot of another device wears its own face, which the window's bots do not hold,
+// and a third line names it with its device.
+it("wears another device's bot's face and names it with its device on a third line", async () => {
+  const lines = () => [...document.querySelectorAll("[data-session-row-detail], [data-session-row-foot]")].map((line) => line.textContent);
+  const device_bot = { id: "core:mini:bot:b2", device_id: "mini", device: "맥미니", name: "빌드", look: { animal: "penguin" as const, color: "teal" as const } };
+  await render({ ...ask("hide"), asker: device_bot.id, device_bot, ask: { kind: "approval", card: "command" } }, []);
+  expect(document.querySelector('[data-bot-face="penguin:teal"]')).not.toBeNull();
+  expect(lines()).toEqual(["맥미니에서 할 일을 허락해 주세요", "빌드 · 맥미니"]);
+  await render({ ...ask("hide"), asker: device_bot.id, device_bot, lost: { at_unix_ms: 1 } }, []);
+  expect(lines()).toEqual(["하던 일이 멈췄어요 · 다시 시킬까요?", "빌드 · 맥미니"]);
+});
+
 // Operator 2026-12-03: a bot's line in 내 차례 is the operator's turn to answer it, so its press opens the thread with
 // the keyboard asked for in the reply box.
 it("opens its thread asking for the reply box's keyboard", async () => {
@@ -61,7 +73,7 @@ it("opens its thread asking for the reply box's keyboard", async () => {
     root.render(<TooltipProvider><ul><SidebarDeskAskRow ask={ask()} inset="0" actions={actions} /></ul></TooltipProvider>);
   });
   await act(async () => document.querySelector<HTMLElement>("[data-desk-ask-open='7']")!.click());
-  expect(opened).toHaveBeenCalledWith(7, undefined, { reply: true });
+  expect(opened).toHaveBeenCalledWith(7);
 });
 
 const threadRowOf = (unread: boolean): DeskThreadRow => ({ number: 7, opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: 1, agent: "claude", title: "1.3.1 서명 확인해 줘", text: "1.3.1 서명 확인해 줘", text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, state: "asking", wait: null, unread, mark: "turn", mark_read: !unread, blocked: null, rev: 1 });
@@ -82,7 +94,7 @@ it("opens the thread's one menu on a right-click, whose 읽음으로 표시 read
   const sent: { kind: string; payload: unknown }[] = [];
   await renderLine(ask("b2"), threadsWith(threadRowOf(true)), {}, (event) => { sent.push(event); return true; });
   await act(async () => { document.body.querySelector("[data-desk-ask-context='7']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-  expect(menuItems()).toEqual(["open", "read", "unread (off)", "quote", "reference", "copy", "stop (off)", "cancel (off)", "delete"]);
+  expect(menuItems()).toEqual(["open", "repeat", "read", "unread (off)", "quote", "reference", "copy", "stop (off)", "cancel (off)", "delete"]);
   await act(async () => document.body.querySelector<HTMLElement>("[data-menu-item='read']")!.click());
   expect(sent.filter((event) => event.kind === "desk_thread_seen").map((event) => event.payload)).toEqual([{ thread: 7 }]);
 });
@@ -96,7 +108,7 @@ it("draws the 태스크 row's time slot, and rests read with the turn mark dimme
   expect(document.querySelector("[data-desk-ask-rest='true'] [data-mark='turn']")?.getAttribute("data-mark-read")).toBe("true");
   expect(document.querySelector("[data-desk-ask-line]")?.className).toContain("text-muted-foreground");
   await act(async () => { document.body.querySelector("[data-desk-ask-context='7']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-  expect(menuItems().slice(1, 3)).toEqual(["read (off)", "unread"]);
+  expect(menuItems().slice(2, 4)).toEqual(["read (off)", "unread"]);
   await act(async () => document.body.querySelector<HTMLElement>("[data-menu-item='unread']")!.click());
   expect(sent.filter((event) => event.kind === "desk_thread_seen").map((event) => event.payload)).toEqual([{ thread: 7, unread: true }]);
 });
@@ -182,7 +194,29 @@ it("opens the View at once on the thread's desk from its chip, and the thread's 
   expect(sent.filter((event) => event.kind === "desk_view_open").map((event) => event.payload)).toEqual([{ kind: "output", device_id: "local", checkout: "/work/lecture", id: "v1", thread: 7 }]);
   opened.mockClear();
   await act(async () => document.querySelector<HTMLElement>("[data-desk-read-open='7']")!.click());
-  expect(opened).toHaveBeenCalledWith(7, undefined, { reply: true });
+  expect(opened).toHaveBeenCalledWith(7);
+});
+
+// Operator 2026-12-23: a thread an automation keeps, repeating or once, wears the bolt on its bot's face at work, to read and
+// when it asks, so it reads apart from work the operator asked for, whose face stays bare.
+it("marks the bot's face of a thread an automation keeps, whatever the thread does, and no other thread's", async () => {
+  const wakes = (thread: number, schedule: Automation["schedule"]) => ({ id: `a${thread}`, name: "수강생 알림", schedule, next_run_at_unix_ms: 1, thread: { number: thread, bot: "b2", state: "done" } }) as Automation;
+  const rows = async (...items: Automation[]) => {
+    await act(async () => {
+      useShellStore.setState({ desk: { bots: SCENE_BOTS, settings: { enabled: true } } as DeskSection, deskJobs: jobsWith([]), automations: { items, unseen: 0 } });
+      const line = { ...read, row: { ...finished, state: "thinking" as const, mark: "going" as const } };
+      root.render(<TooltipProvider><ul>
+        <SidebarDeskThreadRow line={line} work inset="0" actions={createActions(() => true)} />
+        <SidebarDeskThreadRow line={read} inset="0" actions={createActions(() => true)} />
+        <SidebarDeskAskRow ask={ask("b2")} inset="0" actions={createActions(() => true)} />
+      </ul></TooltipProvider>);
+    });
+    expect(document.querySelectorAll('[data-bot-face="penguin:teal"]')).toHaveLength(3);
+    return ["[data-desk-work]", "[data-desk-read]", "[data-desk-ask]"].map((row) => document.querySelector(`${row} [data-automation-face]`) !== null);
+  };
+  expect(await rows(wakes(7, { kind: "every_hours", hours: 1, time: "00:00" }))).toEqual([true, true, true]);
+  expect(await rows(wakes(7, { kind: "once", date: "2026-12-24", time: "09:00" }))).toEqual([true, true, true]);
+  expect(await rows(wakes(8, { kind: "daily", time: "09:00" }))).toEqual([false, false, false]);
 });
 
 // mission-147 (operator decision 2026-12-11): a mission a thread started has no row of its own; the thread's row stands for
@@ -212,7 +246,7 @@ it("wears a chip for each mission it stands for, edged while one waits on the op
   expect(map).toHaveBeenCalledWith("mission-2");
   expect(opened).not.toHaveBeenCalled();
   await act(async () => document.querySelector<HTMLElement>("[data-desk-work-open='7']")!.click());
-  expect(opened).toHaveBeenCalledWith(7, undefined, { reply: true });
+  expect(opened).toHaveBeenCalledWith(7);
 });
 
 it("wears the chips on the thread's 내 차례 line too, and none on a thread that stands for no mission", async () => {
@@ -239,4 +273,21 @@ it("lists a hotkey conversation's answer as a line to read and opens that conver
   expect(document.querySelector("[data-desk-read='12'] [data-session-row-head]")?.textContent).toContain("#12 캘린더에 넣기");
   await act(async () => document.querySelector<HTMLElement>("[data-desk-read='12'] button, [data-desk-read='12'] [role='button']")!.click());
   expect(opened.mock.calls[0]?.[0]).toBe(12);
+});
+
+// Operator 2026-12-18: talked to in its room, the bot is at work, its conversation one row of 작업 중 under the bot's
+// name alone, since the conversation has no number for people; a press opens the room.
+it("names a bot's room conversation at work by the bot alone and opens the room from it", async () => {
+  const room: DeskThreadRow = { ...threadRowOf(false), number: 4503599627370496, source: "conversation", title: "호봇", state: "thinking", mark: "going" };
+  const actions = createActions(() => true);
+  const opened = vi.spyOn(actions, "openDeskThread").mockImplementation(() => undefined);
+  await act(async () => {
+    useShellStore.setState({ desk: { bots: SCENE_BOTS, settings: { enabled: true } } as DeskSection, deskJobs: jobsWith([]) });
+    root.render(<TooltipProvider><ul><SidebarDeskThreadRow line={{ thread: room.number, row: room, since_unix_ms: Date.now(), device_id: "local" }} work inset="0" actions={actions} /></ul></TooltipProvider>);
+  });
+  const title = document.querySelector(`[data-desk-work='${room.number}'] [data-session-row-head]`)?.textContent ?? "";
+  expect(title).toContain("호봇");
+  expect(title).not.toContain(`#${room.number}`);
+  await act(async () => document.querySelector<HTMLElement>(`[data-desk-work-open='${room.number}']`)!.click());
+  expect(opened).toHaveBeenCalledWith(room.number);
 });

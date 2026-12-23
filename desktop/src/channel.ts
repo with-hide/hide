@@ -136,6 +136,10 @@ export const APP_NOTES_FORGET_CHANNEL = "hide:app-notes-forget";
 export const ASK_HOTKEY_GET_CHANNEL = "hide:ask-hotkey-get";
 export const ASK_HOTKEY_CHANNEL = "hide:ask-hotkey";
 export const ASK_HOTKEY_SET_CHANNEL = "hide:ask-hotkey-set";
+export const ASK_HOTKEY_CHOOSE_CHANNEL = "hide:ask-hotkey-choose";
+export const ASK_HOTKEY_PAUSE_CHANNEL = "hide:ask-hotkey-pause";
+/** A Hide & Peek conversation open in the main window, continued in the small window (`작은 창에서 이어가기`). */
+export const ASK_HOTKEY_CONTINUE_CHANNEL = "hide:ask-hotkey-continue";
 
 /**
  * What each released version brought (docs/UI_BEHAVIOR.md, What's new and
@@ -230,20 +234,41 @@ export const REMOTE_PAIRED_CHANNEL = "hide:remote-paired";
 /**
  * Ask with a hotkey's small window (`web/src/hostAsk.ts`): the pick's state,
  * main -> renderer on every change and once more when the page asks
- * (`ASK_GET_CHANNEL`); that it drew a press, the first typing of one, the page's end of the pick after it sent, its close,
- * the height its content needs and its ask for Hide's own window, renderer -> main. The main process hears
- * them only from the small window's own top frame on the daemon origin.
+ * (`ASK_GET_CHANNEL`); that it drew a press, the page's end of the pick after it sent, its close, its fold into the desk Hide,
+ * the height its content needs, `앱 붙이기` turning picking on or off, its ask for Hide's own window, a press on its handle
+ * or an edge beginning and ending, whether its conversation works or asks now, and a path its conversation names, probed
+ * or handed to the system, renderer -> main. The main process hears them only from the small window's own top frame on the
+ * daemon origin.
  */
 export const ASK_UPDATE_CHANNEL = "hide-ask:update";
 export const ASK_GET_CHANNEL = "hide-ask:get";
 export const ASK_END_PICKING_CHANNEL = "hide-ask:end-picking";
+export const ASK_PICK_CHANNEL = "hide-ask:pick";
 export const ASK_CLOSE_CHANNEL = "hide-ask:close";
+export const ASK_FOLD_CHANNEL = "hide-ask:fold";
 export const ASK_HEIGHT_CHANNEL = "hide-ask:height";
 export const ASK_OPEN_HIDE_CHANNEL = "hide-ask:open-hide";
 export const ASK_OPEN_SETTINGS_CHANNEL = "hide-ask:open-settings";
 export const ASK_CARD_CHANNEL = "hide-ask:card";
 export const ASK_DRAWN_CHANNEL = "hide-ask:drawn";
-export const ASK_TYPED_CHANNEL = "hide-ask:typed";
+export const ASK_MOVE_CHANNEL = "hide-ask:move";
+export const ASK_RESIZE_CHANNEL = "hide-ask:resize";
+export const ASK_ACTIVITY_CHANNEL = "hide-ask:activity";
+/** The host tells the small window which Hide & Peek conversation to show, one the main window asked it to continue. */
+export const ASK_CONTINUE_CHANNEL = "hide-ask:continue";
+export const ASK_PROBE_PATHS_CHANNEL = "hide-ask:probe-paths";
+export const ASK_OPEN_PATH_CHANNEL = "hide-ask:open-path";
+
+/**
+ * The desk Hide (`desktop/static/desk-hide.html`): its pose, its bubble and where its eyes look, main -> renderer; where
+ * its body and bubble stand in its window, a press on it beginning and ending, its bubble's action and a right press for
+ * its menu, renderer -> main.
+ */
+export const DESK_HIDE_STATE_CHANNEL = "hide-desk-hide:state";
+export const DESK_HIDE_CARD_CHANNEL = "hide-desk-hide:card";
+export const DESK_HIDE_PRESS_CHANNEL = "hide-desk-hide:press";
+export const DESK_HIDE_BUBBLE_CHANNEL = "hide-desk-hide:bubble";
+export const DESK_HIDE_MENU_CHANNEL = "hide-desk-hide:menu";
 
 /**
  * The screen mini (`web/src/ask/hostMini.ts`, mission-156 takeover): what it
@@ -258,6 +283,7 @@ export const MINI_SETTLE_CHANNEL = "hide-mini:settle";
 export const MINI_STOP_CHANNEL = "hide-mini:stop";
 export const MINI_CARD_CHANNEL = "hide-mini:card";
 export const MINI_EXPAND_CHANNEL = "hide-mini:expand";
+export const MINI_SMALL_CHANNEL = "hide-mini:small";
 export const MINI_SHOWN_CHANNEL = "hide-mini:shown";
 
 /**
@@ -267,3 +293,34 @@ export const MINI_SHOWN_CHANNEL = "hide-mini:shown";
  */
 export const PICK_STATE_CHANNEL = "hide-pick:state";
 export const PICK_POINTER_CHANNEL = "hide-pick:pointer";
+
+/**
+ * On-device live speech while dictating or talking (macOS, docs/ui-behavior/voice-input.md):
+ * each desktop web surface (main shell, Hide & Peek small window, remote screen) uses its own
+ * channel prefix gated by that surface's origin and frame guard.
+ */
+export type LiveSpeechChannels = {
+  prewarm: string;
+  start: string;
+  audio: string;
+  confirm: string;
+  reset: string;
+  stop: string;
+  event: string;
+};
+
+export function liveSpeechChannels(prefix: "hide" | "hide-ask" | "hide-remote"): LiveSpeechChannels {
+  return {
+    prewarm: `${prefix}:live-speech-prewarm`,
+    start: `${prefix}:live-speech-start`,
+    audio: `${prefix}:live-speech-audio`,
+    confirm: `${prefix}:live-speech-confirm`,
+    reset: `${prefix}:live-speech-reset`,
+    stop: `${prefix}:live-speech-stop`,
+    event: `${prefix}:live-speech-event`,
+  };
+}
+
+export const LIVE_SPEECH_CHANNELS = liveSpeechChannels("hide");
+export const ASK_LIVE_SPEECH_CHANNELS = liveSpeechChannels("hide-ask");
+export const REMOTE_LIVE_SPEECH_CHANNELS = liveSpeechChannels("hide-remote");

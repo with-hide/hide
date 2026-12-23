@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from "react";
 import type { Actions } from "./actions";
 import { AgentMark } from "./AgentMark";
 import { AGENT_ADAPTERS } from "./agentAdapters";
-import { UsageWindows } from "./components/usage";
+import { UsageWindows } from "./components/usage-windows";
 import { UsageHistory } from "./components/usage-history";
 import { useInterfaceTranslation } from "./i18n/client";
 import { requireInterfaceLanguage } from "./i18n/locale";

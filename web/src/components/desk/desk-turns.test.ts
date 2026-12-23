@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeskItem, DeskTurnLine } from "../../desk";
-import { deskItemRow, deskRows, type DeskRow, type DeskTurnSource, windowRows } from "./desk-turns";
+import { deskItemRow, deskRows, type DeskRow, type DeskTurnSource } from "./desk-turns";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
@@ -27,15 +27,18 @@ function shape(rows: readonly DeskRow[]): string[] {
         return ["end"];
       case "cut":
         return [`cut:${row.source.cut}`];
+      case "trail":
+        return [`trail${row.open ? ":open" : ""}`];
       case "compaction":
         return ["compaction"];
       case "turn_end":
-        return [`turn_end:${row.source.end?.reason}:${row.source.end?.worked_ms}:${row.steps.length}`];
+        return [`turn_end:${row.source.end?.reason}:${row.source.end?.worked_ms}`];
     }
   });
 }
 
-const closed = { open: new Set<string>(), working: false };
+// The steps of a finished reply, read unfolded; how they fold is told on its own below.
+const closed = { open: new Set<string>(), working: false, fold: false };
 
 describe("deskRows", () => {
   it("draws a reply's words led apart by the calls between them, and a session it started where it started it, not again at its own place", () => {
@@ -117,12 +120,15 @@ describe("deskRows", () => {
     expect(shape(deskRows([reply(1, "", [], { compactions: [{ at: 0, before: 0, at_ms: 1 }] })], null, closed).rows)).toEqual(["compaction", "end"]);
   });
 
-  it("opens a run the operator unfolded under its gray line", () => {
+  it("opens a run the operator unfolded in place, its calls drawn by its own list", () => {
     const items = [reply(1, "끝.", [call(0, "a"), call(0, "b")])];
     const first = deskRows(items, null, closed).rows[0];
     if (first?.kind !== "segment") throw new Error("no segment");
     const key = first.segment.rows[0]!.key;
-    expect(shape(deskRows(items, null, { open: new Set([key]), working: false }).rows)).toEqual(["run:2", "work", "work", "text:끝."]);
+    const opened = deskRows(items, null, { open: new Set([key]), working: false, fold: false }).rows;
+    expect(shape(opened)).toEqual(["run:2", "text:끝."]);
+    const run = opened[0]?.kind === "segment" ? opened[0].segment.rows[0] : null;
+    expect(run?.kind === "run" && run.open).toBe(true);
   });
 
   it("puts the call running now under the owl while the turn works, out of its gray line", () => {
@@ -146,11 +152,11 @@ describe("deskRows", () => {
 
   // Where a turn was stopped (operator 2026-12-06): one end line after the turn, with the reason and how long it worked
   // as the core wrote them on the reply, and the turn's calls to unfold, whether or not it had words (review S3, O4).
-  it("ends a stopped reply with one turn-end line from the end the core wrote, holding the turn's calls", () => {
+  it("ends a stopped reply with one turn-end line from the end the core wrote", () => {
     const post: DeskItem = { kind: "user", id: 1, text: "봐 줘", at_ms: 1_000, mentions: [] };
     const stop = { state: "stopped" as const, end: { reason: "interrupted" as const, worked_ms: 3_000 } };
-    expect(shape(deskRows([post, reply(2, "", [], stop)], null, closed).rows)).toEqual(["item:user", "turn_end:interrupted:3000:0"]);
-    expect(shape(deskRows([post, reply(2, "보고 있어요.", [call(0, "a")], { ...stop, end: { reason: "exited", worked_ms: 60_000 } })], null, closed).rows)).toEqual(["item:user", "run:1", "text:보고 있어요.", "turn_end:exited:60000:1"]);
+    expect(shape(deskRows([post, reply(2, "", [], stop)], null, closed).rows)).toEqual(["item:user", "turn_end:interrupted:3000"]);
+    expect(shape(deskRows([post, reply(2, "보고 있어요.", [call(0, "a")], { ...stop, end: { reason: "exited", worked_ms: 60_000 } })], null, closed).rows)).toEqual(["item:user", "run:1", "text:보고 있어요.", "turn_end:exited:60000"]);
     // A stopped reply with no end (a size cap cut it, or it was kept before the core wrote one) draws no end line and
     // no guessed time, whatever post stands above it.
     expect(shape(deskRows([post, reply(2, "다 했어요", [], { state: "stopped" })], null, closed).rows)).toEqual(["item:user", "text:다 했어요"]);
@@ -176,23 +182,42 @@ describe("deskItemRow", () => {
   });
 });
 
-// Mission-156 round 2 (Doop 리디자인 ②): the small ask window draws messages, and leaves the steps to Hide's own window.
-describe("windowRows", () => {
-  const drawn = (items: DeskItem[], live: DeskTurnSource | null, working = false) => shape(windowRows(deskRows(items, live, { open: new Set(), working }).rows));
-
-  it("keeps the messages and what needs the operator, and leaves out calls, letters and started sessions", () => {
-    const words = "먼저 볼게요.";
-    const items = [user(1), job(2, "plan"), handed(3), approval(4), reply(5, `${words}\n\n시작했어요.`, [call(bytes(words), "a"), { kind: "item", at: bytes(words), id: 2 }, { kind: "item", at: bytes(words), id: 3 }, { kind: "item", at: bytes(words), id: 4 }])];
-    expect(drawn(items, null)).toEqual(["item:user", "text:먼저 볼게요.", "item:approval", "text:시작했어요."]);
+// Doop frame dqk_SRhC8M ③ (operator 2026-12-18): a finished reply's steps, the items that came inside it among them, fold
+// into one line over its answer, which counts them and opens to them; a reply that only ran one run keeps that run.
+describe("a finished reply's one line", () => {
+  const at = bytes("앞 말. ");
+  const items: DeskItem[] = [user(1), { kind: "answered", id: 3, agent_id: null, pane_id: "w1:p2", name: "fixer", sent: "화면 잠깐 써도 될까요?", at_ms: 0 }, reply(2, "앞 말. 뒷 말.", [call(0, "a"), { kind: "item", at, id: 3 }, call(at, "b"), call(at, "c")], { thought_ms: 41_000 })];
+  it("folds its steps and the asks answered inside it, counting each, and opens to them", () => {
+    const folded = deskRows(items, null, { open: new Set(), working: false }).rows;
+    const trail = folded.find((row) => row.kind === "trail");
+    if (trail?.kind !== "trail") throw new Error("no trail");
+    expect(trail.summary).toMatchObject({ counts: { commands: 3 }, thoughtMs: 41_000, asks: 1 });
+    expect(shape(folded)).not.toContain("item:answered");
+    expect(shape(folded).filter((one) => one.startsWith("run"))).toEqual([]);
+    const opened = deskRows(items, null, { open: new Set(["r2~trail"]), working: false }).rows;
+    expect(shape(opened)).toContain("trail:open");
+    expect(shape(opened)).toContain("item:answered");
   });
 
-  it("shows the foot only while the answer has no words of its own yet", () => {
-    const live: DeskTurnSource = { key: "live", text: "볼게요.", lines: [], cut: 0, compactions: [], thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
-    expect(drawn([user(1)], live, true)).toEqual(["item:user", "text:볼게요."]);
-    expect(drawn([user(1)], { ...live, lines: [call(bytes("볼게요."), "a", "in_progress")] }, true)).toEqual(["item:user", "foot:live~a"]);
+  it("keeps a reply's one run as its line", () => {
+    const rows = deskRows([reply(2, "끝.", [call(0, "a")])], null, { open: new Set(), working: false }).rows;
+    const segment = rows.find((row) => row.kind === "segment");
+    expect(segment?.kind === "segment" && segment.segment.rows.find((one) => one.kind === "run")).toMatchObject({ bare: true });
+    expect(shape(rows)).not.toContain("trail");
+  });
+});
+
+// Operator 2026-12-18: a reply at work with one step draws no rail; from two steps on, across its pieces, the newest is
+// the rail's current step.
+describe("a reply at work", () => {
+  const live = (lines: DeskTurnLine[]): DeskTurnSource => ({ key: "live", text: "", lines, cut: 0, compactions: [], thoughtMs: null, mentions: [], missions: [], live: true, stopped: false });
+  const runs = (rows: readonly DeskRow[]) => rows.flatMap((row) => (row.kind === "segment" ? row.segment.rows.filter((one) => one.kind === "run").map((one) => (one.kind === "run" ? `${one.bare ? "bare" : ""}${one.now ? "now" : ""}` : "")) : []));
+  it("draws its one step alone, off the rail", () => {
+    expect(runs(deskRows([], live([call(0, "a"), call(0, "b", "in_progress")]), { ...closed, working: true }).rows)).toEqual(["bare"]);
   });
 
-  it("keeps the words an answer ended on when a call came after them all", () => {
-    expect(drawn([user(1), reply(2, "적어 뒀어요.", [call(bytes("적어 뒀어요."), "a")])], null)).toEqual(["item:user", "text:적어 뒀어요."]);
+  it("marks the newest of several steps across its pieces, an item between them", () => {
+    const items: DeskItem[] = [{ kind: "answered", id: 3, agent_id: null, pane_id: "w1:p2", name: "fixer", sent: "써도 될까요?", at_ms: 0 }];
+    expect(runs(deskRows(items, live([call(0, "a"), { kind: "item", at: 0, id: 3 }, call(0, "b"), call(0, "c", "in_progress")]), { ...closed, working: true }).rows)).toEqual(["", "now"]);
   });
 });

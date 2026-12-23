@@ -39,7 +39,7 @@ async function threadLeft(page: Page) {
     // A press on the bot's tile while its room is in front leaves the room, so the tile is pressed only from outside it.
     if ((await page.locator("[data-desk-room]").count()) === 0) await page.locator('[data-sidebar-bot="hide"]').click();
     // The room comes back with thread 1 at its right once it stood there.
-    if ((await page.locator('[data-hide-bot-thread="1"]').count()) === 0) await page.locator('[data-desk-thread-open="1"]').click();
+    if ((await page.locator('[data-hide-bot-thread="1"]').count()) === 0) await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
     const toggle = page.locator('[data-hide-bot-thread="1"] [data-desk-thread-toggle]');
     await toggle.click();
     await expect(toggle).toHaveAttribute("data-desk-thread-toggle", "open");
@@ -110,7 +110,7 @@ test("a thread's list column follows its edge live and stores its width once on 
   }
 });
 
-test("a thread's list column folds to its rail of one line per group past the floor, keeps it through a reload, and unfolds on a double-click and from 작업's line (operator decisions 2026-12-10, 2026-12-12) @platform", async ({ page }) => {
+test("a thread's list column folds to its rail of one line per group past the floor, keeps it through a reload, unfolds on a double-click and from 작업's line, and folds and unfolds from its head (operator decisions 2026-12-10, 2026-12-12, 2026-12-19) @platform", async ({ page }) => {
   test.setTimeout(150_000);
   const { column, edge, sent, last, lands, openLeft, stop } = await threadLeft(page);
   try {
@@ -163,6 +163,20 @@ test("a thread's list column folds to its rail of one line per group past the fl
     expect(last.get("desk_lane")).toEqual({ list_folded: false });
     expect(lands(before)).toBe(1);
     await expect(column.locator("[data-thread-list-session]").first()).toBeVisible();
+
+    // The head's fold beside its folder folds the column, and the unfold that stands in its place on the rail, the
+    // folder under it, unfolds it (operator, 2026-12-19).
+    before = new Map(sent);
+    await column.locator("[data-desk-list-head='list'] [data-list-fold='fold']").click();
+    await expect.poll(() => width(column)).toBe(40);
+    expect(last.get("desk_lane")).toEqual({ list_folded: true });
+    expect(lands(before)).toBe(1);
+    await expect(column.locator("[data-list-head-files] [data-desk-list-files]")).toHaveCount(1);
+    before = new Map(sent);
+    await column.locator("[data-desk-list-head='rail'] [data-list-fold='unfold']").click();
+    await expect.poll(() => width(column)).toBe(165);
+    expect(last.get("desk_lane")).toEqual({ list_folded: false });
+    expect(lands(before)).toBe(1);
   } finally {
     stop();
   }

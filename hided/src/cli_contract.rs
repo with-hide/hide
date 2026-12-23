@@ -152,6 +152,10 @@ pub enum Input {
     Card,
     /// A Hide Bot thread: its number above 0, bare or as `#12`.
     Thread,
+    /// A question that waits on the operator, as Hide names it to the bot:
+    /// its thread and its item there, `#12:4`, and the message that brought
+    /// the name, `#12:4:57`.
+    Question,
     /// A span of whole minutes, hours or days, `30m`, `2h` or `3d`.
     Period,
     /// One word, which may start with `-`: a path or a branch name taken as
@@ -195,6 +199,7 @@ impl Input {
             Filled => "filled",
             Card => "card",
             Thread => "thread",
+            Question => "question",
             Period => "period",
             Word => "word",
             Words => "words",
@@ -434,7 +439,76 @@ pub(crate) const AUTOMATION_DRAFT_REFUSALS: &[&str] = &[
     "automation_bot_off",
     "automation_project_unknown",
     "automation_runs_bot",
+    "automation_runs_agent",
+    "automation_until_past",
+    "automation_until_invalid",
+    "automation_method_invalid",
+    "automation_schedule_missing",
+    "automation_draft_no_turn",
+    "automation_draft_no_bot",
+    "automation_drafts_full",
+    "automation_wait_bot_only",
+    "automation_wait_once",
+    "wait_target_invalid",
+    "wait_run_invalid",
+    "wait_project_unknown",
+    "wait_run_folder_unknown",
+    "wait_mission_unknown",
+    "wait_unsupported",
+    "wait_full",
 ];
+
+/// A bot automation's 언제 as a wait (mission-169), in place of
+/// `--schedule`: one target, `hide wait`'s own (`--wait-pr <n> [--ci]`,
+/// `--wait-branch`, `--wait-mission [--node]`, `--wait-run [--every]
+/// [--timeout]`), and `--repeat` to wait again, which the core refuses for
+/// anything but CI and a command (`automation_wait_once`).
+const fn wait_target(name: &'static str, value: Input, conflicts: &'static [&'static str]) -> Opt {
+    Opt {
+        name,
+        value: Some(value),
+        values: 1,
+        required: false,
+        requires: &[],
+        conflicts,
+        repeats: None,
+    }
+}
+
+/// What goes beside one wait target only (`--ci` beside `--wait-pr`), ruling
+/// out the schedule and the other targets; listed after the targets, so a
+/// line that names a target names it first.
+const fn wait_beside(
+    name: &'static str,
+    value: Option<Input>,
+    target: &'static [&'static str],
+    conflicts: &'static [&'static str],
+) -> Opt {
+    Opt {
+        name,
+        value,
+        values: if value.is_some() { 1 } else { 0 },
+        required: false,
+        requires: target,
+        conflicts,
+        repeats: None,
+    }
+}
+
+/// A bot automation's notify, end and check method (round-3), each only
+/// beside `--bot` on `automation add`, and on any `automation edit`, where
+/// the core refuses them for an agent automation.
+const fn bot_keep(name: &'static str, requires: &'static [&'static str]) -> Opt {
+    Opt {
+        name,
+        value: Some(Text),
+        values: 1,
+        required: false,
+        requires,
+        conflicts: &[],
+        repeats: None,
+    }
+}
 
 /// A command on one automation and nothing else.
 const fn automation_by_id(
@@ -473,8 +547,8 @@ const fn spec(
 
 use Input::{
     Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
-    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, RunSpan, Session,
-    Size, Span, Text, Thread, Unsigned, Unsigned32, Word, Words,
+    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Question, Ratio, Ref, RunSpan,
+    Session, Size, Span, Text, Thread, Unsigned, Unsigned32, Word, Words,
 };
 
 const ID: &[Arg] = &[Arg {
@@ -691,6 +765,8 @@ const BROWSER_TARGET: &[Arg] = &[
 ];
 
 const UP_DOWN: Input = OneOf(&["up", "down"]);
+/// Where a bot automation's finding goes (round-3 decision 6).
+const NOTIFY: Input = OneOf(&["found", "collect", "call"]);
 const UP_DOWN_OR_REF: Input = Either(&UP_DOWN, &Ref);
 const DIRECTIONS: Input = OneOf(&["up", "down", "left", "right"]);
 const DIRECTION_OR_REF: Input = Either(&DIRECTIONS, &Ref);
@@ -700,6 +776,21 @@ const APP_BASE_OPTIONS: &[Opt] = &[
     switch("--json"),
 ];
 const APP_CLICK_OPTIONS: &[Opt] = &[
+    Opt {
+        conflicts: &["ref"],
+        requires: &["--screenshot"],
+        ..several("--xy", Number, 2)
+    },
+    Opt {
+        conflicts: &["ref"],
+        requires: &["--xy"],
+        ..optional("--screenshot", Key)
+    },
+    Opt {
+        conflicts: &["ref"],
+        requires: &["--xy"],
+        ..optional("--why", Text)
+    },
     switch("--final"),
     optional("--app", Text),
     optional("--window", Key),
@@ -713,7 +804,8 @@ const APP_PRESS_OPTIONS: &[Opt] = &[
     switch("--json"),
 ];
 const APP_FILL_OPTIONS: &[Opt] = &[
-    switch("--replace"),
+    exclusive("--replace", &["--append"]),
+    exclusive("--append", &["--replace"]),
     optional("--app", Text),
     optional("--window", Key),
     switch("--json"),
@@ -1316,6 +1408,7 @@ pub const COMMANDS: &[Spec] = &[
             "actor_identity_conflict",
             "machine_unavailable",
             "pane_close_failed",
+            "desk_open_thread",
             "spawn_busy",
         ],
     },
@@ -2454,7 +2547,8 @@ pub const COMMANDS: &[Spec] = &[
     // someone's text shows there (PRD engine-bundle-1 D-14). The target
     // `parent` is refused `no_parent` for a sender no agent answers for, and
     // `participant_registering` for the seconds the spawn that started the
-    // sender takes to register it.
+    // sender takes to register it. A recipient that moved its conversation
+    // to its own background session is refused `target_in_background`.
     Spec {
         words: &["letter", "send"],
         arguments: TARGET,
@@ -2472,6 +2566,9 @@ pub const COMMANDS: &[Spec] = &[
         refusals: &[
             "composer_not_empty",
             "composer_unconfirmed",
+            "desk_conversation_only",
+            "desk_bot_other_device",
+            "desk_not_running",
             "force_target_asleep",
             "machine_not_permitted",
             "no_parent",
@@ -2480,6 +2577,7 @@ pub const COMMANDS: &[Spec] = &[
             "participant_registering",
             "recipient_not_agent",
             "sender_not_registered",
+            "target_in_background",
         ],
     },
     spec(
@@ -2544,6 +2642,7 @@ pub const COMMANDS: &[Spec] = &[
             "mission_full",
             "mission_projects_loading",
             "mission_project_unknown",
+            "desk_open_thread",
             "mission_thread_project_unknown",
             "mission_thread_session",
             "mission_cap_out_of_range",
@@ -3013,7 +3112,73 @@ pub const COMMANDS: &[Spec] = &[
         options: &[
             required("--name", Text),
             required("--brief", Body),
-            required("--schedule", Text),
+            // A wait (`--wait-…`) takes its place; the command refuses
+            // neither.
+            cleared(
+                "--schedule",
+                Text,
+                &["--wait-pr", "--wait-branch", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-pr",
+                Unsigned,
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_target(
+                "--wait-branch",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-mission",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-run",
+                Text,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--ci",
+                None,
+                &["--wait-pr"],
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_beside(
+                "--node",
+                Some(Key),
+                &["--wait-mission"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_beside(
+                "--every",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--timeout",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--repeat",
+                None,
+                &[],
+                &["--schedule", "--wait-branch", "--wait-mission"],
+            ),
             optional("--kind", Text),
             Opt {
                 name: "--bot",
@@ -3063,9 +3228,140 @@ pub const COMMANDS: &[Spec] = &[
                 repeats: None,
             },
             switch("--run-now"),
+            Opt {
+                value: Some(NOTIFY),
+                conflicts: &["--worktree"],
+                ..bot_keep("--notify", &["--bot"])
+            },
+            Opt {
+                conflicts: &["--until-done", "--worktree"],
+                ..bot_keep("--until", &["--bot"])
+            },
+            Opt {
+                conflicts: &["--until", "--worktree"],
+                ..bot_keep("--until-done", &["--bot"])
+            },
+            Opt {
+                conflicts: &["--worktree"],
+                ..bot_keep("--method", &["--bot"])
+            },
+            Opt {
+                repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
+                conflicts: &["--worktree"],
+                ..bot_keep("--method-step", &["--method", "--bot"])
+            },
+            Opt {
+                conflicts: &["--worktree"],
+                ..bot_keep("--method-miss", &["--method", "--bot"])
+            },
         ],
         rest: None,
         answers: &["automation"],
+        refusals: AUTOMATION_DRAFT_REFUSALS,
+    },
+    // A bot's draft card on the reply it writes, which the operator
+    // finishes with one press (round-3 카드): an add that may leave its
+    // schedule out, made only from a bot's thread while its turn goes.
+    Spec {
+        words: &["automation", "draft"],
+        arguments: &[],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            required("--name", Text),
+            required("--brief", Body),
+            required("--bot", Text),
+            cleared(
+                "--schedule",
+                Text,
+                &["--wait-pr", "--wait-branch", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-pr",
+                Unsigned,
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_target(
+                "--wait-branch",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-mission",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-run",
+                Text,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--ci",
+                None,
+                &["--wait-pr"],
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_beside(
+                "--node",
+                Some(Key),
+                &["--wait-mission"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_beside(
+                "--every",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--timeout",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--repeat",
+                None,
+                &[],
+                &["--schedule", "--wait-branch", "--wait-mission"],
+            ),
+            optional("--kind", Text),
+            bot_keep("--profile", &["--kind"]),
+            bot_keep("--model", &["--kind"]),
+            bot_keep("--effort", &["--kind"]),
+            optional("--repo", Text),
+            Opt {
+                value: Some(NOTIFY),
+                ..bot_keep("--notify", &[])
+            },
+            Opt {
+                conflicts: &["--until-done"],
+                ..bot_keep("--until", &[])
+            },
+            Opt {
+                conflicts: &["--until"],
+                ..bot_keep("--until-done", &[])
+            },
+            bot_keep("--method", &[]),
+            Opt {
+                repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
+                ..bot_keep("--method-step", &["--method"])
+            },
+            bot_keep("--method-miss", &["--method"]),
+        ],
+        rest: None,
+        answers: &["automation_draft"],
         refusals: AUTOMATION_DRAFT_REFUSALS,
     },
     spec(&["automation", "list"], &[], &[], &["automation_list"]),
@@ -3105,11 +3401,85 @@ pub const COMMANDS: &[Spec] = &[
             "--no-worktree",
             "--bot",
             "--no-bot",
+            "--notify",
+            "--until",
+            "--until-done",
+            "--no-until",
+            "--method",
+            "--no-method",
+            "--wait-pr",
+            "--wait-branch",
+            "--wait-mission",
+            "--wait-run",
         ],
         options: &[
             optional("--name", Text),
             optional("--brief", Body),
-            optional("--schedule", Text),
+            cleared(
+                "--schedule",
+                Text,
+                &["--wait-pr", "--wait-branch", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-pr",
+                Unsigned,
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_target(
+                "--wait-branch",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-mission",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-run",
+                Text,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--ci",
+                None,
+                &["--wait-pr"],
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_beside(
+                "--node",
+                Some(Key),
+                &["--wait-mission"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_beside(
+                "--every",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--timeout",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--repeat",
+                None,
+                &[],
+                &["--schedule", "--wait-branch", "--wait-mission"],
+            ),
             optional("--kind", Text),
             Opt {
                 name: "--bot",
@@ -3161,12 +3531,50 @@ pub const COMMANDS: &[Spec] = &[
             clearing("--no-repo", &["--repo", "--bot"]),
             clearing("--worktree", &["--no-worktree", "--bot"]),
             clearing("--no-worktree", &["--worktree", "--bot"]),
+            Opt {
+                value: Some(NOTIFY),
+                ..bot_keep("--notify", &[])
+            },
+            cleared("--until", Text, &["--until-done", "--no-until"]),
+            cleared("--until-done", Text, &["--until", "--no-until"]),
+            clearing("--no-until", &["--until", "--until-done"]),
+            cleared("--method", Text, &["--no-method"]),
+            Opt {
+                repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
+                ..bot_keep("--method-step", &["--method"])
+            },
+            bot_keep("--method-miss", &["--method"]),
+            clearing(
+                "--no-method",
+                &["--method", "--method-step", "--method-miss"],
+            ),
         ],
         rest: None,
         answers: &["automation"],
         refusals: AUTOMATION_DRAFT_REFUSALS,
     },
     automation_by_id(&["automation", "remove"], &["automation_removed"]),
+    // A bot run tells how it ended (round-3 decision 4): only an agent in
+    // a bot's thread, whose run it is, makes it.
+    Spec {
+        words: &["automation", "report"],
+        arguments: &[Arg {
+            name: "outcome",
+            value: OneOf(&["found", "nothing", "unchecked", "done"]),
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[optional("--note", Text)],
+        rest: None,
+        answers: &["automation"],
+        refusals: &[
+            "automation_report_no_run",
+            "automation_report_not_until_done",
+            "automation_note_invalid",
+        ],
+    },
     Spec {
         words: &["automation", "preview"],
         arguments: &[],
@@ -3712,6 +4120,22 @@ pub const COMMANDS: &[Spec] = &[
         &["desk_thread_list"],
     ),
     spec(
+        &["thread", "search"],
+        &[Arg {
+            name: "words",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        &[
+            optional("--bot", Text),
+            optional("--device", Text),
+            optional("--cursor", Text),
+            switch("--json"),
+        ],
+        &["desk_thread_search"],
+    ),
+    spec(
         &["thread", "read"],
         &[Arg {
             name: "thread",
@@ -3733,6 +4157,55 @@ pub const COMMANDS: &[Spec] = &[
         ],
         &[],
     ),
+    Spec {
+        words: &["thread", "open"],
+        arguments: &[],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            required("--brief", Body),
+            required("--intent", Key),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_not_running",
+            "no_agent",
+            "agent_not_ready",
+            "desk_threads_unreadable",
+            "desk_conversation_unreadable",
+            "item_not_found",
+            "intent_conflict",
+            "desk_bot_posts_full",
+            "desk_command_left_out",
+            "message_size",
+            "desk_posts_full",
+            "desk_thread_unsaved",
+        ],
+    },
+    Spec {
+        words: &["thread", "stop"],
+        arguments: &[Arg {
+            name: "thread",
+            value: Thread,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_not_running",
+            "desk_thread_unsaved",
+            "thread_not_found",
+            "desk_thread_taken",
+        ],
+    },
     // A Hide Bot thread's agent asks the operator in its own thread: a card
     // there and one bot line in Needs You until they answer (PRD Hide Bot 2
     // B18); `--option` repeats like `mission decide`'s.
@@ -3749,11 +4222,101 @@ pub const COMMANDS: &[Spec] = &[
         options: &[
             repeated("--option", Text, hide_core::DESK_ASK_OPTIONS_MAX),
             optional("--pane", Text),
+            optional("--thread", Thread),
             switch("--json"),
         ],
         rest: None,
         answers: &[],
-        refusals: &["desk_ask_not_bot", "desk_pane_not_own", "desk_ask_unsaved"],
+        refusals: &[
+            "desk_ask_not_bot",
+            "desk_pane_not_own",
+            "desk_ask_unsaved",
+            "desk_ask_full",
+            "desk_ask_other_device",
+            "thread_not_found",
+        ],
+    },
+    // A bot's main conversation passes the operator's own words, those of
+    // the message it answers now, to a question over their message box, by
+    // the name that message gave it.
+    Spec {
+        words: &["thread", "answer"],
+        arguments: &[Arg {
+            name: "question",
+            value: Question,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_not_running",
+            "desk_answer_not_bot",
+            "desk_answer_no_words",
+            "desk_answer_on_card",
+            "desk_ask_not_waiting",
+            "desk_queued_full",
+            "desk_thread_unsaved",
+            "message_size",
+            "thread_not_found",
+            "no_agent",
+            "agent_not_ready",
+            "attachments",
+            "mentions",
+        ],
+    },
+    // A bot wakes another bot by its id with a message (PRD
+    // bot-to-bot-talk): from its room conversation it opens a thread that
+    // bot leads, or speaks in one that room opened (`--thread`); from a
+    // thread's seat, in that thread. Each call costs one from the talk's
+    // count, the same `--intent` once.
+    Spec {
+        words: &["thread", "call"],
+        arguments: &[Arg {
+            name: "bot",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            optional("--device", Text),
+            required("--body", Body),
+            required("--intent", Key),
+            optional("--thread", Thread),
+            optional("--expect", Text),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_not_running",
+            "desk_bot_unknown",
+            "desk_call_self",
+            "desk_thread_two_bots",
+            "desk_talk_off",
+            "desk_talk_used_up",
+            "desk_talk_none",
+            "thread_not_found",
+            "intent_conflict",
+            "desk_bot_posts_full",
+            "desk_posts_full",
+            "desk_threads_unreadable",
+            "desk_conversation_unreadable",
+            "message_size",
+            "desk_thread_unsaved",
+            "machine_unavailable",
+            "machine_not_permitted",
+            "update_needed",
+            "desk_call_third_device",
+            "desk_queued_full",
+        ],
     },
     spec(&["memory", "show"], CARD, &[switch("--json")], &[]),
     spec(&["memory", "search"], WORDS, &[], &[]),
@@ -3821,7 +4384,22 @@ pub const COMMANDS: &[Spec] = &[
         answers: &[],
         refusals: &[],
     },
-    spec(&["app", "click"], &[APP_REF_ARG], APP_CLICK_OPTIONS, &[]),
+    Spec {
+        words: &["app", "click"],
+        arguments: &[Arg {
+            name: "ref",
+            value: Ref,
+            required: false,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &["ref", "--xy"],
+        options: APP_CLICK_OPTIONS,
+        rest: None,
+        answers: &[],
+        refusals: &[],
+    },
+    spec(&["app", "screenshot"], &[], APP_BASE_OPTIONS, &[]),
     spec(
         &["app", "scroll"],
         &[Arg {
@@ -3891,6 +4469,7 @@ pub const VERBS: &[(&str, &str)] = &[
         "ask",
         "put a question to the operator and wait for their answer",
     ),
+    ("answer", "pass the operator's own words to a question"),
     ("add", "add a thing to the topic's list"),
     ("address", "set the address a device is reached at"),
     ("adopt", "take over an agent whose parent has ended"),
@@ -3904,6 +4483,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("assign", "give a watch to an observer"),
     ("branch", "wait for a branch, or read what links to one"),
     ("building", "say which branch builds a card's decision"),
+    (
+        "call",
+        "wake another Hide Bot bot with a message, counted in its thread's talk",
+    ),
     (
         "cancel",
         "withdraw a letter or a wait before it is answered",
@@ -3928,6 +4511,10 @@ pub const VERBS: &[(&str, &str)] = &[
     (
         "drag",
         "drag from one element or point of a page to another",
+    ),
+    (
+        "draft",
+        "put a draft on a bot's reply for the operator to finish",
     ),
     ("drop", "drop a plan"),
     ("edit", "change fields of a thing"),
@@ -3962,7 +4549,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("on", "turn a store item on for agents"),
     (
         "open",
-        "open a pane, or a file, a change or a page as a View",
+        "open a thread, a pane, or a file, a change or a page as a View",
     ),
     ("outdated", "say a card's text is outdated"),
     ("pair", "pair a phone"),
@@ -3990,11 +4577,15 @@ pub const VERBS: &[(&str, &str)] = &[
     ("rename", "change a thing's name"),
     ("reopen", "open a closed mission again"),
     ("reply", "answer a letter, or write on in a Hide Bot thread"),
+    ("report", "tell how one run of an automation ended"),
     ("request", "ask to be let in"),
     ("resume", "start again what pause stopped"),
     ("retry", "try a failed connection again now"),
     ("run", "run an automation now"),
-    ("screenshot", "save a picture of a page or an element"),
+    (
+        "screenshot",
+        "save a picture of a page, an element or an app window",
+    ),
     (
         "scroll",
         "scroll a page or an app window, or bring an element into view",
@@ -4022,7 +4613,7 @@ pub const VERBS: &[(&str, &str)] = &[
         "status",
         "show where a connection stands, or every connection",
     ),
-    ("stop", "stop a watch"),
+    ("stop", "stop a watch or a thread"),
     ("switch", "switch a device to another connection"),
     ("take", "take a mission over as its Conductor"),
     ("type", "type text into a page or an app window"),
@@ -4438,6 +5029,7 @@ fn body() -> Value {
             "filled": "any one word but an empty one, line breaks included; one that starts with -- goes after the command's --",
             "card": "a Memory card: its number above 0, bare or as m12; show also takes a Hide Bot bot's own card as <bot>:m12, in that bot's threads",
             "thread": "a Hide Bot thread: its number above 0, bare or as #12",
+            "question": "a question that waits on the operator, as Hide names it: its thread and its item there, such as #12:4, and the operator's message that brought the name, such as #12:4:57",
             "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
             "word": "one word, taken as written even when it starts with -",
             "words": "free text: one or more words to the end of the line, joined by spaces, any of them starting with -- included",
@@ -4626,6 +5218,9 @@ fn core_answers() -> Value {
     map.insert("automation".into(), shape(&["automation"]));
     map.insert("automation_list".into(), shape(&["items"]));
     map.insert("automation_removed".into(), shape(&["removed"]));
+    // A draft card put on the bot's reply under way (`automation draft`,
+    // round-3 카드): that reply's thread and item, and its place among the drafts.
+    map.insert("automation_draft".into(), shape(&["draft"]));
     map.insert(
         "automation_preview".into(),
         json!({
@@ -4671,6 +5266,10 @@ fn core_answers() -> Value {
     // A bot's threads, or every bot's, the newest first (`bot list <bot>`,
     // `thread list`).
     map.insert("desk_thread_list".into(), shape(&["threads", "more"]));
+    map.insert(
+        "desk_thread_search".into(),
+        shape(&["bot", "device_id", "hits", "unreadable", "next"]),
+    );
     map.insert("desk_sent".into(), shape(&["thread"]));
     map.insert("access_left".into(), shape(&["state", "name"]));
     map.insert(
@@ -4802,6 +5401,7 @@ mod tests {
             Filled => ("line one\nline two", ""),
             Card => ("m12", "x12"),
             Thread => ("#12", "x12"),
+            Question => ("#12:4:57", "#12"),
             Period => ("3d", "3w"),
             Word => return ("--a-word".to_owned(), None),
             Words => return ("--json and some words".to_owned(), None),
@@ -5061,6 +5661,7 @@ mod tests {
             "paste_text" => "line one\nline two\tend".to_owned(),
             "unsigned" | "unsigned32" => "1".to_owned(),
             "thread" => "#12".to_owned(),
+            "question" => "#12:4".to_owned(),
             "ref" => "@1".to_owned(),
             "number" => "-1.5".to_owned(),
             "size" => "1.5GB".to_owned(),

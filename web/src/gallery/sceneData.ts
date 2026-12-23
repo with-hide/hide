@@ -9,7 +9,8 @@ import { EMPTY_GALLERY_SCOPE, galleryScopes } from "./agentScopes";
 // a machine. The folds are this scene's own ui state, applied by `applyEvent`
 // the way the core applies the same events, so a chevron really folds.
 
-import type { AgentRow, Checkout, MarkCounts, PrState, PullRequest, SessionPull, SleepingSession, SnapshotRest, Workspace } from "../snapshot";
+import { SIDEBAR_SECTIONS, type AgentRow, type Checkout, type MarkCounts, type PrState, type PullRequest, type SessionPull, type SidebarSection, type SidebarSections, type SleepingSession, type SnapshotRest, type Workspace } from "../snapshot";
+import { canHideSidebarSection } from "../sidebarSections";
 import { galleryAgentState } from "./agentStates";
 
 /** Which titles the scene carries: the Pen frame's, or long Korean ones for truncation. */
@@ -647,4 +648,36 @@ export function applyEvent(folds: SceneFolds, event: { kind: string; payload: Re
     return { ...folds, guestFolds: folded ? kept.filter((item) => item.device_id !== fold.device_id || item.folder !== fold.folder) : [...kept, fold] };
   }
   return null;
+}
+
+/** Models `sidebar_sections_set` for gallery scenes and DOM tests, beside `applyEvent`. */
+export function applySidebarSectionsEvent(
+  current: SidebarSections,
+  payload: Record<string, unknown>,
+): SidebarSections {
+  const next: SidebarSections = {
+    order: [...current.order],
+    folded: [...current.folded],
+    hidden: [...current.hidden],
+  };
+  const change = payload.change;
+  if (change === "order" && Array.isArray(payload.order)) {
+    const valid = payload.order.filter((item): item is SidebarSection => SIDEBAR_SECTIONS.includes(item as SidebarSection));
+    if (valid.length === SIDEBAR_SECTIONS.length && new Set(valid).size === SIDEBAR_SECTIONS.length) {
+      next.order = valid;
+    }
+  } else if (change === "fold" && SIDEBAR_SECTIONS.includes(payload.section as SidebarSection) && typeof payload.folded === "boolean") {
+    const section = payload.section as SidebarSection;
+    next.folded = payload.folded
+      ? next.folded.includes(section) ? next.folded : [...next.folded, section]
+      : next.folded.filter((entry) => entry !== section);
+  } else if (change === "hide" && SIDEBAR_SECTIONS.includes(payload.section as SidebarSection) && typeof payload.hidden === "boolean") {
+    const section = payload.section as SidebarSection;
+    if (!(payload.hidden && !canHideSidebarSection(section))) {
+      next.hidden = payload.hidden
+        ? next.hidden.includes(section) ? next.hidden : [...next.hidden, section]
+        : next.hidden.filter((entry) => entry !== section);
+    }
+  }
+  return next;
 }

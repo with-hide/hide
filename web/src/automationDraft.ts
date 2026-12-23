@@ -7,9 +7,10 @@
 import type { AutomationCall } from "./automationCall";
 import { BUILT_IN_PROFILE } from "./agentProfiles";
 import { PROVIDER_KINDS, type ProviderKind } from "./agentPicker";
-import type { Automation, AutomationAgent, AutomationBot, AutomationSchedule, AutomationWeekday, DeskAgentId } from "./snapshot";
+import type { Automation, AutomationAgent, AutomationBot, AutomationDraftCard, AutomationMethod, AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, AutomationWeekday, DeskAgentId } from "./snapshot";
 
-export type ScheduleKind = AutomationSchedule["kind"];
+/** The kinds the form edits; a bot automation's wait is made in its conversation, not in the form. */
+export type ScheduleKind = Exclude<AutomationSchedule["kind"], "wait">;
 
 /** Every schedule field the form keeps, so switching the kind back finds what was typed (B6); `date` is a once schedule's (`YYYY-MM-DD`), empty until one is picked. */
 export type ScheduleDraft = { kind: ScheduleKind; time: string; days: AutomationWeekday[]; minutes: number; hours: number; expr: string; date: string };
@@ -33,7 +34,30 @@ export type FormDraft = {
   folder: string | null;
   worktree: boolean;
   schedule: ScheduleDraft;
+  /** A bot automation's check method (round-3 decision 26), which 고치기 opens beside 할 일: its line, its steps one per line, and its 못 봄 rule. */
+  method: MethodDraft;
 };
+
+/** The check method's fields as typed: its steps one to a line. */
+export type MethodDraft = { line: string; steps: string; miss: string };
+
+const NO_METHOD: MethodDraft = { line: "", steps: "", miss: "" };
+
+function methodDraft(method: AutomationMethod | undefined): MethodDraft {
+  return method ? { line: method.line, steps: (method.steps ?? []).join("\n"), miss: method.miss ?? "" } : NO_METHOD;
+}
+
+/**
+ * The check method the fields say, none while all three are empty; steps or a 못 봄 rule with no line are sent as they are,
+ * which the core refuses under the field (`automation_method_invalid`) rather than the form dropping them.
+ */
+export function draftMethod(method: MethodDraft): AutomationMethod | null {
+  const line = method.line.trim();
+  const steps = method.steps.split("\n").map((step) => step.trim()).filter(Boolean);
+  const miss = method.miss.trim();
+  if (!line && steps.length === 0 && !miss) return null;
+  return { line, ...(steps.length > 0 ? { steps } : {}), ...(miss ? { miss } : {}) };
+}
 
 const NEW_SCHEDULE: ScheduleDraft = { kind: "daily", time: "09:00", days: ["mon"], minutes: 30, hours: 1, expr: "0 9 * * 1-5", date: "" };
 
@@ -52,6 +76,8 @@ function scheduleDraft(schedule: AutomationSchedule): ScheduleDraft {
       return { ...NEW_SCHEDULE, kind: "cron", expr: schedule.expr };
     case "once":
       return { ...NEW_SCHEDULE, kind: "once", date: schedule.date, time: schedule.time };
+    case "wait":
+      return NEW_SCHEDULE;
   }
 }
 
@@ -93,7 +119,7 @@ function botFields(bot: AutomationBot): BotFields {
  * automation's agent fields keep the agent last chosen, which a switch back to 에이전트 starts from.
  */
 export function draftOf(automation: Automation | null, lastChoice: AutomationAgent | undefined): FormDraft {
-  if (!automation) return { name: "", task: "", runner: "agent", bot: NO_BOT, agent: agentDraft(lastChoice), folder: null, worktree: false, schedule: NEW_SCHEDULE };
+  if (!automation) return { name: "", task: "", runner: "agent", bot: NO_BOT, agent: agentDraft(lastChoice), folder: null, worktree: false, schedule: NEW_SCHEDULE, method: NO_METHOD };
   const folder = automation.folder;
   return {
     name: automation.name,
@@ -104,7 +130,34 @@ export function draftOf(automation: Automation | null, lastChoice: AutomationAge
     folder: folder && !folder.default ? folder.path : null,
     worktree: folder?.worktree ?? false,
     schedule: scheduleDraft(automation.schedule),
+    method: methodDraft(automation.method),
   };
+}
+
+/** What registering a reply's draft card sends (round-3 카드): its lines as they stand now, and whether its first run goes at once. */
+export type DraftRegistration = { card: AutomationDraftCard; schedule: AutomationSchedule; notify: AutomationNotify; until: AutomationUntil | null; runNow: boolean };
+
+/** A draft's lines as they stand now, which its `고치기` fills the new automation's window with (decision 26); its 언제 null while still the blank. */
+export type DraftValues = { card: AutomationDraftCard; schedule: AutomationSchedule | null; notify: AutomationNotify; until: AutomationUntil | null };
+
+/** The one `add` that registers draft `origin`, from its card's `[등록]` and from the window its `고치기` opens alike; the same press again answers the same automation. */
+export function draftAddCall({ card, schedule, notify, until, runNow }: DraftRegistration, origin: AutomationOrigin): Extract<AutomationCall, { call: "add" }> {
+  return { call: "add", name: card.name, task: card.task, schedule, bot: card.bot, notify, until, method: card.method ?? null, run_now: runNow, card: origin };
+}
+
+/** The new automation's form a draft's `고치기` opens: the draft's name, task, bot and its 언제 (the form's own start while it is the blank). */
+export function draftFormOf(values: DraftValues, lastChoice: AutomationAgent | undefined): FormDraft {
+  return { ...draftOf(null, lastChoice), name: values.card.name, task: values.card.task, runner: "bot", bot: botFields(values.card.bot), schedule: values.schedule ? scheduleDraft(values.schedule) : NEW_SCHEDULE, method: methodDraft(values.card.method) };
+}
+
+/**
+ * The draft registered from its window: the card with the window's name, task, bot and check method, the schedule as the window says,
+ * or the card's own wait while the window's schedule is the one it opened on (the form makes no wait), its notify and end.
+ */
+export function draftRegistration(values: DraftValues, draft: FormDraft, runNow: boolean): DraftRegistration {
+  const kept = values.schedule?.kind === "wait" && JSON.stringify(draftSchedule(draft.schedule)) === JSON.stringify(draftSchedule(NEW_SCHEDULE));
+  const bot = draftBot(draft.bot) ?? values.card.bot;
+  return { card: { ...values.card, name: draft.name.trim(), task: draft.task.trim(), bot, method: draftMethod(draft.method) ?? undefined }, schedule: kept ? values.schedule! : draftSchedule(draft.schedule), notify: values.notify, until: values.until, runNow };
 }
 
 /** A new automation's form opened from a bot's 개요 (PRD bot-automation B6): 실행할 것 = 봇, that bot. */
@@ -178,7 +231,7 @@ export function addCall(draft: FormDraft, git: boolean, runNow: boolean, example
     task: draft.task.trim(),
     schedule: draftSchedule(draft.schedule),
     ...(runs
-      ? { bot: runs }
+      ? { bot: runs, ...(draftMethod(draft.method) ? { method: draftMethod(draft.method)! } : {}) }
       : { agent: draftAgent(draft.agent), ...(draft.folder !== null ? { folder: draft.folder } : {}), worktree: worktreeOf(draft, git) }),
     run_now: runNow,
     ...(example ? { example } : {}),
@@ -198,6 +251,8 @@ export function editCall(automation: Automation, draft: FormDraft, git: boolean)
   if (draft.runner === "bot") {
     const bot = draftBot(draft.bot);
     if (bot && (before.runner !== "bot" || JSON.stringify(bot) !== JSON.stringify(draftBot(before.bot)))) changes.bot = bot;
+    const method = draftMethod(draft.method);
+    if (JSON.stringify(method) !== JSON.stringify(draftMethod(before.method))) changes.method = method;
     return Object.keys(changes).length > 2 ? changes : null;
   }
   const back = before.runner === "bot";
@@ -222,7 +277,8 @@ export function emptyField(draft: FormDraft): "automation_name_missing" | "autom
 }
 
 /** Which field a refusal stands under: the schedule's codes under the schedule, the rest under the field they name, else above the buttons. */
-export function refusalField(code: string): "name" | "task" | "agent" | "bot" | "project" | "folder" | "schedule" | "form" {
+export function refusalField(code: string): "name" | "task" | "agent" | "bot" | "project" | "folder" | "schedule" | "method" | "form" {
+  if (code === "automation_method_invalid") return "method";
   if (code.startsWith("schedule_")) return "schedule";
   if (code.startsWith("automation_name_")) return "name";
   if (code.startsWith("automation_task_")) return "task";
@@ -258,6 +314,7 @@ const REFUSAL_KEYS = {
   automation_bot_off: "automationScreen.refusal.automation_bot_off",
   automation_project_unknown: "automationScreen.refusal.automation_project_unknown",
   automation_running: "automationScreen.refusal.automation_running",
+  automation_method_invalid: "automationScreen.refusal.automation_method_invalid",
 } as const;
 
 /** The words of a refusal; a code the operator can do nothing about here reads as "not now". */

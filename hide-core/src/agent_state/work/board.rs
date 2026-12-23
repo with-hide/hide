@@ -57,6 +57,11 @@ pub struct Row {
     pub reason: Reason,
     /// The pull request's live agents, most urgent first (B21).
     pub agents: Vec<RowRef>,
+    /// Whether Hide recorded at least one agent session making or working on
+    /// this pull request (`!pr.work.sessions.is_empty()`), even after its
+    /// agent finished or went idle.
+    #[serde(default)]
+    pub by_agent: bool,
     /// The pane of the agent a `reply` or `check` reason is about.
     pub agent_pane: Option<String>,
     /// The checkout holding the pull request's branch, which a merged row's
@@ -588,6 +593,7 @@ pub(crate) fn project(
                 .iter()
                 .map(|agent| references[&(*agent as *const _)].clone())
                 .collect(),
+            by_agent: !pr.work.sessions.is_empty(),
             agent_pane,
             checkout_id: checkout.map(|checkout| checkout.id.clone()),
             checkout_ids: checkout_ids(workspace, pr, agents),
@@ -1119,5 +1125,24 @@ mod tests {
             "a queue that answered not queued is judged"
         );
         assert_eq!(board.needs_you, 1);
+    }
+
+    #[test]
+    fn by_agent_marks_only_pull_requests_with_recorded_sessions() {
+        let mut agent_pr = pr(10);
+        agent_pr.work.sessions = vec!["session-1".into()];
+        let hand_pr = pr(11);
+        let mut bot_pr = pr(12);
+        bot_pr.work.mine = Some(false);
+        bot_pr.work.author_is_bot = true;
+        let board = board(vec![agent_pr, hand_pr, bot_pr], &[]);
+        let row = |number: u32| board.rows.iter().find(|r| r.number == number).unwrap();
+        assert!(
+            row(10).by_agent,
+            "a PR with a recorded agent session stays by_agent even with no live agent"
+        );
+        assert!(row(10).agents.is_empty());
+        assert!(!row(11).by_agent, "a hand-opened PR is not by_agent");
+        assert!(!row(12).by_agent, "a bot PR is not by_agent");
     }
 }

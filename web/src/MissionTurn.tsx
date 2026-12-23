@@ -1,3 +1,4 @@
+import { useOpenSession } from "./deskFront";
 import { conductorLink } from "./missionParts";
 import { MailIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -43,15 +44,18 @@ export function MissionTurn({ mission, device, actions, onSelect }: { mission: M
   // `내 차례 N` counts only what waits on the operator; an answered decision alone, on its way to the Conductor, is no one's turn of theirs, so its banner stands with no head (B3).
   // The head stands while the core's notice list holds the mission in 내 차례: one the operator put away keeps its items here to answer, with no head (notice map hole 3).
   const owed = listed ? items.filter(awaitsOperator).length : 0;
+  const single = owed === 1 ? items.find(awaitsOperator) : undefined;
+  const boxed = single?.kind === "decision" || single?.kind === "safety_net" || (single?.kind === "takeover" && single.net !== null);
+  const putAway = owed > 0 ? <MissionPutAway mission={mission} actions={actions} label={t(owed > 1 ? "mission.putAllAway" : "taskLens.menu.putAway")} /> : null;
   return (
     <section aria-label={owed > 0 ? t("mission.turn", { count: owed }) : undefined} className="flex min-w-0 flex-col gap-xs px-md pb-sm" data-mission-turn={items.map((item) => item.kind).join(" ")}>
       {owed > 0 ? (
-        <div className="flex min-w-0 items-center gap-sm">
+        <div className="flex min-w-0 items-center gap-sm" data-mission-turn-head-row="true">
           <h3 className="text-caption font-semibold text-mission-hold" data-mission-turn-head="turn">{t("mission.turn", { count: owed })}</h3>
-          <MissionPutAway mission={mission} actions={actions} />
+          {!boxed ? putAway : null}
         </div>
       ) : null}
-      {items.map((item, index) => <MissionTurnItem key={`${item.kind}-${index}`} item={item} mission={mission} device={device} actions={actions} onSelect={onSelect} />)}
+      {items.map((item, index) => <MissionTurnItem key={`${item.kind}-${index}`} item={item} mission={mission} device={device} actions={actions} onSelect={onSelect} putAway={boxed && item === single ? putAway : null} />)}
     </section>
   );
 }
@@ -60,13 +64,14 @@ export function MissionTurn({ mission, device, actions, onSelect }: { mission: M
  * One thing the mission asks, drawn as the map's 내 차례 draws it; a Hide Bot thread's mission card draws the same rows
  * for what is not its decision (with-hide/hide issue 3802), so a gate, a merge or a held raise is answered alike in both.
  */
-export function MissionTurnItem({ item, mission, device, actions, onSelect }: { item: TurnItem; mission: Mission; device: string | null; actions: Actions; onSelect: (key: string) => void }) {
+export function MissionTurnItem({ item, mission, device, actions, onSelect, putAway }: { item: TurnItem; mission: Mission; device: string | null; actions: Actions; onSelect: (key: string) => void; putAway?: ReactNode }) {
   const { t } = useInterfaceTranslation();
+  const openSession = useOpenSession(actions);
   const conversation = <ConductorButton mission={mission} actions={actions} />;
   switch (item.kind) {
     case "decision":
       // A new question is a new banner: nothing written for the one before carries over to it (B26).
-      return <DecisionBanner key={mission.question?.key ?? 0} mission={mission} device={device} actions={actions} onNode={onSelect} />;
+      return <DecisionBanner key={mission.question?.key ?? 0} mission={mission} device={device} actions={actions} onNode={onSelect} putAway={putAway} />;
     case "letters": {
       // The letters the Conductor has not got, and what the operator does: the Conductor's pane is where each reason is lifted (hide-private issue 678).
       const text = heldLettersText(item.letters, t);
@@ -86,7 +91,7 @@ export function MissionTurnItem({ item, mission, device, actions, onSelect }: { 
           <span className="min-w-0 flex-1 truncate text-body" title={item.line ?? undefined} data-mission-turn-cause={item.cause}>
             {t("mission.turn.workerBlocked")}: {item.line ?? t(`mission.turn.cause.${item.cause}`)}
           </span>
-          {item.node.pane_id ? <Button size="sm" variant="ghost" onClick={() => actions.openAgent(item.node.pane_id!)} data-mission-turn-terminal="true">{t("mission.toTerminal")}</Button> : null}
+          {item.node.pane_id ? <Button size="sm" variant="ghost" onClick={() => openSession(item.node.pane_id!, { terminal: true })} data-mission-turn-terminal="true">{t("mission.toTerminal")}</Button> : null}
         </Row>
       );
     case "human_turn":
@@ -94,7 +99,7 @@ export function MissionTurnItem({ item, mission, device, actions, onSelect }: { 
     case "takeover":
     case "safety_net":
       // A new card from the core is a new card: a press on the one before leaves nothing off on it.
-      return item.net ? <SafetyNetCard key={safetyNetKey(item.net)} mission={mission} net={item.net} actions={actions} onSelect={onSelect} /> : null;
+      return item.net ? <SafetyNetCard key={safetyNetKey(item.net)} mission={mission} net={item.net} actions={actions} onSelect={onSelect} putAway={putAway} /> : null;
     case "attention": {
       // Only a raise the operator settles first comes here: the Conductor's own failure, or a gate reached with no Conductor, which says what to look at (PRD mission-human-gate D-23).
       const what = item.attention.reason === "human_gate" && item.node.gate ? item.node.gate.look : attentionReasonText(item.attention.reason, item.attention.pr, t, item.attention.unmet_nodes, pullRefs(mission.nodes), item.attention.repo ?? nodeRepo(item.node));
@@ -137,7 +142,7 @@ export function MissionTurnItem({ item, mission, device, actions, onSelect }: { 
  * next card. It stands for the Conductor row while no Conductor holds the
  * mission, so the screen says that once.
  */
-function SafetyNetCard({ mission, net, actions, onSelect }: { mission: Mission; net: MissionSafetyNet; actions: Actions; onSelect: (key: string) => void }) {
+function SafetyNetCard({ mission, net, actions, onSelect, putAway }: { mission: Mission; net: MissionSafetyNet; actions: Actions; onSelect: (key: string) => void; putAway?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   // While the mission's device does not answer, nothing is counted on.
   const age = useElapsed(mission.stale ? null : net.since_unix_ms);
@@ -150,21 +155,21 @@ function SafetyNetCard({ mission, net, actions, onSelect }: { mission: Mission; 
     setSent(true);
     actions.settleMissionNode(mission.id, node, action, since);
   };
+  const resolve = way === "takeover" ? (
+    <MissionTakeOver mission={mission} actions={actions} disabled={mission.stale} />
+  ) : way === "hand_back" ? (
+    <NetHandBack disabled={off} onPress={() => settle("", "hand_back", net.since_unix_ms)} />
+  ) : <ConductorButton mission={mission} actions={actions} />;
   return (
     <div className="tone-hold flex min-w-0 flex-col gap-xs rounded-md border border-mission-hold/30 bg-mission-hold/8 px-sm py-xs [&>:not(:first-child)]:ml-[calc(var(--size-agent-mark)+var(--spacing-sm))]" data-mission-turn-item="safety_net" data-mission-safety-net={net.conductor_present ? "present" : "absent"}>
-      <div className="flex min-w-0 items-center gap-sm">
-        <StatusMark mark="turn" />
+      <div className={cn("flex min-w-0 gap-sm", putAway ? "items-start" : "items-center")}>
+        {putAway ? <span className="flex h-lh shrink-0 items-center text-body"><StatusMark mark="turn" /></span> : <StatusMark mark="turn" />}
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-body font-semibold" title={head} data-mission-safety-net-head="true">{head}</span>
+          <span className={cn("text-body font-semibold", putAway ? "break-keep" : "truncate")} title={head} data-mission-safety-net-head="true">{head}</span>
           {net.conductor_present && age ? <span className={cn("break-keep text-caption", net.parent_told && !net.notice_held ? "text-foreground" : "text-muted-foreground")} data-mission-safety-net-untold={net.notice_held ?? undefined} data-mission-safety-net-parent={net.parent_told ? (net.parent_told.thread ?? net.parent_told.name) : undefined}>{safetyNetUnsettledText(net, t)}</span> : null}
+          {putAway ? <span className="self-start">{resolve}</span> : null}
         </span>
-        {way === "takeover" ? (
-          <MissionTakeOver mission={mission} actions={actions} disabled={mission.stale} />
-        ) : way === "hand_back" ? (
-          <NetHandBack disabled={off} onPress={() => settle("", "hand_back", net.since_unix_ms)} />
-        ) : (
-          <ConductorButton mission={mission} actions={actions} />
-        )}
+        {putAway ? <span className="ml-auto flex h-lh shrink-0 items-center text-body">{putAway}</span> : resolve}
       </div>
       <ul className="flex min-w-0 flex-col gap-xxs" data-mission-safety-net-nodes={count}>
         {net.nodes.map((held) => <HeldRow key={held.key} mission={mission} held={held} disabled={off} onChoose={(choice) => settle(held.key, choice, held.since_unix_ms)} onSelect={onSelect} />)}
@@ -198,6 +203,7 @@ function HeldRow({ mission, held, disabled, onChoose, onSelect }: { mission: Mis
  */
 function HumanTurnItem({ mission, node, actions, onSelect }: { mission: Mission; node: MissionNode; actions: Actions; onSelect: (key: string) => void }) {
   const { t } = useInterfaceTranslation();
+  const openSession = useOpenSession(actions);
   const turn = useWorkerHumanTurn(node);
   if (!turn) return null;
   return (
@@ -206,7 +212,7 @@ function HumanTurnItem({ mission, node, actions, onSelect }: { mission: Mission;
       <NodeChip mission={mission} node={node} onSelect={onSelect} />
       <HumanTurnLine turn={turn} copy={actions.copyText} className="flex-1 text-body" />
       <HumanTurnDone turn={turn} actions={actions} className="shrink-0" />
-      {node.pane_id ? <Button size="sm" variant="ghost" onClick={() => actions.openAgent(node.pane_id!)} data-mission-turn-terminal="true">{t("mission.toTerminal")}</Button> : null}
+      {node.pane_id ? <Button size="sm" variant="ghost" onClick={() => openSession(node.pane_id!, { terminal: true })} data-mission-turn-terminal="true">{t("mission.toTerminal")}</Button> : null}
     </Row>
   );
 }

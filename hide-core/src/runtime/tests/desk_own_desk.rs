@@ -524,7 +524,9 @@ fn desk_switched_off_lets_its_documents_go_keeps_its_tabs_and_reads_them_back_on
     );
     assert!(runtime.snapshot.desk_view.is_none(), "no desk while off");
     assert_eq!(
-        runtime.desk_stored_for_test().views.display_count(),
+        runtime.desk_stored_for_test().thread_views[0]
+            .views
+            .display_count(),
         2,
         "the tabs stay"
     );
@@ -563,8 +565,12 @@ fn desks_desk_survives_a_restart_through_desks_store() {
     let stored = runtime.desk_stored_for_test().clone();
     let bytes = crate::desk::encode_for_test(&stored);
     let read = crate::desk::decode_for_test(&bytes).expect("reads");
-    assert_eq!(read.views.display_count(), 1);
-    let display = read.views.displays().next().unwrap();
+    assert_eq!(read.views.display_count(), 0);
+    assert_eq!(read.thread_views.len(), 1);
+    let room = &read.thread_views[0];
+    assert_eq!(room.thread, hide_kit::layout::DESK_CONVERSATION_BASE);
+    assert_eq!(room.views.display_count(), 1);
+    let display = room.views.displays().next().unwrap();
     assert_eq!(
         display.origin.as_ref().map(|origin| origin.path.clone()),
         Some(directory.to_string_lossy().into_owned())
@@ -2039,6 +2045,59 @@ fn a_threads_desk_reads_its_document_back_when_its_thread_comes_in_front_after_a
     assert!(
         open_tab(&second, &file).is_some(),
         "its document was read back"
+    );
+}
+
+/// With no screen attached a bot's open lands behind the tab in front of its
+/// thread's desk and asks for nothing to unfold, so the next window finds the
+/// desk as it was left with one more tab to look at; an outside file it opens
+/// is an agent's own, which hided may read for a phone.
+#[test]
+fn a_bots_open_with_no_screen_attached_leaves_its_desk_as_it_was() {
+    let (mut runtime, other, _) = desk_runtime_with_other("own-desk-no-screen");
+    let plan = other.join("plan.md");
+    write(&plan);
+    let front = agent_open(&mut runtime, "r-1", &plan).expect("an open with a window");
+    let front_tab = desk_front(&runtime);
+    let counted = desk_in_front(&runtime).2;
+    assert_eq!(front.context, desk_context());
+
+    runtime.ui_attached = false;
+    let next = other.join("next.md");
+    write(&next);
+    agent_open(&mut runtime, "r-2", &next).expect("an open with none");
+    let grant = "0123456789abcdef0123456789abcdef";
+    let page = desk_action(
+        &mut runtime,
+        "r-3",
+        Action::OpenExternal {
+            grant: grant.to_owned(),
+            name: "mockup.html".to_owned(),
+            kind: crate::view_layout::ExternalKind::Html,
+        },
+    )
+    .expect("an outside file with none");
+
+    runtime.ui_attached = true;
+    assert_eq!(desk_front(&runtime), front_tab, "the tab in front stays");
+    assert_eq!(desk_in_front(&runtime).2, counted, "nothing asks to unfold");
+    let layout = runtime.desk_views().expect("Desk's desk");
+    assert_eq!(layout.display_count(), 3);
+    let desk = runtime.front_desk_key();
+    assert!(unseen(&runtime, &desk, &page.view_id));
+    assert_eq!(runtime.outside_grants().get(grant), Some(&true));
+    // The phone's 볼 것 of the thread names it as the bot's own open.
+    runtime.compose_desk_jobs();
+    runtime.compose_desk_threads();
+    let thread = runtime.test_thread();
+    let looks = runtime.thread_looks(thread).expect("its thread");
+    assert!(
+        looks.views.iter().any(|view| view.unseen
+            && view
+                .external
+                .as_ref()
+                .is_some_and(|file| file.grant == grant && file.agent_opened)),
+        "{looks:?}"
     );
 }
 

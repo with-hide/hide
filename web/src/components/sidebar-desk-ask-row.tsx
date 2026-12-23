@@ -15,10 +15,14 @@
 // session at work is.
 
 import { useMemo } from "react";
+import { askBot } from "../botTalk";
 import type { Actions } from "../actions";
 import { QUIET_LINE_TONE } from "../agentRow";
 import { deviceScope } from "../agentScope";
-import { BotFace, HideBotFace } from "./bot-mark";
+import { deviceBotFace } from "../deviceBots";
+import { AskPlace } from "./desk/bot-talk";
+import type { DeskBotFaceOf } from "./bot-mark";
+import { HIDE_FACE } from "../deskBots";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { askBotLine, deskAskLine, deskAsks, frontDeskAsks, frontDeskReads, pressOwnAsk, type DeskAsk, type DeskThreadLine } from "../ownAsks";
@@ -30,12 +34,13 @@ import { FoldLane } from "./sidebar-agent-row";
 import { EntryContextMenu } from "./entry-menu";
 import { RowTimeSlot } from "./row-time-slot";
 import { threadRowMenu, useThreadRowMenu, type ThreadRowAction } from "./desk/thread-row-menu";
-import { previewText, threadRow, threadToLook, threadWorkWords } from "../deskThreads";
+import { previewText, threadRow, threadRowName, threadToLook, threadWorkWords } from "../deskThreads";
 import type { DeskBot, DeskOutput, DeskThreadMade, LookAt } from "../snapshot";
 import { LookChip } from "./linked-view";
 import { ThreadMissionChips } from "./mission-chip";
 import { SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
+import { ThreadBotFace } from "./desk/thread-face";
 import { ThreadMark } from "./desk/thread-mark";
 import { Button } from "./ui/button";
 import { ThreadPostHint } from "./desk/thread-post-hint";
@@ -66,15 +71,14 @@ export function useDeskAsks(deviceId: string | null | undefined): DeskAsk[] {
  * The bot whose thread asks and the ask's line under its name (PRD Hide Bot 2 B18): `배포 점검 · 서명 키를 새로
  * 만들까요?`; on a core before many bots, Hide Bot's line as it was, with no bot.
  */
-export function useAskBot(ask: DeskAsk): { bot: DeskBot | null; line: string } {
+export function useAskBot(ask: DeskAsk): { bot: DeskBotFaceOf | null; line: string } {
   const { t } = useInterfaceTranslation();
-  const bot = useShellStore((s) => (ask.bot === undefined ? null : s.desk?.bots?.find((one) => one.id === ask.bot) ?? null));
-  return { bot, line: askBotLine(ask, bot, t) };
-}
-
-/** The face an ask's line wears: its bot's, else Hide's. */
-export function AskFace({ bot }: { bot: DeskBot | null }) {
-  return bot ? <BotFace bot={bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />;
+  // A guest's or a leading bot's question wears that bot's face (PRD bot-to-bot-talk 5).
+  const who = askBot(ask);
+  const bot = useShellStore((s) => (who === undefined ? null : s.desk?.bots?.find((one) => one.id === who) ?? null));
+  // A bot of another device comes with the line, which stands for it while its device is away (PRD bot-other-device).
+  const face = useMemo(() => (ask.device_bot ? deviceBotFace(ask.device_bot) : bot), [ask.device_bot, bot]);
+  return { bot: face, line: askBotLine(ask, face, t) };
 }
 
 /**
@@ -96,7 +100,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
   const items = () => (row ? threadRowMenu(row, t) : []);
   const select = (action: ThreadRowAction) => (row ? menu.select(row, action) : undefined);
   // A thread is a session whose parent is the bot: its row is a session's, its question on line two and no third line,
-  // since the bot's face says which bot (operator 2026-12-06).
+  // since the bot's face says which bot (operator 2026-12-06), but for a bot of another device.
   const question = deskAskLine(ask, t);
   const lineItem = (
     <li data-motion-key={motionKey} data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} data-desk-ask-rest={rest ? "true" : undefined} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
@@ -115,7 +119,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
         markClassName="pointer-events-none"
         mark={<>
           <StatusMark mark="turn" read={rest} />
-          <AskFace bot={bot} />
+          <ThreadBotFace thread={ask.thread} bot={bot ?? HIDE_FACE} />
         </>}
         head={<>
           <span aria-hidden="true" className={cn("pointer-events-none min-w-0 flex-1 truncate text-foreground", task && "text-caption font-medium")}>{ask.title}</span>
@@ -130,6 +134,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
           {task ? null : <FoldLane />}
         </>}
         detail={<span aria-hidden="true" className={cn("pointer-events-none min-w-0 truncate", rest ? QUIET_LINE_TONE : "text-warning")} data-desk-ask-line="true">{question}</span>}
+        foot={ask.device_bot ? <AskPlace bot={ask.device_bot} /> : undefined}
       />
       {number !== null ? <Keycap number={number} /> : null}
     </li>
@@ -166,7 +171,8 @@ function useThreadLook(made: DeskThreadMade | undefined): { look: LookAt; output
  * drawn as a session at work is, for itself and every session it started, which have no row of their own (operator
  * decision 2026-12-11). Both on the same row body: the thread's own mark (`ThreadMark`, as its room's reply bar draws it:
  * green for a finished reply, the white dot for a stopped or cut one, the grey dot breathing while its agent thinks and
- * held still while only its sessions work) beside its bot's face, `#N` and its first post with the time its reply came or
+ * held still while only its sessions work) beside its bot's face, which wears the bolt while an automation keeps the thread
+ * (`ThreadBotFace`), `#N` and its first post with the time its reply came or
  * it last moved, the reply's one line (Hide AI's summary of it, else its first line) while it is to read, none at work,
  * whose hover says what it does now (`threadWorkWords`), and the 볼 것 chip of a View it opened that the operator has not
  * looked at, which opens that View at once on the thread's desk; no line names the bot, whose face says it (operator
@@ -186,7 +192,7 @@ export function SidebarDeskThreadRow({ line, work = false, inset, actions, class
   const doing = work ? threadWorkWords(row, t) : null;
   const look = useThreadLook(row.made);
   const menu = useThreadRowMenu(actions);
-  const title = `#${line.thread} ${row.title}`;
+  const title = threadRowName(row);
   const place = bot ? bot.name : t("desk.name");
   const name = [title, place, reply ?? doing].filter(Boolean).join(", ");
   const label = t("deskBots.row.menu");
@@ -211,7 +217,7 @@ export function SidebarDeskThreadRow({ line, work = false, inset, actions, class
         markClassName="pointer-events-none"
         mark={<>
           <ThreadMark row={row} />
-          <AskFace bot={bot} />
+          <ThreadBotFace thread={line.thread} bot={bot ?? HIDE_FACE} />
         </>}
         head={<>
           <span aria-hidden="true" className={cn("pointer-events-none min-w-0 flex-1 truncate text-foreground", task && "text-caption font-medium")}>{title}</span>

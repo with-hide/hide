@@ -1,30 +1,31 @@
 // A message's activity as a timeline (Doop page `Activity lines 12-04`, option B; operator 2026-12-04, "B가 훨
-// 나은듯?"): inside an agent's or a bot's message, each step it took is one short gray line on a thin rail at the
-// words' left edge, its mark telling its kind: a small dot for a step (a thought, a run of calls, a mission, where
-// background work ended), ＋ for a new session (option D, operator 2026-12-04), an envelope for a letter, a green
-// check for a session that finished, a red square for one whose program ended, and a turn cut short a plain dot. The steps that follow one another in one message share one
-// rail, including words before a later call. Closing words, questions, Views and cards stand off it and break it.
+// 나은듯?"; frame dqk_SRhC8M, operator 2026-12-18): inside an agent's or a bot's message, each step it took is one
+// short line on a thin rail at the words' left edge, its mark telling its kind: a small dot for a step (words before
+// a later call as its title, a run of calls, a mission, where background work ended), the working blue dot for the
+// running turn's newest step, ＋ for a new session (option D, operator 2026-12-04), an envelope for a letter, a green
+// check for a session that finished, a red square for one whose program ended, and a turn cut short a plain dot.
+// A turn's steps share one rail from two steps on; closing words, a turn's one step, a finished turn's one line, the
+// working line, questions, Views and cards stand off it and break it.
 // The desktop draws its conversations
 // so (a bot's thread, a session beside Desk, a pane's conversation), and the phone draws a session's conversation with
 // the same parts at its own reading size (`size="phone"`, mission-131 phone-rail).
 
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon, MailIcon, PlusIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, MailIcon, PlusIcon } from "lucide-react";
 import { Fragment, type ComponentPropsWithRef, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import { ClockWords } from "../desk/thread-clock";
 import { RowOverlayButton } from "../ui/row-button";
-import type { ConversationRow, Letter, ToolRun } from "./rows";
+import type { ConversationRow, Letter } from "./rows";
 import { endState, useEndWords, type EndState } from "./session-end-line";
 import type { SessionEnd } from "../../desk";
-import { ThoughtWords, ToolRunLine } from "./tool-lines";
 import { letterPeerName } from "../letter-mark";
 
 /**
- * A step's mark: `step` a small dot, `letter` an envelope, `done` a check, `stopped` a square, `new` a new session's ＋
+ * A step's mark: `step` a small dot, `now` the running turn's newest step's, in the working blue, `letter` an envelope, `done` a check, `stopped` a square, `new` a new session's ＋
  * on a small tile, `none` no mark, the rail running past (a call of an opened run, under the run's line).
  */
-export type RailMark = "step" | "letter" | "done" | "stopped" | "new" | "none";
+export type RailMark = "step" | "now" | "letter" | "done" | "stopped" | "new" | "none";
 
 /**
  * Whether the rail runs up to the step before and down to the step after; `afterApart` when the step before it on the
@@ -75,9 +76,11 @@ export function standsApart(row: ConversationRow): boolean {
 }
 
 /**
- * Whether a conversation row stands on the rail: a run's line and an opened run's calls, a new session or a mission, a
- * letter, a session's end, progress, and where background work ended. The operator's words, the agent's reply, a question, a
- * plan, the outputs and Views it opened, where the agent compacted and the foot stand off it.
+ * Whether a conversation row stands on the rail (Doop frame dqk_SRhC8M ②, operator 2026-12-18): a run of calls, a new
+ * session or a mission, a letter, a session's end, progress words (a step's title) and where background work ended. The
+ * operator's words, the agent's reply, a finished turn's one line, a turn's one step (`bare`: a rail starts at two), the
+ * working line under the steps, a question, a plan, the outputs and Views it opened and where the agent compacted
+ * stand off it.
  */
 export function onRail(row: ConversationRow): boolean {
   switch (row.kind) {
@@ -85,12 +88,16 @@ export function onRail(row: ConversationRow): boolean {
       // A new session and a mission are steps; a plan's steps and an opened output stand off the rail, as words do.
       return row.line.part.kind === "spawn" || row.line.part.kind === "mission";
     case "run":
-    case "work":
+      return !row.bare;
+    case "progress":
+      return !row.bare;
     case "letter":
     case "end":
     case "background":
-    case "progress":
       return true;
+    case "foot":
+      return false;
+    case "trail":
     case "user":
     case "notices":
     case "text":
@@ -98,21 +105,37 @@ export function onRail(row: ConversationRow): boolean {
     case "question":
     case "compaction":
     case "turn_end":
-    case "foot":
       return false;
   }
 }
 
 const plainWords = (text: string): ReactNode => text;
 
-export function RailProgress({ link, size, children, ...rest }: { link: RailLink; size?: RailSize; children: ReactNode } & ComponentPropsWithRef<"div">) {
-  return <RailItem {...rest} mark="step" link={link} size={size} className="opacity-100" data-rail-progress="true"><div className="min-w-0 wrap-anywhere text-foreground">{children}</div></RailItem>;
+/**
+ * A run's line where the rail puts it (frame dqk_SRhC8M ②): off the rail as a turn's one line (`bare`), hung with no
+ * mark of its own under the words right before it (`under`), else a step of its own, the running turn's newest on the
+ * working blue dot (`now`). `children` is the run's line and its list (`RunTrail`).
+ */
+export function RailRun({ row, link, size, children }: { row: Extract<ConversationRow, { kind: "run" }>; link: RailLink; size?: RailSize; children: ReactNode }) {
+  if (row.bare) return children;
+  return <RailItem mark={row.under ? "none" : row.now ? "now" : "step"} link={link} size={size} data-rail-run={row.under ? "under" : "step"}>{children}</RailItem>;
+}
+
+/**
+ * Words before a later call as a step's title (frame dqk_SRhC8M ②): in the subtle grey, the running turn's newest step
+ * (`now`) in the text colour on the working blue dot, the calls after them hung under them. Their Markdown takes the
+ * title's colour, never the editor's own text colour.
+ */
+export function RailProgress({ link, size, now = false, bare = false, children, ...rest }: { link: RailLink; size?: RailSize; now?: boolean; /** The turn's one step: its words alone in the text colour, no rail. */ bare?: boolean; children: ReactNode } & ComponentPropsWithRef<"div">) {
+  if (bare) return <div {...rest} className={cn("min-w-0 wrap-anywhere leading-normal text-foreground", RAIL_TEXT[size ?? "desktop"])} data-rail-progress="bare">{children}</div>;
+  return <RailItem {...rest} mark={now ? "now" : "step"} link={link} size={size} className={cn(now && "opacity-100")} data-rail-progress={now ? "now" : "true"}><div className={cn("min-w-0 wrap-anywhere", now ? "text-foreground" : "text-subtle-foreground")}>{children}</div></RailItem>;
 }
 
 /** A step's mark in its box, one line of the rail's text high. */
 function Mark({ mark }: { mark: RailMark }) {
   if (mark === "none") return null;
   if (mark === "step") return <span className="size-(--size-rail-dot) rounded-full bg-muted-foreground opacity-(--opacity-secondary)" />;
+  if (mark === "now") return <span className="size-(--size-rail-dot) rounded-full bg-agent-working" data-rail-now="true" />;
   if (mark === "letter") return <MailIcon className="size-(--size-icon-sm) text-muted-foreground" />;
   if (mark === "done") return <CheckIcon className="size-(--size-icon-sm) text-success" />;
   if (mark === "stopped") return <span className="size-(--size-rail-dot) bg-destructive" />;
@@ -122,6 +145,9 @@ function Mark({ mark }: { mark: RailMark }) {
     </span>
   );
 }
+
+/** The marks that are dots, which the rail's line runs through; an icon keeps its room clear. */
+const DOTS: ReadonlySet<RailMark> = new Set(["step", "now", "stopped"]);
 
 /** The rail's line above or below a mark: a hairline where it joins a step, room alone where it does not. */
 function Segment({ on, className }: { on: boolean; className: string }) {
@@ -159,15 +185,26 @@ function roomAbove(link: RailLink, apart: boolean): { words: string; line: strin
 export function RailItem({ mark, link, apart = false, size = "desktop", children, className, ...rest }: { mark: RailMark; link: RailLink; apart?: boolean; size?: RailSize; children: ReactNode } & Omit<ComponentPropsWithRef<"div">, "children">) {
   const room = roomAbove(link, apart);
   return (
-    <div {...rest} className={cn("grid min-w-0 grid-cols-[var(--size-icon-sm)_1fr] gap-x-sm leading-normal text-muted-foreground opacity-(--opacity-rail-step) hover:opacity-100 focus-within:opacity-100", RAIL_TEXT[size], className)} data-rail-size={size} data-rail-mark={mark} data-rail-link={[link.above && "up", link.below && "down"].filter(Boolean).join(" ") || "alone"} data-rail-apart={apart || undefined}>
+    // It grows to the bottom of the message row it stands in (one a taller face column sets), so the rail's line under
+    // its mark meets the next step's with no gap.
+    <div {...rest} className={cn("grid min-w-0 grow grid-cols-[var(--size-icon-sm)_1fr] gap-x-sm leading-normal text-muted-foreground opacity-(--opacity-rail-step) hover:opacity-100 focus-within:opacity-100", RAIL_TEXT[size], className)} data-rail-size={size} data-rail-mark={mark} data-rail-link={[link.above && "up", link.below && "down"].filter(Boolean).join(" ") || "alone"} data-rail-apart={apart || undefined}>
       <span aria-hidden="true" className="flex flex-col items-center" data-rail-gutter="true">
         {mark === "none" ? (
           <Segment on={link.above || link.below} className="flex-1" />
         ) : (
           <>
             <Segment on={link.above} className={room.line} />
-            <span className="flex size-(--size-icon-sm) shrink-0 items-center justify-center">
-              <Mark mark={mark} />
+            <span className="relative flex size-(--size-icon-sm) shrink-0 items-center justify-center">
+              {/* A dot sits on the rail: the line runs on through its box, so the rail reads as one line (frame dqk_SRhC8M). */}
+              {DOTS.has(mark) ? (
+                <>
+                  <Segment on={link.above} className="absolute top-0 left-1/2 h-1/2 -translate-x-1/2" />
+                  <Segment on={link.below} className="absolute bottom-0 left-1/2 h-1/2 -translate-x-1/2" />
+                </>
+              ) : null}
+              <span className="relative flex items-center justify-center" data-rail-mark-box="true">
+                <Mark mark={mark} />
+              </span>
             </span>
             <Segment on={link.below} className="flex-1" />
           </>
@@ -175,34 +212,6 @@ export function RailItem({ mark, link, apart = false, size = "desktop", children
       </span>
       <div className={cn("min-w-0", room.words, apart && (link.below ? "pb-md" : "pb-sm"))}>{children}</div>
     </div>
-  );
-}
-
-/**
- * A run of calls as its steps on the rail (option B): a thought, `생각 7초` (or `생각` when the screen does not know how
- * long), as a step of its own, then the run's counts with its chevron, which opens the calls under it; a run of thoughts
- * alone is its one pressable step. `thoughtMs` and `cut` are as `ToolRunLine` takes them.
- */
-export function RailRun({ run, open, onToggle, link, thoughtMs = null, cut = 0, size }: { run: ToolRun; open: boolean; onToggle?: () => void; link: RailLink; thoughtMs?: number | null; cut?: number; size?: RailSize }) {
-  const thought = thoughtMs !== null || run.counts.thoughts > 0;
-  const rest = { ...run.counts, thoughts: 0 };
-  const more = cut > 0 || Object.values(rest).some((count) => count > 0);
-  if (!thought || !more) {
-    return (
-      <RailItem mark="step" link={link} size={size}>
-        <ToolRunLine run={run} open={open} onToggle={onToggle} thoughtMs={thoughtMs} cut={cut} lead={false} />
-      </RailItem>
-    );
-  }
-  return (
-    <>
-      <RailItem mark="step" link={{ above: link.above, below: true }} size={size} data-rail-thought="true">
-        <p className="min-w-0"><ThoughtWords thoughtMs={thoughtMs} /></p>
-      </RailItem>
-      <RailItem mark="step" link={{ above: true, below: link.below }} size={size}>
-        <ToolRunLine run={{ ...run, counts: rest }} open={open} onToggle={onToggle} cut={cut} lead={false} />
-      </RailItem>
-    </>
   );
 }
 
@@ -246,6 +255,32 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
         </p>
         <p className={cn("min-w-0 whitespace-pre-wrap break-keep text-body leading-relaxed", open ? "pointer-events-auto select-text" : "line-clamp-2")} data-letter-text={open ? "true" : undefined} data-letter-body="true">{words(open ? letter.text : letter.first)}</p>
       </div>
+    </RailItem>
+  );
+}
+
+/**
+ * A letter in a bot's conversation or thread, on one line (contract B15, drawing 17): its envelope, which way it went in one
+ * word (`전함` words the bot passed on, `보냄`, `받음`), the other side (`name`, whose press goes there), then `note`, whether it
+ * was read or its first line, and the chevron; pressed, the whole letter stands in a box under the line. It keeps the
+ * rail's own step, as the calls around it do.
+ */
+export function RailLetterLine({ letter, tag, open, onToggle, link, name, note, words = plainWords, size }: { letter: Letter; tag: "told" | "sent" | "received"; open: boolean; onToggle: () => void; link: RailLink; name: ReactNode; note: ReactNode; words?: (text: string) => ReactNode; size?: RailSize }) {
+  const { t } = useInterfaceTranslation();
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+  const peer = letterPeerName(letter.peer) ?? t("conversation.letter.someone");
+  return (
+    <RailItem mark="letter" link={link} size={size} className="group/letter" data-conversation-letter={letter.direction} data-letter-kind={letter.kind ?? "letter"} data-letter-open={open ? "true" : undefined}>
+      <div className="relative">
+        <RowOverlayButton hover={false} aria-label={t(letter.direction === "sent" ? "conversation.letter.sent" : "conversation.letter.received", { name: peer })} aria-expanded={open} onClick={onToggle} />
+        <p className="pointer-events-none relative flex min-w-0 items-baseline gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]">
+          <span className="shrink-0 font-semibold text-subtle-foreground" data-letter-tag={tag}>{t(`desk.letterTag.${tag}`)}</span>
+          <span className="pointer-events-auto min-w-0 max-w-2/3 shrink-0 truncate text-foreground" data-letter-peer="true">{name}</span>
+          <span className="min-w-0 truncate" data-letter-note="true">{note}</span>
+          <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0 self-center" />
+        </p>
+      </div>
+      {open ? <p className="mt-xs mb-xs min-w-0 whitespace-pre-wrap break-keep rounded-md border border-border bg-secondary px-md py-sm text-body leading-relaxed text-subtle-foreground select-text" data-letter-text="true" data-letter-body="true">{words(letter.text)}</p> : null}
     </RailItem>
   );
 }

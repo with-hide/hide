@@ -1,6 +1,6 @@
 // Desk's own desks of Views (PRD desk-own-desk D-01-D-04, D-10): the same
 // View areas a Workspace's Agent tab has, kept by the core apart from every
-// Workspace, the room's own and one per Hide Bot thread (operator decision
+// Workspace, one per bot and per Hide Bot thread (operator decision
 // 2026-12-04), each under a reserved workspace every `view_layout`,
 // `browser_open` and `browser_state` names it by: the core's own machine,
 // where Desk runs and its pages load, and a folder no checkout can be. The
@@ -8,13 +8,14 @@
 
 import { catalogWorkspaces, checkoutAtRoot, checkoutPlaces, localDeviceId, type DeskOutput, type DeskViewSnapshot, type DetailItem, type SnapshotRest } from "./snapshot";
 import type { ExternalKind } from "./host";
+import type { PressPlace } from "./deskRoom";
 import type { ViewWorkspace } from "./viewLayout";
 
 /** The folder the room's own desk goes by on the wire, and before a thread's number a thread's (`DeskSlot::path` in `hide-core/src/desk.rs`). */
 const DESK_PATH = "hide:desk";
 const DESK_THREAD_PATH = /^hide:desk\/thread\/[1-9][0-9]*$/u;
 
-/** The folder the desk of `thread` goes by, the room's own for null. */
+/** The folder the desk of `thread` goes by, the legacy room path for null. */
 export function deskPath(thread: number | null): string {
   return thread === null ? DESK_PATH : `${DESK_PATH}/thread/${thread}`;
 }
@@ -31,7 +32,7 @@ export function isDeskWorkspace(workspace: ViewWorkspace | null | undefined): bo
 }
 
 /**
- * The desk of `thread` (null: the room's own) when it is the one in front, absent while Desk is off or while the core
+ * The desk of `thread` (null on an older core before the first message) when it is the one in front, absent while Desk is off or while the core
  * has not yet brought it in front, so a move to another thread never draws the last one's tabs.
  */
 export function deskViewOf(rest: SnapshotRest | null | undefined, thread: number | null): DeskViewSnapshot | null {
@@ -106,7 +107,8 @@ export type DeskOpenSend =
  * How a file opens on Desk's desk: `preview` in the area's italic tab, `beside` in the area to the right, and `source`
  * an HTML file as its source, where a caller chose that as the Workspace's does (the Explorer's Open source, ⌘P).
  */
-export type DeskOpenOptions = { preview?: boolean; beside?: boolean; source?: boolean };
+/** How an open lands: a preview tab, beside, an HTML file's source, and where it was pressed (`from`, the room's own place by default), which `tabFor` reads. */
+export type DeskOpenOptions = { preview?: boolean; beside?: boolean; source?: boolean; from?: PressPlace };
 
 export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOpen, listed: (output: DeskOutput) => boolean, options: DeskOpenOptions = {}): DeskOpenSend {
   if (open.kind === "card") return { send: { kind: "card", card: open.card }, focus: { card: open.card } };

@@ -94,11 +94,11 @@ impl Runtime {
                 .and_then(|thread| self.desk.threads.line(thread))
                 .and_then(|line| line.agent)
                 .or(self.desk.stored.selection.agent)
-                .map_or("desk", hide_desk::AdapterId::as_str)
-                .to_owned(),
+                .map_or_else(|| "desk".to_owned(), |agent| agent.as_str().to_owned()),
             name: "Hide Bot".to_owned(),
             profile: None,
             thread,
+            proved_terminal: None,
         }
     }
 

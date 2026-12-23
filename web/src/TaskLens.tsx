@@ -1,7 +1,7 @@
 import { AgentRecordTitle } from "./components/agent-record-title";
 import { SessionNameField, useSessionRename } from "./components/session-name-field";
 import { botStarter } from "./bots";
-import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, GitBranchIcon, PlusIcon, ServerIcon, StarIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, GitBranchIcon, GitPullRequestIcon, PlusIcon, ServerIcon, StarIcon } from "lucide-react";
 import { useBesideDesk } from "./components/sidebar-agent-row";
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
@@ -32,7 +32,7 @@ import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
 import { RowButton } from "./components/ui/row-button";
 import { Keycap } from "./components/ui/keycap";
-import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
+import { ToggleChip, ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import { RowTimeSlot } from "./components/row-time-slot";
 import { taskRowSince } from "./rowSince";
 import { EntryContextMenu, type MenuEntry } from "./components/entry-menu";
@@ -42,7 +42,7 @@ import { SidebarProjectFilter, useSidebarProject } from "./SidebarProjectFilter"
 import { prMarkParts } from "./prMark";
 import { Hint } from "./components/ui/tooltip";
 import { deviceConnected, frontDeviceId, tileDevices } from "./devices";
-import { automationBadge, automationNames, automationRun, hideAiWords, homeTurnLine, taskLine } from "./hideAiOrigin";
+import { automationNames, automationRun, hideAiWords, homeTurnLine, taskLine } from "./hideAiOrigin";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
 import { numberedPanes, numberOf } from "./numbering";
@@ -55,7 +55,7 @@ import { sessionOfAgent } from "./sessionWork";
 import { commandLabel } from "./shortcutLabels";
 import { revealRow, sidebarFocusPane } from "./sidebarFocus";
 import { siblingsShown, type SidebarTreeLine } from "./sidebarTree";
-import { catalogWorkspaces, listedCatalog, localDeviceId, SIDEBAR_LENSES, type AgentRow, type TaskView } from "./snapshot";
+import { catalogWorkspaces, listedCatalog, localDeviceId, SIDEBAR_LENSES, sidebarLensOf, type AgentRow, type TaskView } from "./snapshot";
 import { useShellStore } from "./store";
 import { useShallow } from "zustand/react/shallow";
 import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
@@ -80,12 +80,12 @@ function groupLabel(state: TaskGroupState, t: TFunction<"translation">): string 
 }
 
 /**
- * The sidebar's 프로젝트 | 태스크 | PR switch (PRD sidebar-task-lens B1, B39):
+ * The sidebar's 프로젝트 | 태스크 switch (PRD sidebar-task-lens B1):
  * under the head, right above the list, with one stored choice. ⇧⌘B turns it.
  */
 export function SidebarLensSwitch({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const lens = useShellStore((s) => s.rest?.ui_state?.sidebar_lens ?? "projects");
+  const lens = useShellStore((s) => sidebarLensOf(s.rest?.ui_state?.sidebar_lens));
   const chord = useShellStore((s) => commandLabel("toggle_sidebar_lens", s.rest?.ui_state));
   return (
     <div className="shrink-0 px-sm pt-xs pb-xxs">
@@ -117,6 +117,7 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const filter = useSidebarProject(deviceId);
   const scope = filter ? (catalogWorkspaces(rest).find((row) => row.id === filter.workspace_id && row.device_id === deviceId)?.agent_scope ?? null) : deviceScope(rest, deviceId);
   const view: TaskView = rest?.ui_state?.task_view ?? "status";
+  const prOnly = rest?.ui_state?.task_pr_only === true;
   const folds = rest?.ui_state?.sessions_expanded_agent_pane_ids ?? NO_FOLDS;
   const connected = deviceConnected(rest, deviceId);
   const inWorkspace = useUiStore((s) => s.screen?.kind === "workspace" && !s.overviewOpen);
@@ -160,19 +161,38 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const works = useMemo(() => (filter || !local ? [] : listedWorks(notices, threads, deviceId)), [filter, local, notices, threads, deviceId]);
   const lines = useMemo(() => (works.length === 0 ? asks : [...asks, ...works]), [asks, works]);
   const elsewhere = useMemo(() => (filter ? [] : elsewhereTasks(tileDevices(rest, deviceId), deviceId, (id) => machineName(rest?.navigator?.devices, id, t))), [filter, rest, deviceId, t]);
-  const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests), [scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests]);
+  const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, prOnly), [scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, prOnly]);
+  const prCount = list.prCount;
   // A connected machine's own rows and lines are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49, mission-135 peer):
   // the same entries the groups draw (`usePeerEntries`), so a machine that tells only its own line is drawn too.
   // The work another machine started here is not: it is that machine's, in its own list, and stands only in the 프로젝트 tab (B10).
-  const otherMachines = usePeerEntries("needs_you").length + usePeerEntries("done").length > 0;
+  const peerCount = usePeerEntries("needs_you").length + usePeerEntries("done").length;
+  const otherMachines = !prOnly && peerCount > 0;
   const noProject = rest !== null && projects.every((project) => project.device_id !== deviceId);
   const unresponsive = rest !== null && !connected ? (rest.navigator?.devices?.find((device) => device.id === deviceId) ? machineName(rest.navigator?.devices, deviceId, t) : deviceId) : null;
+  const listEmpty = list.total === 0 && list.groups.length === 0 && list.resting.length === 0 && list.rests.length === 0 && list.cleanup.length === 0 && list.archived.length === 0 && !otherMachines;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-task-lens={view}>
-      <div className="flex shrink-0 items-center gap-xs px-md py-xs text-micro text-muted-foreground">
-        <SidebarProjectFilter deviceId={deviceId} actions={actions} />
-        <span className="min-w-0 flex-1 truncate" data-task-count={scope ? list.total : undefined}>{scope ? t("taskLens.count", { count: list.total }) : t("taskLens.countLoading")}</span>
-        <ViewSwitch view={view} actions={actions} />
+      <div className="flex shrink-0 flex-wrap items-center gap-x-xs gap-y-xxs px-md py-xs text-micro text-muted-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-xs">
+          <SidebarProjectFilter deviceId={deviceId} actions={actions} />
+          {/* The PR mark and its count, its name in its hint, so the filters and the grouping stand on one line (operator 2026-12-20). */}
+          <Hint label={scope ? t("taskLens.prFilter", { count: prCount }) : t("taskLens.prFilterLoading")}>
+            <ToggleChip
+              pressed={prOnly}
+              onPressedChange={(next) => actions.setTaskPrOnly(next)}
+              variant="tint"
+              size="xs"
+              data-task-pr-filter={prOnly ? "on" : "off"}
+              data-task-pr-count={scope ? prCount : undefined}
+              className="gap-xxs tabular-nums"
+            >
+              <GitPullRequestIcon aria-hidden="true" className="size-(--size-pr-icon)" />
+              {scope ? prCount : null}
+            </ToggleChip>
+          </Hint>
+        </div>
+        <ViewSwitch view={view} total={scope ? list.total : null} actions={actions} />
       </div>
       {unresponsive ? (
         <p role="status" className="flex shrink-0 items-center gap-xs px-md pb-xs text-micro text-muted-foreground" data-task-unresponsive={deviceId}>
@@ -180,8 +200,8 @@ export function TaskLens({ actions }: { actions: Actions }) {
           <span className="min-w-0 truncate">{t("taskLens.unresponsive", { device: unresponsive })}</span>
         </p>
       ) : null}
-      {rest === null || !scope ? <TaskSkeleton /> : noProject && !otherMachines ? <NoProject actions={actions} /> : list.total === 0 && list.groups.length === 0 && list.resting.length === 0 && list.rests.length === 0 && list.cleanup.length === 0 && list.archived.length === 0 && !otherMachines ? <NoTasks actions={actions} /> : (
-        <TaskGroups list={list} view={view} showProject={view === "status" && !filter} byPane={byPane} agents={agents} folds={folds} focusedPane={inWorkspace ? focusedPane : null} disabled={!connected} actions={actions} />
+      {rest === null || !scope ? <TaskSkeleton /> : noProject && !otherMachines ? <NoProject actions={actions} /> : listEmpty ? (prOnly ? <NoPrTasks actions={actions} /> : <NoTasks actions={actions} />) : (
+        <TaskGroups list={list} view={view} showProject={view === "status" && !filter} prOnly={prOnly} byPane={byPane} agents={agents} folds={folds} focusedPane={inWorkspace ? focusedPane : null} disabled={!connected} actions={actions} />
       )}
     </div>
   );
@@ -189,16 +209,19 @@ export function TaskLens({ actions }: { actions: Actions }) {
 
 const TASK_VIEWS: readonly TaskView[] = ["status", "project"];
 
-function ViewSwitch({ view, actions }: { view: TaskView; actions: Actions }) {
+/** The grouping switch, which also names how many tasks it groups in its hint (the count's own label left the head's one line). */
+function ViewSwitch({ view, total, actions }: { view: TaskView; total: number | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   return (
-    <ToggleGroup type="single" value={view} onValueChange={(id) => { const next = TASK_VIEWS.find((v) => v === id); if (next && next !== view) actions.setTaskView(next); }} aria-label={t("taskLens.view")} className="shrink-0" data-task-view={view}>
-      {TASK_VIEWS.map((id) => (
-        <ToggleGroupItem key={id} value={id} size="xs" data-task-view-option={id}>
-          {t(`taskLens.view.${id}`)}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
+    <Hint label={total === null ? t("taskLens.view") : t("taskLens.viewOf", { count: total })}>
+      <ToggleGroup type="single" value={view} onValueChange={(id) => { const next = TASK_VIEWS.find((v) => v === id); if (next && next !== view) actions.setTaskView(next); }} className="ml-auto shrink-0" data-task-view={view} data-task-count={total ?? undefined}>
+        {TASK_VIEWS.map((id) => (
+          <ToggleGroupItem key={id} value={id} size="xs" data-task-view-option={id}>
+            {t(`taskLens.view.${id}`)}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+    </Hint>
   );
 }
 
@@ -228,6 +251,17 @@ function NoTasks({ actions }: { actions: Actions }) {
   );
 }
 
+/** An empty PR-filtered 태스크 list offers clearing the PR filter. */
+function NoPrTasks({ actions }: { actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className="flex flex-col items-start gap-sm px-md py-md text-caption text-muted-foreground" data-tasks-pr-empty="true">
+      <p>{t("taskLens.prEmpty")}</p>
+      <Button variant="secondary" size="sm" onClick={() => actions.setTaskPrOnly(false)} data-tasks-pr-clear="true">{t("taskLens.prClear")}</Button>
+    </div>
+  );
+}
+
 /** No project on the device (B42): the first step, with Add project and its chord where the host has one. */
 function NoProject({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
@@ -245,8 +279,8 @@ function NoProject({ actions }: { actions: Actions }) {
 /** A row as the list draws it: a task with its tree, or an item with no agent row of its own. */
 type DrawnRow = { kind: "task"; tree: { entry: TaskEntry; lines: SidebarTreeLine[] } } | { kind: "item"; own: OwnAsk };
 
-const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, agents, folds, focusedPane, disabled, actions }: {
-  list: ReturnType<typeof taskList>; view: TaskView; showProject: boolean; byPane: ReadonlyMap<string, AgentRow>; agents: readonly AgentRow[]; folds: string[]; focusedPane: string | null; disabled: boolean; actions: Actions;
+const TaskGroups = memo(function TaskGroups({ list, view, showProject, prOnly, byPane, agents, folds, focusedPane, disabled, actions }: {
+  list: ReturnType<typeof taskList>; view: TaskView; showProject: boolean; prOnly: boolean; byPane: ReadonlyMap<string, AgentRow>; agents: readonly AgentRow[]; folds: string[]; focusedPane: string | null; disabled: boolean; actions: Actions;
 }) {
   const { t } = useInterfaceTranslation();
   const [shownAll, setShownAll] = useState<ReadonlySet<string>>(NO_PANES);
@@ -329,11 +363,11 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
       ))}
       {view === "project" ? <Folds group={group} resting={drawRows(resting.rows)} cleanup={rows(cleanup)} archived={archivedList(archived)} open={openFolds} onToggle={toggleFold} /> : null}
       {/* A connected machine's own rows of the same state follow this computer's (PRD device-connect-iroh D-50, B49). */}
-      {view === "status" && (group.state === "needs_you" || group.state === "done") ? <ul className="flex min-w-0 flex-col"><PeerWorkRows group={group.state} list="tasks" actions={actions} treeIndent /></ul> : null}
+      {!prOnly && view === "status" && (group.state === "needs_you" || group.state === "done") ? <ul className="flex min-w-0 flex-col"><PeerWorkRows group={group.state} list="tasks" actions={actions} treeIndent /></ul> : null}
     </section>
   );
   // A state this computer has no row in is still drawn for another machine's rows, in its place among the states.
-  const peerOnly = (state: "needs_you" | "done") => ((view !== "status" || !sections.some((section) => section.group.state === state)) ? <PeerSection key={`peer:${state}`} state={state} actions={actions} /> : null);
+  const peerOnly = (state: "needs_you" | "done") => (!prOnly && (view !== "status" || !sections.some((section) => section.group.state === state)) ? <PeerSection key={`peer:${state}`} state={state} actions={actions} /> : null);
   // One list scrolls everything: 내 차례 and 읽을 것 are its first sections, like the
   // projects tree's Needs You and Done, and scroll away with the rest. Their heads
   // stay, stacked under the ones already passed, so a scrolled list still says what
@@ -351,7 +385,7 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
       </div>
     </div>
   );
-}, (before, after) => before.list === after.list && before.view === after.view && before.showProject === after.showProject && before.byPane === after.byPane && before.folds === after.folds && before.focusedPane === after.focusedPane && before.disabled === after.disabled && before.actions === after.actions);
+}, (before, after) => before.list === after.list && before.view === after.view && before.showProject === after.showProject && before.prOnly === after.prOnly && before.byPane === after.byPane && before.folds === after.folds && before.focusedPane === after.focusedPane && before.disabled === after.disabled && before.actions === after.actions);
 
 /** Another machine's rows of a state this computer has none in: the state's name, their count and the rows (PRD device-connect-iroh D-50). */
 function PeerSection({ state, actions }: { state: "needs_you" | "done"; actions: Actions }) {
@@ -546,7 +580,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
         className="pl-xs"
         mark={<>
           {starMark ? <RevisitStar slot /> : read ? <StatusMark mark="turn" read human={agent.human_turn !== undefined} /> : <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} />}
-          <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} />
+          <AgentRowMark kind={agent.agent_kind} automation={automationRun(agent)} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} />
         </>}
         head={<>
           <button ref={focus} type="button" data-task-focus="row" disabled={disabled} aria-current={selected || beside ? "true" : undefined} data-desk-beside={beside ? "true" : undefined} aria-expanded={open ?? undefined} aria-label={name}

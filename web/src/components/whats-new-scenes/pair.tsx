@@ -9,7 +9,6 @@
 // the mode the operator will enter, and plays example work, never theirs.
 
 import { ArrowLeftIcon, ArrowRightIcon, Columns2Icon, GlobeIcon, LockIcon, PresentationIcon, RotateCwIcon } from "lucide-react";
-import { agentProductName } from "../../agentAdapters";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import { commandLabel } from "../../shortcutLabels";
@@ -86,7 +85,7 @@ export function PairScene({ at }: SceneProps) {
             <div key={agent.id} className="wns-glide absolute p-xxs" style={{ ...place(rect), opacity: shown ? 1 : 0, transform: shown ? "none" : "scale(0.92)" }}>
               <div className={cn("flex size-full flex-col overflow-hidden rounded-md border bg-background", paired === agent.id ? "border-pair-view" : "border-border")}>
                 <div className="flex items-center gap-xs border-b border-border px-sm py-xxs text-caption">
-                  <AgentLogo agent={agent.kind} label={agentProductName(agent.kind)} size="sm" />
+                  <AgentLogo agent={agent.kind} size="sm" />
                   <span className="min-w-0 flex-1 truncate">{t(`whatsNewScene.pair.${agent.id}`)}</span>
                   {agent.id === "a" ? <Columns2Icon className={cn("size-(--size-icon-sm) shrink-0", paired === "a" || (at >= PRESS && at < PAIRED) ? "text-pair-view" : "text-muted-foreground")} /> : null}
                 </div>

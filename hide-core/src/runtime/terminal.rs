@@ -4,16 +4,6 @@ use hide_node_link::terminal::{
 
 use super::*;
 
-/// A wheel carries the pointer's cell and modifiers because the engine uses them
-/// when the application tracks the mouse. Coordinates are zero-based.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct ScrollRequest {
-    pub(crate) lines: i32,
-    pub(crate) column: Option<u16>,
-    pub(crate) row: Option<u16>,
-    pub(crate) modifiers: u8,
-}
-
 /// What the nodes were last told about the panes on screen, the agents
 /// asleep and the panes closing; each is sent again only when it changes.
 #[derive(Debug, Default)]
@@ -53,6 +43,10 @@ impl TerminalRoutes for NoTerminals {
     fn install_device(&self, _device: &str, _node: Arc<dyn TerminalNode>) {}
     fn remove_device(&self, _device: &str) {}
     fn terminals_unstarted(&self, _device: &str, _reason: &str) {}
+    fn keyboard_moved(&self) {}
+    fn typed_since_move(&self, _pane: &str) -> bool {
+        true
+    }
 }
 
 /// The attach state of a pane its node has said nothing of yet.
@@ -84,10 +78,16 @@ pub(super) fn attach_allowed(state: &str) -> bool {
 }
 
 impl Runtime {
-    /// Whether `pane` sits in the tab the screen shows: the only panes a
-    /// key moves the keyboard between as a click does.
-    fn pane_in_shown_tab(&self, pane: &str) -> bool {
-        self.snapshot.tab.panes.iter().any(|shown| shown.id == pane)
+    /// Whether `pane` is where the operator is: in a tab this machine
+    /// shows, or on the device in front. Only such panes does a key move the
+    /// keyboard between, as a click does.
+    fn pane_in_front(&self, pane: &str) -> bool {
+        match crate::address::device_of(pane) {
+            Some(device) => self.device_in_front(device),
+            None => self
+                .layout_holding_pane(pane)
+                .is_some_and(|layout| self.shown_agent_tabs().contains(&layout.tab_id)),
+        }
     }
 
     pub(crate) fn ingest_pane_focus_completion(
@@ -287,10 +287,13 @@ impl Runtime {
                 changed |= self.terminal_pane_snapshot(pane_id) != before;
             }
         }
+        let failed = self.failed_terminal_ids();
         let mut active_pane_ids = active_pane_ids.iter().cloned().collect::<Vec<_>>();
         active_pane_ids.sort();
         for pane_id in active_pane_ids {
-            changed |= self.request_terminal_control(&pane_id);
+            if !failed.contains(&pane_id) {
+                changed |= self.request_terminal_control_for_live(&pane_id);
+            }
         }
         changed
     }
@@ -316,7 +319,6 @@ impl Runtime {
                 .control(TerminalControl::Forget { pane: pane_id });
         }
         self.reconcile_attachment_target();
-        self.wheel_before_attach.retain(|pane_id, _| keep(pane_id));
         self.terminal_sizes.retain(|pane_id, _| keep(pane_id));
         let tabs: HashSet<&str> = self
             .snapshot
@@ -333,6 +335,9 @@ impl Runtime {
             .collect::<HashSet<_>>();
         self.panes_closing
             .retain(|pane_id| keep(pane_id) || close_held_panes.contains(pane_id));
+        self.failed_pane_retries.retain(|pane_id| keep(pane_id));
+        self.failed_pane_retry_errors
+            .retain(|pane_id, _| keep(pane_id));
         // A closed pane's waiting words go with it (PRD desk-queue B27).
         self.input_queue_follow_panes(&keep);
         before != self.terminal_state_len()
@@ -342,8 +347,9 @@ impl Runtime {
     pub(super) fn terminal_state_len(&self) -> usize {
         self.terminal_states.len()
             + self.terminal_sizes.len()
-            + self.wheel_before_attach.len()
             + self.panes_closing.len()
+            + self.failed_pane_retries.len()
+            + self.failed_pane_retry_errors.len()
     }
     pub(super) fn reconcile_remote_terminal_selection(&mut self) -> bool {
         let focused_device_id = self.look.front().map(str::to_owned);
@@ -484,6 +490,8 @@ impl Runtime {
             transport_last_attempt_at_unix_ms: state.last_attempt_at_unix_ms,
             transport_exit_category: state.exit_category.clone(),
             transport_retry_decision: state.retry_decision.clone(),
+            retrying: self.failed_pane_retries.contains(pane_id),
+            retry_error: self.failed_pane_retry_errors.get(pane_id).cloned(),
         }
     }
     pub(super) fn sync_transport_projection(&mut self, pane_id: &str) {
@@ -615,9 +623,9 @@ impl Runtime {
 
     /// Stores what a pane search found and moves the viewport to the match.
     ///
-    /// The scroll goes through the same router the wheel uses, because the engine
-    /// owns the pane's history and answers a viewport move with a fresh frame
-    /// whichever way this client reaches it.
+    /// The scroll is the wheel's own control, because the pane's holder owns
+    /// its history and answers a viewport move with a fresh frame whoever asks
+    /// for it; its node holds one for a pane still attaching.
     pub fn ingest_pane_find(
         &mut self,
         pane_id: &str,
@@ -647,13 +655,13 @@ impl Runtime {
         self.snapshot.find = next;
         if let Some((direction, lines)) = outcome.scroll {
             let lines = i32::from(lines) * if direction == "up" { 1 } else { -1 };
-            return self.scroll_pane(
-                pane_id,
-                ScrollRequest {
-                    lines,
-                    ..Default::default()
-                },
-            ) || changed;
+            self.terminals.control(TerminalControl::Scroll {
+                pane: pane_id.to_owned(),
+                lines,
+                column: None,
+                row: None,
+                modifiers: 0,
+            });
         }
         changed
     }
@@ -796,68 +804,6 @@ impl Runtime {
             .filter_map(|remote| remote.session.as_ref())
             .flat_map(|session| session.agents.iter());
         self.snapshot.navigator.agents.iter().chain(devices)
-    }
-    /// Moves a pane's view by a wheel's signed lines (positive shows older
-    /// lines), and whether that changed the snapshot.
-    ///
-    /// A controlled pane's session writes `terminal.scroll`, which the pane's
-    /// holder routes to the program's mouse handling or the history; the node
-    /// writes it. A pane with no session yet keeps the lines for its first
-    /// frame. Every scroll producer comes through here, so none of them drops
-    /// a wheel.
-    pub(super) fn scroll_pane(&mut self, pane_id: &str, request: ScrollRequest) -> bool {
-        if request.lines == 0 {
-            return false;
-        }
-        match self
-            .terminal_states
-            .get(pane_id)
-            .map(|state| state.state.as_str())
-        {
-            Some("controlling") => {
-                self.terminals.control(TerminalControl::Scroll {
-                    pane: pane_id.to_owned(),
-                    lines: request.lines,
-                    column: request.column,
-                    row: request.row,
-                    modifiers: request.modifiers,
-                });
-                false
-            }
-            _ => {
-                let first = !self.wheel_before_attach.contains_key(pane_id);
-                let pending = self
-                    .wheel_before_attach
-                    .entry(pane_id.to_owned())
-                    .or_insert(0);
-                *pending = pending.saturating_add(request.lines);
-                if first {
-                    self.push_diagnostic(
-                        "terminal.scroll_deferred",
-                        format!(
-                            "Pane {pane_id} was scrolled before its terminal attached; the wheel is sent with its first frame"
-                        ),
-                    );
-                }
-                first
-            }
-        }
-    }
-    /// Sends the wheel a pane held while it had no session, now that its
-    /// first frame shows which mode it attached in.
-    fn release_wheel_before_attach(&mut self, pane_id: &str) {
-        if self.wheel_before_attach.is_empty() {
-            return;
-        }
-        if let Some(lines) = self.wheel_before_attach.remove(pane_id) {
-            self.scroll_pane(
-                pane_id,
-                ScrollRequest {
-                    lines,
-                    ..Default::default()
-                },
-            );
-        }
     }
     /// Where a pane's socket requests go: this machine's engine, or the
     /// device's engine under the id that the engine knows the pane by. The error is
@@ -1468,6 +1414,13 @@ impl Runtime {
     /// is; its node keeps that rule too, so a repeated sync update asks for
     /// nothing twice.
     pub(super) fn request_terminal_control(&mut self, pane_id: &str) -> bool {
+        if self.failed_terminal_id(pane_id).is_some() {
+            return false;
+        }
+        self.request_terminal_control_for_live(pane_id)
+    }
+
+    fn request_terminal_control_for_live(&mut self, pane_id: &str) -> bool {
         let allowed = self
             .terminal_states
             .get(pane_id)
@@ -1509,6 +1462,135 @@ impl Runtime {
             format!("Reconnect requested for pane {pane_id}"),
         );
         self.attach_terminal(pane_id, true);
+    }
+
+    fn record_failed_pane_retry_error(&mut self, pane_id: &str, message: String) {
+        self.failed_pane_retry_errors
+            .insert(pane_id.to_owned(), message);
+        self.ensure_terminal_pane(pane_id);
+        self.sync_transport_projection(pane_id);
+    }
+
+    /// The operator's Retry on a pane whose restore or initial start failed:
+    /// spawns one worker off `Mutex<Runtime>` to call `Engine::retry_failed_pane`
+    /// on this machine's engine or on the pane's connected device's engine.
+    pub(super) fn request_failed_pane_retry(&mut self, pane_id: &str) -> bool {
+        if self.failed_pane_retries.contains(pane_id) {
+            return false;
+        }
+        let target = if let Some(device) = crate::address::pane_device(pane_id) {
+            let Some(engine) = self.device_engine(device) else {
+                self.record_failed_pane_retry_error(
+                    pane_id,
+                    format!("Device {device} is not connected; cannot retry pane {pane_id}"),
+                );
+                return true;
+            };
+            let Some(engine_pane_id) = crate::address::pane_of(pane_id, device) else {
+                self.record_failed_pane_retry_error(
+                    pane_id,
+                    format!("Pane {pane_id} does not name a pane on {device}"),
+                );
+                return true;
+            };
+            let Some(worker) = self.worker_context.as_ref() else {
+                self.record_failed_pane_retry_error(
+                    pane_id,
+                    format!("No worker context available to retry pane {pane_id}"),
+                );
+                return true;
+            };
+            (
+                engine,
+                engine_pane_id.to_owned(),
+                worker.runtime.clone(),
+                worker.notifier.clone(),
+            )
+        } else {
+            let Some(live) = self.live.as_ref() else {
+                self.record_failed_pane_retry_error(
+                    pane_id,
+                    format!("No live engine connection to retry pane {pane_id}"),
+                );
+                return true;
+            };
+            (
+                Arc::clone(&live.engine),
+                pane_id.to_owned(),
+                live.runtime.clone(),
+                live.notifier.clone(),
+            )
+        };
+        let (engine, engine_pane_id, runtime, notifier) = target;
+        self.failed_pane_retries.insert(pane_id.to_owned());
+        self.failed_pane_retry_errors.remove(pane_id);
+        self.ensure_terminal_pane(pane_id);
+        self.sync_transport_projection(pane_id);
+        self.push_diagnostic(
+            "pane.retry.requested",
+            format!("Retry requested for failed pane {pane_id}"),
+        );
+        let scoped_pane_id = pane_id.to_owned();
+        let spawned = std::thread::Builder::new()
+            .name("hide-core-pane-retry".into())
+            .spawn(move || {
+                let result = engine.retry_failed_pane(
+                    crate::engine::Wait::Each(std::time::Duration::from_secs(60)),
+                    &engine_pane_id,
+                );
+                let Some(runtime) = runtime.upgrade() else {
+                    return;
+                };
+                let changed = match runtime.lock() {
+                    Ok(mut guard) => guard.ingest_failed_pane_retry(&scoped_pane_id, result),
+                    Err(_) => return,
+                };
+                drop(runtime);
+                if changed {
+                    notifier.notify();
+                }
+            });
+        if let Err(error) = spawned {
+            self.failed_pane_retries.remove(pane_id);
+            self.record_failed_pane_retry_error(
+                pane_id,
+                format!("Could not start retry worker for pane {pane_id}: {error}"),
+            );
+        }
+        true
+    }
+
+    pub(crate) fn ingest_failed_pane_retry(
+        &mut self,
+        pane_id: &str,
+        result: Result<(), crate::engine::EngineError>,
+    ) -> bool {
+        self.failed_pane_retries.remove(pane_id);
+        match result {
+            Ok(()) => {
+                self.failed_pane_retry_errors.remove(pane_id);
+                self.sync_transport_projection(pane_id);
+                self.push_diagnostic(
+                    "pane.retry.succeeded",
+                    format!("Restarted failed pane {pane_id}"),
+                );
+                self.attach_terminal(pane_id, true);
+                true
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.push_diagnostic(
+                    "pane.retry.failed",
+                    format!("Retry failed for pane {pane_id}: {message}"),
+                );
+                if self.failed_terminal_id(pane_id).is_some() {
+                    self.record_failed_pane_retry_error(pane_id, message);
+                } else {
+                    self.sync_transport_projection(pane_id);
+                }
+                true
+            }
+        }
     }
 
     /// Tells the nodes what changed among the panes on screen, the agents
@@ -1555,14 +1637,15 @@ impl Runtime {
             // start while no layout the core had read held it (a Hide Bot
             // thread's spawn), so the core dropped that one report
             // (`ingest_terminal_report`) and holds it neither attached nor
-            // released, which would leave its wheel held for a frame that
-            // never comes (`scroll_pane`). The node answers an attach with
+            // released. The node answers an attach with
             // the pane's state, an unchanged one too. A tab's panes attach by
             // their layout (`request_terminal_control`).
             let before = self.terminal_intents.shown.iter().collect::<HashSet<_>>();
             let elsewhere = self.panes_on_screen_elsewhere().collect::<HashSet<_>>();
+            let failed = self.failed_terminal_ids();
             let returning = shown
                 .iter()
+                .filter(|pane_id| !failed.contains(*pane_id))
                 .filter(|pane_id| match self.terminal_states.get(*pane_id) {
                     Some(state) => state.state == "released",
                     None => {
@@ -1636,10 +1719,23 @@ impl Runtime {
         if focus == self.terminal_intents.focus.as_deref() {
             return;
         }
-        let focus = focus.map(str::to_owned);
+        self.tell_terminal_focus(focus.map(str::to_owned));
+    }
+
+    fn tell_terminal_focus(&mut self, focus: Option<String>) {
         self.terminal_intents.focus = focus.clone();
         self.terminals
             .control(TerminalControl::Focus { pane: focus });
+    }
+
+    /// Orders a selection that moved the keyboard after every key typed
+    /// before it, and tells the nodes at once, so the next key is compared
+    /// with where the keyboard is now (`change_look`).
+    pub(super) fn follow_keyboard_move(&mut self) {
+        if self.terminal_keyboard_pane() != self.terminal_intents.focus.as_deref() {
+            self.terminals.keyboard_moved();
+            self.sync_terminal_focus();
+        }
     }
 
     /// What the nodes reported about their panes since the last batch.
@@ -1661,10 +1757,24 @@ impl Runtime {
                 // asked for is kept even before a layout holds the pane: the
                 // core's own engine can make a pane's session ready before
                 // the session read that lists it, and its node reports an
-                // unchanged state only once.
-                if !self.pane_still_terminal(&pane)
-                    && !self.terminal_attach_requested.contains(&pane)
-                {
+                // unchanged state only once. A machine whose first pane is
+                // just made has no layout at all, and that lists none either:
+                // kept then, the state was forgotten by a session read before
+                // the pane was made, and the rest of the report, still on its
+                // way, said the pane was attached once its node had let it
+                // go, so the terminal stayed blank and took no key
+                // (with-hide/hide#4332). Before any session is read, no
+                // layout says nothing: the panes a restart brings back are
+                // attached by their holders' starts by then, and the states
+                // kept are how the ones off screen are released.
+                let session_lists_none = self.snapshot.pane_layouts.is_empty()
+                    && self.snapshot.status.engine.state == "connected";
+                let listed = if session_lists_none {
+                    self.projects_terminal_pane(&pane)
+                } else {
+                    self.pane_still_terminal(&pane)
+                };
+                if !listed && !self.terminal_attach_requested.contains(&pane) {
                     return false;
                 }
                 if state.state == "closing" && !self.close_operation_holds_pane(&pane) {
@@ -1684,10 +1794,6 @@ impl Runtime {
                 self.ensure_terminal_pane(&pane);
                 self.sync_transport_projection(&pane);
                 true
-            }
-            TerminalReport::FirstFrame { pane, .. } => {
-                self.release_wheel_before_attach(&pane);
-                false
             }
             TerminalReport::FrameShown { pane, at_unix_ms } => {
                 let age = unix_milliseconds().saturating_sub(at_unix_ms);
@@ -1721,43 +1827,65 @@ impl Runtime {
                 }
                 // Keys into a pane a window shows outside its tab are its
                 // program's alone: the keyboard pane stays the one beside
-                // it, so no tab comes forward for them.
-                if focus
-                    && self.terminal_keyboard_pane() != Some(pane.as_str())
-                    && !self.pane_viewing.shows(&pane)
+                // it, so no tab comes forward for them. Nor does one come
+                // back for a pane the operator left: a key can leave the
+                // page after the press that left it (a syllable xterm sends
+                // late), and a phone's keys reach any pane.
+                if !focus
+                    || self.terminal_keyboard_pane() == Some(pane.as_str())
+                    || self.pane_viewing.shows(&pane)
+                    || !self.pane_in_front(&pane)
                 {
-                    self.ensure_terminal_pane(&pane);
-                    if crate::address::is_device_pane(&pane) || !self.pane_in_shown_tab(&pane) {
-                        // A device's pane is no pane of this engine, and this
-                        // machine's selection stays its own; a key into a
-                        // pane of a tab not shown moves no tab and reads no
-                        // turn.
-                        self.snapshot.focused.surface = Surface::Terminal;
-                        self.snapshot.focused.pane_id = Some(pane.clone());
-                        self.snapshot.terminal.pane_id = Some(pane);
-                        self.sync_focused_terminal_projection();
-                    } else {
-                        // A focus like any other the core makes, told to the
-                        // engine, whose layout then confirms it while that is
-                        // pending; set here alone, the engine's next layout,
-                        // still on the old pane, read as the engine's own
-                        // move and took the keyboard back. Only on a move
-                        // within the tab shown, never per key. A key is not
-                        // a look: the read record stays where the operator
-                        // last looked (a phone's keys reach this machine's
-                        // panes too), so the focus is not the operator's.
-                        self.focus_pane(pane, super::events::PaneFocusOrigin::Restore, None);
-                    }
-                    return true;
+                    return false;
                 }
-                false
+                // The node's word can arrive after a press that came after
+                // the key: the later of the two is where the keyboard is.
+                // The node, which counted the key as a move, is told so,
+                // and the next key into the pane is a move again.
+                if !self.terminals.typed_since_move(&pane) {
+                    crate::diagnostic!(serde_json::json!({
+                        "component": "pane_focus",
+                        "kind": "pane.focus.key_passed_over",
+                        "pane_id": pane,
+                        "keyboard_pane_id": self.terminal_keyboard_pane(),
+                    }));
+                    self.tell_terminal_focus(self.terminal_keyboard_pane().map(str::to_owned));
+                    return false;
+                }
+                self.ensure_terminal_pane(&pane);
+                // The nodes are told first: this move is the key's own, not
+                // one that came after it (`follow_keyboard_move`).
+                self.tell_terminal_focus(Some(pane.clone()));
+                if crate::address::is_device_pane(&pane) {
+                    // A device's pane is no pane of this engine, and this
+                    // machine's selection stays its own.
+                    self.snapshot.focused.surface = Surface::Terminal;
+                    self.snapshot.focused.pane_id = Some(pane.clone());
+                    self.snapshot.terminal.pane_id = Some(pane);
+                    self.sync_focused_terminal_projection();
+                } else {
+                    // A focus like any other the core makes, told to the
+                    // engine, whose layout then confirms it while that is
+                    // pending; set here alone, the engine's next layout,
+                    // still on the old pane, read as the engine's own
+                    // move and took the keyboard back. Only on a move
+                    // within the tab shown, never per key. A key is not
+                    // a look: the read record stays where the operator
+                    // last looked (a phone's keys reach this machine's
+                    // panes too), so the focus is not the operator's.
+                    self.focus_pane(pane, super::events::PaneFocusOrigin::Restore, None);
+                }
+                true
             }
             TerminalReport::Error {
-                pane: _,
+                pane,
                 kind,
                 message,
             } => {
                 self.set_error(kind, message, true);
+                if let Some(error) = self.snapshot.status.last_error.as_mut() {
+                    error.pane_id = Some(pane);
+                }
                 true
             }
             TerminalReport::Note {
@@ -1797,52 +1925,18 @@ impl Runtime {
     /// device's pane.
     pub(super) fn pane_still_terminal(&self, pane: &str) -> bool {
         if crate::address::is_device_scoped(pane) {
-            return self
-                .snapshot
-                .terminal
-                .panes
-                .iter()
-                .any(|projected| projected.pane_id == pane);
+            return self.projects_terminal_pane(pane);
         }
         self.snapshot.pane_layouts.is_empty()
             || self.layout_holding_pane(pane).is_some()
             || self.input_requests.awaits_layout(pane)
     }
-    /// Sends a pointer event to a controlled pane's holder, which reports it
-    /// in the program's mouse mode or drops it when the program tracks none,
-    /// as a native terminal does. A pane with no session, or one closing, has
-    /// no program to tell: a pointer event is a gesture of the moment, never
-    /// kept for later.
-    pub(super) fn mouse_pane(&mut self, request: MouseRequest) {
-        let controlling = self
-            .terminal_states
-            .get(&request.pane_id)
-            .is_some_and(|state| state.state == "controlling");
-        if !controlling || self.close_operation_holds_pane(&request.pane_id) {
-            return;
-        }
-        self.terminals.control(TerminalControl::Mouse {
-            pane: request.pane_id,
-            action: request.action,
-            button: request.button,
-            column: request.column,
-            row: request.row,
-            modifiers: request.modifiers,
-            outside: request.outside,
-        });
-    }
-}
 
-/// A pointer event over a pane's zero-based cell (`terminal_mouse`).
-pub(super) struct MouseRequest {
-    pub(super) pane_id: String,
-    pub(super) action: hide_node_link::terminal::MouseAction,
-    pub(super) button: Option<hide_node_link::terminal::MouseButton>,
-    pub(super) column: u16,
-    pub(super) row: u16,
-    /// crossterm's bitset, as `terminal_scroll` carries it.
-    pub(super) modifiers: u8,
-    /// The cell under the pointer when a held button dragged it past the
-    /// grid's edge; `column` and `row` then name the grid's nearest cell.
-    pub(super) outside: Option<(i32, i32)>,
+    fn projects_terminal_pane(&self, pane: &str) -> bool {
+        self.snapshot
+            .terminal
+            .panes
+            .iter()
+            .any(|projected| projected.pane_id == pane)
+    }
 }

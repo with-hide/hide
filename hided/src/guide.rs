@@ -107,6 +107,9 @@ mod tests {
             "first ask in one line: Shall I run this as a mission, or do it directly?",
             "Wait for the operator's answer and follow it",
             "With none of these signals, work directly without asking",
+            "An order from the operator is their confirmation: do it as asked, even a step that is hard to undo",
+            "report what you decided, not a list of what they must decide",
+            "Ask first only before a step that is hard to undo and that the operator did not ask for",
         ] {
             assert!(guide.contains(rule), "{rule}");
         }
@@ -125,6 +128,7 @@ mod tests {
                 "agents",
                 "waiting",
                 "agent-profiles",
+                "adding-an-agent",
                 "panes",
                 "removing-a-worktree",
                 "automations",

@@ -384,10 +384,9 @@ fn a_shell_with_a_background_job_is_kept_until_a_later_renewal_finds_it_alone() 
 
 /// This build's holder program is there but does not run: the earlier
 /// holder was ended before the new one failed, so the renewal says no
-/// holder of it runs the pane, never that the earlier one was kept. The
-/// pane's store says whether the failed start may have left anything
-/// (unsettled, as a holder that ends before it says why does) or not
-/// (lost); the core uses either pane as one a restore could not start.
+/// holder of it runs the pane (`RENEWAL_LOST`, definite once settlement
+/// confirmed the replacement exited and ended its record), never that the
+/// earlier one was kept or left unsettled.
 #[test]
 fn a_renewal_whose_new_holder_does_not_start_says_no_holder_runs_the_pane() {
     let folder = Folder::new();
@@ -401,8 +400,7 @@ fn a_renewal_whose_new_holder_does_not_start_says_no_holder_runs_the_pane() {
     asleep(&broken, true);
     let lost = renew_pane(&broken.linked, &shell_start(&folder));
     assert!(
-        matches!(&lost, Err(HolderError::Refused { code, .. })
-            if code == RENEWAL_LOST || code == RENEWAL_UNSETTLED),
+        matches!(&lost, Err(HolderError::Refused { code, .. }) if code == RENEWAL_LOST),
         "{lost:?}"
     );
     wait_until("the earlier holder ends", || {
@@ -544,6 +542,9 @@ fn keeps_a_pane_whose_writes_do_not_settle(released: bool) {
     // behind them. More keys than the cap would overflow the writer and make
     // that answer immediate, which is a different path.
     let piece = hide_node_link::terminal::MAX_UNSENT_KEY_BYTES / 8;
+    // The writer gives up on these keys by its own bound, which runs from
+    // here and not from the renewal's ask.
+    let written = Instant::now();
     for _ in 0..8 {
         next.service.type_into(
             KeyTarget::Pane(PANE.to_owned()),
@@ -568,14 +569,13 @@ fn keeps_a_pane_whose_writes_do_not_settle(released: bool) {
             message: "released".to_owned(),
         });
     }
-    let started = Instant::now();
     let kept = renew_pane(&next.linked, &shell_start(&folder));
     assert!(
         matches!(&kept, Ok(HolderRenewal::Kept { code, .. }) if code == "pane_input_unsettled"),
         "{kept:?}"
     );
     if !released {
-        assert!(started.elapsed() >= Duration::from_secs(4), "it waited");
+        assert!(written.elapsed() >= Duration::from_secs(4), "it waited");
     }
     // A released session's writer is let go a second after its release, its
     // keys not written: the renewal is told that, or waits it out.

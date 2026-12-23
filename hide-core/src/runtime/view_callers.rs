@@ -72,9 +72,10 @@ impl Runtime {
                 .map_or(Place::Shelf, Place::Tray),
             Caller::Pane(pane) if self.pane_opener(pane).is_ok() => Place::Shelf,
             Caller::Pane(_) => self.front_place(key),
-            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Desk { .. } => {
-                self.front_place(key)
-            }
+            Caller::Checkout { .. }
+            | Caller::Access { .. }
+            | Caller::Desk { .. }
+            | Caller::Background { .. } => self.front_place(key),
         }
     }
 
@@ -89,7 +90,7 @@ impl Runtime {
                 self.front_workspace_key().as_ref() == Some(key)
                     && self.operator_pane(&key.0) == Some(pane)
             }
-            Caller::Checkout { .. } | Caller::Access { .. } => false,
+            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Background { .. } => false,
         }
     }
 
@@ -111,29 +112,25 @@ impl Runtime {
     }
 
     /// What an open the operator does not watch leaves as it was (B1): the
-    /// fronts of every tree of the checkout, so a View it takes from a tray
-    /// or adds to one never comes in front.
+    /// fronts of every tree of the checkout, or of the Hide Bot desk `key`
+    /// names, so a View it takes from a tray or adds to one never comes in
+    /// front.
     pub(super) fn keep_front(&self, key: &WorkspaceKey) -> Kept {
         let trees = self
-            .workspace_views
-            .as_ref()
-            .and_then(|store| store.views.get(&key.0, &key.1))
-            .map(|view| {
-                view.layouts()
-                    .map(|(place, layout)| {
-                        (
-                            place,
-                            layout.active_area.clone(),
-                            layout
-                                .areas()
-                                .into_iter()
-                                .filter_map(|area| area.active.clone())
-                                .collect(),
-                        )
-                    })
-                    .collect()
+            .every_view_layout()
+            .filter(|(held, _, _)| held == key)
+            .map(|(_, place, layout)| {
+                (
+                    place,
+                    layout.active_area.clone(),
+                    layout
+                        .areas()
+                        .into_iter()
+                        .filter_map(|area| area.active.clone())
+                        .collect(),
+                )
             })
-            .unwrap_or_default();
+            .collect();
         Kept {
             key: key.clone(),
             editor_active: self.snapshot.editor.active_tab_id.clone(),

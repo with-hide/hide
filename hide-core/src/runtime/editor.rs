@@ -41,6 +41,29 @@ impl Runtime {
             .find(|pane| pane.id == pane_id)
             .and_then(|pane| pane.failed_terminal_id.as_deref())
     }
+
+    /// Every pane currently marked failed across this machine and connected
+    /// devices, collected in one O(N) pass for bulk sync paths.
+    pub(super) fn failed_terminal_ids(&self) -> HashSet<String> {
+        self.snapshot
+            .navigator
+            .workspaces
+            .iter()
+            .chain(
+                self.snapshot
+                    .status
+                    .remote
+                    .iter()
+                    .filter_map(|status| status.session.as_ref())
+                    .flat_map(|session| session.workspaces.iter()),
+            )
+            .flat_map(|workspace| workspace.checkouts.iter())
+            .flat_map(|checkout| checkout.tabs.iter())
+            .flat_map(|tab| tab.panes.iter())
+            .filter(|pane| pane.failed_terminal_id.is_some())
+            .map(|pane| pane.id.clone())
+            .collect()
+    }
     pub(super) fn file_tab_id(workspace_id: &str, checkout_id: &str, path: &str) -> String {
         format!("file:{workspace_id}:{checkout_id}:{path}")
     }
@@ -3068,6 +3091,7 @@ impl Runtime {
         }
         self.tree_member_settled(key, back);
         self.sync_recent_closed_snapshot();
+        self.observe_unregistered_agents();
         true
     }
 }

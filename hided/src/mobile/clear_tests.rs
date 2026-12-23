@@ -453,6 +453,8 @@ fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
     use hide_core::agent_state::phone::{PhoneBot, PhoneBotAsk, PhoneBotAskKind};
     PhoneBots {
         bots: vec![PhoneBot {
+            checks: vec![],
+            checks_more: 0,
             id: "b1".into(),
             name: "배포 점검".into(),
             default: false,
@@ -467,6 +469,11 @@ fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
             counts: Default::default(),
             more: false,
             sources: Vec::new(),
+            conversation: None,
+            listed: 0,
+            outside: Vec::new(),
+            outside_more: 0,
+            role: None,
         }],
         asks: asks
             .iter()
@@ -479,6 +486,11 @@ fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
                 ask: PhoneBotAskKind::Question {
                     line: "서명 키를 새로 만들까요?".into(),
                 },
+                asker: None,
+                in_thread: None,
+                device_bot: None,
+                lost: None,
+                more: false,
             })
             .collect(),
         ..PhoneBots::default()

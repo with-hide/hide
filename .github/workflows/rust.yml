@@ -1,12 +1,12 @@
 # The Rust lane, `pr.yml`'s `rust` job (`rust workspace` on a pull request's
-# checks): the planned crates' tests built once and run on three runners, with
+# checks): the planned crates' tests built once and run on five runners, with
 # the lint beside them. docs/TESTING.md, "The Rust lane's shards", owns the
 # layout and the measurements it was sized from.
 #
 # `build` compiles every planned crate's tests once and packs them with
 # `cargo nextest archive` (scripts/verify-cargo.sh nextest-archive). Each
 # `tests` shard downloads that archive and runs its slice of it
-# (`--partition slice:N/3`) with no compiler, so no shard builds. The archive
+# (`--partition slice:N/5`) with no compiler, so no shard builds. The archive
 # is extracted where it was built: every Linux runner checks the repository out
 # at the same path, so the paths the compiler wrote into a test
 # (`CARGO_BIN_EXE_*`, `CARGO_MANIFEST_DIR`, a build script's `OUT_DIR`) hold
@@ -16,11 +16,12 @@
 # Clippy) runs beside `build` rather than before the tests: it reads nothing
 # the tests build, and a lint failure still fails the lane.
 #
-# The real-shell tests and the oldest-gh test are ignored tests that need the
-# built pane holder and the login shells (scripts/prepare-ignored-tests.sh,
-# which builds the holder with cargo); they run in `build`, after the archive
-# is uploaded, where both are at hand. A shard has no compiler, and `lint`
-# compiles no test, so either would build what `build` already has.
+# `prepared` runs the real-shell tests and the oldest-gh and oldest-glab
+# tests: hide-core's from the same archive, and hide-node's and hide-host's,
+# which a plan of hide-core alone does not pack, compiled there. They are
+# ignored tests that need the built pane holder and the login shells
+# (scripts/prepare-ignored-tests.sh); a shard has no compiler, and in `build`
+# their compile and run held every shard back by a minute and a half.
 #
 # A flaky test does not fail the lane: nextest's `ci` profile retries a failed
 # test once, and each job that runs tests files the ones that passed their
@@ -62,22 +63,10 @@ jobs:
     name: build tests
     runs-on: ubuntu-latest
     # A warm build took 4m26s on main (run 44905662162) and a cold one takes
-    # several times that; with the real shells' 7-minute install backstop and
-    # the ignored tests' 15, 26 minutes as before.
+    # several times that.
     timeout-minutes: 26
     steps:
       - uses: actions/checkout@v7
-      # The shells the real-shell tests below run in, installed first so a
-      # slow Ubuntu mirror fails here, by name and inside 4 minutes, before
-      # any build time is spent. The .deb files are cached, so a usual run
-      # does not ask the mirror (.github/actions/apt-install).
-      - name: Install the real shells
-        if: ${{ env.FULL == 'true' || contains(fromJSON(env.PACKAGES), 'hide-core') || contains(fromJSON(env.PACKAGES), 'hide-host') || contains(fromJSON(env.PACKAGES), 'hide-node') }}
-        timeout-minutes: 7
-        uses: ./.github/actions/apt-install
-        with:
-          packages: zsh fish tcsh csh
-          minutes: 4
       # Linux's one saver of the workspace set: it builds every member's tests,
       # the most of any Linux job (docs/BUILD.md, "CI's Rust caches").
       - uses: ./.github/actions/rust-cache
@@ -93,7 +82,6 @@ jobs:
         timeout-minutes: 3
         run: bash scripts/install-nextest.sh
       - name: Build and pack the planned crates' tests
-        id: archive
         # A full plan covers the whole workspace; otherwise the plan names the
         # changed crates and every crate that depends on them. nextest runs no
         # doc test; the workspace has none that runs.
@@ -117,81 +105,20 @@ jobs:
           compression-level: 0
           retention-days: 1
           overwrite: true
-      - name: Shell integration and agent start in real shells
-        # hide-host/src/shell_integration/real_shell_tests.rs: zsh, bash and
-        # fish read the user's files in their order, zsh gives ZDOTDIR back,
-        # and the mark comes after them. hide-core's
-        # engine/own/shell_line.rs: zsh, bash and fish run the resume line
-        # the core's own engine types after a reboot. hide-core's
-        # engine/contract.rs: the core's own engine over pane holders started
-        # from the built holder meets the engine contract.
-        # hide-node's ssh/bootstrap_tests.rs: the one remote command a device's
-        # ssh runs starts the start script in zsh, bash, fish, tcsh and BSD csh
-        # login shells. They run on the build the archive holds, so not after
-        # a failed one, which they would only compile again.
-        if: ${{ !cancelled() && steps.archive.outcome == 'success' && (env.FULL == 'true' || contains(fromJSON(env.PACKAGES), 'hide-core') || contains(fromJSON(env.PACKAGES), 'hide-host') || contains(fromJSON(env.PACKAGES), 'hide-node')) }}
-        timeout-minutes: 15
-        run: |
-          # What these ignored tests need, in the one script the repeat lane
-          # calls too (docs/TESTING.md, "The repeat lane").
-          . scripts/prepare-ignored-tests.sh
-          bash scripts/verify-cargo.sh nextest --profile ci -p hide-node --lib -E 'test(=ssh::host::bootstrap::tests::the_remote_command_starts_the_script_in_every_login_shell)' --run-ignored only --no-capture
-          bash scripts/verify-cargo.sh nextest --profile ci -p hide-host -p hide-core --lib -E 'test(/^shell_integration::real_shell_tests::/) | test(/^engine::own::shell_line::real_shell_tests::/) | test(/^engine::contract::/)' --run-ignored only --no-capture
-      - name: Every gh command line on the oldest gh Hide supports
-        # hide-host/src/gh.rs: each command line the node runs `gh` with
-        # parses on `MINIMUM_VERSION` (hide-node-link/src/gh.rs), which
-        # scripts/fetch-gh.sh downloads against its pinned digest; a proxy
-        # that refuses every connection keeps every line off GitHub.
-        if: ${{ !cancelled() && steps.archive.outcome == 'success' && (env.FULL == 'true' || contains(fromJSON(env.PACKAGES), 'hide-host')) }}
-        timeout-minutes: 10
-        run: |
-          gh_bin=$(bash scripts/fetch-gh.sh "$RUNNER_TEMP/gh-minimum")
-          HIDE_TEST_GH_BIN=$gh_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=gh::tests::every_command_line_parses_on_the_oldest_gh_hide_supports)' --run-ignored only --no-capture
-      - name: Every glab command line on the oldest glab Hide supports
-        # hide-host/src/glab.rs: each command line the node runs `glab` with
-        # parses on `MINIMUM_VERSION` (hide-node-link/src/glab.rs), which
-        # scripts/fetch-glab.sh downloads against its pinned digest; a proxy
-        # that refuses every connection keeps every line off gitlab.com.
-        if: ${{ !cancelled() && steps.archive.outcome == 'success' && (env.FULL == 'true' || contains(fromJSON(env.PACKAGES), 'hide-host')) }}
-        timeout-minutes: 10
-        run: |
-          glab_bin=$(bash scripts/fetch-glab.sh "$RUNNER_TEMP/glab-minimum")
-          HIDE_TEST_GLAB_BIN=$glab_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=glab::tests::every_command_line_parses_on_the_oldest_glab_hide_supports)' --run-ignored only --no-capture
-      - name: Mint the development issues token
-        # Development issues live in this repository (docs/TESTING.md,
-        # Flaky tests); the App's token reads this run and files them. A run
-        # without the App's key, such as a fork's, files nothing and stays green.
-        id: issues-token
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ vars.HIDE_ISSUES_APP_CLIENT_ID }}
-          private-key: ${{ secrets.HIDE_ISSUES_APP_KEY }}
-          owner: with-hide
-          repositories: hide
-      - name: Report flaky and failed tests
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ steps.issues-token.outputs.token }}
-        run: python3 scripts/ci-flaky-report.py --suite rust --junit target/nextest/ci/junit*.xml
 
   tests:
-    name: tests ${{ matrix.shard }}/3
+    name: tests ${{ matrix.shard }}/5
     needs: build
     runs-on: ubuntu-latest
     # The setup and the archive's download take about a minute and a shard's
-    # third of the suite about five (docs/TESTING.md, "The Rust lane's
+    # fifth of the suite about three and a half (docs/TESTING.md, "The Rust lane's
     # shards"); nextest's `ci` profile ends a hung test inside 260 s.
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # Three, sized from main's 779 s single-runner test run (docs/TESTING.md).
-        shard: [1, 2, 3]
+        # Five, so the lane ends beside the web lane (docs/TESTING.md).
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
       # hide-agent-hooks runs Pi's and omp's extension under Node in its
@@ -237,9 +164,111 @@ jobs:
       - name: Test this shard's slice
         # hide-ai drives its codex backend against a python fake app server.
         # `slice` deals the tests round-robin across every binary, so each
-        # shard holds a third of each binary's tests.
-        run: bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/$ARCHIVE" --partition 'slice:${{ matrix.shard }}/3'
+        # shard holds a fifth of each binary's tests.
+        run: bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/$ARCHIVE" --partition 'slice:${{ matrix.shard }}/5'
       - name: Mint the development issues token
+        id: issues-token
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.HIDE_ISSUES_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HIDE_ISSUES_APP_KEY }}
+          owner: with-hide
+          repositories: hide
+      - name: Report flaky and failed tests
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ steps.issues-token.outputs.token }}
+        run: python3 scripts/ci-flaky-report.py --suite rust --junit target/nextest/ci/junit*.xml
+
+  prepared:
+    name: prepared tests
+    needs: build
+    runs-on: ubuntu-latest
+    # The shells' 7-minute install backstop, the holder's build and the tests.
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v7
+      # The .deb files are cached, so a usual run does not ask the mirror
+      # (.github/actions/apt-install).
+      - name: Install the real shells
+        if: ${{ env.FULL == 'true' || contains(fromJSON(env.PACKAGES), 'hide-core') || contains(fromJSON(env.PACKAGES), 'hide-host') || contains(fromJSON(env.PACKAGES), 'hide-node') }}
+        timeout-minutes: 7
+        uses: ./.github/actions/apt-install
+        with:
+          packages: zsh fish tcsh csh
+          minutes: 4
+      # For the pane holder and the two small crates' tests this job compiles.
+      - uses: ./.github/actions/rust-cache
+        with:
+          set: workspace
+          save: false
+      - uses: ./.github/actions/vt-cache
+        with:
+          save: false
+      - name: Install cargo-nextest
+        timeout-minutes: 3
+        run: bash scripts/install-nextest.sh
+      - name: Fetch the tests from the build job
+        id: fetch
+        uses: actions/download-artifact@v8
+        timeout-minutes: 5
+        with:
+          name: rust-tests
+          path: ${{ runner.temp }}
+      - name: Shell integration and agent start in real shells
+        # hide-host/src/shell_integration/real_shell_tests.rs: zsh, bash and
+        # fish read the user's files in their order, zsh gives ZDOTDIR back,
+        # and the mark comes after them. hide-core's
+        # engine/own/shell_line.rs: zsh, bash and fish run the resume line
+        # the core's own engine types after a reboot. hide-core's
+        # engine/contract.rs: the core's own engine over pane holders started
+        # from the built holder meets the engine contract.
+        # hide-node's ssh/bootstrap_tests.rs: the one remote command a device's
+        # ssh runs starts the start script in zsh, bash, fish, tcsh and BSD csh
+        # login shells.
+        if: ${{ !cancelled() && steps.fetch.outcome == 'success' && (env.FULL == 'true' || contains(fromJSON(env.PACKAGES), 'hide-core') || contains(fromJSON(env.PACKAGES), 'hide-host') || contains(fromJSON(env.PACKAGES), 'hide-node')) }}
+        timeout-minutes: 15
+        run: |
+          # What these ignored tests need, in the one script the repeat lane
+          # calls too (docs/TESTING.md, "The repeat lane").
+          # The `hide` they start is the archive's, unpacked before its run.
+          export HIDE_TEST_HIDE_BIN="$PWD/target/debug/hide"
+          . scripts/prepare-ignored-tests.sh
+          # A plan packs its own crates and their dependents, so hide-core
+          # and hided whenever this step runs, and not always hide-node or
+          # hide-host: those two are compiled here, whatever the plan holds.
+          bash scripts/verify-cargo.sh nextest --profile ci -p hide-node --lib -E 'test(=ssh::host::bootstrap::tests::the_remote_command_starts_the_script_in_every_login_shell)' --run-ignored only --success-output immediate --test-threads 1
+          bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(/^shell_integration::real_shell_tests::/)' --run-ignored only --success-output immediate --test-threads 1
+          bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/$ARCHIVE" -E 'binary_id(hide-core) & (test(/^engine::own::shell_line::real_shell_tests::/) | test(/^engine::contract::/))' --run-ignored only --success-output immediate --test-threads 1
+      - name: Every gh command line on the oldest gh Hide supports
+        # hide-host/src/gh.rs: each command line the node runs `gh` with
+        # parses on `MINIMUM_VERSION` (hide-node-link/src/gh.rs), which
+        # scripts/fetch-gh.sh downloads against its pinned digest; a proxy
+        # that refuses every connection keeps every line off GitHub.
+        if: ${{ !cancelled() && steps.fetch.outcome == 'success' && (env.FULL == 'true' || contains(fromJSON(env.PACKAGES), 'hide-host')) }}
+        timeout-minutes: 10
+        run: |
+          gh_bin=$(bash scripts/fetch-gh.sh "$RUNNER_TEMP/gh-minimum")
+          HIDE_TEST_GH_BIN=$gh_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=gh::tests::every_command_line_parses_on_the_oldest_gh_hide_supports)' --run-ignored only --success-output immediate --test-threads 1
+      - name: Every glab command line on the oldest glab Hide supports
+        # hide-host/src/glab.rs: each command line the node runs `glab` with
+        # parses on `MINIMUM_VERSION` (hide-node-link/src/glab.rs), which
+        # scripts/fetch-glab.sh downloads against its pinned digest; a proxy
+        # that refuses every connection keeps every line off gitlab.com.
+        if: ${{ !cancelled() && steps.fetch.outcome == 'success' && (env.FULL == 'true' || contains(fromJSON(env.PACKAGES), 'hide-host')) }}
+        timeout-minutes: 10
+        run: |
+          glab_bin=$(bash scripts/fetch-glab.sh "$RUNNER_TEMP/glab-minimum")
+          HIDE_TEST_GLAB_BIN=$glab_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=glab::tests::every_command_line_parses_on_the_oldest_glab_hide_supports)' --run-ignored only --success-output immediate --test-threads 1
+      - name: Mint the development issues token
+        # Development issues live in this repository (docs/TESTING.md,
+        # Flaky tests); the App's token reads this run and files them. A run
+        # without the App's key, such as a fork's, files nothing and stays green.
         id: issues-token
         if: ${{ !cancelled() }}
         continue-on-error: true

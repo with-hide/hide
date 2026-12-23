@@ -43,6 +43,7 @@ fn week(
 
 fn thread(bot: &str, number: u64, last_at_ms: u64, replies: u32, sessions: &[&str]) -> BotThread {
     BotThread {
+        conversation: false,
         bot: bot.into(),
         number,
         title: format!("thread {number}"),
@@ -282,4 +283,20 @@ fn a_week_names_sixteen_models_and_counts_the_rest() {
     assert_eq!((a.models.len(), a.models_more), (16, 2));
     assert_eq!(a.models[0].model.as_deref(), Some("m17"), "costliest first");
     assert_eq!((a.projects.len(), a.projects_more), (1, 0));
+}
+
+#[test]
+fn a_rooms_cost_belongs_to_the_week_but_its_thread_does_not_count() {
+    let mut room = thread("hide", 7, NOW, 1, &["room"]);
+    room.conversation = true;
+    room.title = "Hide".into();
+    let weeks = SessionWeeks {
+        days: days(),
+        weeks: vec![week("pi", "room", 750, 2, "model", None, 8)],
+        limited: false,
+    };
+    let all = build(&weeks, &[room], &HashMap::new(), &[], NOW);
+    assert_eq!(all[0].threads, 0);
+    assert_eq!(all[0].micro_usd, 750);
+    assert_eq!(all[0].costly[0].title, "Hide");
 }

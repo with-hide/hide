@@ -5,18 +5,23 @@ import { requireInterfaceLanguage, type InterfaceLanguage } from "../../i18n/loc
 import { cn } from "../../lib/utils";
 import type { DeskContextUsage } from "../../snapshot";
 import { compactTokens } from "../../usageHistory";
+import { GaugeRing } from "../gauge-ring";
 import { Hint } from "../ui/tooltip";
 
 /** From this share of the window on, the ring and its percent take the warning colour: the session is near the point where its agent compacts or stops. */
 export const CONTEXT_WARN_PERCENT = 80;
 
-const CENTER = 8;
-const RADIUS = 6;
-const STROKE = 2;
-
 /** The share of its window a session's context fills, in whole percent, at most 100 (an agent may report more than its window while it compacts). */
 export function contextPercent(usage: DeskContextUsage): number {
   return Math.min(100, Math.round((usage.used / usage.size) * 100));
+}
+
+/**
+ * How full the session's context is, as its box draws it: always for a thread; for a bot's lasting conversation, which
+ * never starts over, only from the share its agent is near to shortening it at (contract, Q-8).
+ */
+export function contextShown<U extends DeskContextUsage>(usage: U | null, lasting: boolean): U | null {
+  return usage && lasting && contextPercent(usage) < CONTEXT_WARN_PERCENT ? null : usage;
 }
 
 /**
@@ -54,10 +59,7 @@ function ContextMark({ usage, label, language, ...trigger }: { usage: DeskContex
   const warn = percent >= CONTEXT_WARN_PERCENT;
   return (
     <span {...trigger} role="img" aria-label={label} className={cn("inline-flex shrink-0 items-center gap-xxs px-xxs text-caption tabular-nums", warn ? "text-warning" : "text-muted-foreground")} data-desk-context={warn ? "warn" : "rest"}>
-      <svg viewBox={`0 0 ${CENTER * 2} ${CENTER * 2}`} className="size-(--size-icon) -rotate-90" aria-hidden="true">
-        <circle cx={CENTER} cy={CENTER} r={RADIUS} fill="none" strokeWidth={STROKE} className="stroke-current opacity-(--opacity-quiet-mark)" />
-        <circle cx={CENTER} cy={CENTER} r={RADIUS} fill="none" strokeWidth={STROKE} pathLength={100} strokeDasharray={`${percent} 100`} className="stroke-current" data-desk-context-fill={percent} />
-      </svg>
+      <GaugeRing percent={percent} />
       {formatPercent(language, percent)}
     </span>
   );

@@ -21,6 +21,7 @@ mod device_own_engine;
 mod fixtures;
 mod guest_node;
 mod handshake;
+mod installed_command;
 mod mobile;
 mod mobile_relay;
 mod node_child_link;
@@ -46,5 +47,6 @@ mod stress_gate_canary;
 #[cfg(unix)]
 mod support;
 mod system_ssh;
+mod voice;
 mod windows_ssh_device;
 mod wsl_device;

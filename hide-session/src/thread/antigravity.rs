@@ -186,7 +186,8 @@ fn tool_call(id: String, call: &Value) -> Call {
     let drawn = match name {
         "run_command" => Call::new(id, name, ToolKind::Execute)
             .title(text("CommandLine"))
-            .shell(HookDialect::Antigravity),
+            .shell(HookDialect::Antigravity)
+            .cwd(text("Cwd")),
         "read_file" | "view_file" => {
             Call::new(id, name, ToolKind::Read).title(format!("Read {}", path.unwrap_or_default()))
         }

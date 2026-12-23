@@ -1,16 +1,16 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent, type Ref, type UIEvent } from "react";
 import type { DeskMenuIds } from "./desk-menu";
 import { createPortal } from "react-dom";
-import { markedMention } from "../../desk";
-import { chipDelete, chipStep, draftChips, replaceRange, type DraftChip } from "../../deskComposer";
+import { chipDelete, chipStep, draftChips, draftToken, replaceRange, type DraftChip } from "../../deskComposer";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
-import type { DeskDraft } from "../../ui";
+import type { DeskDraft } from "../../deskBoxes";
 import { caretRect } from "./caret-line";
 import { DeskMentionChip } from "./desk-chat";
+import { BotMention } from "./bot-mention";
 
-/** What the composer asks of the box: the keyboard, and the caret at a place in the draft's text. */
-export type MentionInputHandle = { focus: () => void; place: (caret: number) => void };
+/** What the composer asks of the box: the keyboard, at `caret` in the draft's text when given, and the caret at a place. */
+export type MentionInputHandle = { focus: (caret?: number) => void; place: (caret: number) => void; /** Whether the box holds the keyboard. */ focused: () => boolean };
 
 // The box is an editable element whose text nodes the browser owns while the
 // operator types, Hangul composition included; React never renders into it.
@@ -156,7 +156,7 @@ export function MentionInput({ draft, label, placeholder, autoFocus = false, cla
   const keyed: (DraftChip & { key: string; span: HTMLSpanElement })[] = [];
   const seen = new Map<string, number>();
   for (const chip of chips) {
-    const token = markedMention(chip.mention);
+    const token = draftToken(chip.mention);
     const nth = seen.get(token) ?? 0;
     seen.set(token, nth + 1);
     const key = `${token}#${nth}`;
@@ -225,7 +225,14 @@ export function MentionInput({ draft, label, placeholder, autoFocus = false, cla
   }, [onCaret]);
 
   useImperativeHandle(ref, () => ({
-    focus: focusBox,
+    focused: () => box.current !== null && document.activeElement === box.current,
+    focus: (caret) => {
+      const element = box.current;
+      if (caret === undefined || !element || document.activeElement === element) return focusBox();
+      element.focus();
+      pending.current = null;
+      placeCaret(element, Math.min(caret, readBox(element).length));
+    },
     place: (caret: number) => {
       pending.current = caret;
       // The draft may not change, so no layout follows: place it once the frame is drawn.
@@ -306,7 +313,7 @@ export function MentionInput({ draft, label, placeholder, autoFocus = false, cla
         data-desk-composer-input="true"
         data-desk-chips={keyed.length}
       />
-      {keyed.map((chip) => createPortal(<DeskMentionChip mention={chip.mention} />, chip.span, chip.key))}
+      {keyed.map((chip) => createPortal(chip.mention.kind === "bot" ? <BotMention name={chip.mention.name} /> : <DeskMentionChip mention={chip.mention} />, chip.span, chip.key))}
     </div>
   );
 }

@@ -110,6 +110,10 @@ async function withPractice(page: Page, journey: (practice: Page, chapters: Loca
     const chapters = practice.locator("[data-practice-hub] [data-practice-hub-chapter]");
     await expect(chapters.first()).toBeVisible({ timeout: 20_000 });
     expect(await chapters.count()).toBeGreaterThan(1);
+    // The bot chapters stand under their section's heading, after the others, from 봇 기본 to 외부 도구 연결.
+    const bots = await practice.locator('[data-practice-hub-section="bots"] [data-practice-hub-chapter]').evaluateAll((cards) => cards.map((card) => card.getAttribute("data-practice-hub-chapter")));
+    expect([bots[0], bots.at(-1)]).toEqual(["hide-bots", "bots"]);
+    expect(await chapters.evaluateAll((cards, count) => cards.slice(-count).map((card) => card.getAttribute("data-practice-hub-chapter")), bots.length)).toEqual(bots);
     await journey(practice, chapters);
     // A journey that went back to Hide closed the window, and with it what is left to read.
     if (practice.isClosed()) return;
@@ -206,12 +210,12 @@ for (const id of CHAPTER_IDS) {
       await expect(row).toHaveAttribute("data-status", "new");
       await playFromList(practice, id);
       if (id === "bots") {
-        const overview = practice.locator('[data-desk-glance-part="connections"]');
-        await expect(overview.locator("[data-desk-glance-connection-new]")).toBeVisible();
+        const outside = practice.locator('[data-desk-glance-part="outside"]');
+        await expect(outside).toBeVisible();
         const steps = await practice.locator("[data-practice-layer]").getAttribute("data-practice-steps");
         await pressTo(practice, id, Number(steps) - 1, hurry);
-        await expect(overview.locator("[data-desk-glance-connection]")).toContainText("nightly");
-        await expect(overview.locator("[data-access-invite]")).toHaveCount(0);
+        await expect(outside.locator("[data-desk-outside-connection]")).toContainText("nightly");
+        await expect(outside.locator("[data-access-invite]")).toHaveCount(0);
       }
       await pressTo(practice, id, null, hurry);
       if ((await practiceState(practice)) !== "hub") await practice.locator("[data-practice-hub-open]").click();
@@ -333,11 +337,13 @@ test("the GitLab chapter draws a gitlab.com merge request by its host beside a G
   await withPractice(page, async (practice) => {
     await playFromList(practice, "gitlab");
     const layer = practice.locator('[data-practice-chapter="gitlab"] [data-practice-layer]');
-    await pressTo(practice, "gitlab", 3);
-    await expect(layer).toHaveAttribute("data-practice-step", "card");
+    await pressTo(practice, "gitlab", 1);
+    await expect(layer).toHaveAttribute("data-practice-step", "mark");
     const merge = practice.locator('[data-pr="12"][data-pr-project="shop-api"]');
     await expect(merge.locator("[data-pr-mark]")).toHaveText("!12");
     await expect(practice.locator('[data-pr="41"][data-pr-project="web"] [data-pr-mark]')).toHaveText("#41");
+    await pressTo(practice, "gitlab", 3);
+    await expect(layer).toHaveAttribute("data-practice-step", "card");
     const card = practice.locator('[data-pr-card="12"][data-pr-card-project="shop-api"]');
     await expect(card.locator("[data-pr-card-number] [data-pr-mark]")).toHaveText("!12");
     await expect(card.locator("[data-pr-card-github]")).toHaveText("View on GitLab");

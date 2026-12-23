@@ -17,7 +17,7 @@
 
 import { BytesUnsent } from "../fileBytes";
 import type { StillSource } from "../pageStills";
-import { sentPicture, type SentPictureReader } from "../sentPictures";
+import { recordName, sentPicture, type SentPictureReader } from "../sentPictures";
 import { addChunk, assemblyPicture, beginAssembly, finishAssembly, resultContent, type Assembly, type LookContent } from "./lookContent";
 import type { PhoneMessage, ServerFrame } from "./protocol";
 import { lookOn, usePhone } from "./store";
@@ -39,8 +39,8 @@ type Picture = { bytes: Uint8Array; mime: string };
 type Settle =
   | { wants: "picture"; resolve: (picture: Picture) => void; reject: (error: Error) => void }
   | { wants: "content"; resolve: (content: LookContent) => void; reject: (error: Error) => void };
-/** What a `still_open` names: a kept picture or a sent one, by its name alone. */
-type Named = { still: string } | { sent: string };
+/** What a `still_open` names: a kept picture, a sent one, or one the open conversation's record holds, by its name alone. */
+type Named = { still: string } | { sent: string } | { picture: string };
 /** A picture or a sent file asked for: `name` is what it is known by in line, one asker each. */
 type Asked = { name: string; named: Named; settle: Settle };
 type Reading = Asked & { requestId: string; assembly: Assembly | null };
@@ -61,9 +61,10 @@ export function readPhoneStill(still: string): Promise<Blob> {
   return new Promise<Picture>((resolve, reject) => readNamed(`still\n${still}`, { still }, { wants: "picture", resolve, reject })).then(({ bytes, mime }) => new Blob([bytes as BlobPart], { type: mime }));
 }
 
-/** Reads the picture the operator sent that the computer's Hide kept as `name`; rejects as `readPhoneStill` does. */
+/** Reads the picture the operator sent that the computer's Hide kept as `name`, or that the open conversation's record holds (`recordName`); rejects as `readPhoneStill` does. */
 export function readPhoneSent(name: string): Promise<Picture> {
-  return new Promise((resolve, reject) => readNamed(`sent\n${name}`, { sent: name }, { wants: "picture", resolve, reject }));
+  const record = recordName(name);
+  return new Promise((resolve, reject) => readNamed(`sent\n${name}`, record === null ? { sent: name } : { picture: record }, { wants: "picture", resolve, reject }));
 }
 
 /**
@@ -97,10 +98,10 @@ function unsent(settle: Settle, reason: Unsent): void {
   settle.reject(new BytesUnsent(reason));
 }
 
-/** A View's own read is in flight: a picture's request now would replace it on the computer. */
+/** A View's own read is in flight, or one of its changed files': a picture's request now would replace it on the computer. */
 function viewReading(): boolean {
   const look = lookOn()?.look;
-  return look !== null && look !== undefined && (look.content.state === "loading" || look.refreshing);
+  return look !== null && look !== undefined && (look.content.state === "loading" || look.refreshing || look.reading !== null);
 }
 
 /** Asks for the next picture in line, when none is read and no View's read is in flight. */
@@ -119,13 +120,14 @@ export function pumpStills(): void {
 }
 
 /**
- * What a message does to the computer's one transfer: a `look_open` takes it for a View, an `open` or a `close` ends it and leaves
+ * What a message does to the computer's one transfer: a `look_open` or a `look_code` takes it for a View, an `open` or a `close` ends it and leaves
  * it free; null for a message that leaves it be. `send` puts a picture the message cuts off back in line before sending it, and
  * asks for the next picture once the transfer is free.
  */
 export function transferEnded(message: PhoneMessage): "taken" | "freed" | null {
   switch (message.type) {
     case "look_open":
+    case "look_code":
       return "taken";
     case "open":
     case "close":
@@ -208,7 +210,7 @@ export function onStillFrame(frame: ServerFrame, confirm: (requestId: string, se
     }
     case "look_result": {
       if (frame.request_id !== reading.requestId) return false;
-      if (reading.settle.wants === "content") settleContent(resultContent(frame.state, frame.url, frame.reason));
+      if (reading.settle.wants === "content") settleContent(resultContent(frame.state, frame.url, frame.reason, frame.opens_at));
       else settle(null);
       return true;
     }
@@ -233,7 +235,7 @@ export const phoneStillSource: StillSource = { read: readPhoneStill, useLive: us
  */
 export const phoneSentPictures: SentPictureReader = (name, device) =>
   (device === null ? readPhoneSent(name) : Promise.reject(new Error("not_found"))).then(
-    ({ bytes }) => ({ bytes, total: bytes.byteLength }),
+    ({ bytes, mime }) => ({ bytes, total: bytes.byteLength, mime }),
     (error: unknown) => {
       throw error instanceof BytesUnsent ? error : new Error("not_found");
     },

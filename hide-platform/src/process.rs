@@ -261,6 +261,29 @@ pub fn hand_over(mut command: Command, spawned: impl FnOnce(u32)) -> io::Result<
     }
 }
 
+/// Runs `command` in this process's stead, as a command shim does. On Unix
+/// this process becomes the program, as in [`hand_over`], and success never
+/// returns. On Windows the program shares this process's console and streams,
+/// takes the console's Ctrl-C and Ctrl-Break itself (this process ignores
+/// them and waits on), and its exit code is answered for the caller to exit
+/// with.
+/// Unlike [`hand_over`] it puts the program in no job, so what the program
+/// starts to outlive it, such as a core, keeps its own lifetime, as it did
+/// under the `cmd.exe` a `.cmd` shim ran in.
+pub fn stand_in(mut command: Command) -> io::Result<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(command.exec())
+    }
+    #[cfg(windows)]
+    {
+        sys::leave_interrupts_to_children()?;
+        // Windows always has a code.
+        Ok(command.status()?.code().unwrap_or(1))
+    }
+}
+
 /// Runtime-injected launch metadata, never an operator setting: optional for
 /// standalone commands, required by a guarded Unix launch. The value names
 /// one inherited stream-socket descriptor >= 3; malformed values fail before
@@ -325,6 +348,46 @@ pub const LOGIN_CHILD_VARIABLES: &[&str] = if cfg!(windows) {
 } else {
     &["HOME", "PATH", "USER", "LOGNAME", "TMPDIR"]
 };
+
+/// One word of a Windows command line, as a program's C runtime reads it
+/// back: quoted, with each quote and the backslashes before it or before the
+/// closing quote doubled. Hide writes a command line as text for a Task
+/// Scheduler task and for a program asked to run as an administrator.
+pub(crate) fn windows_word(word: &str) -> String {
+    let mut quoted = String::from("\"");
+    let mut backslashes = 0;
+    for character in word.chars() {
+        match character {
+            '\\' => backslashes += 1,
+            '"' => {
+                quoted.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                quoted.push('"');
+                backslashes = 0;
+            }
+            other => {
+                quoted.extend(std::iter::repeat_n('\\', backslashes));
+                quoted.push(other);
+                backslashes = 0;
+            }
+        }
+    }
+    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
+    quoted.push('"');
+    quoted
+}
+
+#[cfg(test)]
+mod windows_word_tests {
+    use super::windows_word;
+
+    #[test]
+    fn a_word_is_quoted_as_a_windows_program_reads_it_back() {
+        assert_eq!(windows_word("C:\\a b\\hided.exe"), "\"C:\\a b\\hided.exe\"");
+        assert_eq!(windows_word("C:\\dir\\"), "\"C:\\dir\\\\\"");
+        assert_eq!(windows_word("say \"hi\""), "\"say \\\"hi\\\"\"");
+        assert_eq!(windows_word("a\\\"b"), "\"a\\\\\\\"b\"");
+    }
+}
 
 /// Gives `command` exactly [`LOGIN_CHILD_VARIABLES`], each copied from this
 /// process when it is set, and removes every other inherited variable. A
@@ -4340,17 +4403,23 @@ mod sys {
             (encoded >> 8) & 0xfff,
             (encoded & 0xff) | ((encoded >> 12) & 0xfff00),
         );
-        // The kernel names the terminal nowhere else; a shell holds it on
-        // its standard streams.
-        for stream in 0..3 {
-            let path = std::path::PathBuf::from(format!("/proc/{pid}/fd/{stream}"));
-            if let Ok(terminal) = open_terminal(&path, |rdev| rdev == device) {
+        // The kernel names the terminal nowhere else, so it is found where
+        // the process holds it: bash, zsh and fish on their standard streams,
+        // csh and tcsh on a descriptor they moved it to, those closed. Each
+        // one is looked at by name first, since opening one that is not the
+        // terminal (a pipe, another device) could be felt at its other end.
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        for held in std::fs::read_dir(format!("/proc/{pid}/fd"))? {
+            let path = held?.path();
+            let is_terminal = std::fs::metadata(&path)
+                .is_ok_and(|held| held.file_type().is_char_device() && held.rdev() == device);
+            if is_terminal && let Ok(terminal) = open_terminal(&path, |rdev| rdev == device) {
                 return input_of(&terminal);
             }
         }
         Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("no standard stream of process {pid} is its terminal"),
+            format!("process {pid} holds its terminal on no descriptor"),
         ))
     }
 
@@ -5554,12 +5623,22 @@ mod sys {
         windows_sys::core::BOOL::from(event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
     }
 
+    /// [`super::stand_in`]'s part on Windows: this process takes no Ctrl-C
+    /// or Ctrl-Break, which reach its child in the same console group.
+    pub(super) fn leave_interrupts_to_children() -> io::Result<()> {
+        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+        // SAFETY: the handler is a function that lives as long as the program.
+        if unsafe { SetConsoleCtrlHandler(Some(child_takes_interrupts), 1) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// [`super::hand_over`] on Windows: the program, started suspended so it
     /// cannot start a process of its own before it is in the job, in a
     /// kill-on-close job only this process holds, in this process's console
     /// group, waited for.
     pub(super) fn hand_over(command: &mut Command, spawned: impl FnOnce(u32)) -> io::Result<i32> {
-        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
         // SAFETY: an all-zero limit structure is a valid value.
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -5581,10 +5660,7 @@ mod sys {
         if set == 0 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: the handler is a function that lives as long as the program.
-        if unsafe { SetConsoleCtrlHandler(Some(child_takes_interrupts), 1) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        leave_interrupts_to_children()?;
         command.creation_flags(CREATE_SUSPENDED);
         let mut child = command.spawn()?;
         // SAFETY: both handles are open; the child's is owned by `child`.

@@ -605,6 +605,20 @@ function Step-Attach([string]$program, [string]$stateDir) {
     Hand-Over (Native $program) $words 'attach' $false
 }
 
+# The program a step names, or, where it names a `hide.exe` that is not
+# there and a `hide.cmd` is beside it, that batch file: the command an
+# earlier Hide put in a Windows account's command folder before the command
+# became a program (with-hide/hide#4149), so a machine still on such a Hide
+# answers and carries as it did. A relative name is read from the folder the
+# script runs in, as the step starts it.
+function Earlier-Command([string]$program) {
+    if ($program -match '(?i)(^|\\)hide\.exe$' -and -not [IO.File]::Exists($program)) {
+        $earlier = $program.Substring(0, $program.Length - 3) + 'cmd'
+        if ([IO.File]::Exists($earlier)) { return $earlier }
+    }
+    $program
+}
+
 # Starts the program the node names, with its words, in the script's place:
 # the carrier of the connection two Hides keep over SSH, whose input and
 # output are the link's own from its answer on.
@@ -612,11 +626,12 @@ function Step-Carry([string]$count) {
     $words = New-Object Collections.Generic.List[string]
     for ($n = 0; $n -lt [int]$count; $n++) { $words.Add((Read-Line)) }
     if ($words.Count -lt 1) { Say fail '@CARRY_ABSENT@'; exit 65 }
-    $program = $words[0]
-    if (-not (Absolute $program) -or -not [IO.File]::Exists((Native $program))) { Say fail '@CARRY_ABSENT@'; exit 65 }
+    if (-not (Absolute $words[0])) { Say fail '@CARRY_ABSENT@'; exit 65 }
+    $program = Earlier-Command (Native $words[0])
+    if (-not [IO.File]::Exists($program)) { Say fail '@CARRY_ABSENT@'; exit 65 }
     $rest = @()
     if ($words.Count -gt 1) { $rest = $words.GetRange(1, $words.Count - 1).ToArray() }
-    Hand-Over (Native $program) $rest 'carry' $false
+    Hand-Over $program $rest 'carry' $false
 }
 
 # Runs the command with no input and answers its status and both outputs,
@@ -629,6 +644,7 @@ function Step-Carry([string]$count) {
 function Step-Run([string]$count, [string]$cap) {
     $words = New-Object Collections.Generic.List[string]
     for ($n = 0; $n -lt [int]$count; $n++) { $words.Add((Read-Line)) }
+    if ($words.Count -gt 0) { $words[0] = Earlier-Command $words[0] }
     $limit = [long]$cap
     $reason = $null
     $tree = [HideRunTree]::Start((Command-Line $words), [ref]$reason)

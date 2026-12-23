@@ -728,6 +728,8 @@ struct Taken {
     /// Until when the recorded events wait for the core to know what they
     /// are for; `None` while none waits.
     waits_until: Option<Instant>,
+    /// The host sent an event there was no room for, and keeps it.
+    full: bool,
 }
 
 /// [`Events`] as the inbox applies through it, for one pass.
@@ -760,14 +762,17 @@ impl Taken {
             device,
             events,
             waits_until: None,
+            full: false,
         })
     }
 
     /// Applies what is recorded, in order, as far as the core can take it
     /// now. An event the core cannot place yet waits, with those after
     /// it, for [`peer_inbox::PANES_WITHIN`] from its first try: the core
-    /// knows a pane only once the node's link brought it back.
-    async fn apply(&mut self) -> io::Result<()> {
+    /// knows a pane only once the node's link brought it back. Answers this
+    /// side's place once room came back for an event it had none for, so
+    /// the host sends on from there.
+    async fn apply(&mut self) -> io::Result<Option<Manage>> {
         let (inbox, events, device) = (
             Arc::clone(&self.inbox),
             Arc::clone(&self.events),
@@ -776,15 +781,15 @@ impl Taken {
         let last = self
             .waits_until
             .is_some_and(|until| Instant::now() >= until);
-        let waiting = tokio::task::spawn_blocking(move || {
+        let (applied, waiting) = tokio::task::spawn_blocking(move || {
             let mut inbox = lock(&inbox);
             let mut pass = Pass {
                 events: events.as_ref(),
                 device: &device,
                 last,
             };
-            inbox.apply_recorded(&mut pass)?;
-            io::Result::Ok(inbox.unapplied() > 0)
+            let applied = inbox.apply_recorded(&mut pass)?;
+            io::Result::Ok((applied > 0, inbox.unapplied() > 0))
         })
         .await
         .map_err(io::Error::other)??;
@@ -793,7 +798,8 @@ impl Taken {
                 .filter(|_| !last)
                 .unwrap_or_else(|| Instant::now() + peer_inbox::PANES_WITHIN)
         });
-        Ok(())
+        let room = applied && std::mem::take(&mut self.full);
+        Ok(room.then(|| self.resume()))
     }
 
     async fn record(&self, event: Event) -> io::Result<Recorded> {
@@ -816,12 +822,23 @@ impl Taken {
 
     /// Records one event the host sent. What the host is answered: the
     /// acknowledgement, or this side's place again when the event is not
-    /// the next one or there is no room for it.
-    async fn take(&self, event: Event) -> io::Result<Manage> {
+    /// the next one. One there is no room for is answered nothing: the host
+    /// keeps it, and this side's place asks for it again once there is room
+    /// ([`Self::apply`]), where asking at once would have the whole box
+    /// sent and refused again for as long as the core's store is away.
+    async fn take(&mut self, event: Event) -> io::Result<Option<Manage>> {
         let outbox = event.outbox.clone();
         Ok(match self.record(event).await? {
-            Recorded::New { seq } | Recorded::Again { seq } => Manage::EventAck { outbox, seq },
-            Recorded::Gap { .. } | Recorded::Full => self.resume(),
+            Recorded::New { seq } | Recorded::Again { seq } => {
+                Some(Manage::EventAck { outbox, seq })
+            }
+            // What follows an event there was no room for is no gap.
+            Recorded::Gap { .. } if self.full => None,
+            Recorded::Gap { .. } => Some(self.resume()),
+            Recorded::Full => {
+                self.full = true;
+                None
+            }
         })
     }
 }
@@ -889,10 +906,19 @@ async fn held<S, R>(
     loop {
         if std::mem::take(&mut apply)
             && let Some(open) = taken.as_mut()
-            && let Err(error) = open.apply().await
         {
-            failed("apply", &error);
-            taken = None;
+            match open.apply().await {
+                Ok(None) => {}
+                Ok(Some(place)) => {
+                    if management.ask(&place).await.is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    failed("apply", &error);
+                    taken = None;
+                }
+            }
         }
         let waits = taken
             .as_ref()
@@ -925,12 +951,12 @@ async fn held<S, R>(
             }
             // A node the host started again knows no one who listens.
             Ok(Manage::NodeReady { .. }) => taken.as_ref().map(Taken::resume),
-            Ok(Manage::Event(event)) => match &taken {
+            Ok(Manage::Event(event)) => match &mut taken {
                 Some(open) => match open.take(event).await {
                     // Applied once the answer is on its way.
                     Ok(said) => {
                         apply = true;
-                        Some(said)
+                        said
                     }
                     Err(error) => {
                         failed("record", &error);
@@ -1062,6 +1088,83 @@ mod stream_tests {
             at_unix_ms: 0,
             body: json!({}),
         }
+    }
+
+    /// A core that takes events once its store is back.
+    struct Once(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Events for Once {
+        fn apply(&self, _device: &str, _event: &Event, _last: bool) -> Applied {
+            if self.0.load(std::sync::atomic::Ordering::Acquire) {
+                Applied::Done
+            } else {
+                Applied::Later
+            }
+        }
+    }
+
+    /// While the core cannot take letters, the inbox fills: the event past
+    /// its limit is not acknowledged, so the host keeps it, and nothing asks
+    /// for it before there is room. Once the core takes them again, this
+    /// side's place asks for it and it is recorded.
+    #[tokio::test(start_paused = true)]
+    async fn an_event_past_a_full_inbox_is_asked_for_again_once_there_is_room() {
+        use hide_peer::protocol::event::BOX_MAX_BYTES;
+        use hide_peer::protocol::frame::MAX_MESSAGE;
+        let dir = tempfile::tempdir().unwrap();
+        let (mine, theirs) = tokio::io::duplex(64 * 1024);
+        let (close, closed) = watch::channel(false);
+        let back = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let taking = Taking {
+            dir: dir.path().join("inbox"),
+            device: "windows-pc".to_owned(),
+            events: Arc::new(Once(Arc::clone(&back))),
+        };
+        let key = PeerKey::from_hex(&"07".repeat(32)).unwrap();
+        let holding = tokio::spawn(async move {
+            let (recv, send) = tokio::io::split(mine);
+            hold(Management::new(send, recv), key, closed, Some(taking)).await;
+        });
+        let (recv, send) = tokio::io::split(theirs);
+        let mut host = Management::new(send, recv);
+        let large = |seq: u64| {
+            let mut event = event(seq);
+            event.body = json!({"body": "x".repeat(MAX_MESSAGE - 4096)});
+            Manage::Event(event)
+        };
+        let place = |seq: u64| Manage::Resume {
+            outbox: if seq == 0 { "" } else { "box" }.to_owned(),
+            seq,
+        };
+        let acked = |seq: u64| Manage::EventAck {
+            outbox: "box".to_owned(),
+            seq,
+        };
+        let first = within("this side's place", host.answer()).await.unwrap();
+        assert_eq!(first, place(0));
+        let held = (BOX_MAX_BYTES / MAX_MESSAGE) as u64;
+        for seq in 1..=held {
+            host.ask(&large(seq)).await.unwrap();
+            let said = within("an acknowledgement", host.answer()).await.unwrap();
+            assert_eq!(said, acked(seq));
+        }
+        for seq in [held + 1, held + 2] {
+            host.ask(&large(seq)).await.unwrap();
+        }
+        // Answered after both, so nothing was said of either.
+        host.ask(&large(1)).await.unwrap();
+        let said = within("the first event again", host.answer()).await;
+        assert_eq!(said.unwrap(), acked(1));
+        back.store(true, std::sync::atomic::Ordering::Release);
+        let again = within("the place once there is room", host.answer()).await;
+        assert_eq!(again.unwrap(), place(held));
+        host.ask(&large(held + 1)).await.unwrap();
+        let said = within("the event's acknowledgement", host.answer()).await;
+        assert_eq!(said.unwrap(), acked(held + 1));
+
+        close.send(true).unwrap();
+        drop(host);
+        within("the held stream's end", holding).await.unwrap();
     }
 
     /// While an event waits for the core, the held stream looks at its

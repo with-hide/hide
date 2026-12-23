@@ -11,10 +11,10 @@ The headings after the table keep every section name and anchor this file had, s
 | [0003. State placement and publication](adr/0003-state-placement-and-publication.md) | `hide-core/src/persistence.rs`, `hide-core/src/reader.rs`, `hide-core/src/input_gate.rs`, `hide-core/src/sidebar.rs`, `hide-core/src/view_feedback.rs`, `hide-core/src/runtime/view_feedback.rs`, `web/src/components/elapsed.tsx` |
 | [0004. Drawn ahead of the engine](adr/0004-drawn-ahead-of-the-engine.md) | `hide-core/src/runtime/drawn_ahead.rs`, `hide-core/src/runtime/pane_prediction.rs`, `hided/src/pane_sizes.rs`, `hide-node/src/terminal/input.rs`, `web/src/keyTarget.ts` |
 | [0005. The platform layer](adr/0005-platform-layer.md) | `hide-platform/`, `desktop/scripts/app-identity.mjs` |
-| [0006. Resident process ownership](adr/0006-resident-process-ownership.md) | `desktop/src/main/spawn.ts`, `desktop/src/main/host.ts`, `hided/src/supervisor.rs`, `hide-node/src/terminal/holder.rs`, `hide-node/src/ssh/host.rs`, `hide-host/src/serve.rs` |
+| [0006. Resident process ownership](adr/0006-resident-process-ownership.md) | `desktop/src/main/spawn.ts`, `desktop/src/main/host.ts`, `hided/src/supervisor.rs`, `hide-core/src/recover.rs`, `hide-node/src/terminal/holder.rs`, `hide-node/src/ssh/host.rs`, `hide-host/src/serve.rs` |
 | [0007. The daemon lives with its panes](adr/0007-daemon-lives-with-its-panes.md) | `hided/src/server.rs`, `hided/src/build_id.rs`, `hided/src/env.rs`, `hided/src/state_move.rs` |
 | [0008. Updating the core](adr/0008-updating-the-core.md) | `hided/src/core_update.rs`, `hided/src/node_role.rs`, `hided/src/started_cores.rs` |
-| [0009. hided and the WebSocket boundary](adr/0009-hided-websocket-boundary.md) | `hided/src/server.rs`, `hided/src/server/`, `hided/src/node_panes.rs`, `hided/src/pane_auth.rs`, `contracts/hided-ws.schema.json` |
+| [0009. hided and the WebSocket boundary](adr/0009-hided-websocket-boundary.md) | `hided/src/server.rs`, `hide-core/src/model/rest_patch.rs`, `hided/src/server/`, `hided/src/node_panes.rs`, `hided/src/pane_auth.rs`, `contracts/hided-ws.schema.json` |
 | [0010. The pane holder](adr/0010-pane-holder.md) | `hide-holder/`, `hide-holder-protocol/`, `vendor/portable-pty/` |
 | [0011. Pane records and reconcile](adr/0011-pane-records-and-reconcile.md) | `hide-kit/src/panes.rs`, `hide-kit/src/panes/`, `hide-holder/src/record.rs` |
 | [0012. The node's holder panes](adr/0012-node-holder-panes.md) | `hide-node/src/terminal/holder.rs`, `hide-node/src/terminal/holder/` |
@@ -53,7 +53,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0045. Switching a helper device to its machine's own Hide](adr/0045-helper-to-own-hide.md) | `hide-core/src/runtime/device_switch.rs`, `hided/src/core_install/`, `web/src/settings/DeviceSwitch.tsx` |
 | [0046. Device catalogs](adr/0046-device-catalogs.md) | `hide-core/src/device_catalog.rs`, `hide-core/src/runtime/device_catalog.rs` |
 | [0047. Device file hosts and document saves](adr/0047-device-file-hosts.md) | `hide-host/`, `hide-core/src/node_access.rs`, `hide-core/src/files.rs`, `hide-core/src/runtime/documents.rs` |
-| [0048. Panes, tabs and the attach window in the web shell](adr/0048-web-panes-tabs-attach.md) | `web/src/terminals.ts`, `web/src/PaneGrid.tsx`, `web/src/terminalView.ts`, `web/src/ws.ts` |
+| [0048. Panes, tabs and the attach window in the web shell](adr/0048-web-panes-tabs-attach.md) | `web/src/terminals.ts`, `web/src/lastScreens.ts`, `web/src/PaneGrid.tsx`, `web/src/terminalView.ts`, `web/src/ws.ts` |
 | [0049. Settings and workspace management in the web shell](adr/0049-web-settings-workspace-mgmt.md) | `web/src/SettingsSheet.tsx`, `web/src/settings/`, `web/src/settings.ts`, `hide-core/src/runtime/guardrails.rs`, `hide-core/src/project_settings.rs` |
 | [0050. Workspaces in the web shell](adr/0050-web-workspaces.md) | `web/src/WorkspaceScreen.tsx`, `web/src/workspace.ts`, `web/src/Overview.tsx`, `hide-core/src/tasks.rs` |
 | [0051. The shortcut registry](adr/0051-shortcut-registry.md) | `web/src/shortcuts.ts`, `web/src/keyboard.ts`, `desktop/src/main/menu.ts` |
@@ -74,6 +74,10 @@ The headings after the table keep every section name and anchor this file had, s
 | [0066. Hide Bot threads and seats](adr/0066-hide-bot-threads.md) | `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/thread_tab.rs`, `hide-core/src/runtime/desk/ask.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs` |
 | [0067. A mission runs a workflow blueprint](adr/0067-workflow-blueprint.md) | `hide-core/src/workflow/`, `hide-core/src/missions.rs`, `hide-core/src/mission_record.rs` |
 | [0068. A Hide Bot seat gets Hide's hooks](adr/0068-hide-bot-seat-hooks.md) | `hide-agent-hooks/src/pane.rs`, `hide-agent-hooks/src/delivery.rs`, `hided/src/pane_auth.rs`, `hided/src/hook_request.rs`, `hide-desk/src/instructions.md` |
+| [0069. Dictation on this machine](adr/0069-dictation-on-this-machine.md) | `hide-voice/`, `vendor/whisper-rs-sys/`, `hided/src/voice.rs`, `hided/src/voice/`, `hided/tests/it/voice.rs`, `hide-kit/src/https.rs`, `.github/workflows/voice-engine.yml` |
+| [0070. One thread per bot automation](adr/0070-one-thread-per-bot-automation.md) | `hide-core/src/automations.rs`, `hide-core/src/runtime/automations.rs`, `hide-core/src/runtime/desk/automation_threads.rs`, `hide-core/src/runtime/desk/automation_posts.rs`, `hided/src/automation_cli.rs`, `hided/assets/automation/help.md`, `hide-desk/src/instructions.md` |
+| [0071. Bots talk to bots in a thread](adr/0071-bots-talk-in-a-thread.md) | `hide-core/src/desk/thread_store/talk.rs`, `hide-core/src/runtime/desk/talk.rs`, `hide-core/src/runtime/desk/delegate.rs`, `hide-core/src/runtime/desk/results.rs`, `hided/src/thread_cli.rs`, `hide-desk/src/lib.rs` |
+| [0072. A thread talks with a bot of another device](adr/0072-bots-of-another-device.md) | `hide-peer-protocol/src/bots.rs`, `hide-core/src/desk/thread_store/away.rs`, `hide-core/src/runtime/desk/away.rs`, `hide-core/src/runtime/desk/asked.rs`, `hided/src/peer_core.rs` |
 
 ## Product usage statistics
 

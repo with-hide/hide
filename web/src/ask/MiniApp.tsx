@@ -15,7 +15,7 @@
 // step, so either answer settles both. A request with no thread (a pane's
 // agent, or a thread that refused the question) is answered here alone.
 
-import { Maximize2Icon } from "lucide-react";
+import { AppWindowIcon, ArrowUpRightIcon, Maximize2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAppearance } from "../appearance";
 import { HideBotFace } from "../components/bot-mark";
@@ -94,12 +94,18 @@ export type MiniConfirmCardProps = {
   disabled?: boolean;
   onAnswer: (allow: boolean) => void;
   onExpand: () => void;
+  /** Popped out over the desk Hide: `작은 창에서 보기` unfolds the small window beside it, beside `Hide에서 열기`. */
+  onSmall?: () => void;
   platform: string;
   onCard?: (box: CardBox) => void;
 };
 
-/** A step that is hard to undo, asked once: what and where, everything that goes with it, and the word of what is done. Neither answer is the default. */
-export function MiniConfirmCard({ question, yes, myself, disabled = false, onAnswer, onExpand, platform, onCard }: MiniConfirmCardProps) {
+/**
+ * A step that is hard to undo, asked once: what and where, everything that goes with it, and the word of what is done.
+ * Neither answer is the default. Popped out over the desk Hide (`onSmall`), it ends in `작은 창에서 보기 · Hide에서 열기`
+ * where the expand arrow stood (Doop page `Hide & Peek 책상 위 Hide · 시나리오 (12-17)` ④).
+ */
+export function MiniConfirmCard({ question, yes, myself, disabled = false, onAnswer, onExpand, onSmall, platform, onCard }: MiniConfirmCardProps) {
   const { t } = useInterfaceTranslation();
   const { line, note, words } = askedParts(question);
   return (
@@ -107,17 +113,25 @@ export function MiniConfirmCard({ question, yes, myself, disabled = false, onAns
       <div className="flex min-w-0 items-start gap-sm" data-mini="confirm">
         <HideBotFace className="size-(--size-control) shrink-0 rounded-md" />
         <p className="min-w-0 flex-1 text-body font-semibold break-keep text-foreground" data-mini-title>{line}</p>
-        <Hint label={t("ask.mini.expand")}>
-          <Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground" aria-label={t("ask.mini.expand")} onClick={onExpand} data-mini-expand>
-            <Maximize2Icon aria-hidden="true" />
-          </Button>
-        </Hint>
+        {onSmall ? null : (
+          <Hint label={t("ask.mini.expand")}>
+            <Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground" aria-label={t("ask.mini.expand")} onClick={onExpand} data-mini-expand>
+              <Maximize2Icon aria-hidden="true" />
+            </Button>
+          </Hint>
+        )}
       </div>
       <AskedWords note={note} words={words} />
       <div className="flex items-center justify-end gap-xs">
         <Button variant="secondary" size="sm" disabled={disabled} onClick={() => onAnswer(true)} data-mini-allow>{yes}</Button>
         <Button variant="ghost" size="sm" disabled={disabled} onClick={() => onAnswer(false)} data-mini-myself>{myself}</Button>
       </div>
+      {onSmall ? (
+        <div className="flex items-center gap-md border-t border-border pt-sm text-caption" data-mini-hide="true">
+          <Button variant="text" size="inline" className="gap-xs text-caption text-muted-foreground hover:text-foreground" onClick={onSmall} data-mini-small><AppWindowIcon aria-hidden="true" />{t("ask.mini.small")}</Button>
+          <Button variant="text" size="inline" className="gap-xs text-caption text-muted-foreground hover:text-foreground" onClick={onExpand} data-mini-open><ArrowUpRightIcon aria-hidden="true" />{t("ask.keys.open")}</Button>
+        </div>
+      ) : null}
     </WindowCard>
   );
 }
@@ -125,7 +139,7 @@ export function MiniConfirmCard({ question, yes, myself, disabled = false, onAns
 /** Why nothing was pressed, where the person knows the reason by its own words; any other is only that it could not be. */
 const SAID: ReadonlySet<MiniWhy> = new Set(["window", "room", "text", "control", "around", "unread"]);
 
-/** Where a confirmed step ended, by what it was: done only when the screen showed it. */
+/** Where a confirmed step ended, by what it was: done when Hide pressed it once, whose effect the conversation reads from the window. */
 function finalTitle(outcome: MiniOutcome, kind: MiniFinalKind, why: MiniWhy | undefined, t: Translate): string {
   if (outcome === "done") return t(`ask.mini.final.done.${kind}`);
   if (outcome === "unconfirmed") return t(`ask.mini.final.check.${kind}`);
@@ -136,7 +150,7 @@ function finalTitle(outcome: MiniOutcome, kind: MiniFinalKind, why: MiniWhy | un
 
 const isFinal = (action: string): action is MiniFinalKind => action !== "click" && action !== "scroll";
 
-/** The title of a finished step: what Hide did with the screen (Conductor's answer: the act, not the work's result), or, for one that is hard to undo, whether the screen showed it done. */
+/** The title of a finished step: what Hide did with the screen (Conductor's answer: the act, not the work's result), or, for one that is hard to undo, that it was pressed, may have been, or was not. */
 export function doneTitle(view: Extract<MiniView, { kind: "done" }>, t: Translate): string {
   if (isFinal(view.action)) return finalTitle(view.outcome, view.action, view.why, t);
   if (view.outcome === "stopped") return t("ask.mini.stopped");
@@ -174,7 +188,8 @@ export function MiniApp({ bridge, platform }: { bridge: HideMiniBridge | null; p
   if (!view || view.kind === "idle") return null;
   return (
     // The card keeps to the corner the host put the window in: the top right on macOS, the bottom right on Windows.
-    <div className={cn("flex h-screen justify-end", !known && "opacity-0", platform === "win32" ? "items-end" : "items-start")}>
+    // Popped out over the desk Hide it grows up from Hide's corner, the bottom right.
+    <div className={cn("flex h-screen justify-end", !known && "opacity-0", platform === "win32" || view.at === "hide" ? "items-end" : "items-start")}>
       {view.kind === "asking" && view.asked === "thread" && view.threadId !== null ? (
         <ThreadMini key={view.id} view={view} thread={view.threadId} bridge={bridge} platform={platform} />
       ) : (
@@ -230,6 +245,7 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
         disabled={sending || !ready}
         onAnswer={(allow) => void answer(allow)}
         onExpand={() => void expand()}
+        onSmall={view.at === "hide" ? () => bridge?.small() : undefined}
       />
     );
   }

@@ -104,7 +104,7 @@ test("a thread's unread question dots the Hide Bot row and stands in 내 차례,
     const thread = page.locator('[data-hide-bot-thread="1"]');
     await expect(thread).toBeVisible();
     await expect(thread.locator("[data-desk-thread-scroll]")).toContainText(QUESTION);
-    await expect(page.locator('[data-desk-thread-row="1"]')).toHaveAttribute("data-desk-thread-selected", "true");
+    await expect(page.locator('[data-desk-line="1"] [data-desk-line-open]')).toHaveAttribute("aria-current", "true");
 
     // Read there, the dot and the 내 차례 line go.
     await expect(row).not.toHaveAttribute("data-sidebar-bot-dot");
@@ -115,14 +115,12 @@ test("a thread's unread question dots the Hide Bot row and stands in 내 차례,
   }
 });
 
-// PRD hide-bot-threads D-30, D-31, B7, B8, B10 (mockups row-polish-v2 U1, row-files F1): the thread's row reads Hide
-// AI's line as its last reply after the agent's mark, carries an unread question's warning dot, and shows
-// the post's picture, read back from the core's machine as a conversation reads it, and its PDF by name. The post's
-// words can be dragged over and copied and only the reply bar opens the thread, by the keyboard too (operator
-// 2026-12-04), which needs a browser: hit testing and a real selection. Opening the
-// thread reads it: the dot goes in the same moment the 내 차례 line does, the question stays, and the first
-// post's files stand in the thread's head while the post is folded.
-test("a thread's row shows Hide AI's line, its dot and files, lets its words be copied, opens from its reply bar alone, and reading it takes the dot away @platform", async ({ page }) => {
+// The conversation and its threads' lines (drawings 01 and 00): a thread that asks reads Hide AI's line under its title
+// with the operator's turn mark; the message it started from shows its picture, read back from the core's machine as a
+// conversation reads it, and its PDF by name. The message's words can be dragged over and copied and the whole line
+// opens the thread, by the keyboard too, which needs a browser: hit testing and a real selection. Opening the thread
+// reads it: the 내 차례 line goes and the question stays.
+test("a thread's line shows Hide AI's words and its mark under the message it started from, whose words and files stay pressable and copyable, and opens its thread whole @platform", async ({ page }) => {
   // Two daemon starts before the first look, as the test above: the fixture engine's project, then a restart over the
   // seeded thread files the core reads at start; with the picture's read back over the core's sent-file channel, more
   // than the default 30 s budget on a slow lane's cold start. Locally the whole test takes about 7 s.
@@ -144,27 +142,19 @@ test("a thread's row shows Hide AI's line, its dot and files, lets its words be 
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
 
-    // Hide Bot's room with no thread open: the row is unread and asks.
+    // Hide Bot's room with no thread open: the line asks.
     await page.locator('[data-sidebar-bot="hide"]').click();
-    const row = page.locator('[data-desk-thread-row="1"]');
-    // The thread's one dot is the reply bar's front mark (operator 2026-12-06); the bar's face carries the replying agent's logo.
-    await expect(row).toHaveAttribute("data-desk-thread-unread", "true");
-    await expect(row.locator(":scope > [data-bot-dot]")).toHaveCount(0);
-    await expect(row.locator('[data-desk-thread-bar] [data-desk-thread-state="asking"]')).toBeVisible();
-    const line = row.locator("[data-desk-thread-preview]");
-    await expect(line).toHaveAttribute("data-desk-thread-preview", "summary");
-    await expect(line).toHaveText(QUESTION);
-    await expect(row.locator("[data-desk-thread-bar] [data-bot-face-with-dot] [data-agent-mark='claude']")).toBeVisible();
-    await expect(row.locator("[data-desk-thread-bar] time")).toHaveAttribute("datetime", new Date(REPLIED).toISOString());
-    // `답글 n · 12분 전` holds together, and Hide AI's line follows it (operator 2026-12-05, 2026-12-06).
-    await expect(row.locator("[data-desk-thread-bar] :has(> [data-desk-thread-replies] ~ time) + [data-desk-thread-preview]")).toHaveText(QUESTION);
-    const files = row.locator('[data-desk-thread-files="2"]');
+    const line = page.locator('[data-desk-line="1"]');
+    await expect(line).toHaveAttribute("data-desk-line-state", "asking");
+    await expect(line.locator("[data-desk-line-mark]")).toHaveAttribute("data-desk-line-mark", "turn");
+    await expect(line.locator("[data-desk-line-words]")).toHaveText(QUESTION);
+    const message = page.locator("[data-desk-chat-column] [data-scroll-anchor]").filter({ has: line });
+    const files = message.locator("[data-desk-sent-attachments]");
     await expect(files.locator('[data-desk-attachment-kind="image"] img')).toBeVisible();
     await expect(files.locator('[data-desk-attachment-kind="file"]')).toContainText("계약서.pdf");
 
-    // Operator 2026-12-04: the row's words are there to select and copy. A drag over them, and a press on them, the
-    // time, the PDF's tile or the row's empty space, opens nothing; only the reply bar does.
-    const words = row.locator("[data-desk-thread-text]");
+    // The message's words are there to select and copy: a drag over them, a press on them or its files opens no thread.
+    const words = message.locator("[data-desk-user-words]");
     const box = (await words.boundingBox())!;
     await page.mouse.move(box.x + 1, box.y + box.height / 2);
     await page.mouse.down();
@@ -174,28 +164,28 @@ test("a thread's row shows Hide AI's line, its dot and files, lets its words be 
     await page.keyboard.press("ControlOrMeta+c");
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("어제 머지된 PR 요약해 줘");
     await words.click();
-    await row.locator("time").first().click();
     await files.locator('[data-desk-attachment-kind="file"]').click();
     await files.locator("[data-desk-attachment-open]").click();
     await expect(page.locator("[data-image-preview]")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-image-preview]")).toHaveCount(0);
-    await row.click({ position: { x: (await row.boundingBox())!.width - 8, y: 8 } });
     await expect(page.locator('[data-hide-bot-thread="1"]')).toHaveCount(0);
-    await expect(row).toHaveAttribute("data-desk-thread-unread", "true");
 
-    // Opened by the keyboard on its reply bar, its replies are read: bold goes with the 내 차례 line, the question stays.
-    await row.locator("[data-desk-thread-bar] button[data-desk-thread-open='1']").press("Enter");
+    // Opened by the keyboard on its line, its replies are read: the 내 차례 line goes, the question stays.
+    await line.locator("[data-desk-line-open]").press("Enter");
     await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-scroll]')).toContainText(QUESTION);
     await expect(page.locator('[data-desk-ask="1"]')).toHaveCount(0);
-    await expect(row).not.toHaveAttribute("data-desk-thread-unread", /.*/);
-    await expect(row.locator('[data-desk-thread-state="asking"]')).toBeVisible();
+    await expect(line).toHaveAttribute("data-desk-line-state", "asking");
+    await expect(line.locator("[data-desk-line-words]")).toHaveText(QUESTION);
 
     // The thread's head names no agent (final.html ⑦; the reply box's agent bar does, which DeskScreen.test.tsx holds);
-    // the first post stands whole with its files at the head of the replies.
+    // the message it started from is quoted whole with its files, never repeated as a post of the thread.
     await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-top]')).toBeVisible();
     await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-top]')).not.toContainText("Claude");
-    await expect(page.locator('[data-desk-thread-first] [data-desk-attachment]')).toHaveCount(2);
+    const origin = page.locator('[data-hide-bot-thread="1"] [data-desk-origin]');
+    await expect(origin.locator("[data-desk-origin-words]")).toHaveText("어제 머지된 PR 요약해 줘");
+    await expect(origin.locator("[data-desk-attachment]")).toHaveCount(2);
+    await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-first]')).toHaveCount(0);
   } finally {
     daemon.stop();
     engine.stop();

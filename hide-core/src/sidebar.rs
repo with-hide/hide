@@ -324,9 +324,10 @@ pub struct SessionPanePayload {
     pub failed_terminal_id: Option<String>,
     #[serde(default)]
     pub foreground_process: Option<String>,
-    /// The engine read the shell alone in the foreground of this pane.
+    /// Why the engine reads the pane as running nothing of an agent
+    /// (`ProjectedPane::no_agent`).
     #[serde(skip)]
-    pub(crate) shell_foreground: bool,
+    pub(crate) no_agent: Option<crate::session_sync::NoAgent>,
     pub pane_id: String,
     #[serde(default)]
     pub tokens: BTreeMap<String, Value>,
@@ -585,6 +586,11 @@ pub struct PaneUpdates<'a> {
     /// Whether the session a pane runs cannot be read, so letters to it
     /// wait (`Observation::unreadable`), by the pane's id as judged here.
     pub unreadable: &'a dyn Fn(&str) -> bool,
+    /// Whether the pane's agent moved its conversation to its own background
+    /// session, outside the pane (`AgentsInBackground::holds`), by the pane's
+    /// id as judged here and the session its agent runs, none for a process
+    /// that reports none.
+    pub background: &'a dyn Fn(&str, Option<&str>) -> bool,
 }
 
 /// [`project_pane_children`] with the pane's connection judged on top of it.
@@ -603,6 +609,24 @@ pub fn project_pane_children_connected(
     updates: &PaneUpdates<'_>,
 ) -> Option<crate::model::PaneChildrenSnapshot> {
     let mut children = project_pane_children(agents, pane_id, tokens, status_of)?;
+    // The pane shows a conversation the agent runs in its own background
+    // session, or its list of them, whose process reports no session of its
+    // own: no letter reaches it there, whatever its hooks say, and a Reopen
+    // would resume the session the conversation left.
+    if agents
+        .iter()
+        .find(|agent| agent.pane_id == pane_id && agent.sleep.is_none())
+        .is_some_and(|agent| (updates.background)(pane_id, agent.session_digest()))
+    {
+        children.connection = Some(crate::model::PaneConnectionSnapshot {
+            connected: false,
+            can_reopen: false,
+            reason: Some(crate::model::PaneConnectionReason::InBackground),
+            reopen: None,
+            update: None,
+        });
+        return Some(children);
+    }
     let agent = agents
         .iter()
         // Process detection can precede the native session. No session yet

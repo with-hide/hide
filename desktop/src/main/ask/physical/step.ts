@@ -22,7 +22,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
 import { pageAddress } from "../act/box";
-import type { PhysicalAction, PhysicalPoint } from "../act/contract";
+import type { PhysicalAction, PhysicalPoint, PlaceHeld } from "../act/contract";
 import type { AskBox } from "../act/reach";
 import { changedPart, lineTo, SCENE_PARTS, sceneOf } from "../act/scene";
 import { holds } from "../rect";
@@ -59,7 +59,7 @@ export type StepOutcome = {
 };
 
 /** The checks a step makes before it acts; a halt names the one that did not hold, so a system where one never holds shows which. */
-export const STEP_CHECKS = ["title", "address", "process", "frame", "shown", "covered", "point", ...SCENE_PARTS] as const;
+export const STEP_CHECKS = ["title", "address", "process", "frame", "shown", "covered", "point", "picture", ...SCENE_PARTS] as const;
 export type StepCheck = (typeof STEP_CHECKS)[number];
 
 /** The step's own failure codes; anything else in `code` is agent-desktop's error code (`AgentDesktopError.code`) or `unknown`. */
@@ -79,6 +79,8 @@ export type StepOptions = {
   stop: StopSignal;
   /** Whether a click on `target` of `window` at `point` is hard to undo, by the act host's own judge (`ActHost.hardToUndo`): the real mouse never makes such a step. */
   hardToUndo: (window: AdWindow, snapshot: AdSnapshot, target: AdNode, point: PhysicalPoint, ask: AskBox) => Promise<boolean>;
+  /** Whether the part of the screen a click named in a picture is held to still shows what the picture did (`ActHost.pictured`): the real mouse never clicks a place that changed since. */
+  pictured: (held: PlaceHeld) => Promise<boolean>;
   /** Moves the mini off `point` before anything else. */
   avoid?: (point: PhysicalPoint) => Promise<void>;
 };
@@ -103,7 +105,7 @@ class Halt extends Error {
 const describe = (action: ScreenAction): string => (action.label ? `"${action.label.slice(0, 60)}"` : action.kind);
 
 /** What an agent does once the screen is not the one the operator allowed. */
-const ASK_AGAIN = "; the screen is not the one the operator was asked about, so read the window again and, if the step is still needed, run it with a fresh ref, which asks them anew. If this step ended this way twice in a row, do not ask again: tell the operator the screen keeps changing and ask them to press or scroll it themselves";
+const ASK_AGAIN = "; the screen is not the one the operator was asked about, so read the window again and, if the step is still needed, run it again on a fresh read (a fresh ref, or a new picture for a place), which asks them anew unless they already let Hide use the real mouse in this app in this conversation. If this step ended this way twice in a row, do not ask again: tell the operator the screen keeps changing and ask them to press or scroll it themselves";
 const COVERED = "; another window, perhaps Hide's own, stands over the place, so ask the operator to move it or to do this step themselves";
 const CHANGED: ReadonlySet<string> = new Set(["target_changed", "target_moved", "target_ambiguous"]);
 
@@ -149,13 +151,15 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     const target = lineTo(snapshot.tree, asked.at[0] ?? [])?.at(-1);
     const ask: AskBox = (box) => (box.ref_id ? tool.value(box.ref_id).catch(() => null) : Promise.resolve(null));
     if (action.kind === "click" && target && (await options.hardToUndo(window, snapshot, target, point, ask))) throw new Halt("send_by_user");
-    const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit);
+    const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit, action.kind === "click" && action.pointed ? point : undefined);
     if (now === "sends") throw new Halt("send_by_user");
     if (now === "ambiguous") throw new Halt("target_ambiguous");
     if (now === "moved" || now === "covered") throw new Halt("target_moved", now === "covered" ? "covered" : "shown");
     // The point last looked at is the point pressed: what stands over another says nothing of it.
-    const changed = changedPart(asked, now.target) ?? (isDeepStrictEqual(now.point, point) ? null : "point");
+    // A click named in a picture is held to the part of the picture it goes to, in place of all that shows of the page: a clock in the page's corner is no matter, and a read alike says nothing of what is drawn there.
+    const changed = changedPart(asked, now.target, asked.held ? ["around"] : []) ?? (isDeepStrictEqual(now.point, point) ? null : "point");
     if (changed) throw new Halt("target_moved", changed);
+    if (asked.held && !(await options.pictured(asked.held))) throw new Halt("target_changed", "picture");
   };
   /**
    * Ends once the target window, in front, read as it was asked about and
@@ -186,14 +190,21 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     check();
     await options.avoid?.(point);
     await settle();
-    acting = true;
     if (action.kind === "click") {
+      // On Windows a click alone can reach the control without a mousemove to activate hover.
+      await tool.moveCursor(point);
+      // The move takes time: a window that came over the point meanwhile (a popup, a notice) would take the click, so the front is looked at once more.
+      const after = await inFront();
+      if (!after.ready) throw after.covered ? new Halt("not_front", "covered") : new Halt("not_front");
+      check();
+      acting = true;
       await tool.click(point);
       result = { outcome: "unconfirmed", did: `clicked ${describe(action)} once; Hide could not see its effect, so read the window` };
     } else {
       const lines = action.amount;
       const dy = action.direction === "up" ? lines : action.direction === "down" ? -lines : 0;
       const dx = action.direction === "right" ? lines : action.direction === "left" ? -lines : 0;
+      acting = true;
       await tool.wheel(point, dx, dy);
       result = { outcome: "unconfirmed", did: `scrolled ${action.direction} ${lines}${action.whole ? "" : ` at ${describe(action)}`}; read the window for where it stands` };
     }

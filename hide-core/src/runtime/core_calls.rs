@@ -120,6 +120,12 @@ impl Runtime {
         }
     }
 
+    /// Whether the daemon told the paired machines yet, so one not among them
+    /// is paired with this core no longer.
+    pub(super) fn core_machines_known(&self) -> bool {
+        self.core_letters.told
+    }
+
     /// The machines this core is paired with, by connection id, for the
     /// store's upkeep; `None` until the daemon told them, so a start ends
     /// nothing before it knows the list.
@@ -329,15 +335,25 @@ impl Runtime {
         self.core_send_admitted(sender, recipient, command).is_ok()
     }
 
+    /// Whether `actor` may initiate calls and letters to another machine's
+    /// core: a local pane agent or a local Hide Bot thread
+    /// (`hide:thread:<n>`), never an external tool, Hide's own internal roles,
+    /// the direct terminal operator, or another machine's agent (so nothing
+    /// is passed on through a third machine).
+    fn may_reach_other_core(&self, actor: &Actor) -> bool {
+        !actor.code_owned() || actor.desk_thread_on(self.node.as_str()).is_some()
+    }
+
     fn core_send_admitted(
         &self,
         sender: &Actor,
         recipient: &Actor,
         command: &Command,
     ) -> Result<(), String> {
-        // Only an agent writes to another core: a tool hears only what it
-        // asked for here, and another core's agent is not passed on.
-        if sender.code_owned() {
+        // Only a local agent or Hide Bot thread writes to another core: a
+        // tool hears only what it asked for here, and another core's agent is
+        // not passed on.
+        if !self.may_reach_other_core(sender) {
             return Err(MACHINE_NOT_PERMITTED.into());
         }
         // The machine on the connection the recipient's identity was made
@@ -419,14 +435,18 @@ impl Runtime {
 
     /// The registration `actor` is made with before it writes to, or asks
     /// a start of, another machine, when it has none; refused when Hide
-    /// holds none for it and reads none from its pane, since the other
-    /// machine answers an agent.
+    /// holds none for it and has not observed a confirmed session in its pane,
+    /// since the other machine answers an agent. A pane agent queued for
+    /// observed registration (`pending_observed_registration`) registers in
+    /// the store's upkeep before this command applies in the same batch.
     fn core_asker_registration(&self, actor: &Actor) -> Result<Option<AgentRecord>, String> {
         let ledger = self.delivery_ledger.as_ref().map_err(String::clone)?;
-        if crate::coordination::registered_id(ledger, actor).is_some() {
+        if crate::coordination::registered_id(ledger, actor).is_some()
+            || self.pending_observed_registration(actor)
+        {
             return Ok(None);
         }
-        self.party_registration(ledger, actor)
+        self.sender_thread_registration(ledger, actor)
             .map(Some)
             .ok_or_else(|| SENDER_NOT_REGISTERED.to_owned())
     }
@@ -584,8 +604,15 @@ impl Runtime {
                 Some(record) => Outcome::Taken {
                     recipient: agent_of(record),
                 },
+                // Why it came back travels with it: an agent in its
+                // background is not one that ended.
                 None => Outcome::Refused {
-                    reason: NO_RECIPIENT.into(),
+                    reason: if kept.ended_in_background() {
+                        crate::delivery::IN_BACKGROUND
+                    } else {
+                        NO_RECIPIENT
+                    }
+                    .into(),
                 },
             }));
         }
@@ -696,9 +723,10 @@ impl Runtime {
     /// The connection a command of `actor` goes over to the core on
     /// `device`, which this machine opens and is connected to now.
     fn core_forward(&self, device: &str, actor: &Actor, asked: Asked) -> Result<Forward, String> {
-        // A tool's work is its core's, and another core's agent is not
-        // passed on.
-        if actor.code_owned() {
+        // Only a local agent or Hide Bot thread crosses to another core: a
+        // tool's work is its core's, and another core's agent is not passed
+        // on.
+        if !self.may_reach_other_core(actor) {
             return Err(MACHINE_NOT_PERMITTED.into());
         }
         let machine = self.peer_on(device)?;
@@ -844,14 +872,16 @@ impl Runtime {
         }))
     }
 
-    /// What of a pane command another core runs for the agent in
-    /// `caller_pane`: a read of a pane or an agent it names as that core's
+    /// What of a pane command another core runs for `caller_pane` (or an
+    /// already-admitted `broad_actor`, such as a Hide Bot thread): a read of
+    /// a pane or an agent it names as that core's
     /// (`core:<device>:pane|agent:<id>`), or typing into a pane it names.
     /// A send names a pane, as it does on this machine, so one to an agent's
     /// address is refused as a screen read of one is.
     pub(super) fn core_pane_forward(
         &self,
         caller_pane: &str,
+        broad_actor: Option<&Actor>,
         command: &crate::pane_command::PaneCommand,
     ) -> Result<Option<Forward>, String> {
         use crate::pane_command::PaneCommand;
@@ -907,12 +937,15 @@ impl Runtime {
                 unreachable!("answered above")
             }
         };
-        let actor = self
-            .delivery_observations
-            .get(caller_pane)
-            .ok_or("agent_pane_required")?
-            .actor
-            .clone();
+        let actor = match broad_actor {
+            Some(actor) => actor.clone(),
+            None => self
+                .delivery_observations
+                .get(caller_pane)
+                .ok_or("agent_pane_required")?
+                .actor
+                .clone(),
+        };
         self.core_forward(address.device, &actor, Asked::Pane(there))
             .map(Some)
     }
@@ -925,6 +958,9 @@ fn note_body(recipient: &str, kind: &str, letter: &str, reason: &str) -> String 
         "capacity" => "that machine holds as many letters as it can",
         MACHINE_NOT_PERMITTED => "that machine does not let this one write to its agents first",
         NO_RECIPIENT => "its agent ended and no agent took its place",
+        crate::delivery::IN_BACKGROUND => {
+            "its agent moved its conversation to its own background session, outside its pane, where no letter reaches it"
+        }
         "target_unavailable" | "target_ambiguous" | "target_identity_changed" => {
             "that machine found no single agent by that id or name"
         }

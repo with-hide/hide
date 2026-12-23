@@ -345,10 +345,13 @@ test("the Explorer copies, pastes, duplicates and cuts items inside one checkout
   const { repo, sent, lastSent } = fixture;
   try {
     const row = (name: string) => page.locator(`[data-explorer-row="${repo}/${name}"]`);
-    // Opening a file hands the keyboard to its View, so the tree takes it back as a Tab press from the row would.
+    // Opening a file hands the keyboard to its View once its editor stands, so the tree takes it back only then, as a Tab press would.
     const select = async (name: string, opens = true) => {
       await row(name).click();
-      if (opens && !name.endsWith("/src") && !name.endsWith("src")) await expect(page.locator('[data-tab-kind="file"]').filter({ hasText: name.split("/").pop()! })).toBeVisible();
+      if (opens && !name.endsWith("/src") && !name.endsWith("src")) {
+        await expect(page.locator('[data-tab-kind="file"][aria-selected="true"]').filter({ hasText: name.split("/").pop()! })).toBeVisible();
+        await expect(page.locator("[data-view-area-id] .cm-content")).toBeFocused();
+      }
       await page.locator("[data-explorer-tree]").focus();
     };
 
@@ -1344,6 +1347,9 @@ test("Explorer files paste paths and images attach to the receiving terminal", {
     const [target] = engine.panes;
     await expect(page.locator(`[data-pane-view="${target}"]`)).toBeVisible();
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+    // As `typed_path` (hide-shell/src/quote.rs) spells the name: a Windows path with a `$` stands in single quotes, the
+    // apostrophe doubled and nothing escaped; a path from `/` stands in double quotes with its `$` escaped.
+    const typed = process.platform === "win32" ? name.replace("'", "''") : name.replace("$", "\\$");
     const [log] = engine.inputLogs;
     const read = () => fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
     const before = read().length;
@@ -1359,7 +1365,7 @@ test("Explorer files paste paths and images attach to the receiving terminal", {
       row.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: data }));
     }, { from, target });
     await dragToTerminal(source);
-    await expect.poll(read).toContain(name.replace("$", "\\$"));
+    await expect.poll(read).toContain(typed);
     expect(read().slice(before)).not.toMatch(/[\r\n]/);
     expect(sent.get("attachment_commit") ?? 0).toBe(0);
     expect(fs.readFileSync(file, "utf8")).toBe("original file");
@@ -1378,7 +1384,7 @@ test("Explorer files paste paths and images attach to the receiving terminal", {
     // (UI_BEHAVIOR.md, Keyboard): Ctrl+V remains input to the program there.
     await page.locator(`[data-pane-view="${target}"] .xterm-helper-textarea`).focus();
     await page.keyboard.press(mod("KeyV"));
-    await expect.poll(() => read().split(name.replace("$", "\\$")).length - 1).toBe(2);
+    await expect.poll(() => read().split(typed).length - 1).toBe(2);
     // Keyboard Copy followed by native Paste uses the same image attachment route.
     await page.locator("[data-explorer-tree]").focus();
     // Selection starts empty; the image sorts before the Korean text file.

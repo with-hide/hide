@@ -4,7 +4,7 @@
 // mark draws it, whose parent sits in `main`, and a second agent in `main`
 // outside that lineage.
 
-import type { AgentRequest, AgentRow, AutomationsSection, GithubSearchResult, RequestVerb, SnapshotRest } from "../snapshot";
+import type { AgentRequest, AgentRow, AutomationsSection, DeskSection, DeskThreadRow, DeskThreadsSection, GithubSearchResult, RequestVerb, SnapshotRest } from "../snapshot";
 import scopes from "./cmdkScopes.json";
 import { galleryAgentState } from "./agentStates";
 
@@ -82,6 +82,27 @@ export const COURSE_AUTOMATIONS = {
   unseen: 0,
   items: [{ id: "auto-reviews", name: "인프런 수강평 정리", task: "새 수강평을 모아 고칠 점을 정리해 줘", schedule: { kind: "weekly", days: ["mon"], time: "09:00" }, reads_as: { kind: "weekly", days: ["mon"], time: "09:00" }, next_run_at_unix_ms: null, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [] }],
 } as unknown as AutomationsSection;
+
+/** The scene's bots, and what the operator last asked of their threads, a bot's own conversation and the sessions, for 이어서. */
+export const CMDK_DESK = {
+  settings: { enabled: true }, selection: { agent: null }, lane: {},
+  bots: [{ id: "hide", default: true, name: "Hide", look: null, photo: null }, { id: "creator", default: false, name: "크리에이터", look: { animal: "frog", color: "teal" }, photo: null }, { id: "keeper", default: false, name: "지킬", look: { animal: "cat", color: "coral" }, photo: null }],
+} as unknown as DeskSection;
+export function cmdkThreads(now: number): DeskThreadsSection {
+  const row = (number: number, bot: string, title: string, minutes: number, extra: Partial<DeskThreadRow>): DeskThreadRow => ({
+    number, bot, opener: { kind: "operator" }, at_unix_ms: now - minutes * 60_000, last_at_unix_ms: now - minutes * 60_000, operator_at_unix_ms: now - minutes * 60_000,
+    agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 2, sessions: 0,
+    state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, ...extra,
+  });
+  const none = { asking: 0, reads: 0, active: 0 };
+  return {
+    rows: [row(41, "creator", "인프런 상세 페이지 문구 다듬기", 3, { state: "working", mark: "going" }), row(118, "keeper", "부엉이 창 위치 버그 확인", 25, { unread: true, mark: "done" })],
+    more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: none, asking: [], active: [], unread: true, asks: [], unreadable: false,
+    bots: [{ bot: "creator", unread: false, turn: false, counts: none, more: false, conversation: row(900, "creator", "크리에이터", 130, { source: "conversation" }) }],
+  };
+}
+/** When the scene's sessions were last asked something, in minutes before it opens. */
+export const CMDK_ASKED: Readonly<Record<string, number>> = { "p-child": 1, "p-dag": 12, "p-parent": 60 };
 
 /** What the explicit GitHub search finds for the scene: a pull request and an issue this Mac does not hold. */
 export const CMDK_RESULTS: GithubSearchResult[] = [

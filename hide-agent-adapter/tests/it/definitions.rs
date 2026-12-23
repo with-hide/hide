@@ -412,6 +412,146 @@ fn a_new_agent_names_its_program_and_reads_its_state_from_the_screen() {
     );
 }
 
+/// An operator's file may name its agent's picture (`logo`), kept as
+/// written for the folder's reader to read; a file for a built-in id
+/// changes `[screen]` only, so it names none.
+#[test]
+fn an_operator_s_file_names_its_picture_as_written_and_a_screen_only_file_names_none() {
+    let catalog = Catalog::read(vec![
+        text(
+            "claw.toml",
+            "schema = 1\nid = \"claw\"\nname = \"Claw\"\nexecutables = [\"claw\"]\nhooks = \"none\"\nlogo = \"pictures/claw.png\"\n",
+        ),
+        text(
+            "pi.toml",
+            &format!("schema = 1\nid = \"pi\"\nlogo = \"pi.png\"\n{RULES}"),
+        ),
+    ]);
+    let claw = catalog
+        .definitions
+        .iter()
+        .find(|definition| definition.id == "claw")
+        .unwrap();
+    assert_eq!(claw.logo.as_deref(), Some("pictures/claw.png"));
+    // The catalog alone reads no picture; the folder's reader does.
+    assert!(catalog.logos.is_empty());
+    assert_eq!(catalog.rejected.len(), 1);
+    assert!(
+        catalog.rejected[0]
+            .reason
+            .contains("may change [screen] only, not logo"),
+        "{:?}",
+        catalog.rejected
+    );
+    assert!(
+        builtins()
+            .iter()
+            .all(|definition| definition.logo.is_none())
+    );
+}
+
+/// `[acp] run` is the words that start an agent as an ACP agent on its
+/// standard streams, in the operator's file and a built-in one alike,
+/// checked as `[start]`'s words are. A copy keeps its base's way of being
+/// spoken to and a file for a built-in id changes `[screen]` only, so
+/// neither names one.
+#[test]
+fn a_file_names_how_its_agent_speaks_acp_and_an_unusable_run_is_left_out_alone() {
+    let file = |id: &str, rest: &str| {
+        text(
+            &format!("{id}.toml"),
+            &format!(
+                "schema = 1\nid = \"{id}\"\nname = \"T\"\nexecutables = [\"{id}\"]\nhooks = \"none\"\n{rest}"
+            ),
+        )
+    };
+    let catalog = Catalog::read(vec![
+        file(
+            "echo",
+            "[acp]\nrun = [\"echo-agent\", \"--acp\", \"stdio\"]\n",
+        ),
+        file("plain", ""),
+    ]);
+    assert!(catalog.rejected.is_empty(), "{:?}", catalog.rejected);
+    let run = |id: &str| {
+        catalog
+            .definitions
+            .iter()
+            .find(|definition| definition.id == id)
+            .unwrap()
+            .acp_run
+            .clone()
+    };
+    assert_eq!(
+        run("echo").unwrap(),
+        [
+            "echo-agent".to_owned(),
+            "--acp".to_owned(),
+            "stdio".to_owned()
+        ]
+    );
+    assert_eq!(run("plain"), None);
+    // Hermes Agent's built-in file names its own.
+    assert_eq!(
+        builtin("hermes").unwrap().acp_run.as_deref(),
+        Some(&["hermes".to_owned(), "acp".to_owned()][..])
+    );
+
+    let cases = [
+        ("[acp]\nrun = []\n", "acp.run is empty"),
+        (
+            "[acp]\nrun = [\"/usr/bin/echo\"]\n",
+            "not a plain command name",
+        ),
+        ("[acp]\nrun = [\"-x\"]\n", "not a plain command name"),
+        ("[acp]\nrun = [\"echo\", \"it's\"]\n", "apostrophe"),
+        ("[acp]\nrun = [\"echo\", \"{session}\"]\n", "cannot name"),
+        (
+            "[acp]\nrun = [\"echo\"]\nenv = [\"X\"]\n",
+            "not a definition file",
+        ),
+        ("[acp]\n", "not a definition file"),
+    ];
+    for (rest, why) in cases {
+        let catalog = Catalog::read(vec![file("bad", rest), file("good", "")]);
+        assert_eq!(catalog.rejected.len(), 1, "{rest:?}");
+        assert_eq!(catalog.rejected[0].file, "bad.toml");
+        assert!(
+            catalog.rejected[0].reason.contains(why),
+            "{rest:?}: {}",
+            catalog.rejected[0].reason
+        );
+        let ids: Vec<&str> = catalog
+            .definitions
+            .iter()
+            .map(|definition| definition.id.as_str())
+            .collect();
+        assert!(ids.contains(&"good") && !ids.contains(&"bad"), "{rest:?}");
+    }
+    let copy = Catalog::read(vec![text(
+        "mypi.toml",
+        "schema = 1\nid = \"mypi\"\nname = \"My Pi\"\nbased_on = \"pi\"\nexecutables = [\"mypi\"]\nhome = \"~/.mypi/agent\"\n[acp]\nrun = [\"mypi\"]\n",
+    )]);
+    assert!(
+        copy.rejected[0]
+            .reason
+            .contains("acp cannot be set with based_on pi"),
+        "{:?}",
+        copy.rejected
+    );
+    let screen_only = Catalog::read(vec![text(
+        "pi.toml",
+        &format!("schema = 1\nid = \"pi\"\n[acp]\nrun = [\"pi\"]\n{RULES}"),
+    )]);
+    assert!(
+        screen_only.rejected[0]
+            .reason
+            .contains("may change [screen] only, not acp"),
+        "{:?}",
+        screen_only.rejected
+    );
+}
+
 #[test]
 fn each_unusable_file_is_left_out_alone_with_one_line_naming_it() {
     let ok =

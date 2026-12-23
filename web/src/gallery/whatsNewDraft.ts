@@ -8,6 +8,18 @@ export const DRAFT_ENTRY = {
   date: "2026-12-14",
   highlights: [
     {
+      drawing: "bot-automation",
+      chapter: "automation",
+      settings: null,
+      measure: "hide_automation_created",
+      text: {
+        en: { title: "Hand everyday jobs to Hide", line: "Say it in words: Hide watches what you asked for and tells you when it happens, or calls you at the time you named." },
+        ko: { title: "Hide에게 할 일을 맡겨요", line: "말로 부탁하면 Hide가 지켜보다가 조건이 맞으면 알려 주고, 정한 시간에 불러 줘요." },
+        "zh-CN": { title: "把日常小事交给 Hide", line: "用一句话吩咐，Hide 会帮你盯着，条件满足时告诉你，到了约定的时间叫你。" },
+        ja: { title: "日々の用事を Hide に任せられます", line: "言葉で頼むと、Hide が見張って条件を満たしたら知らせ、決めた時間に呼んでくれます。" },
+      },
+    },
+    {
       drawing: "connections",
       chapter: null,
       settings: null,
@@ -17,6 +29,30 @@ export const DRAFT_ENTRY = {
         ko: { title: "외부 도구를 봇에 연결해요", line: "봇 개요에서 연결하면 도구가 그 봇에게 일을 맡기고 질문에 답할 수 있어요." },
         "zh-CN": { title: "把外部工具连接到机器人", line: "在机器人概览中连接后，工具可以把工作交给该机器人并回答它的问题。" },
         ja: { title: "外部ツールをボットに接続できます", line: "ボットの概要から接続すると、そのボットに仕事を任せて質問に答えられます。" },
+      },
+    },
+    {
+      drawing: "voice",
+      chapter: null,
+      settings: null,
+      measure: "hide_feature_used:voice",
+      text: {
+        en: { title: "Speak to a bot", line: "Press 🎤 in a bot’s box and speak: your words turn into text on this computer, ready to read over and send." },
+        ko: { title: "봇에게 말로 해요", line: "봇 입력창의 🎤를 누르고 말하면 이 컴퓨터에서 글자로 바뀌어요. 다시 읽어 보고 보내면 돼요." },
+        "zh-CN": { title: "直接对机器人说话", line: "在机器人的输入框按下 🎤 说话，文字会在这台电脑上转写出来，看一遍再发送即可。" },
+        ja: { title: "ボットに話しかけられます", line: "ボットの入力欄で 🎤 を押して話すと、このコンピュータで文字になります。読み直してから送れます。" },
+      },
+    },
+    {
+      drawing: "hide-peek",
+      chapter: null,
+      settings: "labs",
+      measure: "hide_feature_used:hide_peek",
+      text: {
+        en: { title: "Hide & Peek (Labs)", line: "Call Hide from any app with a shortcut, pick the app you mean or drag over an area, and ask." },
+        ko: { title: "Hide & Peek (실험실)", line: "어디서든 단축키로 Hide를 부르고, 다루고 싶은 앱을 선택하거나 드래그로 편하게 구역을 설정해 물어보세요." },
+        "zh-CN": { title: "Hide & Peek（实验室）", line: "在任何应用中用快捷键呼出 Hide，选中想问的应用或拖动框选区域，然后提问。" },
+        ja: { title: "Hide & Peek（ラボ）", line: "どのアプリからでもショートカットで Hide を呼び、聞きたいアプリを選ぶか範囲をドラッグして質問できます。" },
       },
     },
   ],

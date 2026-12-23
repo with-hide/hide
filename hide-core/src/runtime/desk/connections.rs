@@ -75,9 +75,8 @@ impl Runtime {
         }
     }
 
-    /// Refuses a bot connection thread `thread` of another bot's room
-    /// (B6-B8): it reads and writes its own bot's threads, the operator's
-    /// among them (D-19, D-26), and no other.
+    /// The read boundary is the bot. Writes also check who opened the
+    /// thread in `desk_thread_talk`.
     pub(super) fn desk_talk_thread(&self, talker: &Talker, thread: u64) -> Result<(), String> {
         let Some(own) = &talker.bot else {
             return Ok(());
@@ -102,7 +101,28 @@ impl Runtime {
             .filter(|bot| own.is_none_or(|own| bot.id == own))
             .map(|bot| json!({"id": bot.id, "name": bot.name, "agent": bot.agent}))
             .collect();
-        Ok(json!({"bots": bots}))
+        let mut answer = json!({"bots": bots});
+        // A caller of this machine calls the bots of the devices it opens
+        // too; an outside connection talks with its own bot alone.
+        let on_devices = match talker {
+            None => self.desk_device_bots(),
+            Some(_) => Vec::new(),
+        };
+        if !on_devices.is_empty() {
+            answer["device_bots"] = on_devices
+                .iter()
+                .map(|bot| {
+                    json!({
+                        "id": crate::desk::thread_store::away::away_parts(&bot.id)
+                            .map(|(_, id)| id),
+                        "device_id": bot.device_id, "device": bot.device,
+                        "name": bot.name, "role": bot.role,
+                        "unreachable": bot.unreachable,
+                    })
+                })
+                .collect();
+        }
+        Ok(answer)
     }
 
     /// Why a wait on thread `thread`, read through item `after`, ends now
@@ -130,7 +150,7 @@ impl Runtime {
         if facts.approval {
             return Some(DeskWaitEnd::Approval);
         }
-        if line.ask.as_ref().is_some_and(|ask| !line.folds(ask.item)) {
+        if line.open_ask().is_some() {
             return Some(DeskWaitEnd::Question);
         }
         // A reply placed after the item read through ends it whenever no
@@ -245,11 +265,25 @@ impl Runtime {
             || send.again.is_some()
             || send.ask.is_some()
             || send.way.is_some()
+            || send.start.is_some()
+            || send.source.is_some()
+            || send.continue_with.is_some()
+            || send.open
+            || send.context.is_some()
+            || send.picked.is_some()
         {
             return Err("invalid_request".into());
         }
         match send.thread {
-            Some(thread) => self.desk_talk_thread(&talker, thread)?,
+            Some(thread) => {
+                self.desk_talk_thread(&talker, thread)?;
+                let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
+                if line.is_conversation()
+                    || (!local && line.opener.connection() != Some(talker.id.as_str()))
+                {
+                    return Err(BOT_TALK_ONLY.into());
+                }
+            }
             None => {
                 send.bot = Some(
                     match self.desk_talk_bot(Some(&talker), send.bot.as_deref())? {
@@ -297,8 +331,13 @@ impl Runtime {
         }
         let check = send.check;
         let sent = self.desk_thread_send(send, None)?;
-        if !local && !check && !again {
-            self.access_posted(&talker.id);
+        if !check && !again {
+            if local {
+                // A program on this computer ran `hide` as the operator.
+                self.note_feature_used(crate::product_analytics::Feature::LocalHide);
+            } else {
+                self.access_posted(&talker.id);
+            }
         }
         Ok((
             serde_json::to_value(sent).map_err(|e| e.to_string())?,
@@ -419,6 +458,15 @@ mod tests {
         (before, id)
     }
 
+    fn owner_of_first(runtime: &mut Runtime) -> String {
+        let tool = bot_connection(runtime, "hide");
+        let line = runtime.desk.threads.line_mut(1).unwrap();
+        line.opener = hermes(tool.trim_start_matches("access:"));
+        line.source = Some(crate::model::DeskThreadSource::Connection);
+        line.origin = None;
+        tool
+    }
+
     fn hermes(id: &str) -> DeskThreadOpener {
         DeskThreadOpener::Connection {
             id: id.into(),
@@ -427,7 +475,7 @@ mod tests {
     }
 
     /// B6-B9, D-19, D-26: a bot connection lists, reads, posts to and
-    /// replies in its own bot's threads, the operator's among them, and is
+    /// replies in its own posts, reads the operator's too, and is
     /// refused another bot's with one code; the operator talks with
     /// every bot.
     #[test]
@@ -445,7 +493,11 @@ mod tests {
         let tool = bot_connection(&mut runtime, "hide");
 
         let listed = command(&mut runtime, &tool, json!({"list": {"limit": null}})).unwrap();
-        assert_eq!(numbers(&listed), [1], "its own bot's threads alone");
+        assert_eq!(
+            numbers(&listed),
+            [hide_kit::layout::DESK_CONVERSATION_BASE, 1],
+            "its own bot's threads alone"
+        );
         let bots = command(&mut runtime, &tool, json!({"bots": {}})).unwrap();
         assert_eq!(bots["bots"].as_array().unwrap().len(), 1);
         assert_eq!(bots["bots"][0]["id"], "hide");
@@ -473,16 +525,26 @@ mod tests {
         ] {
             assert_eq!(refused, Err(BOT_TALK_ONLY.into()));
         }
-        // The operator's thread of its bot takes its reply (D-26), and its
-        // post opens a thread there, each naming it as their author.
-        let replied = talk(&mut runtime, &tool, json!({"text": "more", "thread": 1})).unwrap();
+        let room = hide_kit::layout::DESK_CONVERSATION_BASE;
+        for number in [room, 1] {
+            assert!(command(&mut runtime, &tool, json!({"read":{"thread": number}})).is_ok());
+            assert_eq!(
+                talk(&mut runtime, &tool, json!({"text":"more","thread":number})),
+                Err(BOT_TALK_ONLY.into())
+            );
+        }
         let posted = talk(&mut runtime, &tool, json!({"text": "new"})).unwrap();
         assert_eq!(posted["thread"], 3);
         let id = tool.trim_start_matches("access:").to_owned();
         let line = runtime.desk.threads.line(3).unwrap();
         assert_eq!(line.opener, hermes(&id));
         assert_eq!(runtime.desk.bots.owner(line.bot.as_deref()), "hide");
-        let queued = &runtime.desk.threads.body(1).unwrap().queued;
+        assert_eq!(
+            line.source,
+            Some(crate::model::DeskThreadSource::Connection)
+        );
+        let replied = talk(&mut runtime, &tool, json!({"text": "more", "thread": 3})).unwrap();
+        let queued = &runtime.desk.threads.body(3).unwrap().queued;
         let reply = queued
             .iter()
             .find(|message| Some(message.id) == replied["item"].as_u64())
@@ -495,7 +557,11 @@ mod tests {
 
         let local = access_caller_id(crate::access::LOCAL, None);
         let listed = command(&mut runtime, &local, json!({"list": {"limit": null}})).unwrap();
-        assert_eq!(numbers(&listed), [3, 2, 1]);
+        assert_eq!(numbers(&listed), [room + 1, room, 3, 2, 1]);
+        assert_eq!(
+            talk(&mut runtime, &local, json!({"text":"more","thread":room})),
+            Err(BOT_TALK_ONLY.into())
+        );
         assert!(talk(&mut runtime, &local, json!({"text": "hi", "bot": "Writer"})).is_ok());
     }
 
@@ -652,6 +718,122 @@ mod tests {
         .unwrap();
     }
 
+    /// A program on this computer that runs `hide bot send` or `hide bot
+    /// reply` as the operator is counted as `local_hide` once a day, its
+    /// name never sent; a bot connection's post is counted as its own event.
+    #[test]
+    fn a_local_programs_post_counts_local_hide_once_a_day() {
+        use crate::product_analytics::{Event, Feature};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let statistics = std::sync::Arc::new(crate::runtime::tests::RecordedStatistics::default());
+        runtime.install_product_analytics(statistics.clone());
+        let counted = || -> Vec<Event> {
+            statistics
+                .take()
+                .into_iter()
+                // Only the feature notes: a thread's own events can land a moment later.
+                .filter(|event| matches!(event, Event::FeatureUsed { .. }))
+                .collect()
+        };
+        counted();
+        let local = access_caller_id(crate::access::LOCAL, None);
+        let sent = talk_from(
+            &mut runtime,
+            &local,
+            json!({"text": "this week's news", "intent": "news-1"}),
+            Some("Codex"),
+        )
+        .unwrap();
+        assert_eq!(
+            counted(),
+            [Event::FeatureUsed {
+                feature: Feature::LocalHide
+            }]
+        );
+        let thread = sent["thread"].as_u64().expect("its thread");
+        talk_from(
+            &mut runtime,
+            &local,
+            json!({"text": "and tomorrow's", "thread": thread, "intent": "news-2"}),
+            Some("Claude"),
+        )
+        .unwrap();
+        assert!(counted().is_empty(), "once a day");
+
+        let tool = bot_connection(&mut runtime, "hide");
+        talk(
+            &mut runtime,
+            &tool,
+            json!({"text": "from the relay", "intent": "r-1"}),
+        )
+        .unwrap();
+        assert!(
+            !counted().contains(&Event::FeatureUsed {
+                feature: Feature::LocalHide
+            }),
+            "a bot connection is no local program"
+        );
+    }
+
+    /// ⌘K's 이어서 lists by the operator's own last word: a message in the
+    /// room is the conversation's, a post placed there with ⌘↵ its
+    /// thread's alone, and a connected program's message moves nothing.
+    #[test]
+    fn a_threads_operator_time_moves_with_the_operators_own_words_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"source":"conversation","text":"in the room"}}),
+        )
+        .unwrap();
+        let room = super::super::conversation::number(None).unwrap();
+        let at = |runtime: &mut Runtime, thread: u64| {
+            runtime.compose_desk_threads();
+            let line = runtime.desk.threads.line(thread).unwrap();
+            runtime
+                .desk_thread_row_of(line, &Default::default())
+                .operator_at_unix_ms
+        };
+        let past = |runtime: &mut Runtime, thread: u64| {
+            runtime
+                .desk
+                .threads
+                .line_mut(thread)
+                .unwrap()
+                .operator_at_ms = Some(1);
+        };
+        assert!(at(&mut runtime, room) > Some(1));
+        past(&mut runtime, room);
+
+        let post = json!({"send":{"text":"a new thread","start":"new","intent":"post"}});
+        let thread = call(&mut runtime, post).unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        assert!(at(&mut runtime, thread) > Some(1));
+        assert_eq!(at(&mut runtime, room), Some(1));
+
+        let tool = bot_connection(&mut runtime, "hide");
+        let posted = talk(&mut runtime, &tool, json!({"text":"a program's post"})).unwrap();
+        let thread = posted["thread"].as_u64().unwrap();
+        assert_eq!(at(&mut runtime, thread), None);
+        call(
+            &mut runtime,
+            json!({"send":{"thread":thread,"text":"my words"}}),
+        )
+        .unwrap();
+        assert!(at(&mut runtime, thread) > Some(1));
+        past(&mut runtime, thread);
+        talk(
+            &mut runtime,
+            &tool,
+            json!({"text":"more of the program's","thread":thread}),
+        )
+        .unwrap();
+        assert_eq!(at(&mut runtime, thread), Some(1));
+    }
+
     #[test]
     fn converted_retries_find_the_old_post_and_reply_without_changing_either_writer() {
         let root = tempfile::tempdir().unwrap();
@@ -775,7 +957,7 @@ mod tests {
             let tool = if from.is_some() {
                 access_caller_id(crate::access::LOCAL, None)
             } else {
-                bot_connection(&mut bot.runtime, "hide")
+                owner_of_first(&mut bot.runtime)
             };
             let id = tool.trim_start_matches("access:").to_owned();
             assert!(send(&mut bot.runtime, Some(1), json!({"text": "merge?"})));
@@ -875,7 +1057,7 @@ mod tests {
     fn a_wait_goes_on_while_its_thread_works_though_a_session_it_started_asks() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let tool = bot_connection(&mut bot.runtime, "hide");
+        let tool = owner_of_first(&mut bot.runtime);
         talk(
             &mut bot.runtime,
             &tool,
@@ -935,7 +1117,7 @@ mod tests {
     fn a_waiting_message_keeps_the_number_its_connection_was_answered_with() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let tool = bot_connection(&mut bot.runtime, "hide");
+        let tool = owner_of_first(&mut bot.runtime);
         let user_ids = |runtime: &Runtime, thread: u64, text: &str| -> Vec<u64> {
             runtime
                 .desk
@@ -1180,7 +1362,7 @@ mod tests {
     fn a_wait_ends_on_a_newer_reply_and_on_hide_bot_switched_off() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let tool = bot_connection(&mut bot.runtime, "hide");
+        let tool = owner_of_first(&mut bot.runtime);
         let (_, reply) = place_reply(&mut bot.runtime, 1);
         let last = Some(reply);
         assert_eq!(

@@ -11,6 +11,9 @@ import { REFOCUS_LIMIT, runScreenStep, screenStep, type HeadedTool, type ScreenA
 // A desktop the step drives: the windows and which is in front, the pointer, and the target window's page.
 type World = {
   windows: AdWindow[];
+  /** Whether the place a click was named at in a picture still shows what the picture did, and the pictures asked about. */
+  pictured?: boolean;
+  held?: string[];
   front: string;
   cursor: PhysicalPoint;
   log: string[];
@@ -46,6 +49,8 @@ type World = {
   reaches: boolean;
   /** Reshapes the target window's tree on each read. */
   change: ((tree: AdNode) => void) | null;
+  /** Another app's window that comes up over the point while the pointer moves onto it. */
+  popupOnMove?: AdWindow;
   /** What happens right after a read of the target window, before the windows are looked at again. */
   afterRead: ((w: World) => void) | null;
 };
@@ -121,6 +126,7 @@ function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedT
     async moveCursor(point) {
       step(`move ${point.x},${point.y}${stop.restoring ? " restoring" : ""}`);
       if (!w.pointerStuck) w.cursor = point;
+      if (!stop.restoring && w.popupOnMove) w.windows = [w.popupOnMove, ...w.windows];
     },
   };
 }
@@ -146,6 +152,10 @@ async function run(action: ScreenAction, w: World, stop = { stopped: false, rest
     stop,
     hardToUndo: async (window, snapshot, target, _point, ask) =>
       (await finalOf(snapshot.tree, { kind: "click" }, target, false, (node, sending) => reachOf(snapshot, node, w.written && window.id === TARGET.id && window.pid === TARGET.pid ? null : [], ask, sending))) !== null,
+    pictured: async (held) => {
+      (w.held ??= []).push(held.shot);
+      return w.pictured !== false;
+    },
     avoid: async () => {
       if (w.miniGivesFrontTo) w.front = w.miniGivesFrontTo;
     },
@@ -155,13 +165,34 @@ async function run(action: ScreenAction, w: World, stop = { stopped: false, rest
 const acts = (w: World) => w.log.filter((line) => /^(click|wheel) /.test(line));
 
 describe("a screen step the operator allowed", () => {
-  it("finds the target again, clicks it once, leaves its effect to a read, and puts the front window and the pointer back", async () => {
+  it("moves onto the checked point before clicking it once, then restores the front window and pointer", async () => {
     const w = world();
     const outcome = await run(click, w);
     expect(outcome).toMatchObject({ outcome: "unconfirmed", restored: true, refocused: 0 });
     expect(outcome.did).toContain('clicked "Search" once');
-    expect(w.log).toEqual([`focus ${TARGET.id}`, "click 470,130", `focus ${OTHER.id}`, "move 5,6 restoring"]);
+    expect(w.log).toEqual([`focus ${TARGET.id}`, "move 470,130", "click 470,130", `focus ${OTHER.id}`, "move 5,6 restoring"]);
     expect(w.front).toBe(OTHER.id);
+  });
+
+  it("clicks a place named in a picture only while it shows what the picture did, whatever else of the page changed", async () => {
+    const held = { ...click, pointed: true as const, target: { ...click.target, held: { shot: "shot-1", areas: [{ x: 440, y: 120, width: 60, height: 20 }] } } };
+    // A neighbour elsewhere on the page changed: the place, as pictured, is what holds the click.
+    const same = world({ change: (root) => void root.children!.push({ role: "statictext", value: "9:42", bounds: { x: 120, y: 110, width: 40, height: 20 } }) });
+    expect(await run(held, same)).toMatchObject({ outcome: "unconfirmed" });
+    expect(same.held).toEqual(["shot-1"]);
+    expect(acts(same)).toEqual(["click 470,130"]);
+    const changed = world({ pictured: false });
+    expect(await run(held, changed)).toMatchObject({ outcome: "failed", code: "target_changed", check: "picture", restored: true });
+    expect(acts(changed)).toEqual([]);
+    // What stands over it, and the control itself, are held to as for any click.
+    expect(await run(held, world({ change: (root) => void (root.children!.find((node) => node.name === "Search")!.name = "Find") }))).toMatchObject({ outcome: "failed", code: "target_moved", check: "parts" });
+  });
+
+  it("clicks nothing when a window comes over the point while the pointer moves onto it", async () => {
+    const w = world({ popupOnMove: { id: "w-pop", title: "", app_name: "Notice", pid: 99, bounds: { x: 440, y: 100, width: 100, height: 60 }, is_focused: false } });
+    const outcome = await run(click, w);
+    expect(outcome).toMatchObject({ outcome: "failed", code: "not_front" });
+    expect(acts(w)).toEqual([]);
   });
 
   // The operator allowed one action on one screen: a window that moved, by however little, is another one.
@@ -170,7 +201,7 @@ describe("a screen step the operator allowed", () => {
       const w = world({ windows: [{ ...TARGET, bounds }, OTHER] });
       const outcome = await run(click, w);
       expect(outcome).toMatchObject({ outcome: "failed", code: "target_moved", check: "frame", restored: true });
-      expect(outcome.did).toContain("run it with a fresh ref");
+      expect(outcome.did).toContain("run it again on a fresh read");
       expect(outcome.did).toContain("twice in a row, do not ask again");
       expect(acts(w)).toEqual([]);
     }
@@ -212,7 +243,7 @@ describe("a screen step the operator allowed", () => {
   it("puts the target in front after the mini moved, never acting on the window the mini gave the front to", async () => {
     const w = world({ front: TARGET.id, miniGivesFrontTo: OTHER.id });
     expect((await run(click, w)).outcome).toBe("unconfirmed");
-    expect(w.log.slice(0, 2)).toEqual([`focus ${TARGET.id}`, "click 470,130"]);
+    expect(w.log.slice(0, 3)).toEqual([`focus ${TARGET.id}`, "move 470,130", "click 470,130"]);
   });
 
   it("reads the window again when the front was taken during the read, and sees what changed meanwhile", async () => {
@@ -335,6 +366,13 @@ describe("what a screen step never does", () => {
     expect(await run(click, w)).toMatchObject({ code: "window_gone", did: "failed (window_gone): nothing was done" });
   });
 
+  it("restores without clicking when stopped during the move or as it finishes", async () => {
+    for (const w of [world({ cutOn: "move 470,130" }), world({ stopOn: "move 470,130" })]) {
+      expect(await run(click, w)).toMatchObject({ outcome: "stopped", did: "stopped by the operator: nothing was done", restored: true });
+      expect(w.log).toEqual([`focus ${TARGET.id}`, "move 470,130", `focus ${OTHER.id}`, "move 5,6 restoring"]);
+    }
+  });
+
   it("stops before acting on 멈추기, and says a click cut off by it may have gone", async () => {
     const before = world({ stopOn: `focus ${TARGET.id}` });
     expect(await run(click, before)).toMatchObject({ outcome: "stopped", did: "stopped by the operator: nothing was done" });
@@ -441,7 +479,7 @@ describe("a screen that is not the one the operator was asked about", () => {
         let looks = 0;
         // Only the last look before the click differs: the first notes the front, the second starts the read.
         const look = () => frontToBack(windows, parseStanding(JSON.stringify((looks += 1) >= 3 ? rows : [target]))!, [display]);
-        await runScreenStep({ ...click, windowId: "w-100" }, { ...tool(w, stop), windows: async () => look() }, { cursor: () => w.cursor, stop, hardToUndo: async () => false });
+        await runScreenStep({ ...click, windowId: "w-100" }, { ...tool(w, stop), windows: async () => look() }, { cursor: () => w.cursor, stop, hardToUndo: async () => false, pictured: async () => true });
         expect(acts(w)).toEqual(clicks ? ["click 470,130"] : []);
       });
     }

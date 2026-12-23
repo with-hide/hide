@@ -163,6 +163,7 @@ pub(crate) fn events_after(
             | DeskItem::Job { .. }
             | DeskItem::Notice { .. }
             | DeskItem::Model { .. }
+            | DeskItem::Topic { .. }
             | DeskItem::Profile { .. }
             | DeskItem::Approval { .. } => {}
         }
@@ -185,6 +186,8 @@ mod tests {
             attachments: Vec::new(),
             author: DeskThreadOpener::default(),
             intent: None,
+            spoken: false,
+            call: None,
         }
     }
 
@@ -198,6 +201,7 @@ mod tests {
 
     fn letter(id: u64, name: &str, body: &str) -> DeskItem {
         DeskItem::Letter {
+            thread: None,
             id,
             agent_id: "a1".into(),
             pane_id: "w1:p1".into(),

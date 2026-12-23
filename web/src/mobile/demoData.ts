@@ -10,8 +10,10 @@ import guideTemplate from "./demoGuide.html?raw";
 import type { Notice } from "../notices";
 import { noticeItem } from "../noticeStandIn";
 import { card, pr, project } from "./prFixture";
+import { messageUpdates } from "./protocol";
+import type { ThreadPart } from "../snapshot";
 import type {
-  AgentGroup, ConversationMessage, GroupRow, LookRow, PhoneAgent, PhoneAutomation, PhoneAutomationRecord, PhoneDevice, PhoneMission, PhoneMissionNode, PhonePr, PhonePrFeedback, ServerFrame, StartCatalog,
+  AgentGroup, ConversationMessage, GroupRow, LookFile, LookRow, PhoneAgent, PhoneAutomation, PhoneAutomationRecord, PhoneDevice, PhoneMission, PhoneMissionNode, PhonePr, PhonePrFeedback, ServerFrame, StartCatalog, PhoneThreadUpdate,
 } from "./protocol";
 
 type T = TFunction<"translation">;
@@ -58,6 +60,10 @@ const sampleKind = (t: T): string => t("mobile.demo.kind");
 const LOOK_PANE = "a2";
 export const LOOK_HTML = "v1";
 export const LOOK_IMAGE = "v2";
+export const LOOK_CHANGES = "v3";
+export const LOOK_PDF = "v4";
+/** The Views the sample agent's last answer opened, as the calls that opened them, in the order its conversation draws them. */
+const TURN_LOOKS = [LOOK_HTML, LOOK_IMAGE, LOOK_PDF] as const;
 
 function agent(t: T, pane: string, title: string, ago: number, state: DemoState, over: Partial<PhoneAgent> = {}): PhoneAgent {
   return {
@@ -74,7 +80,7 @@ const asking = (text: string): PhoneAgent["line"] => ({ text, mode: "request", t
 
 /** Every agent of the sample list by pane, so a conversation can name the one it belongs to. */
 function agents(t: T, state: DemoState): Record<string, PhoneAgent> {
-  const allSeen = state.seenLooks.includes(LOOK_HTML) && state.seenLooks.includes(LOOK_IMAGE);
+  const allSeen = TURN_LOOKS.every((id) => state.seenLooks.includes(id));
   // A working row says its sentence alone (docs/status-model/marks-and-lineage.md); a kept line would lead it with its state word.
   const child1 = agent(t, "a1c1", t("mobile.demo.a1c1.title"), 2, state, { line: { text: t("mobile.demo.a1c1.line"), mode: "quiet", tone: "subtle" } });
   const child2 = agent(t, "a1c2", t("mobile.demo.a1c2.title"), 9, state, { group: "done", mark: "done", status_code: "idle", line: { text: t("mobile.demo.a1c2.line"), mode: "news", tone: "news" } });
@@ -107,7 +113,7 @@ export function agentGroups(t: T, state: DemoState): AgentGroup[] {
   const by = agents(t, state);
   const working: GroupRow[] = [...state.started.map((started) => row(by[started.pane]!)), row(by.a3!), row(by.a4!)];
   return [
-    // In the core's order and folds (`tasks::TaskGroup`): every open group whole, 쉬는 중 folded behind its count.
+    // In the core's order and folds (`tasks::TaskGroup`): every open group whole, 쉬는 중 sent folded (`more`), which the phone draws open.
     { group: "needs_you", count: 2, rows: [row(by.a1!), row(by.a2!)] },
     { group: "done", count: 1, rows: [row(by.a6!)] },
     { group: "revisit", count: 1, rows: [row(by.a7!)] },
@@ -141,6 +147,21 @@ export function conversation(t: T, state: DemoState, pane: string): Conversation
     truncated: false,
     at_ms: state.t0 - (opening.length + 1 - at) * MINUTE,
   }));
+}
+
+/**
+ * One pane's conversation as a computer that sends the thread sends it: the messages' words, and after the sample agent's own second one
+ * the calls that opened its Views, which stand under those words.
+ */
+export function thread(t: T, state: DemoState, pane: string): { updates: PhoneThreadUpdate[]; parts: Record<string, ThreadPart> } {
+  const messages = conversation(t, state, pane);
+  if (pane !== LOOK_PANE) return { updates: messageUpdates(messages), parts: {} };
+  const opening = messages.slice(0, 2);
+  const calls = TURN_LOOKS.map((id, at): PhoneThreadUpdate => ({ id: 210 + at, update: { sessionUpdate: "tool_call", toolCallId: `open-${id}`, title: "", kind: "execute", status: "completed" } }));
+  return {
+    updates: [...messageUpdates(opening), ...calls, ...messageUpdates(messages.slice(2))],
+    parts: Object.fromEntries(TURN_LOOKS.map((id) => [`open-${id}`, { kind: "view", view: "file", target: id, view_id: id }])),
+  };
 }
 
 const ESC = "\u001b[";
@@ -214,8 +235,38 @@ export function looks(state: DemoState, pane: string): LookRow[] {
   return [
     { id: LOOK_HTML, kind: "html", name: "install-guide-mockup.html", unseen: !state.seenLooks.includes(LOOK_HTML), at: state.t0 - 9 * MINUTE },
     { id: LOOK_IMAGE, kind: "image", name: "memory-chart.svg", unseen: !state.seenLooks.includes(LOOK_IMAGE), at: state.t0 - 12 * MINUTE },
+    { id: LOOK_PDF, kind: "pdf", name: "checkout-quote.pdf", unseen: !state.seenLooks.includes(LOOK_PDF), at: state.t0 - 14 * MINUTE },
+    { id: LOOK_CHANGES, kind: "changes", name: "cart.ts", unseen: false, at: state.t0 - 20 * MINUTE },
   ];
 }
+
+/** The one change result: each file of its list with its lines, as the hunks a computer sends (`look_code`). */
+export const CHANGES: readonly { file: LookFile; hunks: string }[] = [
+  {
+    file: { path: "src/cart/cart.ts", status: "modified", added: 6, removed: 2, binary: false },
+    hunks: `@@ -18,3 +18,7 @@
+ export function total(items) {
+-  return items.length
++  return items.reduce(
++    (sum, item) =>
++      sum + item.price * item.count,
++    0,
++  )
+ }
+@@ -33,1 +37,1 @@
+-  label: total(items),
++  label: won(total(items)),
+`,
+  },
+  {
+    file: { path: "src/cart/price.ts", status: "added", added: 3, removed: 0, binary: false },
+    hunks: `@@ -0,0 +1,3 @@
++export function won(value) {
++  return new Intl.NumberFormat().format(value)
++}
+`,
+  },
+];
 
 const escapeText = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 

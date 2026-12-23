@@ -12,7 +12,8 @@
 // `missionReveal.ts`) never disagrees with what the core is told.
 
 import { deskViewOf } from "./deskDesk";
-import { deskShown, deskThread } from "./deskRoom";
+import { deskThreadNow } from "./deskFront";
+import { deskShown, panelFolded, rightSide } from "./deskRoom";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { pageLooked, subscribeKeyboardOwner } from "./viewFocus";
@@ -29,7 +30,11 @@ export function keyboardScreen(): FocusScreen {
   const ui = useUiStore.getState();
   if (!pageLooked() || ui.remoteScreen !== null) return null;
   if (ui.screen?.kind === "workspace") return "workspace";
-  return ui.screen?.kind === "desk" && deskShown(ui.deskRoom, deskViewOf(useShellStore.getState().rest, deskThread(ui.deskRoom))?.layout.display_count ?? 0) ? "desk" : null;
+  // 파일 draws the conversation's desk whenever the panel shows it, its explorer beside it (mission-168); folded, it draws none.
+  const kept = useShellStore.getState().desk?.lane.bot_sides?.[ui.deskRoom.bot]?.glance_folded ?? false;
+  const inFiles = rightSide(ui.deskRoom, panelFolded(ui.deskRoom, kept, ui.deskNarrow)) === "files";
+  const shown = inFiles || deskShown(ui.deskRoom, deskViewOf(useShellStore.getState().rest, deskThreadNow())?.layout.display_count ?? 0);
+  return ui.screen?.kind === "desk" && shown ? "desk" : null;
 }
 
 export function installWindowFocus(send: (screen: FocusScreen) => void): () => void {

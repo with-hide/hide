@@ -10,7 +10,7 @@ import { formatBytes } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import type { ComposerFile, FileNotice } from "./uploads";
+import type { DrawnFile, FileNotice } from "./uploads";
 
 function useSize(): (bytes: number) => string {
   const { i18n } = useInterfaceTranslation();
@@ -29,7 +29,7 @@ export function AttachButton({ onPick, disabled }: { onPick: () => void; disable
 }
 
 /** The band under a file's mark while its bytes go up. */
-function Band({ file }: { file: ComposerFile }) {
+function Band({ file }: { file: DrawnFile }) {
   if (file.state !== "uploading" && file.state !== "preparing") return null;
   const share = file.size > 0 ? Math.round((file.sent / file.size) * 100) : 0;
   return (
@@ -51,7 +51,7 @@ function RemoveButton({ name, onRemove }: { name: string; onRemove: () => void }
   );
 }
 
-function ComposerItem({ file, onRemove, onRetry }: { file: ComposerFile; onRemove: () => void; onRetry: () => void }) {
+function ComposerItem({ file, onRemove, onRetry }: { file: DrawnFile; onRemove: () => void; onRetry: () => void }) {
   const { t } = useInterfaceTranslation();
   const size = useSize();
   const failed = file.state === "failed";
@@ -95,7 +95,7 @@ function ComposerItem({ file, onRemove, onRetry }: { file: ComposerFile; onRemov
 }
 
 /** The files on the reply bar, in the order picked, scrolled sideways when they pass the width. */
-export function ComposerFiles({ files, onRemove, onRetry }: { files: readonly ComposerFile[]; onRemove: (id: string) => void; onRetry: (id: string) => void }) {
+export function ComposerFiles({ files, onRemove, onRetry }: { files: readonly DrawnFile[]; onRemove: (id: string) => void; onRetry: (id: string) => void }) {
   const { t } = useInterfaceTranslation();
   if (files.length === 0) return null;
   return (

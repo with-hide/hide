@@ -36,17 +36,17 @@ import { adjacentDisplay } from "./areaLayout";
 import { drawnPair, stripDisplays } from "./pairView";
 import { workspaceViewOf } from "./workspace";
 import { adjacentPane } from "./paneNavigation";
-import { availableEntries, currentEntry, expectPlace, expectSurface, observeEntries, observePlace, observeProject, observeThreadItem, paneKey, panelItem, placeItem, placeOfItem, projectItem, reconcileCycle, recentEntries, recentPlaces, recentProjectOrder, type CycleItem } from "./recent";
+import { availableEntries, botItem, botKey, currentEntry, expectPlace, expectSurface, observeEntries, observePlace, observeProject, observeThreadItem, paneKey, panelItem, placeItem, placeOfItem, projectItem, reconcileCycle, recentEntries, recentPlaces, recentProjectOrder, type CycleItem } from "./recent";
 import { remoteContext } from "./remote";
 import { hostChord, isNumberedCommand, isPaneFocusCommand, pageKeepsKeyboard, releaseModifier, matchHost, numberedCommand, REGISTRY, storedBindings, type CommandId, type Digit, type NumberedFamily } from "./shortcuts";
-import { editorFor, listedWorkspaces, type DeskSection, type SnapshotRest, type Workspace } from "./snapshot";
+import { editorFor, listedWorkspaces, type DeskBot, type DeskSection, type SnapshotRest, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { screenShortcuts } from "./shortcutLabels";
 import { coveringLayer, useUiStore, type Cycle } from "./ui";
 import { guestPaneRefuses } from "./guestWork";
 import { installWindowFocus } from "./windowFocus";
 import { installDeskRoom } from "./deskSides";
-import { installShownThread } from "./windowThread";
+import { installShownTalk } from "./windowThread";
 import { drawnViews, installKeyboardOwner, keyboardCommandOwner, moveKeyboardToDeskLeft, noteCommandDelivered, subscribeKeyboardOwner } from "./viewFocus";
 import { composingKey } from "./keys";
 import { deskOn } from "./desk";
@@ -74,14 +74,20 @@ function allProjects(rest: SnapshotRest | null): Workspace[] {
   ];
 }
 
-/** Recent Projects across every connected device, each row naming the surface it restores. */
+/** The bots whose rooms Recent Projects lists beside the projects; none while Hide Bot is off. */
+function roomBots(): readonly DeskBot[] {
+  const { desk } = useShellStore.getState();
+  return deskOn(desk) ? desk?.bots ?? [] : [];
+}
+
+/**
+ * Recent Projects across every connected device, each row naming the surface it restores, and every bot's room among
+ * them in the one order they were used in (operator 2026-12-22).
+ */
 export function projectCycle(rest: SnapshotRest | null): Cycle | null {
-  const workspaces = allProjects(rest);
-  const order = recentProjectOrder(workspaces.map((workspace) => workspace.id));
-  const items = order
-    .map((id) => workspaces.find((workspace) => workspace.id === id))
-    .map((workspace) => (workspace ? projectItem(workspace, rest) : null))
-    .filter((item): item is CycleItem => item !== null);
+  const rows = new Map<string, CycleItem>();
+  for (const item of [...allProjects(rest).map((workspace) => projectItem(workspace, rest)), ...roomBots().map(botItem)]) if (item) rows.set(item.key, item);
+  const items = recentProjectOrder([...rows.keys()]).map((key) => rows.get(key)!);
   return items.length > 1 ? { kind: "projects", items, index: 0 } : null;
 }
 
@@ -96,7 +102,9 @@ export function observeRecent(rest: SnapshotRest | null, moved: boolean) {
   const surface = focusedSurface(rest, focusedCycleScope(rest, owner));
   observeEntries(rest, moved ? surface ?? currentEntry(useUiStore.getState().screen, rest, owner.kind === "view") : null);
   observePlace(rest, moved ? placeOrigin(rest, owner) : null);
-  if (moved) observeProject(remoteContext(rest)?.session?.focused_workspace_id ?? rest?.navigator?.focused_workspace_id);
+  if (!moved) return;
+  const { screen, deskRoom } = useUiStore.getState();
+  observeProject(screen?.kind === "desk" ? botKey(deskRoom.bot) : remoteContext(rest)?.session?.focused_workspace_id ?? rest?.navigator?.focused_workspace_id);
 }
 
 /** The held cycle once the session changed under it: see `reconcileCycle`. */
@@ -111,7 +119,7 @@ export function reconcileHeldCycle(cycle: Cycle, rest: SnapshotRest | null): Cyc
     cycle.kind === "places"
       ? new Set(cycle.items.filter((item) => { const place = placeOfItem(item); return place !== null && placeItem(rest, place) !== null; }).map((item) => item.key))
       : cycle.kind === "projects"
-        ? new Set(allProjects(rest).map((workspace) => workspace.id))
+        ? new Set([...allProjects(rest).map((workspace) => workspace.id), ...roomBots().map((bot) => botKey(bot.id))])
         : new Set(availableEntries(rest, recentEntries()).map((entry) => entry.key));
   const kept = reconcileCycle(cycle.items, cycle.index, (item) => alive.has(item.key));
   if (!kept) return null;
@@ -255,6 +263,11 @@ function goToItem(chosen: CycleItem, actions: Actions): boolean {
       return true;
     case "desk":
       expectPlace(chosen.key);
+      // A thread comes to its room's right with its reply box taking the keyboard; the room, with nothing at its right.
+      if (target.thread === null) actions.openDeskConversation(target.bot);
+      else actions.openDeskThread(target.thread, target.bot);
+      return true;
+    case "bot":
       actions.openDeskBot(target.bot);
       return true;
     case "screen":
@@ -317,7 +330,7 @@ export function installKeyboard(actions: Actions): () => void {
   const removeKeyboardOwner = installKeyboardOwner();
   const removeWindowFocus = installWindowFocus((screen) => actions.noteWindowFocus(screen));
   const removeDeskRoom = installDeskRoom((room) => actions.noteDeskFront(room));
-  const removeShownThread = installShownThread((thread) => actions.noteShownThread(thread));
+  const removeShownTalk = installShownTalk((shown) => actions.noteShownTalk(shown));
   const unsubscribeOwner = subscribeKeyboardOwner(() => {
     const rest = useShellStore.getState().rest;
     const owner = keyboardCommandOwner();
@@ -456,7 +469,7 @@ export function installKeyboard(actions: Actions): () => void {
       case "open_project_memory":
         return actions.openFrontProjectMemory();
       case "open_sidebar_prs":
-        return actions.openSidebarPrs();
+        return actions.openOverviewPrs();
       case "desk_terminal":
         return actions.deskTerminal();
       case "toggle_lane_documents":
@@ -544,6 +557,9 @@ export function installKeyboard(actions: Actions): () => void {
       case "explorer_copy":
       case "explorer_paste":
         // The Explorer's own chords: the tree answers them while it holds the keyboard.
+        return;
+      case "voice_input":
+        // The message box that holds the keyboard answers it (`useVoiceBox`).
         return;
       default: {
         const never: never = id;
@@ -857,7 +873,7 @@ export function installKeyboard(actions: Actions): () => void {
     removeKeyboardOwner();
     removeWindowFocus();
     removeDeskRoom();
-    removeShownThread();
+    removeShownTalk();
     unsubscribeBrowser?.();
     unsubscribeOwner();
     unsubscribeMenu?.();

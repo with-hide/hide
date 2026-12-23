@@ -1132,7 +1132,8 @@ pub enum KitPlace {
     /// A device's helper Hide installed under a helper root: the root and
     /// build the running executable sits in ([`KitPlace::installed`]). Each
     /// connection's pass points `current` at its build and removes the
-    /// others, since the connection placed them.
+    /// others no process runs, since the connection placed them
+    /// (`kit::remove_builds`).
     Installed { root: PathBuf, version: String },
     /// A build Hide placed in one of the account's install roots that runs
     /// as a core or a node, as a login item's core runs it
@@ -1423,13 +1424,18 @@ pub fn handle_with_progress(
             base_override,
             remote_default,
             reuse_unchanged,
+            remeasure,
         } => to_value(worktrees::read(
             &absolute(&path)?,
             &bases,
             base_override.as_deref(),
             remote_default.as_deref(),
             &env.worktrees,
-            reuse_unchanged,
+            if reuse_unchanged {
+                worktrees::Remeasure::Moved { named: &remeasure }
+            } else {
+                worktrees::Remeasure::Every
+            },
         )),
         Call::BranchCheck { path, branch } => {
             worktrees::check_new_branch(&absolute(&path)?, &branch)?;
@@ -2964,7 +2970,7 @@ mod tests {
         fn recovered(&self, _: Duration) -> Result<HolderRecovery, HolderError> {
             Ok(HolderRecovery::default())
         }
-        fn terminate(&self, _: &str) -> Result<(), HolderError> {
+        fn terminate(&self, _: &str) -> Result<Option<u64>, HolderError> {
             unreachable!()
         }
         fn read(&self, _: &str, _: u16) -> Result<(String, bool), HolderError> {

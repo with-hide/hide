@@ -36,13 +36,29 @@ export function deskSendRefusal(code: string, agent: string | null, t: TFunction
     case "desk_posts_full":
     case "desk_queued_full":
     case "desk_thread_blocked":
+    case "desk_conversation_unreadable":
     case "desk_threads_unreadable":
     case "desk_ask_not_waiting":
+    case "desk_thread_unsaved":
       return t(`desk.send.${code}`);
+    // The window's own answer, with or without a file: the send never left it.
+    case "not_connected":
+      return t("desk.send.not_connected");
     case "desk_command_left_out":
       return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
     case "no_agent":
       return t("desk.composer.pickAgent");
+    // Bots talking to bots (PRD bot-to-bot-talk 5): a third bot, calls turned off, `3번 더` with calls left, a bot gone.
+    case "desk_thread_two_bots":
+    case "desk_talk_off":
+    case "desk_talk_not_out":
+    case "desk_bot_unknown":
+      return t(`botTalk.refused.${code}`);
+    // A bot of another device that nothing reaches now (PRD bot-other-device 5).
+    case "machine_unavailable":
+    case "machine_not_permitted":
+    case "update_needed":
+      return t(`deviceBot.send.${code}`);
     // A profile a bot cannot take says why, as its line in the agent menu does (mission-132).
     case "profile_gone":
     case "profile_removing":

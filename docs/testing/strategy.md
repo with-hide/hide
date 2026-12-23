@@ -1,6 +1,6 @@
 # Choosing a test, waiting and ordering, reviewing a test
 
-- Code: `contracts/`, `hide-core/src/runtime/tests/`, `hided/tests/it/`, `hide-platform/tests/it/`, `web/e2e/wait.ts`, `scripts/check-timed-waits.py`, `scripts/timed-waits-baseline.json`
+- Code: `contracts/`, `hide-core/src/runtime/tests/`, `hided/tests/it/`, `hide-platform/tests/it/`, `web/e2e/wait.ts`, `web/src/mobile/testPage.ts`, `web/e2e/unit-runner.ts`, `scripts/check-timed-waits.py`, `scripts/timed-waits-baseline.json`
 - Index: [TESTING.md](../TESTING.md)
 
 ## Choose what to test and where
@@ -88,6 +88,7 @@ Its fixture places the guest's build in the guest's install root itself, because
 It runs `hided/tests/it/pairing/moved_core.rs` as well, the journey of a core moved before 1.2.0: the machine that kept the core runs it from an older build, the machine it was moved off is a daemon in the node role that reaches it through the fixture's `sshd` with a key that asks for its passphrase, and the test is the operator at that machine's window (a Retry on each wait that is theirs, the passphrase each time `ssh` asks).
 It goes on past the split: the core types into the same shell it opened on that machine, by the address it had, and its agent there (the delivery fixture's stand-in, `remote_delivery::place_stand_in`), the letter that agent sent and the core's mission are the ones they were.
 The new connection is made to fail by telling the node's endpoint an address no machine has (`HIDE_PEER_DIRECT` at 192.0.2.1), which is how it stays a node with the SSH login working; the journey writes the records a move left itself, since no build since 1.2.0 makes them.
+`hided/tests/it/remote_delivery/interrupted_restore.rs` needs no device: it seeds a saved session of twelve agents, kills the daemon among the starts and among the resumes of one restore after another, ends every shell under its agent while no daemon runs, and requires each conversation to run once, in one pane, at the end of either half.
 Its explicit ignore marks the external prerequisites; the `remote mailbox` job in `pr.yml` (a Linux runner, planned for a change to a crate it builds and tests) builds those binaries and runs this lane with `--run-ignored only`.
 The same step runs `hided/tests/it/stress_gate_canary.rs`, which passes unless a hand run names an iteration for it to fail, because that step is where the lane's repeated run is gated ([The repeat lane](flaky.md#the-repeat-lane)).
 When the device's helper does not become ready, the fixture reports its last host state, and the remote mailbox workflow keeps the run directory without its staged binaries and keys, and summarizes the connection's last stages from its `logs-local/core.jsonl`.
@@ -127,15 +128,21 @@ Keep one representative journey per user-visible flow; when a long spec carries 
 - Prefer subject IDs, request identity and generation or revision numbers over wall-clock comparisons and the last diagnostic string.
 - A value the page computes from its own clock (a countdown, an age, a duration) is read with that clock held: `page.clock.setFixedTime` in a web e2e, `vi.useFakeTimers({ toFake: ["Date"] })` with `vi.setSystemTime` in a unit test.
   The test and the page each read a real clock, and a minute or an hour turning between the two reads draws a different answer: `weekly-usage.spec.ts` drew `5d 3h` for `5d 4h` (with-hide/hide-private#315), `MissionMap.test.tsx` drew `held 26m` for `held 25m` (#354), and the phone's `sleep.test.tsx`, which loads the whole app between taking its time and drawing it, drew `Thinking·5s` for `Thinking·4s` on a Windows runner.
+- A web e2e that crosses the core's slow passes (agent sleep's decision, the memory read, the wait clock, the time between two memory waits) starts its daemon with `shortMinute` from `web/e2e/hided-fixture.ts`, so the core keeps a one-second minute (`hide_core::minute`, [ADR 0020](../adr/0020-agent-sleep.md#sleep-under-memory-pressure)): it waits for the same passes and asserts the same order.
+  Three specs that waited on the real minute took 204, 150 and 84 seconds each (2026-12-22); the runtime tests hold the real 60 seconds on a clock they set.
 - A desktop or web e2e seeds a record the daemon judges by its age relative to the real clock, never at a fixed date: the daemon reads its own clock, which the e2e cannot hold, while a unit test hands the store its `now` (`age_cards` in `hide-memory/src/store/upkeep.rs`).
   `memory-reconcile-fixture.ts` seeded its Memory cards on 2026-10-13, and on 2026-12-12, 60 days later, the daemon archived the lesson and preference cards the Memory tab test reads (main's push run 48911490433).
 - A test's time limit does not pay for loading the runtime it runs on.
-  Every web unit test file runs in a new Node process, and on a Windows runner the first ones read the Node binary from the slow system disk a few kilobytes at a time while their first test's limit ran.
-  `web/e2e/unit-node-binary.ts` reads the binary once, in vitest's own process before any worker starts, which moves that cold read out of the tests.
-  It is a mitigation: whether the cold read caused the 12 to 18 s first-test stalls of with-hide/hide-private#354 is not confirmed.
+  Every web unit test file has a thread of its own in one Node process (`pool` in `web/vite.config.ts`): with a process each, the first ones on a Windows runner read the Node binary from the slow system disk while their first test's limit ran (with-hide/hide-private#354).
   The iOS tests start WebKit's processes once (`WebKitStart` in `mobile/ios/App/HideShell/Tests/HideShellTests/`) before the first web view test's limit runs: in the new simulator each build creates, that start took 11 to 13 s of the test's 20 s, and 22 s once while the build machine ran other work.
-  A phone test file imports the whole phone app, and its first import transforms the app's module graph: that file pays it in a hook of its own, `importAppFirst` in `web/src/mobile/appImport.ts`, whose budget guards against a hang and does not bound the import's speed.
-  The hook it replaced ran under vitest's 10 s default for a hook and ran past it on a Windows runner.
+  A phone test file imports the whole phone app once, in a hook of its own (`importAppFirst` in `web/src/mobile/testPage.ts`), whose budget guards against a hang and does not bound the import's speed: under vitest's 10 s default for a hook it ran past it on a Windows runner.
+  A test of it does not import the app again: `vi.resetModules()` before each cost 0.3 to 1 s a test, and two to four on a Windows runner beside other files, where tests ran past 5 s (with-hide/hide#4070).
+  `freshPage` starts the page over instead, through what the app itself does to leave a computer (`leaveHost` in `connection.ts`), and pairs each test with a computer of its own, so state one test leaves behind is a state a switch of computers leaves behind too: the pictures of the computer switched to were never read while one of the last was still being read, which this way found.
+  Only a test of what one load leaves for the next, as `keptList.test.tsx`, resets the modules.
+  `src/fileIcons.ts` names 1252 pictures, a module each, which every test file that draws a file would read one by one from vitest's main process; `web/vite.config.ts` gives a unit run the same names and addresses as one module.
+- A test that runs out of time ends alone.
+  vitest stops waiting for it but not its body, and an `act()` it was in stays open under every later one, so React drew nothing again in that file: one slow test of `DeskScreen.test.tsx` failed 147 more on Windows (with-hide/hide#4137).
+  `web/e2e/unit-runner.ts` keeps each test's `act()` calls with it, closes the open ones once vitest has its result, and never takes the body's next step; `web/e2e/unit-runner.unit.ts` holds it.
 - A barrier on what the page sent is not a barrier on what the daemon accepted.
   After a burst of clicks, `terminal_mouse` release frames counted at the page say the page sent them; hided may still hold a dozen on its socket, and the last `pane.focus` diagnostic the page has seen can be an earlier request's confirmation.
   Count replies only when each request produces exactly one matching reply and nothing else can produce one.
@@ -170,6 +177,8 @@ When the behavior depends on the order of two events, the test fixes that order;
   Fence the page's effects with two animation frames before asserting that something did not move; a check that passes on the first poll proves nothing about an effect that has not run yet.
 - A rule the core decides is gated one layer lower, in `hide-core/src/runtime/tests/control_order.rs`: `FakeEngine` records every call the core made of its engine, and the test hands the runtime each answer itself (`complete_lane_tab`, `complete_lane_pane_focus`), so late, replaced, refused and lost answers arrive in the order the test chooses.
   Put an order rule there; an e2e spec keeps one representative journey that shows the pieces are connected.
+  Where many events interleave and no one order is the rule, drive the state in seeded random orders and assert what holds in every one, as `runs_that_share_a_thread_keep_apart_in_any_order` in `hide-core/src/runtime/desk/automation_runs.rs` does: fixed seeds and steps, so a run costs the same everywhere and a failure names the seed that repeats it, and what is expected kept by the test from what it did, never read back from the record under test.
+  An order it finds gets a named test of its own.
   The subtree-close journey checks the existing `pane.close.requested` and `recent_closed.topology_confirmed` diagnostic lines in file order, correlated by exact pane id and the close key in `pane_op.timing`.
   Both are emitted under the same Runtime lock to one FIFO writer; completed timing lines can wait for a snapshot and cannot stand in for that order, nor can sums of rounded wall-clock and elapsed times.
   A missing or duplicated witness fails the check; the journey also requires every closed pane to leave the published layouts.

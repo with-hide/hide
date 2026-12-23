@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import { startEngine, startFixture } from "./engine-fixture";
 import { startHided } from "./hided-fixture";
+import { POLICY_REFUSAL } from "./page-policy";
 import { enterWorkspace } from "./wire";
 
 test("a bad token shows the refused connection state", async ({ page }) => {
@@ -11,6 +12,33 @@ test("a bad token shows the refused connection state", async ({ page }) => {
     daemon = await startHided(engine, "shell-bad-token");
     await page.goto(`${daemon.origin}/#token=${"aa".repeat(32)}`);
     await expect(page.getByText("connection refused - run hide again")).toBeVisible();
+  } finally {
+    daemon?.stop();
+    engine.stop();
+  }
+});
+
+// The page drives every pane, so markup that reached it must run nothing. The
+// refusal's words here are what every other flow listens for (`page-policy.ts`).
+test("a script written into the shell's page does not run, and the page says it was refused", async ({ page }) => {
+  const engine = await startEngine();
+  let daemon: Awaited<ReturnType<typeof startHided>> | null = null;
+  try {
+    daemon = await startHided(engine, "shell-policy");
+    const refusals: string[] = [];
+    page.on("console", (message) => { if (POLICY_REFUSAL.test(message.text())) refusals.push(message.text()); });
+    const served = await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+    expect(served!.headers()).toMatchObject({ "x-content-type-options": "nosniff", "content-security-policy": expect.stringContaining("frame-ancestors 'none'") });
+    await expect(page.locator("[data-main-screen], [data-workspace-screen]")).toBeVisible();
+    expect(refusals, "the shell opens without asking for anything its policy refuses").toEqual([]);
+    await page.evaluate(() => {
+      const written = document.createElement("div");
+      written.innerHTML = '<img src="data:," onerror="window.name = \'ran\'">';
+      document.body.append(written);
+    });
+    await expect.poll(() => refusals.length, { message: "the refusal is heard" }).toBe(1);
+    expect(refusals[0]).toContain("script-src");
+    expect(await page.evaluate(() => window.name)).toBe("");
   } finally {
     daemon?.stop();
     engine.stop();

@@ -21,8 +21,11 @@ it("offers Reopen only where the core says it can and the reason is one Reopen f
   expect(offered({ reason: "update_agent", can_reopen: true })).toBe(false);
   // Reopen resumes the same session, which Hide still cannot read.
   expect(offered({ reason: "session_unreadable", can_reopen: true })).toBe(false);
+  // Reopen would resume the session the conversation left for the background.
+  expect(offered({ reason: "in_background", can_reopen: true })).toBe(false);
   expect(connectionCopy("setup_needed").reopen).toBeNull();
   expect(connectionCopy("session_unreadable").title).toBe("panes.connection.sessionUnreadable.title");
+  expect(connectionCopy("in_background").title).toBe("panes.connection.inBackground.title");
 });
 
 it("offers the shared-server link for the shared server alone", () => {

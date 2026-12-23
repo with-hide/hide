@@ -10,7 +10,8 @@ use std::collections::HashMap;
 use super::threads::{GoneProjects, shown_title};
 use crate::desk::thread_store::ThreadLine;
 use crate::model::{
-    DESK_BOT_PARTS, DESK_PART_THREADS, DeskBotPart, DeskPartThread, DeskThreadProject,
+    DESK_BOT_PARTS, DESK_OUTSIDE_PLACES, DESK_PART_THREADS, DeskBotPart, DeskOutsidePlace,
+    DeskPartThread, DeskThreadOpener, DeskThreadProject, DeskThreadSource,
 };
 
 /// One bot's threads as its parts gather them, its lines read oldest first.
@@ -152,6 +153,82 @@ impl<'a> Parts<'a> {
             parts.push(self.none.into_part(None, false, ai));
         }
         (parts, more)
+    }
+}
+
+/// Where one bot's talk from outside came from (`외부 대화`, bot contract
+/// B17), gathered from every one of its threads.
+#[derive(Default)]
+pub(super) struct Outside(Vec<DeskOutsidePlace>);
+
+impl Outside {
+    /// Counts line `line` in the place it came from, naming the place's
+    /// newest talk by its title as the thread's row shows it (`ai`, Hide
+    /// AI's titles on); one started in Hide, the bot's lasting conversation
+    /// among them, has none.
+    pub(super) fn add(&mut self, line: &ThreadLine, ai: bool) {
+        let Some(place) = line
+            .source
+            .filter(|place| *place != DeskThreadSource::Conversation)
+        else {
+            return;
+        };
+        let (id, name) = match (&line.opener, place) {
+            (DeskThreadOpener::Connection { id, name }, DeskThreadSource::Connection) => {
+                (Some(id), Some(name))
+            }
+            (DeskThreadOpener::Operator { from }, DeskThreadSource::Program) => {
+                (None, from.as_ref())
+            }
+            _ => (None, None),
+        };
+        // A connection is its id, whatever name it wrote under; a program
+        // has no id but its name.
+        let same = |held: &&mut DeskOutsidePlace| {
+            held.place == place
+                && held.id.as_ref() == id
+                && (id.is_some() || held.name.as_ref() == name)
+        };
+        match self.0.iter_mut().find(same) {
+            Some(held) => {
+                held.threads = held.threads.saturating_add(1);
+                if line.last_at_ms >= held.last_at_unix_ms {
+                    held.last_at_unix_ms = line.last_at_ms;
+                    held.name = name.cloned();
+                    held.last_words = Some(super::threads::shown_title(line, ai));
+                }
+            }
+            None => self.0.push(DeskOutsidePlace {
+                place,
+                id: id.cloned(),
+                name: name.cloned(),
+                threads: 1,
+                last_at_unix_ms: line.last_at_ms,
+                last_words: Some(super::threads::shown_title(line, ai)),
+            }),
+        }
+    }
+
+    /// The hotkey first, then the place that moved last first, and how many
+    /// were left out past [`DESK_OUTSIDE_PLACES`], the longest at rest first
+    /// and never a connection that still `stands`, which a window lists
+    /// whether it talked or not.
+    pub(super) fn compose(mut self, stands: impl Fn(&str) -> bool) -> (Vec<DeskOutsidePlace>, u32) {
+        self.0.sort_by_key(|held| {
+            (
+                held.place != DeskThreadSource::Hotkey,
+                std::cmp::Reverse(held.last_at_unix_ms),
+            )
+        });
+        let mut left = 0;
+        let leaves = |held: &DeskOutsidePlace| !held.id.as_deref().is_some_and(&stands);
+        while self.0.len() > DESK_OUTSIDE_PLACES
+            && let Some(at) = self.0.iter().rposition(leaves)
+        {
+            self.0.remove(at);
+            left += 1;
+        }
+        (self.0, left)
     }
 }
 

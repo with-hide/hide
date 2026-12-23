@@ -75,6 +75,7 @@ pub(super) fn registered_tree() -> Runtime {
             project: None,
             actor: runtime.delivery_observations[pane].actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

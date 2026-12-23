@@ -25,6 +25,7 @@ const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'whi
 
 function readable() {
   const tokens = {
+    '--pane-canvas': color('#000000', '#FFFFFF'),
     '--background': color('#000000', '#FFFFFF', {value: '#0D191B', light: '#F6F8F8'}),
     '--sidebar': color('#000000', '#FFFFFF'),
     '--card': color('#000000', '#FFFFFF'),
@@ -85,7 +86,11 @@ function layered() {
   return {
     '--white': {type: 'palette', oklch: [100, 0, 0]},
     '--black': {type: 'palette', oklch: [0, 0, 0]},
+    '--veil-dark': {type: 'palette', oklch: [26, 0.006, 270]},
+    '--veil-light': {type: 'palette', oklch: [94, 0.004, 270]},
+    '--pane-canvas': step('#050608', '#EDEEF1'),
     '--background': step('#0E0F12', '#FFFFFF'),
+    '--pane-veil': {type: 'fill', value: {step: '--veil-dark', alpha: 0.45}, light: {step: '--veil-light', alpha: 0.42}},
     '--sidebar': step('#151619', '#F8F8FA'),
     '--card': step('#1C1D20', '#F3F3F5'),
     '--muted': step('#1C1D20', '#F3F3F5'),
@@ -179,4 +184,18 @@ test('the doorbell letter words are checked on their band, per theme and mode', 
   const found = failures(tokens);
   assert.equal(found.length, 1, found.join('\n'));
   assert.ok(found[0].startsWith('hide dark: --terminal-letter-text #FFFFFF on --terminal-letter-band #777777'), found[0]);
+});
+
+test('the pane canvas and focus veil must stand apart from the terminal background', () => {
+  const sameCanvas = layered();
+  sameCanvas['--pane-canvas'] = {type: 'alias', value: '--background'};
+  const canvasFailures = layerFailures(sameCanvas);
+  assert.equal(canvasFailures.length, 4, canvasFailures.join('\n'));
+  assert.ok(canvasFailures.every(line => line.includes('--background on --pane-canvas:')), canvasFailures.join('\n'));
+
+  const faintVeil = layered();
+  faintVeil['--pane-veil'] = {type: 'fill', value: {step: '--veil-dark', alpha: 0.05}, light: {step: '--veil-light', alpha: 0.05}};
+  const veilFailures = layerFailures(faintVeil);
+  assert.equal(veilFailures.length, 4, veilFailures.join('\n'));
+  assert.ok(veilFailures.every(line => line.includes('--pane-veil over --background:')), veilFailures.join('\n'));
 });

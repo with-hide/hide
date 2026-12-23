@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Every agent logo the web shell bundles has a manifest entry with its source
-// URL and licence note, every shared adapter has a logo or a stated reason
-// for a monogram, and no logo file is bundled without a manifest entry
-// (design principle 10: never render a logo the system cannot source). A Hide
+// URL and licence note, every shared adapter has a logo, and no logo file is
+// bundled without a manifest entry (design principle 10: never render a logo
+// the system cannot source; an agent with none draws the neutral `>_` mark). A Hide
 // AI provider is an adapter's own declaration (`hide_agent_adapter::AgentAdapter::ai`),
 // so the adapters cover every logo the Hide AI tab draws.
 // A retired agent may keep its logo for stored history when the manifest
@@ -45,11 +45,7 @@ for (const entry of manifest.existing) {
   claim(entry.id, 'existing', entry);
   if (!fs.existsSync(path.resolve(dir, entry.file))) problems.push(`${entry.id}: ${entry.file} is missing`);
 }
-for (const entry of manifest.monogram) {
-  claim(entry.id, 'monogram', entry);
-  if (!entry.reason?.trim()) problems.push(`${entry.id}: a monogram needs its reason`);
-}
-for (const id of adapters) if (!claimed.has(id)) problems.push(`${id} has neither a logo nor a monogram entry`);
+for (const id of adapters) if (!claimed.has(id)) problems.push(`${id} has no logo`);
 const listed = new Set(manifest.logos.map(logo => logo.file));
 for (const file of fs.readdirSync(dir)) {
   if (file === 'manifest.json') continue;
@@ -59,4 +55,4 @@ if (problems.length) {
   console.error(`Agent logo contract failed:\n- ${problems.join('\n- ')}`);
   process.exit(1);
 }
-console.log(`agent logos ok: ${manifest.logos.length} bundled, ${manifest.existing.length} existing, ${manifest.monogram.length} monogram, ${adapters.length} adapters`);
+console.log(`agent logos ok: ${manifest.logos.length} bundled, ${manifest.existing.length} existing, ${adapters.length} adapters`);

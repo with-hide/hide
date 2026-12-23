@@ -41,6 +41,7 @@ fn read_back(runtime: &mut Runtime, found: crate::runtime::mission_outside::Foun
             watch: Watch::Agent {
                 target: wait.target.clone(),
                 ahead: None,
+                passed_head: wait.passed_head.clone(),
             },
         });
     }
@@ -557,6 +558,7 @@ fn registered(runtime: &mut Runtime) {
             project: None,
             actor,
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -649,7 +651,10 @@ fn an_agents_wait_ends_with_one_notice_when_its_target_is_met() {
     created(&mut runtime);
     other_mission(&mut runtime, "mission-7");
     wait(&mut runtime, "recipient", json!({"mission": "mission-7"})).unwrap();
-    let agent = runtime.snapshot.ui_state.waits.waits[0].agent_id.clone();
+    let agent = runtime.snapshot.ui_state.waits.waits[0]
+        .agent()
+        .unwrap()
+        .to_owned();
     let marked = |runtime: &Runtime| {
         runtime.missions.sleep_marks.iter().any(|mark| {
             mark.agent_id == agent
@@ -734,7 +739,10 @@ fn an_agent_with_another_open_wait_is_marked_again_once_one_ends() {
     other_mission(&mut runtime, "mission-8");
     wait(&mut runtime, "recipient", json!({"mission": "mission-7"})).unwrap();
     wait(&mut runtime, "recipient", json!({"mission": "mission-8"})).unwrap();
-    let agent = runtime.snapshot.ui_state.waits.waits[0].agent_id.clone();
+    let agent = runtime.snapshot.ui_state.waits.waits[0]
+        .agent()
+        .unwrap()
+        .to_owned();
     let marked_for = |runtime: &Runtime| {
         runtime
             .missions
@@ -830,9 +838,12 @@ fn a_ci_failure_stands_through_a_read_that_does_not_see_the_checks() {
     waiting_on(&mut runtime, json!({"pr": 1232, "ci": true}));
     read_back(
         &mut runtime,
-        Found::Ended(WaitOutcome::CiFailed {
-            checks: vec!["lint".into()],
-        }),
+        Found::Ended(
+            WaitOutcome::CiFailed {
+                checks: vec!["lint".into()],
+            },
+            None,
+        ),
     );
     assert_eq!(node_view(&runtime, "wait").wait_outcome, Some("ci_failed"));
     read_back(
@@ -974,7 +985,10 @@ fn a_memory_wait_is_met_only_by_a_fresh_normal_reading() {
     assert_eq!(outcome_of(&runtime, "wait-1"), None);
     let (listed, _) = command(&mut runtime, "recipient", json!({"op": "wait_list"})).unwrap();
     assert_eq!(listed["waits"][0]["unread"], "level", "{listed}");
-    let agent = runtime.snapshot.ui_state.waits.waits[0].agent_id.clone();
+    let agent = runtime.snapshot.ui_state.waits.waits[0]
+        .agent()
+        .unwrap()
+        .to_owned();
     assert_eq!(
         runtime.wait_line_of(&agent).unwrap().unread,
         Some(crate::waits::MemoryValue::Level)
@@ -1406,4 +1420,125 @@ fn a_plan_past_the_machines_wait_limit_is_refused_and_one_under_it_is_taken() {
     runtime.missions.book.missions.pop();
     command(&mut runtime, "sender", plan).unwrap();
     assert_eq!(runtime.missions.book.missions[0].blueprint.nodes.len(), 2);
+}
+
+/// mission-169 (round-3 구조 결정 1, decision 24): a wait an automation holds
+/// is judged as an agent's is, by the book and by the code host, outlives
+/// every agent's registration and has no deadline; its end tells no agent,
+/// leaves nothing in the store and goes to its automation, with the head a
+/// CI end was read on. A repeating CI wait passes over the head whose end
+/// already woke it and is met by a newer push's.
+#[test]
+fn an_automations_wait_is_judged_as_an_agents_and_its_end_goes_to_the_automation() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    waiting_on(&mut runtime, json!({"pr": 1232}));
+    let node = crate::node::TEST_NODE;
+    let now = crate::runtime::unix_milliseconds();
+    let done = WaitTarget::Node {
+        mission: "mission-1".into(),
+        node: "wait".into(),
+    };
+    let place = runtime.automation_wait_place(&done, None, None).unwrap();
+    runtime
+        .hold_automation_wait("auto-node", &done, place, None, now)
+        .unwrap();
+    let ci = WaitTarget::Ci(77);
+    assert_eq!(
+        runtime.automation_wait_place(&ci, None, None),
+        Err("wait_project_unknown"),
+        "a code host target is read in a project"
+    );
+    let place = runtime
+        .automation_wait_place(&ci, Some(PROJECT), None)
+        .unwrap();
+    runtime
+        .hold_automation_wait("auto-ci", &ci, place, Some("a1".into()), now)
+        .unwrap();
+    // Held once: asking again answers the one it holds.
+    let again = runtime
+        .automation_wait_place(&ci, Some(PROJECT), None)
+        .unwrap();
+    let held = runtime
+        .snapshot
+        .ui_state
+        .waits
+        .of_automation("auto-ci")
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        runtime.hold_automation_wait("auto-ci", &ci, again, None, now),
+        Ok(held)
+    );
+
+    // No agent registered them, which ends no automation's wait, and they
+    // have no deadline of their own.
+    runtime.tick_waits(now + TICK_MS);
+    for automation in ["auto-node", "auto-ci"] {
+        let wait = runtime.snapshot.ui_state.waits.of_automation(automation);
+        assert_eq!(
+            wait.map(|wait| wait.until_unix_ms),
+            Some(crate::waits::NO_DEADLINE),
+            "{automation}"
+        );
+    }
+
+    runtime.note_mission_pulls(node, &checked(77, "a1", PullRequestChecks::Passing, &[]));
+    assert!(
+        runtime
+            .snapshot
+            .ui_state
+            .waits
+            .of_automation("auto-ci")
+            .is_some(),
+        "the head whose CI end already woke it is passed over"
+    );
+    runtime.note_mission_pulls(
+        node,
+        &checked(77, "b2", PullRequestChecks::Failed, &["lint"]),
+    );
+    assert!(
+        runtime
+            .snapshot
+            .ui_state
+            .waits
+            .of_automation("auto-ci")
+            .is_none()
+    );
+
+    runtime.note_mission_pulls(
+        node,
+        &github(
+            vec![pull(1232, "a1", PullRequestBadge::Merged, None)],
+            false,
+        ),
+    );
+    assert_eq!(node_view(&runtime, "wait").status, NodeStatus::Done);
+    assert!(
+        runtime
+            .snapshot
+            .ui_state
+            .waits
+            .of_automation("auto-node")
+            .is_none()
+    );
+
+    let met: Vec<(String, &str, Option<String>)> = runtime
+        .automation_waits_met()
+        .iter()
+        .map(|(id, woke)| (id.clone(), woke.outcome.key(), woke.head.clone()))
+        .collect();
+    assert_eq!(
+        met,
+        [
+            ("auto-ci".to_owned(), "ci_failed", Some("b2".to_owned())),
+            ("auto-node".to_owned(), "node_done", None),
+        ]
+    );
+    assert!(
+        runtime.snapshot.ui_state.waits.waits.is_empty(),
+        "an automation's ended wait is not kept for a notice"
+    );
+    assert!(runtime.wait_cells(None).is_empty(), "no agent is told");
 }

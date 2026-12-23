@@ -32,6 +32,11 @@ html[data-phone-demo] .phone-safe-top {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
+/* A bottom sheet as long as its list: it stops a finger's height under the top inset, so the dim above it is always there to press it closed. */
+.phone-sheet-list {
+  max-height: calc(100% - env(safe-area-inset-top) - var(--size-touch-target));
+}
+
 /*
  * The browser scanner's frame, where the app's scanner draws it (HideScannerPlugin.swift): a square of the screen's width less
  * 96 points, at most 240, centred at 44% of the height, with the camera around it dimmed.

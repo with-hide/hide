@@ -400,13 +400,10 @@
         }
       },
       "five_hour": {
-        "support": "unsupported",
+        "support": "supported",
         "detail": {
-          "kind": {
-            "kind": "no_such_data"
-          },
-          "reason": "The agent has no independent subscription window.",
-          "would_change": "The agent exposes its own subscription limits."
+          "type": "limit",
+          "source": "antigravity_usage"
         }
       },
       "models": {

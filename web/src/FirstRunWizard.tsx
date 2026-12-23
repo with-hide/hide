@@ -18,7 +18,7 @@ import type { TFunction } from "i18next";
 import type { Actions } from "./actions";
 import { AddProjectViews } from "./AddProjectDialog";
 import { AgentUpdateCommand } from "./AgentUpdate";
-import { agentLogo, monogram } from "./agentLogos";
+import { agentLogo } from "./agentLogos";
 import { selection, tileSwitchable } from "./agentOnboardingRules";
 import { Note, Status } from "./components/settings-rows";
 import { Button } from "./components/ui/button";
@@ -367,12 +367,13 @@ function AgentTile({ agent, on, status, disabled, onToggle }: { agent: KitAgent;
     );
   const body: ReactNode = (
     <>
-      <span className={cn("flex size-(--size-agent-logo) shrink-0 items-center justify-center overflow-hidden rounded-md bg-(--logo-plate)", dim)} aria-hidden="true">
+      {/* The row-size AgentLogo stops at --size-icon-lg, so the tile draws its larger mark here: the logo, else the neutral `>_` (design 10). */}
+      <span className={cn("flex size-(--size-agent-logo) shrink-0 items-center justify-center overflow-hidden rounded-md", logo ? "bg-(--logo-plate)" : "bg-secondary", dim)} aria-hidden="true">
         {logo ? (
           <img src={logo} alt="" className="size-full object-contain p-xs" data-agent-logo={agent.id} />
         ) : (
-          <span className="font-mono text-body font-semibold text-muted-foreground" data-agent-monogram={agent.id}>
-            {monogram(agent.label)}
+          <span className="font-mono text-body text-subtle-foreground" data-agent-mark="neutral">
+            {">_"}
           </span>
         )}
       </span>

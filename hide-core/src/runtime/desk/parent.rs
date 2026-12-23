@@ -82,7 +82,8 @@ pub(super) struct Parent {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Owed {
     id: String,
-    kind: String,
+    wakes: bool,
+    from_conversation: bool,
     at_ms: u64,
     from: String,
     /// Its sender waits for an answer (a `request` or a `block`).
@@ -105,14 +106,6 @@ fn first_line(text: &str) -> String {
         .chars()
         .take(LINE_CHARS)
         .collect()
-}
-
-impl Owed {
-    /// A progress letter never wakes a thread; it is read with the next
-    /// turn that starts for another reason (B16).
-    fn wakes(&self) -> bool {
-        self.kind != "progress"
-    }
 }
 
 /// One ask of a root of a thread's work.
@@ -177,6 +170,7 @@ pub(super) struct Fold {
 /// intake, and its end lines, marked read.
 #[derive(Default)]
 pub(in crate::runtime) struct Read {
+    pub(super) results: Vec<u64>,
     pub(super) letters: Vec<String>,
     pub(super) ends: Vec<(String, u64)>,
     asks: Vec<(String, u64)>,
@@ -393,7 +387,15 @@ impl Runtime {
             };
             let owed = || Owed {
                 id: letter.id.clone(),
-                kind: letter.kind.clone(),
+                from_conversation: letter
+                    .sender
+                    .desk_thread_on(node)
+                    .is_some_and(|n| self.desk.threads.exempt(n)),
+                // Replies to a conversation's instructions are background
+                // context. Only the result receipt can call the room back.
+                wakes: letter.kind != "progress"
+                    && !(letter.sender.desk_thread_on(node).is_some()
+                        && self.desk.threads.exempt(thread)),
                 at_ms: letter.created_at_unix_ms,
                 from: letter.sender.pane_id.clone(),
                 waiting: letter.waiting_answer,
@@ -993,15 +995,16 @@ impl Runtime {
         let parent = &self.desk.parent;
         let told = parent.told.get(&line.number);
         let letter = parent.letters.get(&line.number).is_some_and(|letters| {
-            letters.iter().any(|owed| {
-                owed.wakes() && told.is_none_or(|told| !told.letters.contains(&owed.id))
-            })
+            letters
+                .iter()
+                .any(|owed| owed.wakes && told.is_none_or(|told| !told.letters.contains(&owed.id)))
         });
-        // While the thread's own question about a session waits for the
-        // operator, that session's prompt is what it asked about: it wakes
-        // the thread no more, after a restart too, until the answer.
-        let asked = line.ask.as_ref().and_then(|ask| ask.pane());
+        // While a question of the thread's own about a session waits for
+        // the operator, that session's prompt is what it asked about: it
+        // wakes the thread no more, after a restart too, until the answer.
+        let asked: Vec<&str> = line.waiting_asks().filter_map(|ask| ask.pane()).collect();
         letter
+            || self.desk_has_results(line)
             || self.desk_ends_owed(line.number)
             || parent.mission_owed.get(&line.number).is_some_and(|inputs| {
                 inputs
@@ -1011,7 +1014,7 @@ impl Runtime {
             || parent.asks.get(&line.number).is_some_and(|asks| {
                 asks.iter().any(|ask| {
                     !ask.human
-                        && asked != Some(ask.pane_id.as_str())
+                        && !asked.contains(&ask.pane_id.as_str())
                         && told.is_none_or(|told| !told.asks.contains_key(&ask.key))
                 })
             })
@@ -1031,7 +1034,16 @@ impl Runtime {
     pub(super) fn desk_goes(&self, line: &ThreadLine) -> bool {
         // Keep unplaced messages and letters in their owners while a
         // stalled archive is full. A turn already admitted can finish.
+        // Another agent chosen for the next turn whose account refused its
+        // sign-in holds the line for it, as the line's own refusal does
+        // (mission-163 review S3).
+        let switch_held = line.switch.as_ref().is_some_and(|switch| {
+            switch
+                .agent
+                .is_some_and(|agent| self.desk_login_blocked(agent, switch.profile.as_deref()))
+        });
         !self.desk.threads.history_full(line.number)
+            && !switch_held
             && (line.can_go() || (self.desk_owes(line) && self.desk_thread_can_move(line)))
     }
 
@@ -1065,13 +1077,13 @@ impl Runtime {
     }
 
     /// The call of thread `line`'s sessions that stands in its 내 차례 until
-    /// answered, read or not (B17, B19, B45): a person's step one of them
-    /// waits on, at once; any of their asks or a letter that wakes it while
-    /// the thread cannot move; and, at rest, an ask its turns read that Hide
-    /// AI did not read as a question, or a letter still unanswered. None
+    /// answered or folded, read or not (B17, B19, B45): a person's step one of
+    /// them waits on, at once; any of their asks or a letter that wakes it
+    /// while the thread cannot move; and, at rest, an ask its turns read that
+    /// Hide AI did not read as a question, or a letter still unanswered. None
     /// while a turn runs, the thread waits for a seat or owes a read, since
-    /// it will answer then. A question Hide AI read is the thread's to hold
-    /// ([`Self::desk_session_question`]).
+    /// it will answer then, and never one the operator folded. A question Hide
+    /// AI read is the thread's to hold ([`Self::desk_session_question`]).
     pub(super) fn desk_session_call(
         &self,
         line: &ThreadLine,
@@ -1080,7 +1092,10 @@ impl Runtime {
         let parent = &self.desk.parent;
         let number = line.number;
         let asks = parent.asks.get(&number).map(Vec::as_slice).unwrap_or(&[]);
-        if let Some(ask) = asks.iter().find(|ask| ask.human) {
+        if let Some(ask) = asks
+            .iter()
+            .find(|ask| ask.human && !line.folds(ask.since_ms))
+        {
             return Some(SessionCall::ask(ask, true));
         }
         let letters = parent
@@ -1089,12 +1104,12 @@ impl Runtime {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         if !self.desk_thread_can_move(line) {
-            if let Some(ask) = asks.first() {
+            if let Some(ask) = asks.iter().find(|ask| !line.folds(ask.since_ms)) {
                 return Some(SessionCall::ask(ask, true));
             }
             return letters
                 .iter()
-                .find(|owed| owed.wakes())
+                .find(|owed| owed.wakes && !line.folds(owed.at_ms))
                 .map(|owed| SessionCall::letter(owed, true));
         }
         if !self.desk_rests_for_sessions(line, facts) {
@@ -1102,7 +1117,9 @@ impl Runtime {
         }
         let told = parent.told.get(&number);
         if let Some(ask) = asks.iter().find(|ask| {
-            !ask.read_by_ai && told.is_some_and(|told| told.asks.contains_key(&ask.key))
+            !ask.read_by_ai
+                && !line.folds(ask.since_ms)
+                && told.is_some_and(|told| told.asks.contains_key(&ask.key))
         }) {
             return Some(SessionCall::ask(ask, false));
         }
@@ -1110,14 +1127,20 @@ impl Runtime {
         // took its confirmation yet, so a confirmation that failed never
         // hides it from the operator.
         let handed = letters.iter().filter(|owed| {
-            owed.waiting && told.is_some_and(|told| told.letters.contains(&owed.id))
+            owed.waiting
+                && !line.folds(owed.at_ms)
+                && told.is_some_and(|told| told.letters.contains(&owed.id))
         });
         parent
             .unanswered
             .get(&number)
             .into_iter()
             .flatten()
+            .filter(|owed| !line.folds(owed.at_ms))
             .chain(handed)
+            // A conversation request is answered by the result receipt,
+            // never by asking the operator for a reply to the bot itself.
+            .filter(|owed| !owed.from_conversation)
             .min_by_key(|owed| owed.at_ms)
             .map(|owed| SessionCall::letter(owed, false))
     }
@@ -1154,14 +1177,22 @@ impl Runtime {
         first
     }
 
-    /// Whether an ask of thread `number`'s sessions named after `since_ms`
-    /// still stands, so a fold of it is no finished one.
+    /// Whether an ask or letter of thread `number`'s sessions named after
+    /// `since_ms` still stands, so a fold of it is no finished one.
     pub(super) fn desk_session_ask_stands(&self, number: u64, since_ms: u64) -> bool {
-        self.desk
-            .parent
+        let parent = &self.desk.parent;
+        parent
             .asks
             .get(&number)
             .is_some_and(|asks| asks.iter().any(|ask| ask.since_ms == since_ms))
+            || parent
+                .letters
+                .get(&number)
+                .is_some_and(|letters| letters.iter().any(|owed| owed.at_ms == since_ms))
+            || parent
+                .unanswered
+                .get(&number)
+                .is_some_and(|letters| letters.iter().any(|owed| owed.at_ms == since_ms))
     }
 
     /// The line `call` gives the thread's Needs You row: who asks and what.
@@ -1200,6 +1231,7 @@ impl Runtime {
     /// for the first time joins the conversation as its sender's line. None
     /// when it owes nothing.
     pub(super) fn desk_fold(&mut self, number: u64) -> Option<Fold> {
+        let (results, reporting) = self.desk_take_results(number);
         let parent = &self.desk.parent;
         let letters_open = parent.letters.contains_key(&number);
         let asks: Vec<SessionAsk> = parent
@@ -1222,10 +1254,15 @@ impl Runtime {
         } else {
             Vec::new()
         };
-        if !letters_open && asks.is_empty() && ends.is_empty() && missions.is_empty() {
+        if results.is_empty()
+            && !letters_open
+            && asks.is_empty()
+            && ends.is_empty()
+            && missions.is_empty()
+        {
             return None;
         }
-        let mut text = String::new();
+        let mut text = results;
         let mut letters = Vec::new();
         if letters_open && let Ok(ledger) = self.delivery_state() {
             let thread = Actor::desk_thread(number, self.node.as_str());
@@ -1244,10 +1281,22 @@ impl Runtime {
             intake.ids.truncate(LETTERS_PER_TURN);
             if !intake.ids.is_empty() {
                 text.push_str(
-                    "Letters from your sessions. Answer a question with \
+                    "Incoming letters. Answer a question with \
                      `hide letter reply <id> --intent <key> --body <text>`:\n",
                 );
                 text.push_str(intake.context.trim_start_matches('\n'));
+                let request = ledger.letters.iter().any(|letter| {
+                    letter.kind == "request"
+                        && intake.ids.contains(&letter.id)
+                        && letter
+                            .sender
+                            .desk_thread_on(self.node.as_str())
+                            .is_some_and(|room| self.desk.threads.exempt(room))
+                });
+                if request && let Some(line) = self.desk.threads.line_mut(number) {
+                    line.reporting = true;
+                    text.push_str("\nThis is work requested in the conversation. Give the result as your final answer here. Hide returns it automatically.\n");
+                }
                 self.desk_letter_lines(number, &ledger, &intake.ids);
                 letters = intake.ids;
             }
@@ -1285,6 +1334,7 @@ impl Runtime {
         Some(Fold {
             text,
             read: Read {
+                results: reporting,
                 letters,
                 ends: ends
                     .into_iter()
@@ -1313,6 +1363,7 @@ impl Runtime {
                     .iter()
                     .find(|agent| agent.actor.same_identity(&letter.sender));
                 DeskItem::Letter {
+                    thread: letter.sender.desk_thread_number(),
                     id: 0,
                     agent_id: sender.map(|agent| agent.id.clone()).unwrap_or_default(),
                     pane_id: letter.sender.pane_id.clone(),
@@ -1509,6 +1560,24 @@ impl Runtime {
                 (self.desk_owes(line) && self.desk_thread_can_move(line))
                     || line.ends.to_draw()
                     || !line.answers_to_draw.is_empty()
+                    || self.automation_wakes(line.number)
+                    // A thread that owes its guest or its room's bot words,
+                    // and a guest's seat its thread owes them to (PRD
+                    // bot-to-bot-talk 3).
+                    || super::talk::owes(line)
+                    || line.host_here().and_then(|host| self.desk.threads.line(host)).is_some_and(super::talk::owes)
+                    // A hidden seat whose waiting messages are refused, or
+                    // stopped, by its calling device.
+                    || line.asked.is_some() && line.queued > 0
+                    // One a bot of another device leaves, which it says.
+                    || self.desk_away_leaves(line)
+                    // A thread whose guest's seat has words waiting, which
+                    // its reply or its refusal joins.
+                    || line
+                        .guest
+                        .as_ref()
+                        .and_then(|guest| self.desk.threads.line(guest.line))
+                        .is_some_and(|seat| seat.queued > 0 || seat.line_since_ms.is_some())
             })
             .map(|line| line.number)
             .collect();
@@ -1534,9 +1603,15 @@ impl Runtime {
         }
     }
 
+    /// Whether a thread's words are asked for and not here yet.
+    #[cfg(test)]
+    pub(super) fn desk_reads_a_body(&self) -> bool {
+        !self.desk.parent.loading.is_empty()
+    }
+
     /// A body read for the letters its thread is owed joins it, and the
     /// dispatch runs again.
-    fn desk_owed_body_read(
+    pub(super) fn desk_owed_body_read(
         &mut self,
         number: u64,
         body: Result<Option<crate::desk::thread_store::ThreadBody>, String>,
@@ -1545,12 +1620,25 @@ impl Runtime {
         if self.desk.threads.body(number).is_some() {
             return false;
         }
+        let unread = body.is_err();
         let read = super::DeskBodyRead {
             thread: number,
             body,
         };
         if self.desk_thread_read_in(Some(read)).is_none() {
-            return false;
+            // Its runs cannot be followed: they end rather than have it read
+            // again at every look of the clock.
+            return unread && self.automations_thread_unread(number);
+        }
+        // What waited for its words to go to another device goes now.
+        if self
+            .desk
+            .threads
+            .line(number)
+            .is_some_and(|line| !line.away.is_empty() || line.asked.is_some())
+        {
+            self.desk_away_over();
+            self.desk_peers_wake();
         }
         let changed = self.desk_dispatch();
         if changed {
@@ -1562,6 +1650,7 @@ impl Runtime {
             && !self.desk_goes(line)
             && self.desk.threads.body(number).is_some()
             && !self.desk.parent.told.contains_key(&number)
+            && !self.automation_wakes(number)
         {
             self.desk.threads.drop_body(number);
         }
@@ -1722,7 +1811,7 @@ pub(super) mod tests {
     use crate::delivery::ledger::Ledger;
     use crate::desk::AdapterId;
     use crate::desk::thread_store::ThreadStopped;
-    use crate::model::{DeskThreadAskKind, DeskThreadState};
+    use crate::model::{DeskAgentState, DeskThreadAskKind, DeskThreadState};
 
     const NODE: &str = "test-node";
     pub(in crate::runtime::desk) const CHILD_PANE: &str = "w1:p2";
@@ -2114,10 +2203,22 @@ pub(super) mod tests {
 
         /// The texts sent to seats since the last read, each with its tag.
         pub(in crate::runtime::desk) fn sends(&self) -> Vec<(u64, String)> {
+            self.sent_to()
+                .into_iter()
+                .map(|(tag, _, text)| (tag, text))
+                .collect()
+        }
+
+        /// [`Bot::sends`] with the agent each went to.
+        pub(in crate::runtime::desk) fn sent_to(
+            &self,
+        ) -> Vec<(u64, crate::desk::AdapterId, String)> {
             self.received
                 .try_iter()
                 .filter_map(|order| match order {
-                    Order::Seat(_, SeatOrder::Send(send)) => Some((send.tag, send.text)),
+                    Order::Seat(_, SeatOrder::Send(send)) => {
+                        Some((send.tag, send.adapter, send.text))
+                    }
                     _ => None,
                 })
                 .collect()
@@ -2587,6 +2688,67 @@ pub(super) mod tests {
         assert!(bot.sends().is_empty());
     }
 
+    /// Mission-163, c3: a thread that conducts a session on a connected
+    /// device reads that session's letters once each across a change of its
+    /// agent: the one before on the old agent, the one after on the new,
+    /// neither again, and the device session stays the thread's child.
+    #[test]
+    fn thread_conductor_reads_its_remote_childs_letters_once_each_across_a_switch() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        conducting(&mut bot);
+        let origin = bot.ledger.agents[0].id.clone();
+        let child = Child {
+            machine: "mini",
+            pane: "w1:p4",
+            session: "remote",
+        };
+        spawn(
+            &mut bot.ledger,
+            &bot.thread,
+            &origin,
+            true,
+            None,
+            "port",
+            child,
+        )
+        .unwrap();
+        bot.child = pane_on("mini", "w1:p4", "remote");
+        bot.child.name = "child-port".into();
+        crate::runtime::delivery::tests::show_rows(&mut bot.runtime, Some("mini"), Vec::new());
+        bot.install();
+        assert!(bot.sends().is_empty());
+        bot.letter("report", "first report from the device");
+        let sent = bot.sent_to();
+        assert_eq!(sent.len(), 1);
+        let (tag, agent, text) = &sent[0];
+        assert_eq!(*agent, crate::desk::AdapterId::CLAUDE);
+        assert!(text.contains("first report from the device"));
+        ended(&mut bot.runtime, 0, *tag);
+        bot.runtime
+            .test_thread_switch(1, crate::desk::AdapterId::PI);
+        bot.install();
+        assert!(
+            bot.sends().is_empty(),
+            "nothing is read again for the switch"
+        );
+        bot.letter("report", "second report from the device");
+        let sent = bot.sent_to();
+        assert_eq!(sent.len(), 1);
+        let (_, agent, text) = &sent[0];
+        assert_eq!(*agent, crate::desk::AdapterId::PI);
+        assert!(text.contains("second report from the device"));
+        assert!(!text.contains("first report from the device"));
+        assert!(
+            bot.ledger
+                .agents
+                .iter()
+                .any(|agent| agent.machine == "mini"
+                    && agent.parent.as_deref() == Some(origin.as_str())),
+            "the device session stays the thread's child"
+        );
+    }
+
     #[test]
     fn thread_conductor_wakes_for_a_stored_close_when_the_ledger_becomes_available() {
         let root = tempfile::tempdir().unwrap();
@@ -2801,6 +2963,30 @@ pub(super) mod tests {
         assert!(bot.sends().is_empty(), "a letter read wakes no second turn");
     }
 
+    /// A letter wakes a thread whose agent's adapter an update left out of
+    /// place: the turn it owes fetches the adapter, and goes once it is there.
+    #[test]
+    fn a_letter_to_a_thread_without_its_adapter_fetches_it_and_is_read_after() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let agent = AdapterId::CLAUDE;
+        let look = |bot: &mut Bot, state| {
+            bot.runtime
+                .desk_report(Report::Availability(vec![(agent, state, None)]));
+        };
+        look(&mut bot, DeskAgentState::NotFetched);
+        assert!(bot.received.try_iter().next().is_none(), "nothing is owed");
+
+        bot.letter("request", "which branch?");
+        let orders: Vec<_> = bot.received.try_iter().collect();
+        assert!(
+            matches!(orders[..], [Order::Install { adapter, .. }] if adapter == agent),
+            "the fetch and no turn"
+        );
+        look(&mut bot, DeskAgentState::Ready);
+        assert_eq!(bot.sends().len(), 1);
+    }
+
     /// B16: a progress letter wakes nothing; the next turn that starts for
     /// another reason reads it.
     #[test]
@@ -2966,8 +3152,8 @@ pub(super) mod tests {
 
     /// with-hide/hide#3838: a thread that asks shows, over its box, what it
     /// asks. Resting with its session's prompt open, its 내 차례 line and
-    /// its `확인할 것` are the same ask, which `×` does not fold, since only
-    /// its answer ends it; answered, the dot and the tray go together.
+    /// its `확인할 것` are the same ask, which `×` can fold; answered, the dot
+    /// and the tray go together.
     #[test]
     fn a_thread_asking_for_its_sessions_prompt_shows_that_prompt_over_its_box() {
         let root = tempfile::tempdir().unwrap();
@@ -2992,12 +3178,96 @@ pub(super) mod tests {
             "in its row's own words: {line:?}"
         );
         let page = super::super::tests::page(&bot.runtime);
+        let over = |bot: &Bot| {
+            let section = bot.runtime.snapshot.desk_threads.as_deref().unwrap();
+            section.bots[0].checks.clone()
+        };
+        let [check] = over(&bot).try_into().expect("over the main box too");
+        assert_eq!((&check.id, check.folds), (&line.id, true));
+        assert!(
+            matches!(&check.what, crate::model::DeskCheckKind::Session { line, .. } if line == "Pick the signing key"),
+            "{check:?}"
+        );
         assert_eq!(page.question, Some(line), "the tray shows the line");
-        assert!(!page.question_folds, "a session's call is never folded");
+        assert!(page.question_folds, "a session's call can be folded");
 
         bot.row(|row| row.set_activity("working"));
         assert_ne!(bot.state(), DeskThreadState::Asking);
         assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+        assert!(over(&bot).is_empty());
+    }
+
+    /// Folding a session's call (`desk_ask_fold` `dismissed`) takes it out of
+    /// 내 차례, 쉬는 중 and the tray so the thread rests without answering the
+    /// session; `open` brings it back, and a newer ask from the session still
+    /// comes to 내 차례.
+    #[test]
+    fn a_session_call_folds_and_reopens_without_answering_the_session() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(|row| {
+            asking(row);
+            row.detail = Some("Update profile link before posting".into());
+        });
+        let (tag, _) = bot.sends().pop().expect("woke");
+        ended(&mut bot.runtime, 0, tag);
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        let id = super::super::tests::page(&bot.runtime)
+            .question
+            .expect("session call")
+            .id;
+
+        assert!(super::super::tests::event(
+            &mut bot.runtime,
+            "desk_ask_fold",
+            json!({"id": id, "status": "dismissed"}),
+        ));
+        assert!(bot.asks().is_empty(), "left 내 차례");
+        assert!(
+            bot.runtime
+                .snapshot
+                .desk_threads
+                .as_deref()
+                .is_none_or(|section| section.resting.is_empty()),
+            "left 쉬는 중"
+        );
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+        assert_eq!(bot.state(), DeskThreadState::Done);
+        assert!(bot.sends().is_empty(), "nothing sent to the thread");
+
+        assert!(super::super::tests::event(
+            &mut bot.runtime,
+            "desk_ask_fold",
+            json!({"id": id, "status": "open"}),
+        ));
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        assert_eq!(
+            super::super::tests::page(&bot.runtime)
+                .question
+                .map(|ask| ask.id),
+            Some(id.clone())
+        );
+
+        assert!(super::super::tests::event(
+            &mut bot.runtime,
+            "desk_ask_fold",
+            json!({"id": id, "status": "dismissed"}),
+        ));
+        assert!(bot.asks().is_empty());
+
+        bot.row(|row| {
+            asking(row);
+            row.changed_at_unix_ms = Some(99);
+            row.detail = Some("Second question".into());
+        });
+        let (tag, _) = bot.sends().pop().expect("new ask wakes the thread");
+        ended(&mut bot.runtime, 0, tag);
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        assert!(
+            matches!(bot.asks().as_slice(), [DeskThreadAskKind::Session { line, .. }] if line == "Second question"),
+            "{:?}",
+            bot.asks()
+        );
     }
 
     /// with-hide/hide#3841: a thread whose session stopped on a screen only
@@ -4265,6 +4535,65 @@ pub(super) mod tests {
     /// once and wakes the resting thread, which reads it with the note a pane
     /// parent gets; another read changes nothing, and once a turn that read
     /// it ended done the line wakes nothing, after a restart too (c3).
+    #[test]
+    fn a_result_waits_for_the_child_end_and_the_threads_final_words() {
+        use super::super::thread_call::tests::call;
+        use super::super::threads::SpawnedFacts;
+        use crate::model::TurnEnd;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        let child = bot.child.clone();
+        call(
+            &mut bot.runtime,
+            json!({"send":{"source":"conversation","text":"hello"}}),
+        )
+        .unwrap();
+        let room = sent(&bot.received);
+        let seat = bot.runtime.desk.seats.of(room.thread).unwrap();
+        ended(&mut bot.runtime, seat, room.tag);
+        assert!(say(&mut bot.runtime, json!({"text":"edit it"})));
+        let job = sent(&bot.received);
+        assert_eq!(job.thread, 1);
+        bot.runtime.desk.threads.line_mut(1).unwrap().reporting = true;
+        bot.runtime.test_seat_report(SeatReport::Text {
+            tag: job.tag,
+            text: "started a session".into(),
+        });
+        ended(&mut bot.runtime, 0, job.tag);
+        bot.runtime.desk.threads.read_spawned(
+            [(
+                1,
+                SpawnedFacts {
+                    open: true,
+                    working: true,
+                    cancelled: 0,
+                },
+            )]
+            .into(),
+        );
+        bot.runtime.compose_desk_threads();
+        assert_eq!(bot.state(), DeskThreadState::Working);
+        assert!(!bot.runtime.tick_desk_results(u64::MAX));
+        bot.runtime.desk.threads.read_spawned(Default::default());
+        bot.runtime.compose_desk_threads();
+        assert!(!bot.runtime.tick_desk_results(crate::links::now_ms()));
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        let reply = sent(&bot.received);
+        assert_eq!(reply.thread, 1);
+        assert!(!bot.runtime.tick_desk_results(u64::MAX));
+        bot.runtime.test_seat_report(SeatReport::Text {
+            tag: reply.tag,
+            text: "fixed".into(),
+        });
+        ended(&mut bot.runtime, 0, reply.tag);
+        assert!(bot.runtime.tick_desk_results(u64::MAX));
+        let result = sent(&bot.received);
+        assert_eq!(result.thread, room.thread);
+        assert!(result.text.contains("[Result #1] fixed"), "{}", result.text);
+        assert!(!result.text.contains("[Result #1] started"));
+        assert!(!bot.runtime.tick_desk_results(u64::MAX));
+    }
+
     #[test]
     fn a_session_that_ends_without_a_letter_leaves_one_line_and_wakes_its_resting_thread() {
         use crate::model::{SessionEnd, TurnEnd};

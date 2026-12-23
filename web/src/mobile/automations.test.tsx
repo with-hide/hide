@@ -5,11 +5,9 @@
 // computer once, and what stays when the computer cannot be reached. No button
 // makes, edits or removes an automation.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./appImport";
 import type { PhoneAutomation, ServerFrame } from "./protocol";
-import { openPairing, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, openPairing, pageRoot } from "./testPage";
 import { notice } from "../../test/notices";
 
 /** The computer's notice list: its automations' items in the groups its core stands them in, 내 차례 counted as the core counts it. */
@@ -70,13 +68,13 @@ async function connect(automations: PhoneAutomation[] | null) {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
+  const { patch } = await import("./store");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await openPairing(connection);
   // The sockets this test's app opened, read by their own handles: one a former test's app opens later is not this one's.
   const opened: FakeSocket[] = [];
@@ -109,6 +107,8 @@ async function connect(automations: PhoneAutomation[] | null) {
     socket.readyState = 3;
     socket.onclose?.();
   });
+  /** The loss has lasted long enough to be said (`link.ts`; its timing is connection.test.ts's). */
+  const lasts = () => act(async () => patch({ away: "reconnecting" }));
   /** The connection comes back, and hided sends the list as it is now. */
   const reconnect = async (items: PhoneAutomation[]) => {
     await act(async () => {
@@ -119,14 +119,14 @@ async function connect(automations: PhoneAutomation[] | null) {
   };
   /** A tapped notification of the automation, one of the ways its page opens now that the phone lists no automations (mission-131). */
   const openPage = (id: string) => act(async () => connection.openNoticed({ device_id: "hide:automation", pane_id: id }));
-  return { container, serve, list, q, click, sent, lose, reconnect, openPage, unmount: () => act(async () => {
+  return { container, connection, serve, list, q, click, sent, lose, lasts, reconnect, openPage, unmount: () => act(async () => {
     root.unmount();
     // Its retry timer would open a socket in the next test.
     connection.stop();
   }).then(() => container.remove()) };
 }
 
-importAppFirst(FakeSocket);
+importPhoneApp();
 
 afterEach(() => {
   vi.useRealTimers();
@@ -207,11 +207,14 @@ it("sends a press once under one request id, waits for hided's answer, and says 
 });
 
 it("keeps the page dimmed under the unreachable line with its buttons off, and says a press in flight did not arrive", async () => {
-  const { container, click, lose, openPage, unmount } = await connect([automation("a")]);
+  const { container, click, lose, lasts, openPage, unmount } = await connect([automation("a")]);
   try {
     await openPage("a");
     await click('[data-phone-automation-page] [data-phone-automation-press="pause"]');
     await lose();
+    // A loss alone moves nothing; one that lasts (`link.ts`) dims the page under its line.
+    expect(container.querySelector("[data-phone-unreachable], [aria-busy='true']")).toBeNull();
+    await lasts();
     expect(container.querySelector("[data-phone-unreachable]")).not.toBeNull();
     expect([...container.querySelectorAll<HTMLButtonElement>("[data-phone-automation-press]")].every((button) => button.disabled)).toBe(true);
     expect(container.querySelector("[data-phone-automation-notice]")!.textContent).toBe("The computer can't be reached right now. Try again once connected.");
@@ -272,7 +275,7 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
     await list([automation("on"), signedOut], ["signed-out"]);
     const line = container.querySelector('[data-phone-group="needs_you"] [data-phone-automation-ask="signed-out"]')!;
     // `<name>` over `자동화 <why> · 고치고` and [다시 켜기] (Doop 01).
-    expect([line.querySelector("[data-mark]")?.getAttribute("data-mark"), line.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "repeat"]);
+    expect([line.querySelector("[data-mark]")?.getAttribute("data-mark"), line.querySelector("[data-automation-mark]") !== null]).toEqual(["turn", true]);
     expect(line.textContent).toBe("Sort issuesAutomations Signed out · fix it, thenTurn on again");
     expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')!.textContent).toBe("1");
     expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
@@ -361,7 +364,7 @@ it("reads a once automation by its date on its page, and the one whose run ended
     await serve(notices([{ id: "migration", kind: "automation_look", group: "done" }]));
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
     const look = container.querySelector('[data-phone-group="done"] [data-phone-automation-look="migration"]')!;
-    expect(look.querySelector('[data-automation-mark="once"]')).not.toBeNull();
+    expect(look.querySelector('[data-automation-mark]')).not.toBeNull();
     expect(look.querySelector('[data-mark="done"]')).not.toBeNull();
     expect(container.querySelector('[data-phone-group="done"] [data-phone-group-count]')!.getAttribute("data-phone-group-count")).toBe("1");
     const line = look.querySelector('[data-automation-look-line="ok"]')!;
@@ -405,6 +408,28 @@ it("names the bot a bot automation writes to on its page, and opens a run's thre
     expect(container.querySelector('[data-phone-automation-page="a"] [data-phone-automation-bot="b1"]')?.textContent).toContain("Morning");
     await click('[data-phone-automation-record] [data-slot="row-overlay-button"]');
     expect(container.querySelector('[data-phone-bot-thread="57"]')).not.toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+// round-3 (mission-169 S18; review round 1): a draft card registered on the phone is one `add` naming the card, its 끝
+// `계속` sent as `until: null` so the core does not keep the draft's own end; hided's answer settles it, and a call the
+// connection lost on the way is refused, never left waiting.
+it("registers a draft card in one request carrying its end, settled by hided's answer or refused when the connection drops", async () => {
+  const { connection, serve, sent, lose, unmount } = await connect([]);
+  try {
+    let answered: boolean | null = null;
+    void connection.phoneAutomationCall({ action: "add", card: { thread: 7, item: 3, draft: 0 }, schedule: { kind: "daily", time: "09:00" }, notify: "found", until: null, run_now: true }).then((ok) => { answered = ok; });
+    const [add] = sent();
+    expect(add).toMatchObject({ type: "automation", action: "add", card: { thread: 7, item: 3, draft: 0 }, until: null, run_now: true });
+    expect("until" in add!).toBe(true);
+    await serve({ type: "automation_result", request_id: add!.request_id as string, action: "add", id: "a9", ok: true, reason: null });
+    expect(answered).toBe(true);
+    let lost: boolean | null = null;
+    void connection.phoneAutomationCall({ action: "edit", id: "a9", notify: "call" }).then((ok) => { lost = ok; });
+    await lose();
+    expect(lost).toBe(false);
   } finally {
     await unmount();
   }

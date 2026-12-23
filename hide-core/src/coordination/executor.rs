@@ -919,6 +919,7 @@ pub(crate) fn registration(
         project,
         actor: native.actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: native.terminal_id,
         forked: false,
         successor: None,
@@ -1112,10 +1113,9 @@ fn adopt(
     };
     let heir = if facts.already_registered {
         None
-    } else if let Some(record) = facts.caller_record {
-        Some(Box::new(record))
     } else {
-        // Avoid querying the engine on clear eligibility refusals.
+        // Avoid querying the engine on clear eligibility refusals; fallback
+        // covers calls made before session sync has observed the caller's session.
         let ledger = state(client)?;
         super::check_adopt(&ledger, actor, &id, facts.mission_role, facts.same_project)?;
         Some(Box::new(build_own_record(
@@ -1234,18 +1234,13 @@ fn own_registration(
         .ok_or_else(|| "parent_unavailable".into())
 }
 
-/// Registers a code-owned identity, a Factory's or Hide's own, as the
-/// parent or origin of the agents it starts (D-14); converges on the
-/// existing record.
-pub(crate) fn register_code_owned(
-    client: &Client,
-    authority: &Authority,
-    actor: &Actor,
-) -> Result<String, String> {
+/// The registration record for a code-owned identity (`Actor::code_owned`),
+/// shared by `register_code_owned` and local Hide Bot thread letters.
+pub(crate) fn code_owned_record(actor: &Actor, caller: &str) -> Result<AgentRecord, String> {
     if !actor.code_owned() {
         return Err("reserved_name".into());
     }
-    let record = AgentRecord {
+    Ok(AgentRecord {
         id: String::new(),
         name: Some(actor.name.clone()),
         machine: actor.device_id.clone(),
@@ -1256,7 +1251,7 @@ pub(crate) fn register_code_owned(
         // connection id and its address (`Actor::core_caller`), which stay
         // whatever the agent or its machine is called later.
         session: match actor.core_address() {
-            Some(_) => authority.caller.clone(),
+            Some(_) => caller.to_owned(),
             // Actor::operator binds its session to its stable screen id.
             None if actor.operator_owned() => actor.pane_id.clone(),
             None => actor.name.clone(),
@@ -1268,13 +1263,25 @@ pub(crate) fn register_code_owned(
         project: None,
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
         end: None,
         said_at: None,
         child_turn: None,
-    };
+    })
+}
+
+/// Registers a code-owned identity, a Factory's or Hide's own, as the
+/// parent or origin of the agents it starts (D-14); converges on the
+/// existing record.
+pub(crate) fn register_code_owned(
+    client: &Client,
+    authority: &Authority,
+    actor: &Actor,
+) -> Result<String, String> {
+    let record = code_owned_record(actor, &authority.caller)?;
     let registered = mutate(
         client,
         authority,
@@ -1490,20 +1497,25 @@ fn mission_folder(
     else {
         return Err("repository_unavailable".into());
     };
-    // PathFacts identifies the main worktree, not which clone occupies
-    // that path now. Read the current origin before using any previous id.
-    let worktrees: Option<hide_node_link::worktrees::RepositoryWorktrees> =
-        serde_json::from_value(read(Call::Worktrees {
-            path: main.clone(),
-            bases: Default::default(),
-            base_override: None,
-            remote_default: None,
-            reuse_unchanged: false,
-        })?)
-        .map_err(|_| "repository_unavailable")?;
-    let origin = worktrees
-        .and_then(|facts| facts.origin_url)
-        .map(|url| hide_node_link::catalog::without_credentials(&url));
+    // The origin as the config names it now, before any earlier id is used:
+    // another clone may occupy that path since. A node older than
+    // `PathFacts::origins` says it only with the repository's worktrees.
+    let origin = match facts.origins.get(&main) {
+        Some(origin) => origin.clone(),
+        None => serde_json::from_value::<Option<hide_node_link::worktrees::RepositoryWorktrees>>(
+            read(Call::Worktrees {
+                path: main.clone(),
+                bases: Default::default(),
+                base_override: None,
+                remote_default: None,
+                reuse_unchanged: true,
+                remeasure: Vec::new(),
+            })?,
+        )
+        .map_err(|_| "repository_unavailable")?
+        .and_then(|facts| facts.origin_url),
+    }
+    .map(|url| hide_node_link::catalog::without_credentials(&url));
     let known = client
         .runtime
         .upgrade()
@@ -1992,6 +2004,12 @@ fn spawn(
         }
     })?;
     let agent = agent.expect("an incomplete spawn has a launch choice");
+    let codex_daemon = crate::codex_launch::refresh_on_machine(
+        &client.runtime,
+        &child_device,
+        agent.kind(),
+        codex_daemon,
+    );
     // The start holds its profile from here, so a removal planned
     // meanwhile is refused, and one under way refuses it (B27).
     let agent = hold_start(client, &child_device, agent.with_choice(&reserved.launch))?;
@@ -4038,6 +4056,7 @@ mod tests {
                         origin: None,
                         project: None,
                         ended: false,
+                        ended_explicitly: false,
                         terminal_id: None,
                         forked: false,
                         successor: None,
@@ -4277,6 +4296,7 @@ mod tests {
                 origin: None,
                 project: None,
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,
@@ -4394,6 +4414,7 @@ mod tests {
                 project: Some("/fixture/topic".into()),
                 actor: child_actor.clone(),
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,

@@ -31,10 +31,10 @@ const RETRY_BACKOFF: [Duration; 3] = [
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct UsageActivity {
-    /// The agents' own figures are wanted now: a window shows them, or
+    /// The agents' own figures are wanted now: a window or a phone shows them, or
     /// Memory or the usage limit reads the weekly figure.
     pub window_visible: bool,
-    /// A window shows the usage, which alone makes a profile account's read
+    /// A window or a phone shows the usage, which alone makes a profile account's read
     /// (B23): Memory and the limit ask for the default account only.
     pub shown: bool,
     pub popover_open_generation: u64,
@@ -578,26 +578,39 @@ mod tests {
     #[test]
     fn schema_failure_drops_retained_values_while_transient_failure_keeps_recent_values() {
         let mut source = source();
-        source.failure = Some(Failure {
-            cause: Cause::Offline,
-            kind: "transport".into(),
-            status: None,
-            retry_after: None,
-        });
-        assert!(matches!(
-            source.project(2000),
-            Cell::Reading {
-                freshness: Freshness::Stale,
-                ..
-            }
-        ));
-        assert!(matches!(
-            source.project(STALE_LIMIT_MS + 1001),
-            Cell::Unavailable {
-                cause: Cause::Offline,
-                ..
-            }
-        ));
+        // What the node answers when the endpoint cannot be reached, and when
+        // `/usage`, asked because the endpoint read failed, is stopped at its
+        // own limit or fails.
+        for (failure, cause) in [
+            (
+                LimitFailure::new(FailureDisposition::Offline, "transport"),
+                Cause::Offline,
+            ),
+            (
+                LimitFailure::cli(hide_ai::UsageError::Timeout),
+                Cause::TimedOut,
+            ),
+            (
+                LimitFailure::cli(hide_ai::UsageError::Failed("usage_exit_1".into())),
+                Cause::Offline,
+            ),
+        ] {
+            source.failure = Some(Failure::from_node(failure));
+            assert!(matches!(
+                source.project(STALE_LIMIT_MS + 1000),
+                Cell::Reading {
+                    freshness: Freshness::Stale,
+                    ..
+                }
+            ));
+            assert_eq!(
+                source.project(STALE_LIMIT_MS + 1001),
+                Cell::Unavailable {
+                    cause,
+                    last_checked_at_ms: Some(2000),
+                }
+            );
+        }
         source.failure = Some(Failure::parse(Cause::FormatChanged));
         assert!(matches!(
             source.project(2000),

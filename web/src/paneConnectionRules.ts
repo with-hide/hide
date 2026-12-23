@@ -47,6 +47,13 @@ const COPY: Record<PaneConnectionReason, ConnectionCopy> = {
     reason: "panes.connection.sessionUnreadable.reason",
     reopen: null,
   },
+  // Reopen would resume the session the conversation left while its
+  // background session runs on.
+  in_background: {
+    title: "panes.connection.inBackground.title",
+    reason: "panes.connection.inBackground.reason",
+    reopen: null,
+  },
 };
 
 // A session Hide cannot reopen (another agent than Claude Code or Codex, a pane on another device) is restarted by

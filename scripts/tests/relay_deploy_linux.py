@@ -177,7 +177,14 @@ import json, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        print(json.dumps({"event":"server_failed", "credential":"fixture-secret", "ip":"192.0.2.10"}), file=sys.stderr, flush=True)
+        for line in (
+            {"event":"server_failed", "credential":"fixture-secret", "ip":"192.0.2.10"},
+            {"event":"cap_exceeded", "cap":"connections_per_ip", "size":7},
+            {"event":"cap_exceeded", "cap":"fixture-secret connections"},
+            {"event":"forwarded_bytes", "size":4096, "room":"fixture-secret"},
+            {"event":"peer_closed", "size":9},
+        ):
+            print(json.dumps(line), file=sys.stderr, flush=True)
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"ok\\n" if self.path == "/health" else self.headers.get("X-Real-IP", "missing").encode())
@@ -227,15 +234,20 @@ HTTPServer(("127.0.0.1", 8787), Handler).serve_forever()
             assert subprocess.check_output(["curl", "--fail", "--silent", "--noproxy", "*",
                 "--resolve", "relay.withhide.dev:443:127.0.0.1", "-H", "X-Real-IP: 198.51.100.99",
                 "https://relay.withhide.dev/ws"]) == b"127.0.0.1"
-            wait_for(lambda: any(entry["jsonPayload"] == {"event": "server_failed"}
-                     for batch in received for entry in batch["entries"]), "collector delivered no relay events")
+            # A cap keeps only a name the relay has, and a size only the hourly count.
+            expected = [{"event": "server_failed"}, {"event": "cap_exceeded", "cap": "connections_per_ip"},
+                        {"event": "cap_exceeded"}, {"event": "forwarded_bytes", "size": 4096}]
+            def delivered_payloads():
+                return [entry["jsonPayload"] for batch in received for entry in batch["entries"]]
+            wait_for(lambda: all(payload in delivered_payloads() for payload in expected),
+                     "collector delivered no relay events")
             assert token_requested.is_set()
             for batch in received:
                 assert batch["resource"] == {"type": "gce_instance", "labels": {
                     "project_id": "fixture-project", "instance_id": "1234", "zone": "asia-northeast1-a"}}, batch
                 for entry in batch["entries"]:
                     assert entry["logName"] == "projects/fixture-project/logs/hide-relay", entry
-                    assert entry["jsonPayload"] in ({"event": "server_failed"}, {"event": "collector_canary"}), entry
+                    assert entry["jsonPayload"] in expected + [{"event": "collector_canary"}], entry
             # The device relay: Caddy re-encrypts to the real iroh-relay, which
             # answers address discovery on UDP 7842 itself.
             assert device("/ping").endswith(b"\n200"), device("/ping")
@@ -283,10 +295,9 @@ HTTPServer(("127.0.0.1", 8787), Handler).serve_forever()
             assert subprocess.run(["nft", "list", "table", "inet", "hide_iroh_relay"],
                                   capture_output=True, check=False).returncode == 0, "the relay came back with no table"
             subprocess.run(["systemctl", "start", "hide-iroh-relay-meter.timer"], check=True)
-            for batch in received:
-                for entry in batch["entries"]:
-                    assert set(entry["jsonPayload"]) == {"event"}, entry
-                    assert entry["jsonPayload"]["event"] != "device_relay_hour", entry
+            for payload in delivered_payloads():
+                assert payload in expected or set(payload) == {"event"}, payload
+                assert payload["event"] not in ("device_relay_hour", "peer_closed"), payload
             # Real process failure restarts the systemd-owned relay.
             old_pid = subprocess.check_output(["systemctl", "show", "hide-relay", "-p", "MainPID", "--value"]).strip()
             subprocess.run(["systemctl", "kill", "--signal=SIGKILL", "hide-relay"], check=True)

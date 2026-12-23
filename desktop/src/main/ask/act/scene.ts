@@ -182,21 +182,29 @@ function clickPoint(node: AdNode, shown: AdRect, middle: PhysicalPoint, refused:
  * time). A wheel presses nothing: around it is what it scrolls. `confirmed`
  * is a click on a control that is hard to undo, which the operator said yes
  * to (`ActHost.confirmed`): the control itself is no reason to refuse it.
+ * `pointed`: the place the agent named in a picture (`click --xy`), where
+ * the mouse goes, the part there being what holds it.
  */
-export function sceneOf(read: SceneRead, kind: "click" | "confirmed" | "scroll", places: readonly (readonly number[])[], unit: "point" | "pixel"): Scene | SceneRefusal {
+export function sceneOf(read: SceneRead, kind: "click" | "confirmed" | "scroll", places: readonly (readonly number[])[], unit: "point" | "pixel", pointed?: PhysicalPoint): Scene | SceneRefusal {
   const { tree } = read.snapshot;
   const frame = read.window.bounds;
   const lines = places.map((place) => lineTo(tree, place));
   if (!frame || lines.includes(null)) return "moved";
   const parts = lines.map((line) => line![line!.length - 1]!);
-  if (parts.some((part) => alike(tree, part).filter((node) => shownWhole(node, frame)).length > 1)) return "ambiguous";
-  if (parts.some((part) => !(kind !== "scroll" ? shownWhole(part, frame) : isNodeVisible(part, frame)))) return "moved";
+  // A click at the place the agent pointed at goes by that place, which tells it from any twin; the part need only show there.
+  if (pointed) {
+    const there = shownOf(frame, lines as AdNode[][]);
+    if (kind !== "click" || !there || !holds(there, pointed)) return "moved";
+  } else {
+    if (parts.some((part) => alike(tree, part).filter((node) => shownWhole(node, frame)).length > 1)) return "ambiguous";
+    if (parts.some((part) => !(kind !== "scroll" ? shownWhole(part, frame) : isNodeVisible(part, frame)))) return "moved";
+  }
   const [first, list] = parts;
   if (first && list && !scrollsOnly(first, list)) return "moved";
   // Every part on the way down, the window first: what holds the target, never what stands over it.
   const line = [...new Set([tree, ...lines.flatMap((nodes) => nodes!)])];
   const shown = shownOf(frame, lines as AdNode[][]);
-  const middle = pointIn(shown, unit);
+  const middle = pointed ?? pointIn(shown, unit);
   if (!shown || !middle) return "moved";
 
   const around = kind !== "scroll" ? (line.find((node) => PAGE_ROLES.has(node.role)) ?? tree) : (first ?? tree);
@@ -213,7 +221,7 @@ export function sceneOf(read: SceneRead, kind: "click" | "confirmed" | "scroll",
     return standing.some((node) => takesPress(node) && !line.includes(node) && !inside.has(node)) ? "covered" : null;
   };
   if (refusedAt(standingAt(middle)) === "covered") return "covered";
-  const point = kind !== "scroll" ? clickPoint(first!, shown, middle, (place) => refusedAt(standingAt(place)) !== null) : middle;
+  const point = kind !== "scroll" && !pointed ? clickPoint(first!, shown, middle, (place) => refusedAt(standingAt(place)) !== null) : middle;
   const refused = refusedAt(standingAt(point));
   if (refused) return refused;
   const beside = standingAt(point).filter((node) => !line.includes(node) && !inAround.has(node));
@@ -236,7 +244,7 @@ export function sceneOf(read: SceneRead, kind: "click" | "confirmed" | "scroll",
   };
 }
 
-/** The first part of the fingerprint that is not as it was asked about, or null when the screen is the one that was. */
-export function changedPart(asked: PhysicalTarget, now: PhysicalTarget): ScenePart | null {
-  return SCENE_PARTS.find((part) => !isDeepStrictEqual(asked[part], now[part])) ?? null;
+/** The first part of the fingerprint but `held` (held to otherwise) that is not as it was asked about, or null when the screen is the one that was. */
+export function changedPart(asked: PhysicalTarget, now: PhysicalTarget, held: readonly ScenePart[] = []): ScenePart | null {
+  return SCENE_PARTS.find((part) => !held.includes(part) && !isDeepStrictEqual(asked[part], now[part])) ?? null;
 }

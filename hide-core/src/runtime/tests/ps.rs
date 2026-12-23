@@ -37,6 +37,7 @@ fn record(
         project: Some("/fixture/main".into()),
         actor: actor.clone(),
         ended,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,

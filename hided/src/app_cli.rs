@@ -14,14 +14,15 @@ use crate::browser_control::{BrowserControl, Failure, HostCallError};
 use crate::env::Env;
 
 pub const USAGE: &str = "hide app read [--app <name>] [--window <id>] [--json]\n\
-     hide app fill <ref> <text> [--replace] [--app <name>] [--window <id>] [--json]\n\
-     hide app click <ref> [--final] [--app <name>] [--window <id>] [--json]\n\
+     hide app fill <ref> <text> [--replace | --append] [--app <name>] [--window <id>] [--json]\n\
+     hide app click (<ref> | --xy <x> <y> --screenshot <id> [--why <words>]) [--final] [--app <name>] [--window <id>] [--json]\n\
      hide app scroll (up|down|left|right|<ref>) [--amount <n>] [--app <name>] [--window <id>] [--json]\n\
      hide app type <text> [--ref <ref>] [--app <name>] [--window <id>] [--json]\n\
      hide app press <key> [--ref <ref>] [--final] [--app <name>] [--window <id>] [--json]\n\
-     hide app note <line> [--app <name>] [--window <id>] [--json]";
+     hide app note <line> [--app <name>] [--window <id>] [--json]\n\
+     hide app screenshot [--app <name>] [--window <id>] [--json]";
 
-pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action but `note` re-reads the window. Use `fill` to put text in a box and stop there; over words Hide did not write it is refused (`replaces_text`) unless `--replace` says the operator means them replaced. A step that is hard to undo (sending, submitting, deleting, paying) is confirmed by the operator once before Hide makes it: run it as any other, and it answers `needs_confirm`. Add `--final` to a click or a key that reaches other people or is hard to undo when its name does not say so; it only adds that question. `note` reads and does nothing in the window: it leaves one short line about how an app works, which the next hotkey conversation over that app starts with: never what the app shows or holds, names of people or rooms, titles or addresses.";
+pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action but `note` and `screenshot` re-reads the window. Use refs first; when what you need is not in the read, `screenshot` saves a picture of the window, and `click --xy <x> <y> --screenshot <id>` presses what stands at that place of it, in its pixels from its top left, without moving the operator's mouse, or asks the operator for the real mouse once per app in the conversation when nothing there can be pressed in the background. Use `fill` to put text in a box and stop there; it writes only an empty box, and over words Hide did not write it is refused (`replaces_text`, saying what is there) unless `--append` (add after them) or `--replace` (replace them) says what the operator chose. A step that is hard to undo (sending, submitting, deleting, paying) is confirmed by the operator once before Hide makes it: run it as any other, and it answers `needs_confirm`. Add `--final` to a click or a key that reaches other people or is hard to undo when its name does not say so; it only adds that question. `note` reads and does nothing in the window: it leaves one short line about how an app works, which the next hotkey conversation over that app starts with: never what the app shows or holds, names of people or rooms, titles or addresses.";
 
 /// The desktop host's call for `hide app` (`ACT_PATH`, `desktop/src/main/ask/act/contract.ts`).
 const HOST_PATH: &str = "/app-act";
@@ -38,6 +39,11 @@ pub const MAX_TEXT_BYTES: usize = 16_000;
 /// The longest line `note` leaves about an app, in characters (matches
 /// `ACT_MAX_NOTE_CHARS`).
 pub const MAX_NOTE_CHARS: usize = 200;
+/// The longest `--why` a click at a place carries, in characters (matches
+/// `ACT_MAX_WHY_CHARS`).
+pub const MAX_WHY_CHARS: usize = 120;
+/// The longest picture id `--screenshot` takes.
+const MAX_SHOT_ID: usize = 64;
 /// Maximum scroll amount forwarded to the desktop host (matches `ACT_MAX_SCROLL_AMOUNT`).
 pub const MAX_SCROLL_AMOUNT: u32 = 50;
 
@@ -66,14 +72,29 @@ pub enum AppActAction {
         /// agreed to it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         replace: bool,
+        /// The operator asked for the text to be added after the words in
+        /// the box, or agreed to it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        append: bool,
     },
+    /// A click on a ref, or at a place in a picture `screenshot` took
+    /// (`xy` in its pixels, `shot` its id, `why` what the press is for).
     Click {
-        r#ref: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r#ref: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        xy: Option<Xy>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shot: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
         /// The agent says the step is hard to undo: it is confirmed first,
         /// whatever the screen tells.
         #[serde(default, rename = "final", skip_serializing_if = "std::ops::Not::not")]
         is_final: bool,
     },
+    /// A picture of the window, saved to a file the agent opens.
+    Screenshot,
     Scroll {
         #[serde(skip_serializing_if = "Option::is_none")]
         direction: Option<String>,
@@ -101,6 +122,15 @@ pub enum AppActAction {
     },
 }
 
+/// A place in a picture, in its pixels from its top left.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Xy {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Eq for Xy {}
+
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AppActCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,9 +154,21 @@ impl AppActCommand {
             }
         }
         match &self.action {
-            AppActAction::Read => true,
+            AppActAction::Read | AppActAction::Screenshot => true,
             AppActAction::Fill { r#ref, text, .. } => valid_ref(r#ref) && valid_field_text(text),
-            AppActAction::Click { r#ref, .. } => valid_ref(r#ref),
+            AppActAction::Click {
+                r#ref,
+                xy,
+                shot,
+                why,
+                ..
+            } => match (r#ref, xy, shot) {
+                (Some(r), None, None) => valid_ref(r) && why.is_none(),
+                (None, Some(xy), Some(shot)) => {
+                    valid_xy(*xy) && valid_shot(shot) && why.as_deref().is_none_or(valid_why)
+                }
+                _ => false,
+            },
             AppActAction::Scroll {
                 direction,
                 r#ref,
@@ -154,9 +196,13 @@ impl AppActCommand {
         }
     }
 
-    /// Whether the command changes the window: anything but a read or a note.
+    /// Whether the command changes the window: anything but a read, a
+    /// picture or a note.
     pub fn acts(&self) -> bool {
-        !matches!(self.action, AppActAction::Read | AppActAction::Note { .. })
+        !matches!(
+            self.action,
+            AppActAction::Read | AppActAction::Screenshot | AppActAction::Note { .. }
+        )
     }
 
     /// Builds the `POST /app-act` JSON frame sent to the desktop host: the
@@ -278,6 +324,27 @@ fn valid_field_text(text: &str) -> bool {
             .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
 }
 
+/// A place: a finite number each way. One outside the picture is refused by
+/// the desktop host, which holds the picture's size.
+fn valid_xy(xy: Xy) -> bool {
+    xy.x.is_finite() && xy.y.is_finite()
+}
+
+/// A picture id as `screenshot` gives it.
+fn valid_shot(id: &str) -> bool {
+    valid_key(id) && id.len() <= MAX_SHOT_ID
+}
+
+/// What a press at a place is for: one line of words, within [`MAX_WHY_CHARS`].
+fn valid_why(text: &str) -> bool {
+    !text.trim().is_empty()
+        && text.chars().count() <= MAX_WHY_CHARS
+        && !text.chars().any(char::is_control)
+}
+
+/// Why `click --xy` refused its place, picture or words.
+const CLICK_AT: &str = "hide app click --xy takes two numbers, the place in the picture's pixels from its top left, and --screenshot with the id `hide app screenshot` gave; --why is one line of at most 120 characters";
+
 /// A line `note` keeps: one line of words, within [`MAX_NOTE_CHARS`].
 fn valid_note(text: &str) -> bool {
     !text.trim().is_empty()
@@ -320,11 +387,15 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
     let verb = args.next().map(String::as_str).ok_or(USAGE)?;
     let mut json_flag = false;
     let mut replace = false;
+    let mut append = false;
     let mut is_final = false;
     let mut app: Option<String> = None;
     let mut window_id: Option<String> = None;
     let mut amount: Option<u32> = None;
     let mut ref_opt: Option<String> = None;
+    let mut xy: Option<Xy> = None;
+    let mut shot: Option<String> = None;
+    let mut why: Option<String> = None;
     let mut words: Vec<&str> = Vec::new();
     let mut after_dash = false;
 
@@ -336,7 +407,8 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         match arg.as_str() {
             "--" => after_dash = true,
             "--json" if !json_flag => json_flag = true,
-            "--replace" if !replace && verb == "fill" => replace = true,
+            "--replace" if !replace && !append && verb == "fill" => replace = true,
+            "--append" if !append && !replace && verb == "fill" => append = true,
             "--final" if !is_final && matches!(verb, "click" | "press") => is_final = true,
             "--app" if app.is_none() => {
                 let value = args
@@ -354,6 +426,35 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 let parsed = raw.parse::<u32>().map_err(|_| USAGE.to_owned())?;
                 amount = Some(parsed);
             }
+            "--xy" if xy.is_none() && verb == "click" => {
+                let mut number = || {
+                    args.next()
+                        .and_then(|raw| raw.parse::<f64>().ok())
+                        .ok_or_else(|| format!("{CLICK_AT}\n{USAGE}"))
+                };
+                let at = Xy {
+                    x: number()?,
+                    y: number()?,
+                };
+                if !valid_xy(at) {
+                    return Err(format!("{CLICK_AT}\n{USAGE}"));
+                }
+                xy = Some(at);
+            }
+            "--screenshot" if shot.is_none() && verb == "click" => {
+                let value = args
+                    .next()
+                    .filter(|v| valid_shot(v))
+                    .ok_or_else(|| format!("{CLICK_AT}\n{USAGE}"))?;
+                shot = Some(value.clone());
+            }
+            "--why" if why.is_none() && verb == "click" => {
+                let value = args
+                    .next()
+                    .filter(|v| valid_why(v) && !v.starts_with("--"))
+                    .ok_or_else(|| format!("{CLICK_AT}\n{USAGE}"))?;
+                why = Some(value.trim().to_owned());
+            }
             "--ref" if ref_opt.is_none() => {
                 let value = args.next().filter(|v| valid_ref(v)).ok_or(USAGE)?;
                 ref_opt = Some(value.clone());
@@ -368,6 +469,9 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             return Err(text_too_long());
         }
         "read" if words.is_empty() && amount.is_none() && ref_opt.is_none() => AppActAction::Read,
+        "screenshot" if words.is_empty() && amount.is_none() && ref_opt.is_none() => {
+            AppActAction::Screenshot
+        }
         "fill"
             if words.len() == 2 && amount.is_none() && ref_opt.is_none() && valid_ref(words[0]) =>
         {
@@ -375,13 +479,35 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 r#ref: words[0].to_owned(),
                 text: words[1].to_owned(),
                 replace,
+                append,
             }
         }
         "click"
-            if words.len() == 1 && amount.is_none() && ref_opt.is_none() && valid_ref(words[0]) =>
+            if words.len() == 1
+                && amount.is_none()
+                && ref_opt.is_none()
+                && xy.is_none()
+                && shot.is_none()
+                && why.is_none()
+                && valid_ref(words[0]) =>
         {
             AppActAction::Click {
-                r#ref: words[0].to_owned(),
+                r#ref: Some(words[0].to_owned()),
+                xy: None,
+                shot: None,
+                why: None,
+                is_final,
+            }
+        }
+        "click" if words.is_empty() && amount.is_none() && ref_opt.is_none() => {
+            let (Some(xy), Some(shot)) = (xy, shot) else {
+                return Err(format!("{CLICK_AT}\n{USAGE}"));
+            };
+            AppActAction::Click {
+                r#ref: None,
+                xy: Some(xy),
+                shot: Some(shot),
+                why,
                 is_final,
             }
         }
@@ -509,21 +635,28 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
 pub(crate) fn ask_for_screen(
     result: &mut Value,
     thread: bool,
-    ask: impl FnOnce(&str, &str, Option<hide_core::ScreenConfirm>) -> Result<Value, String>,
+    ask: impl FnOnce(&str, hide_core::ScreenAsk) -> Result<Value, String>,
 ) -> Option<(String, &'static str)> {
     if result["status"] != "needs_physical" && result["status"] != "needs_confirm" {
         return None;
     }
     let id = result["takeover"]["id"].as_str()?.to_owned();
-    let line = result["takeover"]["line"].as_str().unwrap_or("").to_owned();
-    // The card's words are the operator's to read; the caller is told what is
-    // asked. A step whose card does not read is asked nowhere rather than
-    // without them.
-    let words = result["takeover"]
-        .as_object_mut()
-        .and_then(|takeover| takeover.remove("confirm"));
-    let confirm = match words.map(serde_json::from_value).transpose() {
-        Ok(confirm) if confirm.is_some() || result["status"] != "needs_confirm" => confirm,
+    // Earlier hosts sent the language only inside a confirmation. Normalize
+    // it here, and keep both it and the card's private words out of the reply.
+    let takeover = &mut result["takeover"];
+    if takeover.get("language").is_none()
+        && let Some(language) = takeover["confirm"].get("language")
+    {
+        takeover["language"] = language.clone();
+    }
+    let words = hide_core::ScreenAsk::deserialize(&*takeover);
+    let fields = takeover.as_object_mut()?;
+    fields.remove("language");
+    fields.remove("confirm");
+    let question = match words {
+        Ok(question) if question.confirm.is_some() || result["status"] != "needs_confirm" => {
+            question
+        }
         _ => {
             hide_core::diagnostic!(json!({
                 "component": "ask_act",
@@ -537,7 +670,7 @@ pub(crate) fn ask_for_screen(
     let asked = if !thread {
         "mini"
     } else {
-        match ask(&id, &line, confirm) {
+        match ask(&id, question) {
             Ok(_) => "thread",
             // The card stands and shows; only its write to disk was late,
             // so the thread's card stays the one answer (review S5).
@@ -571,20 +704,46 @@ fn confirm_line(result: &Value) -> String {
     };
     match takeover["asked"].as_str() {
         Some("thread") => format!(
-            "confirm: Hide asked the operator whether to do this (request {id}). End your turn and wait for their answer, which comes as your next message. If they said yes, Hide does it once by itself: run `hide app read`, whose `screen step` line says how it ended, and never run the step again. Only `done` means it was done; for `unconfirmed` tell them you could not see it and ask them to check."
+            "confirm: Hide asked the operator whether to do this (request {id}). End your turn and wait for their answer, which comes as your next message. If they said yes, Hide does it once by itself: run `hide app read`, whose `screen step` line says how it ended, and never run the step again. `done` means Hide pressed it once: tell them what that read shows of it, and when it does not show, or the line says `unconfirmed`, ask them to look."
         ),
         Some("failed") => "confirm: Hide could not ask the operator, so nothing will be done. Tell them plainly what needs doing by hand; never retry the step yourself.".to_owned(),
         _ => format!(
-            "confirm: Hide asked the operator in its small window whether to do this (request {id}); their answer does not come to you as a message. Tell them plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, failed, declined or expired. Only `done` means it was done. Never run the step again yourself."
+            "confirm: Hide asked the operator in its small window whether to do this (request {id}); their answer does not come to you as a message. Tell them plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, failed, declined or expired; `done` means Hide pressed it once, and whether it went shows in that read. Never run the step again yourself."
         ),
     }
 }
 
-/// Formats an `ok`, `needs_physical`, `needs_confirm` or `noted` `ActResult` as concise text an agent can read directly.
+/// Where the conversation's screen step stands, or how it ended (told once).
+fn screen_line(out: &mut String, result: &Value) {
+    if let Some(screen) = result.get("screen")
+        && screen.is_object()
+    {
+        let outcome = screen["outcome"].as_str().unwrap_or("");
+        let did = screen["did"].as_str().unwrap_or("");
+        let _ = writeln!(out, "screen step: {outcome} · {did}");
+    }
+}
+
+/// Formats an `ok`, `needs_physical`, `needs_confirm`, `noted` or `screenshot` `ActResult` as concise text an agent can read directly.
 pub(crate) fn format_result(result: &Value) -> String {
     let mut out = String::new();
     let status = result["status"].as_str().unwrap_or("unknown");
     let changed = result["changed"].as_bool().unwrap_or(false);
+    if status == "screenshot" {
+        let path = result["path"].as_str().unwrap_or("");
+        let id = result["id"].as_str().unwrap_or("");
+        let width = result["width"].as_u64().unwrap_or(0);
+        let height = result["height"].as_u64().unwrap_or(0);
+        let window = result["windowId"].as_str().unwrap_or("");
+        let _ = writeln!(out, "status: screenshot  id: {id}  size: {width}x{height}");
+        let _ = writeln!(out, "path: {path}");
+        let _ = writeln!(
+            out,
+            "Open the picture to look at the window. To press something there that the read does not give, run `hide app click --xy <x> <y> --screenshot {id} --window {window} --why <what it is for>` with the place in its pixels from its top left; the picture is good only while it is this window's latest and the window does not move or change size."
+        );
+        screen_line(&mut out, result);
+        return out;
+    }
     if status == "noted" {
         let app = result["app"].as_str().unwrap_or("");
         let _ = writeln!(
@@ -660,7 +819,7 @@ pub(crate) fn format_result(result: &Value) -> String {
             if result["takeover"]["asked"] == "thread" {
                 let _ = writeln!(
                     out,
-                    "screen: Hide asked the operator to let it use the real mouse for this step (request {id}). End your turn and wait for their answer, which comes as your next message. If they allow, Hide does this step itself; then run `hide app read` to check the result. If they say they will do it themselves, do not retry."
+                    "screen: Hide asked the operator to let it use the real mouse in this app for this conversation (request {id}); once they allow, later screen steps in this app run without asking. End your turn and wait for their answer, which comes as your next message. If they allow, Hide does this step itself; then run `hide app read` to check the result. If they say they will do it themselves, do not retry."
                 );
             } else if result["takeover"]["asked"] == "failed" {
                 let _ = writeln!(
@@ -670,18 +829,23 @@ pub(crate) fn format_result(result: &Value) -> String {
             } else {
                 let _ = writeln!(
                     out,
-                    "screen: Hide asked the operator in its screen mini to let it use the real mouse for this step (request {id}); their answer does not come to you as a message. Tell the operator plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, stopped, failed, declined or expired. Never retry the step yourself."
+                    "screen: Hide asked the operator in its screen mini to let it use the real mouse in this app for this conversation (request {id}); once they allow, later screen steps in this app run without asking. Their answer does not come to you as a message. Tell the operator plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, stopped, failed, declined or expired. Never retry the step yourself."
                 );
             }
         }
     }
-    if let Some(screen) = result.get("screen")
-        && screen.is_object()
+    if let Some(found) = result.get("found")
+        && found.is_object()
     {
-        let outcome = screen["outcome"].as_str().unwrap_or("");
-        let did = screen["did"].as_str().unwrap_or("");
-        let _ = writeln!(out, "screen step: {outcome} · {did}");
+        let role = found["role"].as_str().unwrap_or("");
+        let name = found["name"].as_str().unwrap_or("");
+        let _ = write!(out, "found at the place: {role} {name:?}");
+        if let Some(entry) = found["entry"].as_str() {
+            let _ = write!(out, " in {entry:?}");
+        }
+        out.push('\n');
     }
+    screen_line(&mut out, result);
     if let Some(read) = result.get("read") {
         let cut: Vec<String> = read["dropped"]
             .as_object()
@@ -819,6 +983,7 @@ mod tests {
                 r#ref: "@s1:e2".to_owned(),
                 text: "--leading-dash".to_owned(),
                 replace: false,
+                append: false,
             }
         );
         // `--replace` reaches the desktop host only when it was given, and only on `fill`.
@@ -832,6 +997,16 @@ mod tests {
             json!({"kind": "fill", "ref": "@s1:e2", "text": "--leading-dash"})
         );
         assert!(parse(words(&["type", "새 글", "--replace"]).iter()).is_err());
+        // `--append` likewise, and never beside `--replace`.
+        let append = parse(words(&["fill", "@s1:e2", "새 글", "--append"]).iter()).unwrap();
+        assert_eq!(
+            append.command.host_frame("pane:1", None)["action"],
+            json!({"kind": "fill", "ref": "@s1:e2", "text": "새 글", "append": true})
+        );
+        assert!(
+            parse(words(&["fill", "@s1:e2", "새 글", "--append", "--replace"]).iter()).is_err()
+        );
+        assert!(parse(words(&["type", "새 글", "--append"]).iter()).is_err());
 
         let note = parse(words(&["note", "the + button opens a box", "--app", "Calendar"]).iter())
             .unwrap();
@@ -935,6 +1110,7 @@ mod tests {
                 r#ref: "@s1:e2".to_owned(),
                 text: long,
                 replace: false,
+                append: false,
             },
         };
         assert!(!command.valid());
@@ -944,6 +1120,7 @@ mod tests {
                 r#ref: "@s1:e2".to_owned(),
                 text: "a\u{7}b".to_owned(),
                 replace: false,
+                append: false,
             },
         };
         assert!(!bell.valid());
@@ -1080,8 +1257,13 @@ mod tests {
         };
         let mut asked = Vec::new();
         let mut result = held();
-        let noted = ask_for_screen(&mut result, true, |id, line, _| {
-            asked.push((id.to_owned(), line.to_owned()));
+        result["takeover"]["language"] = json!("ko");
+        let noted = ask_for_screen(&mut result, true, |id, question| {
+            assert_eq!(
+                question.language,
+                Some(hide_core::InterfaceLanguage::Korean)
+            );
+            asked.push((id.to_owned(), question.line));
             Ok(json!({"thread": 4, "item": 9}))
         });
         assert_eq!(noted, Some(("p-1".to_owned(), "thread")));
@@ -1089,12 +1271,16 @@ mod tests {
             asked,
             [("p-1".to_owned(), "KakaoTalk: press Search".to_owned())]
         );
+        assert!(result["takeover"].get("language").is_none());
         let text = format_result(&result);
         assert!(text.contains("request p-1"), "{text}");
         assert!(text.contains("comes as your next message"), "{text}");
 
         let mut late = held();
-        let noted = ask_for_screen(&mut late, true, |_, _, _| Err("desk_ask_unsaved".into()));
+        let noted = ask_for_screen(&mut late, true, |_, question| {
+            assert_eq!(question.language, None);
+            Err("desk_ask_unsaved".into())
+        });
         assert_eq!(
             noted,
             Some(("p-1".to_owned(), "thread")),
@@ -1102,10 +1288,10 @@ mod tests {
         );
 
         let mut refused = held();
-        let noted = ask_for_screen(&mut refused, true, |_, _, _| Err("desk_not_running".into()));
+        let noted = ask_for_screen(&mut refused, true, |_, _| Err("desk_not_running".into()));
         assert_eq!(noted, Some(("p-1".to_owned(), "mini")));
         let mut pane = held();
-        let noted = ask_for_screen(&mut pane, false, |_, _, _| {
+        let noted = ask_for_screen(&mut pane, false, |_, _| {
             panic!("a pane has no thread to ask")
         });
         assert_eq!(noted, Some(("p-1".to_owned(), "mini")));
@@ -1117,9 +1303,11 @@ mod tests {
         // Review S5: a thread that could not be asked for any other reason
         // leaves no screen to decide in its place.
         let mut lost = held();
-        let noted = ask_for_screen(&mut lost, true, |_, _, _| {
-            Err("desk_thread_unavailable".into())
-        });
+        let noted = ask_for_screen(
+            &mut lost,
+            true,
+            |_, _| Err("desk_thread_unavailable".into()),
+        );
         assert_eq!(noted, Some(("p-1".to_owned(), "failed")));
         let text = format_result(&lost);
         assert!(text.contains("could not ask the operator"), "{text}");
@@ -1132,7 +1320,7 @@ mod tests {
 
         let mut ok = json!({"status": "ok", "changed": true, "takeover": {"id": "p-2"}});
         assert_eq!(
-            ask_for_screen(&mut ok, true, |_, _, _| panic!(
+            ask_for_screen(&mut ok, true, |_, _| panic!(
                 "only a needs_physical result asks"
             )),
             None
@@ -1163,8 +1351,13 @@ mod tests {
         };
         let mut result = held();
         let mut asked = None;
-        let noted = ask_for_screen(&mut result, true, |_, line, confirm| {
-            asked = Some((line.to_owned(), confirm));
+        result["takeover"]["confirm"]["language"] = json!("ko");
+        let noted = ask_for_screen(&mut result, true, |_, question| {
+            assert_eq!(
+                question.language,
+                Some(hide_core::InterfaceLanguage::Korean)
+            );
+            asked = Some((question.line, question.confirm));
             Ok(json!({"thread": 4, "item": 9}))
         });
         assert_eq!(noted, Some(("s-4-a".to_owned(), "thread")));
@@ -1182,13 +1375,14 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("comes as your next message") && text.contains("Only `done` means"),
+            text.contains("comes as your next message")
+                && text.contains("`done` means Hide pressed it once"),
             "{text}"
         );
 
         let mut pane = held();
         assert_eq!(
-            ask_for_screen(&mut pane, false, |_, _, _| panic!("a pane has no thread")),
+            ask_for_screen(&mut pane, false, |_, _| panic!("a pane has no thread")),
             Some(("s-4-a".to_owned(), "mini"))
         );
         assert!(format_result(&pane).contains("does not come to you as a message"));
@@ -1198,9 +1392,7 @@ mod tests {
             let mut unread = held();
             unread["takeover"]["confirm"] = confirm;
             assert_eq!(
-                ask_for_screen(&mut unread, true, |_, _, _| panic!(
-                    "asked without its words"
-                )),
+                ask_for_screen(&mut unread, true, |_, _| panic!("asked without its words")),
                 Some(("s-4-a".to_owned(), "failed"))
             );
             assert!(format_result(&unread).contains("nothing will be done"));
@@ -1210,6 +1402,66 @@ mod tests {
         let text = format_result(&waits);
         assert!(
             text.contains("already waits") && text.contains("screen step: asking"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_click_at_a_place_names_its_picture_and_a_screenshot_acts_on_nothing() {
+        let at = parse(
+            words(&[
+                "click",
+                "--xy",
+                "120",
+                "48.5",
+                "--screenshot",
+                "shot-1",
+                "--why",
+                "open the channel",
+            ])
+            .iter(),
+        )
+        .unwrap();
+        assert_eq!(
+            json!(at.command.action),
+            json!({"kind": "click", "xy": {"x": 120.0, "y": 48.5}, "shot": "shot-1", "why": "open the channel"})
+        );
+        assert!(at.command.valid() && at.command.acts());
+        // A place needs its picture, and a ref takes neither.
+        for wrong in [
+            &["click", "--xy", "1", "2"][..],
+            &["click", "--screenshot", "shot-1"],
+            &["click", "@e1", "--xy", "1", "2", "--screenshot", "shot-1"],
+            &["click", "--xy", "inf", "2", "--screenshot", "shot-1"],
+            &["click", "--xy", "1", "--screenshot", "shot-1"],
+            &["screenshot", "@e1"],
+            &["read", "--xy", "1", "2"],
+        ] {
+            assert!(parse(words(wrong).iter()).is_err(), "{wrong:?}");
+        }
+        let shot = parse(words(&["screenshot", "--app", "Slack"]).iter()).unwrap();
+        assert_eq!(json!(shot.command.action), json!({"kind": "screenshot"}));
+        assert!(shot.command.valid() && !shot.command.acts());
+        let both: AppActCommand = serde_json::from_value(json!({"action": {"kind": "click", "ref": "@e1", "xy": {"x": 1.0, "y": 2.0}, "shot": "s"}})).unwrap();
+        assert!(!both.valid());
+        let text = format_result(
+            &json!({"status": "screenshot", "changed": false, "id": "shot-1", "path": "/tmp/shot-1.jpg", "width": 800, "height": 600, "app": "Slack", "windowId": "w-1", "windowTitle": "t"}),
+        );
+        let told = format_result(
+            &json!({"status": "screenshot", "changed": false, "id": "shot-2", "path": "/tmp/shot-2.jpg", "width": 8, "height": 6, "app": "A", "windowId": "w-1", "windowTitle": "t", "screen": {"id": "s-1", "outcome": "stopped", "did": "stopped by the operator"}}),
+        );
+        assert!(told.contains("screen step: stopped"), "{told}");
+        let found = format_result(
+            &json!({"status": "ok", "changed": true, "via": "ax_press", "observed": "x", "attempts": [], "found": {"role": "treeitem", "name": "random", "entry": "Channels"}}),
+        );
+        assert!(
+            found.contains("found at the place: treeitem \"random\" in \"Channels\""),
+            "{found}"
+        );
+        assert!(
+            text.contains("/tmp/shot-1.jpg")
+                && text.contains("800x600")
+                && text.contains("--screenshot shot-1 --window w-1"),
             "{text}"
         );
     }

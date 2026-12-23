@@ -50,6 +50,11 @@ export type LoopbackRelay = {
    * long as the spec needs. What phones say still arrives.
    */
   holdAnswers(): () => void;
+  /**
+   * Cuts every phone off, and each one that tries again, until the returned call lets them back: a phone with no network. The
+   * browser's own offline mode does not reach these sockets, which the route carries outside the page (`routeToRelay`).
+   */
+  cutPhones(): () => void;
   stop(): Promise<void>;
 };
 
@@ -58,6 +63,7 @@ export async function startLoopbackRelay(): Promise<LoopbackRelay> {
   const relay = new WebSocketServer({ server, path: "/ws", maxPayload: 65_536 });
   const rooms = new Map<string, Room>();
   let held: (() => void)[] | null = null;
+  let cut = false;
   const text = (socket: WebSocket, message: object) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
   const refuse = (socket: WebSocket, reason: string) => { text(socket, { type: "refused", reason }); socket.close(); };
 
@@ -89,6 +95,7 @@ export async function startLoopbackRelay(): Promise<LoopbackRelay> {
         role = { device: hello.room };
         text(socket, { type: "registered", push: false });
       } else if (message.type === "phone" && !role) {
+        if (cut) return socket.close();
         const room = rooms.get(message.room ?? "");
         if (!room) return refuse(socket, "device_offline");
         if (room.phones.size >= PHONES_PER_ROOM) return refuse(socket, "room_limit");
@@ -132,6 +139,11 @@ export async function startLoopbackRelay(): Promise<LoopbackRelay> {
       const waiting: (() => void)[] = [];
       held = waiting;
       return () => { held = null; for (const pass of waiting) pass(); };
+    },
+    cutPhones: () => {
+      cut = true;
+      for (const room of rooms.values()) for (const phone of room.phones.values()) phone.close();
+      return () => { cut = false; };
     },
     stop: async () => {
       for (const socket of relay.clients) socket.terminate();

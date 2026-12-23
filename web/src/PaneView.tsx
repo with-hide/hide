@@ -1,6 +1,6 @@
 import { paneHeadPicksPane, paneMoveStartTarget } from "./paneMove";
 import { botStarter } from "./bots";
-import { automationBadge } from "./hideAiOrigin";
+import { automationRun } from "./hideAiOrigin";
 import { usePaneMove } from "./PaneMoveControls";
 import { keyboardCommandOwner, keyboardInputRevision, useKeyboardOwner } from "./viewFocus";
 import type { TFunction } from "i18next";
@@ -31,6 +31,8 @@ import { PaneThreadChip } from "./PaneThreadChip";
 import { PaneAskMark, PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
 import { ConversationToggle, PaneHeadBar } from "./PaneHead";
+import { FocusVeil } from "./components/focus-veil";
+import { useArrivalRing } from "./useArrivalRing";
 import { MadeParts } from "./components/made-parts";
 import { PaneViews, usePaneViewRows } from "./ViewComments";
 import { PaneConnectionChip } from "./PaneConnection";
@@ -139,6 +141,8 @@ export const PaneView = memo(function PaneView({
   entryKeys = "pane",
   offline = false,
   owned = false,
+  canvas = false,
+  veil = true,
   beside = null,
 }: {
   pane: PaneRow;
@@ -174,6 +178,10 @@ export const PaneView = memo(function PaneView({
   offline?: boolean;
   /** True where a screen owns the pane's life, as an automation's run terminal (PRD automations B16): its head carries no ⋯ menu and no ✕. */
   owned?: boolean;
+  /** True when drawn as a card on a workspace pane canvas (`PaneGrid.tsx`): rounded corners, seamless head surface, and depth veil when another canvas surface holds the keyboard. */
+  canvas?: boolean;
+  /** False in focus mode (`PairPaneCanvas`), where neither the pane nor its View areas wear a focus veil (`docs/ui-behavior/areas.md`). */
+  veil?: boolean;
   /**
    * The pane drawn as a session's tab on a desk, beside the session it was opened from (`SessionPaneCard.tsx`): the keyboard in
    * it chooses no pane, its head carries what reads and answers the session and ↗ to its own tab, and what acts on its
@@ -196,6 +204,17 @@ export const PaneView = memo(function PaneView({
   const owner = useKeyboardOwner();
   const besideKeys = useShellStore((s) => beside !== null && keyboardSession(s.rest, owner) === paneId);
   const input = beside ? besideKeys : owner.kind === "pane" && owner.paneId === paneId;
+  // Veil inactive canvas panes only while a canvas surface (pane or View area)
+  // holds the keyboard; menus, search, tools, an inactive window, and focus
+  // mode (`veil === false`) leave surfaces unveiled with no emphasis.
+  const canvasFocused = owner.kind === "pane" || owner.kind === "view";
+  const veiled = canvas && veil && canvasFocused && !input;
+  // The keyboard pane among others on screen marks its head with a lighter ground, so it is found
+  // without reading brightness alone; one pane on screen, zoomed or alone, needs no mark.
+  const marked = canvas && veil && canvasFocused && input && paneCount > 1 && !zoomed;
+  // Arrived at from the sidebar, Ctrl+Tab, a list or a link, the marked pane draws its ring once (`PaneArriveRing`);
+  // a press inside the canvas is no arrival, and a pane alone on screen needs none.
+  const ring = useArrivalRing(paneId, marked);
   // ⌘F's bar stands in one pane: the session's tab it was opened in, else the pane that holds the keyboard.
   const finds = useUiStore((s) => (beside ? s.findBeside === paneId : focused && s.findBeside === null));
   // The grip, ◧ and the zoom show on the pane that holds the keyboard, and on any other while it is pointed at.
@@ -402,7 +421,7 @@ export const PaneView = memo(function PaneView({
   const header = useShellStore((s) => s.rest?.terminal?.headers?.[paneId]);
   return (
     <section
-      className="group/pane @container/pane relative flex h-full min-h-0 min-w-0 flex-col bg-background"
+      className={`group/pane @container/pane relative flex h-full min-h-0 min-w-0 flex-col bg-background${canvas ? " overflow-hidden rounded-lg" : ""}`}
       data-pane-view={paneId}
       data-focused={focused ? "true" : "false"}
       data-menu-open={paneMenu.open ? "true" : "false"}
@@ -424,6 +443,8 @@ export const PaneView = memo(function PaneView({
     >
       <PaneHeadBar
         focused={input}
+        marked={marked}
+        surface={canvas ? "pane" : "card"}
         onPointerDown={(event) => {
           if (!beside && paneMoveStartTarget(event.currentTarget, event.target)) move?.press(paneId, title, event);
         }}
@@ -465,7 +486,7 @@ export const PaneView = memo(function PaneView({
             plain={
               <>
                 {markSymbol && !look ? <StatusMark mark={markSymbol} human={recordAgent?.human_turn !== undefined} label={markStatus ? markWords(t, { mark: markSymbol, status_code: markStatus, human_turn: recordAgent?.human_turn, wait: recordAgent?.wait }) : undefined} className={markTone} data-pane-status-mark={markSymbol} /> : null}
-                <Hint label={agentName}><span data-pane-move-excluded="true" className="flex shrink-0"><AgentMark kind={agentKind} automation={recordAgent ? automationBadge(recordAgent) : null} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span></Hint>
+                <Hint label={agentName}><span data-pane-move-excluded="true" className="flex shrink-0"><AgentMark kind={agentKind} automation={recordAgent ? automationRun(recordAgent) : false} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span></Hint>
                 <Hint label={`${title}\n${agentName}`} reveals>
                   <span data-pane-move-title="true" className="flex min-w-0 flex-1 items-center">{titleContent}<span className="sr-only">, {agentName}</span></span>
                 </Hint>
@@ -476,7 +497,7 @@ export const PaneView = memo(function PaneView({
             <span className="flex items-center gap-sm">
               {markSymbol && !look ? <StatusMark mark={markSymbol} human={recordAgent?.human_turn !== undefined} className={markTone} data-pane-status-mark={markSymbol} /> : null}
               {/* The logo names its product as the plain head's does (agent-mark-quiet B4, B6); the button's own name already says it. */}
-              <span data-pane-move-excluded="true" className="flex shrink-0" role="img" aria-label={agentName}><AgentMark kind={agentKind} automation={recordAgent ? automationBadge(recordAgent) : null} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span>
+              <span data-pane-move-excluded="true" className="flex shrink-0" role="img" aria-label={agentName}><AgentMark kind={agentKind} automation={recordAgent ? automationRun(recordAgent) : false} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span>
             </span>
             {titleContent}
             <span className="sr-only">, {agentName}</span>
@@ -552,7 +573,7 @@ export const PaneView = memo(function PaneView({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="shrink-0 text-subtle-foreground hover:bg-accent hover:text-foreground"
+            className={`shrink-0 text-subtle-foreground hover:bg-accent hover:text-foreground ${canvas && !paneMenu.open && !mention ? tools : ""}`}
             aria-haspopup="menu"
             data-pane-menu={paneId}
             onClick={(event) => {
@@ -599,8 +620,17 @@ export const PaneView = memo(function PaneView({
             <CircleAlertIcon className="size-(--size-icon-lg) shrink-0 text-destructive" aria-hidden="true" />
             <p className="text-subhead text-foreground" role="status">{t("panes.restore.failed")}</p>
             <p className="max-w-full break-all text-caption text-muted-foreground">{pane.cwd}</p>
-            <p className="max-w-full text-caption text-muted-foreground">{t("panes.restore.explanation")}</p>
-            <Button size="sm" variant="outline" onClick={() => actions.closePane(paneId)}>{t("panes.restore.close")}</Button>
+            {!transport?.retrying && transport?.retry_error ? (
+              <p className="max-w-full break-keep text-caption text-muted-foreground" role="alert" data-pane-restore-error="true">{transport.retry_error}</p>
+            ) : (
+              <p className="max-w-full break-keep text-caption text-muted-foreground">{t("panes.restore.explanation")}</p>
+            )}
+            <div className="mt-xs flex flex-wrap items-center justify-center gap-sm">
+              <Button size="sm" variant="secondary" aria-busy={Boolean(transport?.retrying)} disabled={offline || Boolean(transport?.retrying)} data-pane-restore-retry={paneId} onClick={() => actions.reconnectPane(paneId)}>
+                {transport?.retrying ? t("panes.restore.retrying") : t("common.retry")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => actions.closePane(paneId)}>{t("panes.restore.close")}</Button>
+            </div>
           </div>
         ) : sleep ? <SleepBody paneId={paneId} sleep={sleep} actions={actions} /> : null}
         {header?.notice && !caption?.reconnects && !sleep && !pane.failed_terminal_id ? <PaneNoticeBody notice={header.notice} /> : null}
@@ -608,9 +638,7 @@ export const PaneView = memo(function PaneView({
           <button
             type="button"
             className="absolute inset-0 flex items-center justify-center bg-card text-caption text-subtle-foreground"
-            onClick={() =>
-              dispatch({ schema_version: 2, kind: "reconnect_pane", payload: { pane_id: paneId } })
-            }
+            onClick={() => actions.reconnectPane(paneId)}
           >
             {caption.text}
           </button>
@@ -622,9 +650,8 @@ export const PaneView = memo(function PaneView({
           <div tabIndex={-1} className="flex min-h-0 min-w-0 flex-1" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)} onContextMenu={openConversationMenu}><PaneConversation paneId={paneId} actions={actions} /></div>
         </div> : null}
       </div>
-      {input && !beside ? (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 border-2 border-primary" data-pane-focus-outline="true" />
-      ) : null}
+      {canvas && veil ? <FocusVeil veiled={veiled} data-pane-veil={veiled ? "true" : "false"} /> : null}
+      {ring}
     </section>
   );
 });

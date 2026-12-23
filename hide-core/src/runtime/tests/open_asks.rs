@@ -583,3 +583,32 @@ mod letter_woken {
         assert!(notices.is_empty(), "a finished turn is never a notice");
     }
 }
+
+/// A question still open when the conversation moved to the agent's
+/// background is answered there, where no turn of this session can close it:
+/// the row asks nothing meanwhile, and asks again once its session is taken
+/// up in the pane.
+#[test]
+fn a_moved_conversation_leaves_no_question_on_the_row_it_left() {
+    use super::agent_background::{moved, read_overlay};
+    let mut runtime = asking(vec![ask("m1", "한 줄을 바꿀까요?", ASKED)]);
+    let resting = || {
+        let mut row = row("idle");
+        row.lineage_session = crate::engine::tokens::session_digest("lead-session");
+        row
+    };
+    assert_eq!(ids(&laid(&mut runtime, resting())), ["m1"]);
+
+    let labels = read_overlay("lead", "lead-session", &moved(false));
+    runtime.lay_agents_in_background(crate::node::TEST_NODE, Some(&labels));
+    let left = laid(&mut runtime, resting());
+    assert_eq!(ids(&left), Vec::<String>::new());
+    assert_eq!(left.ask_subject, None);
+    assert_ne!(left.group, "needs_you");
+
+    let labels = read_overlay("lead", "lead-session", &moved(true));
+    runtime.lay_agents_in_background(crate::node::TEST_NODE, Some(&labels));
+    let back = laid(&mut runtime, resting());
+    assert_eq!(ids(&back), ["m1"]);
+    assert_eq!(back.group, "needs_you");
+}

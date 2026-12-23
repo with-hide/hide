@@ -27,6 +27,7 @@ export function OverviewProjectHome({ project, deviceId, actions }: { project: B
       <Button variant="ghost" size="sm" onClick={back}><ArrowLeftIcon />{t("overviewRedesign.allProjects")}</Button>
       <nav className="flex flex-wrap gap-sm" aria-label={t("overviewRedesign.projectHome")}>
         <Button variant="outline" size="sm" onClick={() => choose("work")}>{t("overviewRedesign.work")}<ArrowRightIcon /></Button>
+        <Button variant="outline" size="sm" onClick={() => choose("prs")}>{t("overviewRedesign.prs")}<ArrowRightIcon /></Button>
         <Button variant="outline" size="sm" onClick={() => choose("backlog")}>{t("overviewTasks.backlogTab")}<ArrowRightIcon /></Button>
         <Button variant="outline" size="sm" onClick={() => choose("history")}>{t("overviewRedesign.history")}<ArrowRightIcon /></Button>
       </nav>

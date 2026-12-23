@@ -16,6 +16,9 @@ pub const IP_WINDOW: Duration = Duration::from_secs(60);
 pub const MAX_BYTES_PER_ROOM_PER_DAY: u64 = 1024 * 1024 * 1024;
 pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 pub use hide_relay_protocol::frame::MAX_FRAME;
+/// How often the relay logs how many bytes it forwarded since the last such
+/// line (`docs/RELAY_PROTOCOL.md`, Logs).
+pub const FORWARDED_REPORT: Duration = Duration::from_secs(60 * 60);
 pub const MAX_IP_RECORDS: usize = 4096;
 pub const MAX_ROOM_RECORDS: usize = 4096;
 pub const MAX_PENDING_HTTP: usize = 32;
@@ -105,6 +108,7 @@ impl PushLimits {
 #[derive(Clone, Copy)]
 pub struct Limits {
     pub idle_timeout: Duration,
+    pub forwarded_report: Duration,
     pub queued_controls: usize,
     pub queued_bytes: usize,
     pub connections: usize,
@@ -118,6 +122,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             idle_timeout: IDLE_TIMEOUT,
+            forwarded_report: FORWARDED_REPORT,
             queued_controls: MAX_QUEUED_CONTROLS,
             queued_bytes: MAX_QUEUED_BYTES,
             connections: MAX_CONNECTIONS,
@@ -133,6 +138,8 @@ impl Limits {
     pub(crate) fn valid(self) -> bool {
         !self.idle_timeout.is_zero()
             && self.idle_timeout <= IDLE_TIMEOUT
+            && !self.forwarded_report.is_zero()
+            && self.forwarded_report <= FORWARDED_REPORT
             && self.queued_controls > 0
             && self.queued_controls <= MAX_QUEUED_CONTROLS
             // One full frame always fits.

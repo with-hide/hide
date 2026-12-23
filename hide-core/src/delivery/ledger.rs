@@ -142,21 +142,19 @@ pub struct Letter {
     pub bell_line: Option<String>,
     #[serde(default)]
     pub bell_turn: Option<BellTurn>,
-    /// A prompt hook of the recipient's own session asked with the bell
-    /// line's digest and was handed the letter's body to print. No bell is
-    /// typed for it again, whether or not the hook's confirmation arrived
-    /// (`delivery::doorbell`): the next bell's batch for the same recipient,
-    /// a tool or turn-end hook or `hide inbox` brings it instead, and when its
-    /// recipient ends with no successor it ends delivered without a receipt
-    /// (`Ledger::end_letters_to`).
+    /// Legacy field kept for compatibility with ledgers written by earlier
+    /// builds, which set it at prompt pull before confirmation arrived. Current
+    /// builds never set it; `intake_confirmed` still reads it on legacy
+    /// `delivered` records whose `hook_confirmed` is null, and
+    /// `Doorbell::settle_owed` still checks it beside `handed_at_unix_ms`
+    /// after an upgrade.
     #[serde(default)]
     pub handed: bool,
-    /// When a hook last handed the letter over, at a prompt (`handed`) or at
-    /// a tool (`tool_handovers`), on the core's clock: a rest whose state
-    /// moved after it is a rest that hook had ended before, when the core
-    /// asks the pane's machine for a confirmation it could not send
-    /// (`Doorbell::settle_owed`). Null until handed, and for a letter an
-    /// older build handed.
+    /// When a hook last pulled the letter, at a prompt, tool, or turn end, on
+    /// the core's clock: used by `Doorbell` to check `Call::OwedConfirmations`
+    /// once the pane rests after that pull or before ringing again
+    /// (`Doorbell::settle_owed`). Recording a pull never marks the letter
+    /// delivered. Null until pulled, and for a letter an older build handed.
     #[serde(default)]
     pub handed_at_unix_ms: Option<u64>,
     /// Sent with `hide letter send --now`: delivered at the recipient's
@@ -280,17 +278,17 @@ impl Ledger {
 
     /// The pending letters a bell is still to name to their recipient: one
     /// rings for them (`Ledger::rings`, with `asking` as there), none of
-    /// their own was typed, no prompt hook was handed them, and no bell was
-    /// typed into the same recipient's pane since they were queued. A bell at
-    /// rest names every letter waiting for its recipient (` · and N more`,
-    /// `doorbell::Hold::Announced`), and the prompt hook that takes it is
-    /// handed them all as one bundle; a kind with no prompt hook, or whose
-    /// line names `hide inbox` (Codex, Grok), gets the others when it runs
-    /// `hide inbox`. A bell typed while the agent works names the rest too;
-    /// no automatic sleep takes a working agent, and its hook hands the same
-    /// bundle. The bell's time is when it was typed, after its line was
-    /// worded, so a letter queued in those seconds counts as named though the
-    /// line did not count it; the hook still hands it with the rest.
+    /// their own was typed, and no bell was typed into the same recipient's
+    /// pane since they were queued. A bell at rest names every letter waiting
+    /// for its recipient (` · and N more`, `doorbell::Hold::Announced`), and
+    /// the prompt hook that takes it is handed them all as one bundle; a kind
+    /// with no prompt hook, or whose line names `hide inbox` (Codex, Grok),
+    /// gets the others when it runs `hide inbox`. A bell typed while the
+    /// agent works names the rest too; no automatic sleep takes a working
+    /// agent, and its hook hands the same bundle. The bell's time is when it
+    /// was typed, after its line was worded, so a letter queued in those
+    /// seconds counts as named though the line did not count it; the hook
+    /// still hands it with the rest.
     pub(crate) fn unannounced<'a>(
         &'a self,
         asking: impl Fn(&Actor) -> bool + 'a,
@@ -314,7 +312,6 @@ impl Ledger {
             letter.state == State::Pending
                 && self.rings(letter, &asking)
                 && !letter.bell_sent
-                && !letter.handed
                 && last_bell
                     .get(&recipient(letter))
                     .is_none_or(|typed| *typed < letter.created_at_unix_ms)
@@ -368,6 +365,15 @@ impl Ledger {
     }
 }
 
+/// Whether every letter of `kind` wakes its recipient when Hide put it to
+/// sleep, whoever sent it: the one list of those kinds, read for a stored
+/// letter ([`Letter::wakes_a_sleeper`], which says why each does) and for
+/// one about to be sent, which a sleeping plan child may have no place for
+/// (`Runtime::prepare_delivery`).
+pub(crate) fn kind_wakes_a_sleeper(kind: &str) -> bool {
+    matches!(kind, "request" | "block" | "reply")
+}
+
 impl Letter {
     /// The letter as an answer to `reader` shows it, its sender's and
     /// recipient's panes as that reader uses them (`Actor::read_by`).
@@ -380,15 +386,14 @@ impl Letter {
     }
 
     /// Whether a retry of this letter with `--force` reads its recipient's
-    /// composer, and may then force it: it still waits to be taken. A letter
-    /// its recipient was handed, and one that is no longer pending, answers a
-    /// retry as it stands.
+    /// composer, and may then force it: it still waits for confirmed intake.
+    /// A letter that is no longer pending answers a retry as it stands.
     ///
     /// `forced` is no part of it. The core reads the composer by this answer
     /// before the store applies it, and the doorbell drops `forced` in
     /// between, while neither fact here comes back for the same recipient.
     pub(crate) fn waits_for_intake(&self) -> bool {
-        self.state == State::Pending && !self.handed
+        self.state == State::Pending
     }
 
     /// Whether its kind rings a bell for this letter while its recipient is
@@ -406,19 +411,26 @@ impl Letter {
 
     /// The `request` or `block` this letter is the answer to (`answers`):
     /// a reply names one only when its original still waited on it, so a
-    /// reply to a report or a progress letter answers no wait.
+    /// reply to a report or a progress letter answers no wait, though it
+    /// still wakes a sleeper as every reply does ([`Letter::wakes_a_sleeper`]).
     pub(crate) fn answered(&self) -> Option<&str> {
         self.answers.as_deref()
     }
 
     /// Whether this letter wakes its recipient when Hide put it to sleep:
-    /// one that asks something of it (`request`, `block`), or the
+    /// one that asks something of it (`request`, `block`), a `reply`, which
+    /// answers a letter its recipient sent whatever that letter's kind (only
+    /// `hide letter reply` writes one, to its original's sender), or the
     /// operator's Done on its person's turn, which it is to act on now
     /// though no answer is owed (PRD ask-human B20). Every other report or
     /// progress waits for the next wake, unless its recipient waits on its
     /// sender's answer ([`Ledger::wakes`]).
+    ///
+    /// A reply to a report woke no one before, so a worker whose report
+    /// asked for a decision and then slept missed its Conductor's answer
+    /// for four hours (mission-174, 2026-12-21).
     pub(crate) fn wakes_a_sleeper(&self) -> bool {
-        matches!(self.kind.as_str(), "request" | "block")
+        kind_wakes_a_sleeper(&self.kind)
             || (self.sender.operator_owned()
                 && crate::coordination::human_turn::is_done_intent(&self.intent))
     }
@@ -478,8 +490,9 @@ impl Letter {
             attempts: self.attempts(),
             typed_at_unix_ms: self.bell_typed_at_unix_ms?,
             first_typed_at_unix_ms: 0,
-            // A bell its recipient took is recorded, confirmed or not.
-            confirmed_at_unix_ms: (self.state != State::Pending || self.handed).then_some(0),
+            // A bell is confirmed only once the letter leaves pending via a
+            // real receipt (hook confirmation, owed confirmation, ack, reply).
+            confirmed_at_unix_ms: (self.state != State::Pending).then_some(0),
             noticed: self.input_noticed,
             noticed_at_unix_ms: self.input_noticed_at_unix_ms,
             route: self.bell_route,
@@ -494,6 +507,37 @@ impl Letter {
         } else {
             self.bell_errors
         })
+    }
+
+    /// Keeps why the letter's last bell failed, or why it ended, as `code`
+    /// (`bell_failure`), with whether a line may have been typed by it: a
+    /// failure that typed nothing after one that may have keeps that one's
+    /// `maybe_typed` and time, since the line it may have typed is still
+    /// where it was, which the next bell reads the composer for and its
+    /// sender is told of (`docs/delivery.md`, Letters while the agent works).
+    pub(crate) fn note_failure(&mut self, code: &str, maybe_typed: bool, now: u64) {
+        let lost = self
+            .bell_failure
+            .as_ref()
+            .filter(|failure| failure.maybe_typed && !maybe_typed)
+            .map(|failure| failure.at_unix_ms);
+        self.bell_failure = Some(BellFailure {
+            code: code.to_owned(),
+            maybe_typed: maybe_typed || lost.is_some(),
+            at_unix_ms: lost.unwrap_or(now),
+        });
+    }
+
+    /// Whether the letter came back because its recipient's agent moved its
+    /// conversation to its own background session
+    /// ([`Ledger::end_letters_in_background`]), the reason every reader of
+    /// a returned letter gives with it, another core's retry included.
+    pub(crate) fn ended_in_background(&self) -> bool {
+        self.state == State::NoRecipient
+            && self
+                .bell_failure
+                .as_ref()
+                .is_some_and(|failure| failure.code == super::IN_BACKGROUND)
     }
 
     /// Whether a bell is on its way: reserved, and its result not yet
@@ -512,15 +556,15 @@ impl Letter {
         if self.state != State::Pending {
             return Err("letter_not_pending".into());
         }
-        if self.handed {
-            return Err("letter_handed".into());
-        }
         if self.attempts() >= BELLS {
             return Err("doorbell_attempt_limit".into());
         }
         let attempt = self.attempts() + 1;
         self.bell_attempts = Some(attempt);
         self.bell_line = Some(line);
+        // The turn an earlier bell opened is not this one's, though the line
+        // may be the same.
+        self.bell_turn = None;
         Ok(attempt)
     }
 
@@ -538,7 +582,6 @@ impl Letter {
     /// on its way, and a round since the last (`BELL_ROUND_MS`).
     pub(crate) fn bell_round_due(&self, now: u64) -> bool {
         self.state == State::Pending
-            && !self.handed
             && self.attempts() >= BELLS
             && !self.bell_in_flight()
             && now.saturating_sub(self.last_bell_at()) >= BELL_ROUND_MS
@@ -603,20 +646,11 @@ impl Letter {
     }
 
     /// Ends the letter awaiting intake whose agent ended with no agent after
-    /// it in its pane: a pending one `no_recipient`, unless a hook already
-    /// handed it into that agent's session, which ends it `delivered`
-    /// without a receipt; one an older build acknowledged without a receipt
-    /// stops awaiting intake. A report handed so returns the pair whose
-    /// watch it ends.
-    fn recipient_ended(&mut self, now: u64) -> Option<(Actor, Actor)> {
-        if self.state == State::Pending && self.handed {
-            self.state = State::Delivered;
-            self.hook_confirmed = None;
-            if !self.open() {
-                self.finished_at_unix_ms = Some(now);
-            }
-            return (self.kind == "report").then(|| (self.sender.clone(), self.recipient.clone()));
-        }
+    /// it in its pane: an unconfirmed pending letter ends `no_recipient` (a
+    /// late direct or owed confirmation that arrives afterwards still
+    /// transitions it to `delivered` via `mailbox::record_intake`); one an
+    /// older build acknowledged without a receipt stops awaiting intake.
+    fn recipient_ended(&mut self, now: u64) {
         if self.state == State::Pending {
             self.end(State::NoRecipient, now);
             crate::diagnostic!(serde_json::json!({
@@ -624,13 +658,12 @@ impl Letter {
                 "letter_id": self.id, "agent_id": self.to,
                 "pane_id": self.recipient.pane_id,
             }));
-            return None;
+            return;
         }
         self.hook_confirmed = None;
         if !self.open() {
             self.finished_at_unix_ms.get_or_insert(now);
         }
-        None
     }
 
     fn end(&mut self, state: State, now: u64) {
@@ -834,10 +867,10 @@ impl Ledger {
     }
 
     /// Ends each pending letter to the registration `id`, which ended with no
-    /// agent after it in its pane (B2): `no_recipient`, unless a hook already
-    /// handed it into that agent's session, which ends it `delivered` without
-    /// a receipt. A letter with no registration of its own addressed to the
-    /// same agent (`actor`) ends with it. A letter an older build
+    /// agent after it in its pane (B2): an unconfirmed pending letter ends
+    /// `no_recipient` (a late direct or owed confirmation still transitions it
+    /// to `delivered`). A letter with no registration of its own addressed to
+    /// the same agent (`actor`) ends with it. A letter an older build
     /// acknowledged without a receipt stops awaiting intake. Returns whether
     /// any letter ended.
     pub(crate) fn end_letters_to(&mut self, id: &str, actor: &Actor, now: u64) -> bool {
@@ -850,6 +883,41 @@ impl Ledger {
         )
     }
 
+    /// Ends each letter waiting for registration `id`, whose agent moved its
+    /// conversation to its own background session outside its pane
+    /// (`Runtime::in_background`), as [`Ledger::end_letters_to`] ends one to
+    /// an agent that ended, and keeps why where a failed bell's reason is kept
+    /// (`super::IN_BACKGROUND` in `bell_failure`, as [`Ledger::refuse_core`]
+    /// does), so its sender reads it under `returned` in `hide inbox` and in
+    /// `hide letter show`. A letter whose bell was typed, is on its way, or
+    /// failed in a way that may have typed it says it may be in what the
+    /// pane showed (`maybe_typed`, [`Letter::note_failure`]). Returns whether
+    /// any letter ended.
+    pub(crate) fn end_letters_in_background(&mut self, id: &str, actor: &Actor, now: u64) -> bool {
+        let addressed = |letter: &Letter| match &letter.to {
+            Some(to) => to == id,
+            None => letter.recipient.same_identity(actor),
+        };
+        let ending: HashSet<String> = self
+            .letters
+            .iter()
+            .filter(|letter| addressed(letter) && letter.awaiting_intake())
+            .map(|letter| letter.id.clone())
+            .collect();
+        if !self.end_letters_where(addressed, now) {
+            return false;
+        }
+        for letter in self
+            .letters
+            .iter_mut()
+            .filter(|letter| letter.state == State::NoRecipient && ending.contains(&letter.id))
+        {
+            let typed = letter.bell_typed_at_unix_ms.is_some() || letter.bell_in_flight();
+            letter.note_failure(super::IN_BACKGROUND, typed, now);
+        }
+        true
+    }
+
     /// Ends the letter `id` as [`Ledger::end_letters_to`] ends a letter to an
     /// agent that ended: one sent to an agent that is closed
     /// (`Runtime::closed_target`). Returns whether it ended.
@@ -857,18 +925,35 @@ impl Ledger {
         self.end_letters_where(|letter| letter.id == id, now)
     }
 
+    /// Ends the letter `id` as [`Self::end_letter`] does and keeps `reason`
+    /// for its sender; one that ended already stays as it is. Returns the
+    /// letter as it then stands.
+    pub(crate) fn return_letter(
+        &mut self,
+        id: &str,
+        reason: &str,
+        now: u64,
+    ) -> Result<Letter, String> {
+        let ended = self.end_letter(id, now);
+        let letter = self
+            .letters
+            .iter_mut()
+            .find(|letter| letter.id == id)
+            .ok_or("letter_unavailable")?;
+        if ended && super::valid_key(reason) {
+            letter.note_failure(reason, false, now);
+        }
+        Ok(letter.clone())
+    }
+
     fn end_letters_where(&mut self, ends: impl Fn(&Letter) -> bool, now: u64) -> bool {
         let mut ended = false;
-        let mut reports = Vec::new();
         for letter in &mut self.letters {
             if !ends(letter) || !letter.awaiting_intake() {
                 continue;
             }
-            reports.extend(letter.recipient_ended(now));
+            letter.recipient_ended(now);
             ended = true;
-        }
-        for (sender, recipient) in reports {
-            self.end_report_watch(&sender, &recipient);
         }
         ended
     }
@@ -999,11 +1084,7 @@ impl Ledger {
         };
         letter.end(State::NoRecipient, now);
         if super::valid_key(reason) {
-            letter.bell_failure = Some(BellFailure {
-                code: reason.to_owned(),
-                maybe_typed: false,
-                at_unix_ms: now,
-            });
+            letter.note_failure(reason, false, now);
         }
         crate::diagnostic!(serde_json::json!({
             "component": "delivery", "kind": "letter.no_recipient",
@@ -1450,6 +1531,7 @@ mod tests {
                 project: None,
                 actor,
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,
@@ -1547,6 +1629,71 @@ mod tests {
         );
         assert!(!ledger.settle_core("letter-1", &mini, "hide:core:Mac mini:worker", 8));
         ledger.validate().unwrap();
+    }
+
+    /// with-hide/hide#4066: a letter that waited for an agent whose
+    /// conversation moved to its own background session ends with no
+    /// recipient, saying why. What it already said of a line that may have
+    /// been typed into the pane stays: a bell typed, a bell on its way, and
+    /// an earlier bell whose answer was lost each say `maybe_typed`, the last
+    /// with its own time. Once ended, nothing is left to end.
+    #[test]
+    fn a_letter_to_an_agent_in_its_background_ends_saying_why() {
+        let lost = || BellFailure {
+            code: "engine_call_failed".to_owned(),
+            maybe_typed: true,
+            at_unix_ms: 2,
+        };
+        for (case, typed, at) in [
+            ("never rung", false, 3),
+            ("rung", true, 3),
+            ("on its way", true, 3),
+            ("answer lost", true, 2),
+        ] {
+            let mut ledger = letter();
+            let letter = &mut ledger.letters[0];
+            match case {
+                "rung" => letter.bell_typed_at_unix_ms = Some(2),
+                "on its way" => {
+                    letter
+                        .reserve_bell("🦉 sender 보고: once".to_owned())
+                        .unwrap();
+                }
+                "answer lost" => letter.bell_failure = Some(lost()),
+                _ => {}
+            }
+            let recipient = letter.recipient.clone();
+            assert!(!ledger.end_letters_in_background("agent-other", &actor("other"), 3));
+            assert!(ledger.end_letters_in_background("agent-recipient", &recipient, 3));
+            let letter = &ledger.letters[0];
+            assert_eq!(letter.state, State::NoRecipient, "{case}");
+            assert!(letter.ended_in_background(), "{case}");
+            assert_eq!(
+                letter.bell_failure,
+                Some(BellFailure {
+                    code: super::super::IN_BACKGROUND.to_owned(),
+                    maybe_typed: typed,
+                    at_unix_ms: at,
+                }),
+                "{case}"
+            );
+            assert!(
+                !ledger.end_letters_in_background("agent-recipient", &recipient, 4),
+                "{case}"
+            );
+            assert_eq!(ledger.letters[0].finished_at_unix_ms, Some(3), "{case}");
+            ledger.validate().unwrap();
+        }
+    }
+
+    fn actor(pane: &str) -> Actor {
+        Actor {
+            pane_id: pane.into(),
+            name: pane.into(),
+            kind: "codex".into(),
+            device_id: "local".into(),
+            session: Some(format!("{pane}-native")),
+        }
     }
 
     fn letter() -> Ledger {

@@ -1154,6 +1154,17 @@ pub enum RoundWake {
 }
 
 impl RoundWake {
+    /// Whether the node's next move is the Conductor's once this is told: a
+    /// merge to make, a checker to bind. Such news rings a Conductor that
+    /// already saw an earlier cell of the node (`runtime::missions::push_wake`);
+    /// a checker's or a worker's move and a suggestion do not.
+    pub(crate) fn hands_the_conductor_a_move(self) -> bool {
+        match self {
+            Self::Ready | Self::CheckerNeeded => true,
+            Self::CheckAsked | Self::Checked | Self::WholeNodeWait | Self::Unknown => false,
+        }
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::CheckAsked => "check_asked",
@@ -3142,10 +3153,21 @@ impl MissionBook {
         ledger: &crate::delivery::ledger::Ledger,
         agent: &str,
     ) -> bool {
+        self.open_node_conductor(ledger, agent).is_some()
+    }
+
+    /// The Conductor of the open mission whose node registration `agent`
+    /// works or checks, followed through successors in `ledger` as
+    /// [`MissionBook::open_node_role_in`] is.
+    pub(crate) fn open_node_conductor(
+        &self,
+        ledger: &crate::delivery::ledger::Ledger,
+        agent: &str,
+    ) -> Option<&Conductor> {
         self.missions
             .iter()
             .filter(|mission| mission.status.open())
-            .any(|mission| {
+            .find(|mission| {
                 mission.nodes().any(|node| {
                     node.state.bound_agents().any(|bound| {
                         bound == agent
@@ -3155,6 +3177,7 @@ impl MissionBook {
                     })
                 })
             })
+            .map(|mission| &mission.conductor)
     }
 
     /// The worker registered as `worker` sent its `report` letter `body`
@@ -4979,6 +5002,9 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "mission_already_conducting" => {
             "You conduct one open mission at a time, and the refusal names the one you conduct now: finish it first (one waiting for its merges ends once the operator merges what hide mission show lists, so tell them what to merge), or close or cancel it with hide mission close, then create the next"
+        }
+        "desk_open_thread" => {
+            "Open a thread for it with hide thread open --brief <text> --intent <key>"
         }
         "mission_thread_project_unknown" => {
             "Check that the selected project is registered and available on the machine running the bot. Ask the operator to name a project there with @ or clear the selection and any missing default project, then retry when the bot folder is available"

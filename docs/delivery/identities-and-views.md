@@ -22,6 +22,7 @@ A new spawn of a kind with no home is refused `task_kind_unknown`, and the first
 `hide:desk` is Desk's agent (PRD Desk 1차, [ARCHITECTURE.md: Desk](../ARCHITECTURE.md#desk)): the process the core starts for the agent the operator chose, which has no pane and no checkout.
 Each seat's process ([ADR 0066](../adr/0066-hide-bot-threads.md), Seats) presents a capability hided binds to its pid and start time (`Binding::Desk`), recorded with the caller id `hide:desk:<grant>` (`workspace_control::desk_caller_id`), the grant the process took at its open, never handed out twice, and the context `desk_context`: this machine, workspace and checkout `hide:desk`, no path.
 A delivery command on it (`hide agent`, `hide letter`, `hide inbox`, `hide watch`) acts as the thread sitting in the seat that holds its grant, `hide:thread:<n>` (`Actor::desk_thread`, PRD Hide Bot 2 D-33), while that seat opens or holds its session open (`desk_authority`), and on this machine only, so a thread is one identity whatever seat or program it runs in next; once that seat let the process go (another thread took the seat, the seat closed, the process ended, Hide Bot was turned off) every command on it is refused `desk_not_running`, by hided before the core is asked (`Registry::validate` asks `Core::desk_grant_live`, the same rule outside its lock), and the capability is revoked with the process.
+Sending its first letter (to a local agent or an agent on a paired machine this one opened) lazily registers the thread (`sender_thread_registration`, sharing `code_owned_record`) so its registration id stands as `from`, since a thread has no pane for observed registration, and its registration ends when the thread leaves.
 Desk uses `admit_seat` in the same command table as the operator and [bot connections](../ARCHITECTURE.md#bots).
 A seat's thread makes and conducts the missions it starts itself (PRD bot-thread-conductor D-20, B23): `hide mission create` and every command of a mission its own thread conducts need `Conduct` (`access::mission_need`), which `admit_seat` admits in hided and in the core alike and a connection is refused `bot_needs_agent`; another thread's mission, a node of another mission that bound the thread's registration among them, is refused `mission_not_conductor`, and a seat its process left `desk_not_running`.
 At creation the thread uses the registered project named with `@` in the operator's newest message, then its bot's default project, then the bot's own working folder on the core running that thread.
@@ -39,7 +40,7 @@ Only a successful turn confirms delivery, and the answer record keeps its place 
 `hide links` and `hide session` read every Project's, since Desk is in none.
 A thread runs in a seat of its own, and a spawn a seat's process makes is recorded on the thread sitting in that seat when it is accepted (`desk_caller_thread`), so the thread keeps its sessions' tabs ([ADR 0066](../adr/0066-hide-bot-threads.md)).
 `hide thread list` and `hide thread read` are allowed and refused exactly as `hide session` is, but that every outside connection reads them, a bot connection its own bot's threads alone ([ADR 0023](../adr/0023-bots.md#bots)); `hide thread ask` is a seat's process's alone, refused `desk_ask_not_bot` for any other caller, and puts its question in the thread it runs for, which holds one: a new question takes the place of one still waiting, whose card then says it was replaced; it answers once the question is on disk, and is refused `desk_ask_unsaved`, to be asked again, when it could not be kept.
-`hide file open <path>` puts the file in front of Desk's own desk: a file of a project Hide shows (`desk_file_ambiguous_device` when projects on two machines hold it), or one outside every project, which is the core's machine's and opens by the window's grant there as a pane agent's outside file does ([file-boundary.md, Outside pages](../browser-displays/file-boundary.md#outside-pages)), a window showing Desk shows the desk for it and a window on another screen moves nothing, and it brings no checkout forward ([ARCHITECTURE.md: Desk](../ARCHITECTURE.md#desk)).
+`hide file open <path>` puts the file in front of Desk's own desk: a file of a project Hide shows (`desk_file_ambiguous_device` when projects on two machines hold it), or one outside every project, which is the core's machine's and opens by a grant there as a pane agent's outside file does ([file-boundary.md, Outside pages](../browser-displays/file-boundary.md#outside-pages)), a window showing Desk shows the desk for it and a window on another screen moves nothing, and it brings no checkout forward ([ARCHITECTURE.md: Desk](../ARCHITECTURE.md#desk)).
 `hide browser open <path or address>` puts a page there the same way: an HTML file is checked as that file is (`not_html` or `html_unavailable` when its host cannot read it as a page, a link out of the project among them; `path_outside_checkout` for a `..` that leaves it; `invalid_address` for a `file:` address of another host) and loads from its checkout on its machine with the address's query or fragment, and any other address loads on the core's machine; the answer names the page and its load, and says no agent drives it (`desk_page_operator_only`), and that a `--wait` was not read.
 With no window that draws pages it is refused `browser_unsupported` before anything opens, a page Desk's desk does not take is refused by its own reason with nothing shown on the operator's window (on a full desk the tab looked at longest ago leaves instead), and a request id that opened something else is refused `request_id_reused`, as a pane's is.
 `hide diff open` is refused it `desk_diff_unsupported`, a page's own new target and every other Workspace and View command `desk_has_no_checkout`.
@@ -54,10 +55,39 @@ The parent's watch follows an ordinary delegation.
 Older stored starts keep their existing watch handling.
 The job counts as watched once the watch's answer came back; a refused ask is logged (`desk.watch_refused`) and asked again on a later publish, three times at most.
 
+### Delegating from the conversation
+
+The bot answers short questions in the lasting conversation.
+For edits or longer work it runs `hide thread open --brief <text> --intent <key>` while answering the operator.
+The thread belongs to that bot and points to the bot reply of that turn, even before the first word.
+The handover ends at the operator message and the brief carries the bot's authorship.
+A retry with the same brief and intent during that turn recovers the original number.
+A different brief or turn needs a new key.
+The refusal (`intent_conflict`) names the earlier thread so a bot can read it first.
+Bot openings share four of the eight waiting places across all bots.
+At either limit (`desk_bot_posts_full` or `desk_posts_full`), tell the operator and wait for a seat.
+Starting a session or creating a mission from the conversation returns `desk_open_thread` with the command to run first.
+To hand work to another bot, the bot runs `hide thread call <bot> --body <text> --intent <key>` instead: a thread that bot leads opens under the same reply, path and caps, and the call is the first of that thread's talk ([ADR 0071](../adr/0071-bots-talk-in-a-thread.md)).
+A bot of a device this one opens is named with `--device <device id>` beside its id, as `hide bot list` prints it; called from a bot at work for another device, the command is counted by that device's core, and a third device's bot is refused `desk_call_third_device` ([ADR 0072](../adr/0072-bots-of-another-device.md)).
+
+`hide letter send hide:thread:<n> --kind request --intent <key> --body <text>` addresses existing work even before the thread has a registered child.
+The sender and receiver keep the other thread's number on the letter.
+A request from a conversation brings the finished work back automatically.
+Like opening work, a new request to a thread requires a turn carrying an operator message.
+A summary alone cannot start another round of work, but a turn carrying both the message and results can.
+The one exception is a talk between bots: a turn with no operator message may answer, with `hide thread call <bot> --thread <n>`, in a thread its conversation opened while that thread's talk has calls left, each call counted ([ADR 0071](../adr/0071-bots-talk-in-a-thread.md), The talk).
+Use `--kind report` for a note or when the operator wants the answer left there.
+`hide thread stop <n>` uses the same stop as the box, or cancels a post still waiting for its first seat.
+Stopping the current turn leaves separate sessions running.
+Opening and stopping require a live conversation on the owning machine.
+Neither selects the thread or opens a View.
+The [return trip](../status-model/ownership.md#work-a-hide-bot-thread-keeps) uses the same seat and turn dispatcher.
+
 ### Bots
 
 On this computer, outside a Hide pane or a seat, a direct command acts as `Actor::operator`.
 The bootstrap checks the peer and hided issues a one-shot credential.
+A core from before 1.5.0 cannot read that ask and refuses it `invalid_request`, which a newer `hide` meets when it runs beside an older core, such as another computer's build in `~/.hide/host-helper`; the command then asks as it did there, bound to the registered checkout holding its folder (`workspace_cli::Credential`, with-hide/hide#4148).
 When the folder belongs to a guest, the normal folder handoff or the bridge of a moved core answers instead.
 Within a registered checkout the terminal keeps that project's Memory access.
 The operator reads agents and missions, sends letters and reads replies with `hide inbox`.
@@ -95,7 +125,7 @@ An agent has two kinds of name, and each is made in one place.
 
 - The wire name is what a program reads and compares: the envelope header, the `name` of a letter's or a watch's sender, recipient, target and observer, an agent's `name` in `hide agent show` and `list`, and the `parent_name` the label worker matches a parent's request against.
   It is the name the agent registered under, or its stable registration id (`agent-12`) if it has no name or had registered as `Hide`.
-  `hide letter send` and `--parent` already resolve that id; an agent that never registered is called by the only identifier the engine gave it, its agent name there or else its pane id.
+  `hide letter send` and `--parent` already resolve that id; an agent that has not registered yet (one with no confirmed session) is called by the only identifier the engine gave it, its agent name there or else its pane id.
   `coordination::wire_name` makes it, the writing side (`mailbox::send`, `watch::start`) and the reading side (`link_parent_facts`) both call it, and nothing else may spell it, because the label worker accepts a parent's request as the child's work only when the two strings are equal ([status-model.md](../status-model.md#task-identity)).
   It never follows a screen title, which changes every turn.
 - The screen name is what a person reads: the name it registered under, else the title Hide's screens give it while its pane hosts it, else its runtime's name (the bell line, the turn card's letters, the sidebar and Sessions rows).
@@ -109,7 +139,7 @@ A parent that `hide agent spawn --parent here` registers for the caller takes th
 On disk the field stays a string on every record, so a build before this one reads the ledger this one writes: an unnamed record is written under its registration id, and reading a name equal to the record's own id or to its pane as no name turns that back (`AgentRecordOnDisk`).
 A ledger written by an earlier build can hold a pane id as a name; reading it that way gives such a record no name, with no migration file, and a code-owned identity keeps its name, which is also its pane.
 A letter keeps the endpoint names it was written with, so a letter written before this rule keeps a pane id in its history until its one-day retention ends.
-`hide inbox` and a letter's envelope show the registration id of an unnamed sender, not its title, and show the pane id of a sender that never registered and that the engine never named.
+`hide inbox` and a letter's envelope show the registration id of an unnamed sender, not its title, and show the pane id of a sender that has not registered yet (no confirmed session) and that the engine never named.
 
 ## A person's turn
 

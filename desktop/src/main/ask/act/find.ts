@@ -4,7 +4,7 @@
 
 import type { AdNode, AdRect } from "../agentDesktop";
 import { contains } from "../rect";
-import { hiddenByState } from "../roles";
+import { hiddenByState, innerText } from "../roles";
 import type { ElementIdentity } from "./contract";
 
 /** Roles of the page a browser or a web app shows (a web area on macOS, a document on Windows). */
@@ -61,14 +61,35 @@ export const readWhole = (node: AdNode): boolean => !isCut(node) && (node.childr
  */
 export const isWhole = (read: { complete: boolean; tree: AdNode }): boolean => read.complete && readWhole(read.tree);
 
+/** Roles that take typed words: what is in one is what is written, never who it is. */
+const WRITTEN_ROLES: ReadonlySet<string> = new Set(["textfield", "textarea", "edit", "searchfield", "combobox"]);
+
 /**
- * The nodes of `tree` that could be `like`: its role, name and description.
- * The one rule of who an element is; a caller adds where it stands.
+ * What an element is called when it is told again: its name, or, for a part
+ * with no name or description that takes a click and neither words nor a
+ * scroll (a page's row drawn as a plain group, the part of a list's entry a
+ * click lands on), the words in it, as a person reads it and as an agent is
+ * told it; else the many wrappers with no name around it at the same place
+ * would be it too.
+ */
+export function calledAs(node: ElementIdentity & Partial<Pick<AdNode, "available_actions" | "children" | "value">>): string {
+  const name = (node.name ?? "").trim();
+  if (name || (node.description ?? "").trim() || node.value !== undefined || WRITTEN_ROLES.has(node.role)) return name;
+  const actions = node.available_actions ?? [];
+  // What scrolls (a list, a scroll area) changes its words with each scroll, and is told by its place (`followList`).
+  if (!actions.includes("Click") || ["TypeText", "SetValue", "Scroll"].some((action) => actions.includes(action)) || ROWS_ROLES.has(node.role) || node.role === "scrollarea") return name;
+  return innerText(node as AdNode).replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The nodes of `tree` that could be `like`: its role, what it is called
+ * (`calledAs`) and its description. The one rule of who an element is; a
+ * caller adds where it stands.
  */
 export function alike(tree: AdNode, like: ElementIdentity): AdNode[] {
-  const name = (like.name ?? "").trim();
+  const name = calledAs(like);
   const description = (like.description ?? "").trim();
-  return nodesWhere(tree, (node) => node.role === like.role && (node.name ?? "").trim() === name && (node.description ?? "").trim() === description);
+  return nodesWhere(tree, (node) => node.role === like.role && (node.description ?? "").trim() === description && calledAs(node) === name);
 }
 
 /** Whether `a` and `b` cover the same place: their overlap is at least half of the smaller one. */
@@ -105,14 +126,23 @@ export function entriesIn(tree: AdNode, inList = false): AdNode[] {
 /**
  * The element acted on, found again in a fresh read: the one node of its
  * role, name and description that covers the same place, and, with `frame`,
- * stands wholly inside the window as it is now (`insideFrame`). Anything
- * else (it is gone, it moved away, another of the same name covers the place
- * too, or a box of another name took its place) is undefined, and no write,
- * Return or physical point goes to it.
+ * stands wholly inside the window as it is now (`insideFrame`). A node that
+ * holds another of its own role, name and place is one element drawn twice
+ * (YouTube's side links hold a part named as they are), and the outer one,
+ * which the read lists first, stands for it. Anything else (it is gone, it
+ * moved away, another of the same name covers the place beside it, or a box
+ * of another name took its place) is undefined, and no write, Return or
+ * physical point goes to it.
  */
 export function findSameNode(afterTree: AdNode, before: ElementIdentity, frame?: AdRect): AdNode | undefined {
   const found = alike(afterTree, before).filter((node) => samePlace(node.bounds, before.bounds) && (!frame || insideFrame(node, frame)));
-  return found.length === 1 ? found[0] : undefined;
+  const outer = found.filter((node) => !found.some((other) => other !== node && holdsNode(other, node)));
+  return outer.length === 1 ? outer[0] : undefined;
+}
+
+/** Whether `node` is somewhere inside `tree`. */
+function holdsNode(tree: AdNode, node: AdNode): boolean {
+  return (tree.children ?? []).some((child) => child === node || holdsNode(child, node));
 }
 
 /**

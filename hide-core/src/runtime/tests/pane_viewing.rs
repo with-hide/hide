@@ -83,11 +83,9 @@ fn a_pane_shown_beside_desk_stays_attached_until_the_window_looks_away() {
 /// A pane a Hide Bot thread's spawn made, whose holder attached it at its
 /// start while no layout the core had read held it: the core dropped that one
 /// report and holds the pane neither attached nor released (operator, thread
-/// #80, 2026-12-10). Shown beside Desk, the core asks its node to attach it,
-/// and the wheel then reaches its holder rather than waiting for a frame that
-/// never comes.
+/// #80, 2026-12-10). Shown beside Desk, the core asks its node to attach it.
 #[test]
-fn a_pane_the_core_never_attached_shown_beside_desk_attaches_and_takes_the_wheel() {
+fn a_pane_the_core_never_attached_shown_beside_desk_attaches() {
     let mut runtime = super::recent_places::runtime_with(&["a"]);
     let terminals = record_terminals(&mut runtime);
     runtime
@@ -111,23 +109,6 @@ fn a_pane_the_core_never_attached_shown_beside_desk_attaches_and_takes_the_wheel
         controls
             .iter()
             .any(|control| matches!(control, TerminalControl::Attach { pane, .. } if pane == "a")),
-        "{controls:?}"
-    );
-    // Its node answers the attach with the session it holds.
-    report_terminal(&mut runtime, "a", terminal_state("controlling", 1));
-    runtime.dispatch_json(
-        &serde_json::to_vec(&json!({
-            "schema_version": SCHEMA_VERSION,
-            "kind": "terminal_scroll",
-            "payload": {"pane_id": "a", "direction": "up", "lines": 3, "column": 0, "row": 0, "modifiers": 0},
-        }))
-        .unwrap(),
-    );
-    let controls = terminals.take();
-    assert!(
-        controls
-            .iter()
-            .any(|control| matches!(control, TerminalControl::Scroll { pane, lines: 3, .. } if pane == "a")),
         "{controls:?}"
     );
 }

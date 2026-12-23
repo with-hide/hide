@@ -11,7 +11,7 @@ import { afterCleanup, ownUntilWorkerExit } from "./worker-owned";
 import { bundledExecutable, linkBundle } from "./bundled-app";
 import { endPaneHolders } from "./pane-holders.mjs";
 import { connectControl } from "./hided-control.mjs";
-import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, inheritedFixtureEnv, windowsProcessTree, type WindowsProcess } from "./platform-fixture";
+import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, holderEnding, inheritedFixtureEnv, windowsProcessTree, type WindowsProcess } from "./platform-fixture";
 
 /**
  * What a fixture daemon runs its panes on: the core's own engine over pane
@@ -90,6 +90,20 @@ function stopDaemon(child: ChildProcess, binary: string, env: NodeJS.ProcessEnv,
 }
 
 /**
+ * Appends what each pane holder of `stateDir` logged to `file`, beside the
+ * daemon's own log. Only the holder logs a read of its terminal that failed,
+ * and its log goes with the state folder: an agent that stayed starting while
+ * its daemon ran at normal speed could not be explained (with-hide/hide#3680).
+ */
+function keepHolderLogs(stateDir: string, file: string): void {
+  const holders = path.join(stateDir, "holders");
+  if (!fs.existsSync(holders)) return;
+  for (const name of fs.readdirSync(holders).filter((entry) => entry.endsWith(".log"))) {
+    fs.appendFileSync(file, `== ${name}\n${fs.readFileSync(path.join(holders, name), "utf8")}`);
+  }
+}
+
+/**
  * `extraEnv` is laid over the daemon's environment; an undefined value leaves that variable unset.
  * `bundled` runs the daemon from the worker's app bundle of the debug binaries (`bundled-app.ts`),
  * the one place a daemon installs the kit (`hide_kit::bundled_kit_dir`); the kit then writes into
@@ -165,6 +179,22 @@ export function seedLedger(stateDir: string, ledger: string): void {
 export function aiSettingsFile(home: string): string {
   const stateUnderHome = process.platform === "darwin" ? path.join("Library", "Application Support") : process.platform === "win32" ? path.join("AppData", "Local") : path.join(".local", "state");
   return path.join(home, stateUnderHome, "hide", "ai.json");
+}
+
+/** How long the core's minute lasts in a daemon started with `shortMinute`. */
+export const FIXTURE_MINUTE_MS = 1_000;
+
+/**
+ * The environment of a daemon whose core keeps a short minute (`hide_core::minute`): agent sleep decides once in it, the
+ * machine's memory is read four times in it, waits are passed six times in it, and one wait on free memory is let go in it.
+ * A bell still waits for 30 s without a key, which no test shortens.
+ * For a spec that crosses several of those passes: it waits for each pass and asserts the same order, without a real
+ * minute per pass. The daemon reads it only under a HOME that carries the fixture marker (`hide_kit::layout::fixture_home`).
+ */
+export function shortMinute(engine: DaemonEngine): NodeJS.ProcessEnv {
+  if (!engine.home) throw new Error("a short minute needs a fixture that names its HOME");
+  fs.writeFileSync(path.join(engine.home, ".hide-e2e-device-home"), "");
+  return { HIDE_TEST_MINUTE_MS: String(FIXTURE_MINUTE_MS) };
 }
 
 /** 100 ms ticks a started daemon is given to write its state file and answer /health: 30 s, three times the product's own bound. */
@@ -260,7 +290,8 @@ async function launch(engine: DaemonEngine, label: string, dir: string, home: st
   // ends them, after the daemon and before its folders go.
   const { stop, disown } = ownUntilWorkerExit(() => {
     end();
-    endPaneHolders(path.join(dir, "hide"), process.platform === "win32" ? { endTree: (pid) => endWindowsProcesses(windowsProcessTree(pid)) } : {});
+    if (logDir) keepHolderLogs(path.join(dir, "hide"), path.join(logDir, `holders-${label}-${path.basename(dir)}.log`));
+    endPaneHolders(path.join(dir, "hide"), holderEnding);
     engine.afterStop(removeDir);
   });
   // The product itself gives a started daemon `HEALTHY_WITHIN` (10 s, `hided/src/cli.rs`) to answer

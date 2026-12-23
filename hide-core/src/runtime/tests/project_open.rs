@@ -251,6 +251,7 @@ fn agent_record(
             session: None,
         },
         ended,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -658,4 +659,113 @@ fn an_ssh_project_does_not_wait_for_this_hosts_guest_panes() {
     runtime.snapshot.navigator.workspaces.push(row);
     assert!(runtime.settle_temporary_projects());
     assert!(registration_of(&runtime, &id).is_none());
+}
+
+/// The engine's session with project `old` on tab `w-old:t1` and, once it is
+/// opened, `new` on `w-new:t1`, each tab one pane, with the engine's
+/// keyboard in the last one.
+fn two_projects(old: &str, new: Option<&str>) -> SessionSnapshotPayload {
+    let rows = [Some(("w-old", old)), new.map(|path| ("w-new", path))];
+    let each = |row: &dyn Fn(&str, &str) -> serde_json::Value| {
+        rows.iter()
+            .flatten()
+            .map(|(id, path)| row(id, path))
+            .collect::<Vec<_>>()
+    };
+    let rect = serde_json::json!({"x": 0, "y": 0, "width": 80, "height": 24});
+    crate::sidebar::owned_label_fixture(serde_json::json!({
+        "agents": [],
+        "focused_workspace_id": if new.is_some() { "w-new" } else { "w-old" },
+        "focused_pane_id": if new.is_some() { "w-new:p1" } else { "w-old:p1" },
+        "workspaces": each(&|id, _| serde_json::json!({
+            "workspace_id": id, "label": id, "active_tab_id": format!("{id}:t1")})),
+        "tabs": each(&|id, _| serde_json::json!({
+            "workspace_id": id, "tab_id": format!("{id}:t1"), "label": "", "number": 1})),
+        "panes": each(&|id, path| serde_json::json!({
+            "pane_id": format!("{id}:p1"), "cwd": path})),
+        "layouts": each(&|id, _| serde_json::json!({
+            "workspace_id": id, "tab_id": format!("{id}:t1"), "zoomed": false, "area": rect,
+            "focused_pane_id": format!("{id}:p1"),
+            "panes": [{"pane_id": format!("{id}:p1"), "rect": rect}], "splits": []})),
+    }))
+    .expect("two projects' session")
+}
+
+/// The opening reads the engine's session itself, so a session the engine
+/// published before it can be applied after it. The project's tab stays in
+/// front with the keyboard, and takes a press, until a session lists it; from
+/// then on it is the engine's, and goes when the engine closes it.
+#[test]
+fn a_session_from_before_a_project_opened_does_not_take_its_first_tab_away() {
+    let old = "/private/tmp/hide-open-order-old";
+    let new = "/private/tmp/hide-open-order-new";
+    let mut runtime = live_runtime();
+    let node = runtime.node.as_str().to_owned();
+    let base = vec![workspace::registration(old, "old", &node).unwrap()];
+    let opened = workspace::registration(new, "new", &node).unwrap();
+    let both = vec![base[0].clone(), opened.clone()];
+    runtime.snapshot.ui_state.workspace_registrations = base.clone();
+    let publish = |runtime: &mut Runtime, session: SessionSnapshotPayload| {
+        let registrations = runtime.snapshot.ui_state.workspace_registrations.clone();
+        let catalog = session_sync::PrecomputedCatalog::here(
+            registrations,
+            &session,
+            &runtime.worktree_catalog,
+        );
+        runtime.ingest_session_with_catalog(Ok(session), Some(catalog));
+    };
+    // Each session the engine publishes carries the tabs it moved to since
+    // the one before, which is what answers a press the core told it of.
+    let mut engine = EngineMoves::new();
+    publish(&mut runtime, engine.after(&[], two_projects(old, None)));
+
+    let session = two_projects(old, Some(new));
+    let catalog =
+        session_sync::PrecomputedCatalog::here(both.clone(), &session, &runtime.worktree_catalog);
+    assert!(runtime.ingest_workspace_creation(
+        new,
+        Ok(crate::checkout_owner::open::WorkspaceCreationOutcome {
+            registration: opened.clone(),
+            base_registrations: base,
+            registrations: both,
+            workspaces: catalog.workspaces,
+            paths: catalog.paths,
+            session,
+            created_pane_id: Some("w-new:p1".to_owned()),
+            git_init_error: None,
+        }),
+        3,
+    ));
+    let checkout = workspace::checkout_id_for_path(&opened.id, Path::new(new));
+    let in_front = |runtime: &Runtime| {
+        (
+            runtime.snapshot.navigator.focused_checkout_id.clone(),
+            runtime.focused_visible_tab_id(),
+            runtime.snapshot.terminal.pane_id.clone(),
+        )
+    };
+    let new_tab = (
+        Some(checkout.clone()),
+        Some("w-new:t1".to_owned()),
+        Some("w-new:p1".to_owned()),
+    );
+    assert_eq!(in_front(&runtime), new_tab);
+
+    publish(&mut runtime, engine.after(&[], two_projects(old, None)));
+    assert_eq!(in_front(&runtime), new_tab, "the earlier session");
+    runtime.dispatch_json(
+        &serde_json::to_vec(&serde_json::json!({
+            "schema_version": SCHEMA_VERSION, "kind": "focus_tab",
+            "payload": {"workspace_id": opened.id, "checkout_id": checkout, "tab_id": "w-new:t1"}
+        }))
+        .unwrap(),
+    );
+    assert_eq!(runtime.snapshot.status.last_error, None);
+
+    let listed = engine.after(&["w-new:t1"], two_projects(old, Some(new)));
+    publish(&mut runtime, listed);
+    assert_eq!(in_front(&runtime), new_tab);
+    let closed = engine.after(&["w-old:t1"], two_projects(old, None));
+    publish(&mut runtime, closed);
+    assert_eq!(in_front(&runtime).1, None, "the engine closed the tab");
 }

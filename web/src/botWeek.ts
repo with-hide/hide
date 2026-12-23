@@ -67,4 +67,4 @@ function recordAt(record: Automation["records"][number]): number {
  * The line a bot that has not worked shows, dimmed (decision 12): fixed figures that are decoration, never a reading,
  * so they never change with the bot and are not pressed.
  */
-export const EXAMPLE_WEEK = { micro_usd: 12_300_000, tokens: 1_100_000, threads: 5, heights: [0.25, 0.4, 0.15, 0.7, 0.3, 0.1, 0.45] } as const;
+export const EXAMPLE_WEEK = { micro_usd: 12_300_000, tokens: 1_100_000, threads: 5 } as const;

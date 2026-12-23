@@ -6,7 +6,7 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { liveNodes, missionCounts, missionNow, missionTurn, missionWorkLine } from "./missions";
-import type { DeskThreadChildSession, Mission } from "./snapshot";
+import type { DeskThreadChildSession, MissionBrief } from "./snapshot";
 
 /** What a mission's line says after its progress: what state it reads in, the words, and how many more steps work. */
 export type ChildMissionLine = {
@@ -30,7 +30,7 @@ export type ChildMissionLine = {
  * its first plan, `계획 중`; else the first step at work and how many more, as the Conductor pane's second line counts
  * them, or what that line says while none works.
  */
-export function childMissionLine(mission: Mission, asks: boolean, t: TFunction<"translation">): ChildMissionLine {
+export function childMissionLine(mission: MissionBrief, asks: boolean, t: TFunction<"translation">): ChildMissionLine {
   if (missionTurn(mission, asks) !== null) return { state: "turn", moving: false, words: missionNow(mission), more: 0 };
   if (mission.status === "merge_wait") return { state: "merge", moving: false, words: t("mission.pane.mergeWait"), more: 0 };
   if (mission.status === "planning" && mission.nodes.length === 0) return { state: "plan", moving: false, words: t("mission.pane.planning"), more: 0 };
@@ -43,7 +43,7 @@ export function childMissionLine(mission: Mission, asks: boolean, t: TFunction<"
  * A mission's thin progress bar: the part done, then the part at work, of every step still in its plan (`missionCounts`);
  * full once only its merges are left.
  */
-export function childProgress(mission: Mission, state: ChildMissionLine["state"]): { done: number; working: number; total: number } {
+export function childProgress(mission: MissionBrief, state: ChildMissionLine["state"]): { done: number; working: number; total: number } {
   const { done, total } = missionCounts(mission);
   if (state === "merge") return { done: total, working: 0, total };
   return { done, working: Math.min(liveNodes(mission).length, total - done), total };

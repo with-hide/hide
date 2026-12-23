@@ -4,9 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ListScreen } from "./App";
 import { TabBar } from "./TabBar";
-import type { ConnectableHost, Watch } from "./Gathered";
+import { forgetReadHosts, type ConnectableHost, type Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
-import type { Presence } from "./presence";
+import { overLast, type Presence } from "./presence";
 import type { AgentGroup, PhoneAgent, PhoneAutomation, PhoneBot, PhoneMission } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
 import { notice } from "../../test/notices";
@@ -98,6 +98,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   usePhone.setState(initial, true);
+  forgetReadHosts();
   localStorage.clear();
   assign.mockReset();
   openAddress.mockReset();
@@ -152,8 +153,20 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="mini|mini-ask"]')!.click());
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&open=${encodeURIComponent("mini|mini-ask")}`);
 
+  // A short loss moves nothing (mission-177); one that lasts dims its rows and names it.
+  const mine = () => rows().filter((row) => row.getAttribute("data-phone-gathered")!.startsWith(MINI.room));
+  const dimmed = () => mine().map((row) => row.className.includes("opacity"));
+  await tell(MINI.room, { online: false, away: "retrying", lastSeen: 2 });
+  expect(dimmed()).toEqual([false, false, false]);
+  expect(line(MINI.room)).toBeNull();
+  expect(container.querySelector("header [data-phone-link-dot]")).not.toBeNull();
+  await tell(MINI.room, { online: true, lastSeen: 2 });
+  expect(mine(), "greeted again, its new list still on the way").toHaveLength(3);
+  await tell(MINI.room, { online: false, away: "reconnecting", lastSeen: 2 });
+  expect(dimmed()).toEqual([true, true, true]);
+  expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
   // A computer that goes away takes its rows with it (D-50) and says so, and the one computer left is named no more.
-  await tell(MINI.room, { online: false, lastSeen: 2 });
+  await tell(MINI.room, { online: false, away: "unreachable", lastSeen: 2 });
   expect(rows().map(chip)).toEqual([undefined, undefined]);
   expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("offline");
 });
@@ -220,8 +233,8 @@ it("watches the other computers only while 모두 is on screen and the page is v
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&one=1`);
 });
 
-// Switching in place keeps this view on screen: what the others said before it is read again, as a load of the page would.
-it("starts the other computers over when another one is opened, and watches each again once", async () => {
+// Switching in place keeps this view on screen: each other computer is asked again, its last list standing until it answers.
+it("keeps the other computers' last lists when another one is opened, and watches each again once", async () => {
   pair(MAC, MINI, PC);
   const { watch, opened, tell } = watcher();
   await render(watch);
@@ -230,8 +243,10 @@ it("starts the other computers over when another one is opened, and watches each
   opened.length = 0;
   await act(async () => { patch({ room: PC.room }); root.render(<ListScreen hosted gathered={{ room: PC.room, watch }} />); });
   await act(async () => { await Promise.resolve(); });
+  expect(rows().map(chip)).toContain("맥미니");
+  expect(line(MINI.room)).toBeNull();
+  await tell(MINI.room, { online: true, lastSeen: 2, gathered: [] });
   expect(rows().map(chip)).not.toContain("맥미니");
-  expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
   expect([...opened].sort()).toEqual(["MacBook", "맥미니"].sort());
 });
 
@@ -245,6 +260,27 @@ it("offers no gathered view on a computer whose build offers no connections betw
   expect(container.querySelector("[data-phone-device-fold]")).toBeNull();
   expect(container.querySelector('[data-phone-agent="mac|mac-ask"]')).not.toBeNull();
   expect(opened).toEqual([]);
+});
+
+// Operator 2026-12-22: a computer that let the phone go is not one that is switched off: it stands among the devices, not in the list.
+it("keeps a computer that let this phone go in the device fold alone, with the press that pairs it again", async () => {
+  pair(MAC, MINI, PC);
+  const { watch, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: false, lastSeen: 1, revoked: true });
+  await tell(PC.room, { online: false, lastSeen: 1 });
+  expect(line(PC.room)!.getAttribute("data-phone-host-line")).toBe("offline");
+  expect(line(MINI.room)).toBeNull();
+  // Its credential is gone from the phone, so nothing dials it again.
+  expect(JSON.parse(localStorage.getItem(HOSTS_KEY)!).find((host: { room: string }) => host.room === MINI.room).credential).toBeNull();
+  const toggle = container.querySelector<HTMLElement>("[data-phone-device-fold-toggle]")!;
+  expect(toggle.textContent).toContain("· 2");
+  await act(async () => toggle.click());
+  expect([...container.querySelectorAll("[data-phone-computer-choice]")].map((one) => one.getAttribute("data-phone-computer-choice"))).toEqual(["all", MAC.room, PC.room]);
+  const again = container.querySelector<HTMLElement>(`[data-phone-host-reconnect="${MINI.room}"]`)!;
+  expect(again.textContent).toContain("맥미니DisconnectedReconnect");
+  await act(async () => again.click());
+  expect(assign).toHaveBeenCalledWith("/?add=1");
 });
 
 // B56, D-57: a phone paired with one computer opens as it did, with no computer row and no other connection.
@@ -336,7 +372,7 @@ it("shows and keeps the name another computer's hello gives it", async () => {
 // to whether it offers connections between two Hides; its own line says it is out of reach.
 it("gathers the other computers on a page opened while its own computer is off", async () => {
   localStorage.setItem(HOSTS_KEY, JSON.stringify([MAC, MINI].map((host) => ({ ...host, noiseKey: "k".repeat(43), credential: `credential-${host.name}`, protocol: 5, lastSeen: 1, deviceConnect: true }))));
-  patch({ connected: false, unreachable: true, groups: null, deviceConnect: null });
+  patch({ connected: false, away: "unreachable", groups: null, deviceConnect: null });
   const { watch, watched, tell } = watcher();
   await render(watch);
   expect([...watched.keys()]).toEqual([MINI.room]);
@@ -345,7 +381,7 @@ it("gathers the other computers on a page opened while its own computer is off",
   expect(rows().map(chip)).toEqual([undefined]);
   expect(line(MINI.room)).toBeNull();
   // Before it is out of reach, this computer is still connecting.
-  await act(async () => patch({ unreachable: false }));
+  await act(async () => patch({ away: "retrying" }));
   expect(line(MAC.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
   // Its hello on this page is the answer from then on.
   await act(async () => patch({ deviceConnect: false }));
@@ -355,7 +391,7 @@ it("gathers the other computers on a page opened while its own computer is off",
 // A computer whose saved record has no answer, as one paired before the gathered view, waits for its hello.
 it("waits for the open computer's hello when its saved record has no answer", async () => {
   pair(MAC, MINI);
-  patch({ connected: false, unreachable: true, groups: null, deviceConnect: null });
+  patch({ connected: false, away: "unreachable", groups: null, deviceConnect: null });
   const { watch, opened } = watcher();
   await render(watch);
   expect(container.querySelector("[data-phone-computers]")).toBeNull();
@@ -372,7 +408,7 @@ it("gathers another computer's automations that stopped for a person", async () 
   expect(needs.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
   const ask = container.querySelector<HTMLElement>(`[data-phone-gathered-ask="${MINI.room}|nightly"]`)!;
   expect(ask.textContent).toContain("Nightly build");
-  expect([ask.querySelector("[data-mark]")?.getAttribute("data-mark"), ask.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "once"]);
+  expect([ask.querySelector("[data-mark]")?.getAttribute("data-mark"), ask.querySelector("[data-automation-mark]") !== null]).toEqual(["turn", true]);
   expect(chip(ask)).toBe("맥미니");
   await act(async () => ask.querySelector<HTMLElement>("button")!.click());
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=nightly`);
@@ -512,4 +548,51 @@ it("counts each computer in the 모든 기기 fold by its core's 내 차례, a m
   await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], notices: { items: [notice("mission_ask", { kind: "mission", device: "local", id: "m1" }, "needs_you")], omitted: 0, needs_you: 1 } });
   await unfold();
   expect(container.querySelector(`[data-phone-computer-choice="${MINI.room}"] [data-phone-computer-needs]`)?.textContent).toBe("1");
+});
+
+// mission-177: what another computer last said stands only until it has said everything it says at first (`whole`).
+it("shows another computer's last bots and count until it said everything anew, and none it did not say again", async () => {
+  pair(MAC, MINI);
+  const { watch, tell } = watcher();
+  await render(watch);
+  const needs: Presence["gathered"] = [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }];
+  const bots: Presence["bots"] = [{ id: "hide", name: "Hide", default: true, look: null, unread: false, turn: true }];
+  const tiles = () => container.querySelector("[data-phone-bot-section]")?.getAttribute("data-phone-bot-section") ?? null;
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: needs, bots, whole: true });
+  expect(tiles()).toBe("1");
+  await tell(MINI.room, { online: false, away: "retrying", lastSeen: 1 });
+  await tell(MINI.room, { online: true, lastSeen: 2, gathered: needs });
+  expect(tiles(), "its bots may still be on the way").toBe("1");
+  await tell(MINI.room, { online: true, lastSeen: 2, gathered: needs, whole: true });
+  expect(tiles()).toBeNull();
+});
+
+it("keeps another computer's usage while its Hide has just started and knows none, and drops it for one from before usage", () => {
+  const limits = (state: object) => ({ preferences: { pinned: [], hidden: [] }, agents: [{ agent: "claude", limits: state }] }) as unknown as Presence["usage"];
+  const read = limits({ state: "reading" });
+  const last: Presence = { online: true, whole: true, lastSeen: 1, gathered: [], usage: read };
+  expect(overLast(last, { online: true, whole: true, lastSeen: 2, gathered: [] }).usage).toEqual(read);
+  expect(overLast(last, { online: true, whole: true, lastSeen: 2, gathered: [], usage: limits({ state: "loading" }) }).usage).toEqual(read);
+  expect(overLast(last, { online: true, whole: true, lastSeen: 2, gathered: [], usage: limits({ state: "unavailable" }) }).usage).toEqual(limits({ state: "unavailable" }));
+  expect(overLast(last, { online: true, whole: true, lastSeen: 2, gathered: [], usage: null }).usage).toBeNull();
+});
+
+it("starts another computer's loss over from its rows alone when the app is opened again", async () => {
+  pair(MAC, MINI);
+  const { watch, tell, opened } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }], whole: true });
+  await tell(MINI.room, { online: false, away: "reconnecting", lastSeen: 1 });
+  expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
+  let gone = true;
+  const hides = vi.spyOn(document, "hidden", "get").mockImplementation(() => gone);
+  opened.length = 0;
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  gone = false;
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(opened).toEqual(["맥미니"]);
+  expect(line(MINI.room)).toBeNull();
+  const row = container.querySelector(`[data-phone-gathered="${MINI.room}|mini|mini-ask"]`)!;
+  expect(row.className).not.toContain("opacity");
+  hides.mockRestore();
 });

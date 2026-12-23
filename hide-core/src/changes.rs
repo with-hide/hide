@@ -15,7 +15,6 @@
 //! several diffs on screen cost one read, not one each.
 
 use std::sync::{Arc, Mutex, Weak, mpsc};
-use std::thread;
 use std::time::Duration;
 
 use hide_node_link::ErrorCode;
@@ -31,6 +30,7 @@ use crate::model::{
 };
 use crate::node_access::{LinkError, NodeLink, call_as};
 use crate::reader::BackgroundRead;
+use crate::recover::{Resident, lock};
 use crate::runtime::Runtime;
 
 /// How stale the list may be while the view is open. Short enough that an edit
@@ -189,105 +189,93 @@ impl Default for ChangesReader {
 /// session, so a hided that serves only devices still reads their History.
 pub(crate) struct ChangesPump {
     stop: mpsc::Sender<()>,
-    worker: Option<thread::JoinHandle<()>>,
+    worker: Option<Resident>,
 }
 
 impl ChangesPump {
     pub fn spawn(runtime: Weak<Mutex<Runtime>>, notifier: ChangeNotifier) -> std::io::Result<Self> {
         let (stop, receiver) = mpsc::channel();
-        let worker = thread::Builder::new()
-            .name("changes-pump".into())
-            .spawn(move || {
-                let mut reader = ChangesReader::new();
-                // The Project tool's `남은 것`, read by its worktree's own
-                // path beside the checkout in front (PRD
-                // project-panel-results B9).
-                let mut remains = ChangesReader::new();
-                let mut remains_resting = true;
-                let mut git = crate::checkout_git::git_reader();
-                let mut ci = crate::checkout_git::ci_reader();
-                // The closed view's empty projection has landed: until
-                // something shows the view again there is nothing to read.
-                let mut resting = false;
-                while matches!(
-                    receiver.recv_timeout(PUMP_TICK),
-                    Err(mpsc::RecvTimeoutError::Timeout)
-                ) {
-                    let Some(runtime) = runtime.upgrade() else {
-                        break;
-                    };
-                    let Ok((git_request, target_changed)) = runtime
-                        .lock()
-                        .map(|mut runtime| runtime.prepare_checkout_header())
-                    else {
-                        break;
-                    };
-                    let git_answer = git.poll(git_request).flatten();
-                    let Ok((ci_request, git_changed)) = runtime.lock().map(|mut runtime| {
-                        let changed = git_answer.is_some_and(|answer| {
-                            runtime.ingest_checkout_git(answer, std::time::Instant::now())
-                        });
-                        (runtime.checkout_ci_request(), changed)
-                    }) else {
-                        break;
-                    };
-                    let ci_answer = ci.poll(ci_request).flatten();
-                    let Ok(header_changed) = runtime.lock().map(|mut runtime| {
-                        let ci_changed = ci_answer.is_some_and(|answer| {
-                            runtime.ingest_checkout_ci(answer, std::time::Instant::now())
-                        });
-                        let aged = runtime.age_checkout_header(std::time::Instant::now());
-                        let changed = target_changed || git_changed || ci_changed || aged;
-                        if changed {
-                            runtime.refresh_checkout_header();
-                        }
-                        changed
-                    }) else {
-                        break;
-                    };
-                    if header_changed {
-                        notifier.notify();
-                    }
-                    let Ok((request, (remains_request, remains_moved))) = runtime
-                        .lock()
-                        .map(|mut runtime| (runtime.changes_request(), runtime.remains_request()))
-                    else {
-                        break;
-                    };
-                    if remains_moved {
-                        notifier.notify();
-                    }
-                    let answer = (request.is_some() || !resting)
-                        .then(|| reader.read_if_due(request))
-                        .flatten();
-                    let remains_answer = (remains_request.is_some() || !remains_resting)
-                        .then(|| remains.read_if_due(remains_request))
-                        .flatten();
-                    if answer.is_none() && remains_answer.is_none() {
-                        continue;
-                    }
-                    let Ok(changed) = runtime.lock().map(|mut runtime| {
-                        let mut changed = false;
-                        if let Some(answer) = answer {
-                            resting = answer.key.is_none();
-                            changed |= runtime.ingest_changes(answer);
-                        }
-                        if let Some(answer) = remains_answer {
-                            remains_resting = answer.key.is_none();
-                            changed |= runtime.ingest_remains(answer);
-                        }
-                        changed
-                    }) else {
-                        break;
-                    };
-                    drop(runtime);
+        let worker = Resident::spawn("changes-pump", move || {
+            let mut reader = ChangesReader::new();
+            // The Project tool's `남은 것`, read by its worktree's own
+            // path beside the checkout in front (PRD
+            // project-panel-results B9).
+            let mut remains = ChangesReader::new();
+            let mut remains_resting = true;
+            let mut git = crate::checkout_git::git_reader();
+            let mut ci = crate::checkout_git::ci_reader();
+            // The closed view's empty projection has landed: until
+            // something shows the view again there is nothing to read.
+            let mut resting = false;
+            while matches!(
+                receiver.recv_timeout(PUMP_TICK),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                let Some(runtime) = runtime.upgrade() else {
+                    break;
+                };
+                let (git_request, target_changed) = lock(&runtime).prepare_checkout_header();
+                let git_answer = git.poll(git_request).flatten();
+                let (ci_request, git_changed) = {
+                    let mut runtime = lock(&runtime);
+                    let changed = git_answer.is_some_and(|answer| {
+                        runtime.ingest_checkout_git(answer, std::time::Instant::now())
+                    });
+                    (runtime.checkout_ci_request(), changed)
+                };
+                let ci_answer = ci.poll(ci_request).flatten();
+                let header_changed = {
+                    let mut runtime = lock(&runtime);
+                    let ci_changed = ci_answer.is_some_and(|answer| {
+                        runtime.ingest_checkout_ci(answer, std::time::Instant::now())
+                    });
+                    let aged = runtime.age_checkout_header(std::time::Instant::now());
+                    let changed = target_changed || git_changed || ci_changed || aged;
                     if changed {
-                        notifier.notify();
+                        runtime.refresh_checkout_header();
                     }
+                    changed
+                };
+                if header_changed {
+                    notifier.notify();
                 }
-                git.join_pending();
-                ci.join_pending();
-            })?;
+                let (request, (remains_request, remains_moved)) = {
+                    let mut runtime = lock(&runtime);
+                    (runtime.changes_request(), runtime.remains_request())
+                };
+                if remains_moved {
+                    notifier.notify();
+                }
+                let answer = (request.is_some() || !resting)
+                    .then(|| reader.read_if_due(request))
+                    .flatten();
+                let remains_answer = (remains_request.is_some() || !remains_resting)
+                    .then(|| remains.read_if_due(remains_request))
+                    .flatten();
+                if answer.is_none() && remains_answer.is_none() {
+                    continue;
+                }
+                let changed = {
+                    let mut runtime = lock(&runtime);
+                    let mut changed = false;
+                    if let Some(answer) = answer {
+                        resting = answer.key.is_none();
+                        changed |= runtime.ingest_changes(answer);
+                    }
+                    if let Some(answer) = remains_answer {
+                        remains_resting = answer.key.is_none();
+                        changed |= runtime.ingest_remains(answer);
+                    }
+                    changed
+                };
+                drop(runtime);
+                if changed {
+                    notifier.notify();
+                }
+            }
+            git.join_pending();
+            ci.join_pending();
+        })?;
         Ok(Self {
             stop,
             worker: Some(worker),
@@ -462,7 +450,7 @@ fn failed_code(error: LinkError) -> (String, String) {
 
 /// A path the host answered below `root_path`: both are the device's wire
 /// spelling, which joins with `/` whatever system the device runs.
-fn absolute(root_path: &str, relative: &str) -> String {
+pub(crate) fn absolute(root_path: &str, relative: &str) -> String {
     format!("{}/{relative}", root_path.trim_end_matches('/'))
 }
 
@@ -537,6 +525,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_registered_folder_projects_absolute_paths_under_itself() {
         let temporary = tempfile::tempdir().unwrap();
         let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
@@ -567,12 +559,53 @@ mod tests {
         assert_eq!(listed.base_branch, None);
     }
 
+    /// The phone unfolds the file a diff View was opened on, named by its
+    /// absolute path, in a list whose paths are relative to the folder read:
+    /// a registered folder's as a checkout's.
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
+    fn the_file_a_view_was_opened_on_is_found_below_a_registered_folder() {
+        let temporary = tempfile::tempdir().unwrap();
+        let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
+        git(&checkout, &["init", "-q"]);
+        let folder = checkout.join("registered");
+        std::fs::create_dir(&folder).unwrap();
+        for name in ["first.txt", "opened.txt"] {
+            std::fs::write(folder.join(name), "new\n").unwrap();
+        }
+        let opened_in = |root: &std::path::Path, file: &str| {
+            let prepared = crate::PreparedChanges {
+                request: request(&checkout, root, None),
+                committed: false,
+            };
+            let path = hide_platform::path::to_wire(&folder.join(file)).unwrap();
+            let changes = prepared.read(&path).unwrap();
+            changes.opened.map(|at| changes.files[at].path.clone())
+        };
+        assert_eq!(
+            opened_in(&folder, "opened.txt").as_deref(),
+            Some("opened.txt")
+        );
+        assert_eq!(
+            opened_in(&checkout, "opened.txt").as_deref(),
+            Some("registered/opened.txt")
+        );
+        assert_eq!(opened_in(&folder, "gone.txt"), None);
+    }
+
     /// A5, contract 3.2, B16: a View display names its diff by absolute
     /// path, the helper answers under the folder History reads, and the
     /// answer comes back under the path the display asked with. A diff
     /// outside that folder is not taken, and its display says why and names
     /// the folder, so the empty diff never reads as a file without changes.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn view_diffs_come_back_under_their_paths_and_one_outside_names_the_folder() {
         let temporary = tempfile::tempdir().unwrap();
         let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();

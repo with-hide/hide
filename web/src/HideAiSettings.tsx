@@ -106,7 +106,7 @@ function Provider({ project, actions, onLeave }: { project: ProjectSuggestions; 
       <div className="flex min-w-0 items-center gap-sm">
         <span className="min-w-0 flex-1 text-caption font-medium text-foreground">{t("suggestions.settings.ai")}</span>
         <Button size="sm" variant="outline" className="min-w-0" onClick={() => { onLeave(); actions.openSettings("hideAi"); }} data-hide-ai-provider-chip={provider?.agent ?? "none"}>
-          {provider ? <AgentLogo agent={provider.agent} label={provider.label} /> : null}
+          {provider ? <AgentLogo agent={provider.agent} /> : null}
           <span className="truncate">{provider ? provider.label : t("suggestions.settings.aiNone")}</span>
           <ChevronRightIcon aria-hidden="true" />
         </Button>

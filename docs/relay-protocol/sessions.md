@@ -49,6 +49,7 @@ The maximum serialized application message is `noise::MAX_MESSAGE`, 256 KiB.
 Inside each encrypted plaintext is an eight-byte chunk header: total message length u32 big-endian and byte offset u32 big-endian.
 All but the final chunk fill the remaining 65506 bytes; an empty message is one header-only chunk.
 Send all returned envelopes in order and never interleave messages in one direction.
+The relay holds eight envelopes for a phone and refuses it at the ninth, so each sender paces its own direction: hided sends a phone only as far as the phone's `ack` makes room, or for an older phone a View's chunks only as far as its `look_ack` does ([Who paces what](routing.md#who-paces-what)), and a phone sends its upload frames only as far as hided's `attach_ack` does (Files a phone attaches, above).
 Only one incomplete receive message exists per session, capped at 256 KiB, and its ten-second deadline starts with its first chunk and never moves on progress.
 The socket owner calls `check_timeout(monotonic_ms)` from its timer even when no further frames arrive, using the same monotonic clock as `recv_message` (WASM takes bigint milliseconds).
 A missing middle frame fails Noise's next ordered nonce; a missing final frame fails the timer.

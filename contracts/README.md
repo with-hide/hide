@@ -96,7 +96,7 @@ target/debug/examples/export_contract > contracts/peer-link.json
 
 # Notice surfaces
 
-`notice-surfaces.json` is the notice table: every kind of item the operator can be shown (an agent's turn, a mission's ask, an automation stopped for a person, a Hide Bot thread's question, a paired machine's line, and the rest) against every surface that shows one (the sidebar's 내 차례 and 읽을 것, the task list, a row's mark, a bot's tile, the automation line's number, the Missions screen, the phone's lists and 알림 tab, a notice, the app's number, the device tile and the desktop's screen mini), and the cells where a surface does not show an item as its row says yet (`known_gaps`), each with its number on the notice map of 2026-12-05 and whether a list of the core's or a screen's own derivation decides it.
+`notice-surfaces.json` is the notice table: every kind of item the operator can be shown (an agent's turn, a mission's ask, an automation stopped for a person, a Hide Bot thread's question, a paired machine's line, and the rest) against every surface that shows one (the sidebar's 내 차례 and 읽을 것, the task list, a row's mark, a bot's tile, the automation line's number, the Missions screen, the phone's lists and 알림 tab, a notice, the app's number, the device tile, the desktop's screen mini, and Hide & Peek's desk Hide and its menu bar or tray face), and the cells where a surface does not show an item as its row says yet (`known_gaps`), each with its number on the notice map of 2026-12-05 and whether a list of the core's or a screen's own derivation decides it.
 `hide-core/src/agent_state/notice_table.rs` is the writer: `row` is a `match` over the kinds, so a new kind does not compile until its row says where it shows, and `contract` builds this file, which its test `the_committed_contract_is_what_the_table_says` holds equal.
 The core keeps one list of notice items that names each item's kind (`navigator.notices`, `hide-core/src/agent_state/notices.rs`), which the desktop's screens draw: the build refuses a kind without a row, and the core test refuses a new kind of own line (`OwnGroups`) without one; a new state of an existing list is held by review (`docs/CODE_REVIEW.md`, Fragmentation).
 `hide-core/src/runtime/tests/notice_table.rs` checks the core's own lists against it, one fixture per kind, and `web/src/noticeSurfaces.test.ts` reads this file to check what the screens draw of that list; a known gap is held to what it shows today until it closes and is struck, and a gap not pinned in `notice_table.rs` fails, so the list only shrinks.
@@ -111,8 +111,8 @@ target/debug/examples/export_notice_surfaces > contracts/notice-surfaces.json
 
 `app-identity.json` states the Mac app's identity as macOS's consent knows it: its bundle identifier, the name a consent window shows, every `NS…UsageDescription` sentence of its `Info.plist`, and the code requirement its consent is kept under (the designated requirement of a program signed with the Developer ID certificate under that identifier).
 `hide_kit::app_identity` compiles it into the programs, which write an identity file from it beside a core and a pane holder that run with no app above them ([docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md#the-platform-layer)).
-`desktop/scripts/app-identity.mjs` reads it for the package: `package.mjs` takes the local network sentence from it, signs `hided` and `hide-holder` under the identifier in a Developer ID build, and fails when the app it built says anything else or either program does not meet the requirement.
-The usage sentences but the local network one are Electron's own; `desktop/scripts/app-identity.test.mjs` compares them with the installed Electron on a Mac, so an Electron that changes them fails there, and the file is then edited by hand to say what the app says.
+`desktop/scripts/app-identity.mjs` reads it for the package: `package.mjs` takes the local network, microphone and speech recognition sentences from it, embeds the speech recognition sentence in `Contents/MacOS/hide-live-speech` as well as the app's `Info.plist`, signs `hided`, `hide-holder`, `hide-notification-status` and `hide-live-speech` under the identifier in a Developer ID build, and fails when the app it built says anything else or a program does not meet the requirement.
+The usage sentences other than local network, microphone and speech recognition are Electron's own; the microphone's says why Hide listens (dictation) and that a program run in its terminals asks under the same permission, since hide.app is that program's responsible process; the speech recognition's says Hide uses on-device speech recognition to show live words while dictating or talking; `desktop/scripts/app-identity.test.mjs` compares the Electron-owned ones with the installed Electron on a Mac, so an Electron that changes them fails there, and the file is then edited by hand to say what the app says.
 
 # Mission step card
 
@@ -120,7 +120,39 @@ The usage sentences but the local network one are Electron's own; `desktop/scrip
 The core reads it in `a_steps_card_facts_are_the_ones_the_desktop_decides` (`hide-core/src/agent_state/tally/phone/missions.rs`), which builds the phone frame from each case, and the web shell in `web/src/missionCard.test.ts`, which runs the desktop's own `nodeRun` and `nodeSteps` on it; both compare with the same expected values, so a rule changed on one side fails the other's test.
 Add a case when either side's rule gains a branch; the expected values are the card's, written by hand, never copied from either side's output.
 
+# Changed rows
+
+`fixtures/rest-patch.json` holds the core's writer of changed rows and the window's reader equal ([ADR 0009](../docs/adr/0009-hided-websocket-boundary.md), Changed rows): `states` is one chain of states, each a few random edits after the last (rows added, removed, moved and changed at every depth, fields that come and go, a list that loses its row ids), and `steps` is the patch from each to the next.
+The core's `each_step_of_the_shared_states_is_the_one_the_file_names` (`hide-core/src/model/rest_patch_tests.rs`) writes each step again, and `web/src/restPatch.test.ts` lays the steps one after another and compares with each whole state.
+Add a state when either side's rule gains a branch, and write the steps again, never by hand:
+
+```sh
+bash scripts/verify-cargo.sh build -p hide-core --example export_rest_patch_steps
+target/debug/examples/export_rest_patch_steps contracts/fixtures/rest-patch.json > /tmp/steps.json && mv /tmp/steps.json contracts/fixtures/rest-patch.json
+```
+
 # Outside reads
 
-`outside-reads.json` is the most of an outside file one read asks of a desktop window (`max_read_bytes`): the window refuses a larger ask (`desktop/src/main/browserCdp.ts` reads the file), and hided never asks more (`MAX_EXTERNAL_READ_BYTES` in `hided/src/browser_control.rs`, which its test holds equal to the file, with every caller's ask inside it).
+`outside-reads.json` is the most of an outside file one read asks for, of hided's own reader (`hided/src/outside_files.rs`) or of a desktop window (`max_read_bytes`): the window refuses a larger ask (`desktop/src/main/browserCdp.ts` reads the file), and hided never asks more (`MAX_EXTERNAL_READ_BYTES` in `hided/src/browser_control.rs`, which its test holds equal to the file, with every caller's ask inside it).
 Another computer's screen reads an outside page's files and an outside image, PDF or text file up to it ([docs/browser-displays/other-computer.md](../docs/browser-displays/other-computer.md#a-page-in-another-computers-screen), Its outside files); the phone asks less.
+
+# Outside judgement
+
+`outside-kinds.json` is the one table of what an outside file's name and size decide: the extensions that are an image, a video, audio or an installer, and the largest file any viewer opens.
+Both judges read it, the desktop window (`desktop/src/main/externalFiles.ts`) and hided (`hided/src/outside_files.rs`), and neither keeps a list of its own; the HTML extensions are the ones every page has (`HTML_EXTENSIONS` in `web/src/address.ts` and `hide_platform::path`), which each side's test holds equal to the table's.
+`outside-judgement.json` is the table of cases that holds the rest of the two judgements equal: where an agent's first open of a file goes, as a file or as its page, or why it is refused (`opens`), names that are in no list and open as text (`text_extensions`), and whether a file granted in a viewer still opens in it (`cases`), by its name and its first bytes.
+The desktop window judges a file it grants or wakes (`externalRoute` and `agentOpen`, `desktop/src/main/externalFiles.test.ts`), and hided judges one it grants with no window open and every read it makes for a phone or another computer's screen (`viewer_of` and `judge_first`, `hided/src/outside_files.rs`); each test runs every case, so a rule changed on one side fails the other's.
+Add a case when either side's rule gains a branch.
+
+# Bot answer style
+
+`bot-answer-style.json` is the default every bot answers by, to which its operator's own words are added and win where they differ, one sentence an entry, the same sentences in each interface language ([docs/ui-behavior/hide-bot/bots-and-notices.md](../docs/ui-behavior/hide-bot/bots-and-notices.md#the-bot-settings)).
+`hide-desk` compiles the English into what every bot is told, and the bot settings show the operator's language under `기본 스타일 보기` (`web/src/i18n/resources/deskBots.ts`), so the two never say different things.
+It is written by hand: change a sentence in every language together; `web/src/components/desk/bot-settings.test.tsx` refuses a language with another number of sentences.
+A changed English sentence is told once to every open bot session with its next message.
+
+# Local network hosts
+
+`local-network-hosts.json` is the table of cases that holds two judges of a host equal: which hosts are this machine's or a private network's (`local`) and which are the internet's (`public`), each spelled as in an address.
+The desktop decides by it what a page may reach (`isLocalNetworkHost`, `web/src/loopbackHost.ts`), and hided which page a phone is offered to open itself (`opens_on_the_internet`, `hided/src/mobile/public_page.rs`, which also refuses a tailnet's name); each side's test runs every case.
+Add a case when either side's rule gains a branch.

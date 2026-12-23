@@ -192,7 +192,8 @@ pub enum ExternalKind {
 }
 
 /// An outside file as the core knows it: the desktop host's grant and what
-/// the tab shows. The path stays in the desktop host.
+/// the tab shows. The path stays in the desktop host, and in hided's memory
+/// for a file an agent opened.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ExternalFile {
     pub grant: String,
@@ -201,8 +202,9 @@ pub struct ExternalFile {
     /// An agent's own `hide file open` or `hide browser open` put it here,
     /// by the core's opener rule (an agent whose sessions it reads,
     /// `stamp_control_opener`), not only a link pressed in a terminal or a
-    /// plain shell's open. Only such a file of this machine another
-    /// machine's screen of it shows (`browser_route_source`); a later click
+    /// plain shell's open. Only such a file of this machine a
+    /// phone and another machine's screen of it show (`browser_route_source`,
+    /// `outside_grants`); a later click
     /// on the same file keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_opened: bool,
@@ -1373,6 +1375,7 @@ mod tests {
             name: "Agent".into(),
             profile: None,
             thread: None,
+            proved_terminal: None,
         };
         layout.display_mut(&marked).unwrap().opener = Some(opener.clone());
         assert!(layout.repair().is_empty(), "the move says nothing");

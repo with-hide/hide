@@ -4,6 +4,7 @@
 
 import { chipMention, markedMention, namedMention, type DeskMention } from "./desk";
 import { markdownPlainText } from "./markdownPlain";
+import { deskAskItem } from "./ownAsks";
 import type { DeskThreadPage } from "./snapshot";
 
 /**
@@ -11,7 +12,16 @@ import type { DeskThreadPage } from "./snapshot";
  * `thread` is the thread it stands in when the box is another's, a room's new post quoting a thread, since an item's
  * number counts within its own thread.
  */
-export type DeskQuote = { item: number; who: string | null; at_ms: number; line: string; thread?: number };
+export type DeskQuote = {
+  item: number; who: string | null; at_ms: number; line: string; thread?: number;
+  /**
+   * `답하기` on a question put it there: the question's id. The next message answers it, and one that names a `thread`
+   * goes to that thread rather than to the box's own conversation.
+   */
+  asks?: string;
+  /** The question's card, which the message names so that of several standing it answers this one; absent for a question that has none. */
+  card?: number;
+};
 
 /** A quote read back from a sent post: its head as the sender wrote it, the thread it names (null for its own), the item and its line. */
 export type SentQuote = { head: string; thread: number | null; item: number; line: string };
@@ -60,6 +70,39 @@ const plainHead = (head: string) => head.replace(/[[\]\n]/gu, "").trim();
 export function quotedText(quote: DeskQuote, head: string, words: string): string {
   const place = quote.thread === undefined ? "" : `thread-${quote.thread}-`;
   return `> [${plainHead(head)}](#${place}item-${quote.item})\n> ${quote.line}\n\n${words}`;
+}
+
+/** A question's words on one line, no longer than a quote's. */
+function questionLine(question: string): string {
+  const line = question.replace(/\s+/gu, " ").trim();
+  return [...line].length > QUOTE_LINE_MAX ? `${[...line].slice(0, QUOTE_LINE_MAX - 1).join("")}…` : line;
+}
+
+/** `답하기` on question `id` (`desk:<thread>:<item>`): its quote over a box; `thread` names the thread it stands in when the box is another's. */
+export function questionQuote(question: { id: string; text: string; at_unix_ms: number }, thread?: number): DeskQuote | null {
+  const item = deskAskItem(question.id);
+  return item === null ? null : { item, who: null, at_ms: question.at_unix_ms, line: questionLine(question.text), asks: question.id, ...(thread === undefined ? {} : { thread }) };
+}
+
+/** The thread a box's message goes to because it answers a question asked there; null while it goes to the box's own place. */
+export function answeredThread(quote: DeskQuote | null | undefined): number | null {
+  return quote?.asks !== undefined && quote.thread !== undefined ? quote.thread : null;
+}
+
+/**
+ * An answer to a session's question as it is typed into the session: the question first, then the operator's words, so
+ * the agent reads which of its questions they answer.
+ */
+export function sessionAnswer(question: string, head: string, words: string): string {
+  return `> [${plainHead(head)}] ${questionLine(question)}\n\n${words}`;
+}
+
+const SESSION_ANSWER = /^> \[([^\]\n]*)\] ([^\n]*)\n\n/u;
+
+/** A session message's question and the words that answer it; one typed any other way has no question. */
+export function splitSessionAnswer(text: string): { answers: { head: string; line: string } | null; words: string } {
+  const found = SESSION_ANSWER.exec(text);
+  return found ? { answers: { head: found[1]!, line: found[2]! }, words: text.slice(found[0].length) } : { answers: null, words: text };
 }
 
 const SENT_QUOTE = /^> \[([^\]\n]*)\]\(#(?:thread-(\d+)-)?item-(\d+)\)\n> ([^\n]*)\n\n/u;

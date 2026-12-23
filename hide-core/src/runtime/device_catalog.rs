@@ -208,10 +208,19 @@ impl Runtime {
                 .get(&key)
                 .is_some_and(|observation| observation.unreadable.is_some())
         };
+        let background = |pane: &str, session: Option<&str>| {
+            let key = if crate::address::is_device_scoped(pane) {
+                pane.to_owned()
+            } else {
+                crate::address::scoped_pane_id(target, pane)
+            };
+            self.agents_in_background.holds(target, &key, session)
+        };
         let updates = crate::sidebar::PaneUpdates {
             update_of: &update_of,
             badged: self.update_badges.get(target).unwrap_or(&none),
             unreadable: &unreadable,
+            background: &background,
         };
         let agents = &session.agents;
         let tokens = &session.pane_hook_tokens;
@@ -1109,6 +1118,7 @@ fn ask_repositories(
                 base_override: bases.get(root).and_then(|base| base.0.clone()),
                 remote_default: bases.get(root).and_then(|base| base.1.clone()),
                 reuse_unchanged: reuse.contains(root),
+                remeasure: Vec::new(),
             },
             WORKTREES_TIMEOUT,
         ) {

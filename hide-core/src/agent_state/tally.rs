@@ -299,11 +299,14 @@ pub fn any_agent_active(agents: &[SidebarAgentSnapshot], connected: bool) -> boo
 pub mod phone {
     mod automations;
     mod bot_thread;
+    mod bot_threads;
+    mod bot_turns;
     mod bots;
     mod missions;
     mod notices;
     mod prs;
     mod tree;
+    mod usage;
 
     pub use automations::{
         MAX_AUTOMATIONS, MAX_RECORDS, PhoneAutomation, PhoneAutomations, PhoneRecord, PhoneRun,
@@ -311,8 +314,10 @@ pub mod phone {
     pub(crate) use bot_thread::pathless;
     pub use bot_thread::{
         PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadList,
-        PhoneThreadPage, PhoneThreadQuestion, rows_of_wire,
+        PhoneThreadPage, PhoneThreadQuestion, PhoneThreadStopped, rows_of_wire,
     };
+    pub use bot_threads::PhoneThreadsPage;
+    pub use bot_turns::{PhoneBotTurn, PhoneBotTurns};
     pub use bots::{
         PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots, PhoneThreadLine, PhoneThreadRow,
     };
@@ -327,6 +332,7 @@ pub mod phone {
     };
     #[cfg(test)]
     pub(crate) use tree::fixture::with_tasks;
+    pub use usage::{PhoneAgentUsage, PhoneProfileUsage, PhoneUsage};
 
     use std::borrow::Cow;
     use std::collections::HashMap;
@@ -505,6 +511,11 @@ pub mod phone {
         /// waits, so a phone that predates it reads nothing new.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         pub open_asks: Vec<PhoneOpenAsk>,
+        /// The session those questions are put away and brought back in: the
+        /// one the row lists them for, else the row's own, so one put away
+        /// is undone also once none waits. This machine's alone, never sent.
+        #[serde(skip)]
+        pub asking_session: Option<Value>,
         /// How many of its direct children have a turn that has not
         /// finished (`direct_child_counts.working`), which the tray's 도는 중
         /// counts as sessions and names from `children`; 0 otherwise, so a
@@ -1302,6 +1313,13 @@ pub mod phone {
                     .pointer("/open_asks/items")
                     .and_then(|items| Vec::<PhoneOpenAsk>::deserialize(items).ok())
                     .unwrap_or_default(),
+                asking_session: agent.pointer("/open_asks/session").cloned().or_else(|| {
+                    let session = agent.get("session_id")?.as_str()?;
+                    Some(serde_json::json!({
+                        "device_id": device_id, "agent": str_of(agent, "agent_kind"),
+                        "session_id": session,
+                    }))
+                }),
                 children_working: agent
                     .pointer("/direct_child_counts/working")
                     .and_then(Value::as_u64)

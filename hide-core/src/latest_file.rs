@@ -10,7 +10,12 @@
 //! Each save has a ticket, and an owner whose next step must not happen
 //! before a value is on disk waits for its ticket off the lock
 //! ([`Written::wait`]): the write that answers it may carry a newer value.
+//!
+//! A value whose write failed (a full disk) stays the latest one: the next
+//! save replaces it, and the file writes it once more as it is dropped.
 
+use crate::recover::caught;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -175,7 +180,8 @@ impl<T: Send + 'static> LatestFile<T> {
 }
 
 impl<T: Send + 'static> Drop for LatestFile<T> {
-    /// A save queued just before quitting reaches the disk first.
+    /// A save queued just before quitting reaches the disk first, and one
+    /// whose write failed is tried once more.
     fn drop(&mut self) {
         let worker = self
             .worker
@@ -190,8 +196,19 @@ impl<T: Send + 'static> Drop for LatestFile<T> {
                 "kind": format!("{}.save_join_failed", self.subject),
             }));
         }
+        write_latest(
+            &self.slot,
+            &self.path,
+            self.component,
+            self.subject,
+            self.encode,
+        );
     }
 }
+
+/// Why a write failed that panicked; its place is in the log's
+/// `core.panicked`.
+const PANICKED: &str = "the write panicked";
 
 fn write_latest<T>(
     shared: &Shared<T>,
@@ -211,14 +228,24 @@ fn write_latest<T>(
                 }
             }
         };
-        let written = write(path, &value, encode);
-        {
+        // A write that panics failed like any other: the value waits again and
+        // whoever waits for it is told.
+        let written =
+            caught(|| write(path, &value, encode)).unwrap_or_else(|_| Err(PANICKED.into()));
+        let stopped = {
             let mut slot = shared.slot.lock().unwrap_or_else(PoisonError::into_inner);
             match &written {
                 Ok(()) => slot.written = slot.written.max(ticket),
                 Err(_) => slot.failed = slot.failed.max(ticket),
             }
-        }
+            // Kept unless a newer value came meanwhile, which is written now.
+            let stopped = written.is_err() && slot.latest.is_none();
+            if stopped {
+                slot.latest = Some(value);
+                slot.active = false;
+            }
+            stopped
+        };
         shared.ended.notify_all();
         if let Err(reason) = written {
             crate::diagnostic!(serde_json::json!({
@@ -227,6 +254,9 @@ fn write_latest<T>(
                 "path": path.to_string_lossy(),
                 "message": reason,
             }));
+        }
+        if stopped {
+            return;
         }
     }
 }
@@ -606,7 +636,8 @@ impl<T: Send + 'static> LatestFiles<T> {
 }
 
 impl<T: Send + 'static> Drop for LatestFiles<T> {
-    /// Every file handed before quitting reaches the disk first.
+    /// Every file handed before quitting reaches the disk first, and a line
+    /// a failed write stopped is tried once more.
     fn drop(&mut self) {
         let worker = self
             .worker
@@ -621,6 +652,19 @@ impl<T: Send + 'static> Drop for LatestFiles<T> {
                 "kind": format!("{}.save_join_failed", self.subject),
             }));
         }
+        self.shared
+            .keyed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stopped = false;
+        write_each(
+            &self.shared,
+            self.component,
+            self.subject,
+            self.encode,
+            self.companions,
+            self.committed,
+        );
     }
 }
 
@@ -649,15 +693,18 @@ fn write_each<T>(
             }
         };
         let path = &waiting.path;
-        let done = companions(path, waiting.value.as_ref()).and_then(|()| match &waiting.value {
-            Some(value) => write(path, value, encode).map(|()| committed(value)),
-            None => match std::fs::remove_file(path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    Err(format!("could not be removed: {error}"))
-                }
-                _ => Ok(()),
-            },
-        });
+        let done = caught(|| {
+            companions(path, waiting.value.as_ref()).and_then(|()| match &waiting.value {
+                Some(value) => write(path, value, encode).map(|()| committed(value)),
+                None => match std::fs::remove_file(path) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        Err(format!("could not be removed: {error}"))
+                    }
+                    _ => Ok(()),
+                },
+            })
+        })
+        .unwrap_or_else(|_| Err(PANICKED.into()));
         let mut keyed = shared.keyed.lock().unwrap_or_else(PoisonError::into_inner);
         keyed.writing = None;
         if let Err(reason) = done {
@@ -689,7 +736,7 @@ fn write_each<T>(
         shared.ended.notify_all();
         drop(keyed);
         for after in waiting.after {
-            after();
+            let _ = caught(after);
         }
     }
 }
@@ -699,7 +746,12 @@ fn write<T>(
     value: &T,
     encode: fn(&T) -> Result<Vec<u8>, String>,
 ) -> Result<(), String> {
-    let bytes = encode(value)?;
+    write_bytes(path, &encode(value)?)
+}
+
+/// A companion file uses the same private replacement as its root.
+pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    may_save(path)?;
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -707,7 +759,7 @@ fn write<T>(
         hide_platform::fs::private::create_dir_all(parent)
             .map_err(|error| format!("folder could not be prepared: {error}"))?;
     }
-    hide_platform::fs::atomic::write_file(path, &bytes, hide_platform::fs::Access::Private)
+    hide_platform::fs::atomic::write_file(path, bytes, hide_platform::fs::Access::Private)
         .map(|_| ())
         .map_err(|error| format!("could not be replaced: {error}"))
 }
@@ -726,39 +778,161 @@ pub(crate) fn keep_first_copy(path: &Path, bytes: &[u8]) -> Result<bool, String>
 
 /// Moves a store's file its loader could not read beside it, named with
 /// `now_unix_ms`, so the next save starts a new file and the unreadable one
-/// is kept for a person rather than written over. Where it went.
+/// is kept for a person rather than written over. Where it went. One that
+/// cannot be opened, as one another program locks, may be whole and is not
+/// moved.
 pub(crate) fn set_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String> {
+    std::fs::File::open(path).map_err(|error| format!("could not be opened: {error}"))?;
+    move_aside(path, now_unix_ms)
+}
+
+/// [`set_aside`] for a file its owner makes again from what it holds, so
+/// one that cannot be opened makes way too.
+pub(crate) fn move_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("has no file name")?;
     let aside = path.with_file_name(format!("{name}.unreadable-{now_unix_ms}"));
     if aside.try_exists().map_err(|error| error.to_string())? {
-        return Err("a preserved file already has this name".into());
+        return Err("could not be set aside: a preserved file has its name".into());
     }
     std::fs::rename(path, &aside).map_err(|error| format!("could not be set aside: {error}"))?;
     Ok(aside)
 }
 
+/// The files that still hold what this start could not use, by path: one it
+/// could not open, which may be whole and is read by the next start, or one
+/// it could not move. No save of this run replaces them ([`may_save`]).
+static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn held() -> std::sync::MutexGuard<'static, BTreeSet<PathBuf>> {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A store's file its loader could not use: why, and where the original was
+/// set aside, or why it stays in its place.
+#[derive(Debug)]
+pub(crate) struct Unread {
+    pub(crate) reason: String,
+    pub(crate) kept: Result<PathBuf, String>,
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the file could not be used ({}); ", self.reason)?;
+        match &self.kept {
+            Ok(kept) => write!(f, "the original was kept at {}", kept.display()),
+            Err(why) => write!(
+                f,
+                "it {why}, so it stays in its place and nothing is saved over it until Hide starts again"
+            ),
+        }
+    }
+}
+
+/// The value `decode` reads from the store's file at `path`, `None` when
+/// there is no file. One whose content is not of this build is set aside
+/// before the caller starts with its defaults, so no later save replaces it;
+/// one that could not be opened may be whole and is left for the next start.
+pub(crate) fn read_or_set_aside<T>(
+    path: &Path,
+    cap: u64,
+    decode: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Result<Option<T>, Unread> {
+    held().remove(path);
+    let aside = || set_aside(path, crate::links::now_ms());
+    let (reason, kept) = match read_within(path, cap) {
+        Capped::Missing => return Ok(None),
+        Capped::Failed { reason, .. } => (reason, Err("may be whole".to_owned())),
+        Capped::Over(length) => (past_cap(length, cap), aside()),
+        Capped::Bytes(bytes) => match decode(&bytes) {
+            Ok(value) => return Ok(Some(value)),
+            Err(reason) => (reason, aside()),
+        },
+    };
+    if kept.is_err() {
+        held().insert(path.to_owned());
+    }
+    Err(Unread { reason, kept })
+}
+
+/// Refuses a save over what this start could not use ([`HELD`]).
+pub(crate) fn may_save(path: &Path) -> Result<(), String> {
+    if held().contains(path) {
+        return Err(
+            "holds what Hide could not read as it started; start Hide again to read it".into(),
+        );
+    }
+    Ok(())
+}
+
+/// What a read held to a cap came to.
+pub(crate) enum Capped {
+    Missing,
+    /// It holds more than the cap, this much when it was last measured.
+    Over(u64),
+    /// It could not be read past `bytes`.
+    Failed {
+        reason: String,
+        bytes: u64,
+    },
+    Bytes(Vec<u8>),
+}
+
+fn past_cap(length: u64, cap: u64) -> String {
+    format!("is {length} bytes, past the {cap} byte cap")
+}
+
 /// The file's bytes, or `None` when there is no file; a file past `cap` is
 /// refused rather than read.
 pub(crate) fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("could not be opened: {error}")),
+    match read_within(path, cap) {
+        Capped::Missing => Ok(None),
+        Capped::Over(length) => Err(past_cap(length, cap)),
+        Capped::Failed { reason, .. } => Err(reason),
+        Capped::Bytes(bytes) => Ok(Some(bytes)),
+    }
+}
+
+/// [`read_capped`], saying each outcome apart and what it cost. The open
+/// file is measured and the read itself held to the cap, so one that grows
+/// or is replaced meanwhile costs no more.
+pub(crate) fn read_within(path: &Path, cap: u64) -> Capped {
+    let failed = |reason: String, bytes: usize| Capped::Failed {
+        reason,
+        bytes: bytes as u64,
     };
-    let length = file
-        .metadata()
-        .map_err(|error| format!("could not be measured: {error}"))?
-        .len();
+    let file = match hide_platform::fs::atomic::open_when_free(path) {
+        Ok(file) => file,
+        // A file standing where the folder would be holds none of its files,
+        // as Windows answers it.
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Capped::Missing;
+        }
+        Err(error) => return failed(format!("could not be opened: {error}"), 0),
+    };
+    let length = match file.metadata() {
+        Ok(file) => file.len(),
+        Err(error) => return failed(format!("could not be measured: {error}"), 0),
+    };
     if length > cap {
-        return Err(format!("is {length} bytes, past the {cap} byte cap"));
+        return Capped::Over(length);
     }
     let mut bytes = Vec::with_capacity(length as usize);
-    std::io::Read::read_to_end(&mut std::io::Read::take(file, cap), &mut bytes)
-        .map_err(|error| format!("could not be read: {error}"))?;
-    Ok(Some(bytes))
+    let mut file = std::io::Read::take(file, cap.saturating_add(1));
+    if let Err(error) = std::io::Read::read_to_end(&mut file, &mut bytes) {
+        return failed(format!("could not be read: {error}"), bytes.len());
+    }
+    if bytes.len() as u64 > cap {
+        return Capped::Over(bytes.len() as u64);
+    }
+    Capped::Bytes(bytes)
 }
 
 #[cfg(test)]
@@ -778,6 +952,31 @@ mod tests {
         let written = file.save_written("second".to_owned());
         assert_eq!(written.wait(Duration::from_secs(10)), Ok(()));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+    }
+
+    #[test]
+    fn a_write_that_panics_fails_and_the_next_save_reaches_the_disk() {
+        fn encode_or_panic(value: &String) -> Result<Vec<u8>, String> {
+            assert_ne!(value, "planted");
+            encode(value)
+        }
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("value.txt");
+        let wait = Duration::from_secs(10);
+        let file = LatestFile::new(path.clone(), "test-save", "test", "test", encode_or_panic);
+        assert_eq!(
+            file.save_written("planted".to_owned()).wait(wait),
+            Err("save_failed")
+        );
+        assert_eq!(file.save_written("next".to_owned()).wait(wait), Ok(()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "next");
+
+        let files = LatestFiles::new("test-save", "test", "test", encode_or_panic);
+        files.save(path.clone(), "planted".to_owned(), Tier::Leaf);
+        assert_eq!(files.written(path.clone()).wait(wait), Err("save_failed"));
+        files.save(path.clone(), "last".to_owned(), Tier::Leaf);
+        assert_eq!(files.written(path.clone()).wait(wait), Ok(()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "last");
     }
 
     #[test]
@@ -1116,6 +1315,40 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "value");
         assert!(!files.pending(&root.path().join("2.json")));
+    }
+
+    /// A save the disk refused is not lost with the run: with no later save,
+    /// the store writes it as it is dropped.
+    #[test]
+    fn a_value_the_disk_refused_is_written_as_the_store_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("folder");
+        std::fs::write(&folder, b"a file where the folder would be").unwrap();
+        let path = folder.join("value.txt");
+        let file = LatestFile::new(path.clone(), "test-save", "test", "test", encode);
+        let written = file.save_written("kept".to_owned());
+        assert_eq!(written.wait(Duration::from_secs(10)), Err("save_failed"));
+        std::fs::remove_file(&folder).unwrap();
+        drop(file);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
+    }
+
+    /// The same for a store of many files, in their order.
+    #[test]
+    fn files_the_disk_refused_are_written_as_the_store_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("folder");
+        std::fs::write(&folder, b"a file where the folder would be").unwrap();
+        let (body, index) = (folder.join("1.json"), folder.join("index.json"));
+        let files = LatestFiles::new("test-save", "test", "test", encode);
+        files.save(body.clone(), "body".to_owned(), Tier::Leaf);
+        files.save(index.clone(), "index".to_owned(), Tier::Root);
+        let written = files.written(index.clone());
+        assert!(written.wait(Duration::from_secs(10)).is_err());
+        std::fs::remove_file(&folder).unwrap();
+        drop(files);
+        assert_eq!(std::fs::read_to_string(&body).unwrap(), "body");
+        assert_eq!(std::fs::read_to_string(&index).unwrap(), "index");
     }
 
     #[test]

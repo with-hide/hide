@@ -18,7 +18,9 @@ import { conversationSleep } from "../../sleep";
 import { SleepCard } from "../sleep-card";
 import { SignInCommand } from "../../settings/SignInCommand";
 import { useSessionThread } from "../../sessionThread";
-import { sessionDraft, visitSessionTerminal } from "../../sessionDrafts";
+import { sessionAnswer } from "../../deskQuote";
+import { AnswerBand } from "./post-menu";
+import { answerInSession, sessionDraft, visitSessionTerminal } from "../../sessionDrafts";
 import { remoteTargetOfPane } from "../../remote";
 import "../../sessionDraftSends";
 import { useShellStore } from "../../store";
@@ -124,6 +126,14 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     const device = remoteTargetOfPane(useShellStore.getState().rest, paneId);
     if (!useUiStore.getState().setSessionDraft(paneId, device, value)) setNotice(words("too_long"));
   };
+  // The question of the tray the box's next message answers (`답하기`), kept with the pane's words.
+  const answers = useUiStore((s) => (paneId ? s.sessionDrafts.find((draft) => draft.pane === paneId)?.answers : undefined) ?? null);
+  const answerQuestion = (question: AskLine | null) => {
+    if (!paneId) return;
+    const device = remoteTargetOfPane(useShellStore.getState().rest, paneId);
+    useUiStore.setState((s) => ({ sessionDrafts: answerInSession(s.sessionDrafts, paneId, device, question ? { id: question.id, text: question.text } : null) }));
+    box.current?.focus();
+  };
   const [caret, setCaret] = useState(0);
   const box = useRef<HTMLTextAreaElement>(null);
   // The files are the pane's too, kept as the words are (`keptTrays`): they stay while the operator is at the terminal
@@ -172,7 +182,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     const files = tray.outgoing();
     if (!thread?.pane_id || !paneId || held !== null || sent || waiting || uncertain || !files) return;
     if (!canSend()) return;
-    const request = submitThreadInput(thread.generation, thread.pane_id, text, files.map(({ name, bytes }) => ({ name, bytes })));
+    const request = submitThreadInput(thread.generation, thread.pane_id, answers ? sessionAnswer(answers.text, t("desk.asks.answered"), text) : text, files.map(({ name, bytes }) => ({ name, bytes })));
     if (request && typeof request === "object") {
       setNotice(words(request.refused));
     } else if (request) {
@@ -412,7 +422,12 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         bots={bots}
         ask={ask}
         asks={asks}
-        onAsk={onAsk}
+        onAsk={onAsk ? (id, status) => {
+          if (status === "dismissed" && answers?.id === id) answerQuestion(null);
+          onAsk(id, status);
+        } : undefined}
+        onAnswer={sleep || foot ? undefined : answerQuestion}
+        answering={answers?.id ?? null}
         views={views}
         foot={foot}
         composer={sleep ? null : {
@@ -426,6 +441,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
           bar,
           queue: <>{queue}{leftover}</>,
           onStop: working && adapter?.interrupt ? stop : undefined,
+          band: answers ? <AnswerBand line={answers.text} onRemove={() => answerQuestion(null)} /> : null,
           onChange: (value, next) => {
             setText(value);
             setCaret(next);

@@ -17,19 +17,28 @@ export type PracticeDrag = { from: string; to: string; edge: "left" | "right" | 
  * palette's. A field Esc can close is brought back first: a palette's by the
  * step's command, a dialog's by pressing what `open` marks. The words may
  * instead be a catalog key (`words`), read when they are typed, so the example
- * is in the learner's language.
+ * is in the learner's language. A field whose words a button sends (Hide
+ * Bot's box) names it in `send`, pressed once they are in: the step's ⏎ then
+ * writes and sends once, and the step waits for what the world answers.
  */
 export type PracticeTyping =
   | { pane: string; text: string }
   | { pane: string; words: string }
-  | { input: string; text: string; open?: string }
-  | { input: string; words: string; open?: string };
+  | { input: string; text: string; open?: string; send?: string }
+  | { input: string; words: string; open?: string; send?: string };
 
 /** A menu opened by right-clicking what `at` marks, then each of `path` pressed in turn: a submenu, then its item. */
 export type PracticeMenu = { at: string; path: string[] };
 
 /** A control `at` marks pressed, then each of `path` pressed in turn: a popover's list, then its choice. */
 export type PracticePick = { at: string; path: string[] };
+
+/**
+ * A box's own chord pressed in the field `input` marks: the field modifier (⌘ on a Mac, Ctrl elsewhere) with `key`,
+ * which a bot conversation's box reads as sending its words into a new thread of their own. `words`, a catalog key, is
+ * typed into an empty field first, so the chord has something to send; the learner's own words are sent as they are.
+ */
+export type PracticeFieldKey = { input: string; key: "Enter"; words?: string };
 
 export type PracticeStep<M = unknown> = {
   id: string;
@@ -43,8 +52,8 @@ export type PracticeStep<M = unknown> = {
   zones?: true;
   /** The command the step teaches; ⏎ presses its chord unless the step has a gesture. */
   command?: CommandId;
-  /** What ⏎ does in the learner's place: press the target, drag a pane, type, choose from a right-click menu, or press a control and choose from its list. */
-  gesture?: { click: true } | { drag: PracticeDrag } | { type: PracticeTyping } | { menu: PracticeMenu } | { pick: PracticePick };
+  /** What ⏎ does in the learner's place: press the target, drag a pane, type, choose from a right-click menu, press a control and choose from its list, or press a field's own chord. */
+  gesture?: { click: true } | { drag: PracticeDrag } | { type: PracticeTyping } | { menu: PracticeMenu } | { pick: PracticePick } | { fieldKey: PracticeFieldKey };
   /** Done when the world says so; a step without it is a look, done when the learner presses on. */
   done?: (model: M) => boolean;
   /**
@@ -77,11 +86,16 @@ export type PracticeStep<M = unknown> = {
 /** The move a chapter's card plays on the practice list (`PracticePreview.tsx`). */
 export type PracticePreviewKind = "mission" | "zones" | "split" | "switch" | "rows" | "children" | "search" | "lane" | "automation" | "focus";
 
+/** A group of chapters the list draws under a heading of its own (`practice.section.<id>`), below the chapters of none. */
+export type PracticeSection = "bots";
+
 export type PracticeChapter<M = unknown> = {
   /** The catalog prefix (`practice.<id>.title`, `practice.<id>.<step>.title`) and the chapter's file name. */
   id: string;
   /** The flow's number as the list shows it; the next flow is the next number there is. */
   number: number;
+  /** The section the list draws it in; a section's chapters take numbers after every chapter of none, in the order they play. */
+  section?: PracticeSection;
   /** The flow its end card leads on to when that is not the next one in the list (the mission, where a newcomer starts, leads to the first flow). */
   next?: string;
   /** Bumped when the steps change, so a learner's progress on the old steps reads as changed. */

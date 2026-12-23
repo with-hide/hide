@@ -6,7 +6,8 @@
 // over the connection to that machine, and its one socket is opened here,
 // with this computer's token, only while the shell shows that screen: a
 // hidden screen's socket closes and the host keeps nothing of it. The page
-// may go nowhere, ask for no permission and reach no network; what it writes
+// may go nowhere, ask for no permission but the microphone for dictation
+// (`pagePermissions.ts`) and reach no network; what it writes
 // to the clipboard and the app menu's commands come through the bridge.
 
 import path from "node:path";
@@ -17,7 +18,9 @@ import { sameDisplayPreferences, type DisplayPreferences } from "../../../web/sr
 import type { InterfaceLanguage } from "../../../web/src/i18n/locale";
 import { HAND_WITHIN_MS, type RemoteWorkResult } from "../../../web/src/remoteView";
 import { matchHost, type Command } from "../../../web/src/shortcuts";
-import { COMMAND_CHANNEL, REMOTE_BROWSER_CAPTURE_CHANNEL, REMOTE_BROWSER_COMMAND_CHANNEL, REMOTE_BROWSER_CYCLE_END_CHANNEL, REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_CLIPBOARD_CHANNEL, REMOTE_MENU_CHANNEL, REMOTE_SOCKET_CLOSE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { COMMAND_CHANNEL, REMOTE_BROWSER_CAPTURE_CHANNEL, REMOTE_BROWSER_COMMAND_CHANNEL, REMOTE_BROWSER_CYCLE_END_CHANNEL, REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_CLIPBOARD_CHANNEL, REMOTE_LIVE_SPEECH_CHANNELS, REMOTE_MENU_CHANNEL, REMOTE_SOCKET_CLOSE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { bindLiveSpeechChannels, type LiveSpeechHost } from "./liveSpeech";
+import { shellCheckAllowed, shellRequestAllowed } from "./pagePermissions";
 import { PRESS_WITHIN_MS, toBounds } from "./browserSync";
 import type { BrowserRect } from "../../../web/src/host";
 import { isLocalNetworkHost } from "../../../web/src/loopbackHost";
@@ -101,6 +104,8 @@ export type RemoteScreensDeps = {
   storage?: RemoteStorage;
   /** Hands a web address to this computer's default browser. */
   openExternal?: (url: string) => void;
+  /** Shared on-device live-speech helper controller for dictation inside another machine's screen. */
+  liveSpeech?: LiveSpeechHost;
 };
 
 /** How long a command the shell's menu held for a screen waits for that screen to show again. */
@@ -205,6 +210,9 @@ export class RemoteScreens {
       clipboard.writeText(text);
       return true;
     });
+    if (this.deps.liveSpeech) {
+      bindLiveSpeechChannels(REMOTE_LIVE_SPEECH_CHANNELS, (event) => (this.screenOf(event) ? event.sender : null), this.deps.liveSpeech);
+    }
   }
 
   /** The shell's ask: one machine's screen over `rect`, every other hidden; or none. */
@@ -617,11 +625,15 @@ export class RemoteScreens {
     if (this.sessions.has(partition)) return pageSession;
     this.sessions.add(partition);
     pageSession.protocol.handle(REMOTE_SCHEME, (request) => this.fetchPage(request.url, device, key));
-    pageSession.setPermissionRequestHandler((_contents, permission, callback) => {
-      this.deps.log.event("remote.permission_refused", { device, permission });
-      callback(false);
+    // Another machine's screen is Hide's own page too, so it may dictate: its sound goes to this computer's daemon,
+    // which transcribes it here (`hided/src/voice.rs`). Nothing else is granted, and nothing to any other page.
+    const ownPage = (url: string) => url.startsWith(`${REMOTE_SCHEME}:`);
+    pageSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
+      const allowed = ownPage(details.requestingUrl) && permission === "media" && shellRequestAllowed(permission, details);
+      if (!allowed) this.deps.log.event("remote.permission_refused", { device, permission });
+      callback(allowed);
     });
-    pageSession.setPermissionCheckHandler(() => false);
+    pageSession.setPermissionCheckHandler((_contents, permission, origin, details) => ownPage(origin) && permission === "media" && shellCheckAllowed(permission, details));
     pageSession.webRequest.onBeforeRequest((details, callback) => {
       const allowed = requestAllowed(details.url, device);
       if (!allowed) this.deps.log.event("remote.request_refused", { device, scheme: details.url.split(":", 1)[0] ?? "" });
@@ -647,7 +659,13 @@ export class RemoteScreens {
         const reason = await answer.json().then((body: { reason?: unknown }) => (typeof body.reason === "string" ? body.reason : "not_connected"), () => "not_connected");
         this.failed(device, key, reason);
       }
-      return new Response(answer.body, { status: answer.status, headers: { "content-type": answer.headers.get("content-type") ?? "application/octet-stream" } });
+      // The page keeps the policy its own build wrote for it (`PAGE_HEADERS`, hided/src/remote_screen.rs).
+      const headers = new Headers({ "content-type": "application/octet-stream" });
+      for (const name of ["content-type", "content-security-policy", "x-content-type-options"]) {
+        const value = answer.headers.get(name);
+        if (value !== null) headers.set(name, value);
+      }
+      return new Response(answer.body, { status: answer.status, headers });
     } catch {
       if (page) this.failed(device, key, "not_connected");
       return new Response("", { status: 503 });

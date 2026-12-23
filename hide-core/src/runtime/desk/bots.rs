@@ -26,8 +26,8 @@ use crate::desk::bots::{
 use crate::latest_file::{After, Written};
 use crate::model::{
     DESK_BOT_NAME_CHARS, DESK_BOT_PHOTO_BYTES, DESK_BOT_VALUE_BYTES, DESK_BOT_WORDS_BYTES,
-    DESK_BOTS_MAX, DeskAgentState, DeskBotDelete, DeskBotEdit, DeskBotProject, DeskBotSaved,
-    DeskBotSnapshot, DeskBotThreads, DeskSelection,
+    DESK_BOTS_MAX, DeskBotDelete, DeskBotEdit, DeskBotProject, DeskBotSaved, DeskBotSnapshot,
+    DeskBotThreads, DeskSelection,
 };
 
 /// The bots as the runtime holds them.
@@ -45,7 +45,7 @@ pub(in crate::runtime) struct Bots {
     pub(super) list: BotList,
     /// `bots.json` could not be read: no bot is made, changed or deleted,
     /// and the file is never written over.
-    unreadable: Option<String>,
+    pub(super) unreadable: Option<String>,
     /// The workers that change each bot's files and the compatibility copy.
     pub(super) files: BotFiles,
     /// Why a bot's Memory could not be turned on (a code a window shows),
@@ -414,12 +414,25 @@ impl Runtime {
     /// Memory is read while it is on. A default project that is gone from
     /// the catalog is not told (B9).
     pub(super) fn desk_bot_seat(&self, thread: u64) -> super::seat::SeatBot {
+        // A thread another bot leads, or a guest's seat, runs as that bot
+        // (PRD bot-to-bot-talk 4, ADR 0068 as it is).
         let named = self
             .desk
             .threads
             .line(thread)
-            .and_then(|line| line.bot.as_deref());
-        self.desk_bot_seat_of(self.desk.bots.owner(named))
+            .and_then(crate::desk::thread_store::ThreadLine::seat_bot);
+        let mut seat = self.desk_bot_seat_of(self.desk.bots.owner(named));
+        // At work for another device it calls no bot of a third, so it is
+        // told of none (`desk_asked_call`).
+        if self
+            .desk
+            .threads
+            .line(thread)
+            .is_some_and(|line| line.asked.is_some())
+        {
+            seat.brief.others.retain(|other| other.device.is_none());
+        }
+        seat
     }
 
     /// What a session of bot `bot` takes from it, a new post's opened ahead
@@ -436,11 +449,46 @@ impl Runtime {
                     path: workspace.path.clone(),
                 })
         });
+        // The machine's other bots, whom it can call (PRD bot-to-bot-talk 4),
+        // at most the bots one machine keeps, each line cut.
+        let others = self
+            .desk
+            .bots
+            .list
+            .live()
+            .filter(|other| other.id != bot.id)
+            .map(|other| hide_desk::OtherBot {
+                device: None,
+                id: other.id.clone(),
+                name: other.name.clone(),
+                role: other.role(),
+            })
+            // And the bots of the devices this one opens, which it calls by
+            // their device too (PRD bot-other-device), whether or not each is
+            // connected now: a call to one that is not says so. At most as
+            // many again, whatever the devices; `hide bot list` names all.
+            .chain(
+                self.desk_device_bots()
+                    .into_iter()
+                    .filter_map(|other| {
+                        let (device, id) = crate::desk::thread_store::away::away_parts(&other.id)?;
+                        Some(hide_desk::OtherBot {
+                            device: Some((device.to_owned(), other.device.clone())),
+                            id: id.to_owned(),
+                            name: other.name.clone(),
+                            role: other.role.clone(),
+                        })
+                    })
+                    .take(hide_peer_protocol::bots::MAX_BOTS),
+            )
+            .collect();
         let brief = hide_desk::BotBrief {
             name: (!bot.is_default()).then(|| bot.name.clone()),
             words: bot.words.clone(),
+            answer_style: bot.answer_style.clone(),
             project,
             memory: None,
+            others,
         };
         let memory = bot
             .own_memory()
@@ -467,7 +515,7 @@ impl Runtime {
             .desk
             .threads
             .line(thread)
-            .and_then(|line| line.bot.as_deref());
+            .and_then(crate::desk::thread_store::ThreadLine::seat_bot);
         self.desk_bot_registered_project(self.desk.bots.owner(named))
     }
 
@@ -483,11 +531,40 @@ impl Runtime {
             return None;
         }
         let bot = match self.desk_grant_thread(grant) {
-            Some(thread) => self.desk_thread_bot(thread)?,
+            Some(thread) => {
+                let line = self.desk.threads.line(thread)?;
+                let bot = line.seat_bot();
+                (!self.desk.bots.leaving(bot)).then(|| self.desk.bots.owner(bot).to_owned())?
+            }
             None => self.desk_grant_post(grant)?.to_owned(),
         };
         let bot = self.desk.bots.list.get(&bot)?;
         Some((bot.id.clone(), bot.own_memory().cloned()))
+    }
+
+    /// The folder of bot `bot`'s default project while it is a registered
+    /// project of this machine: where its threads work when nothing else
+    /// names a project.
+    pub(in crate::runtime) fn desk_bot_project_path(&self, bot: &str) -> Option<String> {
+        self.desk_bot_registered_project(bot)
+            .map(|workspace| workspace.path.clone())
+    }
+
+    /// The folder a thread of bot `bot` works in when no project is named:
+    /// a made bot's own folder under Desk's, the default bot's Desk's working
+    /// folder, as its seat opens there. Named, not read: the seat makes it
+    /// when it first opens. None while Desk has no folder.
+    pub(in crate::runtime) fn desk_bot_work_path(&self, bot: &str) -> Option<String> {
+        let desk = self
+            .desk
+            .bots
+            .canonical
+            .as_ref()
+            .or(self.desk.bots.folder.as_ref())?
+            .clone();
+        let bot = self.desk.bots.owner(Some(bot)).to_owned();
+        let path = crate::desk::bots::WorkFolder::new(desk, bot).path()?;
+        hide_platform::path::to_wire(&path).ok()
     }
 
     /// Bot `bot`'s default project while it is a registered project of this
@@ -621,6 +698,30 @@ impl Runtime {
         project_context(workspace)
     }
 
+    /// The bot's own Memory the hooks of the seat holding `grant` give
+    /// beside its project's (ADR 0068), at every session start, compaction
+    /// and prompt as a project's is; none while the bot's Memory is off, or
+    /// for a grant no seat holds.
+    pub(crate) fn desk_seat_memory(&self, grant: u64) -> Option<crate::memory_hook::Scope> {
+        let (bot, memory) = self.desk_seat_bot(grant)?;
+        let project = memory?
+            .identity(&self.node)
+            .inspect_err(|error| {
+                crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.bot_memory_unread",
+                    "bot": bot, "error": error,
+                }));
+            })
+            .ok()?;
+        Some(crate::memory_hook::Scope {
+            store: self.memory_database_path(),
+            project,
+            task_context: None,
+            briefs: Vec::new(),
+            owner: Some(bot),
+        })
+    }
+
     /// What the Conductor record of a mission Hide Bot thread `thread` makes
     /// keeps of the session it runs (PRD bot-thread-conductor D-20), which a
     /// take of the mission resumes: the session and profile of the process
@@ -673,7 +774,7 @@ impl Runtime {
             self.machine_profiles(node)?
                 .profiles
                 .iter()
-                .find(|profile| profile.kind == agent.catalog().id && profile.id == id)
+                .find(|profile| profile.kind == agent.definition_id() && profile.id == id)
                 .and_then(|profile| {
                     Some(crate::launch::LaunchProfile {
                         id: hide_agent_adapter::ProfileId(profile.id.clone()),
@@ -855,7 +956,9 @@ impl Runtime {
             selection: DeskSelection::default(),
             project: None,
             words: String::new(),
+            answer_style: String::new(),
             memory: false,
+            talk_limit: None,
             at_ms: crate::links::now_ms(),
             deleting: false,
             threads: Vec::new(),
@@ -864,7 +967,12 @@ impl Runtime {
         };
         self.desk_bot_apply(&mut bot, &edit)?;
         let list = &mut self.desk.bots.list;
-        let next_id = list.next_id.checked_add(1).ok_or("desk_bots_full")?;
+        // Both the bot id and its reserved conversation id must round-trip
+        // through the window's number type.
+        if list.next_id >= hide_kit::layout::DESK_CONVERSATION_BASE {
+            return Err("desk_bots_full");
+        }
+        let next_id = list.next_id + 1;
         bot.id = crate::desk::bots::made_id(list.next_id);
         bot.selection = bot.own_selection();
         if list.encoded_bound() + bot.encoded_bound() > crate::desk::bots::READ_CAP as usize {
@@ -942,6 +1050,20 @@ impl Runtime {
             .photo
             .clone()
             .filter(|photo| bot.photo.as_ref() != Some(photo));
+        if let Some(number) = self
+            .desk
+            .threads
+            .by_source(&id, crate::model::DeskThreadSource::Conversation)
+            && let Some(line) = self.desk.threads.line_mut(number)
+        {
+            line.text.clone_from(&bot.name);
+            if bot.agent == line.agent && (bot.model != before.model || bot.effort != before.effort)
+            {
+                line.model.clone_from(&bot.model);
+                line.effort.clone_from(&bot.effort);
+            }
+            self.desk.threads.line_changed(number);
+        }
         if let Some(kept) = self.desk.bots.list.get_mut(&id) {
             *kept = bot;
         }
@@ -976,16 +1098,20 @@ impl Runtime {
     fn desk_bot_apply(&self, bot: &mut Bot, edit: &DeskBotEdit) -> Result<(), &'static str> {
         if let Some(Some(agent)) = edit.agent
             && bot.agent != Some(agent)
-            && self.desk_agent_state(agent) == DeskAgentState::Off
+            && !self.desk_agent_offered(agent)
         {
             return Err("agent_not_offered");
         }
-        if edit
-            .words
-            .as_ref()
-            .is_some_and(|words| words.len() > DESK_BOT_WORDS_BYTES)
-        {
-            return Err("desk_bot_words_long");
+        for (words, refused) in [
+            (&edit.words, "desk_bot_words_long"),
+            (&edit.answer_style, "desk_bot_answer_style_long"),
+        ] {
+            if words
+                .as_ref()
+                .is_some_and(|words| words.len() > DESK_BOT_WORDS_BYTES)
+            {
+                return Err(refused);
+            }
         }
         if [&edit.model, &edit.effort, &edit.profile]
             .into_iter()
@@ -998,6 +1124,12 @@ impl Runtime {
                 .is_some_and(|intent| intent.len() > DESK_BOT_VALUE_BYTES)
         {
             return Err("desk_bot_value_long");
+        }
+        if edit
+            .talk_limit
+            .is_some_and(|limit| limit > crate::desk::thread_store::talk::TALK_LIMIT_MAX)
+        {
+            return Err("desk_bot_talk_limit");
         }
         let project = match &edit.project {
             Some(Some(id)) => Some(Some(self.desk_bot_project(id)?)),
@@ -1028,6 +1160,9 @@ impl Runtime {
                 bot.profile = None;
             }
         }
+        if let Some(limit) = edit.talk_limit {
+            bot.talk_limit = Some(limit);
+        }
         if let Some(model) = &edit.model {
             bot.model.clone_from(model);
         }
@@ -1057,6 +1192,9 @@ impl Runtime {
         }
         if let Some(words) = &edit.words {
             bot.words = words.trim().to_owned();
+        }
+        if let Some(answer_style) = &edit.answer_style {
+            bot.answer_style = answer_style.trim().to_owned();
         }
         if let Some(memory) = edit.memory {
             bot.memory = memory;
@@ -1127,8 +1265,12 @@ impl Runtime {
         // `desk_changed` saves, and so does its room's place in the recent
         // order.
         self.desk.stored.lane.bot_filters.remove(&delete.id);
+        self.desk.stored.lane.bot_opened.remove(&delete.id);
         self.desk.stored.lane.bot_sides.remove(&delete.id);
         self.forget_bot_place(&delete.id);
+        // Where it takes part in another room's thread, it leaves (PRD
+        // bot-to-bot-talk 5).
+        self.desk_talk_bot_left(&delete.id);
         self.desk_bots_save();
         crate::diagnostic!(
             json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})
@@ -1200,6 +1342,18 @@ impl Runtime {
         numbers: &[u64],
         close: super::seats::Close,
     ) -> Option<Vec<crate::latest_file::Written>> {
+        // A thread's guest seat goes with it (PRD bot-to-bot-talk 3).
+        let guests: Vec<u64> = numbers
+            .iter()
+            .filter_map(|number| self.desk.threads.line(*number)?.guest.as_ref()?.seat_line())
+            .filter(|guest| !numbers.contains(guest))
+            .collect();
+        let joined: Vec<u64> = numbers.iter().copied().chain(guests).collect();
+        let numbers = joined.as_slice();
+        self.desk_away_gone(numbers);
+        for number in numbers {
+            self.desk.given_back.remove(number);
+        }
         let seats: Vec<(usize, bool)> = self
             .desk
             .seats
@@ -1241,8 +1395,10 @@ impl Runtime {
             });
         }
         // Their conversation leaves the label worker and the record's lists
-        // (PRD bot-thread-analysis D-14, B17).
+        // (PRD bot-thread-analysis D-14, B17), and their places the recent
+        // place order.
         self.desk_label_gone(numbers);
+        self.forget_thread_places(numbers);
         let waits = self.desk.threads.remove_all_written(numbers)?;
         self.drop_left_thread_desks();
         if self.desk_lays_bot_rows() {
@@ -1254,6 +1410,17 @@ impl Runtime {
     /// Whether `id` names a bot this machine keeps.
     pub(in crate::runtime) fn desk_bot_live(&self, id: &str) -> bool {
         self.desk.bots.live(Some(id)).is_ok()
+    }
+
+    /// Whether `thread` is one of `bot`'s threads its room shows at the
+    /// right: listed, not the bot's lasting conversation (the room's centre),
+    /// and not leaving with a deleted bot.
+    pub(in crate::runtime) fn desk_thread_place_live(&self, bot: &str, thread: u64) -> bool {
+        self.desk.threads.line(thread).is_some_and(|line| {
+            !line.is_conversation()
+                && !self.desk.bots.leaving(line.bot.as_deref())
+                && self.desk.bots.owner(line.bot.as_deref()) == bot
+        })
     }
 
     /// Keeps what the window's room shows (`desk_front`) as its bot's right
@@ -1272,6 +1439,8 @@ impl Runtime {
             thread,
             session,
             from,
+            tab,
+            ..
         } = room;
         let shown = thread.or(from);
         let bot = shown
@@ -1292,9 +1461,7 @@ impl Runtime {
         let lane = &mut self.desk.stored.lane;
         let before = lane.bot_sides.get(&bot).cloned();
         lane.change_side(bot.clone(), |side| {
-            side.thread = thread;
-            side.session = session;
-            side.from = from;
+            side.stand(thread, session, from, tab.unwrap_or_default());
         });
         if lane.bot_sides.get(&bot) == before.as_ref() {
             return false;
@@ -1379,7 +1546,12 @@ impl Runtime {
     /// The bots as `desk.bots` shows them, the default first.
     pub(super) fn desk_bots_snapshot(&self) -> Vec<DeskBotSnapshot> {
         let mut threads = std::collections::HashMap::<&str, u32>::new();
-        for line in self.desk.threads.lines() {
+        for line in self
+            .desk
+            .threads
+            .listed()
+            .filter(|line| !line.is_conversation())
+        {
             *threads
                 .entry(self.desk.bots.owner(line.bot.as_deref()))
                 .or_default() += 1;
@@ -1420,26 +1592,29 @@ impl Runtime {
                     gone: self.desk.projects.holds(&project.id),
                 }),
                 words: bot.words.clone(),
+                answer_style: bot.answer_style.clone(),
                 memory: bot.memory,
                 memory_problem: self.desk.bots.memory_problems.get(&bot.id).copied(),
                 threads: threads.get(bot.id.as_str()).copied().unwrap_or(0),
                 running: running.get(bot.id.as_str()).copied().unwrap_or(0),
+                role: bot.role(),
+                talk_limit: bot.talk_limit(),
             })
             .collect()
     }
 
     /// Each live bot's threads for `desk_threads.bots`, from the section's
     /// 내 차례, 읽을 것 and 작업 중 threads (`asking`, `reads`, `active`),
-    /// whether the threads call the operator (`calls`, off they call no one
-    /// and a tile carries no dot) and the rows' window: lines before
-    /// `newest` are older than the section's rows; its room's 개요 parts read
-    /// every line of it (`overview.rs`).
+    /// which its dots and counts read and nothing else, so a dot always has
+    /// its line on a list (none while Hide Bot is off, which calls no one),
+    /// and the rows' window: lines before `newest` are older than the
+    /// section's rows; its room's 개요 parts read every line of it
+    /// (`overview.rs`).
     pub(super) fn desk_bot_threads(
         &self,
         asking: &[u64],
         reads: &[u64],
         active: &[u64],
-        calls: bool,
         newest: usize,
     ) -> Vec<DeskBotThreads> {
         let mut by_bot: Vec<DeskBotThreads> = self
@@ -1449,18 +1624,26 @@ impl Runtime {
             .live()
             .map(|bot| DeskBotThreads {
                 bot: bot.id.clone(),
+                desk: super::conversation::number(Some(&bot.id)).expect("live bot id"),
                 ..DeskBotThreads::default()
             })
             .collect();
         let mut parts_by_bot: Vec<super::overview::Parts> =
             by_bot.iter().map(|_| Default::default()).collect();
+        let mut outside_by_bot: Vec<super::overview::Outside> =
+            by_bot.iter().map(|_| Default::default()).collect();
+        // A place's newest talk is named by the title its thread's row shows.
+        let ai = self.agent_summary();
         // Each thread's bot, by its place in `by_bot`.
         let mut owners: HashMap<u64, usize> = HashMap::new();
+        // What was written from outside stands in 외부 대화, and beside it
+        // in 내 차례 alone (bot contract B17).
+        let mut away: std::collections::HashSet<u64> = std::collections::HashSet::new();
         // The lines the section's lists were read from: a leaving bot's are not there.
         let shown = self
             .desk
             .threads
-            .lines()
+            .listed()
             .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()));
         // The list's lines, counted as `newest` counts them.
         let mut at = 0;
@@ -1470,25 +1653,64 @@ impl Runtime {
                 continue;
             };
             owners.insert(line.number, index);
+            if line.source.is_some() {
+                away.insert(line.number);
+            }
             let entry = &mut by_bot[index];
             entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
-            entry.unread |= calls && line.unread();
             // A source conversation counts in its bot's dot, groups and
-            // revision, but stands in none of the list's rows and none of
-            // its project parts, whose rows a press filters the list to
-            // (mission-156, E3; review S5).
-            if line.source.is_some() {
+            // revision, but stands in none of the section's rows (mission-156,
+            // E3). What was written from outside is a row and counts in its
+            // place (bot contract B17); with the hotkey's conversations it
+            // stands in the 스레드 tab and counts in its project parts, whose
+            // press filters that list (mission-168 T1).
+            outside_by_bot[index].add(line, ai);
+            // The 스레드 tab's `거르기` counts by where each was opened, the
+            // hotkey's conversations among what came from outside, and by
+            // the project each worked in, every one the tab lists.
+            let opened = &mut entry.opened;
+            if line.source != Some(crate::model::DeskThreadSource::Conversation) {
+                parts_by_bot[index].add(line);
+            }
+            match line.source {
+                Some(crate::model::DeskThreadSource::Conversation) => {}
+                Some(_) => opened.outside = opened.outside.saturating_add(1),
+                None if matches!(
+                    line.opener,
+                    crate::model::DeskThreadOpener::Automation { .. }
+                ) =>
+                {
+                    opened.automation = opened.automation.saturating_add(1);
+                }
+                None => opened.room = opened.room.saturating_add(1),
+            }
+            if line.lasting() {
                 continue;
             }
             entry.more |= at < newest;
             at += 1;
-            parts_by_bot[index].add(line);
+            if line.source.is_none() {
+                entry.listed = entry.listed.saturating_add(1);
+            }
         }
         let filters = &self.desk.stored.lane.bot_filters;
+        let standing = self.delivery_tool_connections().unwrap_or_default();
+        for (entry, outside) in by_bot.iter_mut().zip(outside_by_bot) {
+            (entry.outside, entry.outside_more) =
+                outside.compose(|id| standing.iter().any(|one| one == id));
+        }
         for (index, (entry, parts)) in by_bot.iter_mut().zip(parts_by_bot).enumerate() {
-            entry.counts = super::threads::desk_thread_counts(asking, reads, active, |number| {
-                owners.get(&number) == Some(&index)
-            });
+            let own = |number: u64| owners.get(&number) == Some(&index);
+            entry.counts = crate::model::DeskThreadCounts {
+                asking: super::threads::desk_thread_counts(asking, &[], &[], own).asking,
+                ..super::threads::desk_thread_counts(&[], reads, active, |number| {
+                    own(number) && !away.contains(&number)
+                })
+            };
+            entry.unread = reads.iter().any(|number| own(*number));
+            entry.outside_unread = reads
+                .iter()
+                .any(|number| own(*number) && away.contains(number));
             entry.turn = entry.counts.asking > 0;
             let start = self
                 .desk

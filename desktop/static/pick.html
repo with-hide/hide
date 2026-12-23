@@ -2,23 +2,22 @@
 <html lang="en" class="palette-hide">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
     <title>hide pick</title>
     <link rel="stylesheet" href="tokens.css" />
     <link rel="stylesheet" href="pick.css" />
   </head>
   <body>
-    <div class="dim" id="dim-top"></div>
-    <div class="dim" id="dim-bottom"></div>
-    <div class="dim" id="dim-left"></div>
-    <div class="dim" id="dim-right"></div>
+    <div id="hover" hidden></div>
     <div id="target" hidden></div>
     <span class="pick-tag" id="target-tag" hidden></span>
-    <div id="hover" hidden></div>
-    <span class="pick-tag" id="hover-label" hidden></span>
     <div id="drag" hidden></div>
     <span class="pick-tag" id="drag-label" hidden></span>
-    <div id="face" hidden><img src="hide-icon.svg" alt="" draggable="false" /><span id="face-words"></span></div>
+    <div id="face" hidden>
+      <img id="face-owl" src="hide-icon.svg" alt="" draggable="false" />
+      <span id="face-look"><img id="face-picture" alt="" draggable="false" hidden /><img id="face-icon" alt="" draggable="false" hidden /></span>
+      <span id="face-name" hidden></span>
+    </div>
     <script src="pick.js"></script>
   </body>
 </html>

@@ -386,6 +386,8 @@ export type AcpMeta = {
     kind?: string;
     summary?: string;
     truncated?: boolean;
+    /** On a phone alone: what the picture of this piece is read back from the record by (`SentAttachment.record`). */
+    picture?: string;
     at_ms?: number;
     question?: { text: string; choices: string[]; id?: string }[];
     answers?: (string | null)[];
@@ -398,6 +400,8 @@ export type AcpMeta = {
     turn_end?: { reason: TurnEndReason };
     /** Hide's ring for a delegated session's end (`hide_session::bell_line::end_notice`): the session, and why it stopped. */
     notice?: { name: string; stopped: boolean; reason: string | null };
+    /** The folder a command ran in, as its record says it, under the machine's home as `~` (`Call::cwd`). */
+    cwd?: string;
   };
 } | null;
 
@@ -528,8 +532,9 @@ export type ThreadLine =
    * (claude-agent-acp titles such a command `Terminal`), until the input comes.
    * `background` is the work the call moved to the background, when the record says it started (`BackgroundStart`), and
    * whether the record has said it ended in the pages read; the input box's `도는 중` tray lists what is still running.
+   * `cwd` is the folder a command ran in, when its record says it (`_meta.hide.cwd`), which a failed command shows.
    */
-  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean; cut?: boolean; background?: ToolBackground }
+  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; cwd: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean; cut?: boolean; background?: ToolBackground }
   | { kind: "plan"; id: string; entries: AcpPlanEntry[] }
   /**
    * The agent's own question call (Claude Code's `AskUserQuestion`, Codex's `request_user_input`,
@@ -573,10 +578,15 @@ function emptyInput(raw: unknown): boolean {
   return typeof raw === "object" && raw !== null && !Array.isArray(raw) && Object.keys(raw).length === 0;
 }
 
+/**
+ * A shell call's command as its input keeps it under `command`, where every agent's reader and Desk's live calls put
+ * it whichever word the agent used (`with_command` in `hide-session/src/calls.rs`); null where the input keeps none.
+ */
 function commandOf(raw: unknown): string | null {
   if (typeof raw === "string") return raw;
-  if (typeof raw === "object" && raw !== null && "command" in raw && typeof (raw as { command: unknown }).command === "string") return (raw as { command: string }).command;
-  return null;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const command = (raw as Record<string, unknown>).command;
+  return typeof command === "string" ? command : null;
 }
 
 /** The input words that name what a call works on, in the order a reader trusts them: a term before a place. */
@@ -609,6 +619,23 @@ export function callName(line: Extract<ThreadLine, { kind: "tool" }>): string {
   if (line.toolKind === "execute" && line.input) return line.input;
   if (FILE_KINDS.has(line.toolKind) && line.subject) return line.subject;
   return line.subject && !line.title.includes(line.subject) ? `${line.title} ${line.subject}`.trim() : line.title;
+}
+
+/** The most characters of a failed call's reason its line keeps; past it the reason ends in `…`. */
+export const CALL_REASON_CHARS = 200;
+
+/**
+ * Why a call failed, as the first line of what it printed says (issue 3915): its first line with words in it, ending in `…`
+ * where `CALL_REASON_CHARS` cut it or more lines follow; null when it printed nothing, so its line says `실패` alone.
+ */
+export function failedCallReason(output: string | null): string | null {
+  const lines = (output ?? "").split(/\r?\n/);
+  const at = lines.findIndex((line) => line.trim() !== "");
+  if (at < 0) return null;
+  const first = (lines[at] ?? "").trim();
+  const more = lines.slice(at + 1).some((line) => line.trim() !== "");
+  const kept = Array.from(first).slice(0, CALL_REASON_CHARS).join("");
+  return kept.length < first.length || more ? `${kept}…` : kept;
 }
 
 function textOf(block: AcpContentBlock): string {
@@ -658,6 +685,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
   const fold = (line: Extract<ThreadLine, { kind: "tool" }>, fields: AcpToolCallFields) => {
     if (fields.title !== undefined) line.title = fields.title;
     if (fields.kind !== undefined) line.toolKind = fields.kind;
+    if (fields._meta?.hide?.cwd !== undefined) line.cwd = fields._meta.hide.cwd;
     if (fields.status !== undefined) line.status = fields.status;
     if (fields.rawInput !== undefined) {
       line.input = commandOf(fields.rawInput);
@@ -734,8 +762,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         }
         const part = parts[update.toolCallId];
         if (part) {
-          // Every reader titles a shell call by its command, whatever input it keeps (Codex's `cmd`, Antigravity's `CommandLine`, none at all).
-          lines.push({ kind: "hide", id: update.toolCallId, at: id, part, command: commandOf(update.rawInput) ?? (update.title || null) });
+          lines.push({ kind: "hide", id: update.toolCallId, at: id, part, command: commandOf(update.rawInput) });
           return;
         }
         const asked = update._meta?.hide?.question;
@@ -747,7 +774,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           lines.push(line);
           return;
         }
-        const line: Extract<ThreadLine, { kind: "tool" }> = { kind: "tool", id: update.toolCallId, at: id, title: update.title, toolKind: "other", status: "pending", input: null, subject: null, output: null, diffs: [], images: [], startedAtMs: update._meta?.hide?.at_ms ?? null, awaitingInput: false };
+        const line: Extract<ThreadLine, { kind: "tool" }> = { kind: "tool", id: update.toolCallId, at: id, title: update.title, toolKind: "other", status: "pending", input: null, subject: null, output: null, cwd: null, diffs: [], images: [], startedAtMs: update._meta?.hide?.at_ms ?? null, awaitingInput: false };
         fold(line, update);
         calls.set(update.toolCallId, line);
         lines.push(line);
@@ -843,6 +870,9 @@ export function mentionParts(text: string, mentions: readonly DeskMention[], tok
  */
 export type WorkingPhase = "loading" | "waiting" | "thinking" | "answering" | "editing" | DeskStepKind;
 
+/** What a working line reads of a running turn: all a phone is sent of one (`bot_turns`). */
+export type LiveTurnFacts = Pick<DeskLiveTurn, "text" | "started_at_ms" | "sent_at_ms" | "loading" | "step">;
+
 /**
  * A Hide Bot thread's working line: its word, the place in the seat line it says, when its time counts from, and Hide
  * AI's line for the turn (`line`), which the line says in place of the word once it came (PRD bot-thread-analysis D-07, B6).
@@ -857,7 +887,7 @@ export type ThreadTurnLine = { phase: WorkingPhase; since: number | null; place?
  * the turn (`working_line`, the turn start's line a session's working line says) stands in place of the word once it came,
  * with the same time (PRD bot-thread-analysis D-07, B6); a seat's wait and its opening keep their words.
  */
-export function threadTurnLine(live: DeskLiveTurn | null, row: Pick<DeskThreadRow, "state" | "wait" | "blocked" | "working_line">, asks: boolean, sent: number | null): ThreadTurnLine | null {
+export function threadTurnLine(live: LiveTurnFacts | null, row: Pick<DeskThreadRow, "state" | "wait" | "blocked" | "working_line">, asks: boolean, sent: number | null): ThreadTurnLine | null {
   if (asks) return null;
   const line = row.working_line ? { line: row.working_line } : {};
   if (live) return live.loading ? { phase: "loading", since: live.sent_at_ms ?? live.started_at_ms } : { phase: deskPhase(live.step, live.text || null), since: live.sent_at_ms ?? live.started_at_ms, ...line };

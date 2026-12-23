@@ -83,6 +83,8 @@ function manifest(change = (m) => m) {
       node('receiver', { 'android:exported': 'true', 'android:name': 'com.google.firebase.iid.FirebaseInstanceIdReceiver', 'android:permission': 'com.google.android.c2dm.permission.SEND' }, [
         node('intent-filter', {}, [node('action', { 'android:name': 'com.google.android.c2dm.intent.RECEIVE' })]),
       ]),
+      // What the browser's tab binds to keep the app running under it.
+      node('service', { 'android:exported': 'true', 'android:name': 'me.grab.hide.android.WebTabService' }),
       // The code scanner's module, which Play fetches with an install from the store.
       node('meta-data', { 'android:name': 'com.google.mlkit.vision.DEPENDENCIES', 'android:value': 'barcode_ui' }),
     ],

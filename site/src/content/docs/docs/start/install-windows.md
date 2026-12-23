@@ -56,7 +56,7 @@ Put each agent CLI's folder on one of them, or hide's panes will not find it.
 
 ## The `hide` command
 
-The first launch adds `%USERPROFILE%\.local\bin\hide.cmd`, which runs hide's command line.
+The first launch adds `%USERPROFILE%\.local\bin\hide.exe`, which runs hide's command line, and `hide.shim` beside it.
 hide never edits your `Path`.
 Add `%USERPROFILE%\.local\bin` to your user Path with **Edit environment variables for your account**, open a new terminal, and run `hide status --json` to check.
 Then `hide .` in a folder opens it as a project.
@@ -76,7 +76,7 @@ The installer is unsigned, so an update is checked only against the release's SH
 Remove hide in Settings > Apps.
 That removes the app and its Start menu entry and stops the daemon, but the programs running in your panes keep running.
 Close your panes in hide before you uninstall.
-Your saved state in `%USERPROFILE%\.hide` and `%APPDATA%\hide-desktop` stays until you delete it, and so do the entries hide added to your agents' configs and `%USERPROFILE%\.local\bin\hide.cmd` (the full list is in [Uninstall](https://github.com/with-hide/hide/blob/main/docs/INSTALL.md#uninstall)).
+Your saved state in `%USERPROFILE%\.hide` and `%APPDATA%\hide-desktop` stays until you delete it, and so do the entries hide added to your agents' configs and `%USERPROFILE%\.local\bin\hide.exe` with `hide.shim` (the full list is in [Uninstall](https://github.com/with-hide/hide/blob/main/docs/INSTALL.md#uninstall)).
 
 ## What Windows does differently
 

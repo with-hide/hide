@@ -290,7 +290,7 @@ impl ScreenDemand {
     }
 }
 
-/// The most Hide Bot threads the core is told are shown at once: one per
+/// The most Hide Bot threads the core is told are shown at once: up to two per
 /// window or view, and the core refuses more (`look.rs`). Past it the lowest
 /// numbers are kept and the rest dropped with a diagnostic.
 pub const MAX_SHOWN_THREADS: usize = 32;
@@ -307,7 +307,7 @@ pub struct ThreadDemand {
 
 #[derive(Default)]
 struct ShownThreads {
-    windows: HashMap<u64, u64>,
+    windows: HashMap<u64, [Option<u64>; 2]>,
     /// What the core was last told.
     told: BTreeSet<u64>,
 }
@@ -320,15 +320,22 @@ impl ThreadDemand {
     pub fn set(
         &self,
         connection: u64,
-        thread: Option<u64>,
+        visible: [Option<u64>; 2],
         announce: impl FnOnce(&BTreeSet<u64>),
     ) -> Option<BTreeSet<u64>> {
         let mut shown = lock(&self.shown);
-        match thread {
-            Some(thread) => shown.windows.insert(connection, thread),
-            None => shown.windows.remove(&connection),
-        };
-        let mut now = shown.windows.values().copied().collect::<BTreeSet<_>>();
+        if visible == [None, None] {
+            shown.windows.remove(&connection);
+        } else {
+            shown.windows.insert(connection, visible);
+        }
+        let mut now = shown
+            .windows
+            .values()
+            .flatten()
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>();
         if now.len() > MAX_SHOWN_THREADS {
             hide_core::diagnostic!(serde_json::json!({
                 "component": "hided", "kind": "window_thread.capped",
@@ -350,7 +357,7 @@ impl ThreadDemand {
         connection: u64,
         announce: impl FnOnce(&BTreeSet<u64>),
     ) -> Option<BTreeSet<u64>> {
-        self.set(connection, None, announce)
+        self.set(connection, [None, None], announce)
     }
 }
 
@@ -666,12 +673,16 @@ mod tests {
                 .borrow_mut()
                 .push(now.iter().copied().collect::<Vec<_>>())
         };
-        demand.set(1, Some(4), say);
-        demand.set(2, Some(4), say);
-        demand.set(2, Some(7), say);
-        demand.set(1, None, say);
+        demand.set(1, [Some(4), Some(9)], say);
+        demand.set(2, [Some(4), None], say);
+        demand.set(2, [Some(7), Some(9)], say);
+        demand.set(1, [None, None], say);
+        demand.set(2, [Some(7), None], say);
         demand.release(2, say);
-        assert_eq!(heard.into_inner(), [vec![4], vec![4, 7], vec![7], vec![]]);
+        assert_eq!(
+            heard.into_inner(),
+            [vec![4, 9], vec![4, 7, 9], vec![7, 9], vec![7], vec![]]
+        );
     }
 
     /// Mission-132: every box some window writes in reaches the core, the one

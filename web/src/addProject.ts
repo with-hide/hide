@@ -14,12 +14,13 @@ import type { Device, WorkspaceRegistration } from "./snapshot";
 
 /**
  * A surface that opens Add a project for a project of its own (`actions.openAddProject(device, opener)`).
- * `purpose` is the line the dialog says under its title; `onAdded` is called once, with the first project
+ * `purpose` is the line the dialog says under its title, none for a project simply added from there (a bot room's
+ * 파일 tab, which then unfolds it); `onAdded` is called once, with the first project
  * the dialog adds while it is open, whichever way (Browse folder, Clone, Create, or the first row of an
  * import that lands), or the project a chosen folder already was when the dialog goes to it instead.
  */
 export type AddProjectOpener = {
-  purpose: "bot_start_folder";
+  purpose: "bot_start_folder" | null;
   onAdded: (project: WorkspaceRegistration) => void;
 };
 

@@ -31,11 +31,11 @@ export const QUEUE_REFUSED: Record<NonNullable<InputQueueCleared["refused"]>, Me
   queue_files_full: "panes.attachment.deskFull",
 };
 
-export const QUEUE_HEAD: Record<QueueGroupState, MessageKey> = {
+export const QUEUE_HEAD = {
   waiting: "desk.queue.waiting",
   paused: "desk.queue.paused",
   held: "desk.queue.held",
-};
+} as const satisfies Record<QueueGroupState, MessageKey>;
 
 /**
  * The operator's words that wait for the agent to rest, standing over the input box of a session and of Desk alike

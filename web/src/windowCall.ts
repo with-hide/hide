@@ -28,8 +28,8 @@ export function refuseCallsOf(kind: string, reason: string): void {
   refusers.get(kind)?.(reason);
 }
 
-/** The calls of one event `kind`, refused `unavailable` when an answer names no code. */
-export function windowCalls(kind: string, unavailable: string) {
+/** The calls of one event `kind`, refused `unavailable` when an answer names no code. `notSent` distinguishes a dispatch that never left this window from a lost answer. */
+export function windowCalls(kind: string, unavailable: string, notSent = "socket_closed") {
   let dispatchFn: DispatchFn | null = null;
   const pending = new Map<string, (answer: CallAnswer<unknown>) => void>();
   let nextRequest = 1;
@@ -51,11 +51,11 @@ export function windowCalls(kind: string, unavailable: string) {
       return new Promise((resolve) => {
         const request_id = `${kind}-${nextRequest}`;
         nextRequest += 1;
-        if (!dispatchFn) return resolve({ ok: false, code: "socket_closed" });
+        if (!dispatchFn) return resolve({ ok: false, code: notSent });
         pending.set(request_id, resolve as (answer: CallAnswer<unknown>) => void);
         if (dispatchFn({ schema_version: 2, kind, payload: { request_id, call } }) === false) {
           pending.delete(request_id);
-          resolve({ ok: false, code: "socket_closed" });
+          resolve({ ok: false, code: notSent });
         }
       });
     },

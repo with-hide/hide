@@ -9,9 +9,10 @@
 
 import type { RecordUpdate, ReleaseFeed, WhatsNewRecord } from "./releases";
 import { revealLabel, type RevealHost } from "./revealExternal";
-import { holdsFieldModifier, keySystemOf, type KeySystem } from "./shortcuts";
+import { holdsFieldModifier, keySystemOf, type Chord, type KeySystem } from "./shortcuts";
 import type { DisplayPreferences } from "./displayPreferences";
 import { remoteBridge, type RemoteWork, type RemoteWorkResult, type ShownGuestPane } from "./remoteView";
+import type { HideAskBridge } from "./hostAsk";
 
 export type HostKind = "browser" | "electron";
 
@@ -189,16 +190,23 @@ export type ExternalWakeFailure = "missing" | "changed" | "unreadable" | "full" 
 export type ExternalWake = { awake: true } | { failure: ExternalWakeFailure };
 
 /**
- * Ask with a hotkey's one switch, which the desktop app keeps (`ask-hotkey.json` in its profile, `desktop/src/main/ask/hotkey.ts`):
- * whether the chord is this app's now, the chord as this system writes it, and whether the last turn on failed because
- * another app holds it.
+ * Ask with a hotkey's one switch and its chord, which the desktop app keeps (`ask-hotkey.json` in its profile,
+ * `desktop/src/main/ask/hotkey.ts`): whether the chord is this app's now, the chord as this system writes it and its
+ * keys, whether it is the operator's own rather than the default, and the chord another app holds when the last turn
+ * on or change of chord could not take it (null otherwise).
  */
-export type AskHotkeyStatus = { on: boolean; chord: string; taken: boolean };
+export type AskHotkeyStatus = { on: boolean; chord: string; keys: Chord; custom: boolean; taken: string | null };
 
 export type AskHotkeyBridge = {
   /** Delivers the status at once and on every change; never, where this app has no Ask with a hotkey (Linux). Returns the unsubscribe. */
   onStatus(listener: (status: AskHotkeyStatus) => void): () => void;
   set(on: boolean): void;
+  /** The operator's chord, or null for the default; the app checks it again and answers with a status. */
+  choose(chord: Chord | null): void;
+  /** While the page records a chord (true) the app lets its chord go, so the key pressed reaches the page; false when the recording ends. */
+  pause(paused: boolean): void;
+  /** `작은 창에서 이어가기`: the small window shows Hide & Peek conversation `thread` and unfolds with the keyboard; absent from an older host. */
+  continueIn?(thread: number): void;
 };
 
 /** One app's notes (`desktop/src/main/ask/notes/`): its name, how many tries did not go through in the background, and the lines agents left, the newest first. */
@@ -209,6 +217,37 @@ export type AppNotesBridge = {
   onList(listener: (apps: AppNotesRow[]) => void): () => void;
   /** Forgets one app by its key, or all of them with none; false when it could not be deleted. */
   forget(key?: string): Promise<boolean>;
+};
+
+/** Why live on-device words are unavailable for this session; dictation continues with Whisper alone. */
+export type LiveSpeechUnavailableReason = "permission_denied" | "permission_not_determined" | "no_on_device_model" | "busy" | "unsupported" | "failed";
+
+/** An event from the host's on-device live-speech helper (macOS; docs/ui-behavior/voice-input.md). */
+export type LiveSpeechEvent =
+  | { kind: "ready"; session: string; locale: string }
+  | { kind: "partial"; session: string; text: string; epoch?: number }
+  | { kind: "unavailable"; session: string; reason: LiveSpeechUnavailableReason };
+
+/**
+ * Feeds the page's 16 kHz PCM16 dictation frames to the desktop host's on-device live-speech helper and receives live
+ * partial words while Whisper confirms each phrase. Absent in a plain browser tab and on systems without a local live
+ * recognizer.
+ */
+export type LiveSpeechBridge = {
+  /** Starts the helper and warms the authorized on-device recognizer for `language` when a voice box takes focus; never prompts for permission. */
+  prewarm?(language: string): void;
+  /** Begins a live-speech session for `session` in BCP 47 `language` (e.g. `ko-KR`). */
+  start(session: string, language: string): void;
+  /** Sends one 16 kHz mono signed 16-bit little-endian PCM frame for `session`. */
+  audio(session: string, pcm16: Uint8Array): void;
+  /** Whisper confirmed a phrase ending at `endMs` ms from session start (at sequence `epoch`): rotate and replay any audio after `endMs`. */
+  confirm(session: string, endMs?: number, epoch?: number): void;
+  /** Clears live words and rotates cleanly from now (at sequence `epoch`, e.g. after talk mode finishes reading aloud). */
+  reset(session: string, epoch?: number): void;
+  /** Stops `session` and releases its recognition task. */
+  stop(session: string): void;
+  /** Receives `ready`, `partial`, and `unavailable` events for sessions started from this page; returns unsubscribe. */
+  onEvent(listener: (event: LiveSpeechEvent) => void): () => void;
 };
 
 export type HostBridge = {
@@ -301,6 +340,8 @@ export type HostBridge = {
   askHotkey?: AskHotkeyBridge;
   /** What Ask with a hotkey learned about each app, for Settings › Labs; absent from an older host. */
   appNotes?: AppNotesBridge;
+  /** On-device live speech words while dictating or talking (macOS); absent on other hosts and older apps. */
+  liveSpeech?: LiveSpeechBridge;
 };
 
 /**
@@ -495,6 +536,15 @@ export function hostBridge(): HostBridge | null {
 }
 
 /**
+ * What finds and opens this computer's paths: the main window's host, or the small ask window's (`window.hideAsk`), whose
+ * probe and open are the same checks on the same machine; none in a browser tab.
+ */
+export function pathHost(): Pick<HostBridge, "probePaths" | "openPath"> | null {
+  const ask: HideAskBridge | null = typeof window !== "undefined" ? (window.hideAsk ?? null) : null;
+  return hostBridge() ?? ask;
+}
+
+/**
  * The keyboard convention of the machine the operator types on: the desktop
  * app's OS, or the browser's. The shell's chords, their glyphs and its
  * field chords all follow it (`shortcuts.ts`).
@@ -569,4 +619,13 @@ export function hostKind(): HostKind {
  */
 export function browserBridge(): BrowserBridge | null {
   return hostBridge()?.browser ?? remoteBridge()?.browser ?? null;
+}
+
+/**
+ * The host's on-device live-speech bridge (macOS desktop main window, Hide & Peek small window, and remote screens in
+ * the desktop window), or null in a plain browser tab or on a system without a live recognizer.
+ */
+export function liveSpeechBridge(): LiveSpeechBridge | null {
+  const ask: HideAskBridge | null = typeof window !== "undefined" ? (window.hideAsk ?? null) : null;
+  return hostBridge()?.liveSpeech ?? ask?.liveSpeech ?? remoteBridge()?.liveSpeech ?? null;
 }

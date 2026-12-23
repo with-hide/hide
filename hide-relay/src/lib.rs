@@ -12,7 +12,7 @@ pub use server::Relay;
 fn protocol_error(error: hide_relay_protocol::Error) -> state::Rejection {
     use hide_relay_protocol::{Error, admission::Refusal};
     match error {
-        Error::SizeLimit => state::Rejection::cap(Refusal::FrameLimit, "frame_size"),
+        Error::SizeLimit => state::Rejection::cap(Refusal::FrameLimit, event::Cap::FrameSize),
         Error::UnsupportedVersion => {
             state::Rejection::new(Refusal::UnsupportedVersion, "unsupported_version")
         }

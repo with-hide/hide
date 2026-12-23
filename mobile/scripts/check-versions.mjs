@@ -13,13 +13,14 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-export const LINKED_PACKAGES = ['@capacitor/android', '@capacitor/cli', '@capacitor/core', '@capacitor/ios'];
+export const LINKED_PACKAGES = ['@capacitor/android', '@capacitor/core', '@capacitor/ios'];
 export const LINKED_SWIFT_PRODUCTS = ['Capacitor', 'Cordova'];
 // What the Android app links (mobile/android/app/build.gradle), beside its tests' own libraries: Capacitor's library,
 // the AndroidX parts the shell calls, Google's code scanner and Firebase Cloud Messaging for its notifications.
 export const LINKED_ANDROID_LIBRARIES = [
   "project(':capacitor-android')",
   'androidx.appcompat:appcompat',
+  'androidx.browser:browser',
   'androidx.webkit:webkit',
   'com.google.android.gms:play-services-code-scanner',
   'com.google.firebase:firebase-messaging',
@@ -38,7 +39,7 @@ export async function check(root = ROOT) {
     'package.json @capacitor/android': manifest.dependencies['@capacitor/android'],
     'package.json @capacitor/ios': manifest.dependencies['@capacitor/ios'],
     'package.json @capacitor/core': manifest.dependencies['@capacitor/core'],
-    'package.json @capacitor/cli': manifest.dependencies['@capacitor/cli'],
+    'package.json @capacitor/cli': manifest.devDependencies['@capacitor/cli'],
     'CapApp-SPM': capApp.match(pin)?.[1],
     HideShell: shell.match(pin)?.[1],
     'capacitor.settings.gradle': androidSettings.match(/@capacitor\+android@([0-9][^_/']*)/)?.[1],

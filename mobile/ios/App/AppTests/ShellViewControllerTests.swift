@@ -1,4 +1,5 @@
 import Capacitor
+import SafariServices
 import UIKit
 import WebKit
 import XCTest
@@ -227,11 +228,12 @@ final class ShellViewControllerTests: XCTestCase {
     }
 
     /// The page turns the app's notifications on only where Capacitor reports a `HidePush` plugin (`appPushAvailable` in
-    /// web/src/mobile/appHost.ts), which the Android app does not have yet: the iOS app's real web view must report it,
+    /// web/src/mobile/appHost.ts), and draws 🎤 only where it reports `HideSpeech` (`appSpeechAvailable`), which an
+    /// app built before them does not have: the iOS app's real web view must report both,
     /// and must not report a plugin the app does not register. Each name is asked both ways the page can ask: the
     /// native bridge's `isPluginAvailable` (the plugin's object) and the plugin header that `@capacitor/core`'s
-    /// `isPluginAvailable` reads once the page's own Capacitor is loaded. Drop `HidePushPlugin` from `appPlugins()` and
-    /// this fails.
+    /// `isPluginAvailable` reads once the page's own Capacitor is loaded. Drop `HidePushPlugin` or `HideSpeechPlugin` from
+    /// `appPlugins()` and this fails.
     func testThePageSeesTheAppsNotificationPlugin() throws {
         try "<!doctype html><body>plugins</body>".write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
         let shell = AppPluginShell()
@@ -244,7 +246,7 @@ final class ShellViewControllerTests: XCTestCase {
         var seen: [Bool]?
         let question = """
         document.readyState === 'complete' && typeof Capacitor === 'object'
-          ? ['HidePush', 'HideKeychain', 'NoSuchPlugin'].flatMap((name) => [
+          ? ['HidePush', 'HideSpeech', 'HideKeychain', 'NoSuchPlugin'].flatMap((name) => [
               Capacitor.isPluginAvailable(name),
               (Capacitor.PluginHeaders || []).some((header) => header.name === name),
             ])
@@ -260,6 +262,83 @@ final class ShellViewControllerTests: XCTestCase {
         }
         ask()
         wait(for: [answered], timeout: 30)
-        XCTAssertEqual(seen, [true, true, true, true, false, false])
+        XCTAssertEqual(seen, [true, true, true, true, true, true, false, false])
+    }
+
+    /// The page finds `openWeb` in the header Capacitor writes for `HideApp`, an address that is not an https page is
+    /// refused with nothing shown, an https one is up in Safari's view when the call answers, a second one meanwhile is
+    /// `busy`, the page hears that the app was left from the view and came back, and a tapped notification closes the
+    /// view, so the page, where it was, can show the agent it names.
+    func testThePageOpensAWebPageOverItselfAndIsThereAfterwards() throws {
+        try """
+        <!doctype html><body><script>
+        window.heard = [];
+        for (const event of ['pause', 'resume']) document.addEventListener(event, () => heard.push(event));
+        const open = (url) => Capacitor.nativePromise('HideApp', 'openWeb', { url }).then(() => 'opened', (error) => error.code);
+        (async () => {
+          const header = Capacitor.PluginHeaders.find((one) => one.name === 'HideApp');
+          window.result = ['openWeb', 'noSuchMethod'].map((name) => String(header.methods.some((one) => one.name === name)));
+          for (const url of ['http://example.com/', 'tel:+15550100', 'capacitor://localhost/', 'javascript:alert(1)', 'https:', '', undefined]) result.push(await open(url));
+          result.push(await open('https://localhost:9/page'), await open('https://localhost:9/second'));
+          window.done = true;
+        })();
+        </script></body>
+        """.write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let shell = AppPluginShell()
+        shell.folder = folder
+        shell.overrideUserInterfaceStyle = .dark
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = shell
+        window.makeKeyAndVisible()
+        retained = [shell, window]
+        func page(_ script: String) -> [String]? {
+            let answered = expectation(description: "the page answered")
+            var result: [String]?
+            guard let webView = shell.webView else { return nil }
+            webView.evaluateJavaScript(script) { value, _ in result = value as? [String]; answered.fulfill() }
+            wait(for: [answered], timeout: 10)
+            return result
+        }
+        func settled(_ script: String, _ expected: [String], line: UInt = #line) {
+            var result: [String]?
+            let deadline = Date().addingTimeInterval(30)
+            while result != expected, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // wait-ok: the next look at the page's answers
+                result = page(script)
+            }
+            XCTAssertEqual(result, expected, line: line)
+        }
+        let answers = "window.done ? result : null"
+        let expected = ["true", "false"] + Array(repeating: "refused_address", count: 7) + ["opened", "busy"]
+        settled(answers, expected)
+        let browser = try XCTUnwrap(shell.presentedViewController as? SFSafariViewController)
+        XCTAssertEqual(browser.traitCollection.userInterfaceStyle, .dark)
+        let covered = expectation(for: NSPredicate { _, _ in shell.view.window == nil }, evaluatedWith: nil)
+        wait(for: [covered], timeout: 10)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: UIApplication.shared)
+        settled("heard", ["pause"])
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: UIApplication.shared)
+        settled("heard", ["pause", "resume"])
+        PushOpenInbox.shared.offer(["room": String(repeating: "r", count: 43), "device_id": "d", "pane_id": "p"])
+        XCTAssertNotNil(PushOpenInbox.shared.take())
+        let closed = expectation(for: NSPredicate { _, _ in shell.presentedViewController == nil }, evaluatedWith: nil)
+        wait(for: [closed], timeout: 10)
+        XCTAssertEqual(page(answers), expected)
+    }
+
+    /// WKWebView's default form accessory bar (`^ v ✓`) has no use on a single-composer phone screen and takes a row
+    /// above the keyboard; the shell strips it from WKContentView.
+    func testTheWebViewHidesTheFormAccessoryBar() throws {
+        let shell = TestShell()
+        shell.folder = folder
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.rootViewController = shell
+        window.makeKeyAndVisible()
+        retained = [shell, window]
+        let contentView = try XCTUnwrap(shell.webView?.scrollView.subviews.first {
+            String(describing: type(of: $0)).hasPrefix("WKContent")
+        })
+        XCTAssertNil(contentView.inputAccessoryView)
     }
 }

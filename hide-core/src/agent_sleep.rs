@@ -41,8 +41,6 @@ pub const DEFAULT_SLEEP_AFTER_HOURS: u32 = 12;
 /// `agent_sleep_hours`. No earlier build reads that key, so one run after a
 /// downgrade sleeps after its own default, 24 hours, in place of Off.
 const STORED_OFF: u32 = 0;
-/// The decision runs at most this often; the coordinator tick is 250 ms.
-pub const DECISION_INTERVAL_MS: u64 = 60_000;
 /// A pane whose agent would not end is not tried again for this long,
 /// unless its state changes first (B8).
 pub const SLEEP_RETRY_BACKOFF_MS: u64 = 60 * 60 * 1000;
@@ -105,9 +103,8 @@ impl PaneSessions {
     /// recipient once, so one that woke it would wait for a wake that never
     /// comes (with-hide/hide#2627). The hold ends when a bell names the
     /// letter in the conversation (its own, or one typed for that recipient
-    /// after it was queued), a prompt hook is handed it, or it is taken in,
-    /// expires or is cancelled (`delivery::ledger::Ledger::unannounced`,
-    /// with `asking` as there).
+    /// after it was queued), or it is taken in, expires or is cancelled
+    /// (`delivery::ledger::Ledger::unannounced`, with `asking` as there).
     pub(crate) fn letters(
         ledger: &crate::delivery::ledger::Ledger,
         asking: impl Fn(&crate::delivery::Actor) -> bool,

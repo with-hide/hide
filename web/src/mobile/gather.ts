@@ -1,11 +1,11 @@
 // The phone's gathered view (PRD device-connect-iroh D-56, D-69, B55, B62):
 // every group of every computer this phone is paired with, in one list, each
 // row marked with its computer. Each computer's core decides its own rows,
-// their groups, order and folds by the desktop 태스크 list's rule; this joins
+// their groups and order by the desktop 태스크 list's rule; this joins
 // them, each computer's rows in its own order, and says, per computer, why
 // its rows are not there yet. Pure, so every rule is tested without a socket.
 
-import { isOnce } from "../automationWords";
+import { deviceBotFace } from "../deviceBots";
 import { missionAskSince } from "../missions";
 import { deskReadSince, lookRunSince } from "../ownAsks";
 import { standItems } from "../taskList";
@@ -89,18 +89,19 @@ export function gatherGroups(sources: readonly GatherSource[]): GatheredGroup[] 
 }
 
 /**
- * Another computer's state in the view: null once its list arrived (its rows say the rest), else the one line it shows. A computer
- * not heard from yet is connecting; one whose relay announced another phone protocol needs an update, whatever its socket does next.
+ * Another computer's state in the view: null while its rows say the rest, through a short loss too (`link.ts`), else the one line it
+ * shows. A computer not heard from yet is connecting, as one lost for longer is; one whose relay announced another phone protocol needs
+ * an update, whatever its socket does next.
  */
 export function hostLine(presence: Presence | undefined): HostLine | null {
   if (!presence) return "connecting";
   if (presence.protocolMismatch !== undefined) return "update";
-  if (!presence.online) return "offline";
-  return presence.gathered ? null : "connecting";
+  if (!presence.online && (presence.away === undefined || presence.away === "unreachable")) return "offline";
+  return presence.gathered && presence.away !== "reconnecting" ? null : "connecting";
 }
 
 /** An automation of another computer that stopped for a person: what its row in 내 차례 says, and which page it opens. */
-export type GatheredAsk = { id: string; name: string; once: boolean; reason: NonNullable<PhoneAutomation["paused"]>["reason"]; since_unix_ms: number };
+export type GatheredAsk = { id: string; name: string; reason: NonNullable<PhoneAutomation["paused"]>["reason"]; since_unix_ms: number };
 
 /** What a bot's line of 내 차례 draws of the bot that asks: its face and name. */
 export type BotFaceOf = Pick<PhoneBot, "id" | "name" | "default" | "look">;
@@ -115,7 +116,8 @@ export function botTilesOf(bots: readonly PhoneBot[]): BotTileOf[] {
 
 /** A Hide Bot thread's question on a computer, with the bot that asks, as its own list draws it (`BotAskRow`). */
 /** `missions`: those its thread's row stands for (`PhoneThreadRow.missions`, mission-147), which its line wears as chips. */
-export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf; missions?: readonly string[] };
+/** `bot` the face its line wears (its asker's, PRD bot-to-bot-talk 5), `room` the bot whose room holds its thread. */
+export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf; room: string; missions?: readonly string[] };
 
 /**
  * The questions of the threads `threads` names, in its order, each with its bot, from the `bots` frame's lines (`asks`, or `resting` for
@@ -124,24 +126,28 @@ export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf; missions?: read
 export function botAsksOf(bots: readonly PhoneBot[], lines: readonly PhoneBotAsk[], threads: readonly number[], rows: readonly PhoneThreadRow[] = []): GatheredBotAsk[] {
   return threads.flatMap((thread) => {
     const ask = lines.find((one) => one.thread === thread);
-    const bot = ask && bots.find((one) => one.id === ask.bot);
+    const room = ask && bots.find((one) => one.id === ask.bot);
+    const bot = ask && room && (ask.device_bot ? deviceBotFace(ask.device_bot) : bots.find((one) => one.id === ask.asker) ?? room);
     const missions = rows.find((one) => one.number === thread)?.missions;
-    return ask && bot ? [{ ask, bot: botFaceOf(bot), ...(missions ? { missions } : {}) }] : [];
+    return ask && room && bot ? [{ ask, bot: botFaceOf(bot), room: room.id, ...(missions ? { missions } : {}) }] : [];
   });
 }
 
 /** What a bot's line draws of it. */
-function botFaceOf(bot: PhoneBot): BotFaceOf {
+function botFaceOf(bot: BotFaceOf): BotFaceOf {
   return { id: bot.id, name: bot.name, default: bot.default, look: bot.look };
 }
 
 /** A Hide Bot thread's finished reply to read, with the bot that wrote it, as its own list draws it (`BotReadRow`). */
 export type GatheredBotRead = { row: PhoneThreadRow; bot: BotFaceOf };
 
-/** The threads `threads` names, in its order, each with its row and bot from the `bots` frame; one the frame does not carry is not kept. */
+/**
+ * The threads `threads` names, in its order, each with its row and bot from the `bots` frame, a bot's lasting conversation by the row
+ * that rides with its bot; one the frame does not carry is not kept.
+ */
 export function botReadsOf(bots: readonly PhoneBot[], rows: readonly PhoneThreadRow[], threads: readonly number[]): GatheredBotRead[] {
   return threads.flatMap((thread) => {
-    const row = rows.find((one) => one.number === thread);
+    const row = rows.find((one) => one.number === thread) ?? bots.find((one) => one.conversation?.number === thread)?.conversation?.row;
     const bot = row && bots.find((one) => one.id === row.bot);
     return row && bot ? [{ row, bot: botFaceOf(bot) }] : [];
   });
@@ -221,10 +227,9 @@ export type LineRun<R, O> = { rows: R[] } | { own: O };
 /**
  * A group's rows with its own lines stood among them by the desktop 태스크 list's rule (`standItems`, operator decision 2026-12-07),
  * cut into runs so each run draws with its own part: the rows keep the core's order, and own lines that stand next to each other and
- * come from one source (`owns`, a kind of one computer) stay one run. `shown`, given only while a folding group (`groupFolds`) is
- * closed, says how many rows are open, the rest folded as the core folds them (`more`, 쉬는 중's every row); what stands after the
- * last open row folds with them, an own line too, and with no row open everything folds, as the desktop's 쉬는 중 folds its items
- * with its tasks; `folded` counts it all for `더 보기 N`.
+ * come from one source (`owns`, a kind of one computer) stay one run. `shown` says how many rows are open while the group is folded
+ * (`rowsShown`); what stands after the last open row folds with them, an own line too, and with no row open everything folds, as the
+ * desktop's 쉬는 중 folds its items with its tasks; `folded` counts it all for `더 보기 N`.
  */
 export function groupLines<R, O extends { own: KindRows }>(group: GroupId, rows: readonly R[], owns: readonly O[], rowOf: (row: R) => GroupRow, shown?: number): { runs: LineRun<R, O>[]; folded: number } {
   const units = owns.flatMap(({ own }, source) => ownRowTimes(own).map((since, index) => ({ source, index, since })));
@@ -264,11 +269,13 @@ export function groupLines<R, O extends { own: KindRows }>(group: GroupId, rows:
 }
 
 /**
- * Whether a group folds behind `더 보기`: one whose rows the core folded (`more`), and 쉬는 중 always, which the desktop folds whole,
- * so a line resting there with no agent row folds as one beside a resting agent does.
+ * How many of a group's rows stand open, every one when undefined. 쉬는 중 is folded whole or not at all, as this phone keeps it
+ * (`rest`, `useRestFold`), whatever the core folds for the desktop; any other group a computer from before the task rule folded
+ * (`more`) shows its first rows until its `더 보기` was pressed (`opened`).
  */
-export function groupFolds(group: GroupId, more: readonly unknown[]): boolean {
-  return more.length > 0 || group === "seen";
+export function rowsShown(group: { group: GroupId; rows: readonly unknown[]; more?: readonly unknown[] }, rest: boolean, opened: boolean): number | undefined {
+  if (group.group === "seen") return rest ? undefined : 0;
+  return opened || !group.more?.length ? undefined : group.rows.length;
 }
 
 /** A run of own lines' key in its list: its kind and its first row's id, which no other run of the list starts with. */
@@ -305,7 +312,7 @@ export function ownLinesOf(rows: readonly KindRows[]): OwnLines[] {
 export function asksOf(automations: readonly PhoneAutomation[], asks: readonly string[]): GatheredAsk[] {
   return asks.flatMap((id) => {
     const automation = automations.find((candidate) => candidate.id === id);
-    return automation?.paused ? [{ id, name: automation.name, once: isOnce(automation), reason: automation.paused.reason, since_unix_ms: automation.paused.at_unix_ms }] : [];
+    return automation?.paused ? [{ id, name: automation.name, reason: automation.paused.reason, since_unix_ms: automation.paused.at_unix_ms }] : [];
   });
 }
 

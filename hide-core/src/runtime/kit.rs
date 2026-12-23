@@ -127,7 +127,9 @@ pub(crate) enum ProfilesRead {
     Unreadable(String),
 }
 
-/// What a device's kit call answered.
+/// What a device's kit call answered. A report is answered once per kit
+/// pass and moved straight into the runtime, so it is not boxed.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum DeviceKitAnswer {
     Report(Result<KitReport, String>),
     Store(super::kit_store::StoreAnswered),
@@ -228,6 +230,58 @@ impl Runtime {
             }));
         }
         self.settle_first_run_apply();
+    }
+
+    pub(crate) fn set_local_kit_running(&mut self, running: bool) {
+        self.local_kit_running = running;
+    }
+
+    /// Whether `device_id`'s sole kit worker (`KitPump` or `DeviceKitWorker`)
+    /// is running and can answer a read-only `KitJob::Status` request now.
+    pub(crate) fn can_refresh_codex_kit(&self, device_id: &str) -> bool {
+        let runnable = self.kit_states.get(device_id).is_none_or(|kit| {
+            matches!(
+                kit.unavailable,
+                None | Some(crate::model::KitUnavailable::Unreadable)
+            )
+        });
+        if !runnable {
+            return false;
+        }
+        if device_id == self.node.as_str() {
+            self.local_kit_running
+        } else {
+            self.device_kit_declined(device_id).is_none()
+                && matches!(
+                    self.device_hosts.get(device_id).map(|host| &host.phase),
+                    Some(super::hosts::HostPhase::Ready { .. })
+                )
+        }
+    }
+
+    /// Whether a Codex start on `device_id` with cached capability `known`
+    /// should ask that machine's kit worker for a fresh read at `now`:
+    /// `Unknown` refreshes whenever the kit worker can answer; `Unsupported`
+    /// refreshes once [`crate::codex_launch::UNSUPPORTED_RECHECK_INTERVAL`]
+    /// has elapsed since the last confirmed capability read on `device_id`.
+    pub(crate) fn needs_codex_recheck(
+        &self,
+        device_id: &str,
+        known: crate::codex_launch::CodexDaemon,
+        now: Instant,
+    ) -> bool {
+        self.can_refresh_codex_kit(device_id)
+            && crate::codex_launch::needs_recheck(
+                known,
+                self.codex_capability_checked_at.get(device_id).copied(),
+                now,
+            )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_codex_capability_checked_at(&mut self, device_id: &str, at: Instant) {
+        self.codex_capability_checked_at
+            .insert(device_id.to_owned(), at);
     }
 
     /// The worker exists: the launch pass is its first job (B1, B10).
@@ -457,6 +511,10 @@ impl Runtime {
     /// lands while an install is queued for that machine keeps it busy.
     pub(crate) fn ingest_kit_report(&mut self, device_id: &str, report: &KitReport) -> bool {
         self.start_pass_finished(device_id);
+        if report.codex_daemon.is_some() {
+            self.codex_capability_checked_at
+                .insert(device_id.to_owned(), Instant::now());
+        }
         self.diagnose_unknown_kit_agents(device_id, report);
         // What an older layout left (the standalone hcoord plugin, folders
         // `~/.hide` replaced) is no part either (PRD hide-home-layout D-13).
@@ -1110,6 +1168,13 @@ impl Runtime {
         enabled: bool,
     ) -> bool {
         if hide_kit::agents::adapter(agent).is_none() {
+            // An agent a definition file adds has its switch alone, kept in
+            // the core's machine's kit record (mission-164).
+            if device_id == self.node.as_str()
+                && hide_desk::AdapterId::named(agent).is_some_and(|added| added.added().is_some())
+            {
+                return self.request_added_agent_set(agent, enabled);
+            }
             self.set_error(
                 "kit.unknown_agent",
                 format!("{agent} is not an agent Hide knows"),
@@ -1159,6 +1224,45 @@ impl Runtime {
             Scope::agents([], [agent])
         };
         self.queue_kit_scope(device_id, scope)
+    }
+
+    /// Settings › Agents' switch of an agent a definition file adds
+    /// (mission-164): the kit installs nothing for it and records the choice
+    /// beside the catalog's agents' (`hide_kit::KitReport::added_off`), which
+    /// Hide Bot reads through [`Self::added_agent_on`]. The latest intent
+    /// wins, as for the catalog's.
+    fn request_added_agent_set(&mut self, agent: &str, enabled: bool) -> bool {
+        let node = self.node.to_string();
+        if let Some(cause) = self.kit_view(&node).unavailable {
+            self.set_error("kit.unavailable", cause.as_str(), false);
+            return true;
+        }
+        if self.added_agent_on(agent) == enabled {
+            return false;
+        }
+        let scope = if enabled {
+            Scope::agents([agent], [])
+        } else {
+            Scope::agents([], [agent])
+        };
+        self.queue_kit_scope(&node, scope)
+    }
+
+    /// Whether an agent a definition file adds is switched on on the core's
+    /// machine: what is queued for it, else its kit record, where only a
+    /// switch off is kept. Before the machine's kit has reported, or while
+    /// it cannot run, nothing says the operator did not switch it off, so it
+    /// reads off, as a catalog agent with no kit row does.
+    pub(super) fn added_agent_on(&self, agent: &str) -> bool {
+        let node = self.node.as_str();
+        self.queued_agent_choice(node, agent).unwrap_or_else(|| {
+            self.kit_states.get(node).is_some_and(|kit| {
+                kit.unavailable.is_none()
+                    && kit.refused.is_none()
+                    && !kit.agents.is_empty()
+                    && !kit.added_off.iter().any(|off| off == agent)
+            })
+        })
     }
 
     /// What the work still queued for a machine says about one agent's
@@ -1870,7 +1974,7 @@ impl Runtime {
 
     /// What a Codex start on this machine passes about the shared daemon,
     /// from its kit's last report (PRD overview-request-view D-20).
-    pub(super) fn codex_daemon(&self, device_id: &str) -> crate::codex_launch::CodexDaemon {
+    pub(crate) fn codex_daemon(&self, device_id: &str) -> crate::codex_launch::CodexDaemon {
         self.kit_states
             .get(device_id)
             .map(crate::codex_launch::CodexDaemon::from_kit)
@@ -1916,6 +2020,8 @@ impl Runtime {
         // Desk's bar lists the agents switched on here (PRD Desk D-79).
         if device_id == self.node.as_str() {
             self.desk_catalog_moved();
+            self.compose_added_agents();
+            self.desk_bots_ready();
         }
         true
     }

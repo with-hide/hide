@@ -89,14 +89,14 @@ it("draws a device on its way or not connected in place of the live tabs, with n
     await act(async () => root.render(<TooltipProvider><MainScreen actions={actions} deviceId="window" /></TooltipProvider>));
     expect(container.querySelector("[data-device-loading] [role=status]")?.textContent).toBe("Connecting…");
     expect(container.querySelector("[data-overview-graph], [data-graph-welcome], [data-main-empty-home]")).toBeNull();
-    expect(tabCounts()).toEqual(["Work", "Projects", "Backlog", "History", "Usage"]);
+    expect(tabCounts()).toEqual(["Work", "PRs", "Projects", "Backlog", "History", "Usage"]);
 
     await act(async () => useShellStore.setState({ rest: rest([{ target_id: "window", state: "not_connected", message: "Reconnecting to the device", unreachable_since_unix_ms: null }]) }));
     expect(container.querySelector("[data-device-loading]")).toBeNull();
     expect(container.querySelector('[data-device-unavailable="window"]')?.textContent).toContain("window is not responding");
     await act(async () => container.querySelector<HTMLButtonElement>('[data-device-retry="window"]')!.click());
     expect(events.at(-1)).toMatchObject({ kind: "retry_connect", payload: { target_id: "window" } });
-    expect(tabCounts()).toEqual(["Work", "Projects", "Backlog", "History", "Usage"]);
+    expect(tabCounts()).toEqual(["Work", "PRs", "Projects", "Backlog", "History", "Usage"]);
   } finally { await act(async () => root.unmount()); }
 });
 

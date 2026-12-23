@@ -3,11 +3,10 @@
 // says `attachments`, the reply's words and files leaving as one input once every file is in, and the sent files under the words as
 // the desktop draws them, a photo opening large (mission-135 phone-files).
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -17,8 +16,7 @@ vi.hoisted(() => {
   URL.revokeObjectURL = () => undefined;
 });
 
-// Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
-vi.setConfig({ testTimeout: 30_000 });
+importPhoneApp();
 
 class FakeSocket {
   static CONNECTING = 0;
@@ -46,13 +44,12 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const uploads = await import("./uploads");
   const container = document.createElement("div");
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await pairOn(connection);
   const socket = FakeSocket.instances[0]!;
   const serve = (frame: ServerFrame) => act(async () => socket.onmessage?.({ data: JSON.stringify(frame) }));
@@ -101,10 +98,9 @@ it("sends the words and the files as one input once every file is in, and draws 
   const { container, serve, type, submit, of, send, uploads, unmount } = await openDetail({ attachments: true });
   try {
     expect(container.querySelector("[data-phone-attach]")!.getAttribute("aria-label")).toBe("Attach files");
-    uploads.attachIn(uploads.REPLY_BAR);
-    const photo = uploads.reserveFile("IMG_0001.jpg", "photo")!;
+    const photo = uploads.reserveFile(uploads.REPLY_BAR, "IMG_0001.jpg", "photo")!;
     await act(async () => uploads.addFile(photo, { name: "IMG_0001.jpg", bytes: new Uint8Array([1, 2, 3]), kind: "photo", thumb: "data:image/jpeg;base64,AA==" }));
-    const log = uploads.reserveFile("holder.log", "file")!;
+    const log = uploads.reserveFile(uploads.REPLY_BAR, "holder.log", "file")!;
     await act(async () => uploads.addFile(log, { name: "holder.log", bytes: new TextEncoder().encode("busy 248 MB"), kind: "file", thumb: null }));
     expect(container.querySelectorAll("[data-phone-attached]")).toHaveLength(2);
     // Only the file in front uploads; send waits for both.
@@ -119,7 +115,7 @@ it("sends the words and the files as one input once every file is in, and draws 
     expect(of("input")).toEqual([expect.objectContaining({ text: "어제 잰 화면이랑 오늘 holder 로그야.", stages: [shot!.stage, logStage] })]);
 
     // A file picked while the reply is on its way is not the reply's: it stays on the bar once the reply lands.
-    const later = uploads.reserveFile("later.log", "file")!;
+    const later = uploads.reserveFile(uploads.REPLY_BAR, "later.log", "file")!;
     await act(async () => uploads.addFile(later, { name: "later.log", bytes: new Uint8Array([4]), kind: "file", thumb: null }));
     const requestId = (of("input")[0] as { request_id: string }).request_id;
     await serve({ type: "input_result", request_id: requestId, ok: true, reason: null });
@@ -154,10 +150,9 @@ it("offers the same + on a page the agent opened, sending a photo and a log with
     await act(async () => container.querySelector<HTMLElement>('[data-phone-look="v1"]')!.click());
     expect(container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.placeholder).toBe("Reply about this page");
     expect(container.querySelector("[data-phone-attach]")!.getAttribute("aria-label")).toBe("Attach files");
-    uploads.attachIn(uploads.REPLY_BAR);
-    const photo = uploads.reserveFile("IMG_0002.jpg", "photo")!;
+    const photo = uploads.reserveFile(uploads.REPLY_BAR, "IMG_0002.jpg", "photo")!;
     await act(async () => uploads.addFile(photo, { name: "IMG_0002.jpg", bytes: new Uint8Array([1, 2, 3]), kind: "photo", thumb: "data:image/jpeg;base64,AA==" }));
-    const log = uploads.reserveFile("build.log", "file")!;
+    const log = uploads.reserveFile(uploads.REPLY_BAR, "build.log", "file")!;
     await act(async () => uploads.addFile(log, { name: "build.log", bytes: new TextEncoder().encode("ok"), kind: "file", thumb: null }));
     expect(container.querySelectorAll("[data-phone-attached]")).toHaveLength(2);
     const shot = (of("attach_begin")[0] as { stage: string }).stage;
@@ -182,8 +177,7 @@ it("draws a photo the agent took in as an image over the message that names its 
     const conversation = (mode: "reset" | "append", ...messages: ReturnType<typeof said>[]) =>
       serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode, before: null, running: null, messages });
     const reply = async (name: string, words: string) => {
-      uploads.attachIn(uploads.REPLY_BAR);
-      const photo = uploads.reserveFile(name, "photo")!;
+      const photo = uploads.reserveFile(uploads.REPLY_BAR, name, "photo")!;
       await act(async () => uploads.addFile(photo, { name, bytes: new Uint8Array([1, 2, 3]), kind: "photo", thumb: "data:image/jpeg;base64,AA==" }));
       const stage = (of("attach_begin").at(-1) as { stage: string }).stage;
       await serve({ type: "attach_ack", stage, done: true });
@@ -252,6 +246,32 @@ it("reads a picture another screen sent by its stored name, and opens it large",
     } finally {
       await unmount();
     }
+  }
+});
+
+// A picture pasted into the agent's own input is in the session's record alone, whose bytes a message leaves on the computer.
+it("reads a picture only the record holds by the name its message came with, and leaves one with no name its mark", async () => {
+  const { container, serve, of, unmount } = await openDetail({ attachments: true, sent_files: true });
+  const said = (id: number, content: Record<string, unknown>) => ({ id, update: { sessionUpdate: "user_message_chunk", messageId: `m${Math.floor(id)}`, content, _meta: { hide: { at_ms: Date.now() } } } });
+  const picture = "0123456789abcdef01234567";
+  try {
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, running: null, parts: {}, sessions: {}, updates: [
+      said(1, { type: "text", text: "An older computer's" }), said(1.5, { type: "image", mimeType: "image/png", data: "" }),
+      said(2, { type: "text", text: "이 화면 봐 줘" }), said(2.5, { type: "image", mimeType: "image/png", data: "", _meta: { hide: { picture } } }),
+    ] } as ServerFrame);
+    const [older, pasted] = [...container.querySelectorAll<HTMLElement>('[data-desk-thread-line="user"]')];
+    expect(of("still_open")).toEqual([{ type: "still_open", request_id: expect.any(String), picture }]);
+    const request = (of("still_open")[0] as { request_id: string }).request_id;
+    const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2];
+    await serve({ type: "look_head", request_id: request, view_id: picture, mode: "image", size: png.length, total: png.length, truncated: false, chunks: 1 });
+    await serve({ type: "look_chunk", request_id: request, seq: 0, data: btoa(String.fromCharCode(...png)) });
+    await serve({ type: "look_end", request_id: request, view_id: picture });
+    expect(older!.querySelector("img")).toBeNull();
+    expect(pasted!.querySelector("img")!.src).toMatch(/^blob:/);
+    await act(async () => pasted!.querySelector<HTMLElement>("[data-desk-thread-image-open]")!.click());
+    expect(document.querySelector<HTMLImageElement>("[data-image-preview] img")!.src).toMatch(/^blob:/);
+  } finally {
+    await unmount();
   }
 });
 

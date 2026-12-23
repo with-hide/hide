@@ -2,37 +2,72 @@
 
 - Status: Accepted
 - Date: 2026-12-02
-- Code: `hided/src/demand.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/overview.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-platform/src/memory.rs`, `hide-core/src/runtime/desk/preload.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/thread_end.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/thread_tab.rs`, `hide-core/src/runtime/desk/opens.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
+- Code: `hided/src/demand.rs`, `hide-core/src/desk/carry.rs`, `hide-core/src/desk/carry/evidence.rs`, `hide-core/src/runtime/desk/summary.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/overview.rs`, `hide-core/src/runtime/desk/thread_call/moved.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-platform/src/memory.rs`, `hide-core/src/runtime/desk/preload.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/thread_end.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/thread_tab.rs`, `hide-core/src/runtime/desk/opens.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
 
 ## Context
 
-Desk ([ADR 0032](0032-desk.md)) is one room with one conversation and one agent process: the core keeps the conversation, its waiting messages and its approval cards, and one worker owns the process.
-Every message the operator sends goes into that one conversation, so a quick question waits behind a long job, and an answer about one task reads in the middle of another.
-PRD hide-bot-threads (mission-122) renames Desk to Hide Bot and makes every post its own thread with its own agent conversation (D-02, D-03), which reverses ADR 0032's one conversation and one process.
-This record holds the core side: the store, the seat a thread runs in, the one place that decides what goes next, a thread's state, and how threads are read; ADR 0032 still owns the agent boundary (`hide-desk`), the approval cards, the commands, the adapters and the switch in Settings › 봇.
+[ADR 0032](0032-desk.md) gave Desk one conversation and one process.
+Long jobs delayed questions and replies mixed.
+Hide Bot (mission-122, D-02, D-03) gives each post a thread with its own session.
+This record owns storage, seats, scheduling, state and reads.
+ADR 0032 owns `hide-desk`, approvals, commands, adapters and Settings › 봇.
 
 ## Decision
 
+### The room conversation
+
+The first message starts the bot's named room (`source: conversation`), kept until bot deletion.
+Send to that source to continue.
+Window and phone posts otherwise open threads, with `start: "new"` also placing the message in the room.
+Drafts send `start: {conversation, item}` for a message or reply in that room, with an intent for retries.
+The thread's `origin` records the item, opener and request location.
+Shortcuts and [bot requests](../delivery/identities-and-views.md#delegating-from-the-conversation) return results to the room.
+Drafts and automation runs finish in the thread.
+Pages link items to threads even after paging.
+The first prompt carries up to 64 KiB through that item, with citations, recent words and a read command.
+For misquotes keep the prior citation or the whole masked item.
+If neither fits, stay at the old position.
+Page back before the first word or forward from the summary.
+Check restrictions and sources before external actions.
+Ask if they cannot be read.
+Drafts and new topics omit previews.
+A completed turn triggers one background update in an idle room with no queue and over 32 KiB of new text.
+An update takes up to 64 KiB of earlier text in placement order, sampling both ends of a longer reply.
+Retry on a later turn after more than 32 KiB of changes or ten minutes.
+Only a fresh work session needing a summary waits (8 seconds).
+A valid result within 60 seconds can still serve the next session.
+See with-hide/hide-private, `docs/desk-threads.md`, “Why a conversation carries on”.
+
+The operator can switch that room or thread alone at any time, retaining text and queue; the line keeps the choice (`ThreadLine::switch`) and moves only once its session opened, so a failed open keeps the old agent and session (mission-163).
+An empty `continue_with` send resumes waiting work once per intent.
+New words go behind it.
+Agent and profile defaults govern new threads, while a compatible model and effort follow the bot.
+The conversation's guide digest includes the bot's words, answer style, default project and enabled Memory.
+A turn records the guide it used, so even mid-turn edits reach the next ordinary prompt on a running session.
+A question card, permission or [blocked work](../status-model/ownership.md#work-a-hide-bot-thread-keeps) calls the operator from the conversation.
+The bot's unread dot and mark-all-read include it, as does weekly cost, outside thread counts.
+
 ### Threads on disk
 
-A thread is a number, its first post, its conversation and its waiting messages, and it keeps the agent it started with to its end (D-10).
-Its line keeps who opened it (`opener`): the operator, or an automation with its id, name and day then, whose thread is titled `<name> · <MM-DD>` with its task as the first post and is named by the automation in the room, the thread and the phone (PRD bot-automation D-16, B9, [ADR 0031, Bot automations](0031-automations.md#bot-automations)).
+A thread is a number, its first post, its conversation and its waiting messages, and keeps its agent until the operator picks another (D-10, mission-163); bots talk in it by [0071](0071-bots-talk-in-a-thread.md).
+Its line keeps who opened it (`opener`), the operator, a connection, a bot or an automation with its id, name and day then, whose thread is titled `<name> · <MM-DD>` with its task as the first post and is named by the automation in the room, the thread and the phone (PRD bot-automation D-16, B9, [ADR 0031, Bot automations](0031-automations.md#bot-automations)).
 They live in `~/.hide/state/desk/threads/` (`hide_kit::layout::desk_threads_dir`), beside `desk.json` and outside it, so an older Hide neither reads nor removes them (B44).
 `index.json` holds the next number, the mark of the move from `desk.json`, and one line per thread (`ThreadLine`), which carries every fact the thread's state, counts and unread are read from: the stop cause, a paused line, its agent session, Hide AI's verdict, the reply the operator last read, the last reply, and the sessions it started (at most 64, D-28), each with the session identity its row last ran once a row was seen.
 The line takes its preview and optional reply time from that same last reply, with a separate time for the thread's latest activity.
 `<n>.json` holds a thread's body and is read only while the thread has work or a window or the command line asks for it.
-One save thread (`LatestFiles`) writes them off the lock, keeping only each file's newest value, by tier rather than by when they were handed: every body waiting is written before the index, and each removal after the index that dropped its line.
-So however a body handed again was folded into the one that waited, the index on disk never counts on a body that is not.
-A write that fails, or a save thread that cannot start, stops the line there and drops nothing: what waits is tried again, in the same tiers, at the next save, and a wait on it is refused meanwhile.
-The agent's question to the operator (`hide thread ask`) lives whole on its thread's line, and the agent is told it asked only once the index holding it is on disk, so a question a stop cut before then is one its agent asks again (`desk_ask_unsaved`); an answer is written in the body with the newest card answered (`settled_ask`, which only grows) before the index lets the question go, and each read of a body settles the two (`ThreadLine::settle_ask`): a card the body lost is made again from the line, an answered question waits no more, and a card no index ever held is closed.
-No file is written past the cap its read takes (16 MiB for the index, 8 MiB for a body), so the file before it stays and a start never meets one it refuses.
+One save thread (`LatestFiles`) writes them off the lock, keeping only each file's newest value, by tier: every body waiting before the index, and each removal after the index that dropped its line.
+So the index on disk never counts on a body that is not there.
+A failed write, or a save thread that cannot start, drops nothing: what waits is tried again, in the same tiers, at the next save, and a wait on it is refused meanwhile.
+The agent's question to the operator (`hide thread ask`) lives whole on its thread's line, one in a work thread and up to 16 in the main conversation (`ThreadLine::waiting_asks`), and the agent is told it asked only once the index holding it is on disk, so a question a stop cut before then is one its agent asks again (`desk_ask_unsaved`); an answer is written in the body before the index lets the question go, `settled_ask` with it, which only grows and passes no waiting question, and each read of a body settles the two by each question's own card (`ThreadLine::settle_ask`): a newer answer closes no older question, a card the body lost is made again from the line, an answered one waits no more, and one no index ever held is closed.
+No file is written past the cap its read takes (16 MiB for the index, 8 MiB for a body): the file before it stays, and a start never meets one it refuses.
 If a body disappears, a thread without parts is rebuilt from its line's first post and open question, with no queued work (`desk.thread_body_lost`).
 A thread with parts recovers the full first post, reserved cards, part positions and last allocated id from one reduced body in `<n>.parts/recovery.json` (same 8 MiB ceiling).
 The missing live tail becomes a gap and the queue is cleared.
 If the recovery file is also missing or unreadable, the read fails without reusing any old part numbers.
 An unreadable body is always left in place.
 Numbers only grow and a removed number is never used again (D-17).
-At most 1,000 threads are kept: past it the oldest with no work left goes, and none with work does, nor a bot's source conversation (its hotkey conversation, one per bot and place, `ThreadLine::source`; mission-156), so the folder may hold more until one ends (D-18).
+Past 1,000 threads the oldest without work goes, leaving its starting message in place.
+The room and hotkey conversations survive every sweep (D-18).
 The live tail keeps up to 500 items plus up to 2,048 child-session ends, 2 MiB of text, 1,000 tool lines and 1 MiB of those lines.
 Past any bound, whole older items move in placement order to numbered JSON files in `<n>.parts/` (`hide-core/src/desk/thread_store/archive.rs`).
 Each part holds up to 100 items and targets 512 KiB of text and tool lines, always taking a whole item, with an 8 MiB hard limit on both write and read.
@@ -66,6 +101,28 @@ The first part changes only that body's schema to 2.
 A schema-1 reader can list its row but refuses to open or replace that body and ignores the parts directory.
 Use a current build for changes, including removal, since deleting a row on an old build can orphan its history.
 
+The room uses a reserved read address from 2^52 and `room-<n>` filenames so an older build can allocate posts and sweep files safely.
+`rooms.json` keeps the lines and links an older build cannot retain, written after bodies and before the post index by the same writer.
+On restore, `thread_store/rooms.rs` joins these into one index, keeps the original index as `posts.before-rooms.json` and reserves destination item ids before copying unlinked posts.
+Restart resumes at the first missing item, including posts made on a downgrade.
+Every post has a link, including a hotkey conversation whose source an older host can omit.
+The last published next number distinguishes a removed link from a number an older host could still allocate after an interrupted write.
+A post removed during the move leaves its reserved id empty.
+Even a lost tail cannot give a new message a surviving link's id.
+If the entire link file was lost, a surviving conversation with messages is adopted without replaying the old posts or guessing their origins.
+A shortcut keeps its intent on the placed message so a retry after the body write can complete the link.
+An unreadable or missing old post contributes its saved title and keeps its original file if present.
+An unreadable room retains its file and pending placements until the next start after repair.
+Its sends, direct posts and drafts refuse with `desk_conversation_unreadable`.
+Existing threads and other bots continue.
+The link also says whether the post was itself the starting message.
+A thread quotes the item at that address in the conversation, so a reply saved by an older host cannot replace the quotation with the thread's first request.
+The existing thread keeps its work and session.
+Connections, named programs and hotkey talk stay outside.
+An older terminal post without a `--from` label has the same stored author as an operator post and moves with it.
+New terminal posts carry their own source and stay outside.
+The first new turn starts the room session.
+
 ### The move from one conversation
 
 The first start of this build moves `desk.json`'s conversation and waiting messages into thread 1, titled `이전 대화`, run by Desk's chosen agent, else the last that answered, else the first default (D-17).
@@ -76,6 +133,7 @@ Before it writes, it keeps `desk.json` as it was once, owner-only, in `desk.json
 
 A seat is one agent process a thread sits in (D-06), and the seat line is the threads waiting for one (D-09).
 The ordinary seat line shares a cap and a memory total.
+A room conversation opens above both, counts toward neither and sleeps as usual.
 A thread conducting a planning or running mission keeps its seat under both limits.
 When owed work, it takes the first available seat ahead of the line, opening another even above either limit.
 After a process exit or restart, the next event reopens the seat and loads the session.
@@ -88,7 +146,8 @@ A process runs in its thread's profile, resolved as a pane's start resolves one 
 The turn, the waiting cards, the refusal still to tell the agent, and a session not yet told the guide belong to the seat and leave with its process.
 A thread's own facts stay on its line and outlive any seat: a stop (`Process`, `SignIn`, `Failed`, kept in the index), a paused line, its session, its verdict and what was read.
 
-A box being written in opens the process its next message goes to ahead of it (mission-132, `preload.rs`).
+A conversation, a thread reply and a new post each prepare one process while the operator writes (mission-132, `preload.rs`).
+Opening and keeping it use the same bot brief (`desk_box_bot` in `threads.rs`), including the instructions specific to the conversation.
 A window tells the daemon when a thread's reply box or a bot's post box starts and stops holding words (`desk_typing`); the daemon keeps each connection's boxes, at most 16, and tells the core every box some connection writes in, the 16 started last (`BoxDemand` in `hided/src/demand.rs`), so a window that closes, reloads or loses its connection lets go of its boxes as it lets go of the thread it shows, and two windows in one box hold it until both stop.
 The core keeps that set and nothing per window (`Writing`); a thread box's body, which a saved idle thread holds on disk alone, is read off the lock when the set names it (`desk_event_threads` in `hide-core/src/handle.rs`) and stays in memory while its box is written in.
 The fit at the end of `desk_dispatch` opens a process in an empty seat for each such box whose message would need a new seat (`SeatOrder::Open`), while its agent is ready and signed in and its thread is not stopped, held, in the line or unread from disk: a thread's box opens that thread's session as its next message would, and a bot's box a new session in the bot's pick, folder and profile with no thread yet; the box reads `준비 중` until it opened (`desk_live.opening`).
@@ -127,7 +186,11 @@ The log names each step by seat and thread (D-23): `desk.preload_started`, `desk
 `desk_dispatch` runs after every event and every report and is the only start path (D-09).
 A refusal due to its agent goes first, in its own seat; then for each thread that can go (`ThreadLine::can_go`, the one predicate the wanting list, a seat's keep and the waiting state read), oldest in the seat line first, its next message goes once nothing stands before it: no turn or refusal in its seat, its agent ready and Hide Bot on.
 A thread can go while it is not held (a `Process` or `SignIn` stop) and has a message marked `once`, or waiting messages on a line that is not paused.
-A hold ends only by the operator (a reply to the thread, `보내기` on its message, `다시 시작`) or, for a `SignIn` hold, once its account is signed in (`desk_signed_in`: a message turn answered in any thread of that agent and profile, or `다시 시작` on any thread of them, B35; each profile is its own account, mission-132); a session that opens frees nothing, since claude-agent-acp opens one signed out and refuses only the prompt, and two threads that freed each other at every open repeated the sign-in notice with no one pressing anything (mission-130 login-loop).
+A reply releases a process hold.
+While its agent is unavailable, a conversation message or a reply waits in the same bounded queue.
+A sign-in hold ends when that account reports a checked sign-in, a message succeeds in the same account or the operator restarts a thread on that account (`desk_signed_in`, B35).
+A session opening alone proves nothing, since an agent can ask for sign-in only on its first prompt (mission-130 login-loop).
+A different agent chosen for one blocked thread releases that thread alone.
 A reply to a paused thread, and `보내기` on one of its stopped messages, mark that message `once`: it goes ahead of the line alone, in a seat it has or the next one free, and the rest stay stopped; `보내기` is refused while the thread's own turn runs (PRD desk-queue B16).
 Each kind has its own cap of eight, so a full stopped line never refuses the reply that would go, and the check hided makes before committing files reads the same rule.
 A thread in a seat starts it there; one without takes a free or quiet seat, or stands in the line, where it reads `대기 중 · n번째`, and leaves the line once it can no longer go.
@@ -161,11 +224,11 @@ A verdict written by a build that kept only questions reads as a question.
 What the sessions a thread started do is read once a pass, when the rows or Desk's queue move (`refresh_desk_jobs`, `compose_desk_jobs`), by intent through one card index and never from Desk's newest 64 cards; past the ledger's marks, or once its pane let it go, a session is found by its saved identity in whatever row runs it now.
 When that read moves for a thread, its row's `rev` moves and the section is composed again, so its state, the counts and a window's tabs follow; every other read takes the last pass's facts.
 A spawn is the thread's once Desk admits it, queued or started, and a session cancelled while it waited is not counted among the thread's sessions (D-16).
-Unread is the last reply against the one the operator last read in a thread's reply tab, kept in the index, so it is the same in every window and after a restart (D-16); the section reads unread over every thread, a row the live rows' cap left out included.
+Unread is the last reply against the one the operator last read in a thread's reply tab, kept in the index, so it is the same in every window and after a restart (D-16); the section reads unread over every thread of `reads`, a row the live rows' cap left out included.
 The core moves it through the last reply while a window shows the thread's replies tab (the operator's look, [0063](0063-a-paired-view-is-the-operator.md)). A page moves it with `desk_thread_seen`: `{thread, through}` as a phone's `bot_seen` names them, `{thread}` to mark through the last reply from the menu, `{thread, unread: true}` to step back before the resting question's reply or the last reply, and `{bot}` to read every thread of one bot in one index write (PRD Hide Bot 2 B12); any other mix is refused `invalid_request`.
 The phone names the thread its page shows (`bot_viewing`), which the core reads by the same look; an older phone bundle sends `bot_seen` with the thread and the item it read, which hided passes to `desk_thread_seen`.
 A thread that calls the operator contributes one line to `desk_threads.asks` and `agent_scope.desk_asks`; the phone consumes that list in the agents tab's Needs You group.
-A thread that holds a reply no window has read, asks nothing and has nothing at work contributes one line to `desk_threads.reads` and `agent_scope.desk_reads`, counted in Done as a session's finished turn (mission-132 bot-reads); no phone frame carries it yet.
+A thread that holds a reply no window has read, asks nothing still unread and has nothing at work contributes one line to `desk_threads.reads` and `agent_scope.desk_reads`, counted in Done as a session's finished turn (mission-132 bot-reads).
 The core keeps a card, a native prompt or an unanswered request ahead of a read question, and an unread thread verdict also takes precedence over a read child question.
 For a session question Hide AI read, the thread's turn-end judgment names the specific child question its reply put to the operator and quotes the words that conveyed it.
 The core checks the quote against the completed reply and records its item for that question alone.
@@ -176,54 +239,52 @@ Once the operator reads the associated item and nothing else calls them, the cor
 ### Reading threads
 
 A row carries the first post's first three files with the count of all of them, kept on the index line when the post is made, so the list draws them without a body.
-It carries the registered projects the thread worked in, each once in the order they were recorded (`projects`, PRD Hide Bot 2 D-14, B10; operator decision 2026-12-04), one record on its index line (`ThreadLine::projects`) that every reader reads: its bot's start folder when it is posted, while that is a registered project of this machine (`desk_bot_working`, the rule a spawn's place follows), so a bot whose project left Hide starts its threads in none; the registered project a session it started went to, read from the session's card in the same pass that reads what it does once the session left the seat line, so one cancelled while it waited went nowhere; and the project whose checkout holds a file, or an HTML file as its page, the thread's bot opened on its desk (`desk_commit_open`), never a web address and never a press of the operator's.
-Nothing takes a project off the record until the line holds `MAX_THREAD_PROJECTS` (64, the sessions an older line could hold a project on): a later change of the bot's project leaves the threads before it, and a project removed from Hide, whose card then names none, stays recorded under the name it had, which the window draws dimmed.
-Whether a recorded project is gone is judged in one place (`GoneProjects`), what the catalog lists taken again whenever a publish carries a catalog that moved and before a line full at the cap decides by it (one look-up per catalog project, no allocation when nothing moved), so only a record at the cap reads the catalog and a row's `projects[].gone`, its catalog name, 개요's parts and a bot's start folder all agree. At the cap a new project takes the place of the oldest one Hide knows is gone (this machine's, no longer in its catalog; a device's never, its list being away while it is), else it is not recorded, and the line keeps `projects_cut` from then on; a line read with more keeps every one.
-An index an older build wrote kept a session's project on its spawned entry (`ThreadSpawned::project`); a start reads those into the line's record in the order the sessions started, through the one `record_project` and its cap, and the next write leaves them out, so an older Hide reads no project on a thread this build saved.
-The snapshot section `desk_threads` carries the newest 50 rows, the older live rows, the counts, the active and resting asks and a sweep mark; a bot's source conversations ride apart in `sources`, never in those rows or a `list` page, and count in their bot's dot and groups ([ask-window.md](../ui-behavior/ask-window.md#where-it-shows)).
+It carries the registered projects the thread worked in, each once in order, one record on its index line (`ThreadLine::projects`; PRD Hide Bot 2 D-14, B10) that every reader reads: its bot's start folder when it is posted, while that is a registered project of this machine (`desk_bot_working`, the rule a spawn's place follows), the registered project a session it started went to, read from the session's card in the same pass that reads what it does once the session left the seat line, so one cancelled while it waited went nowhere; and the project whose checkout holds a file, or an HTML file as its page, the thread's bot opened on its desk (`desk_commit_open`), never a web address and never a press of the operator's.
+Nothing takes a project off the record until the line holds `MAX_THREAD_PROJECTS` (64): a later change of the bot's project leaves the threads before it, and a project removed from Hide stays recorded under the name it had.
+Whether a recorded project is gone is judged in one place (`GoneProjects`; [the room](../ui-behavior/hide-bot/room.md#the-room) says who reads it), which takes the catalog again only when a publish carries one that moved or a line full at the cap decides by it.
+At the cap a new project takes the place of the oldest one Hide knows is gone, never a device's, else it is not recorded, and the line keeps `projects_cut` from then on; a line read with more keeps every one.
+An older index kept a session's project on its spawned entry (`ThreadSpawned::project`); a start reads those into the line's record through the same `record_project`, and the next write leaves them out.
+The snapshot section `desk_threads` carries the newest 50 rows, the older live rows, the counts, the active and resting asks and a sweep mark; hotkey conversations ride in `sources` and the room in `bots[].conversation`, outside the post rows and `list` ([ask-window.md](../ui-behavior/ask-window.md#where-it-shows)).
+A body never rides it.
 Above 200 older live rows, it drops the oldest rows with only an unread reply or a question first and keeps every row with work in progress.
-A body never rides the snapshot.
-Each active or resting ask carries its desktop menu's reply count, unread flag and running-session count even when the full row was cut; the first post is fetched through the existing page call when copied from such a menu.
+Each active or resting ask carries its desktop menu's reply count, unread flag and running-session count even when the full row was cut; copying from such a menu reads the first post through the page call.
 A window reads a body with the call `desk_thread_call` (`read`, `list`, `send`, `cancel`, `delete`), answered by `desk_thread_result` to the asking window only, a page of at most 100 items and 256 KiB, its head (the first post) never repeated among them and never counted in the cut, so `more` says only that an older reply is left out.
-`hide thread list [--limit <n>]` (20 by default, at most 100, newest first) and `hide thread read <n> [--before <item> | --after <item>]` (the first post, then a chronological page up to 64 KiB) are scoped requests answered from the same pages, allowed and refused exactly as `hide session` is, a limit outside 1 to 100 or thread 0 refused `invalid_request` rather than shortened (D-05).
+Like `hide session`, `hide thread list` (conversation then newest, default 20, limit 100) and `read <n>` (first post and 64 KiB page) check scope and refuse invalid ranges (D-05).
+For `hide thread search`, see `hide guide past-sessions` and with-hide/hide-private, `docs/desk-threads.md`, Finding earlier words.
 A read names a chip by its name, never its hidden form, and carries no guide.
-The single owner keeps the requested body resident until it finishes the answer, even if a report would normally evict it during an unlocked file read.
-An actual deletion still wins.
+The single owner keeps the requested body resident until it finishes the answer; an actual deletion still wins.
 Pages follow placement across the live tail and at most six ranges per call, by `before` going back and `after` going forward, allowing one whole item even past a page's byte budget.
-A wait on a live item can keep waiting without making a page.
 A poll anchored farther back copies the bounded body and pending references under the runtime lock, then reads up to two 32 KiB maps and six 8 MiB ranges outside it.
-A find reads one part at a time off the runtime lock, checking cancellation between parts and keeping the newest 1,000 hits plus one to detect overflow.
-A rare word can cost a scan of every part, including tool lines, though only the words of posts and replies are searched.
-An item of an unknown kind is skipped with the same diagnostic as in a live body.
-A part with no readable item is a gap.
+A single-thread find reads one part at a time off the runtime lock, checks cancellation between parts, flags skipped parts as unavailable and keeps the newest 1,000 post or reply matches plus one for overflow.
+An item of an unknown kind is skipped as in a live body, and a part with no readable item is a gap.
 A `through` read starts at the hit and reports `newer` when the next page continues from its last item.
 An unreadable, missing or incomplete part yields a logged `history_gap` notice with its own paging id and leaves the other parts readable.
-The read mark cannot advance into future replies even when an older phone reports that id as the newest item.
-A forward relay or phone page keeps the earliest items that fit, a backward page the latest, so its cursor crosses no omitted items.
-An outside connection ([ADR 0023](0023-bots.md)) talks with Hide Bot through the same calls on the `thread` frame of its own credential (`hided/src/desk_talk.rs`, the core's `runtime/desk/connections.rs`, PRD external-connections D-15, D-19, D-26 to D-31): `bots` lists the bots it may talk with, `list` takes a `bot`, `read` takes `after` (the items placed after one, in the order they stand, `newer` when more wait, so the next read on from the last of them misses none; a message keeps the number it was taken with from the line into the conversation, the number `send` and `reply` answered and a retry with its `intent` answers again, so a number names an item and never says where it stands: one still waiting in the line has nothing after it yet, a wait on it ending only on a reply placed after it, and one the thread no longer holds is refused `item_not_found`) and `wait`, `send` posts to a `bot` and `reply` answers a thread, each with its words, up to eight absolute paths of files on the connection's machine, staged as the window's files are, and an `intent`; a bot connection is held to its own bot ([ADR 0023](0023-bots.md#bots)).
+The read mark never advances into future replies, whatever id an older phone reports.
+A forward page keeps the earliest items that fit, a backward one the latest, so its cursor crosses no omitted items.
+An outside connection ([ADR 0023](0023-bots.md)) talks with Hide Bot through the same calls on the `thread` frame of its own credential (`hided/src/desk_talk.rs`, the core's `runtime/desk/connections.rs`, PRD external-connections D-15, D-19, D-26 to D-31): `bots` lists the bots it may talk with, `list` takes a `bot`, `read` takes `after` (the items placed after one, in the order they stand, `newer` when more wait, so the next read on from the last of them misses none; a message keeps the number it was taken with from the line into the conversation, the number `send` and `reply` answered and a retry with its `intent` answers again, so a number names an item and never says where it stands: one still waiting in the line has nothing after it yet, a wait on it ending only on a reply placed after it, and one the thread no longer holds is refused `item_not_found`) and `wait`, `send` posts to a `bot` and `reply` answers a thread that connection opened, each with its words, up to eight absolute paths of files on the connection's machine, staged as the window's files are, and an `intent`; a bot connection is held to its own bot ([ADR 0023](0023-bots.md#bots)).
 Each post, queued reply and question answer keeps its writer (`deskThreadOpener`), the first post's being the thread's opener.
-A plain operator is implicit on a message. A local program adds `from` to that same operator kind, so older readers still show the operator.
-The phone's row, messages and queue carry the optional `from` or `connection` name, and question answers keep their author.
+A plain operator is implicit on a message; a local program adds `from` to the same kind, so older readers still show the operator.
+The phone's row, messages and queue carry the optional `from` or `connection` name.
 A retry with the same writer and `intent` returns the first item (`DeskThreadSent::item`).
 A read with `wait` holds until the thread's state ends the wait, checked in this order: Hide Bot switched off, its bot deleted, an approval card waiting, a question waiting, the thread stopped, a reply newer than `after`, or the connection gone, and otherwise ten minutes (`DESK_WAIT_MS`); the page names why (`ended`), and the daemon re-reads at most every 250 ms on the core's notifications, off the lock.
 A reply carries the files Hide Bot's agent opened in its turn (`hide file open`), the newest eight, each once, as its machine, checkout and path (`DeskReplyFile`); a connection's read hands each as a path of this machine, a device's copied whole into Hide Bot's files first (at most the message size cap) and the same unchanged file read again answered with that copy after one range (at most 64 copies remembered), or the reason it could not be (`device_unavailable`, `too_large`, `device_file_changed`, `device_file_unavailable`).
-A row also counts its sessions that still run (`running`, `Runtime::desk_running_by_thread`), the one count its bot's card sums.
+A row also counts its sessions that still run (`running`), the one count its bot's card sums.
 `delete` (a row's `스레드 지우기…`, operator 2026-12-03) takes one thread out through the step a bot's delete takes its threads by (`desk_threads_leave` in `hide-core/src/runtime/desk/bots.rs`): a turn under way stops, its seat closes (`thread_deleted`), its line leaves in one index write and its file follows, so its sessions are the operator's from the next read of the rows (`bot_work_kept`) and their registrations end at the next ledger install (`desk_end_left_threads`); its bot and that bot's Memory stay, and a deleted bot's thread is refused `thread_not_found`. With `end_sessions` (`세션도 끝내기`, #3784) the same event also ends the sessions the thread started itself and still keeps (`bot_work_kept`), the direct children its row's `ending` lists, each as `hide agent end` ends one, as the thread, run by the call's answer off the lock (`DeskThreadAnswer::settle`, `hide-core/src/runtime/desk/thread_end.rs`); a session that did not end answers `desk_thread_sessions_not_ended` and stays pending, the same delete ends it again and `스레드만 지우기` lets it run on: the thread has left by then, so its identity may end exactly those registrations and nothing else (`desk_left_thread_ends_its_session`, beside `desk_left_thread_ends_itself`), and its own registration's end waits until none is pending, since a parent ended first would be refused `parent_authority_required`.
-A new session is told, before its first ordinary message, the newest 20 other threads, one line each, cleaned of control characters and cut to 120 characters (D-04), and reads one with `hide thread read` when it needs it.
+Except for a draft, a new session is told, before its first ordinary message, the newest 20 other threads in its search scope, one line each, cut to 120 characters (D-04).
 
 ### Bots
 
-PRD Hide Bot 2 (mission-124) makes Hide Bot one of many bots on a machine (D-06, D-09): each has a name, a face, an agent with its model and effort, a default project, words it always keeps in mind, a Memory switch and the selection its room's box holds.
-They live in `~/.hide/state/desk/bots.json` (`hide_kit::layout::desk_bots_store`, `hide-core/src/desk/bots.rs`), beside the threads and outside `desk.json`, so an older Hide neither reads nor removes them, written by the thread store's one writer ahead of every thread file (`Tier::Base`), so no thread on disk names a bot the file does not hold; a file this build cannot read is left for the build that can, its bots the default one in memory, and no bot is made, changed or deleted meanwhile (`desk_bots_unreadable`).
+PRD Hide Bot 2 (mission-124) makes Hide Bot one of many bots on a machine (D-06, D-09): each has a name, a face, an agent with its model and effort, a default project, words it always keeps in mind, an answer style, a Memory switch and the selection its room's box holds.
+They live in `~/.hide/state/desk/bots.json` (`hide_kit::layout::desk_bots_store`, `hide-core/src/desk/bots.rs`), beside the threads and outside `desk.json`, so an older Hide neither reads nor removes them, written by the thread store's one writer ahead of every thread file (`Tier::Base`), so no thread on disk names a bot the file does not hold; a file this build cannot read is left for the build that can, with the default bot alone in memory, no thread read or written, and no bot changed (`desk_bots_unreadable`).
 The default bot, `hide`, comes first and cannot be deleted (B29, `desk_bot_default`); its box stays `desk.json`'s `selection`, which an older Hide reads too.
 Its agent, model and effort are its record's, written together, and `desk.json`'s default agent is the copy an older Hide reads; Settings' default agent sets the three together, with no model or effort, and shows the record's (B8).
 The copy has its own worker so other bots' file work can continue during a slow write.
 The worker waits for the record and the copy target (`copy.copying` in `bots.json`) to reach disk before writing the copy.
 Only a confirmed write advances the target and records what reached disk (`copy.copied`).
-A write still running after ten seconds logs its age and the worker keeps waiting for that write.
+A write still running after ten seconds logs its age while the worker waits on.
 So a start tells a write of this build that a stop cut short, at any of those writes and across two changes in a row, from a change an older Hide made: a copy this build wrote or was writing keeps the record and is written again, and a copy naming anything else, none included, takes the record to that agent with no model or effort (`Runtime::desk_bot_copy_matched`).
 The first start of this build keeps the box's last pick as the default bot's own agent, model and effort together, so a post's one-off pick after it never becomes them; with no agent fixed at all, the bot has none of its own, the box keeps what it last picked, and a new bot starts on that pick (B8, B30).
-A made bot's id is `b<n>` from a number that only grows, so a deleted bot's id never names another; at most 32 are live and 64 recorded with those being deleted (D-36, `desk_bots_full`); a name is 1 to 24 characters, the words at most 8 KiB and a model or effort 128 bytes (`desk_bot_value_long`), and a change whose list could pass the 2 MiB the file is read with is refused before it is kept (`desk_bots_large`).
+A made bot's id is `b<n>` from a number that only grows, so a deleted bot's id never names another; at most 32 are live and 64 recorded with those being deleted (D-36, `desk_bots_full`); a name is 1 to 24 characters, words and answer style at most 8 KiB each and a model or effort 128 bytes (`desk_bot_value_long`), and a change whose list could pass the 2 MiB the file is read with is refused before it is kept (`desk_bots_large`).
 Restoring the list drops and logs records with an id outside `hide` or `b` followed by a positive `u64` in decimal without leading zeros.
 A make and a post sent again with their window's key (`intent`) answer the bot or thread the first one made, before or after a restart, and change nothing.
 Before it commits a make's picture or a message's files, hided asks the core to admit the request (`check`, which a window never sends).
@@ -237,12 +298,17 @@ An older Hide writes the index without each line's bot and without the index's `
 So a downgrade and an upgrade bring back every bot and every thread a made bot had before the downgrade untouched there, while a thread the older Hide made, or replied in and so wrote again, is the default bot's after.
 A window makes, changes and deletes a bot with `desk_thread_call` (`bot_create`, `bot_edit`, `bot_delete`), answered to it alone with the refusal's code; a picture given as a face is a staged file hided commits into Desk's sent files (`hided/src/desk_thread_call.rs`), kept on the bot (`photo`, at most 1 MiB and a picture by its name), counted in use so hided's cap never removes it, read with `file_bytes` `sent`, and removed when it is replaced or the bot is deleted; with no face picked, every screen draws the one its name gives (`DeskBotLook::of_name`, the hash `web/src/bots.ts` reads an outside bot's face with).
 The seats, the seat line, the conversation cap and the 1,000 threads are every bot's together (B27, D-36); `desk_threads` keeps the newest 50 rows of every bot and adds each bot's unread, turn, counts and whether older rows are left out (`bots`), and `list` with `bot` pages one bot's older rows.
+`desk_thread_call` `threads` reads one bot's threads the one that moved last first, 50 a page, those started in Hide (`room`) or written from outside (`outside`), of one project, or those `find` names (`hide-core/src/runtime/desk/thread_call/moved.rs`; contract in `contracts/hided-ws.schema.json`, `deskThreadsRead`).
+Its `find` judges a title, a number, a first post and the line under a title from the index, under the lock, and reads the records that say the rest after it, on the asking call's own thread: at most 48 files or 16 MiB an answer, older parts included, each read held to what is left, after which the answer names where to go on (`next`).
+A thread that moves stands ahead of every `next`, so a list also reads what changed after an answer's `rev` (`since`).
+A list names itself and its turn (`search`): its next read, `threads_stop` or the end of its socket stops what it still has reading before the next file.
+A record or a part that cannot be read is named in the answer (`unreadable`), since the words may be in it.
+Each bot's `listed` counts what `room` reads, `outside` names each place outside talk came from with its count, and `parts` counts what each project's filter lists, so every number a screen draws is the length of the list behind it; `counts` takes a thread from outside in 내 차례 alone, and `unread` reads 읽을 것 whole.
 The `@` menu lists each bot's newest 200 threads with their bot (`desk_mentions.threads`), so a room lists its own however many another bot has (B15), bounded by the 1,000 threads kept; a card names its thread's bot beside its thread (`bot`), and a View Hide Bot's agent opened names the thread whose seat opened it on its opener (`Opener::thread`, the one place a View gets its opener), which 한눈에's file carries with its bot (`thread`, `bot`, B47, B51).
 A post goes on the agent, model and effort its bot's box picked, and the box then goes back to the bot's own (D-10, B8); a source message (`source`, the small window's) goes on the bot's own and leaves the box's pick and its preloaded seat to the box.
-A made bot's sessions open in its folder, whatever its default project ([ADR 0068](0068-hide-bot-seat-hooks.md#the-folder-a-seat-works-in)), `~/.hide/state/desk/bots/<id>`, made on the seat's thread when it is not there.
-The folder uses the `hide_kit::layout::DESK_BOTS_FOLDER` name followed by the validated bot id.
-The default bot's sessions stay in Desk's own working folder, where its stored sessions load (D-17).
-A new session's first message gets the bot's name (a made bot's), its default project unless the catalog no longer holds it (B9), its words, and what its Memory gives a session start, read on the seat's thread with Memory's own reader (`SeatMemory`, at most 2 seconds), the same for every agent (B25, B26); its index names each card by the bot (`b3:m12`, `HookRequest::card_owner`), since the project's cards the seat's hooks give keep the same bare numbers ([ADR 0068](0068-hide-bot-seat-hooks.md#a-seat-is-a-hook-caller)).
+A made bot's sessions open in its folder, whatever its default project ([ADR 0068](0068-hide-bot-seat-hooks.md#the-folder-a-seat-works-in)), `~/.hide/state/desk/bots/<id>` (`hide_kit::layout::DESK_BOTS_FOLDER`), made on the seat's thread when it is not there.
+The default bot's stay in Desk's own working folder, where its stored sessions load (D-17).
+A new session's first message says where it answers and whose words it carries (`hide_desk::Place`, `Carried`), then its answer style, the bot's name (a made bot's), its default project unless the catalog no longer holds it (B9), its words, and, for an agent whose hooks give no Memory (Grok, an added agent), what its Memory gives a session start, read by `SeatMemory` (at most 2 seconds, B25, B26); any other's hooks give it beside its project's ([ADR 0068](0068-hide-bot-seat-hooks.md#a-seat-is-a-hook-caller)), each card named by the bot (`b3:m12`, `HookRequest::card_owner`).
 That message is the operator's turn to every reader of the session's file, which takes a Memory receipt only from context the agent's own hook injected, so the seat hands the receipt its Memory signed for the new session to the thread a pane's receipts are recorded on once the message is in the session (`SeatReport::MemoryGiven`), named at the session's start as an agent's own session-start index is: the cards it lists were given to that session, for their age, for a repetition the session's analysis judges, and for the session's stale report, which an index line alone refuses as for any index.
 Outside a mission, a start without `--repo` uses a registered project named with `@` in the latest message, else the bot's default project (`Runtime::desk_bot_place`, B9).
 For a mission the thread keeps the folder chosen at creation, which can be its own working folder when neither project was set ([delivery](../delivery/identities-and-views.md)).
@@ -251,7 +317,8 @@ A mission plan from a pane or thread cannot use a Git repository inside Desk as 
 Move the repository outside Desk and register it as a project.
 One worker changes what a bot keeps outside the runtime, off the lock, a bot at a time, each turn on what the bot wants when it runs (`runtime/desk/bot_files.rs`), started only once Desk's handle exists and given every bot at each start.
 A made bot's folder is used only when it is its own: from Desk's folder as the machine spells it, the bots' folder and the bot's are each a folder of this account and no link, made owner-only name by name and nothing made below one that is refused (`desk::bots::bot_folder`); its Memory, its sessions' working folder and its delete all ask this one check.
-Each bot's Memory switch uses the project of its own folder, including Desk's working folder for the default bot (B25), which every thread of the bot learns into wherever it works; the Memory a seat's hooks give is its default project's, and a seat reads both by a card's name ([ADR 0068](0068-hide-bot-seat-hooks.md#the-folder-a-seat-works-in)).
+Only the bot's own Memory learns from its sessions, in its folder (Desk for the default bot, B25).
+A seat reads bot cards such as `b1:m1` from the first prompt and read-only project cards such as `m1` from the default project's hooks ([ADR 0068](0068-hide-bot-seat-hooks.md#the-folder-a-seat-works-in)).
 Memory turns on only when the folder is its own and resolves to a project of that folder (else `memory_problem` `desk_bot_memory_not_own` on the bot).
 The project it was turned on as is kept on the bot (`memory_project`) and on disk before Memory turns on, and turns on only if the bot still wants it, is not being deleted and kept that project once the write landed, so every later switch, delete and session read uses it even when the folder's ownership changes (`project_memory::switch_bot_memory`); a failure stands on the bot as `desk_bot_memory_failed` until a turn succeeds.
 Hide Bot's folder is refused as a project of this machine by any spelling, its `.` and `..` read and its links followed, on Add a project and on a row's own registration (`workspace.create_bot_folder`, B31); another machine's folder of the same spelling is its own.
@@ -280,16 +347,10 @@ The one shared group of an older Hide is read as the default bot's, and each ses
 A thread tab carries its thread's title from the thread index (`AgentGroupThreadSnapshot::title`), so a tab names its thread however many newer threads pushed it out of the rows.
 The sessions in a bot group's tabs, a thread tab's or one the operator moved there, are drawn in its checkout's sidebar tree under the tab and nowhere else among the operator's lists (`docs/status-model/ownership.md`).
 
-### The old room on `main` until the screen lands
-
-`transition.rs` kept the room before threads working on `main` until the screen landed: the old room was the newest thread's conversation, its box's message a reply to it or a new thread, and the old `desk`, `desk_live` fields that thread's.
-The screen's change deleted it with the old one-conversation fields and `desk_send`; every window now reads threads.
-
 ## Consequences
 
-Each process keeps its own grant and limits.
-Ordinary threads share the seat limits described above.
+Each process keeps its own grant and limits; ordinary threads share the seat limits above.
 A downgrade hides the threads and reads `desk.json` as it was before the move; an upgrade brings them back.
-A downgrade below many bots shows every thread as Hide Bot's; an upgrade gives a made bot back the threads the older Hide did not write again ([Bots](#bots)).
-The diagnostic log names threads and seats by number and never carries a post's words (D-23).
-ADR 0032's statements of one process and one conversation point here.
+Below many bots every thread shows as Hide Bot's; an upgrade gives a made bot back the threads the older Hide did not write again ([Bots](#bots)).
+The diagnostic log names threads and seats by number, never a post's words (D-23).
+ADR 0032's statements of one process and conversation point here.

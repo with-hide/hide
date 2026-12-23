@@ -1,85 +1,187 @@
-import { EllipsisIcon, PlusIcon, RepeatIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
-import { deskAgentText } from "../../AutomationBotFields";
-import { ToneMark, useWords, useWordsIn } from "../../automationMarks";
-import { onceTaken, onceText, recordText, scheduleText, whenText } from "../../automationWords";
-import { useInterfaceTranslation } from "../../i18n/client";
+import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { cn } from "../../lib/utils";
-import type { Automation, DeskAutomationMention, DeskSection } from "../../snapshot";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { AUTO_GROUPS, autoGroups, upcomingAutomations, type AutoFacts, type AutoGroup } from "../../autoCard";
+import { useWordsIn } from "../../automationMarks";
+import { scheduleText, whenText } from "../../automationWords";
+import { useInterfaceTranslation } from "../../i18n/client";
+import type { Automation, DeskAutomationMention } from "../../snapshot";
 import { AutomationRemoveDialog } from "../automation-remove-dialog";
-import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent } from "../ui/dialog";
-import { RowOverlayButton } from "../ui/row-button";
-import { CountedName, Folded, GLANCE_ROW, GlanceEmpty, GlanceSlot, PartHead } from "./glance-panel";
+import { AutomationIcon } from "../automation-mark";
+import { RowButton } from "../ui/row-button";
+import { AutoCard, AutoRow, type AutoCardPresses, type AutoCardSize } from "./auto-card";
+import { GLANCE_ROW, GlanceEmpty, GlanceGroup, GlanceMore, GlanceSlot } from "./glance-panel";
 import type { ChipSize } from "../mission-chip";
 
-// A bot's 개요 automations (PRD bot-automation B5, B6, Doop ③; mission-134
-// decision 3): drawn whether the bot has any or not, `자동화 N` with
-// `＋ 새 자동화`, which opens the automation screen's own form in a dialog
-// over the bot, 실행할 것 this bot, and one quiet line while there is none
-// (mission-132 three-asks 3). Each row is an automation that writes to
-// this bot, its name and next time over its schedule, the agent its posts
-// take (`봇 설정대로` while it follows the bot), its newest marks and its
-// last thread; its press opens its detail at the room's right, and its `⋯`
-// edits it in a dialog over the bot, runs it now, pauses or resumes it, or
-// deletes it after the automation screen's own confirm (mission-135
-// bot-side-automation). The part's name carries the automation
-// icon once and no row repeats it (operator 2026-12-06, Doop `YGr_N3Z_iL` A).
-// A once automation reads as a booking, `예약` by its name, its time in the
-// name's ink and `한 번 · <date time>` under it; one whose time was taken
-// folds behind `› 끝남 n` at the part's foot as an ended mission does, dimmed
-// with its result's mark, when it ran and its thread (Doop `tpdLtpGW1w`).
-// The automations are the core's `automations` section.
-
-/** How many of the newest results a row draws as marks. */
-const MARKS = 5;
+// A bot's automations in its room (PRD bot-automation B5, B6; mission-168, Doop frames 8 and 17; round-3, mission-169 S1, S4,
+// S16, S17; operator 2026-12-20, option A, Doop page `C0recfoH_I`): the 자동화 tab lists them as rows in four groups, 할 말
+// 있음, 켜짐 (the soonest first), 꺼짐 (each with `켜기`) and 끝남 (folded), each row the automation's card folded, which a press
+// opens in its place (`AutoRow`, `AutoCard`); with none, what the bot can be handed, three examples a press puts into the
+// conversation's box. 개요's `다가오는 자동화` is the next three of them that will run on its own, as the same rows. The
+// automations are the core's `automations` section; which group and mark each takes is `autoCard.ts`'s.
 
 /** The automations that write to bot `bot`, in the section's order. */
 export function botAutomations(items: readonly Automation[] | undefined, bot: string): Automation[] {
   return (items ?? []).filter((automation) => automation.bot?.id === bot);
 }
 
-/** A once automation whose one time was taken and whose run is over: it folds behind `› 끝남 n`. */
-function onceEnded(automation: Automation): boolean {
-  return onceTaken(automation) && !automation.running;
-}
+/** How many 개요's 다가오는 자동화 lists. */
+const UPCOMING = 3;
 
-/** What a row's `⋯` does: the automation screen's own actions. */
+/** What a card does: the automation screen's own actions. */
 export type AutomationRowAction = "edit" | "run" | "pause" | "resume" | "remove";
 
-export function GlanceAutomations({ automations, desk, onOpen, newForm, onAction }: {
-  automations: readonly Automation[];
-  desk: DeskSection | null;
-  onOpen: (id: string) => void;
-  /** The new automation's form the `+` opens in a dialog, handed what closes it; null draws the `+` with nothing behind it (a scene). */
-  newForm: ((close: () => void) => ReactNode) | null;
-  /** A pick in a row's `⋯`; `remove` only after its confirm. */
-  onAction: (id: string, action: AutomationRowAction) => void;
-}) {
-  const { t } = useInterfaceTranslation();
-  const label = automations.length > 0 ? t("desk.glance.automations", { count: automations.length }) : t("desk.glance.automationsNone");
+/** What a card's presses reach in the room. */
+export type AutomationPresses = AutoCardPresses;
+
+/** The new automation's form a `＋ 새 자동화` opens in a dialog over the bot, handed what closes it; null: a `+` with nothing behind it (a scene). */
+export type NewAutomationForm = ((close: () => void) => ReactNode) | null;
+
+/**
+ * `＋ 새 자동화` under an empty 다음 자동화 (mission-132 three-asks 3, mission-168): the form in a dialog over the bot, its bot
+ * this one; the press that opens it, the button focus goes back to, and the dialog.
+ */
+function useNewAutomation(newForm: NewAutomationForm) {
   const [creating, setCreating] = useState(false);
   const add = useRef<HTMLButtonElement>(null);
+  const dialog = newForm ? <AutomationDialog open={creating} onClose={() => setCreating(false)} returnFocusTo={() => add.current}>{creating ? newForm(() => setCreating(false)) : null}</AutomationDialog> : null;
+  return { add, open: () => { if (newForm) setCreating(true); }, dialog };
+}
+
+/** A card's presses with `삭제` asking first: the automation screen's own confirm, held here for the card it was pressed on. */
+/** `삭제` asks first (`AutomationRemoveDialog`): its presses, whose remove opens the dialog, and the dialog to draw. */
+export function useRemoveConfirm(automations: readonly Automation[], presses: AutomationPresses) {
+  const [removing, setRemoving] = useState<string | null>(null);
+  const automation = removing === null ? null : (automations.find((one) => one.id === removing) ?? null);
+  const asked = useMemo<AutomationPresses>(() => ({ ...presses, onAction: (id, action) => (action === "remove" ? setRemoving(id) : presses.onAction(id, action)) }), [presses]);
+  const dialog = automation ? <AutomationRemoveDialog automation={automation} open onOpenChange={(open) => (open ? undefined : setRemoving(null))} onConfirm={() => presses.onAction(automation.id, "remove")} /> : null;
+  return { presses: asked, dialog };
+}
+
+
+/**
+ * The 자동화 tab (S16 나, S17): its rows in their four groups, 끝남 folded behind `› 끝남 n`; a row opens into its card in
+ * place, one at a time. With none, the empty tab's line and its examples (S4).
+ */
+export function AutomationsTab({ automations, bot, zone, presses, size = "desk", onThread }: { automations: readonly Automation[]; bot: string; zone: string | undefined; presses: AutomationPresses; size?: AutoCardSize; onThread?: (thread: number) => void }) {
+  const { t } = useInterfaceTranslation();
+  const confirm = useRemoveConfirm(automations, presses);
+  const label = t("desk.roomPanel.tab.automations");
+  if (automations.length === 0) {
+    return (
+      <section className="flex min-h-0 flex-1 flex-col overflow-y-auto p-lg" aria-label={label} data-desk-automations-tab={0}>
+        <AutomationExamples bot={bot} onPick={presses.onCompose} />
+      </section>
+    );
+  }
   return (
-    <section className="flex min-w-0 flex-col" aria-label={label} data-desk-glance-part="automations">
-      <PartHead
-        icon={<RepeatIcon />}
-        label={automations.length > 0 ? <CountedName phrase={(options) => t("desk.glance.automations", options)} count={automations.length} /> : label}
-        end={(
-          <Button variant="text" size="inline" className="gap-xxs text-caption font-normal text-subtle-foreground" aria-label={t("desk.glance.automationNew")} onClick={() => newForm && setCreating(true)} ref={add} data-desk-glance-automation-new="true">
-            <PlusIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto p-lg" aria-label={label} data-desk-automations-tab={automations.length}>
+      <AutoGroupsList automations={automations} zone={zone} size={size} presses={confirm.presses} onThread={onThread} />
+      {confirm.dialog}
+    </section>
+  );
+}
+
+const GROUP_WORDS = { say: "autoCard.group.say", on: "autoCard.group.on", off: "autoCard.group.off", ended: "autoCard.group.ended" } as const satisfies Record<AutoGroup, string>;
+
+/** Rows that open into their card in place, one at a time: the row a press opened and the row it draws. */
+function useOpenRows<A extends AutoFacts>(zone: string | undefined, size: AutoCardSize, presses: AutomationPresses, onThread?: (thread: number) => void) {
+  const [open, setOpen] = useState<string | null>(null);
+  return (automation: A) => (
+    <div key={automation.id} className="flex min-w-0 flex-col gap-xs">
+      <AutoRow automation={automation} zone={zone} size={size} open={open === automation.id} onToggle={() => setOpen((now) => (now === automation.id ? null : automation.id))} onThread={onThread} onTurnOn={() => presses.onAction(automation.id, "resume")} />
+      {open === automation.id ? <AutoCard automation={automation} zone={zone} size={size} presses={presses} /> : null}
+    </div>
+  );
+}
+
+/**
+ * The automations in their four groups (S16 나, S17; the phone's list too, frame `_SE5CABJbz`; operator 2026-12-20, option A):
+ * 할 말 있음, 켜짐 the soonest first and 꺼짐, then 끝남 folded behind its count; a row opens into its card in place, one at a time,
+ * but a row whose thread asks the operator opens that thread (`onThread`), where the question waits.
+ */
+export function AutoGroupsList<A extends AutoFacts>({ automations, zone, size = "desk", presses, onThread }: { automations: readonly A[]; zone: string | undefined; size?: AutoCardSize; presses: AutomationPresses; onThread?: (thread: number) => void }) {
+  const { t } = useInterfaceTranslation();
+  const [ended, setEnded] = useState(false);
+  const groups = autoGroups(automations);
+  const row = useOpenRows<A>(zone, size, presses, onThread);
+  return (
+    <div className="flex min-w-0 flex-col gap-lg" data-auto-groups={automations.length}>
+      {AUTO_GROUPS.map((group) => {
+        const rows = groups[group];
+        if (rows.length === 0) return null;
+        const name = t(GROUP_WORDS[group]);
+        if (group === "ended") {
+          const Chevron = ended ? ChevronDownIcon : ChevronRightIcon;
+          return (
+            <section key={group} className="flex min-w-0 flex-col" aria-label={name} data-auto-group={group}>
+              <RowButton className={cn(GLANCE_ROW, "py-xxs text-muted-foreground", size === "phone" ? "min-h-(--size-touch-target) text-body" : "text-caption")} aria-expanded={ended} onClick={() => setEnded(!ended)} data-auto-group-more="ended">
+                <GlanceSlot><Chevron aria-hidden="true" className="size-(--size-icon-sm)" /></GlanceSlot>
+                {name} <span className="tabular-nums">{rows.length}</span>
+              </RowButton>
+              {ended ? rows.map(row) : null}
+            </section>
+          );
+        }
+        return <GlanceGroup key={group} name={name} label={name} count={rows.length} data-auto-group={group}>{rows.map(row)}</GlanceGroup>;
+      })}
+    </div>
+  );
+}
+
+/** The examples an empty 자동화 tab offers (S4, 정한 것 5): a press puts its words into the conversation's box, never sends them. */
+const EXAMPLES = [
+  { words: "autoCard.example.daily", hint: "autoCard.example.dailyHint" },
+  { words: "autoCard.example.watch", hint: "autoCard.example.watchHint" },
+  { words: "autoCard.example.until", hint: "autoCard.example.untilHint" },
+] as const;
+
+export function AutomationExamples({ bot, onPick }: { bot: string; onPick: (text: string) => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className="flex min-w-0 flex-col gap-sm" data-auto-examples="true">
+      <div className="flex min-w-0 flex-col gap-xxs">
+        <h2 className="text-subhead font-semibold text-foreground break-keep">{t("autoCard.empty.title", { bot })}</h2>
+        <p className="text-caption text-muted-foreground break-keep">{t("autoCard.empty.body")}</p>
+      </div>
+      {EXAMPLES.map((example) => (
+        <RowButton key={example.words} className="min-h-(--size-touch-target) flex-col items-start gap-xxs rounded-lg border border-border px-md py-sm" onClick={() => onPick(t(example.words))} data-auto-example={example.words}>
+          <span className="min-w-0 text-body text-foreground break-keep">{t(example.words)}</span>
+          <span className="min-w-0 text-caption text-muted-foreground">{t(example.hint)}</span>
+        </RowButton>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 개요's `다가오는 자동화` (frame 17, S17; operator 2026-12-20, option A): the next three that will run on their own as the
+ * 자동화 tab's rows, the soonest first, each opening into its card in place, with `자동화 n ›` to the tab (`onAll`); with none
+ * that will run on its own, what automations do and `＋ 새 자동화` (`newForm`).
+ */
+export function NextAutomationPart({ automations, zone, presses, onAll, newForm }: { automations: readonly Automation[]; zone: string | undefined; presses: AutomationPresses; onAll: () => void; newForm: NewAutomationForm }) {
+  const { t } = useInterfaceTranslation();
+  const { add, open, dialog } = useNewAutomation(newForm);
+  const confirm = useRemoveConfirm(automations, presses);
+  const upcoming = upcomingAutomations(automations, UPCOMING);
+  const row = useOpenRows<Automation>(zone, "desk", confirm.presses);
+  const title = t("desk.glance.nextAutomation");
+  return (
+    <GlanceGroup name={title} label={title} end={automations.length > 0 ? <GlanceMore label={t("desk.glance.automations", { count: automations.length })} onOpen={onAll} data-desk-glance-automations-all={automations.length} /> : null} data-desk-glance-part="automations">
+      {upcoming.length > 0 ? <div className="flex min-w-0 flex-col" data-desk-glance-upcoming={upcoming.length}>{upcoming.map(row)}</div> : (
+        <div className="flex min-w-0 flex-col gap-xs" data-desk-glance-automations-empty="true">
+          <GlanceEmpty>{t("desk.glance.automationEmpty")}</GlanceEmpty>
+          <Button variant="text" size="inline" className="gap-sm self-start py-xs text-body font-normal text-subtle-foreground" ref={add} onClick={open} data-desk-glance-automation-new="true">
+            <PlusIcon aria-hidden="true" className="size-(--size-icon)" />
             {t("desk.glance.automationAdd")}
           </Button>
-        )}
-      />
-      {automations.length === 0 ? <GlanceEmpty data-desk-glance-automations-empty="true">{t("desk.glance.automationEmpty")}</GlanceEmpty> : null}
-      <Folded rows={automations} ended={onceEnded} more={(count) => t("desk.glance.ended", { count })} data="automations">
-        {(automation) => <AutomationRow key={automation.id} automation={automation} desk={desk} onOpen={onOpen} onAction={onAction} />}
-      </Folded>
-      {newForm ? <AutomationDialog open={creating} onClose={() => setCreating(false)} returnFocusTo={() => add.current}>{creating ? newForm(() => setCreating(false)) : null}</AutomationDialog> : null}
-    </section>
+        </div>
+      )}
+      {dialog}
+      {confirm.dialog}
+    </GlanceGroup>
   );
 }
 
@@ -126,87 +228,9 @@ export function AutomationMentionChip({ mention, automation, zone, size, onOpen 
       }}
       data-desk-automation-chip={automation.id}
     >
-      <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+      <AutomationIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
       <span className="truncate font-semibold text-foreground">{automation.name}</span>
       {size === "phone" ? null : <span className="truncate">· {parts.slice(1).join(" · ")}</span>}
     </Button>
-  );
-}
-
-function AutomationRow({ automation, desk, onOpen, onAction }: { automation: Automation; desk: DeskSection | null; onOpen: (id: string) => void; onAction: (id: string, action: AutomationRowAction) => void }) {
-  const words = useWords();
-  const { t } = words;
-  const [removing, setRemoving] = useState(false);
-  const [menu, setMenu] = useState(false);
-  const pick = automation.bot?.agent?.agent ? automation.bot.agent : null;
-  const agent = pick && desk ? deskAgentText(desk.agents, pick.agent, pick.model) : null;
-  const runs = automation.records.filter((record) => record.kind !== "missed").slice(0, MARKS);
-  // The newest run's thread, `마지막 #57`, which the row's press does not open: the automation does.
-  const last = automation.records.flatMap((record) => (record.kind === "run" && record.thread ? [record.thread.number] : []))[0];
-  const next = automation.paused ? null : automation.next_run_at_unix_ms;
-  const ended = onceEnded(automation);
-  // A once automation whose time is still ahead is a booking: `예약`, its time in the name's ink, and its date under it;
-  // one whose run is going now is neither booked nor ended.
-  const booked = automation.schedule.kind === "once" && !onceTaken(automation) ? automation.schedule : null;
-  // An ended one says when its run started and the thread it posted in.
-  const ran = ended ? automation.records.find((record) => record.kind === "run") ?? null : null;
-  const newest = ended ? automation.records[0] ?? null : null;
-  const items: MenuEntry<AutomationRowAction>[] = [
-    { id: "edit", label: t("automationScreen.edit"), unavailable: null },
-    { id: "run", label: t("automationScreen.runNow"), unavailable: automation.running ? t("automationScreen.runGoing") : null },
-    // A once automation whose time was taken has none left to pause for, as on its detail (S-3).
-    ...(onceTaken(automation) ? [] : [automation.paused ? { id: "resume" as const, label: t("automationScreen.resume"), unavailable: null } : { id: "pause" as const, label: t("automationScreen.pause"), unavailable: null }]),
-    { id: "remove", label: t("automationScreen.remove"), unavailable: null, separated: true, destructive: true },
-  ];
-  const time = ran && ran.kind === "run" ? ran.started_at_unix_ms : next;
-  const menuLabel = t("desk.glance.automationMenu", { name: automation.name });
-  const select = (action: AutomationRowAction) => (action === "remove" ? setRemoving(true) : onAction(automation.id, action));
-  // A right-click on the row opens the `⋯`'s menu at the pointer.
-  return (
-    <>
-      <EntryContextMenu asChild label={menuLabel} items={() => items} onSelect={select} data-desk-glance-automation-context={automation.id}>
-        <div className={cn("group/automation relative flex min-w-0 items-start rounded-xs py-xs hover:bg-accent", GLANCE_ROW, (automation.paused || ended) && "opacity-(--opacity-dimmed)")} data-desk-glance-automation={automation.id} data-desk-glance-automation-once={booked ? "booked" : ended ? "ended" : undefined}>
-          <RowOverlayButton aria-label={automation.name} hover={false} onClick={() => onOpen(automation.id)} />
-          <GlanceSlot className="pointer-events-none relative h-(--size-sidebar-line)">{newest ? <ToneMark tone={recordText(newest, words.now, words.zone, words.language, t).tone} /> : null}</GlanceSlot>
-          <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col">
-            <span className="flex min-w-0 items-center gap-xs">
-              <span className="min-w-0 truncate text-body font-semibold text-foreground">{automation.name}</span>
-              {booked ? <Badge variant="outline" className="shrink-0 text-micro font-normal text-muted-foreground" data-desk-glance-automation-booked="true">{t("automationScreen.glance.booked")}</Badge> : null}
-              <span className="min-w-0 flex-1" />
-              {time != null ? <span className={cn("shrink-0 text-caption tabular-nums", booked ? "text-foreground" : "text-muted-foreground", menu ? "hidden" : "group-hover/automation:hidden group-focus-within/automation:hidden hoverless:hidden")}>{whenText(time, words.now, words.zone, words.language, t)}</span> : null}
-              <span className={cn("pointer-events-auto shrink-0 items-center", menu ? "flex" : "hidden group-hover/automation:flex group-focus-within/automation:flex hoverless:flex")}>
-                <EntryDropdown
-                  label={menuLabel}
-                  items={items}
-                  onOpenChange={setMenu}
-                  onSelect={select}
-                  data-desk-glance-automation-menu={automation.id}
-                  trigger={<Button variant="row-action" size="icon-xs" aria-label={menuLabel} data-desk-glance-automation-more={automation.id}><EllipsisIcon /></Button>}
-                />
-              </span>
-            </span>
-            <span className="flex min-w-0 items-center gap-xxs text-caption text-subtle-foreground">
-              {booked ? (
-                <span className="min-w-0 truncate">{scheduleText(booked, words.language, t)} · {onceText(booked, words.language, t)}</span>
-              ) : ended ? (
-                <span className="min-w-0 truncate">{scheduleText(automation.schedule, words.language, t)}{last !== undefined ? ` · #${last}` : ""}</span>
-              ) : (
-                <>
-                  <span className="min-w-0 truncate">{scheduleText(automation.reads_as, words.language, t)} · {agent ?? t("automationScreen.detail.botOwn")}</span>
-                  {runs.length > 0 ? (
-                    <span aria-hidden="true" className="flex shrink-0 items-center">
-                      <span className="px-xxs">·</span>
-                      {[...runs].reverse().map((record, index) => <ToneMark key={index} tone={recordText(record, words.now, words.zone, words.language, t).tone} />)}
-                    </span>
-                  ) : null}
-                  {last !== undefined ? <span className="shrink-0">· {t("desk.glance.automationLast", { thread: last })}</span> : null}
-                </>
-              )}
-            </span>
-          </span>
-        </div>
-      </EntryContextMenu>
-      <AutomationRemoveDialog automation={automation} open={removing} onOpenChange={setRemoving} onConfirm={() => onAction(automation.id, "remove")} />
-    </>
   );
 }

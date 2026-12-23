@@ -41,7 +41,7 @@ it("draws the share in percent left of send, the amounts in K and M as its name"
   expect(meter.getAttribute("aria-label")).toBe("컨텍스트 45.2K / 1M 토큰");
   expect(meter.dataset.deskContext).toBe("rest");
   expect(meter.className).toContain("text-muted-foreground");
-  expect(meter.querySelector("[data-desk-context-fill]")?.getAttribute("stroke-dasharray")).toBe("5 100");
+  expect(meter.querySelector("[data-gauge-fill]")?.getAttribute("stroke-dasharray")).toBe("5 100");
   // Just before send, on the box's foot.
   expect(meter.nextElementSibling?.getAttribute("data-desk-composer-send")).toBe("true");
 
@@ -57,7 +57,7 @@ it("takes the warning colour from 80%, and fills no more than the ring", async (
   expect(at.className).toContain("text-warning");
   const past = (await box({ used: 1_040_000, size: 1_000_000 })).querySelector<HTMLElement>("[data-desk-context]")!;
   expect(past.textContent).toBe("100%");
-  expect(past.querySelector("[data-desk-context-fill]")?.getAttribute("stroke-dasharray")).toBe("100 100");
+  expect(past.querySelector("[data-gauge-fill]")?.getAttribute("stroke-dasharray")).toBe("100 100");
 });
 
 it("draws nothing while the session's context is unknown", async () => {

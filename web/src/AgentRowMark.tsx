@@ -1,6 +1,6 @@
 import { AgentMark, HideMark, ProfileBadge, type BadgeGround } from "./AgentMark";
 import { BotFace } from "./components/bot-mark";
-import { AutomationMark, type AutomationBadge } from "./components/automation-mark";
+import { AutomationMark } from "./components/automation-mark";
 import { useAgentLogosShown } from "./agentLogoMode";
 
 // Kept apart from AgentMark.tsx, which the phone bundle also imports: the phone
@@ -16,13 +16,13 @@ import { useAgentLogosShown } from "./agentLogoMode";
  * is set for a Hide AI row, which is never in a project's tree (PRD
  * hide-ai-work-home); `profile` for an agent that runs with a profile other
  * than its built-in default; `automation` for a run an automation started,
- * which wears the repeat arrow or the clock where the logo stands, alone while
+ * which wears the bolt where the logo stands, alone while
  * logos are hidden (operator decision 2026-12-02).
  */
-export function AgentRowMark({ kind, automation = null, hideAi = null, bot = null, profile = null }: { kind: string | null | undefined; automation?: AutomationBadge | null; hideAi?: BadgeGround | null; bot?: string | null; profile?: string | null }) {
+export function AgentRowMark({ kind, automation = false, hideAi = null, bot = null, profile = null }: { kind: string | null | undefined; automation?: boolean; hideAi?: BadgeGround | null; bot?: string | null; profile?: string | null }) {
   const shown = useAgentLogosShown();
   if (shown) return <AgentMark kind={kind} automation={automation} hideAi={hideAi} bot={bot} profile={profile} />;
-  if (automation) return <AutomationMark kind={automation} />;
+  if (automation) return <AutomationMark />;
   if (hideAi) return <HideMark className="size-(--size-agent-badge-compact)" />;
   if (bot) return <BotFace name={bot} size="mark" />;
   return profile ? <ProfileBadge profile={profile} standalone /> : null;

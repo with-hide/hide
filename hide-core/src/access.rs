@@ -985,7 +985,7 @@ pub const DESK_NO_PROMPT_NEXT: &str = "This session no longer shows the approval
 pub const OPERATOR_ONLY: &str = "access_operator_only";
 /// What a connection refused [`BOT_TALK_ONLY`] is told, by the core's
 /// refusals and hided's alike.
-pub const BOT_TALK_ONLY_NEXT_ACTION: &str = "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, omit --from on both, see where it stands with hide bot status and end it with hide bot leave; for anything else run hide directly on this computer";
+pub const BOT_TALK_ONLY_NEXT_ACTION: &str = "The conversation is read-only. Start a new thread with hide bot send <bot>. List bots with hide bot list, list threads with hide bot list <bot> and read with hide bot read <n>. A connection can use hide bot reply <n> only in threads it started with its own bot. Omit --from when connected. Check the connection with hide bot status or end it with hide bot leave. For anything else run hide directly on this computer";
 /// A command only an agent in a Hide pane can mean (B22).
 pub const NEEDS_AGENT: &str = "access_needs_agent";
 /// A connection's spawn named a parent (B23).
@@ -1159,7 +1159,7 @@ pub enum CoreStanding {
 pub const MACHINE_NOT_PERMITTED: &str = "machine_not_permitted";
 
 /// What an agent refused with [`MACHINE_NOT_PERMITTED`] does next.
-pub const MACHINE_NOT_PERMITTED_NEXT: &str = "Another machine's core does this only for a machine it opened itself to: an agent on the machine that connected (hide device list) lists, shows, reads and starts agents there, writes to them and types into their panes with hide pane send; an agent there answers with hide letter reply and reports to the agent that started it, and writes nothing first. An agent on a connected device cannot use --device";
+pub const MACHINE_NOT_PERMITTED_NEXT: &str = "Another machine's core does this only for a machine it opened itself to (hide device list): an agent on the machine that connected lists, shows, reads and starts agents there, writes to them and types into their panes with hide pane send; a Hide Bot thread there lists, shows, reads and writes to them, and starts agents with --parent here; an agent on the opened machine answers with hide letter reply and reports to the agent that started it, and writes nothing first. A direct terminal or external caller cannot list, show, read, write to or type into another machine's own agents, and an agent on a connected device cannot use --device";
 
 /// Where `machine` stands: it opens this machine while its grant here is
 /// active, and otherwise it only answers while this machine's grant there
@@ -1225,6 +1225,14 @@ pub fn usage_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'
         Some(crate::peer_machines::PeerOpenedBy::Active) => Ok(()),
         _ => Err(MACHINE_NOT_PERMITTED),
     }
+}
+
+/// Whether `machine` may read this machine's bots and call them (PRD
+/// bot-other-device): only while it holds an active grant to open this one,
+/// which already lets it write to and read every thread here on its screen.
+/// A grant paused or taken back takes the bots with it.
+pub fn bots_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
+    usage_admit(machine)
 }
 
 /// What a delivery command another core's agent asks is, to a machine that
@@ -1881,6 +1889,8 @@ mod tests {
             usage_days: false,
             agent_catalog: false,
             project_kind: false,
+            bot_talk: false,
+            bot_asks: false,
             path: None,
             reason: None,
             update: None,

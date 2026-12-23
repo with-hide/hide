@@ -15,14 +15,22 @@ import { chooseTheme, screenshot } from "./wire";
 // sessions opened on one line under the replies tab (B47), and opens a session
 // its chip names at the room's left, the thread staying at the right, each
 // thread keeping what its left showed (operator decision 2026-12-09, thread
-// #66); a mission node on the map opens only its summary, whose 대화 and 터미널
-// open the worker at the left. The stack runs no Hide Bot agent: the
+// #66); a mission node on the map opens only its summary, whose session line
+// and its terminal icon open the worker at the left. The stack runs no Hide Bot agent: the
 // thread and the spawns it made are written into the stack's state before it
 // starts, as the core keeps them; both panes run the stand-in agent, and the
 // thread's live session opens a file from its own pane as a real agent's
 // `hide file open` does.
 
-const room = (page: Page) => page.locator("[data-desk-room]");
+
+/** Opens thread `number` at the room's right from ⌘K, found by `title`. */
+async function openThread(page: Page, title: string, number: number) {
+  await page.keyboard.press(chord("search"));
+  const palette = page.locator('[data-palette="Search"]');
+  await palette.locator("[data-palette-input]").fill(title);
+  await palette.locator(`[data-palette-row="thread:${number}"]`).click();
+  await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
+}
 
 test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 shows a dimmed example week and a start folder picked from its menu is saved at once (PRD Hide Bot 2 B4, B7, B21; mission-134) @platform", async ({ page }) => {
   test.setTimeout(120_000);
@@ -55,11 +63,12 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 shows
     await expect(made).toContainText("Release");
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
     await expect(page.locator("[data-desk-chat-head]")).toContainText("Release");
-    await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
+    await expect(page.locator("[data-room-panel]")).toHaveAttribute("data-room-panel", "overview");
     // A bot that has not worked shows its week as a dimmed example it cannot press (mission-134 decision 12).
     await expect(page.locator('[data-bot-week="example"]')).toBeVisible();
-    // With no start folder 개요 says what one does and offers `시작 폴더 정하기` (decision 8): its menu lists Hide's
-    // projects and `프로젝트 추가…`, and a pick is the bot's start folder at once, as its settings save it.
+    // With no start folder its 파일 tab says what one does and offers `시작 폴더 정하기` (decision 8; mission-168): its menu
+    // lists Hide's projects and `프로젝트 추가…`, and a pick is the bot's start folder at once, as its settings save it.
+    await page.locator('[data-room-panel-tab="files"]').click();
     const start = page.locator('[data-desk-glance-start-folder="pick"]');
     await expect(start).toBeVisible();
     await screenshot(page, "hide-bot-rooms-made");
@@ -69,8 +78,6 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 shows
     await expect(menu.locator("[data-desk-glance-start-menu-add]")).toBeVisible();
     await menu.locator("[data-desk-glance-start-project]").click();
     await expect(start).toHaveCount(0);
-    const startRow = page.locator("[data-desk-glance-project]:has([data-desk-glance-project-working])");
-    await expect(startRow).toContainText("fixture");
 
     // Hide's tile opens Hide's room, whose list the new bot's posts never join.
     await page.locator('[data-sidebar-bot="hide"]').click();
@@ -85,6 +92,69 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 shows
     await expect(page.locator('[data-cycle="places"] [data-cycle-kind="desk"]')).toHaveText([/Hide/, /Release/]);
     for (const key of recent.modifiers) await page.keyboard.up(key);
     await expect(page.locator("[data-desk-chat-head]")).toContainText("Release");
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
+
+// Each thread at the room's right is a place of its own (operator 2026-12-18). areaCycle.test.ts holds the rule over a
+// made-up order; only here do the page's visits reach a real core (`place_visit`), which saves them and gives a thread
+// opened through its room that room's spot, and come back as the held chord's rows, each release opening its thread.
+test("the recent chord walks the threads the operator was in, each a row of its own, and brings each back at the room's right (operator 2026-12-18) @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1280, height: 860 });
+  const { engine, daemon } = await startRooms(page, "hide-bot-rooms-recent", true, true);
+  try {
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
+    await openThread(page, "릴리스 노트", 2);
+    await openThread(page, "1.3.1 릴리스", 1);
+    const stored = () => (JSON.parse(fs.readFileSync(path.join(daemon.stateDir, "core-state.json"), "utf8")) as { recent_places?: unknown[] }).recent_places?.slice(0, 2);
+    await expect.poll(stored).toEqual([{ kind: "desk", bot: "hide", thread: 1 }, { kind: "desk", bot: "hide", thread: 2 }]);
+
+    const recent = held("recent_area_tab");
+    const walk = async () => { for (const key of recent.modifiers) await page.keyboard.down(key); await page.keyboard.press(recent.key); };
+    const release = async () => { for (const key of [...recent.modifiers].reverse()) await page.keyboard.up(key); };
+    const rows = page.locator('[data-cycle="places"] [data-cycle-kind="desk"]');
+    const highlighted = page.locator('[data-cycle="places"] [aria-selected=true]');
+    await walk();
+    await expect.poll(() => rows.evaluateAll((all) => all.map((row) => row.getAttribute("data-cycle-row")))).toEqual(["desk:hide:1", "desk:hide:2"]);
+    await expect(rows.first()).toContainText("#1 ");
+    await expect(highlighted).toHaveAttribute("data-cycle-row", "desk:hide:2");
+    await screenshot(page, "hide-bot-rooms-recent-threads");
+    await release();
+    await expect(page.locator('[data-hide-bot-thread="2"]')).toBeVisible();
+    await walk();
+    await expect(highlighted).toHaveAttribute("data-cycle-row", "desk:hide:1");
+    await release();
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
+
+    // Recent projects and bots: the room in front first, so one chord goes to the project behind it and the next one
+    // back to the room, the thread it was left with still at its right.
+    const projects = held("recent_project");
+    const walkProjects = async () => { for (const key of projects.modifiers) await page.keyboard.down(key); await page.keyboard.press(projects.key); };
+    const releaseProjects = async () => { for (const key of [...projects.modifiers].reverse()) await page.keyboard.up(key); };
+    const project = page.locator('[data-cycle="projects"] [aria-selected=true]');
+    await walkProjects();
+    await expect(project).toContainText("fixture");
+    await expect(page.locator('[data-cycle="projects"] [data-cycle-row="desk:hide"]')).toContainText("#1 ");
+    await screenshot(page, "hide-bot-rooms-recent-projects");
+    await releaseProjects();
+    await expect(page.locator("[data-workspace-screen]")).toBeVisible();
+
+    // ⌘K goes on with the threads, whose lines an older Hide kept with no time of the operator's own words.
+    await page.keyboard.press(chord("search"));
+    const recentThreads = page.locator('[data-palette-group="recent"] [data-palette-row^="thread:"]');
+    await expect.poll(() => recentThreads.evaluateAll((all) => all.map((row) => row.getAttribute("data-palette-row")))).toEqual(["thread:2", "thread:1"]);
+    await screenshot(page, "cmdk-continue-threads");
+    await page.keyboard.press("Escape");
+
+    await walkProjects();
+    await expect(project).toHaveAttribute("data-cycle-row", "desk:hide");
+    await releaseProjects();
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
   } finally {
     daemon.stop();
     engine.stop();
@@ -111,8 +181,8 @@ test("a room with no thread shows its bot's face over four first tasks about the
       await chooseTheme(page, theme);
       await screenshot(page, `hide-bot-rooms-empty-${theme}`);
     }
-    // Under 512 px of conversation, with 개요 folded in a small window, the examples stand one to a row.
-    await page.locator("[data-desk-glance-fold]").click();
+    // Under 512 px of conversation, with the panel folded in a small window, the examples stand one to a row.
+    await page.locator("[data-room-panel-fold]").click();
     await page.setViewportSize({ width: 820, height: 900 });
     await expect.poll(columns).toBe(1);
     await screenshot(page, "hide-bot-rooms-empty-narrow");
@@ -123,7 +193,7 @@ test("a room with no thread shows its bot's face over four first tasks about the
     const words = (await automation.locator("[data-desk-example-words]").innerText()).trim();
     await automation.click();
     await expect(page.locator("[data-desk-chat-column] [data-desk-composer-input]")).toContainText(words);
-    await expect(page.locator("[data-desk-thread-row]")).toHaveCount(0);
+    await expect(page.locator("[data-desk-line]")).toHaveCount(0);
   } finally {
     daemon.stop();
     engine.stop();
@@ -142,7 +212,7 @@ test("a thread's head is one row whose panel toggle opens the left with the file
     const opened = await agent!(["file", "open", "install-check.md"]);
     expect(opened.status, opened.out).toBe(0);
 
-    await page.locator('[data-desk-thread-open="1"]').click();
+    await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
     const thread = page.locator('[data-hide-bot-thread="1"]');
     await expect(thread).toBeVisible();
 
@@ -182,16 +252,9 @@ test("a thread's head is one row whose panel toggle opens the left with the file
     await expect(left).toBeVisible();
 
     // Thread 2, opened from ⌘K, has nothing at its left; back on thread 1 the session stands there again.
-    const openThread = async (title: string, number: number) => {
-      await page.keyboard.press(chord("search"));
-      const palette = page.locator('[data-palette="Search"]');
-      await palette.locator("[data-palette-input]").fill(title);
-      await palette.locator(`[data-palette-row="thread:${number}"]`).click();
-      await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
-    };
-    await openThread("릴리스 노트", 2);
+    await openThread(page, "릴리스 노트", 2);
     await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
-    await openThread("1.3.1 릴리스", 1);
+    await openThread(page, "1.3.1 릴리스", 1);
     await expect(left.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
 
     // A window too narrow for both: the left takes the room, the thread shrinks to a strip whose ‹ folds the left and
@@ -218,12 +281,12 @@ test("a thread's head is one row whose panel toggle opens the left with the file
     await page.locator('[data-hide-bot-thread="1"] [data-desk-session-chip]').click();
     await expect(left).toBeVisible();
 
-    // The left's ✕ folds it alone; the thread's ✕ goes to 개요.
+    // The left's ✕ folds it alone; the thread's ‹ goes back to the 스레드 tab's list.
     await page.locator("[data-desk-left-strip] [data-desk-panel-close]").click();
     await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
     await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
-    await page.locator("[data-desk-thread-close]").click();
-    await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
+    await page.locator("[data-desk-thread-back]").click();
+    await expect(page.locator("[data-room-panel='threads'] [data-desk-threads-list]")).toBeVisible();
   } finally {
     daemon.stop();
     engine.stop();
@@ -251,7 +314,7 @@ test("the recent chord in a thread's left walks the session opened there and the
     fs.writeFileSync(path.join(engine.root, "fixture", "install-check.md"), "# install check\n");
     const opened = await agent!(["file", "open", "install-check.md"]);
     expect(opened.status, opened.out).toBe(0);
-    await page.locator('[data-desk-thread-open="1"]').click();
+    await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
     const thread = page.locator('[data-hide-bot-thread="1"]');
     const box = thread.locator("[data-desk-composer-input]");
     const panel = page.locator("[data-desk-tab-panel]");
@@ -300,25 +363,23 @@ test("the recent chord in a thread's left walks the session opened there and the
   }
 });
 
-test("a thread that leads a mission puts its chip in the thread head's row, which opens its map at the left at once, and its line in the thread's list, 개요's mission row opens the thread with the mission beside, and a node pressed on the map opens only its summary, whose 대화 and 터미널 open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
+test("a thread that leads a mission puts its chip in the thread head's row, which opens its map at the left at once, and its line in the thread's list, the mission's line under the thread in the conversation opens the thread with the map beside, and a node pressed on the map opens only its summary, whose session line and its terminal icon open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const stack = await startRooms(page, "hide-bot-rooms-mission", true);
   const { engine } = stack;
   try {
     await threadMission(stack, "working");
-    // 개요 lists the mission first, naming the thread that started it.
-    const missions = page.locator('[data-desk-glance-part="missions"]');
-    await expect(missions).toBeVisible();
-    const row = missions.locator("[data-desk-glance-mission]");
-    await expect(row).toHaveCount(1);
-    await expect(row).toContainText("1.3.1 릴리스");
-    await expect(row.locator("[data-desk-glance-thread]")).toContainText("#1");
+    // 개요 says what the thread's mission does now on its one line, and lists no missions of its own (bot contract B19).
+    const going = page.locator('[data-desk-now-group="working"] [data-desk-thread-row="1"]');
+    await expect(going).toContainText("Mission 0/1 · 릴리스 노트");
+    await expect(page.locator('[data-desk-glance-part="missions"]')).toHaveCount(0);
     await screenshot(page, "hide-bot-rooms-glance-mission");
+    const row = page.locator("[data-desk-line='1'] [data-desk-thread-child-chip]");
 
     // The node's worker is the thread's live session, the agent the stack registered.
     const [, live] = engine.panes;
-    // A press on the row opens thread 1 at the right with the mission map at the left.
+    // A press on the mission under the thread's line opens thread 1 at the right with the mission map at the left.
     await row.click();
     const thread = page.locator('[data-hide-bot-thread="1"]');
     await expect(thread).toBeVisible();
@@ -347,20 +408,20 @@ test("a thread that leads a mission puts its chip in the thread head's row, whic
     await expect(page.locator("[data-desk-left-session]")).toHaveCount(0);
     await expect(thread).toBeVisible();
 
-    // Its 대화 opens the worker at the left on its conversation, the thread staying at the right, and the list holds it
+    // Its session line opens the worker at the left on its conversation, the thread staying at the right, and the list holds it
     // under the mission's line, never again in 작업 (mission-141 decisions D-A, D-B).
-    await summary.locator("[data-node-conversation]").click();
+    await summary.locator('[data-session-open="work"]').click();
     await expect(page.locator(`[data-desk-tab-panel] [data-desk-left-session="${live}"] [data-desk-thread-panel="${live}"]`)).toBeVisible();
     await expect(thread).toBeVisible();
     await expect(page.locator(`[data-thread-list-group='missions'] [data-thread-list-session="${live}"]`)).toBeVisible();
     await expect(page.locator(`[data-thread-list-group='work'] [data-thread-list-session="${live}"]`)).toHaveCount(0);
 
-    // Back to the map by 개요's row, its 터미널 opens the worker at the left on its terminal, never the Workspace.
-    await page.locator("[data-desk-thread-close]").click();
+    // Back to the map by the thread's line, that line's terminal icon opens the worker at the left on its terminal, never the Workspace.
+    await page.locator("[data-desk-thread-back]").click();
     await row.click();
     await expect(thread).toBeVisible();
     await node.click();
-    await summary.locator("[data-node-terminal]").click();
+    await summary.locator('[data-session-terminal="work"]').click();
     await expect(page.locator(`[data-desk-tab-panel] [data-desk-session-terminal-view="${live}"] .xterm-screen`)).toBeVisible();
     await expect(thread).toBeVisible();
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
@@ -370,45 +431,42 @@ test("a thread that leads a mission puts its chip in the thread head's row, whic
   }
 });
 
-// Review round 1, O2 (operator 2026-12-04, drawings ⑪ ①②; mission-134 decision 2): thread 1's sessions ran in the
-// fixture project, which the core records on the thread, and thread 2 worked nowhere. 개요 stands one row for each, a
-// row's press filters the room's list through the core, the head's chip ✕ lifts it, and `📁 파일` lists the
-// project's folder in the Explorer of the room's own desk.
-test("filters the room's threads by a project in 개요 through the core and lists that project's folder on the room's desk @platform", async ({ page }) => {
+// Review round 1, O2 (operator 2026-12-04, drawings ⑪ ①②; mission-134 decision 2; bot contract B20; mission-168): thread
+// 1's sessions ran in the fixture project, which the core records on the thread, and thread 2 worked nowhere. The 스레드
+// tab's 거르기 has an item for the project, which picks the core's filter, kept across a reload with the tab it stood on.
+test("lists the room's threads in the 스레드 tab by the project each worked in, the core keeping the pick and the tab @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { daemon, engine } = await startRooms(page, "hide-bot-rooms-projects", true, true);
   try {
     await page.locator('[data-sidebar-bot="hide"]').click();
-    await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
-    const rows = page.locator("[data-desk-thread-row]");
+    await expect(page.locator("[data-room-panel]")).toHaveAttribute("data-room-panel", "overview");
+    const rows = page.locator("[data-desk-line]");
     await expect(rows).toHaveCount(2);
-    // The core records the fixture project on thread 1 once its sessions run there; thread 2 is under 프로젝트 없음.
-    const fixture = page.locator("[data-desk-glance-project]:not([data-desk-glance-project='none'])");
-    await expect(fixture).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the core's session pass records the fixture project on thread 1 once it has read this machine's projects
-    // One row per project with its thread count (mission-134 decision 2).
-    await expect(fixture).toContainText("1 thread");
-    await expect(page.locator("[data-desk-glance-project='none']")).toContainText("1 thread");
+    await page.locator('[data-room-panel-tab="threads"]').click();
+    const listed = page.locator("[data-desk-threads-list] [data-desk-thread-row]");
+    await expect(listed).toHaveCount(2);
+    // The core records the fixture project on thread 1 once its sessions run there; thread 2 is in none.
+    const filter = page.locator("[data-desk-threads-filter]");
+    const pick = async (project: string) => {
+      await filter.click();
+      await page.locator(`[data-desk-threads-filter-menu] [data-desk-threads-project="${project}"]`).click();
+    };
+    await filter.click();
+    const fixture = page.locator("[data-desk-threads-filter-menu] [data-desk-threads-project]").filter({ hasText: "fixture" });
+    await expect(fixture).toBeVisible({ timeout: 20_000 }); // wait-ok: the core's session pass records the fixture project on thread 1 once it has read this machine's projects
     await screenshot(page, "hide-bot-rooms-projects");
-
-    // The row's filter is a button the keyboard reaches and presses.
-    await fixture.locator("[data-desk-glance-project-filter]").focus();
-    await page.keyboard.press("Enter");
-    await expect(rows).toHaveCount(1);
-    await expect(rows).toHaveAttribute("data-desk-thread-row", "1");
-    await expect(page.locator("[data-desk-head-filter]")).toContainText("fixture");
-    // Every project's row stays, the filtered one pressed.
-    await expect(page.locator("[data-desk-glance-project]")).toHaveCount(2);
-    await expect(fixture).toHaveAttribute("data-desk-glance-project-selected", "true");
-    await page.locator("[data-desk-head-filter-clear]").click();
-    await expect(rows).toHaveCount(2);
-    await expect(page.locator("[data-desk-head-filter]")).toHaveCount(0);
-
-    // A file of the project's own, which its folder lists once the Explorer opens there.
-    fs.writeFileSync(path.join(engine.root, "fixture", "plan.md"), "# Plan\n");
-    await fixture.locator("[data-desk-glance-project-files]").click();
-    await expect(page.locator('[data-explorer-row$="/plan.md"]')).toBeVisible();
-    await screenshot(page, "hide-bot-rooms-project-files");
+    await fixture.click();
+    await expect(listed).toHaveCount(1);
+    await expect(listed).toHaveAttribute("data-desk-thread-row", "1");
+    await page.reload();
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await expect(page.locator("[data-room-panel]")).toHaveAttribute("data-room-panel", "threads");
+    await expect(listed).toHaveCount(1);
+    await pick("none");
+    await expect(listed).toHaveAttribute("data-desk-thread-row", "2");
+    await pick("all");
+    await expect(listed).toHaveCount(2);
   } finally {
     daemon.stop();
     engine.stop();

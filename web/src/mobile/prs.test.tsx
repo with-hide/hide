@@ -6,12 +6,10 @@
 // reusing its request id, the hand-over with the prompt the desktop card
 // builds, and what stays when the Mac cannot be reached.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./appImport";
 import { HEAD, card, keyOf, pr, project, standing } from "./prFixture";
 import type { PhonePr, PhonePrFeedback, ServerFrame } from "./protocol";
-import { pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -49,14 +47,13 @@ async function connect(items: PhonePr[], feedback: PhonePrFeedback | null = null
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const store = await import("./store");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await pairOn(connection);
   // This page's own socket, the only one: another would be a connection an earlier test left running.
   expect(FakeSocket.instances).toHaveLength(1);
@@ -73,6 +70,8 @@ async function connect(items: PhonePr[], feedback: PhonePrFeedback | null = null
   const click = (selector: string) => act(async () => q(selector)!.click());
   const sent = (type: string) => socket.sent.filter((message) => message.type === type);
   const lose = () => act(async () => socket.onclose?.());
+  /** The loss has lasted long enough to be said (`link.ts`; its timing is connection.test.ts's). */
+  const lasts = () => act(async () => store.patch({ away: "reconnecting" }));
   // Unmounting ends the connection's timers and socket too: a reconnect left running would open its socket in the next test's
   // page, which would then serve frames to it.
   const unmount = () =>
@@ -80,10 +79,10 @@ async function connect(items: PhonePr[], feedback: PhonePrFeedback | null = null
       root.unmount();
       connection.stop();
     }).then(() => container.remove());
-  return { container, socket, serve, prs, q, click, sent, lose, connection, store, unmount };
+  return { container, socket, serve, prs, q, click, sent, lose, lasts, connection, store, unmount };
 }
 
-importAppFirst(FakeSocket);
+importPhoneApp();
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -401,10 +400,12 @@ it("hands a pull request to an agent with the desktop card's prompt, the remembe
 
 it("keeps the last list and page dimmed under the unreachable line, and turns Merge, hand-over and Look again off", async () => {
   const refused = pr(1, { card: card({ write: { action: "merge", head: HEAD, method: "squash", phase: "failed", reason: "unreachable" } }) });
-  const { container, click, q, lose, unmount } = await connect([refused, pr(2)]);
+  const { container, click, q, lose, lasts, unmount } = await connect([refused, pr(2)]);
   try {
     await click('[data-phone-tab="prs"]');
     await lose();
+    expect(container.querySelector("[data-phone-unreachable], [aria-busy='true']")).toBeNull();
+    await lasts();
     expect(container.querySelector("[data-phone-unreachable]")).not.toBeNull();
     expect(container.querySelectorAll("[data-phone-pr]")).toHaveLength(2);
     await click(`[data-phone-pr="${keyOf(1)}"]`);

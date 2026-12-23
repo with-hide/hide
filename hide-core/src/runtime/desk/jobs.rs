@@ -249,6 +249,7 @@ impl Runtime {
                     })
                     .unwrap_or_else(|| key.clone());
                 crate::model::DeskItem::Handed {
+                    thread: observed.actor.desk_thread_number(),
                     id: 0,
                     agent_id,
                     pane_id: observed.actor.pane_id.clone(),
@@ -2835,6 +2836,7 @@ pub(super) mod tests {
         test_line(
             &mut runtime,
             DeskItem::Handed {
+                thread: None,
                 id: 0,
                 agent_id: "agent-9".into(),
                 pane_id: "p9".into(),
@@ -2886,6 +2888,7 @@ pub(super) mod tests {
         test_line(
             &mut runtime,
             DeskItem::Handed {
+                thread: None,
                 id: 0,
                 agent_id: "agent-3".into(),
                 pane_id: "p3".into(),
@@ -2924,6 +2927,10 @@ pub(super) mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         runtime.compose_desk();
         // Each chip as the window reads it: its row's mark now.
@@ -3004,6 +3011,10 @@ pub(super) mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         runtime.compose_desk_jobs();
 
@@ -3571,6 +3582,10 @@ pub(super) mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", false, false)];
         runtime.refresh_desk_jobs();
@@ -3950,6 +3965,7 @@ pub(super) mod tests {
         assert!(test_line(&mut runtime, job()));
         assert!(!test_line(&mut runtime, job()));
         let handed = || DeskItem::Handed {
+            thread: None,
             id: 0,
             agent_id: "agent-3".into(),
             pane_id: "p3".into(),

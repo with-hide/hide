@@ -23,12 +23,19 @@ export const mobileBotsEnglish = {
   "mobile.bots.refusal.tooLong": "Too long to send from the phone · shorten it",
   "mobile.bots.refusal.unansweredFull": "Many sends still have no answer · send one of them again once connected",
   "mobile.bots.refusal.busy": "Busy with other requests · try again in a moment",
+  "mobile.bots.refusal.filesChanged": "Not sent: its files changed meanwhile · send it again",
   "mobile.bots.stale": "Couldn't read what is new in this thread",
   "mobile.bots.earlierFailed": "Couldn't read earlier messages",
   "mobile.bots.readAgain": "Read again",
   "mobile.bots.queuedCut_one": "{{count}} waiting reply shows only its start here · the Mac shows it whole",
   "mobile.bots.queuedCut_other": "{{count}} waiting replies show only their start here · the Mac shows them whole",
   "mobile.bots.reading": "Reading threads…",
+  "mobile.bots.threads": "This bot's threads",
+  "mobile.bots.threadsOf": "{{name}}'s threads",
+  "mobile.bots.threadsNone": "No threads yet",
+  "mobile.bots.search": "Title, first words, #number",
+  "mobile.bots.missionPlain": "Mission",
+  "mobile.bots.signInThere": "sign in on the computer",
 } as const;
 
 const ko = {
@@ -50,12 +57,19 @@ const ko = {
   "mobile.bots.refusal.tooLong": "휴대폰에서 보내기엔 너무 길어요 · 줄여 주세요",
   "mobile.bots.refusal.unansweredFull": "답을 받지 못한 보내기가 많아요 · 연결된 뒤 그중 하나를 다시 보내 주세요",
   "mobile.bots.refusal.busy": "다른 요청을 처리하는 중이에요 · 잠시 뒤 다시 보내 주세요",
+  "mobile.bots.refusal.filesChanged": "보내지 않았어요: 그사이 파일이 바뀌었어요 · 다시 보내 주세요",
   "mobile.bots.stale": "이 스레드의 새 내용을 읽지 못했어요",
   "mobile.bots.earlierFailed": "이전 글을 읽지 못했어요",
   "mobile.bots.readAgain": "다시 읽기",
   "mobile.bots.queuedCut_one": "기다리는 답글 {{count}}개는 앞부분만 보여요 · Mac에서는 전부 보여요",
   "mobile.bots.queuedCut_other": "기다리는 답글 {{count}}개는 앞부분만 보여요 · Mac에서는 전부 보여요",
   "mobile.bots.reading": "스레드를 읽는 중…",
+  "mobile.bots.threads": "이 봇의 스레드",
+  "mobile.bots.threadsOf": "{{name}}의 스레드",
+  "mobile.bots.threadsNone": "아직 스레드가 없어요",
+  "mobile.bots.search": "제목, 첫 말, #번호",
+  "mobile.bots.missionPlain": "미션",
+  "mobile.bots.signInThere": "로그인은 컴퓨터에서 해 주세요",
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 const zhCN = {
@@ -77,12 +91,19 @@ const zhCN = {
   "mobile.bots.refusal.tooLong": "太长了，无法从手机发送 · 请缩短",
   "mobile.bots.refusal.unansweredFull": "许多发送尚未得到回应 · 连接后请重新发送其中一条",
   "mobile.bots.refusal.busy": "正在处理其他请求 · 请稍后再试",
+  "mobile.bots.refusal.filesChanged": "未发送：其间文件有变化 · 请重新发送",
   "mobile.bots.stale": "无法读取此话题的新内容",
   "mobile.bots.earlierFailed": "无法读取更早的消息",
   "mobile.bots.readAgain": "重新读取",
   "mobile.bots.queuedCut_one": "{{count}} 条等待中的回复这里只显示开头 · Mac 上显示完整内容",
   "mobile.bots.queuedCut_other": "{{count}} 条等待中的回复这里只显示开头 · Mac 上显示完整内容",
   "mobile.bots.reading": "正在读取话题…",
+  "mobile.bots.threads": "此机器人的线程",
+  "mobile.bots.threadsOf": "{{name}} 的线程",
+  "mobile.bots.threadsNone": "还没有线程",
+  "mobile.bots.search": "标题、开头的话、#编号",
+  "mobile.bots.missionPlain": "任务",
+  "mobile.bots.signInThere": "请在电脑上登录",
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 const ja = {
@@ -104,12 +125,19 @@ const ja = {
   "mobile.bots.refusal.tooLong": "スマートフォンから送るには長すぎます · 短くしてください",
   "mobile.bots.refusal.unansweredFull": "応答のない送信が多すぎます · 接続後にそのうちの一つを送り直してください",
   "mobile.bots.refusal.busy": "ほかのリクエストを処理中です · 少し後でもう一度送ってください",
+  "mobile.bots.refusal.filesChanged": "送りませんでした: その間にファイルが変わりました · もう一度送ってください",
   "mobile.bots.stale": "このスレッドの新しい内容を読み込めませんでした",
   "mobile.bots.earlierFailed": "以前のメッセージを読み込めませんでした",
   "mobile.bots.readAgain": "再読み込み",
   "mobile.bots.queuedCut_one": "待機中の返信 {{count}} 件はここでは冒頭のみ表示されます · Mac では全文が表示されます",
   "mobile.bots.queuedCut_other": "待機中の返信 {{count}} 件はここでは冒頭のみ表示されます · Mac では全文が表示されます",
   "mobile.bots.reading": "スレッドを読み込み中…",
+  "mobile.bots.threads": "このボットのスレッド",
+  "mobile.bots.threadsOf": "{{name}}のスレッド",
+  "mobile.bots.threadsNone": "まだスレッドがありません",
+  "mobile.bots.search": "タイトル、最初の言葉、#番号",
+  "mobile.bots.missionPlain": "ミッション",
+  "mobile.bots.signInThere": "ログインはパソコンで行ってください",
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 export const mobileBotsCatalogs = { en: mobileBotsEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof mobileBotsEnglish>;

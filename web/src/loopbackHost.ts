@@ -46,8 +46,8 @@ function privateV6(address: string): boolean {
   const [g0, g1, , , , g5, g6, g7] = groups as [number, number, number, number, number, number, number, number];
   if (groups.every((group) => group === 0) || (groups.slice(0, 7).every((group) => group === 0) && g7 === 1)) return true;
   if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfec0 || (g0 & 0xff00) === 0xff00) return true;
-  // IPv4-mapped (::ffff:a.b.c.d) and the NAT64 prefix carry an IPv4 address in their last 32 bits.
-  const embedded = groups.slice(0, 5).every((group) => group === 0) && g5 === 0xffff || (g0 === 0x64 && g1 === 0xff9b);
+  // IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible (::a.b.c.d) and the NAT64 prefix carry an IPv4 address in their last 32 bits.
+  const embedded = groups.slice(0, 5).every((group) => group === 0) && (g5 === 0xffff || g5 === 0) || (g0 === 0x64 && g1 === 0xff9b);
   return embedded && privateV4([g6 >> 8, g6 & 255, g7 >> 8, g7 & 255]);
 }
 

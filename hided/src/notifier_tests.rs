@@ -30,6 +30,8 @@ fn agents(rows: &[Value]) -> Projection {
 fn bots(asks: &[&str]) -> PhoneBots {
     PhoneBots {
         bots: vec![PhoneBot {
+            checks: vec![],
+            checks_more: 0,
             id: "b1".into(),
             name: "배포 점검".into(),
             default: false,
@@ -44,6 +46,11 @@ fn bots(asks: &[&str]) -> PhoneBots {
             counts: Default::default(),
             more: false,
             sources: Vec::new(),
+            conversation: None,
+            listed: 0,
+            outside: Vec::new(),
+            outside_more: 0,
+            role: None,
         }],
         asks: asks
             .iter()
@@ -56,6 +63,11 @@ fn bots(asks: &[&str]) -> PhoneBots {
                 ask: PhoneBotAskKind::Question {
                     line: "서명 키를 새로 만들까요?".into(),
                 },
+                asker: None,
+                in_thread: None,
+                device_bot: None,
+                lost: None,
+                more: false,
             })
             .collect(),
         ..PhoneBots::default()
@@ -132,6 +144,15 @@ fn automations_of(count: usize, asking: usize, paused: Option<u64>) -> OwnAsks {
             unseen: 0,
             recent_spend: None,
             records: Vec::new(),
+            thread: None,
+            origin: None,
+            notify: Default::default(),
+            until: None,
+            method: None,
+            outcomes: Default::default(),
+            ended_at_unix_ms: None,
+            again_at_unix_ms: None,
+            woke: None,
         })
         .collect();
     let section = AutomationsSnapshot {

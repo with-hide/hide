@@ -4,13 +4,11 @@
 // groups, the answer to a Conductor decision as one request, and the reasons
 // a refused answer shows in the desktop's words.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./appImport";
 import { missionOpen } from "../missions";
 import { missionEntries } from "./missionModel";
 import type { PhoneMission, PhoneMissionNode, ServerFrame } from "./protocol";
-import { pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 import { notice } from "../../test/notices";
 
 vi.hoisted(() => {
@@ -87,14 +85,13 @@ async function connect(items: PhoneMission[]) {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const store = await import("./store");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await pairOn(connection);
   // This page's own socket, the only one: another would be a connection an earlier test left running.
   expect(FakeSocket.instances).toHaveLength(1);
@@ -127,7 +124,7 @@ async function connect(items: PhoneMission[]) {
   return { container, socket, serve, click, answers, connection, store, unmount };
 }
 
-importAppFirst(FakeSocket);
+importPhoneApp();
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -263,6 +260,35 @@ it("opens a step's worker only when the phone's list holds that row", async () =
     expect(container.querySelector("[data-phone-mission-conductor] [data-mark]")?.getAttribute("data-mark")).toBe("waiting");
     await click('[data-phone-step="a"]');
     expect(socket.sent.filter((message) => message.type === "open").map((message) => message.pane_id)).toEqual(["w1:p2"]);
+  } finally {
+    await unmount();
+  }
+});
+
+it("unfolds a step others checked into its sessions, one at work unfolded from the start, each opening while the phone's list holds it (operator decision 2026-12-22)", async () => {
+  const pane = (id: string) => ({ device_id: "local", pane_id: id });
+  const checkers = [{ kind: "review" as const, agent: "agy", state: "pass" as const, bound: true, row: pane("w1:p3") }, { kind: "verify" as const, agent: "claude", state: "open" as const, bound: true }];
+  const nodes = [node("now", "working", { agent: pane("w1:p2"), checkers }), node("old", "done", { agent: pane("w1:p2"), checkers })];
+  const { container, click, serve, socket, unmount } = await connect([mission("m-run", { nodes })]);
+  try {
+    const row = {
+      kind: "agent" as const, group: "working" as const, mark: "going" as const, wait: null, descendants_working: 0, agent_kind: "claude",
+      title: "worker", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "working" as const, demand: "none", emphasized: false, holds_notification: false,
+    };
+    await serve({ type: "agents", groups: [{ group: "working", count: 2, rows: ["w1:p2", "w1:p3"].map((id) => ({ ...row, ...pane(id), root_pane_id: id })) }], omitted: 0, devices: [], interface_language: "en", color_theme: null });
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-run"]');
+    const sessions = (key: string) => [...container.querySelectorAll<HTMLElement>(`[data-phone-step-sessions="${key}"] [data-phone-step-session]`)].map((one) => [one.dataset.phoneStepSession, one.getAttribute("aria-disabled")]);
+    expect(sessions("now")).toEqual([["work", "false"], ["review", "false"], ["verify", "true"]]);
+    expect(sessions("old")).toEqual([]);
+    // The step's own press folds and unfolds it, and opens nothing.
+    await click('[data-phone-step="now"]');
+    await click('[data-phone-step="old"]');
+    expect([sessions("now").length, sessions("old").length, container.querySelector('[data-phone-step="old"]')?.getAttribute("aria-expanded")]).toEqual([0, 3, "true"]);
+    const opened = () => socket.sent.filter((message) => message.type === "open").map((message) => message.pane_id);
+    expect(opened()).toEqual([]);
+    await click('[data-phone-step-sessions="old"] [data-phone-step-session="review"]');
+    expect(opened()).toEqual(["w1:p3"]);
   } finally {
     await unmount();
   }
@@ -748,7 +774,7 @@ it("shows the desktop's reason and presses nothing when the Conductor is gone or
   try {
     await out.click('[data-phone-tab="missions"]');
     await out.click('[data-phone-mission="m-turn"]');
-    await act(async () => out.store.patch({ connected: false, unreachable: true }));
+    await act(async () => out.store.patch({ connected: false, away: "unreachable" }));
     expect(out.container.querySelector("[data-phone-unreachable]")).not.toBeNull();
     expect([...out.container.querySelectorAll<HTMLButtonElement>("[data-phone-option]")].every((option) => option.disabled)).toBe(true);
     expect(out.container.querySelector<HTMLInputElement>("[data-phone-answer-input]")!.disabled).toBe(true);

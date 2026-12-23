@@ -337,10 +337,10 @@ export function conversationPhase(turn: ConversationTurn | undefined): WorkingPh
 }
 
 /**
- * The room a row keeps above it: `turn` between turns, `part` between the things of one turn, `member` between the
- * lines of an opened run, `foot` above the working line and the question card, `none` first.
+ * The room a row keeps above it: `turn` between turns, `part` between the things of one turn, `foot` above the
+ * working line and the question card, `none` first.
  */
-export type RowGap = "none" | "turn" | "part" | "member" | "foot";
+export type RowGap = "none" | "turn" | "part" | "foot";
 
 /** A row's own part: what it draws, by its kind (`ConversationRows` in `thread-view.tsx`, and the phone's list). */
 type RowOf =
@@ -356,10 +356,19 @@ type RowOf =
   /** Hide's doorbell line for a delegated session's end, drawn as that end's line (`SessionEndLine`). */
   | { kind: "end"; end: SessionEnd }
   | { kind: "text"; line: AgentLine; live: boolean }
-  | { kind: "progress"; line: AgentLine }
-  | { kind: "run"; run: ToolRun; open: boolean }
-  /** A line of an opened run, along its rail under the gray line. */
-  | { kind: "work"; line: ThreadLine }
+  /** Words before a later call: a step's title on the rail; `now` while it is the running turn's newest step. */
+  | { kind: "progress"; line: AgentLine; now?: boolean; /** The running turn's one step: its line alone, no rail. */ bare?: boolean }
+  /**
+   * A run's line: a step of its own on the rail, or hung under the words right before it (`under`), the running turn's
+   * newest step `now`; `bare` when the turn has no other step, working or finished, so it stands off the rail as its
+   * one line (a rail starts at two steps).
+   */
+  | { kind: "run"; run: ToolRun; open: boolean; under?: boolean; now?: boolean; bare?: boolean }
+  /**
+   * A finished turn's steps folded into one quiet line over its answer (Doop frame dqk_SRhC8M ③, operator 2026-12-18):
+   * its counts, and while `open` the steps stand under it on their rail as they were drawn while it worked.
+   */
+  | { kind: "trail"; summary: TrailSummary; open: boolean }
   | { kind: "part"; line: HideLine }
   | { kind: "views"; lines: ViewLine[] }
   | { kind: "question"; line: QuestionLine }
@@ -372,9 +381,114 @@ type RowOf =
    * end, where both are known; `steps` the turn's calls, thoughts and plan changes in order, which it unfolds under it
    * while `open`.
    */
-  | { kind: "turn_end"; line: TurnEndLine; workedMs: number | null; steps: ThreadLine[]; open: boolean }
+  | { kind: "turn_end"; line: TurnEndLine; workedMs: number | null }
   /** Where the working line and the question card stand; `live` is the running turn's call still running, drawn under the owl. */
   | { kind: "foot"; live: ToolLine | null };
+
+/**
+ * What a finished turn's one line says (`TrailLine`): its calls counted as a run's line counts them, how long it
+ * thought before them where the screen knows it, the lines a cap left out, and, each only when there were any, the
+ * asks it put to the operator, the letters and the sessions or missions it started.
+ */
+export type TrailSummary = { counts: RunCounts; thoughtMs: number | null; cut: number; asks: number; letters: number; sessions: number };
+
+/** Whether a row is one of a turn's steps, which its rail draws and its finished line folds. */
+export function isStep(row: ConversationRow): boolean {
+  switch (row.kind) {
+    case "run":
+    case "progress":
+    case "letter":
+    case "background":
+    case "end":
+      return true;
+    case "part":
+      return row.line.part.kind === "spawn" || row.line.part.kind === "mission";
+    default:
+      return false;
+  }
+}
+
+/** A finished turn's line from its steps: what its runs did, the letters and sessions among them, and what `extra` adds. */
+export function trailSummary(steps: readonly ConversationRow[], extra: Pick<TrailSummary, "thoughtMs" | "cut" | "asks">): TrailSummary {
+  return {
+    counts: runCounts(steps.flatMap((row) => (row.kind === "run" ? row.run.lines : []))),
+    ...extra,
+    letters: steps.filter((row) => row.kind === "letter").length,
+    sessions: steps.filter((row) => row.kind === "part").length,
+  };
+}
+
+/**
+ * A finished turn's last words as its answer when they are its last step and it wrote no closing words (the words
+ * before its question, a stopped turn's words): they stay in view as its words, never folded away.
+ */
+export function lastWordsAsAnswer<Row extends ConversationRow>(rows: readonly Row[]): Row[] {
+  if (rows.some((row) => row.kind === "text")) return [...rows];
+  const at = rows.findLastIndex(isStep);
+  if (at < 0 || rows[at]!.kind !== "progress") return [...rows];
+  return rows.map((row, index) => (index === at && row.kind === "progress" ? { ...row, kind: "text", live: false } : row)) as Row[];
+}
+
+/** A run's line or a step's title: the steps a working turn marks as its newest. */
+type StepLine = Extract<ConversationRow, { kind: "run" | "progress" }>;
+
+/**
+ * The running turn's newest step as its rail draws it, `steps` counting the turn's steps with it: the turn's one step
+ * stands alone off the rail (`bare`; a rail starts at two steps), and from two on the newest is `now` on the rail.
+ */
+export function newestStep(row: StepLine, steps: number): StepLine {
+  return steps === 1 ? { ...row, bare: true } : { ...row, now: true };
+}
+
+/**
+ * Whether a finished turn's steps are one run and nothing else (`others` counting the turn's steps its rows do not
+ * hold, Desk's items): that run's line stands as the turn's one line (`bare`) instead of folding into a `trail`.
+ */
+export function loneRun(steps: readonly ConversationRow[], others = 0): boolean {
+  return others === 0 && steps.length === 1 && steps[0]!.kind === "run";
+}
+
+/** Marks a run right after words as hung under them (`under`), their step's calls on the rail (frame dqk_SRhC8M ②). */
+export function hangRuns<Row extends ConversationRow>(rows: readonly Row[]): Row[] {
+  return rows.map((row, index) => (row.kind === "run" && rows[index - 1]?.kind === "progress" ? { ...row, under: true } : row));
+}
+
+/**
+ * A turn's agent rows as its rail draws them (frame dqk_SRhC8M): a run right after words hangs under them, and while
+ * the turn works (`working`) its newest step is `now`, or with no other step `bare`, off the rail. A finished turn's steps fold into one line (`trail`, keyed
+ * `<key>~trail`, open while `open` holds the key) at the first step's place, unless its one step is a run, which then
+ * stands as that line itself (`bare`).
+ */
+export function shapeSteps(rows: readonly ConversationRow[], { working, open, key }: { working: boolean; open: ReadonlySet<string>; key: string }): ConversationRow[] {
+  const shaped = hangRuns(rows);
+  const steps = shaped.filter(isStep);
+  if (working) {
+    const last = steps.at(-1);
+    if (!last || (last.kind !== "run" && last.kind !== "progress")) return shaped;
+    // One step draws no rail, no dot and no line: its line alone, the working line under it (operator 2026-12-18).
+    return shaped.map((row) => (row === last ? newestStep(last, steps.length) : row));
+  }
+  return foldSteps(lastWordsAsAnswer(shaped), open, key);
+}
+
+/** A finished turn's rows with its steps folded into one line (`shapeSteps`), or its one run standing as that line. */
+function foldSteps(shaped: readonly ConversationRow[], open: ReadonlySet<string>, key: string): ConversationRow[] {
+  const steps = shaped.filter(isStep);
+  if (steps.length === 0) return [...shaped];
+  if (loneRun(steps)) return shaped.map((row) => (row.kind === "run" ? { ...row, bare: true } : row));
+  const first = shaped.indexOf(steps[0]!);
+  const trailKey = `${key}~trail`;
+  const unfolded = open.has(trailKey);
+  const at = shaped[first]!;
+  const trail: ConversationRow = { key: trailKey, turn: at.turn, gap: at.gap, kind: "trail", summary: trailSummary(steps, { thoughtMs: null, cut: 0, asks: 0 }), open: unfolded };
+  const out: ConversationRow[] = [];
+  shaped.forEach((row, index) => {
+    if (index === first) out.push(trail);
+    if (unfolded) out.push(index === first ? { ...row, gap: "part" } : row);
+    else if (!isStep(row)) out.push(row);
+  });
+  return out;
+}
 
 /**
  * `aliases` are the other keys the row answers to: a run's and a row of Views' members', as they grow at either end
@@ -411,13 +525,13 @@ const running = (line: ThreadLine): line is ToolLine => line.kind === "tool" && 
  * gray line for the foot, under the owl, and a run left with nothing draws no gray line; the foot stands while
  * `foot`. A line's row is keyed by the line's id, a run's by its first line's, so nothing moves as the session writes.
  */
-export function conversationRows(turns: readonly ConversationTurn[], { working, open, handed, foot }: { working: boolean; open: ReadonlySet<string>; handed: boolean; foot: boolean }): ConversationRow[] {
+export function conversationRows(turns: readonly ConversationTurn[], { working, open, handed, foot, fold = true }: { working: boolean; open: ReadonlySet<string>; handed: boolean; foot: boolean; /** Whether a finished turn folds its steps into one line; Desk folds a reply's across its pieces itself (`deskRows`). */ fold?: boolean }): ConversationRow[] {
   const rows: ConversationRow[] = [];
   let live: ToolLine | null = null;
   turns.forEach((turn, index) => {
     let first = true;
-    const push = (row: { key: string; aliases?: readonly string[] } & RowOf, member = false) => {
-      const gap: RowGap = first ? (rows.length === 0 ? "none" : "turn") : member ? "member" : "part";
+    const push = (row: { key: string; aliases?: readonly string[] } & RowOf) => {
+      const gap: RowGap = first ? (rows.length === 0 ? "none" : "turn") : "part";
       first = false;
       rows.push({ ...row, turn: turn.key, gap });
     };
@@ -444,6 +558,7 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
     // The call running now is the newest running call anywhere in the running turn, wherever it stands: a call that
     // started after it may have ended first, and the agent may have written since.
     const runningNow = current ? turn.items.flatMap((item) => (item.kind === "run" ? item.run.lines : [])).findLast((line): line is ToolLine => line.kind === "tool" && running(line)) : undefined;
+    const itemsAt = rows.length;
     turn.items.forEach((item) => {
       switch (item.kind) {
         case "text":
@@ -462,8 +577,8 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
           }
           const aliases = runKeys(item.run);
           const unfolded = aliases.some((key) => open.has(key));
+          // An opened run draws its calls in its own list under its line (`RunTrail`), no rows of their own.
           push({ key: run.key, kind: "run", run, open: unfolded, aliases });
-          if (unfolded) run.lines.forEach((line) => push({ key: placeOf(line), kind: "work", line }, true));
           return;
         }
         case "letter":
@@ -490,8 +605,8 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
           const sent = turn.user?.atMs ?? null;
           const ended = item.line.atMs;
           const workedMs = sent !== null && ended !== null && ended >= sent ? ended - sent : null;
-          const steps = turn.items.flatMap((one) => (one.kind === "run" ? one.run.lines : []));
-          push({ key, kind: "turn_end", line: item.line, workedMs, steps, open: steps.length > 0 && open.has(key) });
+          // The turn's steps open from its one line (`trail`) or its one run's, never a second time from here.
+          push({ key, kind: "turn_end", line: item.line, workedMs });
           return;
         }
         case "question":
@@ -500,15 +615,51 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
           return;
       }
     });
+    // The turn's steps as its rail draws them: hung runs, the newest step while it works, folded once it rests.
+    const own = rows.slice(itemsAt);
+    rows.splice(itemsAt, own.length, ...(fold || current ? shapeSteps(own, { working: current, open, key: turn.key }) : hangRuns(own)));
   });
   if (foot) rows.push({ key: "~foot", turn: "", gap: rows.length ? "foot" : "none", kind: "foot", live });
   return rows;
 }
 
+/**
+ * A conversation's rows with each turn's opened Views as one row right under its words (mission-177, frame ①), where the desktop
+ * draws them as tiles at the place each was opened: `listed` are the Views there are to open, by id, so one closed since leaves no
+ * row. A turn that said nothing has them at its end, before the line that cut it short.
+ */
+export function viewsUnderWords(rows: readonly ConversationRow[], listed: (id: string) => boolean): ConversationRow[] {
+  const out: ConversationRow[] = [];
+  let turn: ConversationRow[] = [];
+  const close = () => {
+    const views = turn.filter((row) => row.kind === "views");
+    const rest = turn.filter((row) => row.kind !== "views");
+    const seen = new Set<string>();
+    const lines = views.flatMap((row) => row.lines).filter((line) => line.part.view_id !== null && listed(line.part.view_id) && !seen.has(line.part.view_id) && seen.add(line.part.view_id));
+    turn = [];
+    if (lines.length === 0) { out.push(...rest); return; }
+    const words = rest.findLastIndex((row) => row.kind === "text");
+    const cut = rest.findIndex((row) => row.kind === "turn_end");
+    const at = words >= 0 ? words + 1 : cut >= 0 ? cut : rest.length;
+    out.push(...rest.slice(0, at), { ...views[0]!, gap: at === 0 ? views[0]!.gap : "part", lines }, ...rest.slice(at));
+  };
+  for (const row of rows) {
+    if (turn.length > 0 && turn[0]!.turn !== row.turn) close();
+    turn.push(row);
+  }
+  close();
+  return out;
+}
+
+/** The Views a conversation's turns draw as rows, by id, from its top: the order `viewsUnderWords` stands them in. */
+export function viewsInOrder(lines: readonly ThreadLine[]): string[] {
+  return conversationTurns(lines).flatMap((turn) => turn.items).flatMap((item) => (item.kind === "views" ? item.lines.flatMap((line) => line.part.view_id ?? []) : []));
+}
+
 /** How tall a row is taken to be before it is drawn and measured, in pixels: close enough that a jump lands near. */
 export function rowEstimate(row: ConversationRow | undefined): number {
   if (!row) return 0;
-  const gap = { none: 0, turn: 16, part: 8, member: 4, foot: 12 }[row.gap];
+  const gap = { none: 0, turn: 16, part: 8, foot: 12 }[row.gap];
   switch (row.kind) {
     case "user":
       return gap + 22 * Math.max(1, Math.ceil(row.line.text.length / 60)) + 16;
@@ -529,8 +680,6 @@ export function rowEstimate(row: ConversationRow | undefined): number {
       return gap + 22 + (row.live ? 22 : 0);
     case "background":
       return gap + 22 + (row.open ? 22 * Math.max(2, (row.line.output ?? "").split("\n").length) : 0);
-    case "turn_end":
-      return gap + 22 + (row.open ? 22 * row.steps.length : 0);
     default:
       return gap + 22;
   }

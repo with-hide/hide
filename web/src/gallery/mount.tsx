@@ -33,6 +33,7 @@ import { GuestWorkScene } from "./GuestWorkScene";
 import { RemoteSettingsScene } from "./RemoteSettingsScene";
 import { AddProjectScene } from "./AddProjectScene";
 import { HideAiSettingsScene } from "./HideAiSettingsScene";
+import { LabsSettingsScene } from "./LabsSettingsScene";
 import { AgentsSettingsScene } from "./AgentsSettingsScene";
 import { AgentProfilesScene } from "./AgentProfilesScene";
 import { SessionWorkScene } from "./SessionWorkScene";
@@ -47,6 +48,10 @@ import { SharedPartsScene } from "./SharedPartsScene";
 import { DeskScene } from "./DeskScene";
 import { DeskThreadScene } from "./DeskThreadScene";
 import { HideBotScene } from "./HideBotScene";
+import { BotAutomationScene } from "./BotAutomationScene";
+import { BotGuideScene } from "./BotGuideScene";
+import { HideBotTalkScene } from "./HideBotTalkScene";
+import { BotToBotScene } from "./BotToBotScene";
 import { PracticeScene, practiceSceneParams } from "./PracticeScene";
 import { PALETTE_HIDE_CLASS } from "../theme";
 
@@ -113,6 +118,11 @@ export function mountGallery(root: Root) {
       root.render(<StrictMode><HideAiSettingsScene params={params} /></StrictMode>);
       return;
     }
+    if (scene === "labs-settings") {
+      document.title = "hide · Labs settings scene";
+      root.render(<StrictMode><LabsSettingsScene params={params} /></StrictMode>);
+      return;
+    }
     if (scene === "agents-settings") {
       document.title = "hide · Agents settings scene";
       root.render(<StrictMode><AgentsSettingsScene params={params} /></StrictMode>);
@@ -170,6 +180,26 @@ export function mountGallery(root: Root) {
       root.render(<StrictMode><HideBotScene params={params} /></StrictMode>);
       return;
     }
+    if (scene === "bot-automation") {
+      document.title = "hide · Bot automation scene";
+      root.render(<StrictMode><BotAutomationScene params={params} /></StrictMode>);
+      return;
+    }
+    if (scene === "bot-guide") {
+      document.title = "hide · Hide Bot guide scene";
+      root.render(<StrictMode><BotGuideScene params={params} /></StrictMode>);
+      return;
+    }
+    if (scene === "bot-to-bot") {
+      document.title = "hide · Bots talking to bots scene";
+      root.render(<StrictMode><BotToBotScene params={params} /></StrictMode>);
+      return;
+    }
+    if (scene === "hide-bot-talk") {
+      document.title = "hide · Hide Bot conversation scene";
+      root.render(<StrictMode><HideBotTalkScene params={params} /></StrictMode>);
+      return;
+    }
     if (scene === "desk") {
       document.title = "hide · Desk scene";
       root.render(<StrictMode><DeskScene params={params} /></StrictMode>);
@@ -202,7 +232,15 @@ export function mountGallery(root: Root) {
       return;
     }
     if (scene === "area-focus") {
-      root.render(<StrictMode><AreaFocusScene theme={params.get("theme") === "light" ? "light" : "dark"} /></StrictMode>);
+      root.render(
+        <StrictMode>
+          <AreaFocusScene
+            theme={params.get("theme") === "light" ? "light" : "dark"}
+            palette={params.get("palette") === "hide" ? "hide" : "neutral"}
+            state={params.get("state") ?? undefined}
+          />
+        </StrictMode>,
+      );
       return;
     }
     // A scene seeds the app's own stores, so it is one document per scene.

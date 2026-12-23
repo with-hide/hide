@@ -1,5 +1,5 @@
 import { CheckIcon, CircleAlertIcon, FilePlusIcon, ThumbsUpIcon } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { useElapsed, useMinuteClock } from "./components/elapsed";
 import { LinkedViewRow } from "./components/linked-view";
@@ -24,7 +24,7 @@ import { DECISION_VIEWS_SHOWN, decisionAnswered, gateAsked, gateWaitedLong } fro
 // that answer is. One typed without the engine confirming it is typed again only
 // when the operator sends it again, so a question is answered once (B26).
 
-export function DecisionBanner({ mission, device, actions, onNode }: { mission: Mission; device: string | null; actions: Actions; onNode: (key: string) => void }) {
+export function DecisionBanner({ mission, device, actions, onNode, putAway }: { mission: Mission; device: string | null; actions: Actions; onNode: (key: string) => void; putAway?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const question = mission.question;
   const [writing, setWriting] = useState(false);
@@ -46,6 +46,19 @@ export function DecisionBanner({ mission, device, actions, onNode }: { mission: 
 
   // Once answered, and while the answer is on its way, nothing here is the operator's turn: the banner shows the answer in grey (B3); an unconfirmed or failed delivery brings the decision colour back.
   const answered = decisionAnswered(mission);
+  const mark = <StatusMark mark={answered ? "waiting" : "turn"} />;
+  const metadata = (
+    <>
+      {stopped ? (
+        // The node chip picks its node on the map below (PRD mission-map-git-criteria B25).
+        <button type="button" onClick={() => onNode(stopped.key)} className={cn("max-w-(--size-flow-title) shrink-0 truncate rounded-xs bg-secondary px-xs text-caption outline-none hover:fill-hovered focus-visible:ring-1 focus-visible:ring-ring", answered ? "text-muted-foreground" : "text-mission-hold")} title={t("mission.banner.stopped", { node: stopped.title })} data-mission-banner-node={stopped.key}>
+          {t("mission.banner.stopped", { node: stopped.title })}
+        </button>
+      ) : null}
+      {waited ? <span className="shrink-0 text-caption text-muted-foreground tabular-nums" data-mission-banner-waited="true">{t("mission.banner.waited", { elapsed: waited })}</span> : null}
+      {long ? <span className="shrink-0 text-caption text-muted-foreground" data-mission-banner-long="true">· {t("mission.gate.long")}</span> : null}
+    </>
+  );
   return (
     <div
       role="group"
@@ -55,18 +68,12 @@ export function DecisionBanner({ mission, device, actions, onNode }: { mission: 
       data-mission-banner-tone={answered ? "sent" : "turn"}
       data-mission-answer={sent?.state ?? (closed ? "closed" : "open")}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-sm">
-        <StatusMark mark={answered ? "waiting" : "turn"} />
-        <span className="min-w-0 flex-1 basis-(--size-flow-title) break-keep text-body font-semibold" title={mission.decision ?? undefined} data-mission-question="true">{mission.decision}</span>
-        {stopped ? (
-          // The node chip picks its node on the map below (PRD mission-map-git-criteria B25).
-          <button type="button" onClick={() => onNode(stopped.key)} className={cn("max-w-(--size-flow-title) shrink-0 truncate rounded-xs bg-secondary px-xs text-caption outline-none hover:fill-hovered focus-visible:ring-1 focus-visible:ring-ring", answered ? "text-muted-foreground" : "text-mission-hold")} title={t("mission.banner.stopped", { node: stopped.title })} data-mission-banner-node={stopped.key}>
-            {t("mission.banner.stopped", { node: stopped.title })}
-          </button>
-        ) : null}
-        {waited ? <span className="shrink-0 text-caption text-muted-foreground tabular-nums" data-mission-banner-waited="true">{t("mission.banner.waited", { elapsed: waited })}</span> : null}
-        {long ? <span className="shrink-0 text-caption text-muted-foreground" data-mission-banner-long="true">· {t("mission.gate.long")}</span> : null}
+      <div className={cn("flex min-w-0 gap-sm", putAway ? "items-start" : "flex-wrap items-center")}>
+        {putAway ? <span className="flex h-lh shrink-0 items-center text-body">{mark}</span> : mark}
+        <span className={cn("min-w-0 flex-1 break-keep text-body font-semibold", !putAway && "basis-(--size-flow-title)")} title={mission.decision ?? undefined} data-mission-question="true">{mission.decision}</span>
+        {putAway ? <span className="ml-auto flex h-lh shrink-0 items-center text-body">{putAway}</span> : metadata}
       </div>
+      {putAway ? <div className="flex min-w-0 flex-wrap items-center gap-sm">{metadata}</div> : null}
       {question?.why ? <p className="min-w-0 break-words text-caption text-muted-foreground" data-mission-banner-why="true">{question.why}</p> : null}
       {others.length > 0 ? (
         <div className="flex min-w-0 flex-wrap items-center gap-xs text-caption text-muted-foreground" data-mission-banner-also={others.length}>

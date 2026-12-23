@@ -109,12 +109,15 @@ pub(crate) fn full_access(kind: &str) -> &'static [&'static [&'static str]] {
         .map_or(&[], |start| start.options().full_access.options())
 }
 
-/// `kind`'s choice in a machine's `permissions`.
+/// `kind`'s choice in a machine's `permissions`. A kind with no row of
+/// Hide's own (an agent a definition file adds, or one this Hide does not
+/// know) has no full-access option Hide declared and no row to choose in:
+/// it asks, every time.
 pub(crate) fn of(permissions: &AgentPermissions, kind: &str) -> AgentPermission {
-    hide_agent_adapter::builtin_adapter(kind)
-        .and_then(|row| permissions.get(row.id))
-        .cloned()
-        .unwrap_or_default()
+    match hide_agent_adapter::builtin_adapter(kind) {
+        Some(row) => permissions.get(row.id).cloned().unwrap_or_default(),
+        None => AgentPermission::Ask,
+    }
 }
 
 /// Claude Code's full-access words as 2.1.316 needs them (its help, and its

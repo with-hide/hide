@@ -118,11 +118,9 @@ struct TypingBox {
     bot: Option<String>,
 }
 
-/// What a box's process opens with now: the thread it opens for (none for a
-/// new post), its bot and its pick.
+/// The thread a box opens for (none for a new post) and its current pick.
 struct Wanted {
     thread: Option<u64>,
-    bot: String,
     pick: DeskSelection,
 }
 
@@ -312,7 +310,11 @@ impl Runtime {
                 continue;
             };
             let cap = self.desk.stored.settings.threads_cap;
-            let Some(seat) = self.desk.seats.preload_room(cap, line_waits) else {
+            let Some(seat) = self
+                .desk
+                .seats
+                .preload_room(cap, line_waits, |n| self.desk.threads.exempt(n))
+            else {
                 break;
             };
             self.desk_preload_start(seat, of, wanted);
@@ -338,16 +340,19 @@ impl Runtime {
         let wanted = match of {
             DeskBox::Thread(thread) => {
                 let (line, _) = self.desk.threads.parts(*thread)?;
+                // Another agent chosen for it opens with its next message,
+                // never ahead of it (mission-163 switch).
                 if self.desk.bots.leaving(line.bot.as_deref())
+                    || line.switch.is_some()
                     || line.stopped.is_some()
                     || line.line_since_ms.is_some()
                     || self.desk_thread_blocked(line).is_some()
                 {
                     return None;
                 }
+
                 Wanted {
                     thread: Some(*thread),
-                    bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
                     pick: DeskSelection {
                         agent: line.agent,
                         model: line.model.clone(),
@@ -357,22 +362,17 @@ impl Runtime {
                 }
             }
             DeskBox::Post(bot) => {
-                let bot = self.desk.bots.live(Some(bot)).ok()?.id.clone();
-                let pick = self.desk_box_selection(&bot);
+                let bot = self.desk.bots.live(Some(bot)).ok()?;
                 Wanted {
                     thread: None,
-                    bot,
-                    pick,
+                    pick: self.desk_box_selection(&bot.id),
                 }
             }
         };
         let agent = wanted.pick.agent?;
         let profile = wanted.pick.profile.as_deref();
         let ready = self.desk_agent_state(agent) == DeskAgentState::Ready
-            && !self
-                .desk
-                .sign_in_refused
-                .contains(&(agent, profile.map(str::to_owned)))
+            && self.desk_sign_in_word(agent, profile) != Some(false)
             && self.desk_profile_refusal(agent, profile).is_none();
         ready.then_some(wanted)
     }
@@ -420,17 +420,13 @@ impl Runtime {
             Some(thread) => held.thread == Some(thread) && held.profile == wanted.pick.profile,
             None => preload.pick.as_ref() == Some(&wanted.pick),
         };
-        same && preload.bot == self.desk_bot_seat_of(&wanted.bot)
+        same && preload.bot == self.desk_box_bot(&preload.for_box)
     }
 
     /// Opens box `of`'s process in empty seat `seat`, as its first message's
     /// turn would open it (`desk_opening`), with no words sent.
     fn desk_preload_start(&mut self, seat: usize, of: DeskBox, wanted: Wanted) {
-        let Wanted {
-            thread,
-            bot: _,
-            pick,
-        } = wanted;
+        let Wanted { thread, pick } = wanted;
         let Some(agent) = pick.agent else {
             return;
         };
@@ -695,6 +691,7 @@ mod tests {
                 session_id: session.into(),
                 resume_failed: false,
                 choices,
+                steers: false,
                 grant,
             },
         );
@@ -749,6 +746,44 @@ mod tests {
         done(runtime, seat);
         runtime.desk_seat_close(seat, Close::Slept);
         orders(received);
+    }
+
+    #[test]
+    fn continued_typing_keeps_one_process_for_each_kind_of_box() {
+        for kind in ["post", "thread", "conversation"] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 8);
+            let of = if kind == "post" {
+                json!({"bot": "hide"})
+            } else {
+                let thread = if kind == "conversation" {
+                    let sent = call(
+                        &mut runtime,
+                        json!({"send": {"source": "conversation", "text": "a"}}),
+                    )
+                    .expect("conversation");
+                    sent["thread"].as_u64().unwrap()
+                } else {
+                    post(&mut runtime, "a")
+                };
+                answered_and_closed(&mut runtime, &received, thread);
+                json!({"thread": thread})
+            };
+
+            typing(&mut runtime, of.clone(), true);
+            let first = orders(&received);
+            assert_eq!(opens(&first).len(), 1, "{kind}");
+            assert!(ends(&first).is_empty(), "{kind}");
+            let (seat, open) = opens(&first)[0];
+            // The fit runs both while the process opens and after it reports ready.
+            runtime.desk_dispatch();
+            opened(&mut runtime, seat, open.tag, "claude-kept", 503);
+            typing(&mut runtime, of, true);
+            runtime.desk_dispatch();
+            let again = orders(&received);
+            assert!(ends(&again).is_empty(), "{kind} closed while typing");
+            assert!(opens(&again).is_empty(), "{kind} opened again");
+        }
     }
 
     /// Mission-132 c1: the first keystroke in a bot's box opens a process
@@ -924,7 +959,7 @@ mod tests {
         };
         assert_eq!(next.resume, None, "the dropped session is not loaded again");
         assert!(
-            next.carried.is_some(),
+            next.fresh_words(&runtime).is_some(),
             "a new session carries the conversation"
         );
         let tag = next.tag;
@@ -1103,6 +1138,31 @@ mod tests {
         );
         opened(&mut runtime, seat, tag, "claude-kept", 503);
         reply(&mut runtime, thread, "again");
+        let sent = orders(&received);
+        assert!(ends(&sent).is_empty() && opens(&sent).is_empty());
+        assert!(
+            matches!(&sent[..], [(at, SeatOrder::Send(send))] if *at == seat && send.thread == thread)
+        );
+    }
+
+    /// The small window's box written in opens the hotkey conversation's
+    /// own process ahead, its thread's, which its next message takes.
+    #[test]
+    fn typing_in_the_small_window_loads_the_hotkey_conversation_ahead_and_its_message_takes_it() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = seated(root.path(), 8);
+        let ask = |text: &str| json!({"send": {"text": text, "source": "hotkey"}});
+        let thread = call(&mut runtime, ask("a")).unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        answered_and_closed(&mut runtime, &received, thread);
+        typing(&mut runtime, json!({"thread": thread}), true);
+        let sent = orders(&received);
+        let (seat, open) = opens(&sent)[0];
+        assert_eq!(open.thread, Some(thread));
+        let tag = open.tag;
+        opened(&mut runtime, seat, tag, "claude-kept", 503);
+        call(&mut runtime, ask("again")).unwrap();
         let sent = orders(&received);
         assert!(ends(&sent).is_empty() && opens(&sent).is_empty());
         assert!(
@@ -1302,7 +1362,11 @@ mod tests {
         let open = again[0].1;
         assert_eq!(open.profile.target.profile.0, "p-work");
         assert_eq!(open.resume, None, "a new account loads no session");
-        assert!(open.carried.is_some(), "it carries the conversation");
+        assert!(open.carried.is_none(), "history waits for the first prompt");
+        reply(&mut runtime, thread, "continue");
+        assert!(orders(&received).iter().any(|(_,order)| matches!(order,
+            SeatOrder::Send(send) if send.thread == thread && send.fresh_words(&runtime).is_some_and(|words|words.contains("Operator: a"))
+        )));
     }
 
     /// Mission-132 (verify round 2, S1): a thread whose body is on disk
@@ -1432,7 +1496,8 @@ mod tests {
         let (seat, open) = opens(&sent)[0];
         let tag = open.tag;
         let second = post(&mut runtime, "again");
-        orders(&received);
+        let orders_sent = orders(&received);
+        assert!(orders_sent.iter().any(|(_,order)| matches!(order, SeatOrder::Send(send) if send.thread == second && send.carried.is_some())));
         report(
             &mut runtime,
             seat,

@@ -2,7 +2,7 @@
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { forgetScrolls, keepScroll, scrollToItem } from "./conversationScroll";
+import { CONVERSATION_RESIZED, forgetScrolls, keepScroll, scrollToItem } from "./conversationScroll";
 import { useConversationFoot } from "./useConversationFoot";
 
 // jsdom has no layout or ResizeObserver. Model the browser boundary, including clamping after a height change (a read
@@ -67,6 +67,19 @@ it("keeps following after an automatic shrink and restoration without operator i
   height = 200; box.scrollTop = top; // Browser clamps while content is briefly short.
   height = 1000; scroll(); resize(box.firstElementChild!);
   expect(held.current).toBe(true); expect(top).toBe(800);
+});
+
+it("stays where the operator left the end by a little when a message above grows and the list holds what they read", async () => {
+  await draw();
+  box.dispatchEvent(new WheelEvent("wheel", { deltaY: -30, bubbles: true })); box.scrollTop = 770; scroll();
+  height += 40; box.scrollTop = 810; scroll(); resize(box.firstElementChild!);
+  expect(held.current).toBe(false); expect(top).toBe(810);
+  box.scrollTop = 840; scroll(); expect(held.current).toBe(true);
+});
+
+it("keeps the end in the same frame its list says it laid out taller", async () => {
+  await draw();
+  height += 210; box.dispatchEvent(new Event(CONVERSATION_RESIZED)); expect(top).toBe(1010);
 });
 
 it.each(["wheel", "key", "drag", "touch"])("lets the operator leave with %s and follows again at the end", async (way) => {
@@ -145,6 +158,25 @@ it("lets several small upward wheel steps leave the end without snapping back", 
   height += 100; resize(box.firstElementChild!); expect(top).toBe(720);
   box.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
   box.scrollTop = 880; scroll(); expect(top).toBe(900);
+});
+
+// Chromium scrolls before it tells a passive listener: in a short conversation one quick wheel is at the top already when
+// its event comes (measured on a 400 px conversation, 2026-12-16).
+it("stays at the top one quick wheel reached before its event came", async () => {
+  height = 600;
+  await draw(); expect(top).toBe(400);
+  top = 0;
+  box.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+  scroll(); expect(top).toBe(0);
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(0);
+});
+
+// Nothing stands above, so there is nothing to leave for: the first line past the fold is followed.
+it("keeps following when a wheel turns up over a conversation that fits", async () => {
+  height = 200;
+  await draw(); expect(top).toBe(0);
+  box.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+  height = 500; resize(box.firstElementChild!); expect(top).toBe(300);
 });
 
 it("releases a remembered item when the operator drags downward", async () => {

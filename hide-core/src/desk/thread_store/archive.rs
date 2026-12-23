@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use hide_platform::fs::{atomic, below};
 use serde::{Deserialize, Serialize};
 
-use super::{DeskItem, ThreadBody, ThreadFile, read_capped};
+use super::{DeskItem, ThreadBody, ThreadFile, Within, read_capped};
 use crate::desk::{
     MAX_END_ITEMS, MAX_ITEMS, MAX_RECORD_LINE_BYTES, MAX_RECORD_LINES, MAX_TEXT_BYTES,
 };
@@ -37,6 +37,8 @@ const MAX_WAITING: usize = 32;
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Archive {
     pub(crate) parts: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) topic: Option<u64>,
     replies: u32,
     pub(super) last_reply_part: u64,
     first_user: Option<u64>,
@@ -127,6 +129,10 @@ impl Archive {
     fn stage(&mut self, number: u64, items: Vec<DeskItem>) {
         for item in &items {
             match item {
+                DeskItem::Topic { id, .. } => {
+                    self.topic = Some(*id);
+                    continue;
+                }
                 DeskItem::Ask { id, .. } => {
                     self.closed_ask = self.closed_ask.max(*id);
                     continue;
@@ -285,7 +291,7 @@ pub(super) fn committed(file: &ThreadFile) {
 }
 
 fn preserve(path: &Path, thread: u64) -> Result<(), String> {
-    let kept = crate::latest_file::set_aside(path, crate::links::now_ms())?;
+    let kept = crate::latest_file::move_aside(path, crate::links::now_ms())?;
     crate::diagnostic!(serde_json::json!({
         "component": "desk", "kind": "desk.history_file_preserved",
         "thread": thread, "file": kept.file_name().and_then(|name| name.to_str()),
@@ -306,21 +312,7 @@ fn save_recovery(dir: &Path, body: &ThreadBody) -> Result<(), String> {
     }
     let thread = body.number;
     let path = folder(dir, thread, true)?.join(RECOVERY);
-    let reduced = ThreadBody {
-        number: thread,
-        bot: body.bot.clone(),
-        head: body.head.clone(),
-        conversation: super::Conversation {
-            generation: live.generation,
-            next_id: live.next_id,
-            turns: live.turns,
-            dropped: live.dropped,
-            archive: live.archive.clone(),
-            items: live.items[..live.archive.pins.len()].to_vec(),
-        },
-        queued: Vec::new(),
-        settled_ask: body.settled_ask,
-    };
+    let reduced = body.parts_only();
     let bytes = super::encode(&ThreadFile::Body(Box::new(reduced)))?;
     match read_capped(&path, super::BODY_READ_CAP) {
         Ok(None) => {}
@@ -331,27 +323,51 @@ fn save_recovery(dir: &Path, body: &ThreadBody) -> Result<(), String> {
     durable(&path, &bytes)
 }
 
-pub(super) fn recover(dir: &Path, thread: u64) -> Result<Option<ThreadBody>, String> {
-    let Some(folder) =
-        below::dir_below(dir, &[&hide_kit::layout::desk_thread_parts(thread)], false)
-            .map_err(|error| format!("thread {thread} history folder: {error}"))?
-    else {
-        return Ok(None);
+/// The bytes of words `items` hold, what looking through them costs.
+pub(super) fn text_bytes(items: &[DeskItem]) -> u64 {
+    items
+        .iter()
+        .map(|item| match item {
+            DeskItem::User { text, .. } | DeskItem::Reply { text, .. } => text.len() as u64,
+            _ => 0,
+        })
+        .sum()
+}
+
+pub(super) fn recover(dir: &Path, thread: u64, allowed: u64) -> Within<ThreadBody> {
+    let failed = |reason: String| Within::Failed { reason, bytes: 0 };
+    let folder = match below::dir_below(dir, &[&hide_kit::layout::desk_thread_parts(thread)], false)
+    {
+        Ok(Some(folder)) => folder,
+        Ok(None) => return Within::Missing,
+        Err(error) => return failed(format!("thread {thread} history folder: {error}")),
     };
-    let bytes = read_capped(&folder.join(RECOVERY), super::BODY_READ_CAP)?
-        .ok_or("missing body and history recovery file")?;
-    let mut body = super::decode_body(&bytes, thread)?;
-    let live = &mut body.conversation;
-    if live.archive.empty() || live.items.len() != live.archive.pins.len() {
-        return Err("invalid thread history recovery file".into());
+    let read = super::read_file_within(
+        &folder.join(RECOVERY),
+        super::BODY_READ_CAP,
+        allowed,
+        |bytes| {
+            let mut body = super::decode_body(bytes, thread)?;
+            let live = &mut body.conversation;
+            if live.archive.empty() || live.items.len() != live.archive.pins.len() {
+                return Err("invalid thread history recovery file".into());
+            }
+            live.archive.recovered = true;
+            let id = live.next_id();
+            live.items.push(gap(id));
+            Ok(body)
+        },
+    );
+    match read {
+        Within::Missing => failed("missing body and history recovery file".into()),
+        Within::Read { value, bytes } => {
+            crate::diagnostic!(serde_json::json!({
+                "component":"desk", "kind":"desk.thread_body_lost", "thread":thread, "parts":value.conversation.archive.parts,
+            }));
+            Within::Read { value, bytes }
+        }
+        read => read,
     }
-    live.archive.recovered = true;
-    let id = live.next_id();
-    live.items.push(gap(id));
-    crate::diagnostic!(serde_json::json!({
-        "component":"desk", "kind":"desk.thread_body_lost", "thread":thread, "parts":live.archive.parts,
-    }));
-    Ok(Some(body))
 }
 
 fn durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -383,7 +399,7 @@ pub(super) fn companions(path: &Path, file: Option<&ThreadFile>) -> Result<(), S
             let number = path
                 .file_stem()
                 .and_then(|s| s.to_str())
-                .and_then(|s| s.parse().ok())
+                .and_then(|s| s.strip_prefix("room-").unwrap_or(s).parse().ok())
                 .ok_or("invalid thread file")?;
             remove(dir, number)
         }
@@ -440,11 +456,13 @@ fn gap(id: u64) -> DeskItem {
         notice: DeskNotice::HistoryGap,
         agent: None,
         detail: None,
+        bot: None,
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Window {
+    pub start: Option<crate::model::DeskStartingMessage>,
     pub items: Vec<DeskItem>,
     pub more: bool,
     pub newer: bool,
@@ -496,38 +514,67 @@ impl ThreadBody {
     /// bytes are read by a lock holder. A failed part occupies its own
     /// position, so the next turn of the page can pass it either way.
     pub(crate) fn history_part(&self, dir: Option<&Path>, number: u64) -> Cow<'_, [DeskItem]> {
+        match self.history_part_within(dir, number, u64::MAX) {
+            Within::Read { value, .. } => value,
+            _ => Cow::Owned(vec![gap(GAP_TOP - number)]),
+        }
+    }
+
+    /// [`Self::history_part`] while it takes no more than `allowed` bytes,
+    /// from disk or looked through in memory, with a part that cannot be
+    /// read said as one.
+    pub(crate) fn history_part_within(
+        &self,
+        dir: Option<&Path>,
+        number: u64,
+        allowed: u64,
+    ) -> Within<Cow<'_, [DeskItem]>> {
         let archive = &self.conversation.archive;
+        let held = |items| {
+            let bytes = text_bytes(items);
+            if bytes > allowed {
+                Within::Over
+            } else {
+                let value = Cow::Borrowed(items);
+                Within::Read { value, bytes }
+            }
+        };
         if number > archive.parts {
-            return Cow::Borrowed(&self.conversation.items[archive.pins.len()..]);
+            return held(&self.conversation.items[archive.pins.len()..]);
         }
         if let Some(&(id, _)) = archive.pins.iter().find(|&&(_, n)| n == number)
             && let Some(item) = self.conversation.items.iter().find(|item| item.id() == id)
         {
-            return Cow::Borrowed(std::slice::from_ref(item));
+            return held(std::slice::from_ref(item));
         }
         if let Some(part) = archive
             .pending
             .iter()
             .find(|p| p.number == number && p.saved.get().is_none())
         {
-            return Cow::Borrowed(&part.items);
+            return held(&part.items);
         }
         let thread = self.number;
-        let load = || {
-            let folder = folder(dir.ok_or("no history folder")?, thread, false)?;
-            let bytes = read_capped(&part_path(&folder, number), PART_BYTES)?
-                .ok_or("missing history part")?;
-            decode_part(&bytes, thread, number)
-        };
-        match load() {
-            Ok(items) => Cow::Owned(items),
-            Err(reason) => {
-                crate::diagnostic!(
-                    serde_json::json!({"component":"desk","kind":"desk.history_gap","thread":thread,"part":number,"reason":reason})
-                );
-                Cow::Owned(vec![gap(GAP_TOP - number)])
+        let folder = dir
+            .ok_or_else(|| "no history folder".to_owned())
+            .and_then(|dir| folder(dir, thread, false));
+        let read = match folder {
+            Ok(folder) => {
+                super::read_file_within(&part_path(&folder, number), PART_BYTES, allowed, |bytes| {
+                    decode_part(bytes, thread, number).map(Cow::Owned)
+                })
             }
-        }
+            Err(reason) => Within::Failed { reason, bytes: 0 },
+        };
+        let (reason, bytes) = match read {
+            Within::Missing => ("missing history part".to_owned(), 0),
+            Within::Failed { reason, bytes } => (reason, bytes),
+            read => return read,
+        };
+        crate::diagnostic!(
+            serde_json::json!({"component":"desk","kind":"desk.history_gap","thread":thread,"part":number,"reason":reason})
+        );
+        Within::Failed { reason, bytes }
     }
 
     /// Locate by id, walk by placement. A distant find returns a bounded
@@ -637,5 +684,142 @@ impl ThreadBody {
             out.items.reverse();
         }
         Ok(out)
+    }
+}
+
+fn starts_thread(item: &DeskItem) -> bool {
+    matches!(item, DeskItem::User { .. } | DeskItem::Reply { .. }) && !item.holds_only_its_end()
+}
+
+impl ThreadBody {
+    /// The same bounded snapshot serves recovery and unlocked reads of
+    /// older parts. Pending files are shared with the writer.
+    pub(crate) fn parts_only(&self) -> Self {
+        let live = &self.conversation;
+        ThreadBody {
+            number: self.number,
+            bot: self.bot.clone(),
+            head: self.head.clone(),
+            conversation: super::Conversation {
+                results: live.results.clone(),
+                summary: live.summary.clone(),
+                summary_retry: live.summary_retry.clone(),
+                generation: live.generation,
+                initial: live.initial.clone(),
+                next_id: live.next_id,
+                turns: live.turns,
+                dropped: live.dropped,
+                archive: live.archive.clone(),
+                items: live.items[..live.archive.pins.len()].to_vec(),
+            },
+            queued: Vec::new(),
+            settled_ask: self.settled_ask,
+            heard: Vec::new(),
+        }
+    }
+
+    /// Take just the needed live words. The caller resolves older cursors
+    /// and reads their parts after releasing the runtime lock.
+    pub(crate) fn initial(
+        &self,
+        through: Option<u64>,
+        check: bool,
+    ) -> impl FnOnce(Option<&Path>) -> Result<crate::desk::Initial, String> + use<> {
+        let mut carry = self.conversation.carry();
+        let tail = self.conversation.archive.parts + 1;
+        let items = self.history_part(None, tail);
+        let at = through.and_then(|id| items.iter().position(|item| item.id() == id));
+        let archived = through.is_some() && at.is_none();
+        let invalid = at.is_some_and(|at| !starts_thread(&items[at]));
+        let stopped =
+            !check && !archived && !carry.take(&items[..at.map_or(items.len(), |at| at + 1)]);
+        let older = (!stopped && tail > 1 && (archived || !check)).then(|| self.parts_only());
+        let number = self.number;
+        move |dir: Option<&Path>| {
+            if invalid {
+                return Err("item_not_found".into());
+            }
+            if let Some(body) = older {
+                let last = match through.filter(|_| archived) {
+                    Some(id) => body.location(dir, id)?,
+                    None => tail - 1,
+                };
+                for n in (1..=last).rev() {
+                    let part = body.history_part(dir, n);
+                    let mut slice = &part[..];
+                    if archived
+                        && n == last
+                        && let Some(id) = through
+                    {
+                        let at = slice
+                            .iter()
+                            .position(|item| item.id() == id && starts_thread(item))
+                            .ok_or("item_not_found")?;
+                        slice = &slice[..=at];
+                    }
+                    if check {
+                        break;
+                    }
+                    if !carry.take(slice) {
+                        break;
+                    }
+                    if n > 1 && n + 31 <= last {
+                        carry.cut = true;
+                        break;
+                    }
+                }
+            } else if archived {
+                return Err("item_not_found".into());
+            }
+            Ok(crate::desk::Initial {
+                start: through,
+                carried: carry.finish(number),
+            })
+        }
+    }
+
+    /// Read one placement, including when the post was edited on a host
+    /// that knows nothing about the conversation. A gap has no quotation.
+    pub(crate) fn starting_message(
+        &self,
+        dir: Option<&Path>,
+        id: u64,
+        bot: crate::model::DeskThreadOpener,
+    ) -> Option<crate::model::DeskStartingMessage> {
+        let part = self.history_part(dir, self.location(dir, id).ok()?);
+        let item = part.iter().find(|item| item.id() == id)?;
+        let (author, agent, at_unix_ms, text, mentions, attachments) = match item {
+            DeskItem::User {
+                author,
+                at_ms,
+                text,
+                mentions,
+                attachments,
+                ..
+            } => (
+                author.clone(),
+                None,
+                *at_ms,
+                text,
+                mentions.clone(),
+                attachments.clone(),
+            ),
+            DeskItem::Reply {
+                agent, at_ms, text, ..
+            } if !item.holds_only_its_end() => {
+                (bot, Some(*agent), *at_ms, text, Vec::new(), Vec::new())
+            }
+            _ => return None,
+        };
+        let end = text.floor_char_boundary(text.len().min(crate::desk::MAX_MESSAGE_BYTES));
+        Some(crate::model::DeskStartingMessage {
+            item: id,
+            author,
+            agent,
+            at_unix_ms,
+            text: text[..end].to_owned(),
+            mentions,
+            attachments,
+        })
     }
 }

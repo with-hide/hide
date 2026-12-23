@@ -22,7 +22,7 @@ const BACKGROUND_ONLY = {
   light: ['--terminal-white', '--terminal-bright-white'],
 };
 const SECONDARY_TEXT = ['--muted-foreground', '--subtle-foreground', '--status-seen'];
-const SURFACES = ['--background', '--sidebar', '--card', '--dialog'];
+const SURFACES = ['--pane-canvas', '--background', '--sidebar', '--card', '--dialog'];
 /** Text and the band it is drawn on, both of the doorbell's letter rows (docs/UI_BEHAVIOR.md). */
 const LETTER = ['--terminal-letter-text', '--terminal-letter-band'];
 
@@ -94,6 +94,7 @@ export function failures(tokens) {
 // [layer, the layer under it, Dark minimum, Light minimum]. Light separates its layers with shadows
 // as well as fills (DESIGN_GUIDE.md, Tokens at a glance), so its fills may sit closer together.
 const LAYER_STEPS = [
+  ['--background', '--pane-canvas', 1.04, 1.1],
   ['--sidebar', '--background', 1.04, 1.03],
   ['--card', '--background', 1.08, 1.04],
   ['--border', '--background', 1.2, 1.2],
@@ -154,6 +155,7 @@ export function layerFailures(tokens) {
       for (const [layer, under, dark, light] of LAYER_STEPS) {
         check(`${layer} on ${under}:`, at(layer), at(under), floor(dark, light));
       }
+      check('--pane-veil over --background:', over(tokens, '--pane-veil', mode, at('--background')), at('--background'), floor(1.05, 1.04));
       const selected = tokens['--opacity-selected-fill']?.value;
       const surfaces = FILL_SURFACES.map(name => [name, at(name)]);
       if (selected !== undefined) {

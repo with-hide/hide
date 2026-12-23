@@ -1,6 +1,6 @@
 # Terminal lines, links and image attachments
 
-- Code: `web/src/terminals.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
+- Code: `web/src/terminals.ts`, `web/src/lastScreens.ts`, `web/src/composedText.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ### Input while a device is offline
@@ -9,17 +9,34 @@ The existing device-canvas band (`panes.workspace.stale`) and offline pane mark 
 The band says “{{device}} is not connected. Showing the last state it reported; nothing is sent until it reconnects.” in English and “{{device}}에 연결되어 있지 않아요. 마지막으로 받은 상태를 보여 주고 있고, 다시 연결될 때까지 아무것도 보내지 않아요.” in Korean.
 A pane already shown as offline accepts no new key, text paste, clipboard or file drop at the page, before reading or staging files, so those actions create no downstream hold or second refusal notice.
 The three desktop key sources share one typed entrance; a creation request uses the local core's new pane rather than the old terminal that still holds focus.
-Input accepted before the page learned of the disconnect, including a key waiting behind an IME composition or a clipboard read, keeps its original target and order and receives the downstream outcome even if the terminal is disposed.
-The composed text goes first, followed in typed order by every waiting input, whether xterm sends an ordinary key or the shell sends a chord, paste or typed text; xterm's composition commit stays direct, and the followers share the existing one-task hold.
+Input accepted before the page learned of the disconnect, including a clipboard read still under way, keeps its original target and order and receives the downstream outcome even if the terminal is disposed.
+The composed text goes first, followed in typed order by every other input, whether xterm sends an ordinary key or the shell sends a chord, paste or typed text; none is held.
 A new local pane's creation request accepts text even while the old device pane still holds browser focus and is offline.
 The link-drop window and command input still require the node's existing holds and refusals.
 The phone retains its existing offline input error because it does not show this device-canvas band.
+
+### Coming back to a terminal
+
+A terminal the operator comes back to shows the screen it was left on at once, never a blank one first, and then what its program shows now.
+The last five tabs shown stay live behind the others; a terminal left longer ago, or on a connected device, is drawn from the last screen the window kept of it until the terminal answers.
+That screen has no cursor, its links do not light up, nothing on it can be selected or pressed, and what is typed meanwhile goes to the program.
+A terminal whose size changed since it was left starts empty as a new one does, since its rows would stand elsewhere, and so does one that ended, was replaced, or is on a device that is not connected.
+The window keeps the last 32 such screens in memory only and never writes one to a file; how it does so is in [ADR 0048](../adr/0048-web-panes-tabs-attach.md#panes-tabs-and-the-attach-window-in-the-web-shell).
+
+### Text an input method composes
+
+A syllable still being composed is never lost: it reaches the pane it was typed in, once, before the keyboard leaves that pane and before any input of the next one.
+That holds for a press on another tab, split, project or the bot's room, for a shortcut that moves the keyboard, for a window that loses it, and for a terminal taken off the screen, with every language an input method composes; what is sent is the text as it stands, as a text field would keep it.
+A syllable begun before ⌘T goes to the pane it was typed in and one begun after it to the new tab, and a pane that closes takes its unfinished syllable with it.
+`web/src/composedText.ts` sends all composed text, each composition once: one task after it ends, or sooner, before a key, a paste, a press in the terminal or the loss of the keyboard.
+xterm's own read of it is replaced, since it comes a task later: on a busy page the textarea was already empty after a press elsewhere, and syllables typed fast were read twice, or only the last of several before an Enter.
+macOS ends a composition a few milliseconds before a press reaches the page, and before Ctrl+Tab does; the first ⌘K or ⌘T only ends it, and a window that loses the keyboard ends none and gets no late text from the input method when it comes back.
 
 ### Text an input method changes outside a composition
 
 A key an input method takes with no composition open (keyCode 229) reaches the program as the keys that make its change: a DEL, the byte Backspace sends, for each character it took away, then the characters it wrote.
 Right after an input source switch the macOS Korean input method commits the first jamo on its own and replaces it with the syllable on the next key, so `ㄹ` then `로` reaches the program as `ㄹ`, DEL, `로`, never the line typed so far again (with-hide/hide issue 3788).
-`web/src/inputMethodEdits.ts` takes such a key from xterm, whose own read of it sent the whole hidden textarea when a change was not an addition; a composition stays xterm's to send, with what a key adds right after it.
+`web/src/inputMethodEdits.ts` takes such a key from xterm, whose own read of it sent the whole hidden textarea when a change was not an addition; a composition is `web/src/composedText.ts`'s to send, with what a key adds right after it.
 
 ### The doorbell's lines in a terminal
 
@@ -58,7 +75,7 @@ In an agent's pane a URL the agent marked as a link (OSC 8, as Claude Code and C
 A URL the agent did not mark (one inside a code block, say) still joins the next row's first token at the last column, because an agent's screen breaks its own long lines with line breaks and a URL cut there would open only its first row.
 A drag copy reads the same ends: a row the link or the pane says ended keeps its line break, and a URL the agent broke is copied whole.
 Under the pointer a link is underlined and the pointer becomes a hand; a click on it is the link's and never reaches the program, and a drag across it selects its text and opens nothing.
-Where a pressed link opens is this one rule for every link Hide draws, a terminal's, a conversation's, an issue's body's, a pull request's body's, a turn card's answer's, a mission report's and a file chip's alike, decided in one place (`linkWhere` in `web/src/linkOpen.ts`), with each surface reporting only what was pressed and whether the modifier was held (operator decision 2026-12-04); the phone, which has no browser display, leaves every link to its own browser.
+Where a pressed link opens is this one rule for every link Hide draws, a terminal's, a conversation's, an issue's body's, a pull request's body's, a turn card's answer's, a mission report's and a file chip's alike, decided in one place (`linkWhere` in `web/src/linkOpen.ts`), with each surface reporting only what was pressed and whether the modifier was held (operator decision 2026-12-04); the phone, which has no browser display, leaves every link to its own browser, and Hide & Peek's small window, which has none either, every link and file to the system, as ⌘-click does ([ask-window/page.md](ask-window/page.md#the-small-window)).
 A mail address (`mailto:`) no View shows, so any click on it, with or without the modifier and under either Opening choice, hands it to the system's mail app; the desktop host hands the system a web or a mail address and nothing else (`desktop/src/main/externalLink.ts`).
 In a read-only text (a conversation, an issue, a report) a link is a link to a screen reader, named by its words, which its activation opens; it is not a tab stop, since a focusable link takes the press that starts a drag-selection of the words around it.
 With Settings › General › Opening set to `기본 브라우저` a web address swaps the two: a plain click hands it to the default browser and ⌘-click (Ctrl off macOS) opens it in Hide as below; files and folders keep the rule as written ([settings.md](settings.md), General).
@@ -86,16 +103,16 @@ While the Overview is on screen the pane that printed the path brings its Worksp
 The tab lasts as long as the operator keeps it: it survives a reload of the window and a restart of the app, and it is gone after hided restarts, when a click opens it again.
 Past 64 outside files open at once the tab seen longest ago falls asleep, keeping its name and place, and showing it opens the file again from where it was; a file gone since says `파일이 없어요. 옮겼거나 지웠을 수 있어요.` with Close, and one that changed into something Hide does not show says so with Close ([Asleep and awake](../browser-displays/file-boundary.md#outside-pages)).
 Another window, a browser tab of the web shell, the phone, or a window on another machine, opens no outside file: a click there goes to the operating system as before, and the tab another window opened shows dimmed with its name and the hint that only the window that opened it shows it, never its contents or its path.
-A clicked file stays so in another computer's screen of this machine too, an HTML page's included; only an outside file an agent of this machine opened itself (`hide file open`, `hide browser open`) shows there, read from this machine through the window that granted it ([BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md#a-page-in-another-computers-screen), Its outside files).
+A clicked file stays so in another computer's screen of this machine too, an HTML page's included; only an outside file an agent of this machine opened itself (`hide file open`, `hide browser open`) shows there and on the phone, read from this machine whether its window is open or not ([BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md#a-page-in-another-computers-screen), Its outside files).
 A program, an application bundle and an installer are only revealed; audio, a folder, a file over 256 MiB and any other binary go to the operating system on a plain click, as does a click when no outside file can fall asleep for it.
 An agent on the core's machine opens the same tab with `hide file open <path>` (an HTML file as a page, `--source` for its text) or `hide browser open <path>` (an HTML file as a page): it lands in the active View area of the agent's own checkout as that agent's open, waits in Needs You as 볼 것 until the operator looks at it, and `hide view list` and `hide view show` show it as `external` with who opened it and nothing of the file.
-What a click hands the operating system the agent is refused instead, with a reason and its next step (`file_missing`, `file_unavailable`, `unsupported_kind`, `not_html`, `outside_files_full`, `outside_file_no_window` without a desktop window); an agent on a connected device is refused `outside_file_on_device` and copies the file into its checkout.
+What a click hands the operating system the agent is refused instead, with a reason and its next step (`file_missing`, `file_unavailable`, `unsupported_kind`, `not_html`, `outside_files_full`, `outside_file_no_window` with neither a desktop window nor a paired phone); an agent on a connected device is refused `outside_file_on_device` and copies the file into its checkout.
 `outside_files_full` also shows the operator a notice in the window naming the file, since only closing an outside tab helps.
 The operating system opens only a plain document (text, source, a PDF, an image, audio or video) or a folder whose name has no extension; anything else, such as a script, a program, a spreadsheet, an application bundle or an installer, is revealed in Finder, never opened.
 A program's OSC 8 link takes the same routes with no confirmation dialog: `file://` and `vscode://file/` addresses are paths, any other scheme is not opened, and a refused link goes to the diagnostic log.
 A pane on an SSH device, and a page outside the desktop app, links URLs only, because its paths name files this Mac cannot check.
 A path with a space in it is a link only where the program marks it (OSC 8), since plain text gives no way to tell where it ends.
-Web owner: `web/src/terminalLinks.ts` (detection), `web/src/terminalLinkProvider.ts` (the check and the routes), `web/src/terminals.ts` (pointer-to-cell lookup), `web/src/PaneRelations.tsx` (target-specific menu), `web/src/actions.ts` (`openLink`, `openTerminalPath`), `web/src/editor/lineRequest.ts` (the line), `web/src/externalFiles.ts` and `web/src/ExternalDisplay.tsx` (an outside file's tab); desktop owner: `desktop/src/main/localPath.ts`, `desktop/src/main/externalFiles.ts`; daemon owner for an agent's open: `hided/src/outside_open.rs`; core owner: `hide-core/src/runtime/view_areas.rs` (`external_open`, `external_grants`) and `hide-core/src/runtime/workspace_control.rs` (`open_external`).
+Web owner: `web/src/terminalLinks.ts` (detection), `web/src/terminalLinkProvider.ts` (the check and the routes), `web/src/terminals.ts` (pointer-to-cell lookup), `web/src/PaneRelations.tsx` (target-specific menu), `web/src/actions.ts` (`openLink`, `openTerminalPath`), `web/src/editor/lineRequest.ts` (the line), `web/src/externalFiles.ts` and `web/src/ExternalDisplay.tsx` (an outside file's tab); desktop owner: `desktop/src/main/localPath.ts`, `desktop/src/main/externalFiles.ts`; daemon owner for an agent's open: `hided/src/outside_open.rs`, and for reading its file for a phone or another computer's screen: `hided/src/outside_files.rs`; core owner: `hide-core/src/runtime/view_areas.rs` (`external_open`, `external_grants`) and `hide-core/src/runtime/workspace_control.rs` (`open_external`).
 
 ## Terminal image attachment boundary
 
@@ -112,8 +129,9 @@ Paste captures PNG or TIFF clipboard images at the same ingress; pasted text goe
 The core reserves the original pane and connection generation before asynchronous image preparation, file validation, or transfer, so later focus changes cannot redirect the attachment.
 Clipboard images are normalized into private PNG files off the input thread, while the core owns transfer state, held input, retry, and cancellation.
 Local files keep their original paths after validation; a device's attachments are staged through that device's link and insert only the resulting device paths.
-Each path is a paste of its own, shell-quoted and followed by a space, and the complete drop is enqueued once in file order; a program that turned bracketed paste on gets each path in its own paste frame, any other gets the quoted text as typed.
-Spaces and apostrophes survive; shell expansion characters are escaped, and paths containing control characters, symlinks, directories, and special files are refused with an actionable notice.
+Each path is a paste of its own, quoted (`typed_path` in `hide-shell/src/quote.rs`) and followed by a space, and the complete drop is enqueued once in file order; a program that turned bracketed paste on gets each path in its own paste frame, any other gets the quoted text as typed.
+Spaces and apostrophes survive, and nothing in a name runs: a path from `/` has its shell expansion characters escaped, and a Windows path, this machine's or a device's, is typed as it is in double quotes, or in single quotes when it holds a `$`, a backtick or a typographic quote, which PowerShell and Git Bash read inside double ones (with-hide/hide#4376).
+Paths containing control characters, symlinks, directories, and special files are refused with an actionable notice.
 Nothing performs automatic Enter or replaces existing prompt text.
 One transfer is admitted at a time, capped in file count and size; clipboard decoding is also capped by megapixels.
 The original terminal's later input is held up to a fixed size, then explicitly refused rather than growing the queue or silently submitting an incomplete prompt.

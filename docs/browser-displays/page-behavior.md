@@ -91,7 +91,7 @@ A page the operator opens (a terminal link's URL or HTML file, Open in Browser, 
 A View area's New tab sends no name, since its address field takes the keyboard as it mounts, and neither does a page's own new tab, which leaves the keyboard with the page that asked.
 The host focuses only a visible page in its already-focused candidate window; it never brings a window forward for this command.
 Cycle menu items are immediate command clicks without accelerators, so one physical key cannot also dispatch a menu selection.
-The keyboard area has a strong tab accent and a content boundary outside the native slot; other selected tabs remain readable, with no page blur or recurring capture for focus styling.
+Keyboard ownership follows the depth rule outside [Focus mode](../ui-behavior/areas.md#focus-mode): because the native Chromium view is composited over its DOM slot, when another pane or View area holds the keyboard the View area wears `--pane-veil` across its DOM chrome (the page toolbar above the slot) while the live native page itself stays unfiltered, uncaptured, and square at its bottom corners (no page blur or recurring capture for focus styling); the veiled toolbar and unveiled active pane mark keyboard ownership, and when the native page holds the keyboard its toolbar stays unveiled while terminal panes and other View areas wear `--pane-veil`. In Focus mode, neither the paired pane nor its View areas wear a veil, whichever holds the keyboard.
 
 ## Page keys
 

@@ -1,5 +1,6 @@
+import { quietPause } from "./autoCard";
 import { StatusMark } from "./components/status-mark";
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, ChartColumnIcon, CircleAlertIcon, ClockIcon, FolderOpenIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, RepeatIcon, SquareIcon, SunriseIcon, Trash2Icon, type LucideIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, ChartColumnIcon, CircleAlertIcon, FolderOpenIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, SquareIcon, SunriseIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { AgentMark } from "./AgentMark";
@@ -28,11 +29,12 @@ import { hostBridge } from "./host";
 import { useInterfaceTranslation } from "./i18n/client";
 import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
+import { AutomationThreadLine } from "./components/desk/auto-card";
 import { agentProps } from "./PaneGrid";
 import { PaneView } from "./PaneView";
 import { ViewAreas } from "./ViewAreas";
 import { workspaceViewOf } from "./workspace";
-import { catalogWorkspaces, type Automation, type AutomationRecord, type AutomationRun, type AutomationSpend, type AutomationsSection, type PaneRow, type SnapshotRest } from "./snapshot";
+import { catalogWorkspaces, type Automation, type AutomationMethod, type AutomationRecord, type AutomationRun, type AutomationSpend, type AutomationsSection, type PaneRow, type SnapshotRest } from "./snapshot";
 import { focusedPaneOf, useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -139,10 +141,10 @@ const LIST_GRID = "grid grid-cols-[repeat(auto-fill,minmax(var(--size-automation
 const EXAMPLE_ICONS = { report: ChartColumnIcon, briefing: SunriseIcon, ci: CircleAlertIcon } as const satisfies Record<AutomationExample, LucideIcon>;
 
 /**
- * The list (B2, B3, B38, mission-104 S-1): `↻ 반복 N`, the repeating
+ * The list (B2, B3, B38, mission-104 S-1): `반복 N`, the repeating
  * automations in the core's order as cards of the agent's logo, its name with
  * the unseen dot and ▶ to run it now, its next run over its schedule, its task
- * in two lines, and its last results beside its folder; then `◷ 한 번 N`, the
+ * in two lines, and its last results beside its folder; then `한 번 N`, the
  * once automations still waiting, nearest first, each card's largest line its
  * date; then `▸ 끝난 한 번짜리 N개`, folded, the done ones one row each. A
  * group with nothing in it is not drawn; a paused card is dimmed. With none,
@@ -197,15 +199,13 @@ function Table({ section, actions }: { section: AutomationsSection; actions: Act
   );
 }
 
-/** One group of the list under its mark, name and count: `↻ 반복 3`, `◷ 한 번 2` in the once colour (S-1). */
+/** One group of the list under its name and count: `반복 3`, `한 번 2` in the once colour (S-1). */
 function Group({ kind, count, children }: { kind: "repeating" | "once"; count: number; children: ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const Icon = kind === "once" ? ClockIcon : RepeatIcon;
   const name = t(kind === "once" ? "automationScreen.group.once" : "automationScreen.group.repeating");
   return (
     <section className="flex min-w-0 flex-col gap-sm" aria-label={name} data-automation-group={kind} data-automation-group-count={count}>
       <h2 className={cn("flex items-center gap-xs text-caption font-semibold", kind === "once" ? "text-automation-once" : "text-muted-foreground")}>
-        <Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
         <span>{name}</span>
         <span className="tabular-nums">{count}</span>
       </h2>
@@ -277,7 +277,7 @@ function Empty() {
                   <span className="truncate text-body font-medium text-foreground">{name}</span>
                   <span className="line-clamp-2 break-keep text-caption text-muted-foreground">{t(EXAMPLE_WORDS[key].task)}</span>
                 </span>
-                <span className="flex shrink-0 items-center gap-xxs text-caption text-subtle-foreground"><RepeatIcon aria-hidden="true" className="size-(--size-icon-sm)" />{scheduleText(AUTOMATION_EXAMPLES[key], language, t)}</span>
+                <span className="shrink-0 text-caption text-subtle-foreground">{scheduleText(AUTOMATION_EXAMPLES[key], language, t)}</span>
               </RowButton>
             );
           })}
@@ -290,7 +290,7 @@ function Empty() {
 
 /**
  * One automation's card (B3): the logo, the name with ▶, the next run as its largest line over the schedule, then the task; a
- * repeating one ends with its newest results and its folder. A once one still waiting (S-1) reads its own date over `◷ 한 번` in
+ * repeating one ends with its newest results and its folder. A once one still waiting (S-1) reads its own date over `한 번` in
  * the once colour, and has no results yet to show.
  */
 function AutomationCard({ automation, actions }: { automation: Automation; actions: Actions }) {
@@ -300,12 +300,12 @@ function AutomationCard({ automation, actions }: { automation: Automation; actio
   const once = isOnce(automation);
   const runner = useRunner(automation);
   // A bot automation rests while Hide Bot is off, dimmed with that one word (PRD bot-automation D-17).
-  const resting = automation.paused?.reason === "operator" || runner?.off === true;
+  const resting = (automation.paused !== undefined && automation.paused !== null && quietPause(automation.paused.reason)) || runner?.off === true;
   return (
     <div className={cn("relative flex min-w-0 flex-col gap-sm rounded-lg border border-border bg-card p-md", resting && "opacity-(--opacity-dimmed)")} data-automation-runner={runner ? "bot" : "agent"} data-automation-row={automation.id} data-automation-row-once={once ? "true" : undefined} data-automation-row-paused={automation.paused ? automation.paused.reason : undefined}>
       <RowOverlayButton className="rounded-lg" aria-label={t("automationScreen.open", { name: automation.name })} onClick={() => actions.openAutomation(automation.id)} data-automation-open={automation.id} />
       <span className="pointer-events-none relative flex min-w-0 items-center gap-xs">
-        {runner ? <RunnerFace runner={runner} /> : <AgentLogo agent={automation.agent.kind} label={agent} />}
+        {runner ? <RunnerFace runner={runner} /> : <AgentLogo agent={automation.agent.kind} />}
         <span className="min-w-0 truncate text-body font-semibold text-foreground" title={automation.name}>{automation.name}</span>
         {runner?.off ? <Badge data-automation-state="bot-off">{t("automationScreen.botOff")}</Badge> : null}
         {automation.unseen > 0 ? <span role="img" aria-label={t("automationScreen.unseen")} className="size-(--size-tab-status-dot) shrink-0 rounded-full bg-primary" data-automation-unseen={automation.unseen} /> : null}
@@ -315,10 +315,7 @@ function AutomationCard({ automation, actions }: { automation: Automation; actio
       <span className="pointer-events-none relative flex min-w-0 flex-col gap-xxs">
         <span className="sr-only">{t("automationScreen.col.next")}</span>
         <NextTime automation={automation} words={words} large />
-        <span className={cn("flex min-w-0 items-center gap-xs text-caption", once ? "text-automation-once" : "text-subtle-foreground")}>
-          {once ? <ClockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" /> : <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />}
-          <span className="min-w-0 truncate">{scheduleText(automation.reads_as, words.language, t)}</span>
-        </span>
+        <span className={cn("min-w-0 truncate text-caption", once ? "text-automation-once" : "text-subtle-foreground")}>{scheduleText(automation.reads_as, words.language, t)}</span>
       </span>
       <span className="pointer-events-none relative line-clamp-2 break-words text-caption text-muted-foreground" title={automation.task}>{automation.task}</span>
       {once ? null : <span className="pointer-events-none relative mt-auto flex min-w-0 items-center gap-sm border-t border-border pt-sm text-caption text-subtle-foreground">
@@ -346,7 +343,8 @@ function StateBadge({ automation }: { automation: Automation }) {
     );
   }
   if (!automation.paused) return null;
-  if (automation.paused.reason === "operator") return <Badge data-automation-state="paused"><PauseIcon aria-hidden="true" />{t("automation.next.paused")}</Badge>;
+  // Stopped by the operator, or because its thread was deleted: quiet, nothing for anyone to fix (`quietPause`).
+  if (quietPause(automation.paused.reason)) return <Badge data-automation-state="paused"><PauseIcon aria-hidden="true" />{automation.paused.reason === "operator" ? t("automation.next.paused") : pauseReasonText(automation.paused.reason, t)}</Badge>;
   return <Badge variant="outline" className="text-destructive" data-automation-state="stopped">{pauseReasonText(automation.paused.reason, t)}</Badge>;
 }
 
@@ -382,7 +380,7 @@ const RECENT_MARKS = 5;
 
 /**
  * The newest results as marks, oldest first (✓ ✗ – ■, ● while one goes), then the newest one's words (B3). A bot automation's
- * mark is its thread's state and opens that thread in its bot's room (`actions`); a thread no longer kept dims and opens nothing
+ * mark is how that run ended and opens its thread in its bot's room (`actions`); a thread no longer kept dims and opens nothing
  * (PRD bot-automation B13).
  */
 function RecentRuns({ automation, words, actions = null }: { automation: Automation; words: Words; actions?: Actions | null }) {
@@ -570,22 +568,20 @@ function Facts({ automation, actions, place }: { automation: Automation; actions
       {/* Narrow: one column that scrolls as a whole (name, facts, the task cut short, runs). Wide: the runs in the left column and the facts with the task in the fixed right one, each scrolling on its own (operator choice 2026-12-02). */}
       <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto px-lg pb-lg missions-split:grid missions-split:grid-cols-[minmax(0,1fr)_var(--size-mission-list)] missions-split:grid-rows-[auto_minmax(0,1fr)] missions-split:gap-x-lg missions-split:overflow-hidden" data-automation-detail-body="true">
         <div className="flex min-w-0 shrink-0 items-start gap-md missions-split:col-start-1 missions-split:row-start-1" data-automation-detail-head="true">
-          <span className="flex pt-xxs">{runner ? <RunnerFace runner={runner} /> : <AgentLogo agent={automation.agent.kind} label={agentProductName(automation.agent.kind)} />}</span>
+          <span className="flex pt-xxs">{runner ? <RunnerFace runner={runner} /> : <AgentLogo agent={automation.agent.kind} />}</span>
           <div className="flex min-w-0 flex-1 flex-col gap-xs">
             <h1 className="flex min-w-0 items-center gap-xs">
               <span className="min-w-0 truncate text-headline font-semibold text-foreground" title={automation.name}>{automation.name}</span>
               <StateBadge automation={automation} />
             </h1>
             {automation.recent_spend ? <p className="text-caption tabular-nums text-muted-foreground" data-automation-recent-spend={automation.recent_spend.runs}>{recentSpendText(automation.recent_spend, words.language, t)}</p> : null}
+            {automation.bot && automation.thread ? <ThreadLineOf automation={automation} thread={automation.thread} actions={actions} /> : null}
           </div>
         </div>
         <div className="flex min-w-0 shrink-0 flex-col gap-lg missions-split:col-start-2 missions-split:row-span-2 missions-split:row-start-1 missions-split:min-h-0 missions-split:shrink missions-split:overflow-hidden" data-automation-detail-side="true">
           <dl className="grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border missions-split:grid-cols-1" data-automation-facts="true">
             <Fact label={t("automationScreen.detail.schedule")}>
-              <span className="flex min-w-0 items-center gap-xs">
-                {isOnce(automation) ? <ClockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-automation-once" /> : <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />}
-                <span className="truncate">{scheduleWithDate(automation.reads_as, words.language, t)}</span>
-              </span>
+              <span className="min-w-0 truncate">{scheduleWithDate(automation.reads_as, words.language, t)}</span>
             </Fact>
             <Fact label={t("automationScreen.detail.next")}><NextTime automation={automation} words={words} /></Fact>
             {runner ? (
@@ -612,6 +608,7 @@ function Facts({ automation, actions, place }: { automation: Automation; actions
             ) : null}
           </dl>
           <TaskBox task={automation.task} />
+          {automation.bot && automation.method ? <MethodBox method={automation.method} /> : null}
         </div>
         <section className="flex min-w-0 flex-col gap-xs missions-split:col-start-1 missions-split:row-start-2 missions-split:min-h-0" aria-label={t("automationScreen.detail.runs")}>
           <h2 className="flex shrink-0 items-center gap-xs text-subhead font-semibold text-foreground">
@@ -662,6 +659,28 @@ function TaskBox({ task }: { task: string }) {
   );
 }
 
+/**
+ * A bot automation's check method under its 지침 (round-3 decision 26): the line its card's 확인 shows, its steps, and when a
+ * run counts as 못 봄, as the card's 자세히 opens them.
+ */
+function MethodBox({ method }: { method: AutomationMethod }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <section className="flex min-w-0 shrink-0 flex-col gap-xs" aria-label={t("automationScreen.form.method")} data-automation-method="true">
+      <h2 className="text-micro text-muted-foreground">{t("automationScreen.form.method")}</h2>
+      <div className="flex min-w-0 flex-col gap-xxs rounded-lg border border-border px-md py-sm text-body text-subtle-foreground">
+        <p className="min-w-0 break-keep text-foreground">{method.line}</p>
+        {method.steps && method.steps.length > 0 ? (
+          <ol className="flex min-w-0 list-decimal flex-col gap-xxs pl-lg text-caption">
+            {method.steps.map((step, index) => <li key={index} className="min-w-0 whitespace-pre-wrap">{step}</li>)}
+          </ol>
+        ) : null}
+        {method.miss ? <p className="min-w-0 text-caption" data-automation-method-miss="true"><span className="font-semibold text-foreground">{t("autoCard.miss")}</span> · {method.miss}</p> : null}
+      </div>
+    </section>
+  );
+}
+
 /** One fact of the detail's card: its quiet name over its value. */
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -698,6 +717,17 @@ function Runs({ automation, actions, words }: { automation: Automation; actions:
   );
 }
 
+/** A bot automation's line to its one thread (round-3, automation and thread both ways), its replies and time from the row the window holds. */
+function ThreadLineOf({ automation, thread, actions }: { automation: Automation; thread: NonNullable<Automation["thread"]>; actions: Actions }) {
+  const zone = useShellStore((s) => s.automations?.zone);
+  const row = useShellStore((s) => s.deskThreads?.rows.find((one) => one.number === thread.number) ?? s.deskThreads?.live_rows.find((one) => one.number === thread.number) ?? null);
+  return (
+    <div className="min-w-0 pt-xs" data-automation-thread-line={automation.id}>
+      <AutomationThreadLine thread={thread.number} row={row} zone={zone} onOpen={() => actions.openDeskThread(thread.number, thread.bot)} />
+    </div>
+  );
+}
+
 function recordWhen(record: AutomationRecord): number | null {
   if (record.kind === "run") return record.due_unix_ms ?? record.started_at_unix_ms;
   return lineTime(record);
@@ -727,7 +757,8 @@ function RunRow({ automation, record, actions, words }: { automation: Automation
   const thread = automation.bot ? shown.thread : undefined;
   if (record.kind !== "run" || (automation.bot && thread === undefined)) return <div className={cn("flex min-w-0 items-center gap-md px-md py-sm", shown.gone && "opacity-(--opacity-dimmed)")} {...data}>{body}</div>;
   // The run's view opens a finished run's conversation again as it arrives (B17).
-  const open = () => (thread !== undefined ? actions.openDeskThread(thread, shown.bot) : actions.openAutomation(automation.id, record.number));
+  // A run opens its thread at its own message (round-3, automation and thread both ways).
+  const open = () => (thread !== undefined ? actions.openDeskThread(thread, shown.bot, shown.item !== undefined ? { item: shown.item, exact: true } : {}) : actions.openAutomation(automation.id, record.number));
   const label = thread !== undefined ? t("automationScreen.run.openThread", { thread }) : t("automationScreen.run.open", { when: whenWords ?? "" });
   return (
     <div className="relative flex min-w-0" {...data}>

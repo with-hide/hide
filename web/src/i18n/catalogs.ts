@@ -17,6 +17,7 @@ import { mobileAutomationsCatalogs, mobileAutomationsEnglish } from "./resources
 import { mobileBotsCatalogs, mobileBotsEnglish } from "./resources/mobileBots";
 import { missionScreenCatalogs, missionScreenEnglish } from "./resources/missionScreen";
 import { automationWordsCatalogs, automationWordsEnglish } from "./resources/automationWords";
+import { autoCardCatalogs, autoCardEnglish } from "./resources/autoCard";
 import { whatsNewScenesCatalogs, whatsNewScenesEnglish } from "./resources/whatsNewScenes";
 import { automationScreenCatalogs, automationScreenEnglish } from "./resources/automationScreen";
 import { kindsCatalogs, kindsEnglish } from "./resources/kinds";
@@ -24,9 +25,12 @@ import { plansCatalogs, plansEnglish } from "./resources/plans";
 import { conversationCatalogs, conversationEnglish } from "./resources/conversation";
 import { deskCatalogs, deskEnglish } from "./resources/desk";
 import { deskBotsCatalogs, deskBotsEnglish } from "./resources/deskBots";
+import { botTalkCatalogs, botTalkEnglish } from "./resources/botTalk";
+import { deviceBotCatalogs, deviceBotEnglish } from "./resources/deviceBot";
 import { archiveCatalogs, archiveEnglish } from "./resources/archive";
 import { boardCatalogs, boardEnglish } from "./resources/board";
 import { cleanupCatalogs, cleanupEnglish } from "./resources/cleanup";
+import { voiceCatalogs, voiceEnglish } from "./resources/voice";
 import { commonCatalogs, commonEnglish } from "./resources/common";
 import { agentPresentationCatalogs, agentPresentationEnglish } from "./resources/agentPresentation";
 import { devicesCatalogs, devicesEnglish } from "./resources/devices";
@@ -55,6 +59,7 @@ import { editorSearchCatalogs, editorSearchEnglish } from "./resources/editorSea
 import { shellCatalogs, shellEnglish } from "./resources/shell";
 import { issuesCatalogs, issuesEnglish } from "./resources/issues";
 import { mobileCatalogs, mobileEnglish } from "./resources/mobile";
+import { mobileUsageCatalogs, mobileUsageEnglish } from "./resources/mobileUsage";
 import { mobileSetupCatalogs, mobileSetupEnglish } from "./resources/mobileSetup";
 import { externalToolsCatalogs, externalToolsEnglish } from "./resources/externalTools";
 import { askCatalogs, askEnglish } from "./resources/ask";
@@ -102,12 +107,15 @@ export const english = {
   ...mobileBotsEnglish,
   ...missionScreenEnglish,
   ...automationWordsEnglish,
+  ...autoCardEnglish,
   ...whatsNewScenesEnglish,
   ...automationScreenEnglish,
   ...plansEnglish,
   ...kindsEnglish,
   ...deskEnglish,
   ...deskBotsEnglish,
+  ...botTalkEnglish,
+  ...deviceBotEnglish,
   ...conversationEnglish,
   ...archiveEnglish,
   ...shellEnglish,
@@ -128,6 +136,7 @@ export const english = {
   ...settingsEnglish,
   ...usageEnglish,
   ...cleanupEnglish,
+  ...voiceEnglish,
   ...devicesEnglish,
   ...kitReasonsEnglish,
   ...issueReasonsEnglish,
@@ -139,6 +148,7 @@ export const english = {
   ...removalReasonsEnglish,
   ...diffReasonsEnglish,
   ...wakeReasonsEnglish,
+  ...mobileUsageEnglish,
   ...mobileSetupEnglish,
   ...externalToolsEnglish,
   ...askEnglish,
@@ -193,12 +203,15 @@ export const catalogs = {
     ...mobileBotsCatalogs.ko,
     ...missionScreenCatalogs.ko,
     ...automationWordsCatalogs.ko,
+    ...autoCardCatalogs.ko,
     ...whatsNewScenesCatalogs.ko,
     ...automationScreenCatalogs.ko,
     ...plansCatalogs.ko,
     ...kindsCatalogs.ko,
     ...deskCatalogs.ko,
     ...deskBotsCatalogs.ko,
+    ...botTalkCatalogs.ko,
+    ...deviceBotCatalogs.ko,
     ...conversationCatalogs.ko,
     ...archiveCatalogs.ko,
     ...shellCatalogs.ko,
@@ -219,6 +232,7 @@ export const catalogs = {
     ...settingsCatalogs.ko,
     ...usageCatalogs.ko,
     ...cleanupCatalogs.ko,
+    ...voiceCatalogs.ko,
     ...devicesCatalogs.ko,
     ...kitReasonsCatalogs.ko,
     ...issueReasonsCatalogs.ko,
@@ -230,6 +244,7 @@ export const catalogs = {
     ...removalReasonsCatalogs.ko,
     ...diffReasonsCatalogs.ko,
     ...wakeReasonsCatalogs.ko,
+    ...mobileUsageCatalogs.ko,
     ...mobileSetupCatalogs.ko,
     ...externalToolsCatalogs.ko,
     ...askCatalogs.ko,
@@ -279,12 +294,15 @@ export const catalogs = {
     ...mobileBotsCatalogs["zh-CN"],
     ...missionScreenCatalogs["zh-CN"],
     ...automationWordsCatalogs["zh-CN"],
+    ...autoCardCatalogs["zh-CN"],
     ...whatsNewScenesCatalogs["zh-CN"],
     ...automationScreenCatalogs["zh-CN"],
     ...plansCatalogs["zh-CN"],
     ...kindsCatalogs["zh-CN"],
     ...deskCatalogs["zh-CN"],
     ...deskBotsCatalogs["zh-CN"],
+    ...botTalkCatalogs["zh-CN"],
+    ...deviceBotCatalogs["zh-CN"],
     ...conversationCatalogs["zh-CN"],
     ...archiveCatalogs["zh-CN"],
     ...shellCatalogs["zh-CN"],
@@ -305,6 +323,7 @@ export const catalogs = {
     ...settingsCatalogs["zh-CN"],
     ...usageCatalogs["zh-CN"],
     ...cleanupCatalogs["zh-CN"],
+    ...voiceCatalogs["zh-CN"],
     ...devicesCatalogs["zh-CN"],
     ...kitReasonsCatalogs["zh-CN"],
     ...issueReasonsCatalogs["zh-CN"],
@@ -316,6 +335,7 @@ export const catalogs = {
     ...removalReasonsCatalogs["zh-CN"],
     ...diffReasonsCatalogs["zh-CN"],
     ...wakeReasonsCatalogs["zh-CN"],
+    ...mobileUsageCatalogs["zh-CN"],
     ...mobileSetupCatalogs["zh-CN"],
     ...externalToolsCatalogs["zh-CN"],
     ...askCatalogs["zh-CN"],
@@ -365,12 +385,15 @@ export const catalogs = {
     ...mobileBotsCatalogs.ja,
     ...missionScreenCatalogs.ja,
     ...automationWordsCatalogs.ja,
+    ...autoCardCatalogs.ja,
     ...whatsNewScenesCatalogs.ja,
     ...automationScreenCatalogs.ja,
     ...plansCatalogs.ja,
     ...kindsCatalogs.ja,
     ...deskCatalogs.ja,
     ...deskBotsCatalogs.ja,
+    ...botTalkCatalogs.ja,
+    ...deviceBotCatalogs.ja,
     ...conversationCatalogs.ja,
     ...archiveCatalogs.ja,
     ...shellCatalogs.ja,
@@ -391,6 +414,7 @@ export const catalogs = {
     ...settingsCatalogs.ja,
     ...usageCatalogs.ja,
     ...cleanupCatalogs.ja,
+    ...voiceCatalogs.ja,
     ...devicesCatalogs.ja,
     ...kitReasonsCatalogs.ja,
     ...issueReasonsCatalogs.ja,
@@ -402,6 +426,7 @@ export const catalogs = {
     ...removalReasonsCatalogs.ja,
     ...diffReasonsCatalogs.ja,
     ...wakeReasonsCatalogs.ja,
+    ...mobileUsageCatalogs.ja,
     ...mobileSetupCatalogs.ja,
     ...externalToolsCatalogs.ja,
     ...askCatalogs.ja,

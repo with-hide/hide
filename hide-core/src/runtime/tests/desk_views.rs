@@ -659,6 +659,56 @@ fn a_watched_panes_open_calls_an_open_lane_and_keeps_the_explorer() {
     );
 }
 
+/// With no screen attached nobody sees a tray, whatever pane was in front
+/// when the last window closed: that pane's agent's open adds its tab behind
+/// the one in front, leaves the lane as it was and waits to be looked at, so
+/// the next window finds what it left and one more tab.
+#[test]
+fn an_open_with_no_screen_attached_moves_nothing_the_next_window_shows() {
+    let (mut runtime, checkout, directory) = setup("no-screen-open");
+    open(&mut runtime, &checkout, &directory, "a.md");
+    view_event(&mut runtime, serde_json::json!({"open": true}));
+    runtime.sync_workspace_view();
+    let called = runtime
+        .snapshot
+        .workspace_view
+        .as_ref()
+        .unwrap()
+        .lane_called;
+    let active = runtime.snapshot.editor.active_tab_id.clone();
+    runtime.ui_attached = false;
+    control_file(&mut runtime, "w-order:t1:p", &directory, "b.md", "alone");
+    let outside = control(
+        &mut runtime,
+        "w-order:t1:p",
+        Action::OpenExternal {
+            grant: "a1".repeat(16),
+            name: "mockup.html".into(),
+            kind: crate::view_layout::ExternalKind::Html,
+        },
+        "alone-outside",
+    );
+    control(
+        &mut runtime,
+        "w-order:t1:p",
+        Action::Select {
+            view_id: outside.view_id.clone(),
+            expected_browser_area: None,
+        },
+        "alone-select",
+    );
+
+    runtime.ui_attached = true;
+    runtime.sync_workspace_view();
+    let view = runtime.snapshot.workspace_view.as_ref().unwrap();
+    assert_eq!(view.layout.display_count, 3, "the new tabs are there");
+    assert_eq!(fronts(&runtime, &directory), ["a.md"]);
+    assert_eq!(runtime.snapshot.editor.active_tab_id, active);
+    assert!(view.open);
+    assert_eq!(view.lane_called, called, "nothing calls the lane");
+    assert!(unseen(&runtime, &directory, "b.md"));
+}
+
 /// B1, B2: on the Workspace in front only the agent in the pane the operator
 /// watches puts its open on the desk, in front. Another pane of the
 /// operator's own tab puts its View on no desk. A shell bound only to the
@@ -2601,6 +2651,57 @@ fn choosing_another_pane_of_a_paired_tab_keeps_one_owner_on_both_sides() {
     );
 }
 
+/// Focus mode shows the pane's View the operator last had in front, else
+/// its newest: on entering, on entering again after leaving, and on coming
+/// back to the pane from another, as ⌘E's fold already does (operator
+/// decision 2026-12-19, replacing D-49's unseen first).
+#[test]
+fn focus_mode_shows_the_view_the_operator_last_had_in_front() {
+    let (mut runtime, _checkout, directory) = setup("pair-last-seen");
+    engine_splits_first_tab(&mut runtime, &directory);
+    control_file(&mut runtime, "w-order:t1:p", &directory, "a.md", "a");
+    control_file(&mut runtime, "w-order:t1:p", &directory, "b.md", "b");
+    control_file(&mut runtime, "w-order:t1:q", &directory, "c.md", "c");
+    pair_event(&mut runtime, Some("w-order:t1:p"));
+    assert_eq!(
+        fronts(&runtime, &directory),
+        ["a.md"],
+        "the one last in front"
+    );
+
+    // The operator looks at the newer b.md, then back at a.md: both are
+    // looked at, and a.md is the one they last had in front.
+    for name in ["b.md", "a.md"] {
+        let id = display_id(&runtime, &directory, name);
+        view_act(
+            &mut runtime,
+            &directory,
+            serde_json::json!({"action": "focus", "display_id": id}),
+        );
+    }
+    assert_eq!(fronts(&runtime, &directory), ["a.md"]);
+
+    pair_event(&mut runtime, None);
+    pair_event(&mut runtime, Some("w-order:t1:p"));
+    assert_eq!(
+        fronts(&runtime, &directory),
+        ["a.md"],
+        "entering again: what the operator last had in front, not the newest"
+    );
+
+    runtime.dispatch_json(&operator_focus_event("w-order:t1:q"));
+    runtime.sync_workspace_view();
+    assert_eq!(fronts(&runtime, &directory), ["c.md"]);
+    runtime.dispatch_json(&operator_focus_event("w-order:t1:p"));
+    runtime.sync_workspace_view();
+    assert_eq!(drawn_pair(&runtime), Some(paired(TABS[0], "w-order:t1:p")));
+    assert_eq!(
+        fronts(&runtime, &directory),
+        ["a.md"],
+        "coming back to the pane: the same"
+    );
+}
+
 fn front_pair(runtime: &Runtime) -> crate::model::PairViewSnapshot {
     runtime
         .snapshot
@@ -2752,7 +2853,7 @@ fn leaving_focus_mode_on_a_device_unzooms_its_tab() {
 /// The device `studio` in front, with one Agent tab of two panes and no
 /// agent, each pane on its own terminal: the runtime, the Workspace's key,
 /// the tab and the two panes.
-fn device_tab(name: &str) -> (Runtime, (String, String), String, [String; 2]) {
+pub(super) fn device_tab(name: &str) -> (Runtime, (String, String), String, [String; 2]) {
     let (mut runtime, _checkout_id, _directory) = setup(name);
     let device = "studio";
     let tab = crate::address::scoped_id(device, crate::address::Kind::Tab, "t1");
@@ -3821,6 +3922,7 @@ fn runs_in_panes(runtime: &mut Runtime, runs: &[(&str, u64)]) {
                 session: None,
             },
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

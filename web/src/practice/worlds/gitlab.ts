@@ -1,6 +1,6 @@
-// Flow 10's world: two invented projects, one whose remote is on GitHub and one
-// on gitlab.com, each with an agent at work. The core read both, so the
-// sidebar's PR list holds GitHub's pull request beside the gitlab.com
+// Flow 8's world: two invented projects, one whose remote is on GitHub and one
+// on gitlab.com, each with an agent at work. The core read both, so Overview's
+// PR tab holds GitHub's pull request beside the gitlab.com
 // project's merge requests, each project's checkout names the host that read
 // it (`GithubStatus.host`), and each pull request carries the reference its
 // host made (`ChangeRequestRef`). The world answers the sidebar's lists and a
@@ -41,8 +41,6 @@ export const MR_CARD = `[data-pr-card="${MR_NUMBER}"][data-pr-card-project="${GI
 /** What the world can change: the two desks, which list the sidebar shows, and the cards open on the desk. */
 export type GitlabModel = { desk: DeskModel; other: DeskModel; lens: SidebarLens; detail: DetailItem[] };
 
-/** Whether the sidebar shows its PR list. */
-export const showsPrs = (model: GitlabModel) => model.lens === "prs";
 /** Whether the merge request's card is the one in front of the desk. */
 export const showsMr = (model: GitlabModel) => {
   const top = model.detail.at(-1);
@@ -149,7 +147,7 @@ function apply(model: GitlabModel, event: CoreEvent): GitlabModel | null {
       const lens = (p.lens as SidebarLens | undefined) ?? nextSidebarLens(model.lens);
       return lens === model.lens ? null : { ...model, lens };
     }
-    // ⇧⌘R and the 이슈 없는 PR line: the sidebar turns to the list it names.
+    // Narrowing the sidebar's 태스크 list to one project turns the sidebar to it.
     case "sidebar_project_set": {
       const lens = p.lens as SidebarLens | undefined;
       return !lens || lens === model.lens ? null : { ...model, lens };

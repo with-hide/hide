@@ -15,9 +15,11 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notification, powerMonitor, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage } from "electron";
 import { DebUpdater, MacUpdater, NsisUpdater, RpmUpdater } from "electron-updater";
 import { CHECK_UPDATES_COMMAND, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND, type AppNotesRow, type AskHotkeyStatus, type ExternalGrant } from "../../../web/src/host";
-import { keySystemOf, pageKeepsKeyboard, systemRegistry } from "../../../web/src/shortcuts";
+import { keySystemOf, pageKeepsKeyboard, systemRegistry, type Chord } from "../../../web/src/shortcuts";
+import { shellCheckAllowed, shellRequestAllowed } from "./pagePermissions";
+import { readAskChord } from "./ask/hotkey";
 import type { MenuCommand } from "./menu";
-import { APP_NOTES_CHANNEL, APP_NOTES_FORGET_CHANNEL, APP_NOTES_LIST_CHANNEL, ASK_HOTKEY_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
+import { APP_NOTES_CHANNEL, APP_NOTES_FORGET_CHANNEL, APP_NOTES_LIST_CHANNEL, ASK_HOTKEY_CHANNEL, ASK_HOTKEY_CHOOSE_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_CONTINUE_CHANNEL, ASK_HOTKEY_PAUSE_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, LIVE_SPEECH_CHANNELS, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
 import { ComputerUse } from "./computerUse";
 import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { RemoteScreens, type Daemon } from "./remoteScreens";
@@ -54,8 +56,8 @@ import { redact } from "../../../web/src/redact";
 import { ChildRunner, executableFile, type ChildResult } from "./spawn";
 import { fallbackScreen, fallbackScript, statusPageFile } from "./statusPage";
 import { MIN_SIZE, readWindowState, restoreBounds, windowStatePath, writeWindowState } from "./windowState";
-import { openRoute, probe, probeRequest } from "./localPath";
-import { ExternalFiles, agentOpen, clickedRoute, outsideFilesStore } from "./externalFiles";
+import { openRoute, probe, probeRequest, type Probed } from "./localPath";
+import { ExternalFiles, agentOpen, clickedRoute, outsideFilesStore, parseHandedOver } from "./externalFiles";
 import { WAKE_TIMEOUT_MS, wakeRequest, type WakeCause } from "./hideAiWake";
 import { inBackground } from "./inBackground";
 import { revealTarget } from "./reveal";
@@ -66,6 +68,7 @@ import { frameOptions, hidesTitleBar, windowChrome } from "./windowChrome";
 import type { FirewallAnswer, FirewallState } from "../../../web/src/host";
 import { allowFirewall, firewallState } from "./firewall";
 import { NOTIFICATION_SETTINGS_URL, NotificationPermissionReader } from "./notificationPermission";
+import { LiveSpeechHost, bindLiveSpeechChannels, locateLiveSpeechHelper } from "./liveSpeech";
 import { fromPage, toPage, WirePathError } from "./wirePath";
 import { EndedAsks } from "./ask/physical/endedAsks";
 import { WhatsNew, whatsNewIo } from "./whatsNew";
@@ -90,7 +93,6 @@ const HEALTH_TIMEOUT_MS = 1_500;
 const LOST_AFTER_MISSES = 2;
 const LOST_POLL_MS = 3_000;
 const STATUS_PAGE = statusPageFile(__dirname);
-const CLIPBOARD_PERMISSIONS = new Set(["clipboard-read", "clipboard-sanitized-write"]);
 
 export type HostState =
   | { kind: "connecting" }
@@ -193,11 +195,16 @@ export class DesktopHost {
   private browserControlAttempted = -1;
   /** One registration transaction at a time, with one attempt per attach transition. */
   private browserControlFlight: Promise<void> | null = null;
+  /** Settled once the gateway answers its address, or could not start. */
+  private browserControlStarted: Promise<void> = Promise.resolve();
+  /** A takeover of hided's outside files under way for a tab's grant this window does not know, shared by every such tab. */
+  private takeover: Promise<void> | null = null;
   private browserControlShutdown: Promise<void> | null = null;
   private browserControlClosed = false;
   /** Shown agent notifications, kept so their click still reaches the shell. */
   private readonly notifications = new KeptNotifications<Notification>();
   private readonly permission: NotificationPermissionReader;
+  private readonly liveSpeech: LiveSpeechHost;
   /** Notification clicks, held until the shell reports its count, which it does once it holds a live snapshot to open them in. */
   private readonly clicks = new ClickGate();
   /** Ask with a hotkey's Open Hide, held as a click is until the shell holds a live snapshot. */
@@ -226,6 +233,12 @@ export class DesktopHost {
       (grants) => this.toShell(EXTERNAL_FORGOT_CHANNEL, grants),
     );
     this.permission = new NotificationPermissionReader(process.platform, path.dirname(process.execPath), log, () => Notification.isSupported());
+    this.liveSpeech = new LiveSpeechHost({
+      platform: process.platform,
+      helperPath: locateLiveSpeechHelper({ packaged: app.isPackaged, executableDir: path.dirname(process.execPath), distDir: __dirname }),
+      noPrompt: showInactive,
+      log,
+    });
     this.editor = new Editor(
       log,
       () => ({
@@ -270,6 +283,7 @@ export class DesktopHost {
     this.listenEditor();
     this.listenPractice();
     this.listenWake();
+    bindLiveSpeechChannels(LIVE_SPEECH_CHANNELS, (event) => (this.fromShell(event) ? event.sender : null), this.liveSpeech);
     ipcMain.on(COMPUTER_USE_GET_CHANNEL, (event: IpcMainEvent) => {
       if (this.fromShell(event)) event.sender.send(COMPUTER_USE_CHANNEL, this.computerUse.current());
     });
@@ -325,6 +339,7 @@ export class DesktopHost {
     this.computerUse.stop();
     this.runner.stop();
     this.permission.stop();
+    this.liveSpeech.stop();
     this.editor.stop();
     this.updates?.stop();
     this.externals.flush();
@@ -449,7 +464,7 @@ export class DesktopHost {
     const storage = RemoteStorage.at(app.getPath("userData"), this.log, (partition) => this.browsers?.closeRemotePartition(partition), (device, key) => this.browsers?.remoteRetry(device, key));
     const remote = new RemoteScreens({
       window: () => this.window, daemon: () => this.remoteDaemon(), registry: () => this.registry, bindings: () => this.bindings, background: __HIDE_BACKGROUND__, language: () => this.language.language, log: this.log,
-      browsers: () => this.browsers, egress, storage, openExternal: (url) => this.openExternal(url),
+      browsers: () => this.browsers, egress, storage, openExternal: (url) => this.openExternal(url), liveSpeech: this.liveSpeech,
     });
     this.remote = remote;
     remote.listen();
@@ -819,11 +834,57 @@ export class DesktopHost {
     };
   }
 
-  /** Ask with a hotkey's switch for this window's page (Settings › Labs): its status asked for once and told on each change (`tell`), and the operator's choice. Only the shell on the daemon origin is heard or told. */
-  serveAskHotkey(status: () => AskHotkeyStatus | null, set: (on: boolean) => void): { tell: (status: AskHotkeyStatus) => void } {
+  /**
+   * Ask with a hotkey's switch for this window's page (Settings › Labs): its status asked for once and told on each change (`tell`), and the
+   * operator's choice of on or off and of chord (`choose`, null for the default; `readAskChord` takes only a chord's shape, and the switch checks
+   * it), and `pause` while the page records a chord. A pause ends when the page says so, and also when its window loses the keyboard, its page
+   * goes or loads again, or the window closes, so the chord never stays let go; and `continueIn`, a Hide & Peek conversation the page shows,
+   * continued in the small window. Only the shell on the daemon origin is heard or told.
+   */
+  serveAskHotkey(status: () => AskHotkeyStatus | null, set: (on: boolean) => void, choose: (chord: Chord | null) => void, pause: (paused: boolean) => void, continueIn: (thread: number) => void = () => undefined): { tell: (status: AskHotkeyStatus) => void } {
+    ipcMain.on(ASK_HOTKEY_CONTINUE_CHANNEL, (event: IpcMainEvent, thread: unknown) => {
+      if (this.fromShell(event) && Number.isSafeInteger(thread) && (thread as number) > 0) continueIn(thread as number);
+    });
+    let endPause: (() => void) | null = null;
+    ipcMain.on(ASK_HOTKEY_PAUSE_CHANNEL, (event: IpcMainEvent, paused: unknown) => {
+      if (!this.fromShell(event) || typeof paused !== "boolean") return;
+      if (!paused) {
+        endPause?.();
+        return;
+      }
+      if (endPause) return;
+      const page = event.sender;
+      const window = BrowserWindow.fromWebContents(page);
+      const end = () => {
+        if (endPause !== end) return;
+        endPause = null;
+        window?.removeListener("blur", end);
+        window?.removeListener("closed", end);
+        page.removeListener("destroyed", end);
+        page.removeListener("did-start-navigation", end);
+        page.removeListener("render-process-gone", end);
+        pause(false);
+      };
+      endPause = end;
+      window?.once("blur", end);
+      window?.once("closed", end);
+      page.once("destroyed", end);
+      page.once("did-start-navigation", end);
+      page.once("render-process-gone", end);
+      pause(true);
+    });
     ipcMain.handle(ASK_HOTKEY_GET_CHANNEL, (event: IpcMainInvokeEvent) => (this.fromShell(event) ? status() : null));
     ipcMain.on(ASK_HOTKEY_SET_CHANNEL, (event: IpcMainEvent, on: unknown) => {
       if (this.fromShell(event) && typeof on === "boolean") set(on);
+    });
+    ipcMain.on(ASK_HOTKEY_CHOOSE_CHANNEL, (event: IpcMainEvent, chord: unknown) => {
+      if (!this.fromShell(event)) return;
+      if (chord === null) choose(null);
+      else {
+        const read = readAskChord(chord);
+        if (read) choose(read);
+        else this.log.event("ask.hotkey_choice_refused", { reason: "not a chord" });
+      }
     });
     return {
       tell: (now) => {
@@ -977,26 +1038,36 @@ export class DesktopHost {
         this.log.event("probe_paths.refused", { reason: "sender" });
         return [];
       }
-      const paths = probeRequest(reported);
-      if (paths === null) {
-        this.log.event("probe_paths.refused", { reason: "paths" });
-        return [];
-      }
-      return probe(paths);
+      return this.probeLocalPaths(reported);
     });
     ipcMain.on(OPEN_PATH_CHANNEL, (event: IpcMainEvent, reported: unknown) => {
       if (!this.fromShell(event)) {
         this.log.event("open_path.refused", { reason: "sender" });
         return;
       }
-      const target = fromPage(reported);
-      if (target === null) {
-        this.log.event("open_path.refused", { reason: "path" });
-        return;
-      }
-      this.openWithSystem(target);
+      this.openLocalPath(reported);
     });
     this.listenExternalFiles();
+  }
+
+  /** Which of the paths a page named exist on this computer and what they are, for a page whose sender was checked: this window's, or the small ask window's. */
+  probeLocalPaths(reported: unknown): Promise<Probed[]> {
+    const paths = probeRequest(reported);
+    if (paths === null) {
+      this.log.event("probe_paths.refused", { reason: "paths" });
+      return Promise.resolve([]);
+    }
+    return probe(paths);
+  }
+
+  /** A path a page named handed to the system (`openWithSystem`), for a page whose sender was checked: this window's, or the small ask window's. */
+  openLocalPath(reported: unknown): void {
+    const target = fromPage(reported);
+    if (target === null) {
+      this.log.event("open_path.refused", { reason: "path" });
+      return;
+    }
+    this.openWithSystem(target);
   }
 
   /** Hands `target` (a physical path) to the system: its default application, or the file manager when opening would run it. */
@@ -1028,7 +1099,9 @@ export class DesktopHost {
    * this window, or hands it to the system as `OPEN_PATH_CHANNEL` does when it
    * is not one a viewer shows or the grants are full; a read gives a granted
    * file's bytes; a describe gives a tab's badge its path; live lists the
-   * grants for the core. Only this window's shell is heard; the log names
+   * grants for the core, once this window has taken over the ones hided made
+   * while none was open, and so does a describe of a grant it does not know,
+   * a tab drawn before that. Only this window's shell is heard; the log names
    * grants and kinds, never paths (`externalFiles.ts`).
    */
   private listenExternalFiles(): void {
@@ -1062,8 +1135,9 @@ export class DesktopHost {
       if (!this.fromShell(event) || typeof id !== "string") return { failure: "refused" };
       return this.externals.read(id);
     });
-    ipcMain.handle(EXTERNAL_DESCRIBE_CHANNEL, (event: IpcMainInvokeEvent, id: unknown) => {
+    ipcMain.handle(EXTERNAL_DESCRIBE_CHANNEL, async (event: IpcMainInvokeEvent, id: unknown) => {
       if (!this.fromShell(event) || typeof id !== "string") return null;
+      if (!this.externals.get(id)) await (this.takeover ??= this.takeOutsideFiles().finally(() => { this.takeover = null; }));
       const held = this.externals.get(id);
       if (!held) return null;
       try {
@@ -1076,7 +1150,11 @@ export class DesktopHost {
       if (!this.fromShell(event) || typeof id !== "string") return { failure: "gone" };
       return this.externals.wake(id);
     });
-    ipcMain.handle(EXTERNAL_LIVE_CHANNEL, (event: IpcMainInvokeEvent) => (this.fromShell(event) ? this.externals.live() : []));
+    ipcMain.handle(EXTERNAL_LIVE_CHANNEL, async (event: IpcMainInvokeEvent) => {
+      if (!this.fromShell(event)) return [];
+      await this.takeOutsideFiles();
+      return this.externals.live();
+    });
   }
 
   /** Sends the shell the daemon serves a message of `channel`, while it is loaded. */
@@ -1437,7 +1515,7 @@ export class DesktopHost {
       log: (event, fields) => this.log.event(event, fields),
     });
     this.browserCdp = gateway;
-    void gateway.start().then((address) => {
+    this.browserControlStarted = gateway.start().then((address) => {
       if (this.quitting) { void gateway.close(); return; }
       this.browserControlAddress = address;
       this.syncBrowserControl();
@@ -1471,22 +1549,54 @@ export class DesktopHost {
       if (this.quitting || epoch !== this.browserControlEpoch || current.kind !== "attached") return;
       const credential = new URLSearchParams(new URL(current.url).hash.slice(1)).get("token");
       if (!credential) { this.log.event("browser.control_register_failed", { reason: "credential" }); return; }
-      try {
-        const response = await fetch(`${current.origin}/browser-control`, {
-          method: "POST", headers: { Authorization: `Bearer ${credential}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ owner_pid: process.pid, ...address }), signal: AbortSignal.timeout(3_000),
-        });
-        await response.arrayBuffer();
-        if (!response.ok) { this.log.event("browser.control_register_failed", { status: response.status }); return; }
-        this.browserControlRegistration = { daemon: current, credential };
-        void this.endedAsks.tell();
-        if (!this.quitting && epoch === this.browserControlEpoch) this.browserCdp?.setAvailable(true);
-        this.log.event("browser.control_registered", { owner_pid: process.pid });
-      } catch { this.log.event("browser.control_register_failed", { reason: "transport" }); }
+      if (!(await this.postBrowserControl({ daemon: current, credential }, address))) return;
+      this.browserControlRegistration = { daemon: current, credential };
+      void this.endedAsks.tell();
+      if (!this.quitting && epoch === this.browserControlEpoch) this.browserCdp?.setAvailable(true);
+      this.log.event("browser.control_registered", { owner_pid: process.pid });
     })().finally(() => {
       this.browserControlFlight = null;
       if (epoch !== this.browserControlEpoch) this.syncBrowserControl();
     });
+  }
+
+  /**
+   * Registers this window's gateway, or says the same registration again,
+   * which changes nothing there; answers what the daemon said, or null,
+   * logged, when it did not take it.
+   */
+  private async postBrowserControl(registration: { daemon: Attached; credential: string }, address: { endpoint: string; token: string }): Promise<{ answer: unknown } | null> {
+    try {
+      const response = await fetch(`${registration.daemon.origin}/browser-control`, {
+        method: "POST", headers: { Authorization: `Bearer ${registration.credential}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ owner_pid: process.pid, ...address }), signal: AbortSignal.timeout(3_000),
+      });
+      // An older daemon, and a node's, answers no body.
+      const answer: unknown = await response.json().catch(() => null);
+      if (!response.ok) { this.log.event("browser.control_register_failed", { status: response.status }); return null; }
+      return { answer };
+    } catch { this.log.event("browser.control_register_failed", { reason: "transport" }); return null; }
+  }
+
+  /**
+   * Takes over the outside files hided granted while no window was open
+   * (`ExternalFiles.adopt`), when the shell asks: it hears then which files
+   * are forgotten for them. The app may have registered long before its
+   * window came (macOS keeps it running with none), so the registration is
+   * said again, now that the window is attached and hided grants no more
+   * itself. It waits for the gateway to start and for every registration
+   * under way, one the attach moved past included, and registers afresh when
+   * the last one failed. A failure takes over nothing, and hided keeps those
+   * tabs open all the same.
+   */
+  private async takeOutsideFiles(): Promise<void> {
+    await this.browserControlStarted;
+    if (!this.browserControlRegistration && !this.browserControlFlight) this.browserControlChanged();
+    while (this.browserControlFlight) await this.browserControlFlight;
+    const registration = this.browserControlRegistration;
+    const address = this.browserControlAddress;
+    const said = registration && address ? await this.postBrowserControl(registration, address) : null;
+    if (said) this.externals.adopt(parseHandedOver(said.answer, fromPage));
   }
 
   /** Screen requests this host let go while it runs on: `hided` takes their questions off their threads (`ask/physical/endedAsks.ts`). */
@@ -1951,7 +2061,13 @@ export class DesktopHost {
     }
   }
 
-  private openExternal(url: string): void {
+  /** Shared on-device live-speech helper controller for Hide & Peek's small window (`index.ts`). */
+  liveSpeechHost(): LiveSpeechHost {
+    return this.liveSpeech;
+  }
+
+  /** A web or mail address handed to the system's default app, anything else refused (`externalLink`): a page's own link, and a link pressed in the small ask window. */
+  openExternal(url: string): void {
     const link = externalLink(url);
     if ("refused" in link) {
       this.log.event("link.refused", link.refused === "unparsable" ? { reason: "unparsable" } : { protocol: link.protocol });
@@ -1998,11 +2114,12 @@ export class DesktopHost {
   }
 
   private guardSession(): void {
+    // The daemon's page, the main window's and the small window's alike: its clipboard, and its microphone for dictation.
     session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
-      callback(this.isDaemonUrl(details.requestingUrl) && CLIPBOARD_PERMISSIONS.has(permission));
+      callback(this.isDaemonUrl(details.requestingUrl) && shellRequestAllowed(permission, details));
     });
-    session.defaultSession.setPermissionCheckHandler((_contents, permission, origin) => {
-      return origin === this.daemonOrigin() && CLIPBOARD_PERMISSIONS.has(permission);
+    session.defaultSession.setPermissionCheckHandler((_contents, permission, origin, details) => {
+      return origin === this.daemonOrigin() && shellCheckAllowed(permission, details);
     });
   }
 }

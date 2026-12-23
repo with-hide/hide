@@ -1,5 +1,6 @@
 //! The phone list's tree, order and folds. The phone only draws what this
-//! decides (PRD mobile-companion-ui D-01 to D-04): children stand under their
+//! decides (PRD mobile-companion-ui D-01 to D-04), but for 쉬는 중, which it
+//! draws open until its own operator folds it: children stand under their
 //! parent as the sidebar's tree stands them (`lineage::TREE_LEVELS`,
 //! `SIBLINGS_SHOWN`, `children_in_order`), and each top row stands in the
 //! group of the task the core holds it in, in the task's order and fold,

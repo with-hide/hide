@@ -25,6 +25,9 @@ pub(super) struct ProvisionalTab {
     // Opening an owner may create a workspace too. Its identity is learned
     // from the session, never guessed from the returned tab or pane id.
     pub(super) workspace_id: Option<String>,
+    /// The workspace as the project's opening read it, for a tab whose
+    /// workspace opened with it: a session read before then lists neither.
+    pub(super) opened: Option<crate::sidebar::SessionWorkspacePayload>,
     pub(super) tab_id: String,
     pub(super) pane_id: String,
     pub(super) cwd: String,
@@ -57,6 +60,42 @@ impl Runtime {
         {
             return;
         }
+        self.hold_created_tab(tab);
+        self.request_republish();
+    }
+
+    /// The first tab of a project just opened, whose `pane_id` the opening
+    /// made, as `session`, the opening's own read, lists it.
+    pub(super) fn opened_project_tab(
+        session: &SessionSnapshotPayload,
+        pane_id: &str,
+    ) -> Option<ProvisionalTab> {
+        let layout = session
+            .layouts
+            .iter()
+            .find(|layout| layout.panes.iter().any(|pane| pane.pane_id == pane_id))?;
+        let workspace = session
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.workspace_id == layout.workspace_id)?;
+        let tab = session
+            .tabs
+            .iter()
+            .find(|tab| tab.tab_id == layout.tab_id)?;
+        Some(ProvisionalTab {
+            workspace_id: Some(layout.workspace_id.clone()),
+            opened: Some(workspace.clone()),
+            tab_id: layout.tab_id.clone(),
+            pane_id: pane_id.to_owned(),
+            cwd: Self::pane_cwd(session, pane_id)?,
+            label: tab.label.clone(),
+            timing_id: None,
+            recorded_at_unix_ms: unix_milliseconds(),
+        })
+    }
+
+    /// Keeps `tab` over each session that does not list it yet.
+    pub(super) fn hold_created_tab(&mut self, tab: ProvisionalTab) {
         if self.provisional_tabs.len() >= PROVISIONAL_TAB_LIMIT {
             let dropped = self.provisional_tabs.remove(0);
             crate::diagnostic!(serde_json::json!({
@@ -67,7 +106,6 @@ impl Runtime {
             }));
         }
         self.provisional_tabs.push(tab);
-        self.request_republish();
     }
 
     pub(super) fn created_pane_awaits_layout(&self, pane_id: &str, checkout: &str) -> bool {
@@ -187,6 +225,14 @@ impl Runtime {
             let Some(workspace_id) = tab.workspace_id else {
                 continue;
             };
+            if let Some(opened) = tab.opened
+                && !payload
+                    .workspaces
+                    .iter()
+                    .any(|row| row.workspace_id == workspace_id)
+            {
+                payload.workspaces.push(opened);
+            }
             if !payload.tabs.iter().any(|row| row.tab_id == tab.tab_id) {
                 let number = payload
                     .tabs
@@ -232,7 +278,7 @@ impl Runtime {
                     terminal_id: None,
                     failed_terminal_id: None,
                     foreground_process: None,
-                    shell_foreground: false,
+                    no_agent: None,
                     pane_id: tab.pane_id.clone(),
                     tokens: Default::default(),
                     cwd: Some(tab.cwd.clone()),
@@ -354,7 +400,7 @@ impl Runtime {
                     terminal_id: None,
                     failed_terminal_id: None,
                     foreground_process: None,
-                    shell_foreground: false,
+                    no_agent: None,
                     pane_id: created.clone(),
                     tokens: Default::default(),
                     cwd,

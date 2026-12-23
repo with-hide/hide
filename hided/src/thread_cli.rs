@@ -1,5 +1,5 @@
-//! `hide thread list|read|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
-//! Hide Bot 2 B18): Hide Bot's threads as the core answers them
+//! `hide thread list|search|read|open|stop|ask|answer|call` (PRD hide-bot-threads D-05, B40-B42; PRD
+//! Hide Bot 2 B18; PRD bot-to-bot-talk): Hide Bot's threads as the core answers them
 //! (`hide_core::DeskThreadCommand`), drawn as text for an agent to read or
 //! printed with `--json`. Both forms carry the same threads and items; a
 //! read that left earlier replies out says so and names the command that
@@ -16,8 +16,13 @@ use crate::env::Env;
 use crate::session_cli::{age, one_line};
 
 pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
+     hide thread search <words> [--bot <id|name>] [--device <device id>] [--cursor <cursor>] [--json]\n\
      hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
-     hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]";
+     hide thread open --brief <text> --intent <key> [--json]\n\
+     hide thread stop <n> [--json]\n\
+     hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--json]\n\
+     hide thread answer <#thread:item> [--json]\n\
+     hide thread call <bot> [--device <device id>] --body <text> --intent <key> [--thread <n>] [--expect <line>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct Cli {
@@ -38,12 +43,17 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 let value = args.next().filter(|value| text(value)).ok_or(USAGE)?;
                 offered.push(value.clone());
             }
-            name @ ("--limit" | "--before" | "--after" | "--pane" | "--device") => {
+            name @ ("--limit" | "--before" | "--after" | "--pane" | "--device" | "--brief"
+            | "--intent" | "--bot" | "--cursor" | "--body" | "--thread" | "--expect") => {
                 if options.iter().any(|(seen, _)| *seen == name) {
                     return Err(USAGE.to_owned());
                 }
                 let value = args.next().ok_or(USAGE)?;
-                if matches!(name, "--pane" | "--device") && !text(value) {
+                if matches!(
+                    name,
+                    "--pane" | "--device" | "--intent" | "--bot" | "--cursor" | "--expect"
+                ) && !text(value)
+                {
                     return Err(USAGE.to_owned());
                 }
                 options.push((name, value.as_str()));
@@ -63,11 +73,58 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             && (offered.is_empty() || names.contains(&"--option"))
     };
     let command = match (verb, words.as_slice()) {
-        ("ask", [question]) if allowed(&["--option", "--pane"]) && !question.trim().is_empty() => {
+        ("open", []) if allowed(&["--brief", "--intent"]) => {
+            let command = DeskThreadCommand::Open {
+                brief: option("--brief").ok_or(USAGE)?.to_owned(),
+                intent: option("--intent").ok_or(USAGE)?.to_owned(),
+            };
+            if !command.valid() {
+                return Err(USAGE.to_owned());
+            }
+            command
+        }
+        ("call", [bot]) if allowed(&["--device", "--body", "--intent", "--thread", "--expect"]) => {
+            let command = DeskThreadCommand::Call {
+                device: option("--device").map(str::to_owned),
+                bot: (*bot).to_owned(),
+                body: option("--body").ok_or(USAGE)?.to_owned(),
+                intent: option("--intent").ok_or(USAGE)?.to_owned(),
+                thread: option("--thread")
+                    .map(|value| thread_number(value).ok_or(USAGE))
+                    .transpose()?,
+                expect: option("--expect").map(str::to_owned),
+            };
+            if !command.valid() {
+                return Err(USAGE.to_owned());
+            }
+            command
+        }
+        ("stop", [number]) if allowed(&[]) => DeskThreadCommand::Stop {
+            thread: thread_number(number).ok_or(USAGE)?,
+        },
+        ("ask", [question])
+            if allowed(&["--option", "--pane", "--thread"]) && !question.trim().is_empty() =>
+        {
             DeskThreadCommand::Ask {
                 question: (*question).to_owned(),
                 options: offered.clone(),
                 pane: option("--pane").map(str::to_owned),
+                thread: option("--thread")
+                    .map(|value| thread_number(value).ok_or(USAGE))
+                    .transpose()?,
+            }
+        }
+        ("answer", [question]) if allowed(&[]) => {
+            let (thread, rest) = question.split_once(':').ok_or(USAGE)?;
+            let (item, said) = match rest.split_once(':') {
+                Some((item, said)) => (item, Some(said)),
+                None => (rest, None),
+            };
+            let number = |word: &str| word.parse::<u64>().map_err(|_| USAGE.to_owned());
+            DeskThreadCommand::Answer {
+                thread: thread_number(thread).ok_or(USAGE)?,
+                item: number(item)?,
+                said: said.map(number).transpose()?,
             }
         }
         ("list", []) if allowed(&["--limit"]) => DeskThreadCommand::List {
@@ -76,6 +133,18 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 .transpose()?,
             bot: None,
         },
+        ("search", [words]) if allowed(&["--bot", "--device", "--cursor"]) => {
+            let command = DeskThreadCommand::Search {
+                words: (*words).to_owned(),
+                bot: option("--bot").map(str::to_owned),
+                device: option("--device").map(str::to_owned),
+                cursor: option("--cursor").map(str::to_owned),
+            };
+            if !command.valid() {
+                return Err(USAGE.to_owned());
+            }
+            command
+        }
         ("read", [number])
             if allowed(&["--before", "--after", "--device"])
                 && (option("--before").is_none() || option("--after").is_none()) =>
@@ -169,18 +238,25 @@ pub fn run_command(
     } else {
         print!(
             "{}",
-            draw(command, value, spelling, hide_core::links::now_ms())
+            draw(
+                command,
+                value,
+                spelling,
+                hide_core::links::now_ms(),
+                &jiff::tz::TimeZone::system()
+            )
         );
     }
     Ok(())
 }
 
-/// The answer to `command` as text.
+/// The answer to `command` as text, a search's times in `zone`.
 pub(crate) fn draw(
     command: &DeskThreadCommand,
     value: &Value,
     spelling: Spelling,
     now: u64,
+    zone: &jiff::tz::TimeZone,
 ) -> String {
     match command {
         DeskThreadCommand::List { bot, .. } => {
@@ -190,10 +266,26 @@ pub(crate) fn draw(
             };
             draw_list(&one_line(value), now, &more)
         }
+        DeskThreadCommand::Search { .. } => draw_search(&one_line(value), zone),
         DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now, spelling),
+        DeskThreadCommand::Open { .. } => format!("opened thread #{}\n", value["thread"]),
+        DeskThreadCommand::Stop { .. } => format!("stopped thread #{}\n", value["thread"]),
+        DeskThreadCommand::Call { bot, device, .. } => format!(
+            "called {bot}{} in thread #{} (talk {} of {}); end your turn, its answer comes back to you\n",
+            device
+                .as_ref()
+                .map_or_else(String::new, |device| format!(" on {device}")),
+            value["thread"],
+            value["call"],
+            value["total"]
+        ),
         DeskThreadCommand::Ask { .. } => format!(
             "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
             value["thread"]
+        ),
+        DeskThreadCommand::Answer { .. } => format!(
+            "passed the operator's own words to #{}:{}; say in a line that you did\n",
+            value["thread"], value["item"]
         ),
         DeskThreadCommand::Bots {} => draw_bots(&one_line(value)),
         DeskThreadCommand::Send { .. } | DeskThreadCommand::Reply { .. } => {
@@ -213,8 +305,9 @@ pub(crate) fn draw(
 
 /// The bots a connection may talk with, the default first.
 fn draw_bots(value: &Value) -> String {
-    let bots = value["bots"].as_array().cloned().unwrap_or_default();
-    if bots.is_empty() {
+    let list = |field: &str| value[field].as_array().cloned().unwrap_or_default();
+    let (bots, on_devices) = (list("bots"), list("device_bots"));
+    if bots.is_empty() && on_devices.is_empty() {
         return "no Hide Bot bots\n".to_owned();
     }
     let mut text = String::new();
@@ -227,6 +320,21 @@ fn draw_bots(value: &Value) -> String {
             bot["agent"].as_str().unwrap_or("no agent"),
         );
     }
+    // A bot of another device is called with that device beside its id.
+    for bot in &on_devices {
+        let _ = writeln!(
+            text,
+            "{} --device {} · {} on {}{}",
+            bot["id"].as_str().unwrap_or("-"),
+            bot["device_id"].as_str().unwrap_or("-"),
+            bot["name"].as_str().unwrap_or("-"),
+            bot["device"].as_str().unwrap_or("-"),
+            match bot["unreachable"].as_str() {
+                Some(why) => format!(" · {why}"),
+                None => String::new(),
+            },
+        );
+    }
     text
 }
 
@@ -236,17 +344,85 @@ pub fn next_action(code: &str) -> &'static str {
         "invalid_request" => {
             "Check hide thread arguments: --limit 1-100, a thread number above 0, a question of at most 2 KiB with at most 6 options of 200 bytes"
         }
+        "desk_search_bot" => {
+            "Name one bot with --bot from hide bot list. In a bot seat, omit --bot to search your own bot"
+        }
+        "desk_search_cursor" => {
+            "The search position is no longer valid. Repeat the search without --cursor"
+        }
+        "desk_conversation_only" => {
+            "Open work when the operator next writes in this bot's conversation, or stop work from there"
+        }
+        "intent_conflict" => "Choose a new --intent for a different task or turn",
+        "desk_talk_off" => {
+            "This room turned bots calling bots off: tell the operator in your own words instead"
+        }
+        "desk_talk_used_up" => {
+            "The talk used its count: sum up both views and ask the operator with hide thread ask"
+        }
+        "desk_talk_none" => {
+            "Call a bot while answering the operator's message, or while answering a call of the talk"
+        }
+        "desk_thread_two_bots" => {
+            "Two bots already take part there: ask in your room conversation for a new thread instead"
+        }
+        "desk_call_self" => "Call another bot's id from hide bot list, not your own",
+        "desk_call_third_device" => {
+            "This work came from another device: call a bot of that device or of this one, and say in your reply that a third device's bot is needed"
+        }
+        "machine_unavailable" => {
+            "That bot's device is not connected now, and nothing was counted: tell the operator, or go on without that bot"
+        }
+        "machine_not_permitted" => {
+            "This device may not open that one now: tell the operator, who connects devices in Settings"
+        }
+        "update_needed" => {
+            "The Hide on that device is too old to talk with bots of another: tell the operator to update it there"
+        }
+        "desk_queued_full" => {
+            "That bot has as many messages waiting as it may: go on without it, or call it again after its next reply"
+        }
+        "desk_ask_other_device" => {
+            "You work for a conversation on another device, and this question cannot stand there: its Hide is too old to show one, or it is about using this computer's screen. Write it in your reply"
+        }
+        "desk_bot_unknown" => "Pick a live bot's id from hide bot list",
+        "desk_bot_posts_full" => {
+            "Tell the operator four bot threads are waiting and try again after one starts"
+        }
+        "desk_posts_full" => {
+            "Tell the operator eight threads are waiting and try again when a seat opens"
+        }
+        "desk_thread_taken" => "Read the thread with hide thread read <n> to see its current work",
+        "desk_thread_unsaved" => "Check storage and retry the same intent",
         "desk_ask_not_bot" => {
             "Only a Hide Bot thread's agent asks with hide thread ask; a session asks its parent with hide letter send"
         }
         "desk_not_running" => "Your Hide Bot seat closed; the thread's next turn can ask",
         "desk_ask_unsaved" => {
-            "Hide could not keep your question on disk; ask it again with hide thread ask, and the new one takes its place"
+            "Hide could not keep your question on disk; ask it again with hide thread ask"
+        }
+        "desk_ask_full" => {
+            "The operator already has as many of your questions as the conversation holds: wait for an answer, or add this one to your reply"
+        }
+        "desk_answer_not_bot" => {
+            "Only a Hide Bot's main conversation passes the operator's words on with hide thread answer"
+        }
+        "desk_answer_no_words" => {
+            "There are no words to pass on: this turn answers no message of the operator's that could answer a question. Wait until they answer"
+        }
+        "desk_answer_on_card" => {
+            "That one takes no words: tell the operator to press it over their message box"
+        }
+        "desk_ask_not_waiting" => {
+            "That question no longer waits, so the operator's words did not go there: read its thread, and unless it was answered already, tell them so and which question stands there now"
         }
         "desk_pane_not_own" => "Name a pane of a session your thread started, or leave out --pane",
-        "thread_not_found" => "Run hide thread list for the threads there are",
+        "thread_not_found" => "Check the thread number or report that the source is unavailable",
         "item_not_found" => {
             "The thread no longer holds that item; read its newest page with hide thread read <n> and go on from an item it shows"
+        }
+        "desk_bots_unreadable" => {
+            "Hide cannot read the bot list. Check storage and the installed Hide version before retrying"
         }
         "desk_threads_unreadable" => "A newer Hide wrote Hide Bot's threads; update Hide",
         "thread_on_another_device" => {
@@ -287,7 +463,12 @@ fn draw_list(value: &Value, now: u64, more: &str) -> String {
     for row in &threads {
         let _ = writeln!(
             text,
-            "#{} {} · {} · {} · {} replies · {} sessions · {}  {}",
+            "{}{} {} · {} · {} · {} replies · {} sessions · {}  {}",
+            if row["source"] == "conversation" {
+                "conversation "
+            } else {
+                "#"
+            },
             row["number"],
             row["state"].as_str().unwrap_or("-"),
             opener(row).unwrap_or("-"),
@@ -308,6 +489,54 @@ fn draw_list(value: &Value, now: u64, more: &str) -> String {
     text
 }
 
+/// A search's page: each match with the wall time it was said, in `zone`,
+/// as an automation's times are written, so the agent can tell which
+/// decision is the newest and name its date (mission-163 fix ③).
+fn draw_search(page: &Value, zone: &jiff::tz::TimeZone) -> String {
+    let mut text = format!(
+        "bot {} · device {} · conversation and work threads\n",
+        page["bot"].as_str().unwrap_or_default(),
+        page["device_id"].as_str().unwrap_or_default()
+    );
+    if let Some(hits) = page["hits"].as_array() {
+        if hits.is_empty() {
+            text.push_str("No matches on this page.\n");
+        }
+        for hit in hits {
+            let _ = writeln!(
+                text,
+                "#{}:{} · {} · {}",
+                hit["thread"],
+                hit["item"],
+                hit["at_unix_ms"].as_u64().map_or_else(
+                    || "-".to_owned(),
+                    |at| hide_core::automations::local_minute(at, zone)
+                ),
+                hit["text"].as_str().unwrap_or_default()
+            );
+        }
+        if let Some((first, rest)) = hits.split_first()
+            && rest.iter().any(|hit| hit["thread"] != first["thread"])
+        {
+            text.push_str(
+                "Matches come from more than one thread: if their decisions differ, the newest confirmed one is the answer. Give it with its date and source, then the earlier one briefly with its date.\n",
+            );
+        }
+    }
+    if let Some(gaps) = page["unreadable"].as_array() {
+        for thread in gaps {
+            let _ = writeln!(text, "Partial search: unreadable history in #{thread}");
+        }
+    }
+    text.push_str(
+        "For what was decided or said before, read only earlier matches. Do not list threads or sessions. Report missing evidence and gaps. For any other question no match is no answer: read the project's files.\n",
+    );
+    if let Some(next) = page["next"].as_str() {
+        let _ = writeln!(text, "Continue the same search with --cursor {next}");
+    }
+    text
+}
+
 /// A thread's first post, then its replies oldest first, with a line for
 /// each session card, letter and question; the words the operator and Hide
 /// Bot wrote keep their lines.
@@ -324,25 +553,32 @@ fn draw_read(page: &Value, thread: u64, now: u64, spelling: Spelling) -> String 
     let row = one_line(&page["row"]);
     let _ = writeln!(
         text,
-        "#{thread} {} · {} · {}",
+        "{}{thread} {} · {} · {}",
+        if row["source"] == "conversation" {
+            "conversation "
+        } else {
+            "#"
+        },
         row["title"].as_str().unwrap_or_default(),
         row["agent"].as_str().unwrap_or("no agent yet"),
         row["state"].as_str().unwrap_or("-"),
     );
-    let head = &page["head"];
-    let _ = writeln!(
-        text,
-        "\n[{}] {} · {}",
-        head["item"],
-        author(&row, "opener"),
-        age(now, &head["at_unix_ms"])
-    );
-    words(
-        &mut text,
-        head["text"].as_str().unwrap_or_default(),
-        &head["mentions"],
-        post_files(head),
-    );
+    if row["source"] != "conversation" {
+        let head = &page["head"];
+        let _ = writeln!(
+            text,
+            "\n[{}] {} · {}",
+            head["item"],
+            author(&row, "opener"),
+            age(now, &head["at_unix_ms"])
+        );
+        words(
+            &mut text,
+            head["text"].as_str().unwrap_or_default(),
+            &head["mentions"],
+            post_files(head),
+        );
+    }
     if page["more"] == true
         && let Some(first) = page["items"].get(0).and_then(|item| item["id"].as_u64())
     {
@@ -613,6 +849,263 @@ mod tests {
     }
 
     #[test]
+    fn a_search_without_earlier_evidence_does_not_suggest_a_wider_list() {
+        let current = json!({"thread":1, "item":6, "at_unix_ms":4, "text":"보관 기간은?"});
+        for page in [
+            json!({"hits":[]}),
+            json!({"hits":[current]}),
+            json!({"hits":[], "unreadable":[7], "next":"7:9:1:2"}),
+        ] {
+            let text = draw_search(&page, &jiff::tz::TimeZone::UTC);
+            assert!(text.contains("Do not list threads or sessions"), "{text}");
+            assert!(text.contains("earlier matches"), "{text}");
+            // mission-181: a question about anything else is not over here.
+            assert!(
+                text.contains(
+                    "For any other question no match is no answer: read the project's files."
+                ),
+                "{text}"
+            );
+        }
+        let missing = next_action("thread_not_found");
+        assert!(!missing.contains("list"), "{missing}");
+        assert!(missing.contains("thread number"), "{missing}");
+    }
+
+    /// Mission-163 fix ③ (operator decision 2026-12-17): matches from
+    /// different threads that disagree are settled by the newest, which
+    /// the answer gives with its date, the earlier one following briefly.
+    #[test]
+    fn a_search_across_threads_answers_with_the_newest_and_dates_the_earlier() {
+        let hit = |n, i| json!({"thread":n, "item":i, "at_unix_ms":i, "text":"day"});
+        let mut page = json!({"bot":"hide", "device_id":"here", "hits":[hit(7, 2), hit(7, 3)]});
+        let utc = jiff::tz::TimeZone::UTC;
+        let advice = "the newest confirmed one is the answer";
+        assert!(!draw_search(&page, &utc).contains(advice));
+        page["hits"].as_array_mut().unwrap().push(hit(8, 1));
+        let text = draw_search(&page, &utc);
+        assert!(text.contains(advice), "{text}");
+        assert!(
+            text.contains("the earlier one briefly with its date"),
+            "{text}"
+        );
+        assert!(!text.contains("ask which applies"), "{text}");
+    }
+
+    #[test]
+    fn a_search_points_to_the_source_and_says_what_it_skipped_and_where_to_resume() {
+        assert!(next_action("desk_bots_unreadable").contains("bot list"));
+        let cli = parse(args(&["search", "결제", "--bot", "hide", "--cursor", "1:2:3:4"]).iter())
+            .unwrap();
+        // 2026-12-16 00:30 UTC is 09:30 that day in Seoul.
+        let page = json!({"bot":"hide", "device_id":"here",
+            "hits":[{"thread":7, "item":5, "at_unix_ms":1_797_381_000_000_u64, "text":"결제 변경"}],
+            "unreadable":[8], "next":"7:9:1:2"});
+        let seoul = jiff::tz::TimeZone::get("Asia/Seoul").unwrap();
+        let text = draw(&cli.command, &page, Spelling::Thread, 2000, &seoul);
+        assert!(!text.contains("since epoch"), "{text}");
+        for word in [
+            "#7:5 · 2026-12-16 09:30 · 결제 변경",
+            "결제 변경",
+            "unreadable",
+            "#8",
+            "read only earlier matches",
+            "--cursor 7:9:1:2",
+        ] {
+            assert!(text.contains(word), "{text}");
+        }
+        for bad in [
+            vec!["search", " "],
+            vec!["search", "a", "--after", "1"],
+            vec!["search", "a", "--bot", "a", "--bot", "b"],
+        ] {
+            assert!(parse(args(&bad).iter()).is_err());
+        }
+    }
+
+    #[test]
+    fn opening_and_stopping_work_name_the_thread_and_refusals_name_the_next_step() {
+        let open =
+            parse(args(&["open", "--intent", "edit-4", "--brief", "change the file"]).iter())
+                .unwrap();
+        assert_eq!(
+            open.command,
+            DeskThreadCommand::Open {
+                brief: "change the file".into(),
+                intent: "edit-4".into()
+            }
+        );
+        let stop = parse(args(&["stop", "#7", "--json"]).iter()).unwrap();
+        assert!(stop.json);
+        assert_eq!(stop.command, DeskThreadCommand::Stop { thread: 7 });
+        for (question, said) in [("#7:12", None), ("7:12", None), ("#7:12:40", Some(40))] {
+            assert_eq!(
+                parse(args(&["answer", question]).iter()).unwrap().command,
+                DeskThreadCommand::Answer {
+                    thread: 7,
+                    item: 12,
+                    said,
+                }
+            );
+        }
+        for refused in [
+            &["answer"][..],
+            &["answer", "#7"],
+            &["answer", "#7:12:"],
+            &["answer", "#7:12", "yes"],
+        ] {
+            assert!(parse(args(refused).iter()).is_err(), "{refused:?}");
+        }
+        for (command, expected) in [
+            (open.command, "opened thread #7"),
+            (stop.command, "stopped thread #7"),
+        ] {
+            assert_eq!(
+                draw(
+                    &command,
+                    &json!({"thread":7}),
+                    Spelling::Thread,
+                    0,
+                    &jiff::tz::TimeZone::UTC
+                )
+                .trim(),
+                expected
+            );
+        }
+        for invalid in [
+            &["open", "--brief", "a", "--intent", "-x"][..],
+            &["stop", "0"],
+            &["stop", "3", "--device", "other"],
+        ] {
+            assert!(parse(args(invalid).iter()).is_err());
+        }
+        for hint in [
+            crate::server::delivery_next_action("desk_open_thread"),
+            hide_core::missions::next_action("desk_open_thread"),
+        ] {
+            assert!(hint.contains("hide thread open --brief"));
+        }
+        assert!(
+            crate::server::delivery_next_action("desk_conversation_only").contains("--kind report")
+        );
+        assert!(next_action("desk_bot_posts_full").contains("four bot threads"));
+        assert!(next_action("intent_conflict").contains("new --intent"));
+        assert!(next_action("desk_conversation_only").contains("operator next writes"));
+        assert!(crate::desk_talk::next_action("desk_posts_full").contains("eight threads"));
+    }
+
+    #[test]
+    fn a_call_names_its_bot_count_and_end_and_an_ask_may_name_its_thread() {
+        let call = parse(
+            args(&[
+                "call",
+                "b2",
+                "--body",
+                "A안 B안 중 골라 줘",
+                "--intent",
+                "pick-1",
+                "--thread",
+                "#4",
+                "--expect",
+                "고른 문구",
+            ])
+            .iter(),
+        )
+        .unwrap();
+        assert_eq!(
+            call.command,
+            DeskThreadCommand::Call {
+                device: None,
+                bot: "b2".into(),
+                body: "A안 B안 중 골라 줘".into(),
+                intent: "pick-1".into(),
+                thread: Some(4),
+                expect: Some("고른 문구".into()),
+            }
+        );
+        assert_eq!(
+            draw(
+                &call.command,
+                &json!({"thread": 4, "call": 2, "total": 6, "left": 4}),
+                Spelling::Thread,
+                0,
+                &jiff::tz::TimeZone::UTC
+            ),
+            "called b2 in thread #4 (talk 2 of 6); end your turn, its answer comes back to you\n"
+        );
+        assert!(matches!(
+            parse(args(&["call", "b2", "--body", "hi", "--intent", "k"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Call {
+                thread: None,
+                expect: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse(args(&["ask", "어느 쪽이에요?", "--thread", "7"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Ask {
+                thread: Some(7),
+                ..
+            }
+        ));
+        // A bot of another device, by the device's id (PRD bot-other-device).
+        let there = parse(
+            args(&[
+                "call", "b3", "--device", "mini", "--body", "hi", "--intent", "k",
+            ])
+            .iter(),
+        )
+        .unwrap()
+        .command;
+        assert!(matches!(
+            &there,
+            DeskThreadCommand::Call { device: Some(device), bot, .. } if device == "mini" && bot == "b3"
+        ));
+        assert!(
+            draw(
+                &there,
+                &json!({"thread": 4, "call": 1, "total": 6, "left": 5}),
+                Spelling::Thread,
+                0,
+                &jiff::tz::TimeZone::UTC
+            )
+            .starts_with("called b3 on mini in thread #4")
+        );
+        for wrong in [
+            &["call", "b2", "--intent", "k"][..],
+            &["call", "b2", "--body", "hi"],
+            &["call", "--body", "hi", "--intent", "k"],
+            &["call", "b2", "b3", "--body", "hi", "--intent", "k"],
+            &[
+                "call", "b2", "--body", "hi", "--intent", "k", "--thread", "0",
+            ],
+            &[
+                "call", "b2", "--body", "hi", "--intent", "k", "--until", "x",
+            ],
+            &[
+                "call", "b2", "--body", "hi", "--intent", "k", "--pane", "w1:p1",
+            ],
+            &["ask", "a", "--thread", "x"],
+        ] {
+            assert_eq!(
+                parse(args(wrong).iter()),
+                Err(USAGE.to_owned()),
+                "{wrong:?}"
+            );
+        }
+        assert!(next_action("desk_talk_used_up").contains("hide thread ask"));
+        assert!(next_action("desk_talk_off").contains("own words"));
+        assert!(next_action("desk_thread_two_bots").contains("new thread"));
+        assert!(next_action("desk_call_self").contains("hide bot list"));
+        assert!(next_action("machine_unavailable").contains("nothing was counted"));
+        assert!(next_action("desk_call_third_device").contains("third device"));
+    }
+
+    #[test]
     fn a_thread_is_named_bare_or_with_its_mark_and_a_wrong_form_is_the_usage() {
         for number in ["12", "#12"] {
             let cli = parse(args(&["read", number, "--before", "40", "--json"]).iter()).unwrap();
@@ -681,9 +1174,27 @@ mod tests {
                 question: "머지할까요?".into(),
                 options: vec!["네".into(), "아니요".into()],
                 pane: Some("w1:p4".into()),
+                thread: None,
             }
         );
+        assert_eq!(
+            parse(args(&["open", "--intent", "job", "--brief", "fix it"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Open {
+                brief: "fix it".into(),
+                intent: "job".into()
+            }
+        );
+        assert_eq!(
+            parse(args(&["stop", "#3"]).iter()).unwrap().command,
+            DeskThreadCommand::Stop { thread: 3 }
+        );
         for wrong in [
+            &["open", "--brief", "hi"][..],
+            &["open", "--brief", " ", "--intent", "a"],
+            &["stop", "0"],
+            &["stop", "1", "--intent", "k"],
             &["ask"][..],
             &["ask", "a", "b"],
             &["ask", "a", "--pane", "w1:p1", "--pane", "w1:p2"],
@@ -739,6 +1250,15 @@ mod tests {
              \nRead later replies with hide thread read 12 --after 9\n\
              \noperator · waiting to be sent\n하나 더\n"
         );
+    }
+
+    #[test]
+    fn a_conversation_uses_its_read_address_without_a_post_number() {
+        let row =
+            json!({"number": 123, "title": "Inbox", "source":"conversation", "opener":operator()});
+        let list = draw_list(&json!({"threads":[row]}), 0, "hide bot list");
+        assert!(list.starts_with("conversation 123 "));
+        assert!(!list.contains("#123"));
     }
 
     #[test]
@@ -812,7 +1332,13 @@ mod tests {
             intent: Some("k".into()),
         };
         assert_eq!(
-            draw(&reply, &json!({"thread": 3, "item": 5}), Spelling::Bot, 0),
+            draw(
+                &reply,
+                &json!({"thread": 3, "item": 5}),
+                Spelling::Bot,
+                0,
+                &jiff::tz::TimeZone::UTC
+            ),
             "sent in thread #3, item 5; wait for its answer with hide bot read 3 --after 5 --wait\n"
         );
     }
@@ -826,6 +1352,13 @@ mod tests {
             "hide · Hide · claude\n"
         );
         assert_eq!(draw_bots(&json!({"bots": []})), "no Hide Bot bots\n");
+        assert_eq!(
+            draw_bots(&json!({"bots": [], "device_bots": [
+                {"id": "b3", "device_id": "mini", "device": "맥미니", "name": "빌드"},
+                {"id": "b1", "device_id": "pc", "device": "PC", "name": "시험", "unreachable": "not_connected"},
+            ]})),
+            "b3 --device mini · 빌드 on 맥미니\nb1 --device pc · 시험 on PC · not_connected\n"
+        );
         let list = DeskThreadCommand::List {
             limit: None,
             bot: Some("hide".into()),
@@ -833,9 +1366,11 @@ mod tests {
         let value = json!({"threads": [{"number": 3, "state": "done", "opener": operator(),
             "agent": "claude", "replies": 1, "sessions": 0, "last_at_unix_ms": 0, "title": "a"}],
             "more": true});
-        assert!(draw(&list, &value, Spelling::Bot, 0).ends_with(&format!(
-            "older threads left out; hide bot list hide --limit {} shows more\n",
-            hide_core::DESK_THREAD_LIST_MAX
-        )));
+        assert!(
+            draw(&list, &value, Spelling::Bot, 0, &jiff::tz::TimeZone::UTC).ends_with(&format!(
+                "older threads left out; hide bot list hide --limit {} shows more\n",
+                hide_core::DESK_THREAD_LIST_MAX
+            ))
+        );
     }
 }

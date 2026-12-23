@@ -13,7 +13,7 @@ test.describe("narrow heads", () => {
   test.use({ viewport: { width: 320, height: 700 }, hasTouch: true, isMobile: true });
 
   // UI_BEHAVIOR.md, The phone app: the detail's title wraps beside its chips and the strip's children chip stays in the screen on
-  // a narrow phone (I-17), and a View's head keeps its name, kind, opener and time inside the screen however long the name (I-65).
+  // a narrow phone (I-17), and a View's head keeps its name, what it is and its pages inside the screen however long the name (I-65).
   test("a detail's title, chips and strip and a View's head stay inside a 320-wide screen without overlapping", async ({ page, relay }) => {
     await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
     await page.locator('[data-phone-agent="local|a1"]').tap();
@@ -45,8 +45,8 @@ test.describe("narrow heads", () => {
     await page.locator("[data-phone-look]").first().tap();
     const head = page.locator("[data-phone-viewing]");
     await expect(head).toBeVisible();
-    await expect(head.locator("[data-phone-viewing-opener]")).toBeVisible();
-    for (const part of await head.locator("h1, [data-phone-viewing-opener]").all()) {
+    await expect(head.locator("[data-phone-look-pager]")).toBeVisible();
+    for (const part of await head.locator("h1, [data-phone-head-line], [data-phone-look-pager]").all()) {
       const box = (await part.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(320);
     }
@@ -63,10 +63,10 @@ test.describe("mission graph touch", () => {
     await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
     await page.locator('[data-phone-tab="missions"]').tap();
     await page.locator('[data-phone-mission="mission-release"]').tap();
-    // The page opens on its step list (Doop 14), its head's second line one line: the Conductor, the count and the branch.
-    const conductor = (await page.locator("[data-phone-mission-conductor]").boundingBox())!;
+    // The page opens on its step list (Doop 14), its head's second line one line: the count and the branch, over whoever conducts.
+    const progress = (await page.locator("[data-phone-mission-progress]").boundingBox())!;
     const branch = (await page.locator("[data-mission-destination]").boundingBox())!;
-    expect(Math.abs(branch.y + branch.height / 2 - (conductor.y + conductor.height / 2))).toBeLessThan(4);
+    expect(Math.abs(branch.y + branch.height / 2 - (progress.y + progress.height / 2))).toBeLessThan(4);
     // The graph is behind the head's map button.
     await page.locator("[data-phone-mission-map-toggle]").tap();
     const canvas = page.locator("[data-mission-canvas]");
@@ -162,6 +162,12 @@ test("host picker reports counts, reconnects without repeating a reply and route
   await page.locator("[data-phone-reply]").fill("Apply this reply once");
   await page.locator("[data-phone-send]").click();
   await expect.poll(() => relay.received.filter((frame) => frame.type === "input").length).toBe(1);
+  // The loss is a dot beside the title first, then a line that says it is being reached, then that it is off or asleep.
+  await expect(page.locator("header [data-phone-link-dot]")).toBeVisible();
+  await expect(page.locator("[data-phone-unreachable]")).toHaveCount(0);
+  await page.clock.fastForward(5_000);
+  await expect(page.locator("[data-phone-unreachable]")).toContainText(`Reconnecting to ${relay.pairing.name}`);
+  await page.clock.fastForward(25_000);
   await expect(page.locator("[data-phone-unreachable]")).toContainText("Hide turned off or is asleep");
   await expect(page.locator("[data-phone-unreachable]")).not.toContainText("Tailscale");
   relay.state.offline = false;
@@ -933,10 +939,7 @@ test("a read bot question rests in 쉬는 중, and a thread's unread reply is on
   await expect(page.locator('[data-phone-bot-read]')).toHaveCount(1);
   // 내 차례 counts the agent alone: the reply is to read, not the operator's turn.
   await expect(page.locator('[data-phone-tab="agents"]')).toHaveAttribute("data-phone-tab-count", "1");
-  // 쉬는 중 folds whole, the read question too, as the desktop's does; 더 보기 counts it and opens it.
   const rest = page.locator('[data-phone-group="seen"] [data-phone-bot-ask="desk:5:9"]');
-  await expect(rest).toHaveCount(0);
-  await page.locator('[data-phone-group="seen"] [data-phone-fold]').click();
   await expect(rest).toHaveAttribute("data-phone-bot-ask-rest", "true");
   await expect(rest).toContainText("Make a new key?");
   // Read on the computer, the core takes the reply off its list and the line leaves.

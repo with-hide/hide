@@ -748,6 +748,122 @@ fn open_page(runtime: &mut Runtime, caller: &str, url: &str) -> String {
         .view_id
 }
 
+/// Claude Code's one supervisor runs every background session under the pane
+/// that started it first, so the daemon proves a command of any of them as
+/// that pane's (`sender`, whose session finished). What such a command opens
+/// is to look at on the row of the agent whose conversation the session is,
+/// and on nobody's when Hide knows of none, never on the proved pane's. The
+/// agent still reads the View as the one it opened.
+#[test]
+fn what_a_background_session_opens_is_its_own_agents_to_look_at() {
+    use super::agent_background::{WENT_ON_IN, moved, read_overlay};
+    use crate::workspace_control::{Query, background_caller_id};
+    let recipient = Some("recipient");
+    for (case, moved_pane, session, opener) in [
+        ("another pane's", recipient, WENT_ON_IN, recipient),
+        (
+            "the proved pane's",
+            Some("sender"),
+            WENT_ON_IN,
+            Some("sender"),
+        ),
+        ("no pane's", recipient, "started-elsewhere", None),
+        ("a move not read yet", None, WENT_ON_IN, None),
+    ] {
+        let (_root, runtime) = fixture(false);
+        let mut guard = runtime.lock().unwrap();
+        if let Some(pane) = moved_pane {
+            let labels = read_overlay(pane, &format!("native-{pane}"), &moved(false));
+            guard.lay_agents_in_background(crate::node::TEST_NODE, Some(&labels));
+            assert_eq!(
+                guard
+                    .phone_pane_conversation(pane)
+                    .and_then(|read| read.continued_in)
+                    .as_deref(),
+                Some(WENT_ON_IN),
+                "{case}: the phone reads it where it went on"
+            );
+        }
+        let caller = background_caller_id(session, "sender");
+        let view = open_page(&mut guard, &caller, "http://127.0.0.1:4173/");
+        guard.sync_workspace_view();
+        for pane in ["sender", "recipient"] {
+            let to_look_at = row(&guard, pane).look.as_ref().map(|look| &look.view_id);
+            assert_eq!(
+                to_look_at,
+                (opener == Some(pane)).then_some(&view),
+                "{case}: {pane}"
+            );
+        }
+        let listed = guard
+            .workspace_control_query(crate::node::TEST_NODE, &caller, Query::ViewList)
+            .unwrap()
+            .views
+            .unwrap()
+            .into_iter()
+            .find(|listed| listed.view_id == view)
+            .unwrap();
+        assert_eq!(listed.operator, opener.is_none(), "{case}");
+        assert_eq!(
+            listed
+                .openers
+                .iter()
+                .map(|by| (by.pane_id.as_deref(), by.here))
+                .collect::<Vec<_>>(),
+            opener
+                .map(|pane| (Some(pane), true))
+                .into_iter()
+                .collect::<Vec<_>>(),
+            "{case}"
+        );
+    }
+}
+
+/// Which session a command says it ran in is its own word, so naming
+/// another agent's session lists that agent's outside page as its own and
+/// drives nothing: a page is driven from the pane it is proved to be of, or
+/// by the background session that opened it under the same proof.
+#[test]
+fn naming_a_session_never_drives_the_outside_page_its_agent_opened() {
+    use super::agent_background::{WENT_ON_IN, moved, read_overlay};
+    use crate::workspace_control::{Query, background_caller_id};
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    let labels = read_overlay("recipient", "native-recipient", &moved(false));
+    guard.lay_agents_in_background(crate::node::TEST_NODE, Some(&labels));
+    let background = background_caller_id(WENT_ON_IN, "sender");
+    for (opened_by, driven_by) in [
+        ("recipient", vec!["recipient"]),
+        (background.as_str(), vec!["recipient", background.as_str()]),
+    ] {
+        let grant = if opened_by == "recipient" { "a" } else { "b" }.repeat(32);
+        let view = open_outside(&mut guard, opened_by, &grant, "out.html", &grant[..1]);
+        for caller in ["sender", "recipient", background.as_str()] {
+            let openers = guard
+                .workspace_control_query(crate::node::TEST_NODE, caller, Query::ViewList)
+                .unwrap()
+                .views
+                .unwrap()
+                .into_iter()
+                .find(|listed| listed.view_id == view)
+                .unwrap()
+                .openers;
+            assert_eq!(openers.len(), 1);
+            assert_eq!(openers[0].pane_id.as_deref(), Some("recipient"));
+            assert_eq!(
+                openers[0].here,
+                caller != "sender",
+                "{opened_by} to {caller}"
+            );
+            assert_eq!(
+                openers[0].drives,
+                driven_by.contains(&caller),
+                "opened by {opened_by}, driven by {caller}"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_open_again_from_behind_is_unseen_even_when_it_passed_through_the_front() {
     let (_root, runtime) = fixture(false);
@@ -1140,6 +1256,21 @@ fn only_an_outside_file_an_agent_opened_is_named_to_another_machines_screen() {
     );
     assert_eq!(outside_source(&guard, &shell), None);
 
+    // What hided may keep a place for is told by every open View, with
+    // whether an agent opened it, which none the operator or a plain shell
+    // opened is (`outside_grants`).
+    let kept: std::collections::HashSet<String> = ["a1", "a2", "a3", "a4", "b1"]
+        .map(|byte| byte.repeat(16))
+        .into();
+    let grants = guard.outside_grants();
+    let agents: std::collections::HashSet<String> = grants
+        .iter()
+        .filter(|(_, agent)| **agent)
+        .map(|(grant, _)| grant.clone())
+        .collect();
+    assert_eq!(agents, kept);
+    assert!(grants.len() > kept.len(), "{grants:?}");
+
     // A closed tab names nothing.
     let notes = guard
         .view_displays(&key())
@@ -1171,6 +1302,7 @@ fn only_an_outside_file_an_agent_opened_is_named_to_another_machines_screen() {
         guard.browser_route_source(&node, &checkout, &notes, load),
         None
     );
+    assert!(!guard.outside_grants().contains_key(&"a3".repeat(16)));
 }
 
 /// A pane's `N views` lists its Views newest open first, whether or not the
@@ -1435,6 +1567,7 @@ fn registration(id: &str, pane: &str, session: &str) -> crate::coordination::Age
             session: Some(session.into()),
         },
         ended: true,
+        ended_explicitly: false,
         forked: false,
         successor: None,
         end: None,

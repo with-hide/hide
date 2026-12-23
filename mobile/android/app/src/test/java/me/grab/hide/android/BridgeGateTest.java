@@ -44,7 +44,7 @@ public class BridgeGateTest {
     }
 
     @Test
-    public void namesTheAppsFourPluginsAndNoOther() {
-        assertEquals(Set.of("HideKeychain", "HideScanner", "HideApp", "HidePush"), BridgeGate.APP_PLUGINS);
+    public void namesTheAppsFivePluginsAndNoOther() {
+        assertEquals(Set.of("HideKeychain", "HideScanner", "HideApp", "HidePush", "HideSpeech"), BridgeGate.APP_PLUGINS);
     }
 }

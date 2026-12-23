@@ -11,12 +11,14 @@ Recent place or View tab cycling (⌃Tab / ⌃⇧Tab in the desktop app, ⌥` / 
 In a View area it walks the tabs of that exact area that its strip draws, in recent-use order; in focus mode that is the left pane's tabs and what the operator opened during the mode, never a tab folded under `다른 것 N` ([focus mode](areas.md#focus-mode)).
 The View scope includes device, checkout and area ID, so an Agent area with the same ID or another checkout cannot widen it.
 A document, diff, View tab bar or visible native browser page names its View area.
-Everywhere outside a View area it walks the places the operator has been, in recent-use order (issue #301): the agent panes the keyboard has been in, one row per pane across every device, project and checkout; the missions whose detail the mission screen showed; the automations whose detail the automation screen showed; and each bot's room in Desk, a place of its own named and faced as that bot, `Hide Bot` under it (PRD Hide Bot 2 D-19; operator decision 2026-12-04), so after bot A's room and then bot B's the cycle walks B, A and then the pane before. The order survives a reload, quitting the app and a daemon restart.
+Everywhere outside a View area it walks the places the operator has been, in recent-use order (issue #301): the agent panes the keyboard has been in, one row per pane across every device, project and checkout; the missions whose detail the mission screen showed; the automations whose detail the automation screen showed; each bot's room in Desk, a place of its own named and faced as that bot, `Hide Bot` under it (PRD Hide Bot 2 D-19; operator decision 2026-12-04), so after bot A's room and then bot B's the cycle walks B, A and then the pane before; and each thread the operator has been in at a room's right, a place of its own beside its room (operator decision 2026-12-18). The order survives a reload, quitting the app and a daemon restart.
+In a bot's room the place is the thread open at its right, and the room itself while none is (`deskPlace` in `web/src/areaCycle.ts`); a new thread being written is not one yet.
+A room left for one of its threads gives the thread its spot in the order (`record_place_visit` in `hide-core/src/runtime/recent_places.rs`), so the chord from a thread opened through its room goes back to where the operator was before the room, as it did when the room was one place.
 A list is where the operator picks a place, never one: the Overview, the mission table and the automation table are no rows, and neither is an automation's form, a View display or a project.
 A terminal pane in a tab an Agent area of the Workspace in front draws (its normal tab or a delegated child's canvas), or that area's tab bar, puts the keyboard in the Agent area; from a tab bar the pane in use is the one the core focuses in that tab.
-A place joins the order the first time the operator is on it, and a commit's passing frames on the way to its place are not visits; a mission joins once the operator moves on from it, to another place or by a commit to another mission, so ↑ and ↓ through the mission screen's list record only the mission they stop on, which reads as the first place until then; a pane that closes, a mission or automation the core no longer lists, a deleted bot's room (which leaves the core's order too) and Desk switched off are no longer rows.
+A place joins the order the first time the operator is on it, and a commit's passing frames on the way to its place are not visits; a mission joins once the operator moves on from it, to another place or by a commit to another mission, so ↑ and ↓ through the mission screen's list record only the mission they stop on, which reads as the first place until then; a pane that closes, a mission or automation the core no longer lists, a deleted bot's room and its threads, a deleted or swept thread (each leaving the core's order too), a thread whose line the page does not hold, and Desk switched off are no longer rows.
 A pane row is titled by the agent it runs, with the place as Recent Panels names it and `Terminal` beneath, and the agent's status mark; a pane running no agent is never a row.
-A mission row is titled by the mission, with its project, `미션` and its state's pill word beneath (`herdr-ide · 미션 · 진행 중`) and the mission screen's mark; an automation row by its name, with `자동화` and its runs not looked at beneath (`자동화 · 안 본 회차 2개`) and the automation row's mark; a bot room's row is the bot's name and face, with `Hide Bot` beneath, or that it holds an unread reply.
+A mission row is titled by the mission, with its project, `미션` and its state's pill word beneath (`herdr-ide · 미션 · 진행 중`) and the mission screen's mark; an automation row by its name, with `자동화` and its runs not looked at beneath (`자동화 · 안 본 회차 2개`) and the automation row's mark; a bot room's row is the bot's name and face, with `Hide Bot` beneath, or that it holds an unread reply; a thread's row is its number and title as ⌘K names it (`#7 로그인 오류 원인 찾기`) with its bot's face, and its bot beneath (`Hide Bot · 스레드`), or that it holds an unread reply.
 From a pane running no agent, a mission or automation table, the sidebar, tools, search, Settings, a dialog, Main or Overview, the first chord lands on the most recent place; from a place (an agent pane, a mission's or an automation's detail, Desk) the cycle starts on it and the first chord lands on the place used before it.
 Outside the Agent area, opening the cycle neither invents a pane origin nor records the underlying pane as visited.
 The Overview modal and page supply no origin; their first cycle chord selects the most recent place, even with a Workspace View owner underneath.
@@ -25,13 +27,13 @@ A focused View area keeps its own scope even when it has zero or one tab or its 
 With the keyboard in a Hide Bot thread's left, drawn beside the thread at the room's right (a session opened there, the thread's desk and its tabs, a page of that desk, its list or file tree), it walks that left's items alone, as a focused View area walks its own tabs (operator, thread #94, 2026-12-11, replacing the decision of 2026-12-10, thread #66, which also took the chord in the thread's conversation; `threadScope` and `threadCycle` in `web/src/areaCycle.ts`): each session opened at the left that a row, a card or a record still names, unless `×` cleared its ended line from the list, and every tab of its desk; the thread's conversation is no item.
 They come in the order the operator used them in that thread, the one in use first, then the tabs never used in the desk's order; with 볼 것 all at the left no item is in use, and the first chord lands on the one used last.
 Each thread keeps its own order for the page's life, at most 64 items a thread and 32 threads (`observeThreadItem` in `web/src/recent.ts`); the keyboard landing in an item (a session's terminal or box, a tab of the desk) and a session opened at the left, wherever the keyboard is, are its visits, while a press in the list or the file tree beside them is not, since they are where an item is picked.
-Whether the keyboard is in the room's left is recorded as it moves, as the keyboard owner is (`keyboardInDeskLeft` in `web/src/viewFocus.ts`), so the keyboard falling to the page when a session at the left gives way still counts as the left; the thread's conversation and its reply box, the room's chat, the sidebar, the bot settings or an automation at the right, and a folded left are outside every left, and there the chord walks the places, where the bot's room, with its thread, is one.
+Whether the keyboard is in the room's left is recorded as it moves, as the keyboard owner is (`keyboardInDeskLeft` in `web/src/viewFocus.ts`), so the keyboard falling to the page when a session at the left gives way still counts as the left; the thread's conversation and its reply box, the room's chat, the sidebar, the bot settings or an automation at the right, and a folded left are outside every left, and there the chord walks the places, where the bot's room and the thread at its right are each one.
 Releasing on a session opens it at the left as its row in the thread's list does, on its terminal, or gives the keyboard to it where it already stands; on a tab, brings it to the front of the thread's desk with the keyboard, as its browser line does.
 A left's items with nowhere else to go do nothing, never the places; another thread at the right, the room left, the left folded or the thread's desk losing a tab while the chord is held ends the cycle or drops that row, as a View area's does.
 With no place visited, or no other place besides the one in use, the place cycle is a no-op.
 Holding the chord's actual modifier freezes the order and scope and previews in Recent places or Recent View tabs without moving the committed tab, layout, screen or keyboard owner.
 Repeated forward and backward chords walk that frozen order; Escape or losing the window cancels without a selection event.
-Releasing the modifier on a View tab commits one in-place selection; on a pane it brings the pane's device, project, tab and pane forward with one event, as choosing it in the Agents list does, and the pane receives the keyboard; on a mission it shows that mission's detail on the mission screen as a row of the screen's list does (a mission of another device brings the device forward first); on an automation it shows that automation's detail; on a bot's room it shows that room, its right side as it was left ([Hide Bot's threads](hide-bot.md#the-room)).
+Releasing the modifier on a View tab commits one in-place selection; on a pane it brings the pane's device, project, tab and pane forward with one event, as choosing it in the Agents list does, and the pane receives the keyboard; on a mission it shows that mission's detail on the mission screen as a row of the screen's list does (a mission of another device brings the device forward first); on an automation it shows that automation's detail; on a bot's room it shows that room, its right side as it was left except a thread there, which closes, the cursor then in its conversation's box ([Hide Bot's threads](hide-bot.md#the-room)); on a thread it opens that thread at its room's right with the cursor in its box, as a press on its line does.
 Closed or moved View tabs leave the frozen candidates; removal of the origin area or checkout cancels, and no other area replaces it.
 Places that stopped being rows leave the frozen candidates; a highlight that left moves to the next surviving place, and with none left the cycle ends.
 
@@ -43,7 +45,10 @@ Recent Panels holds no Project Overview row, since that screen is gone (PRD over
 A Global Recent Panels commit shows an Overview at once or brings one Workspace surface forward with one event; a View target also receives the keyboard.
 Menu and palette invocations of either family select the next or previous valid target immediately, with no held modifier or second selection.
 A bound Global Recent Panels chord keeps the same hold, release and cancellation behavior.
-Recent Projects (⌥Tab / ⌥⇧Tab) retains its global project order and restores each Project's last Workspace surface, never its Overview.
+Recent Projects (⌥Tab / ⌥⇧Tab) walks the projects and every bot's room in the one order they were last in front, titled `최근 프로젝트 · 봇` (operator decision 2026-12-22); it restores each Project's last Workspace surface, never its Overview.
+A bot is one row, as a project is, with its name and face and the thread its room comes back with beneath (`#8 …`), else `Hide` or that it holds an unread reply; choosing it opens the room as its sidebar tile does, a thread left at its right staying there.
+In a bot's room that room is the first row, so one chord goes back to the project the operator came from.
+Projects and then bots not used yet follow the used ones, and no bot is listed while Hide Bot is off.
 Both global lists and the place cycle carry a device chip on a row outside the device in front (a pane or a mission of another device; an automation and Desk are the core's own and carry none) and move the rail, sidebar and center together when committed.
 The session uses one bounded recent-surface history; the View area cycle filters it and appends normal area tabs not yet visited.
 The place cycle reads the core's order of place visits (`ui_state.recent_places`, saved with the UI state); the page decides what a visit is and reports it with `place_visit`, and the fifty most recent places are kept, shell panes included, since an agent may start in one later; a state folder an earlier build wrote loads its pane order (`recent_pane_ids`) as pane places.
@@ -60,11 +65,11 @@ Automatic pruning and concurrent-selection recovery use structured diagnostics w
 
 The project identity is scoped by device, following the sidebar's Project > Workspace > Agents hierarchy; two checkouts of one repository share a project cycle, and panel history is one order over every project, narrowed to a project for its own last-surface lookup.
 Both the recent-panel and project switchers show at most nine rows around the highlight.
-Project rows show the last surface and checkout; panel rows show their project and checkout (collapsed to the checkout alone when both share a name) and their surface type.
+Project rows show the last surface and checkout, and bot rows the thread they come back with; panel rows show their project and checkout (collapsed to the checkout alone when both share a name) and their surface type.
 A row's device chip follows its detail line, truncated before it would crowd the detail, with the status mark, title and checkout intact; a device absent from the registration map is named by its actual remote ID rather than presented as local.
 Every device chip on an agent, a child or a descendant names its machine as the device rail does (`machineName`): the window's own machine is This Mac whatever name the core registered it under.
 A panel row whose tab holds exactly one agent pane is titled by that agent's identity with its status mark; a tab with no agent or several keeps the tab label.
-Recent Panels and Recent Projects history is session-local and retains only existing projects and surfaces; a deleted highlight moves to the next surviving entry without reordering the held cycle, and if none survives, the cycle cancels and keeps the current selection.
+Recent Panels and Recent Projects history is session-local and retains only existing projects, bots and surfaces; a deleted highlight moves to the next surviving entry without reordering the held cycle, and if none survives, the cycle cancels and keeps the current selection.
 
 Next tab and Previous tab (⇧⌘] and ⇧⌘[ in the desktop app on macOS, Ctrl+PageDown and Ctrl+PageUp on Windows and Linux) choose the tab beside the one in use, in the order its tab strip draws, wrapping from the last tab to the first and back, as every browser, terminal and editor does.
 They step through the tabs the strip of the View area that holds the keyboard draws, so focus mode's folded tabs are passed over, and otherwise through the Agent area in use, the strip ⌘1-9 numbers; the choice is the one a click on that tab makes, and the keyboard follows it.
@@ -114,7 +119,7 @@ Enter opens the address as a browser display in the Workspace in front, in its a
 Pages are drawn by the desktop app, so in a browser tab, and on a screen with no Workspace in front, the row stays listed, dimmed, with the reason under its title, and Enter does nothing.
 
 `스레드` matches a thread by title, exact number, first-post excerpt or the words of its open question, using the window's snapshot.
-A thread result shows its bot's face and tile dot, number and title, bot name and last activity, and Return opens the thread.
+A thread result shows its bot's face and tile dot, number and title, bot name, its state's word (`작업 중`, or `새 답글` while its finished reply is not read) and last activity, and Return opens the thread.
 When the thread has an open question, Return focuses its reply box.
 `봇` matches bot names, and Return opens the room.
 Typing filters in-memory bot and thread rows without reading thread bodies or asking for more rows.
@@ -126,22 +131,27 @@ A bot question opens its thread with the reply box focused.
 A connected computer's line opens on that computer, as in the sidebar, including when empty search is opened over Desk.
 The group is absent when there is no line.
 
-`이어서` shows three recently visited sessions, bot threads and branches, newest first.
-The window combines visits as they happen, using the existing saved session and checkout orders to fill out its first list.
-Visited delegated sessions fold into their visible ancestor or parent thread's line as `↳ n`.
-A branch assigned to a mission change is left out of recent visits.
-A saved disconnected checkout keeps its branch, project and device names on a dimmed line that cannot open, and returns to its live row when the device reconnects.
+`이어서` shows the five sessions, bot threads and bots' own conversations the operator last asked something of, in one list, the last asked first (`마지막으로 시킨 순`, operator decision 2026-12-22).
+Only the operator's own words count: a letter or another agent's request to a session, and an automation's, another bot's or a connected program's message in a thread, move nothing, and what was only looked at is ⌃Tab's to go back to.
+A session's time is its last request the core reads as the operator's (`request.request`), a thread's the row's `operator_at_unix_ms`; both are the core's saved record, so the order survives a reload and a restart.
+A thread kept from before that time was, when the operator opened it, stands by when it last moved until they write in it again.
+A post placed in a bot's room with ⌘↵ is its thread's, never the bot's conversation's as well.
+A session's line leads with its status mark and a thread's with its bot's face; then come the title, the project and checkout or the bot, the state's word and how long ago it was asked.
+A bot's own conversation is a line by the bot's name with `대화` beside it, and Return opens its room on the conversation.
+The conversations in front as ⌘K opens are left out (the pane in use, or in a bot's room the thread at its right or else the bot's conversation, and a session at its left), and so are the lines of `내 차례` above; over Settings or the Overview none is in front.
+A delegated session or a bot thread's session the operator wrote to folds into the line of what started it as `↳ n`.
+Branches are not listed: the project's own group below holds them.
 
 `봇` shows the bots as chips with their sidebar tile dots.
 Return on a chip opens its room.
-The heading uses the front project's name, followed by its PRs and branches, up to three with a row to expand the rest in place.
+The heading uses the front project's name, followed by its PRs and branches, the one in front among them, up to three with a row to expand the rest in place.
 The heading shows the branch and PR counts.
 The project group leaves out checkouts and associated PRs for branches a mission assigned to its own change nodes on that device.
 It keeps checkouts with no creation owner in the window's snapshot, including existing branches used for a delegated session.
 The project group is absent when there is no front project or no eligible row.
 `명령` offers `새 세션`.
 There is one list and a typed query replaces its empty groups.
-The empty list sets the height of both columns up to the scroll limit, leaving 6 px between its last row and the footer.
+The empty list sets the height of both columns up to the scroll limit, two rows past a typed query's height so the five lines of `이어서` leave `새 세션` in sight, leaving 6 px between its last row and the footer.
 
 ### The detail
 
@@ -249,6 +259,7 @@ The chip's accessible name carries the command and its current chord.
 The restore-default and clear controls of a row show while the pointer is on the row or the keyboard is inside it (and always where there is no hover), and keep their place so the chip does not move.
 The eight area commands have no chord until the operator sets one, so they fold into one line that says how many are still unset and opens to a row each.
 The numbered chords are fixed and read as one row per family under Fixed, whose subtitle names the modifier to hold to see the numbers ("Hold ⌘ to see the numbers", the system's own modifier names elsewhere); a browser tab has no numbered chords, so those rows say so and carry no subtitle.
+In the desktop app on macOS and Windows, one line under Fixed names Hide & Peek's chord, which every app hands to Hide (`Hide & Peek · 어느 앱에서나 ⇧⌘Space`), and goes to its row in Settings › Labs, where it is changed ([settings.md](settings.md#labs)); the chip there is the same recorder as these rows (`ChordButton`), and a row refuses that chord, which the app takes before the window hears it (`Hide & Peek이 쓰고 있는 키예요: ⌥⌘K`).
 The sheet carries no row or explanation for a command the removed native app alone ran (`toggle_conversation` stays in a stored set and is never run here).
 On another computer's screen in the desktop app, the page lists the chords of the window that shows it, which that screen runs ([devices.md](devices.md#device-rail)): one line names that computer as the window does and says its keys follow this window and are changed in this window's own Settings › Shortcuts, and each row is the command and its chord with no chip, restore, clear or Restore all defaults.
 From a desktop app that sends no set, that page is its own editor as before.
@@ -266,8 +277,8 @@ From a desktop app that sends no set, that page is its own editor as before.
 | Previous tab (exception) | `⇧⌘[` | `Ctrl+PageUp` | none | none |
 | Next panel (all projects) | none | none | none | none |
 | Previous panel (all projects) | none | none | none | none |
-| Next recent project (exception) | `⌥⇥` | `` Ctrl+Shift+` `` | `⌥⇥` | `` Ctrl+Shift+` `` |
-| Previous recent project (exception) | `⌥⇧⇥` | `` Ctrl+Alt+Shift+` `` | `⌥⇧⇥` | `` Ctrl+Alt+Shift+` `` |
+| Next recent project or bot (exception) | `⌥⇥` | `` Ctrl+Shift+` `` | `⌥⇥` | `` Ctrl+Shift+` `` |
+| Previous recent project or bot (exception) | `⌥⇧⇥` | `` Ctrl+Alt+Shift+` `` | `⌥⇧⇥` | `` Ctrl+Alt+Shift+` `` |
 | Select agent 1-9 | `⌥1 … ⌥9` | `Alt+1 … Alt+9` | none | none |
 | Select tab 1-9 | `⌘1 … ⌘9` | `Ctrl+Shift+1 … Ctrl+Shift+9` | none | none |
 | Select device 1-9 | `⌥⌘1 … ⌥⌘9` | `Alt+Shift+1 … Alt+Shift+9` | none | none |
@@ -291,6 +302,7 @@ From a desktop app that sends no set, that page is its own editor as before.
 | Toggle Changes tool | `⇧⌘G` | `Alt+Shift+G` | `⇧⌘G` | `Alt+Shift+G` |
 | Show or hide files | `⇧⌘E` | `Alt+Shift+E` | `⇧⌘E` | `Alt+Shift+E` |
 | Find in pane | `⌘F` | `Ctrl+Shift+F` | `⌘F` | `Ctrl+Shift+F` |
+| Dictate | `⇧⌘S` | `Alt+Shift+S` | `⇧⌘S` | `Alt+Shift+S` |
 | Save file | `⌘S` | `Ctrl+Shift+S` | `⌘S` | `Ctrl+Shift+S` |
 | Keep open | `⇧⌘K` | `Alt+Shift+K` | `⇧⌘K` | `Alt+Shift+K` |
 | Split right | `⌘D` | `Ctrl+Shift+D` | `⌘D` | `Ctrl+Shift+D` |

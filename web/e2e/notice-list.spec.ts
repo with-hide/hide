@@ -66,13 +66,13 @@ test("a mission put away leaves the Missions screen's 내 차례 and its pane ch
     await expect(chip).toHaveAttribute("data-mission-chip-state", "turn");
     await screenshot(page, "notice-list-put-away-before");
 
-    // The operator puts it away at the head of what it asks, on its map, which keeps the decision to answer under no 내 차례 head.
+    // The operator puts it away inside the question on its map, which keeps the decision to answer under no 내 차례 head.
     await missionsScreen(page);
     const row = page.locator('[data-mission-row="mission-1"]');
     await expect(row).toHaveAttribute("data-mission-row-group", "turn");
     await row.click();
     const detail = page.locator('[data-mission-screen-detail="mission-1"]');
-    await detail.locator("[data-mission-put-away]").click();
+    await detail.locator('[data-mission-banner="decision"] [data-mission-put-away]').click();
     await expect(detail.locator("[data-mission-turn-head]")).toHaveCount(0);
     await expect(detail.locator('[data-mission-banner="decision"]')).toBeVisible();
     await screenshot(page, "notice-list-put-away-map");

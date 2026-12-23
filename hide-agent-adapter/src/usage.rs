@@ -54,7 +54,7 @@ pub enum LimitSource {
     ClaudeUsage,
     CodexUsage,
     /// `agy -p "/usage" --output-format json`, which asks agy's server for
-    /// its weekly buckets without a model call.
+    /// its weekly and five-hour buckets without a model call.
     AntigravityUsage,
 }
 

@@ -162,6 +162,9 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("access_invite_cancel", OwnWindow),
     ("access_revoke", OwnWindow),
     ("add_project_folder_set", Screen),
+    ("agent_added_test", Screen),
+    ("agent_definition_remove", Screen),
+    ("agent_definition_restore", Screen),
     ("agent_definitions_read", Screen),
     ("agent_group", Screen),
     ("agent_layout", Screen),
@@ -462,6 +465,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("settings_copy_ask", Window),
     ("sidebar_lens_set", Screen),
     ("sidebar_project_set", Screen),
+    ("sidebar_sections_set", Screen),
     ("ssh_hosts_list", Local),
     ("store_ask_answer", Screen),
     ("stray_dismiss", Screen),
@@ -474,6 +478,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("suggestions_intro_seen", Screen),
     ("task_agent_retry", Screen),
     ("task_operation_ack", Screen),
+    ("task_pr_only_set", Screen),
     ("task_reveal", Local),
     ("task_view_set", Screen),
     ("terminal_attachment", Screen),
@@ -497,6 +502,16 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("view_feedback_send", Window),
     ("view_layout", Screen),
     ("view_show_as", Screen),
+    // Dictation runs on the machine whose window has the microphone: a
+    // view of this machine from another is served by that machine's own
+    // daemon (`voice`).
+    ("voice_cancel", OwnWindow),
+    ("voice_model_download", OwnWindow),
+    ("voice_model_download_cancel", OwnWindow),
+    ("voice_model_read", OwnWindow),
+    ("voice_model_warm", OwnWindow),
+    ("voice_start", OwnWindow),
+    ("voice_stop", OwnWindow),
     ("wake_sleeping_session", Screen),
     // Whether a window holds the keyboard, and what it draws: a window of
     // this machine's for this machine's windows, another machine's view for
@@ -605,6 +620,7 @@ mod tests {
                 .map(|kind| (*kind).to_owned()),
         );
         kinds.insert(crate::automation_screen::KIND.to_owned());
+        kinds.extend(crate::voice::KINDS.iter().map(|kind| (*kind).to_owned()));
         assert!(
             kinds.len() > 20,
             "handle_client_text was not read: {kinds:?}"

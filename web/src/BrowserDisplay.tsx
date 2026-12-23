@@ -29,7 +29,7 @@ import { MessageSquarePlusIcon } from "lucide-react";
 import { browserCommentKey, commentsOn, useFeedbackStore, noteBrowserComment } from "./viewFeedback";
 import { OpenerMark, PageNoteLayer, useCommentsTaken, useViewFeedback } from "./ViewComments";
 import { deskViewAt, deskViewOf, isDeskWorkspace } from "./deskDesk";
-import { deskThread } from "./deskRoom";
+import { deskThreadNow, useDeskThread } from "./deskFront";
 import { externalBridge, pendingDeadline, settlePendingGrants, syncedGrants, useExternalStore } from "./externalFiles";
 import { windowDeviceId } from "./screenMachine";
 import { composingKey } from "./keys";
@@ -417,7 +417,7 @@ export function BrowserHost({ actions }: { actions: Actions }) {
   // In Desk's room the pages in front are Desk's own desk's (PRD desk-own-desk B3).
   const onDesk = useUiStore((s) => s.screen?.kind === "desk");
   const workspaceView = useShellStore((s) => workspaceViewOf(s.rest));
-  const thread = useUiStore((s) => deskThread(s.deskRoom));
+  const thread = useDeskThread();
   const deskView = useShellStore((s) => deskViewOf(s.rest, thread));
   const view = onDesk ? deskView : workspaceView;
   const inventory = useShellStore((s) => s.rest?.browser_views);
@@ -525,7 +525,7 @@ export function BrowserHost({ actions }: { actions: Actions }) {
       } else if (event.kind === "focus") {
         const rest = useShellStore.getState().rest;
         const ui = useUiStore.getState();
-        const current = ui.screen?.kind === "desk" ? deskViewOf(rest, deskThread(ui.deskRoom)) : workspaceViewOf(rest);
+        const current = ui.screen?.kind === "desk" ? deskViewOf(rest, deskThreadNow()) : workspaceViewOf(rest);
         if (!current?.layout || workspaceKey({ device_id: current.device_id, path: current.path }) !== event.workspace) return;
         const located = locateDisplay(current.layout.root, event.id);
         if (located && (current.layout.active_area !== located.area.id || located.area.active !== event.id)) latest.current.focusView(event.id);

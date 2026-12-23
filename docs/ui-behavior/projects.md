@@ -8,10 +8,10 @@
 Web owner: `web/src/ProjectTool.tsx`, `web/src/projectStatus.ts` and `web/src/ProjectDetail.tsx` (the worktree table, 남은 것 and 작업 비용 as card tabs on a desk); core owners: `hide-core/src/agent_state/tally/project_status.rs` (the counts and 흘린 것), `hide-core/src/runtime/strays.rs` (마무리 맡기기, 놔두기 and 되돌리기), `hide-core/src/usage_ledger/project_cost.rs` (each session's spend) and `hide-core/src/usage_ledger/tasks.rs` (the tasks and the week).
 The Project tool is the rail's first tool and is about the project of the checkout in front (PRD lane-two-columns D-14, B26).
 Its head names the project, then its repository, path and machine on one dim line, then ⚙, which opens Project Settings, and `✕`, which closes the tool column.
-The left of the screen is state and the middle is work under way; this column is what came of it (PRD project-panel-results D-01), so it holds no list of what waits on the operator, which the sidebar's 태스크 and PR list already show.
+The left of the screen is state and the middle is work under way; this column is what came of it (PRD project-panel-results D-01), so it holds no list of what waits on the operator, which the sidebar's 태스크 list and Overview's PR tab already show.
 
 Under the head one line counts `세션 N · PR N · 워크트리 N` (B1, B2).
-세션 turns the sidebar to 태스크 narrowed to the project, PR to the PR list narrowed the same way, and 워크트리 opens the worktree table in the viewing column, reading pressed while the table shows, when a second press folds it.
+세션 turns the sidebar to 태스크 narrowed to the project, PR opens Overview's PR tab narrowed to the project, and 워크트리 opens the worktree table in the viewing column, reading pressed while the table shows, when a second press folds it.
 A project with no GitHub remote has no PR item, and after a failed read a ⚠ and the last read's age stand beside its number (B3).
 While Hide AI's summaries are on and the project has open missed work, `놓친 일 N` in the missed-work colour (`--missed`) ends the line and opens the Overview's backlog with the project's 놓친 일 unfolded (B4).
 A number is a quiet bar until the core has answered, and a 0 is drawn as 0 (B5).
@@ -29,7 +29,7 @@ While it sends the button shows progress, and once sent it stays off until the r
 When that agent ends with something still left the row comes back (B14).
 `놔두기` takes the row out and leaves `되돌리기` in its place for a few seconds; a new commit in the worktree or a new CI failure on its pull request brings the row back (B15).
 The core keeps 256 놔두기; past that the oldest goes, its row comes back, and the diagnostic log says so (B16).
-An agent that edits files without staging them is seen when its turn ends, since the core reads the project's worktrees again then (B17).
+An agent that edits files without staging them is seen when its turn ends, since the core reads the worktree it stopped in again then (B17); what it edited in another worktree without staging it is seen at the first turn's end once that worktree was last read ten minutes ago, or at once when the worktree table opens, which reads them all.
 
 The disk line shows the project's layers in one bar, its size, `머지됨 N · X GB 비울 수 있음` and `정리`, which opens the disk cleanup sheet; with nothing to free it is the bar and the size alone (B18).
 While measured it is a skeleton, a project measured only in part is dim with no size, and a project on a connected device has no disk line (B19); how the panel's watch starts and stops a measurement is in Disk allocation and cleanup.
@@ -122,6 +122,7 @@ This Mac here is the machine the window runs on, which on a window of a machine 
 The first view is the same on every host: three tiles in one row, `Browse folder`, `Clone from URL` and `Create new project`, each a large (`--size-icon-lg`) icon over its name on one line, work on the host the selector names; `Browse folder` holds the keyboard, so Enter activates it.
 On this Mac Browse folder opens macOS's own folder picker as a sheet on the window, which can also make a new folder, and a cancelled pick leaves the dialog as it was.
 The chosen folder is registered with one `create_workspace`; the dialog closes when the project appears, and says `Adding <folder>…` until then.
+Once the add was answered with a question or a refusal, only the project of the folder it names still closes the dialog: any other that appears is another add's and leaves it as it is.
 A project added on this machine, whichever way below and from the first-run wizard too, opens in front on the one terminal tab its registration starts there (`spawn_workspace_creation` in `hide-core/src/live.rs`), never on the empty start screen, however many checkouts Hide has remembered before (`WorkspaceViews::entry` in `hide-core/src/workspace_views.rs`).
 A project added on a device opens on one terminal tab there once that device's helper has confirmed the folder, the terminal New tab opens, and one added before the device has sent its first list of projects waits for that list; a folder whose checkout already has a tab there keeps what it has, and a terminal that cannot be opened leaves the project registered on its start screen with no notice, the reason going to the diagnostic log (`open_registration_terminals` in `hide-core/src/runtime/device_catalog.rs`).
 A refusal stays inside the dialog as an alert naming the folder, and the dialog stays open for another pick: `outside_home`, `home_root` (a folder that holds home, `/Users` or `/`), `not_found`, `not_a_directory` or `invalid_path` from hided's `$HOME` line, or the core's own error.
@@ -184,6 +185,7 @@ A plain SSH shell on the device works the same way while the device is connected
 Core owners are `hide-core/src/runtime/temporary_projects.rs`, `hide-core/src/runtime/project_open.rs` and `hide-core/src/runtime/spawn_folder.rs`.
 A command run in a pane where an agent is registered is the agent's; one run in a shell pane, a plain terminal or a device's plain shell is a person's (operator decision 2026-12-11, after six measurement folders an agent opened stayed in the operator's list for days).
 When an agent opens a folder no registered checkout holds, Hide lists it as a temporary project with the same appearance as any other project.
+The [Projects sidebar](sidebar.md#sidebar-hierarchy) omits the extra row for an unregistered, unpinned Git repository when all its panes are already reachable under the mission conductors working there.
 `hide <path>` reports that it is temporary and opens no terminal or window.
 [`hide agent spawn --repo <path>`](../delivery/registration.md) opens an existing plain folder the same way on this machine, an SSH device or a paired computer, and starts the child there.
 The operator's checkout stays in front.

@@ -157,7 +157,7 @@ pub enum CommandKind {
     /// `hide thread list|read`: Hide Bot's threads, read as `Session` is
     /// (PRD hide-bot-threads D-05).
     Thread(crate::thread_cli::Cli),
-    /// `hide app read|fill|click|scroll|type|press|note`: read and act inside
+    /// `hide app read|fill|click|scroll|type|press|note|screenshot`: read and act inside
     /// another desktop app's window through the desktop host, and leave a line
     /// about how it works.
     App(crate::app_cli::Cli),
@@ -509,7 +509,10 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         word: "thread",
-        shown: Shown::Row("Hide", "Hide Bot's threads: list, read"),
+        shown: Shown::Row(
+            "Hide",
+            "Hide Bot's threads: list, search, read, open, stop, ask",
+        ),
         usage: || usage(crate::thread_cli::USAGE),
     },
     Topic {
@@ -1512,7 +1515,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         CommandKind::Restart { daemon, started } => restart(&env, daemon, started),
         CommandKind::ImportHerdr { yes } => import_herdr(&env, yes),
         CommandKind::RuntimePrepare => runtime_prepare(&env.home),
-        CommandKind::Serve { keep_alive } => serve(env, keep_alive),
+        CommandKind::Serve { keep_alive } => serve(&env, keep_alive),
         CommandKind::Dev => dev(env),
         CommandKind::BrowserOpen {
             target,
@@ -1618,22 +1621,41 @@ fn memory(
     if json {
         crate::cli_answer::print(&serde_json::json!({"ok": true, "value": answer["result"]}));
     } else {
-        print!("{}", memory_text(command, &answer["result"]));
+        print!(
+            "{}",
+            memory_text(command, &answer["result"], &jiff::tz::TimeZone::system())
+        );
     }
     Ok(())
 }
 
+/// What a memory command answered, as text; a card's times in `zone`, the
+/// caller's, as `hide thread search` writes its matches' times.
 fn memory_text(
     command: &hide_core::memory_command::MemoryCommand,
     result: &serde_json::Value,
+    zone: &jiff::tz::TimeZone,
 ) -> String {
     use hide_core::memory_command::MemoryCommand;
     let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
     match command {
         MemoryCommand::Show { .. } => {
+            // When the card was learned, and last changed when that differs.
+            let at = |field: &str| {
+                result[field]
+                    .as_u64()
+                    .map(|ms| hide_core::automations::local_minute(ms, zone))
+            };
+            let dated = match (at("learned_at_unix_ms"), at("updated_at_unix_ms")) {
+                (Some(learned), Some(updated)) if updated != learned => {
+                    format!(" · learned {learned}, updated {updated}")
+                }
+                (Some(learned), _) => format!(" · learned {learned}"),
+                (None, _) => String::new(),
+            };
             let mut lines = vec![
                 format!(
-                    "{} · {} · {} · {} sources, {} from the operator",
+                    "{} · {} · {} · {} sources, {} from the operator{dated}",
                     text(&result["card"]),
                     text(&result["kind"]),
                     text(&result["state"]).replace('_', " "),
@@ -1981,7 +2003,9 @@ pub(crate) fn bootstrap_next_action(reason: &str) -> &'static str {
     }
     match reason {
         "checkout_not_registered" => crate::pane_auth::CHECKOUT_NEXT_ACTION,
-        crate::workspace_cli::DESK_ENDED => crate::pane_auth::DESK_ENDED_NEXT_ACTION,
+        crate::workspace_cli::DESK_ENDED => {
+            crate::pane_auth::desk_ended_next_action(crate::workspace_cli::sandbox_refused())
+        }
         "caller_unavailable" => "Retry from a live shell inside a registered project checkout",
         _ => "Open Hide, reconnect this pane, and retry the same command",
     }
@@ -2639,20 +2663,24 @@ fn await_core_link(state: &DaemonState) -> Result<(), ConnectError> {
 /// Tells the node daemon a window connects, which gives a core update
 /// that failed on the last connection this one's attempt.
 fn connect_again(state: &DaemonState) -> Result<(), String> {
+    ask_daemon(state, "/core-link/connect")
+        .map_err(|error| format!("the node did not take this connection: {error}"))
+}
+
+/// Asks the daemon `state` names for `path` with its token, for what is asked
+/// with no words and answered with none.
+fn ask_daemon(state: &DaemonState, path: &str) -> Result<(), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(HEALTH_REQUEST))
         .proxy(None)
         .build()
         .into();
     agent
-        .post(&format!(
-            "http://127.0.0.1:{}/core-link/connect",
-            state.port
-        ))
+        .post(&format!("http://127.0.0.1:{}{path}", state.port))
         .header("Authorization", &format!("Bearer {}", state.token))
         .send_empty()
         .map(|_| ())
-        .map_err(|error| format!("the node did not take this connection: {error}"))
+        .map_err(|error| error.to_string())
 }
 
 /// The resources folder of the desktop package `program` runs from, as the
@@ -3574,11 +3602,12 @@ fn still_the_daemon(state: &DaemonState) -> bool {
     }
 }
 
-/// Ends the daemon `state` names: SIGTERM and five seconds for its graceful
-/// stop, which ends its AI requests and provider processes, then SIGKILL.
-/// An error only when it is still alive after that.
+/// Ends the daemon `state` names: asks it to stop and gives its graceful stop,
+/// which ends its AI requests and provider processes and writes what its core
+/// has not saved yet, five seconds, then ends it. An error only when it is
+/// still alive after that.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
-fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
+pub(crate) fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     // A pid that is gone, or is another process now, has nothing to stop:
     // only the state is cleared.
     if !still_the_daemon(state) {
@@ -3587,7 +3616,7 @@ fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     }
     // A damaged state's pid names no daemon (the platform layer refuses it),
     // so the state is only cleared.
-    let asked = process::terminate(state.pid);
+    let asked = ask_to_stop(state);
     if asked.is_err_and(|error| error.kind() == io::ErrorKind::InvalidInput) {
         state_file::forget_daemon(state_dir, state.pid);
         return Ok(());
@@ -3600,7 +3629,12 @@ fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     }
     if still_the_daemon(state) {
         // The daemon leads its own group, so its provider processes go too.
+        // On Windows its jobs end those with it, and its tree holds the pane
+        // holders, which outlive it.
+        #[cfg(unix)]
         let _ = process::kill_tree(state.pid);
+        #[cfg(windows)]
+        let _ = process::terminate(state.pid);
         for _ in 0..20 {
             if !still_the_daemon(state) {
                 break;
@@ -3620,12 +3654,26 @@ fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     Ok(())
 }
 
-fn serve(mut env: Env, keep_alive: bool) -> Result<(), String> {
-    env.keep_alive = keep_alive || env.keep_alive;
-    // The daemon runs inside this CLI here; its build is the `hided` this
-    // CLI ships beside, the one `hide connect` compares against.
-    env.build = Some(crate::build_id::of_file(&daemon_binary()?)?);
-    crate::run_daemon_process(env, "hide-serve")
+/// Asks the daemon `state` names to stop: SIGTERM, or on Windows, which has no
+/// signal to send, its `/stop`. One that does not take the question there (an
+/// earlier build's, or one that hangs) is ended at once.
+fn ask_to_stop(state: &DaemonState) -> io::Result<()> {
+    if cfg!(windows) && ask_daemon(state, "/stop").is_ok() {
+        return Ok(());
+    }
+    process::terminate(state.pid)
+}
+
+/// Runs the `hided` beside this CLI in this process's stead and ends with its
+/// exit code. The daemon never runs inside the CLI: calling it here would link
+/// all of it into `hide` a second time, which made `hide` as large as `hided`
+/// and the slowest step of a release build (docs/build/build-output.md, The
+/// release profile).
+fn serve(env: &Env, keep_alive: bool) -> Result<(), String> {
+    let command = daemon_command(env, keep_alive || env.keep_alive)?;
+    let code = hide_platform::process::stand_in(command)
+        .map_err(|error| format!("hided could not start: {error}"))?;
+    std::process::exit(code)
 }
 
 fn dev(mut env: Env) -> Result<(), String> {
@@ -3641,7 +3689,7 @@ fn dev(mut env: Env) -> Result<(), String> {
         env.bind.port(),
         env.vite_origin.as_deref().unwrap_or("")
     );
-    serve(env, true)
+    serve(&env, true)
 }
 
 /// The `hided` beside this CLI's real file (`hided.exe` on Windows). A CLI
@@ -3659,16 +3707,25 @@ fn daemon_binary() -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| format!("no hided beside {}", exe.display()))
 }
 
-fn spawn_daemon(env: &Env, keep_alive: bool) -> Result<std::process::Child, String> {
+/// The `hided` beside this CLI, told what this CLI decided; it reads the rest
+/// of its configuration from the environment it inherits.
+fn daemon_command(env: &Env, keep_alive: bool) -> Result<Command, String> {
     let mut command = Command::new(daemon_binary()?);
     command.env("HIDE_STATE_DIR", &env.state_dir);
+    if env.bind.port() != 0 {
+        command.env("HIDE_PORT", env.bind.port().to_string());
+    }
     if keep_alive {
         command.env("HIDE_KEEP_ALIVE", "1");
     }
     if let Some(origin) = &env.vite_origin {
         command.env("HIDE_VITE_ORIGIN", origin);
     }
-    spawn_owned(&mut command).map_err(|error| error.to_string())
+    Ok(command)
+}
+
+fn spawn_daemon(env: &Env, keep_alive: bool) -> Result<std::process::Child, String> {
+    spawn_owned(&mut daemon_command(env, keep_alive)?).map_err(|error| error.to_string())
 }
 
 /// How long `hide connect` waits, on the wall clock, for the daemon it
@@ -5271,11 +5328,36 @@ mod tests {
                 "sources": 2, "operator_sources": 1,
                 "cited_paths": ["docs/TESTING.md"],
             }),
+            &jiff::tz::TimeZone::UTC,
         );
         assert_eq!(
             shown,
             "m3 · rule · active · 2 sources, 1 from the operator\nTests run with nextest\n\nRun tests with nextest.\nFiles: docs/TESTING.md\n"
         );
+        // Mission-163 fix ③: a card says when it was learned and changed.
+        // 2026-12-10 09:00 and 2026-12-16 18:30, UTC.
+        let dated = |learned: u64, updated: u64| {
+            memory_text(
+                &MemoryCommand::Show {
+                    number: 1,
+                    bot: Some("b1".into()),
+                },
+                &serde_json::json!({
+                    "card": "b1:m1", "title": "Room", "kind": "rule", "state": "active",
+                    "body": "502", "sources": 1, "operator_sources": 1,
+                    "learned_at_unix_ms": learned, "updated_at_unix_ms": updated,
+                }),
+                &jiff::tz::TimeZone::UTC,
+            )
+        };
+        assert!(
+            dated(1_796_893_200_000, 1_797_445_800_000).starts_with(
+                "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00, updated 2026-12-16 18:30\n"
+            )
+        );
+        assert!(dated(1_796_893_200_000, 1_796_893_200_000).starts_with(
+            "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00\n"
+        ));
         let compared = memory_text(
             &MemoryCommand::Show {
                 number: 9,
@@ -5292,6 +5374,7 @@ mod tests {
                     "operator_at_unix_ms": 2, "source_session": "s-1",
                 },
             }),
+            &jiff::tz::TimeZone::UTC,
         );
         assert_eq!(
             compared,
@@ -5304,7 +5387,8 @@ mod tests {
                     number: 6,
                     reason: "Guide unavailable".into()
                 },
-                &serde_json::json!({"card":"m6","outcome":"skipped"})
+                &serde_json::json!({"card":"m6","outcome":"skipped"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "m6 goes back to Memory's questions with its reason. Other cards stay in the shared pull request; retry continues the same branch.\n"
         );
@@ -5315,12 +5399,17 @@ mod tests {
                     branch: "feat/overview".into(),
                     path: "docs/UI_BEHAVIOR.md".into()
                 },
-                &serde_json::json!({"card":"m6","outcome":"building","branch":"feat/overview","path":"docs/UI_BEHAVIOR.md"})
+                &serde_json::json!({"card":"m6","outcome":"building","branch":"feat/overview","path":"docs/UI_BEHAVIOR.md"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "m6 goes into docs/UI_BEHAVIOR.md with the pull request of feat/overview; this attempt ends without one.\n"
         );
         assert_eq!(
-            memory_text(&search, &serde_json::json!({"cards": []})),
+            memory_text(
+                &search,
+                &serde_json::json!({"cards": []}),
+                &jiff::tz::TimeZone::UTC
+            ),
             "No card matches.\n"
         );
         let add = MemoryCommand::Add { text: "x".into() };
@@ -5330,21 +5419,24 @@ mod tests {
                 &serde_json::json!({"outcomes": [
                     {"outcome": "outranked", "card": "m1"},
                     {"outcome": "already_added", "card": "m2"},
-                ]})
+                ]}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Not used: m1 is based on the operator's own words and stays in use; this text is kept in its history.\nAlready added as m2.\n"
         );
         assert_eq!(
             memory_text(
                 &MemoryCommand::Forget { number: 5 },
-                &serde_json::json!({"card": "m5", "outcome": "forgotten"})
+                &serde_json::json!({"card": "m5", "outcome": "forgotten"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Forgot m5. Undo: hide memory undo m5\n"
         );
         assert_eq!(
             memory_text(
                 &MemoryCommand::Undo { number: 5 },
-                &serde_json::json!({"card": "m5", "outcome": "removed"})
+                &serde_json::json!({"card": "m5", "outcome": "removed"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Removed m5.\n"
         );
@@ -5354,7 +5446,8 @@ mod tests {
                     number: 5,
                     reason: "x".into()
                 },
-                &serde_json::json!({"card": "m5", "outcome": "held", "expires_at": "2026-10-24 09:00 UTC"})
+                &serde_json::json!({"card": "m5", "outcome": "held", "expires_at": "2026-10-24 09:00 UTC"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Held m5: Hide stops giving it until this conversation is analyzed, at the latest 2026-10-24 09:00 UTC. Release: hide memory release m5\n"
         );
@@ -5362,6 +5455,7 @@ mod tests {
             memory_text(
                 &MemoryCommand::Release { number: 5 },
                 &serde_json::json!({"card": "m5", "outcome": "released", "caller": caller, "report": report}),
+                &jiff::tz::TimeZone::UTC,
             )
         };
         assert_eq!(
@@ -5387,6 +5481,7 @@ mod tests {
                 "operator_sources": 1, "title": "Commits", "body": "Write commits in Korean",
                 "hold": {"reason": "English now", "reported_at": "2026-10-17 09:00 UTC", "expires_at": "2026-10-24 09:00 UTC"},
             }),
+            &jiff::tz::TimeZone::UTC,
         );
         assert!(
             shown.contains("Held: an agent reported it stale at 2026-10-17 09:00 UTC"),
@@ -5669,6 +5764,10 @@ mod tests {
     /// in another folder); with no link it is the core's machine, where
     /// bare `hide` starts Hide.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture's home is HOME, and Windows' is USERPROFILE"
+    )]
     fn a_plain_shell_asks_its_device_s_link_wherever_its_binary_lives() {
         use hide_node_link::panes::ProofAnswer;
         struct Events(std::sync::mpsc::Sender<serde_json::Value>);

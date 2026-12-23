@@ -6,6 +6,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use hide_core::product_analytics::{Event, Sink};
+use hide_node::ssh::host::ReleaseIdentity;
 use serde_json::json;
 
 const ENDPOINT: &str = "https://us.i.posthog.com/i/v0/e/";
@@ -77,11 +78,17 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
+    /// A test build gets the token every package does, and each HOME it is
+    /// tried under would count as a new installation, so it starts none.
     pub(crate) fn start(
+        release: &ReleaseIdentity,
         home: Option<&Path>,
         state_dir: &Path,
         token: String,
     ) -> Result<Option<Self>, &'static str> {
+        if release.is_test_build() {
+            return Ok(None);
+        }
         if let Some(home) = home {
             let disabled = hide_kit::layout::product_analytics_disabled(home)
                 .try_exists()
@@ -273,9 +280,51 @@ mod tests {
         // A general fixture, without the privileged /tmp device-home marker.
         assert!(!crate::env::fixture_home(&home));
         std::fs::write(hide_kit::layout::product_analytics_disabled(&home), "").unwrap();
-        let worker = Worker::start(Some(&home), &state, "phc_fixture_public_token".into()).unwrap();
+        let worker = Worker::start(
+            &built_as("1.5.0"),
+            Some(&home),
+            &state,
+            "phc_fixture_public_token".into(),
+        )
+        .unwrap();
         assert!(worker.is_none(), "a fixture must start no network worker");
         assert!(!hide_kit::layout::product_analytics_id(&state).exists());
+    }
+
+    fn built_as(version: &'static str) -> ReleaseIdentity {
+        ReleaseIdentity {
+            version,
+            commit: Some("0123456789abcdef0123456789abcdef01234567"),
+            order: 1062,
+        }
+    }
+
+    // The versions are what `pr.yml`, `nightly.yml` and a release tag pass
+    // to the one package recipe, which gives each of them the token.
+    #[test]
+    fn only_a_test_build_starts_no_transport_with_a_configured_token() {
+        for (version, sends) in [
+            ("0.0.0-ci.14752", false),
+            ("0.0.0-nightly.207", false),
+            ("1.5.0-rc.1", true),
+            ("1.5.0", true),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let state = folder.path().join(".hide/state");
+            let worker = Worker::start(
+                &built_as(version),
+                Some(folder.path()),
+                &state,
+                "phc_fixture_public_token".into(),
+            )
+            .unwrap();
+            assert_eq!(worker.is_some(), sends, "{version}");
+            assert_eq!(
+                hide_kit::layout::product_analytics_id(&state).exists(),
+                sends,
+                "{version}"
+            );
+        }
     }
 
     // The real transport talks to an HTTP peer held at the response boundary.

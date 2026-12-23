@@ -15,7 +15,7 @@ pub use account::{
 };
 pub mod composer;
 mod copies;
-pub use copies::{Copies, copy_name, replace_copies, runtime_kind};
+pub use copies::{Copies, OwnCopies, copy_name, own_copies, replace_copies, runtime_kind};
 mod declarations;
 pub mod definition;
 pub use definition::{AccountPath, McpFormat, TrustFormat};

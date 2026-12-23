@@ -107,6 +107,12 @@ pub(crate) struct Call {
     /// (`_meta.hide.question`). A converter names it for a shape the input
     /// alone does not tell; otherwise the builder reads it from the input.
     pub question: Vec<Question>,
+    /// The folder a command ran in, as its record says it: the folder its
+    /// input names, else where the session or the turn ran; marked on the
+    /// call as `_meta.hide.cwd`, under the machine's home as `~`, so a
+    /// failed command shows where it ran (#3915). `None` for a call whose
+    /// record says no folder, and for any call that runs no command.
+    pub cwd: Option<String>,
 }
 
 /// One question an agent's own question call asks, as the thread carries
@@ -160,7 +166,16 @@ impl Call {
             status: ToolCallStatus::Pending,
             shell: None,
             question: Vec::new(),
+            cwd: None,
         }
+    }
+
+    /// The folder the command ran in; an empty one says nothing.
+    pub fn cwd(mut self, cwd: &str) -> Self {
+        if !cwd.trim().is_empty() {
+            self.cwd = Some(cwd.to_owned());
+        }
+        self
     }
 
     /// The questions the call asks, for a shape [`Thread::call`] does not
@@ -181,8 +196,10 @@ impl Call {
         self
     }
 
+    /// The call's input as its record states it, a shell command kept under
+    /// `command` whichever word its agent used (`crate::calls::with_command`).
     pub fn input(mut self, input: &Value) -> Self {
-        self.input = Some(input.clone());
+        self.input = Some(crate::calls::with_command(input));
         self
     }
 
@@ -357,6 +374,9 @@ pub(crate) struct Thread {
     /// call carries it as when it started and a finished result as when it
     /// ended (`_meta.hide.at_ms`), so a screen tells how long a command ran.
     at_ms: Option<u64>,
+    /// The home of the machine the records are read on, as a wire path: a
+    /// command's folder under it is marked as `~/<names>` (`Thread::folder`).
+    home: Option<String>,
 }
 
 impl Thread {
@@ -366,6 +386,28 @@ impl Thread {
         Self {
             background_ends,
             ..Self::default()
+        }
+    }
+
+    /// The thread read on a machine whose home is `home`, which a command's
+    /// folder is spelled under.
+    pub fn at_home(mut self, home: &std::path::Path) -> Self {
+        self.home = Some(hide_platform::path::to_wire_lossy(home));
+        self
+    }
+
+    /// A command's folder as its call marks it: under the home as `~` or
+    /// `~/<names>`, any other folder whole, within the text cap.
+    fn folder(&self, cwd: &str) -> String {
+        let cwd = wire(cwd);
+        let below = self
+            .home
+            .as_deref()
+            .and_then(|home| hide_platform::path::wire_relative(home, &cwd).ok());
+        match below {
+            Some(below) if below.is_root() => "~".to_owned(),
+            Some(below) => format!("~/{below}"),
+            None => described(&cwd),
         }
     }
 
@@ -542,13 +584,19 @@ impl Thread {
 
     /// A call's marks: when it started, the shell a command ran in, and what
     /// a question call asks.
-    fn call_meta(&self, shell: Option<Syntax>, question: &[Question]) -> Option<Meta> {
+    fn call_meta(
+        &self,
+        shell: Option<Syntax>,
+        question: &[Question],
+        folder: Option<String>,
+    ) -> Option<Meta> {
         let marks = self
             .at_ms
             .map(|at| ("at_ms", json!(at)))
             .into_iter()
             .chain(shell.map(|shell| ("shell", json!(crate::call_shell::name(shell)))))
             .chain((!question.is_empty()).then(|| ("question", question_mark(question))))
+            .chain(folder.map(|folder| ("cwd", json!(folder))))
             .collect::<Vec<_>>();
         (!marks.is_empty()).then(|| hide_meta(marks))
     }
@@ -729,6 +777,7 @@ impl Thread {
         if !question.is_empty() {
             self.asked.insert(call.id.clone(), question.clone());
         }
+        let folder = call.cwd.take().map(|cwd| self.folder(&cwd));
         let locations = call
             .paths
             .iter()
@@ -749,8 +798,12 @@ impl Thread {
             } else {
                 fields.content(content)
             };
-            let meta =
-                (!question.is_empty()).then(|| hide_meta([("question", question_mark(&question))]));
+            let marks = (!question.is_empty())
+                .then(|| ("question", question_mark(&question)))
+                .into_iter()
+                .chain(folder.map(|folder| ("cwd", json!(folder))))
+                .collect::<Vec<_>>();
+            let meta = (!marks.is_empty()).then(|| hide_meta(marks));
             self.updates.push(SessionUpdate::ToolCallUpdate(
                 ToolCallUpdate::new(call.id, fields).meta(meta),
             ));
@@ -764,7 +817,7 @@ impl Thread {
                 .locations(locations)
                 .content(content)
                 .raw_input(call.input)
-                .meta(self.call_meta(call.shell, &question)),
+                .meta(self.call_meta(call.shell, &question, folder)),
         ));
     }
 
@@ -1181,9 +1234,9 @@ fn kind_word(kind: BackgroundKind) -> &'static str {
     }
 }
 
-/// A background task's description within the thread's text cap, ending in
-/// `…` when the cap cut it, since it is drawn on one line with no mark of
-/// its own.
+/// Text drawn on one line with no mark of its own (a background task's
+/// description, a command's folder) within the thread's text cap, ending in
+/// `…` when the cap cut it.
 fn described(text: &str) -> String {
     let (mut text, truncated) = capped(text);
     if truncated {

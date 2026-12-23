@@ -1,4 +1,4 @@
-import { isOnce } from "./automationWords";
+import { askThread } from "./botTalk";
 import { MarkerType, ReactFlow, ReactFlowProvider, useReactFlow, useNodesInitialized, type Edge, type Node, type NodeTypes, type EdgeTypes } from "@xyflow/react";
 import { EyeIcon, EyeOffIcon, MaximizeIcon, MinusIcon, PlusIcon, XIcon, LocateFixedIcon, RotateCcwIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,7 +15,9 @@ import { MissionAskChoices, MissionAskLine, useMissionAsks, useMissionPlace } fr
 import { AutomationAskChoices, AutomationAskLine, useAutomationAsks } from "./components/sidebar-automation-row";
 import { AutomationMark } from "./components/automation-mark";
 import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskGroup, ownAskKey, standOwnAsks, type AutomationAsk, type DeskAsk, type OwnAsk } from "./ownAsks";
-import { AskFace, useAskBot, useDeskAsks } from "./components/sidebar-desk-ask-row";
+import { useAskBot, useDeskAsks } from "./components/sidebar-desk-ask-row";
+import { BotFace } from "./components/bot-mark";
+import { HIDE_FACE } from "./deskBots";
 import type { MissionAsk } from "./missions";
 import { missionAskText } from "./missionList";
 import { Button } from "./components/ui/button";
@@ -146,11 +148,16 @@ function WorkGraph({ projects, deviceId, actions, onOpenRecord, projectId, initi
     const point = node ? { x: node.internals.positionAbsolute.x + (node.measured.width ?? 0) / 2, y: node.internals.positionAbsolute.y + (node.measured.height ?? 0) / 2 } : { x: 0, y: 0 };
     void flow.setCenter(point.x, point.y, { zoom: 0.8, duration: 0 });
   }, [current, layout.size, fitOperator, operatorZoom, flow]);
+  // The canvas leaves the screen while a filter matches nothing or the list is shown, and
+  // React Flow comes back at its default viewport, so the map gets its first camera again.
+  const showList = mode === "list" || layout.phase === "failed" || !layout.size;
+  const canvasShown = model.agents.length > 0 && !showList;
   useEffect(() => {
+    if (!canvasShown) { cameraInitialized.current = false; return; }
     if (!nodesInitialized || layout.phase !== "ready" || cameraInitialized.current) return;
     cameraInitialized.current = true;
     restoreCamera();
-  }, [nodesInitialized, layout.phase, restoreCamera]);
+  }, [canvasShown, nodesInitialized, layout.phase, restoreCamera]);
   const rememberOpener = useCallback((target?: HTMLElement) => {
     const active = target ?? document.activeElement;
     if (active instanceof HTMLElement && active !== document.body && !active.closest(".og-details")) opener.current = active;
@@ -441,7 +448,6 @@ function WorkGraph({ projects, deviceId, actions, onOpenRecord, projectId, initi
   const startsIn = inScope.length === 1 ? inScope[0] : undefined;
   const startChord = commandLabel("start_agent");
   const showEvery = () => actions.changeOverviewGraph({ kind: "focus", focus: "all", include_resting: true });
-  const showList = mode === "list" || layout.phase === "failed" || !size;
   return <div className="overview-graph" ref={host} data-overview-graph="true" data-graph-phase={layout.phase}>
     {awake === 0 && model.agents.length === 0 ? (
       <EmptyWelcome pose="agents" title={t("overviewGraph.welcome")} detail={startsIn ? t("overviewGraph.welcomeWhere", { project: startsIn.workspace.label }) : undefined} data-graph-welcome="true">
@@ -563,7 +569,7 @@ function OverviewMissionAsk({ ask, actions }: { ask: MissionAsk; actions: Action
 function OverviewAutomationAsk({ ask, actions }: { ask: AutomationAsk; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   return <div className="og-ask" data-graph-automation-ask={ask.automation.id}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: ask.automation.name })} onClick={() => actions.openAutomation(ask.automation.id)}><AutomationMark kind={isOnce(ask.automation) ? "once" : "repeat"} /><span>{ask.automation.name}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: ask.automation.name })} onClick={() => actions.openAutomation(ask.automation.id)}><AutomationMark /><span>{ask.automation.name}</span></Button>
     <p><AutomationAskLine ask={ask} /></p>
     <AutomationAskChoices ask={ask} actions={actions} />
   </div>;
@@ -587,7 +593,7 @@ function OverviewDeskAsk({ ask, actions }: { ask: DeskAsk; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const { bot, line } = useAskBot(ask);
   return <div className="og-ask" data-graph-desk-ask={ask.thread}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ")} onClick={() => actions.openDeskThread(ask.thread, undefined, { reply: true })}><AskFace bot={bot} /><span>{ask.title}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ")} onClick={() => actions.openDeskThread(askThread(ask))}><BotFace bot={bot ?? HIDE_FACE} size="mark" /><span>{ask.title}</span></Button>
     <p className="text-warning">{line}</p>
   </div>;
 }

@@ -50,6 +50,13 @@ test("a selection stays on the text it covers when the wheel scrolls the pane", 
     await expect.poll(() => selection(page, pane)).toMatch(/row-\d+/);
     const before = (await selection(page, pane))!;
     const textBefore = await paneText(page, pane);
+    // The highlight is painted on the frame after the selection moves, so each row it covers is waited for: rows 4 to 6 of the screen, where the drag was.
+    const highlight = page.locator(`[data-pane-view="${pane}"] .xterm-selection div`);
+    const rowPx = screen.height / grid.rows;
+    const highlightedRows = () => highlight.evaluateAll((nodes, height) => nodes.map((node) => Math.round(Number.parseFloat((node as HTMLElement).style.top) / height)), rowPx);
+    await expect.poll(highlightedRows).toEqual([4, 5, 6]);
+    const drawn = () => highlight.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("style")));
+    const originalHighlight = await drawn();
 
     // Scrolled up, the selection moves down with its text.
     await page.mouse.move(cell(20, 10).x, cell(20, 10).y);
@@ -65,6 +72,7 @@ test("a selection stays on the text it covers when the wheel scrolls the pane", 
       snapshot: await withControl(daemon!, (control) => control.until((rest) => rest, "the failure snapshot")),
     }), () => expect.poll(() => paneText(page, pane), { timeout: 10_000 }).not.toBe(textBefore));
     await expect.poll(() => selection(page, pane)).toBe(before);
+    await expect.poll(highlightedRows).toEqual([7, 8, 9]);
 
     // Scrolled back down, it returns with the text.
     await page.mouse.wheel(0, 3 * (screen.height / grid.rows));
@@ -73,10 +81,7 @@ test("a selection stays on the text it covers when the wheel scrolls the pane", 
 
     // Crossing the edge clips only the drawing, never the original selection.
     // Returning while part remains visible restores its complete highlight.
-    const highlight = page.locator(`[data-pane-view="${pane}"] .xterm-selection div`);
-    const drawn = () => highlight.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("style")));
-    await expect.poll(() => highlight.count()).toBeGreaterThan(0);
-    const originalHighlight = await drawn();
+    await expect.poll(highlightedRows).toEqual([4, 5, 6]);
     await page.mouse.wheel(0, -(grid.rows - 6) * (screen.height / grid.rows));
     await expect.poll(() => paneText(page, pane)).not.toBe(textBefore);
     await expect.poll(() => selection(page, pane)).toBe(before);
@@ -101,7 +106,7 @@ test("a selection stays on the text it covers when the wheel scrolls the pane", 
     // other text, and Copy still takes the text that was selected.
     await page.mouse.wheel(0, -(grid.rows + 6) * (screen.height / grid.rows));
     await expect.poll(() => paneText(page, pane), { timeout: 10_000 }).not.toContain("row-12");
-    await expect(page.locator(`[data-pane-view="${pane}"] .xterm-selection div`)).toHaveCount(0);
+    await expect(highlight).toHaveCount(0);
     expect(await selection(page, pane)).toBe(before);
     await page.keyboard.press(mod("KeyC"));
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(before);

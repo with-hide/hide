@@ -134,6 +134,7 @@ export type CommandId =
   | "desk_terminal"
   | "keep_open"
   | "find_in_pane"
+  | "voice_input"
   | "save_file"
   | "move_to_trash"
   | "copy_path"
@@ -184,7 +185,7 @@ export type AreaCommandId = (typeof AREA_COMMANDS)[number];
  * a letter of their name (⇧⌘E Explorer, ⇧⌘G Changes), Alt+Shift with the same letter elsewhere
  * (PRD lane-two-columns D-08); the Project and Memory tools have no chord
  * until one is bound, because ⇧⌘L opens Memory without closing it
- * (`open_project_memory`) and ⇧⌘R the sidebar's PR list (`open_sidebar_prs`, B25).
+ * (`open_project_memory`) and ⇧⌘R Overview's PR tab (`open_sidebar_prs`, kept as the stored command id).
  */
 export type LaneToolCommandId = `toggle_lane_${RailItem}`;
 export const LANE_TOOL_COMMANDS: readonly LaneToolCommandId[] = RAIL_ITEMS.map((tool): LaneToolCommandId => `toggle_lane_${tool}`);
@@ -269,7 +270,7 @@ export type Command = {
 };
 
 /** Why a chord is not intercepted; the sheet and Settings word each in the operator's language. */
-export type Passthrough = "explorer" | "explorer_terminal_clears_line";
+export type Passthrough = "explorer" | "explorer_terminal_clears_line" | "message_box";
 
 export const REGISTRY: readonly Command[] = [
   { id: "new_tab", title: "New tab", group: "Tabs", browser: { code: "KeyT", alt: true }, electron: { code: "KeyT", meta: true }, moved: true },
@@ -286,8 +287,8 @@ export const REGISTRY: readonly Command[] = [
   { id: "previous_tab", title: "Previous tab", group: "Navigate", browser: null, electron: { code: "BracketLeft", meta: true, shift: true }, moved: false },
   { id: "recent_panel", title: "Next panel (all projects)", group: "Navigate", browser: null, electron: null, moved: false },
   { id: "previous_recent_panel", title: "Previous panel (all projects)", group: "Navigate", browser: null, electron: null, moved: false },
-  { id: "recent_project", title: "Next recent project", group: "Navigate", browser: { code: "Tab", alt: true }, electron: { code: "Tab", alt: true }, moved: false },
-  { id: "previous_recent_project", title: "Previous recent project", group: "Navigate", browser: { code: "Tab", alt: true, shift: true }, electron: { code: "Tab", alt: true, shift: true }, moved: false },
+  { id: "recent_project", title: "Next recent project or bot", group: "Navigate", browser: { code: "Tab", alt: true }, electron: { code: "Tab", alt: true }, moved: false },
+  { id: "previous_recent_project", title: "Previous recent project or bot", group: "Navigate", browser: { code: "Tab", alt: true, shift: true }, electron: { code: "Tab", alt: true, shift: true }, moved: false },
   ...NUMBERED_FAMILIES.flatMap(numberedEntries),
   { id: "search", title: "Search", group: "Navigate", browser: { code: "KeyK", meta: true }, electron: { code: "KeyK", meta: true }, moved: false },
   { id: "open_file", title: "Open file", group: "Navigate", browser: { code: "KeyP", meta: true }, electron: { code: "KeyP", meta: true }, moved: false },
@@ -310,6 +311,10 @@ export const REGISTRY: readonly Command[] = [
   { id: "open_sidebar_prs", title: "Open PR list", group: "Panels", browser: { code: "KeyR", alt: true, shift: true }, electron: { code: "KeyR", meta: true, shift: true }, moved: true },
   { id: "desk_terminal", title: "Conversation ⇄ terminal", group: "Navigate", browser: { code: "KeyJ", alt: true, shift: true }, electron: { code: "KeyJ", meta: true }, moved: true },
   { id: "find_in_pane", title: "Find in pane", group: "Panes", browser: { code: "KeyF", meta: true }, electron: { code: "KeyF", meta: true }, moved: false },
+  // Dictation in the message box that holds the keyboard (a bot room's, a thread's, Hide & Peek's): the box answers it,
+  // so a terminal keeps ⇧⌘S, and the window never runs it. Off macOS the rule makes it Alt+Shift+S, since Ctrl+Shift+S
+  // is Save file's there; no shell, agent CLI or Chrome keeps either.
+  { id: "voice_input", title: "Dictate", group: "Panes", browser: { code: "KeyS", meta: true, shift: true }, electron: { code: "KeyS", meta: true, shift: true }, moved: false, passthrough: "message_box" },
   { id: "save_file", title: "Save file", group: "Panes", browser: { code: "KeyS", meta: true }, electron: { code: "KeyS", meta: true }, moved: false },
   { id: "keep_open", title: "Keep open", group: "Panes", browser: { code: "KeyK", meta: true, shift: true }, electron: { code: "KeyK", meta: true, shift: true }, moved: false },
   { id: "split_right", title: "Split right", group: "Panes", browser: { code: "KeyD", meta: true }, electron: { code: "KeyD", meta: true }, moved: false },
@@ -396,7 +401,7 @@ export const PC_KEYS: Readonly<Partial<Record<CommandId, { chord?: Chord; browse
   move_to_trash: { chord: { code: "Delete" }, passthrough: "explorer" },
   // The rule would give Copy Relative Path the same Alt+Shift+C as Copy Path,
   // VS Code's own chord for it is a two-step sequence this registry cannot
-  // hold, and Alt+Shift+R opens the sidebar's PR list (PRD lane-two-columns B25), so
+  // hold, and Alt+Shift+R opens Overview's PR tab (command id `open_sidebar_prs`), so
   // it takes the free Alt+Shift+H.
   copy_relative_path: { chord: { code: "KeyH", alt: true, shift: true }, passthrough: "explorer" },
   // A terminal copies with Ctrl+Shift+C there, so Ctrl+C, X and V are free for the tree, as in every file manager.
@@ -559,6 +564,7 @@ export const EDITABLE_PANE_COMMANDS: readonly CommandId[] = [
   ...AREA_COMMANDS,
   "copy_path",
   "copy_relative_path",
+  "voice_input",
 ];
 
 /**
@@ -593,9 +599,22 @@ export function serializeChord(chord: Chord): string {
 }
 
 export function parseChord(text: string): Chord | null {
+  return parseChordOf(text, BINDABLE_CODE);
+}
+
+// A chord any app on the system answers to (Hide & Peek's) may also end on
+// Space, which no window chord uses and the default takes.
+const GLOBAL_CODE = /^(Space|Key[A-Z]|Digit[0-9]|Enter|Tab|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash|Arrow(Up|Down|Left|Right))$/;
+
+/** A stored global chord, in `serializeChord`'s form, or null when it is not one. */
+export function parseGlobalChord(text: string): Chord | null {
+  return parseChordOf(text, GLOBAL_CODE);
+}
+
+function parseChordOf(text: string, codes: RegExp): Chord | null {
   const parts = text.split("+");
   const code = parts.pop() ?? "";
-  if (!BINDABLE_CODE.test(code)) return null;
+  if (!codes.test(code)) return null;
   const chord: Chord = { code };
   for (const part of parts) {
     if (part !== "ctrl" && part !== "alt" && part !== "shift" && part !== "meta") return null;
@@ -670,10 +689,16 @@ export function serializeMacosChord(chord: Chord): string | null {
  * registry's own numbered commands hold them, so a pane chord bound onto one
  * is refused as that command's, by name.
  */
-const MACOS_RESERVED: readonly Chord[] = ["Tab", "KeyQ", "KeyH", "KeyM", "KeyS", "KeyW", "Comma"].map((code) => ({ code, meta: true }));
+const MACOS_RESERVED: readonly Chord[] = [
+  ...["Tab", "KeyQ", "KeyH", "KeyM", "KeyS", "KeyW", "Comma"].map((code) => ({ code, meta: true })),
+  // Spotlight, Finder's search and the input source switch: only a global chord can end on Space.
+  { code: "Space", meta: true },
+  { code: "Space", meta: true, alt: true },
+  { code: "Space", ctrl: true },
+];
 
-/** Chords Windows and Linux keep from the desktop app: the window switcher. */
-const PC_RESERVED: readonly Chord[] = [{ code: "Tab", alt: true }, { code: "Tab", alt: true, shift: true }];
+/** Chords Windows and Linux keep from the desktop app: the window switcher, and for a global chord the window menu and the input method's switch. */
+const PC_RESERVED: readonly Chord[] = [{ code: "Tab", alt: true }, { code: "Tab", alt: true, shift: true }, { code: "Space", alt: true }, { code: "Space", ctrl: true }];
 
 /** The key a command's chord is stored under in `host`'s set. */
 export function storedKey(id: CommandId, host: HostKind): string {
@@ -741,7 +766,8 @@ export type BindingProblem =
   | { code: "modifier"; modifier: "desktop_mac" | "desktop_pc" | "browser_mac" | "browser_pc" }
   | { code: "mac_reserved" | "system_reserved" | "terminal_copy" | "terminal_paste"; chord: string }
   | { code: "browser_reserved"; chord: string; macos: boolean }
-  | { code: "conflict"; chord: string; commandId: CommandId };
+  | { code: "conflict"; chord: string; commandId: CommandId }
+  | { code: "peek"; chord: string };
 
 /**
  * Why `chord` cannot become `id`'s binding on `host` in `registry`, or null
@@ -751,7 +777,7 @@ export type BindingProblem =
  * desktop host's rules are the macOS set's own, with ⌘ read as Ctrl+Shift
  * off macOS.
  */
-export function bindingProblem(id: CommandId, chord: Chord, registry: readonly Command[], host: HostKind, system: KeySystem): BindingProblem | null {
+export function bindingProblem(id: CommandId, chord: Chord, registry: readonly Command[], host: HostKind, system: KeySystem, peek: Chord | null = null): BindingProblem | null {
   const shown = displayChord(chord, system);
   if (system === "pc" && chord.meta) return { code: "system_key" };
   if (host === "electron") {
@@ -767,6 +793,13 @@ export function bindingProblem(id: CommandId, chord: Chord, registry: readonly C
     if (!chord.meta && !chord.ctrl && !chord.alt) return { code: "modifier", modifier: system === "mac" ? "browser_mac" : "browser_pc" };
     if (isChromeReserved(chord, system)) return { code: "browser_reserved", chord: shown, macos: system === "mac" };
   }
+  // Hide & Peek's chord, which every app hands to Hide first (`globalChordProblem`): a window chord on it would never run.
+  if (peek && chordEquals(chord, peek)) return { code: "peek", chord: shown };
+  return heldProblem(chord, shown, registry, host, system, id);
+}
+
+/** What `chord` would take from the window: a terminal's copy or paste, or another command's chord in `registry` on `host`. */
+function heldProblem(chord: Chord, shown: string, registry: readonly Command[], host: HostKind, system: KeySystem, id: CommandId | null): BindingProblem | null {
   if (chordEquals(chord, modChord(TERMINAL_COPY, system))) return { code: "terminal_copy", chord: shown };
   if (chordEquals(chord, modChord(TERMINAL_PASTE, system))) return { code: "terminal_paste", chord: shown };
   const taken = registry.find((command) => {
@@ -775,6 +808,25 @@ export function bindingProblem(id: CommandId, chord: Chord, registry: readonly C
   });
   if (taken) return { code: "conflict", chord: shown, commandId: taken.id };
   return null;
+}
+
+/**
+ * Why `chord` cannot be the chord every app on the system hands to Hide
+ * (Hide & Peek's, `desktop/src/main/ask/hotkey.ts`), or null when it can, in
+ * the same words as a window chord's refusal: the Windows or Super key, a key
+ * outside the bindable ones and Space, no ⌘, ⌃ or ⌥ (Ctrl or Alt), a chord
+ * the system keeps, and one the desktop window's `registry` already runs,
+ * since the global chord would take it from the window. `registry` empty
+ * leaves that last check out, for a side that has no window's set.
+ */
+export function globalChordProblem(chord: Chord, registry: readonly Command[], system: KeySystem): BindingProblem | null {
+  const shown = displayChord(chord, system);
+  if (system === "pc" && chord.meta) return { code: "system_key" };
+  if (!GLOBAL_CODE.test(chord.code)) return { code: "browser_key" };
+  if (!chord.meta && !chord.ctrl && !chord.alt) return { code: "modifier", modifier: system === "mac" ? "browser_mac" : "browser_pc" };
+  if (system === "mac" && MACOS_RESERVED.some((reserved) => chordEquals(reserved, chord))) return { code: "mac_reserved", chord: shown };
+  if (system === "pc" && PC_RESERVED.some((reserved) => chordEquals(reserved, chord))) return { code: "system_reserved", chord: shown };
+  return heldProblem(chord, shown, registry, "electron", system, null);
 }
 
 export type EffectiveRegistry = { registry: readonly Command[]; diagnostic: string | null };
@@ -792,8 +844,8 @@ const RETIRED_KEYS: readonly string[] = ["toggle_sidebar_view", "project_home", 
 
 /**
  * Stored commands read as the command that took their place. The PRs tool
- * became the sidebar's PR list, and a chord the operator bound to it keeps
- * doing what it did, now there (PRD lane-two-columns B25). The new name, once
+ * became the PR list (now Overview's PR tab), and a chord the operator bound
+ * to it keeps doing what it did, via the stored `open_sidebar_prs` id. The new name, once
  * stored, wins over the old. `toggle_lane_memory` is a live command again,
  * so a chord stored under it toggles the Memory tool as it did before. The
  * Mission tool became the mission screen, and a chord bound to it opens that

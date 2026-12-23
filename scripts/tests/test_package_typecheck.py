@@ -27,7 +27,7 @@ class PackageTypecheck(unittest.TestCase):
         self.repo = Path(self.temp.name)
         scripts = self.repo / "desktop/scripts"
         scripts.mkdir(parents=True)
-        for name in ("package", "agent-desktop", "app-identity", "build-identity", "copy-tree", "device-helpers", "fuses", "installers", "macos-signing",
+        for name in ("package", "agent-desktop", "app-identity", "build-identity", "copy-tree", "device-helpers", "fuses", "installers", "macos-helpers", "macos-signing",
                      "release-binaries"):
             shutil.copyfile(ROOT / f"desktop/scripts/{name}.mjs", scripts / f"{name}.mjs")
         (self.repo / "scripts").mkdir()
@@ -185,15 +185,19 @@ class PackageTypecheckWorkflow(unittest.TestCase):
         jobs = yaml.safe_load((WORKFLOWS / "release-candidate.yml").read_text())["jobs"]
         self.assertIs(jobs["packages"]["with"]["web-typechecked"], True)
         self.assertEqual(jobs["packages"]["with"]["source-sha"], "${{ inputs.public_sha }}")
-        self.assertEqual(set(jobs["packages"]["needs"]), {"validate", "phone"})
-        source = next(step for step in jobs["validate"]["steps"] if step.get("id") == "source")
+        self.assertEqual(jobs["packages"]["needs"], "validate")
         # The run id reaches the checker through the dispatch event's inputs,
-        # which it validates before reading the run.
+        # which it validates before reading the run: `check` before any build,
+        # `source` once the run started, for the receipt.
+        check = next(step for step in jobs["validate"]["steps"] if "release-candidate.mjs" in step.get("run", ""))
+        self.assertNotIn("VERIFICATION_RUN", check["env"])
+        self.assertEqual(check["env"]["PUBLIC_SHA"], "${{ inputs.public_sha }}")
+        self.assertIn("node scripts/release-candidate.mjs check", check["run"])
+        source = next(step for step in jobs["verify-started"]["steps"] if step.get("id") == "source")
         self.assertNotIn("VERIFICATION_RUN", source["env"])
-        self.assertEqual(source["env"]["PUBLIC_SHA"], "${{ inputs.public_sha }}")
         self.assertIn("node scripts/release-candidate.mjs source", source["run"])
         receipt = next(step for step in jobs["receipt"]["steps"] if "RECEIPT" in step.get("env", {}))
-        self.assertEqual(receipt["env"]["RECEIPT"], "${{ needs.validate.outputs.receipt }}")
+        self.assertEqual(receipt["env"]["RECEIPT"], "${{ needs.verify-started.outputs.receipt }}")
 
 
 if __name__ == "__main__":

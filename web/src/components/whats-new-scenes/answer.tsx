@@ -8,7 +8,6 @@
 // own parts and words (`AskCardView`, `ActivityLine`, `mobile.*`), and the
 // work is an example, never the operator's.
 
-import { agentProductName } from "../../agentAdapters";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import { AskCardView } from "../../mobile/AskCard";
@@ -64,7 +63,7 @@ export function AnswerScene({ at }: SceneProps) {
         {/* The phone rises from the scene's foot: the bottom of its screen, where the conversation ends and the ask stands. */}
         <div className="absolute inset-x-0 top-0 -bottom-md flex flex-col overflow-hidden rounded-t-3xl border-4 border-b-0 border-subtle-foreground bg-background">
           <div className="flex items-center gap-xs border-b border-border px-md py-xs text-caption">
-            <AgentLogo agent="claude" label={agentProductName("claude")} size="sm" />
+            <AgentLogo agent="claude" size="sm" />
             <span className="min-w-0 flex-1 truncate font-semibold">{t("whatsNewScene.answer.agent")}</span>
             <span className="rounded-full bg-secondary px-sm text-micro">{t("mobile.tab.conversation")}</span>
           </div>
@@ -106,7 +105,7 @@ function Terminal({ at }: { at: number }) {
   return (
     <div className="flex w-1/2 shrink-0 flex-col overflow-hidden rounded-md border border-border bg-background">
       <div className="flex items-center gap-xs border-b border-border px-sm py-xxs text-caption">
-        <AgentLogo agent="claude" label={agentProductName("claude")} size="sm" />
+        <AgentLogo agent="claude" size="sm" />
         <span className="min-w-0 flex-1 truncate">{t("whatsNewScene.answer.agent")}</span>
         {key && at < MOVED ? <Kbd key={key} className="wns-pop">{key}</Kbd> : null}
       </div>

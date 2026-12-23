@@ -10,6 +10,26 @@ export type HidedWs =
   | MemoryHookAsk
   | ProjectOpen
   | WorkspaceResult;
+/**
+ * One value's change. {to} replaces it, or adds it where it was not. {in, drop} changes an object: the named fields, then the ones that went. {key, rows, order} changes a list whose rows each carry their own id in the field key: the changed and new rows by id, and, only when rows came, went or moved, the whole list's ids in order. A row or field not named is unchanged.
+ */
+export type RestPatchStep =
+  | {
+      to: unknown;
+    }
+  | {
+      key: string;
+      rows?: {
+        [k: string]: RestPatchStep;
+      };
+      order?: string[];
+    }
+  | {
+      in?: {
+        [k: string]: RestPatchStep;
+      };
+      drop?: string[];
+    };
 export type LimitCell =
   | {
       state: "unsupported";
@@ -77,6 +97,10 @@ export type ConsumptionCell =
       observed_at_ms: number;
     };
 export type WorkspaceRequestId = string;
+/**
+ * The coding agent's background session the command ran in, as its own environment names it. It decides whose the command's Views are and nothing else: the credential alone says which Workspace the command acts on.
+ */
+export type BackgroundSession = string;
 export type WorkspaceCommand =
   | {
       action: "open_file";
@@ -141,12 +165,29 @@ export type SnapshotSections =
   | AccessResult
   | AccessSnapshot
   | DeskThreadOpener
+  | DeskThreadHeadFlags
+  | DeskThreadPlace
+  | DeskThreadStart
+  | DeskThreadOrigin
+  | DeskBotConversation
+  | WindowThread
   | AccessIdPayload
   | BotStarter
   | GuestPaneClosePayload
   | DeskTypingPayload
   | ThreadSource
-  | DeskMentionThread;
+  | DeskMentionThread
+  | DeskThreadsRead
+  | DeskThreadsPage
+  | DeskOutsidePlace
+  | VoiceStart
+  | VoiceSession
+  | VoiceAudioHeader
+  | VoiceModel
+  | VoicePhrase
+  | VoiceUtteranceEnd
+  | VoiceFinal
+  | VoiceError;
 /**
  * The core's shared explicit interface language. Null follows each client's primary system language, with English for unsupported languages. Invalid stored values publish en with a diagnostic and remain stored until an explicit edit.
  */
@@ -194,12 +235,41 @@ export type DeskThreadOpener =
       kind: "automation";
       id: string;
       name: string;
+      /**
+       * The day its run wrote (`MM-DD`); empty on the first post of an automation's one thread, which is titled by the automation's name (ADR 0070).
+       */
       day: string;
+      /**
+       * The run whose message this is in the automation's one thread, and how it ended as its agent reported (`hide automation report`); no `outcome` once a reply follows is a run that ended without reporting, which counts as found. Absent on a post from before one thread per automation.
+       */
+      run?: {
+        number: number;
+        outcome?: "found" | "nothing" | "unchecked" | "done";
+        note?: string;
+      };
     }
   | {
       kind: "connection";
       id: string;
       name: string;
+    }
+  | {
+      kind: "bot";
+      id: string;
+      name: string;
+    };
+/**
+ * The centre conversation and hotkey each have one row per bot. Outside posts are grouped by opener.id (connection), opener.from (program) or terminal.
+ */
+export type DeskThreadPlace = "conversation" | "hotkey" | "connection" | "program" | "terminal";
+/**
+ * A shortcut places the new message and opens its thread in one send. A draft names an existing message. Repeat the draft's intent to retrieve the same thread.
+ */
+export type DeskThreadStart =
+  | "new"
+  | {
+      conversation: number;
+      item: number;
     };
 
 export interface HideWireTypes {
@@ -220,6 +290,10 @@ export interface Handshake {
    */
   snapshot_format?: "semantic-rest-v1";
   /**
+   * With snapshot_format, asks for the changed rows of the long lists in place of each whole list (see restPatch). A field of its own because a daemon from before it refuses a format it does not know and ignores this.
+   */
+  rest_patch?: boolean;
+  /**
    * The `core_instance` of the daemon frame that came before the snapshot `have_revision` was read from. A core started since (a move, a rollback or an update) answers a whole snapshot whatever `have_revision` says, since each core numbers its own revisions.
    */
   have_core?: string;
@@ -237,7 +311,7 @@ export interface Handshake {
   draws_pages?: boolean;
 }
 /**
- * snapshot/delta carry the core state; terminal carries pane output beside them, never through the core (see terminalFrame); clipboard {pane_id, text_base64} is what a pane's program wrote to the clipboard (OSC 52), at most 192 KiB of text, sent once to each desktop or web window connected when it was written and kept for none that connects, resumes or redraws later, so a window in front writes it to its clipboard once; error answers a malformed client event; directory_list answers a `file_list`, and path_refused answers any event whose path failed its boundary - the $HOME line for `create_workspace` and `clone_repository`, the checkout-root line for `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import`, `path_trash` and `file_bytes` (see directoryList and pathRefused). A `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import` or `path_trash` that names an SSH device in `device_id` never meets this machine's checkout roots: the core accepts it only for the checkout in front on that device and the device's helper confines every path to that checkout's opened root. file_bytes_error answers a `file_bytes` read the daemon could not serve as bytes (see fileBytes). directory_unavailable answers a `file_list` for a checkout on an SSH device that its helper could not list (see directoryUnavailable). directory_changed announces that a watched folder changed, so the client re-reads that one folder (see directoryChanged). file_changed announces that a file the View areas of the Workspace in front show changed on disk, so each View showing it reads it again (see fileChanged). attachment_refused answers an `attachment_stage` or `attachment_commit` that could not be staged (see attachments). file_index_result answers a `file_index` query with the ranked checkout paths (see fileIndex), and file_index_all_result a `file_index_all` query with the ranked paths of every registered project (see fileIndexAll). pane_ask and pane_choice_result answer a window's `pane_ask` and `pane_choice`, to that connection alone (see paneAsk and paneChoice). project_target answers a `project_target` probe (see projectTarget and projectTargetResult). automation_result answers an `automation_call` to the window that sent it (see automationCall and automationResult). desk_thread_result answers a `desk_thread_call` to the window that sent it (see deskThreadCall and deskThreadResult). access_result answers an `access_call` to this machine's own window that sent it, the only frame that carries a made bot's code (see accessCall and accessResult). guest_pane_close_result answers a `guest_pane_close` to the window that sent it (see guestPaneClosePayload and guestPaneCloseResult). clone_target answers a `clone_target` question about where a clone would land (see cloneTarget). daemon is the first frame after a valid handshake and describes the daemon itself (see daemonInfo). agent_notice reaches only a desktop window, and only while one has asked for it with `desktop_notices` (see agentNotice and desktopNoticesPayload). core_link is where a node's link to its core stands, sent to a screen the node holds while the core cannot draw it: `phase` `connecting`, `updating`, `waiting`, `stopped` or `disconnected`, `machine`, the core machine's name when its hello gave it, else null, `alias`, the SSH alias the node dials its core by, which a screen that has not drawn the core names instead of an empty machine, `problem`, the ssh failure as the device row groups it (`sign_in_needed`, `sign_in_refused`, `host_key_changed`, `cannot_connect`, ...) while `stopped`, else null, `splits`, whether this machine becomes a Hide of its own once it reaches its core, which only a build that offers connections between two Hides does, so a `waiting` screen says the migration waits and any other that it reconnects, and `sign_in`, what ssh asks the dial a held screen's Retry started, in the device row's shape (`question`, `kind` and its fields, `key_command`), sent to that screen only, else null; that screen answers it with a `core_link` event {action: `sign_in`, question, reply: `text` with `text`, `accept` or `cancel`}, another screen's answer reaches nothing, and a `cancel`, that screen's end, or five minutes on a browser check or a key touch ends the attempt, whether or not a question showed yet; a connect no screen made (`hide connect`, a launch) asks nobody; one press asks at most one sign-in. `stopped` is a failure only the operator can fix: nothing dials again until a window connects (`hide connect`) or a screen's `core_link` event {action: `retry`}. `disconnected` is the operator's own end of the link: a screen's `core_link` event {action: `disconnect`} ends it from that machine's node daemon, which records it so a restart keeps it, and {action: `reconnect`} restores it; the node takes that event even while it holds the screen, and answers a change it could not make with an error frame whose payload is {kind: `core_link`, reason: `not_changed`}. Once the core draws a node's screen, the node's daemon sends one more before the core's snapshot, `phase` `live` with `split_failed`: why this machine was not made a Hide of its own, paired with its core's machine, on this connection (`split_not_reached`, `split_refused`, `split_not_connected` or `split_not_saved`), else null; a screen's {action: `retry`} then ends the link and tries once more. browser_comment answers a window's `browser_comment` event, which turns Comment mode on a browser View on or off: {workspace, display_id, on, reason} names the View in its checkout, since display ids repeat across checkouts, and on: false says the mode ended, with `reason` null when the operator ended it, or why it could not start or went on (`display_busy`, `comment_limit`, `comment_unavailable_here`, or the page's lease failure); while it is on, a frame with `pick` {id, anchor, at} is a place the operator picked in the page, whose screenshot hided holds, one with `open` {id, at} a pin they pressed, `at` being where it shows as fractions of the page's viewport, and one with `dropped` true says the page navigated, to another document or within the same one, and the held pick is gone; the window writes the note itself and adds it with a `browser_comment` event carrying `add` {pick, note}; only this machine's own window (a desktop or web window whose connection its token proved, never a pane's scoped connection) may send it, and only a window, this machine's or another machine's view of it, `view_comment` and `view_feedback_send`. A `file_bytes` read that succeeds is answered with one or more binary frames on the same socket, not a text frame (see fileBytes). window_call reaches every window of the core's machine after a `hide <path>` brought a project in front (see projectOpen), its payload {device_id, path, checkout_id} naming that project's checkout, `checkout_id` null while a device's new project is not listed yet: a desktop window comes forward, and every window shows that project once the core has it in front; or after a `desk_thread_call` `send` with `open` was taken, its payload {desk_thread: {thread, bot}}: a window that opens bot rooms comes forward on that thread, and the small window of Ask with a hotkey, which opens none, does nothing. pairing is the pairings under way between this machine and another Hide (see pairingView), sent first and on every change to this machine's own windows only, never to a phone or to another machine's view of this one, so a screen without it offers no pairing; pairing_result answers one `pairing_*` event to the window that sent it (see pairingResult). refused answers, to that connection alone, an event it may not send or a kind no one classified (see refused): every client event kind declares which connections may send it (`hided/src/server/event_class.rs`), another machine's view of this one sends only the kinds that work a screen, the core never sees a refused event and no screen's `status.last_error` names it; the page ignores the frame and the daemon logs an `event.refused` diagnostic. viewer {key} is sent once, as it opens, to a view another machine shows of this one and to no other screen (see viewerFrame): the key of the machine whose view it is, by which its Settings find that machine's copy of its settings (`status.settings_copy`) and whether it may copy (`navigator.peers[].settings_copy`).
+ * snapshot/delta carry the core state; terminal carries pane output beside them, never through the core (see terminalFrame); clipboard {pane_id, text_base64} is what a pane's program wrote to the clipboard (OSC 52), at most 192 KiB of text, sent once to each desktop or web window connected when it was written and kept for none that connects, resumes or redraws later, so a window in front writes it to its clipboard once; error answers a malformed client event; directory_list answers a `file_list`, and path_refused answers any event whose path failed its boundary - the $HOME line for `create_workspace` and `clone_repository`, the checkout-root line for `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import`, `path_trash` and `file_bytes` (see directoryList and pathRefused). A `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import` or `path_trash` that names an SSH device in `device_id` never meets this machine's checkout roots: the core accepts it only for the checkout in front on that device and the device's helper confines every path to that checkout's opened root. file_bytes_error answers a `file_bytes` read the daemon could not serve as bytes (see fileBytes). directory_unavailable answers a `file_list` for a checkout on an SSH device that its helper could not list (see directoryUnavailable). directory_changed announces that a watched folder changed, so the client re-reads that one folder (see directoryChanged). file_changed announces that a file the View areas of the Workspace in front show changed on disk, so each View showing it reads it again (see fileChanged). attachment_refused answers an `attachment_stage` or `attachment_commit` that could not be staged (see attachments). file_index_result answers a `file_index` query with the ranked checkout paths (see fileIndex), and file_index_all_result a `file_index_all` query with the ranked paths of every registered project (see fileIndexAll). pane_ask and pane_choice_result answer a window's `pane_ask` and `pane_choice`, to that connection alone (see paneAsk and paneChoice). project_target answers a `project_target` probe (see projectTarget and projectTargetResult). automation_result answers an `automation_call` to the window that sent it (see automationCall and automationResult). desk_thread_result answers a `desk_thread_call` to the window that sent it (see deskThreadCall and deskThreadResult). access_result answers an `access_call` to this machine's own window that sent it, the only frame that carries a made bot's code (see accessCall and accessResult). guest_pane_close_result answers a `guest_pane_close` to the window that sent it (see guestPaneClosePayload and guestPaneCloseResult). clone_target answers a `clone_target` question about where a clone would land (see cloneTarget). daemon is the first frame after a valid handshake and describes the daemon itself (see daemonInfo). agent_notice reaches only a desktop window, and only while one has asked for it with `desktop_notices` (see agentNotice and desktopNoticesPayload). core_link is where a node's link to its core stands, sent to a screen the node holds while the core cannot draw it: `phase` `connecting`, `updating`, `waiting`, `stopped` or `disconnected`, `machine`, the core machine's name when its hello gave it, else null, `alias`, the SSH alias the node dials its core by, which a screen that has not drawn the core names instead of an empty machine, `problem`, the ssh failure as the device row groups it (`sign_in_needed`, `sign_in_refused`, `host_key_changed`, `cannot_connect`, ...) while `stopped`, else null, `splits`, whether this machine becomes a Hide of its own once it reaches its core, which only a build that offers connections between two Hides does, so a `waiting` screen says the migration waits and any other that it reconnects, and `sign_in`, what ssh asks the dial a held screen's Retry started, in the device row's shape (`question`, `kind` and its fields, `key_command`), sent to that screen only, else null; that screen answers it with a `core_link` event {action: `sign_in`, question, reply: `text` with `text`, `accept` or `cancel`}, another screen's answer reaches nothing, and a `cancel`, that screen's end, or five minutes on a browser check or a key touch ends the attempt, whether or not a question showed yet; a connect no screen made (`hide connect`, a launch) asks nobody; one press asks at most one sign-in. `stopped` is a failure only the operator can fix: nothing dials again until a window connects (`hide connect`) or a screen's `core_link` event {action: `retry`}. `disconnected` is the operator's own end of the link: a screen's `core_link` event {action: `disconnect`} ends it from that machine's node daemon, which records it so a restart keeps it, and {action: `reconnect`} restores it; the node takes that event even while it holds the screen, and answers a change it could not make with an error frame whose payload is {kind: `core_link`, reason: `not_changed`}. Once the core draws a node's screen, the node's daemon sends one more before the core's snapshot, `phase` `live` with `split_failed`: why this machine was not made a Hide of its own, paired with its core's machine, on this connection (`split_not_reached`, `split_refused`, `split_not_connected` or `split_not_saved`), else null; a screen's {action: `retry`} then ends the link and tries once more. browser_comment answers a window's `browser_comment` event, which turns Comment mode on a browser View on or off: {workspace, display_id, on, reason} names the View in its checkout, since display ids repeat across checkouts, and on: false says the mode ended, with `reason` null when the operator ended it, or why it could not start or went on (`display_busy`, `comment_limit`, `comment_unavailable_here`, or the page's lease failure); while it is on, a frame with `pick` {id, anchor, at} is a place the operator picked in the page, whose screenshot hided holds, one with `open` {id, at} a pin they pressed, `at` being where it shows as fractions of the page's viewport, and one with `dropped` true says the page navigated, to another document or within the same one, and the held pick is gone; the window writes the note itself and adds it with a `browser_comment` event carrying `add` {pick, note}; only this machine's own window (a desktop or web window whose connection its token proved, never a pane's scoped connection) may send it, and only a window, this machine's or another machine's view of it, `view_comment` and `view_feedback_send`. A `file_bytes` read that succeeds is answered with one or more binary frames on the same socket, not a text frame (see fileBytes). window_call reaches every window of the core's machine after a `hide <path>` brought a project in front (see projectOpen), its payload {device_id, path, checkout_id} naming that project's checkout, `checkout_id` null while a device's new project is not listed yet: a desktop window comes forward, and every window shows that project once the core has it in front; or after a `desk_thread_call` `send` with `open` was taken, its payload {desk_thread: {thread, bot}}: a window that opens bot rooms comes forward on that thread, and the small window of Ask with a hotkey, which opens none, does nothing. pairing is the pairings under way between this machine and another Hide (see pairingView), sent first and on every change to this machine's own windows only, never to a phone or to another machine's view of this one, so a screen without it offers no pairing; pairing_result answers one `pairing_*` event to the window that sent it (see pairingResult). refused answers, to that connection alone, an event it may not send or a kind no one classified (see refused): every client event kind declares which connections may send it (`hided/src/server/event_class.rs`), another machine's view of this one sends only the kinds that work a screen, the core never sees a refused event and no screen's `status.last_error` names it; the page ignores the frame and the daemon logs an `event.refused` diagnostic. viewer {key} is sent once, as it opens, to a view another machine shows of this one and to no other screen (see viewerFrame): the key of the machine whose view it is, by which its Settings find that machine's copy of its settings (`status.settings_copy`) and whether it may copy (`navigator.peers[].settings_copy`). voice_model, voice_phrase, voice_utterance_end, voice_final and voice_error carry dictation: speech a window records goes to this machine's daemon and comes back as text, phrase by phrase (see voice).
  */
 export interface ServerFrame {
   type:
@@ -275,16 +349,34 @@ export interface ServerFrame {
     | "viewer"
     | "pairing"
     | "pairing_result"
-    | "refused";
+    | "refused"
+    | "voice_model"
+    | "voice_phrase"
+    | "voice_utterance_end"
+    | "voice_final"
+    | "voice_error";
   payload: {
     /**
      * Present only after snapshot_format negotiation. Each rest field replaces one semantic value; omissions retain, explicit null/empty values clear. Navigator, terminal and status merge their independently revisioned fields. Cursor zero/reset carries all fields.
      */
     rest_format?: "semantic-rest-v1";
+    rest_patch?: RestPatch;
     usage?: UsageSnapshot;
     [k: string]: unknown;
   };
   message?: string;
+}
+/**
+ * The changed rows of navigator.workspaces, agents, devices and agent_scope and of status.remote, only on a connection that asked for them; rest beside it leaves those fields out. A snapshot, and the first delta after a reconnect, carry them whole in rest and no patch.
+ */
+export interface RestPatch {
+  base: number;
+  navigator?: {
+    [k: string]: RestPatchStep;
+  };
+  status?: {
+    [k: string]: RestPatchStep;
+  };
 }
 /**
  * The independently revisioned top-level usage section in a snapshot or delta. Delta omission preserves the previous value; an empty nodes array clears it. A fresh snapshot, including a future-cursor reset, always carries the complete section. Usage-only changes do not resend rest.
@@ -806,6 +898,7 @@ export interface WorkspaceQuery {
   type: "workspace_query";
   request_id: WorkspaceRequestId;
   query: "info" | "view_list";
+  background_session?: BackgroundSession;
 }
 /**
  * One pane-scoped document or View transition. Repeating the same request ID and command returns its recorded result within the ten-minute retry window.
@@ -814,6 +907,7 @@ export interface WorkspaceAction {
   type: "workspace_action";
   request_id: WorkspaceRequestId;
   command: WorkspaceCommand;
+  background_session?: BackgroundSession;
 }
 /**
  * `hide links`: a read of the link record on a capability-authenticated WebSocket, answered as a workspace_result without a shell. The caller checkout's Project is the scope unless all_projects is set; a target only another Project holds is refused with other_project, and one the record never saw with not_found.
@@ -961,7 +1055,7 @@ export interface ViewShowAsPayload {
   form: HtmlForm;
 }
 /**
- * Payload of a terminal frame: pane output from the screen-side hub (PRD core-host-node-terminal D-11, D-22), in the order the panes' nodes produced it. One sequence numbers every pane's chunks; terminal_sequence is the client's cursor after this frame, which it names as have_terminal_sequence, with terminal_epoch as have_terminal_epoch, when it reconnects; each daemon's hub has its own epoch, so a cursor resumes only on the hub that gave it. After a whole snapshot the client resets every terminal and is sent a terminal frame with no chunks that gives its new cursor. A pane whose output a client left unsent past 1 MiB, or that a resume cannot reach, sends that client nothing more until a full frame redraws it. Keys go the other way as the `key` event {pane_id or pending_request, bytes_base64, paste?}, where `paste: true` marks text the screen pasted, its line breaks carriage returns, which the pane's holder wraps in bracketed paste only when the program turned that mode on (the screen cannot know: the fragments it draws never carry the mode), and a view's grid as `terminal_viewport` {pane_id, cols, rows, new_view}; both reach the pane's node directly and never the core.
+ * Payload of a terminal frame: pane output from the screen-side hub (PRD core-host-node-terminal D-11, D-22), in the order the panes' nodes produced it. One sequence numbers every pane's chunks; terminal_sequence is the client's cursor after this frame, which it names as have_terminal_sequence, with terminal_epoch as have_terminal_epoch, when it reconnects; each daemon's hub has its own epoch, so a cursor resumes only on the hub that gave it. After a whole snapshot the client resets every terminal and is sent a terminal frame with no chunks that gives its new cursor. A pane whose output a client left unsent past 1 MiB, or that a resume cannot reach, sends that client nothing more until a full frame redraws it. Keys go the other way as the `key` event {pane_id or pending_request, bytes_base64, paste?}, where `paste: true` marks text the screen pasted, its line breaks carriage returns, which the pane's holder wraps in bracketed paste only when the program turned that mode on (the screen cannot know: the fragments it draws never carry the mode), a wheel as `terminal_scroll` {pane_id, direction, lines, column?, row?, modifiers?}, a pointer event as `terminal_mouse` {pane_id, action, button?, column, row, modifiers?, outside?}, and a view's grid as `terminal_viewport` {pane_id, cols, rows, new_view}; all reach the pane's node directly and never the core.
  */
 export interface TerminalFrame {
   chunks: {
@@ -1261,6 +1355,37 @@ export interface AccessConnection {
   mission_count: number;
 }
 /**
+ * is_start is true only when the opening post is the starting message. A bot author is identified independently of the agent that spoke.
+ */
+export interface DeskThreadHeadFlags {
+  is_start?: true;
+  author?: DeskThreadOpener;
+}
+export interface DeskThreadOrigin {
+  conversation: number;
+  item: number;
+  opened_by: "operator" | "bot" | "automation";
+  asked_in: "conversation" | "thread";
+}
+/**
+ * On desk_threads.bots the conversation is its row, on the phone number and rev, with its phone row as row while the frame has room for it. Null until the first message, absent on older hosts. The conversation never enters the post list.
+ */
+export interface DeskBotConversation {
+  number: number;
+  rev: number;
+  row?: {
+    [k: string]: unknown;
+  };
+  [k: string]: unknown;
+}
+/**
+ * A window reports both visible places together. Null or absent conversation while the room is covered or in the background.
+ */
+export interface WindowThread {
+  thread: number | null;
+  conversation?: number | null;
+}
+/**
  * Payload of access_revoke (a connection `id`, whose next command is refused and whose waiting read ends) and access_invite_cancel (a made connection `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.
  */
 export interface AccessIdPayload {
@@ -1333,4 +1458,175 @@ export interface DeskMentionThread {
    * `desk_thread_state` in snapshot-wire-enums.json.
    */
   state: "asking" | "thinking" | "waiting" | "stopped" | "working" | "done";
+}
+/**
+ * One bot's threads, the one that moved last first, at most 50 a page. `place` is `room` (every thread started in Hide, the default), `outside` (those a connection, a program or a terminal wrote) or `all` (the 스레드 tab: every one, the hotkey's conversations among them); the room's lasting conversation stands in `desk_threads.bots[].conversation`, never here, and the hotkey's in `desk_threads.sources`, here only for `all`. `filter` keeps one project's threads or those of none, and `opened` those opened in one way: `room` (by the operator or the bot), `automation`, `outside`, or one `place` outside as `deskOutsidePlace` names it. `ongoing` keeps only the threads in 내 차례, 읽을 것 or 작업 중 (`true`) or only the others (`false`). `find` finds words in a title, a first post, the line under a title or anything written in a thread, in either case, or a number (`#12` finds 12 and 120). `from` is the `next` of the page before. A thread that moves can stand ahead of every `from`, so a list catches up with `since`, the `rev` of a page it read before: only the threads that changed after it. `unread` keeps those of `desk_threads.reads`. `search` names the list that asks and its turn: its next read, or a `threads_stop` of that turn, ends what it still has reading, answered `desk_threads_stopped`. A core that takes this call sends `desk_threads.bots[].listed`.
+ */
+export interface DeskThreadsRead {
+  bot: string;
+  place?: "room" | "outside" | "all";
+  filter?:
+    | null
+    | {
+        kind: "project";
+        id: string;
+      }
+    | {
+        kind: "no_project";
+      };
+  opened?:
+    | null
+    | {
+        kind: "room" | "automation" | "outside";
+      }
+    | {
+        kind: "place";
+        place: "hotkey" | "connection" | "program" | "terminal";
+        id?: string;
+        name?: string;
+      };
+  find?: string | null;
+  from?: null | DeskThreadSpot;
+  since?: number | null;
+  unread?: boolean;
+  ongoing?: boolean | null;
+  search?: DeskThreadsSearch;
+}
+/**
+ * A place in a bot's threads by when each last moved. A read goes on after it; with `part`, a find goes on inside that same thread.
+ */
+export interface DeskThreadSpot {
+  at_unix_ms: number;
+  thread: number;
+  part?: number;
+}
+/**
+ * One turn of one list on one screen: `list` is a name no other list has, and `turn` grows each time it is asked for something else. Calls are answered side by side, so a later one can come first: a turn that ended or was passed never reads again, and a stop never reaches a later turn. The lists a socket named end with it.
+ */
+export interface DeskThreadsSearch {
+  list: string;
+  turn: number;
+}
+/**
+ * The answer to `threads`. `rows` are `desk_threads` rows (`DeskThreadRow`). A find reads a bounded part of the record at a time, so a page can hold few rows or none and still name a `next`, the place to go on from; null once every thread was read. `rev` is how far the threads had changed when this was answered, counted anew by each core that starts, `unreadable` the threads a find could not read whole and found nothing in, so the words may still be there, and `total` how many threads the read takes, its words aside, absent for a find.
+ */
+export interface DeskThreadsPage {
+  rows: DeskThreadRowLabel[];
+  hits: DeskThreadHit[];
+  next: null | DeskThreadSpot;
+  rev: number;
+  unreadable: number[];
+  total?: number;
+}
+/**
+ * The fields of a `desk_threads` row (`DeskThreadRow` in `hide-core/src/model/desk.rs`) that name the thread and say what its turn does now (PRD bot-thread-analysis D-05 to D-07); the row's other fields are outside this contract. The phone's row (`PhoneThreadRow`) carries the same `title` and `working_line`.
+ */
+export interface DeskThreadRowLabel {
+  number: number;
+  /**
+   * Hide AI's short title, the goal of its conversation as a session's title is, renamed when its flow changes; its first post's first line (at most 120 characters) before Hide AI named it, while Hide AI is off, and for an automation's thread, which its name and day title.
+   */
+  title: string;
+  /**
+   * Its first post, cut at 400 bytes, chips read as their names: the title's hover shows it and the searches match it.
+   */
+  text: string;
+  text_cut: boolean;
+  source?: DeskThreadPlace;
+  origin?: DeskThreadOrigin;
+  /**
+   * Hide AI's line for the turn its bot runs now, its turn start's as a session's working line is; absent before that line came, once the turn ended, and with Hide AI off.
+   */
+  working_line?: string;
+  [k: string]: unknown;
+}
+/**
+ * Where the words of a find stand in a thread when that is neither its title nor its number: the message to open it at (absent for a first post from before its item was kept) and the line as it was written, cut around the words.
+ */
+export interface DeskThreadHit {
+  thread: number;
+  item?: number;
+  text: string;
+}
+/**
+ * One place a bot's talk from outside came from (`desk_threads.bots[].outside`, the hotkey first, then the one that moved last first, at most 32 with `outside_more` counting the rest, the quietest, never a connection that stands; their threads are still read by `threads`): `id` is a connection's, the one its threads' `opener` names, and `name` a connection's or a program's. A connection that was cut stays while it has a thread. `last_words` is its newest thread's title.
+ */
+export interface DeskOutsidePlace {
+  place: DeskThreadPlace;
+  id?: string;
+  name?: string;
+  threads: number;
+  last_at_unix_ms: number;
+  /**
+   * The title of the newest thread that came from this place, which 개요's row shows under its name (mission-168, frame 17); absent from a core before it.
+   */
+  last_words?: string;
+}
+/**
+ * Payload of a `voice_start` event: the session id the window chose, which every later frame of this session names, and the language spoken, an ISO 639-1 code such as `ko` or `en`, or null to have each phrase's language detected.
+ */
+export interface VoiceStart {
+  session: string;
+  language?: string | null;
+}
+/**
+ * Payload of a `voice_stop` or `voice_cancel` event: the session it ends. One naming a session this connection does not hold is answered with voice_error `unknown_session`, except the session that just ended, whose late stop or cancel changes nothing. A window may start a new session under an id it used before; the daemon tells the two apart itself, and nothing of the earlier one reaches the later.
+ */
+export interface VoiceSession {
+  session: string;
+}
+/**
+ * Header of a binary audio frame of a session (see voice). Audio for the session that just ended, sent before the window read its voice_final, is dropped.
+ */
+export interface VoiceAudioHeader {
+  type: "voice_audio";
+  session: string;
+}
+/**
+ * Payload of a voice_model frame: where the speech model stands on this machine. `missing` until it is downloaded, `downloading` with `percent` while it is fetched, `ready` once its file is whole and its SHA-256 matched, `loading` while a warm-up or session loads the model into memory (after the daemon started or after 45 idle minutes; a session started meanwhile takes its audio all the while and joins the load), then `ready` again, `failed` with `reason` when a download stopped: `network` (nothing arrived, or the server refused; what arrived is kept and the next download resumes from it), `checksum` (the file was not the pinned model; it was removed), `disk` (the file could not be written). `size_bytes` is the model's whole size.
+ */
+export interface VoiceModel {
+  state: "missing" | "downloading" | "ready" | "loading" | "failed";
+  percent: number | null;
+  reason: "network" | "checksum" | "disk" | null;
+  size_bytes: number;
+}
+/**
+ * Payload of a voice_phrase frame: one phrase's text, `index` counting the session's phrases from 0. A pause with no words in it sends nothing. `start_ms` and `end_ms` are its audio's span, in milliseconds of the session's audio from the first sample the session took (from 300 ms before its first sound to 200 ms after its last): when it was said, however late the engine writes it down, which talk mode's echo test judges by. A daemon from before them sends neither, and its phrase is taken as said when it arrives.
+ */
+export interface VoicePhrase {
+  session: string;
+  index: number;
+  text: string;
+  start_ms?: number;
+  end_ms?: number;
+}
+/**
+ * Payload of a voice_utterance_end frame: the person stopped talking for a while after speech, so a window in talk mode may send what it has. The session goes on listening.
+ */
+export interface VoiceUtteranceEnd {
+  session: string;
+}
+/**
+ * Payload of a voice_final frame, the last of a session that ended by `voice_stop` or at the two-minute cap: every phrase's text joined with a space, empty when nothing was said, and `capped` true when the cap ended it.
+ */
+export interface VoiceFinal {
+  session: string;
+  text: string;
+  capped: boolean;
+}
+/**
+ * Payload of a voice_error frame: why a voice event failed, none of it about the microphone, which is the window's. `busy` refuses a start while another session runs on this machine, or while this connection's own waits for its final; `model_missing` a start before the model is ready; `model_failed` a model that could not be loaded; `cpu_unsupported` a processor without the instructions the speech engine needs (AVX2, FMA and F16C on x86-64); `invalid_request` a payload or audio frame this contract does not allow; `unknown_session` a stop, cancel or audio frame naming no session of this connection; `transcribe_failed` a phrase the engine could not transcribe, or an engine that ended on a failure, which ends the session; `audio_stalled` a session that got no audio for 15 seconds, which it ends. `session` is null for an event that names none.
+ */
+export interface VoiceError {
+  session: string | null;
+  reason:
+    | "busy"
+    | "model_missing"
+    | "model_failed"
+    | "cpu_unsupported"
+    | "invalid_request"
+    | "unknown_session"
+    | "transcribe_failed"
+    | "audio_stalled";
 }

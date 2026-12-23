@@ -519,7 +519,7 @@ fn reopen_refuses_what_it_cannot_do_with_a_code_and_never_for_a_missing_hook() {
     );
 
     // A Codex whose capability was never read does not know whether to leave
-    // the shared server, so it starts nothing.
+    // the shared server, so when no kit worker can refresh it it starts nothing.
     let mut kit = runtime.kit_state(crate::node::TEST_NODE);
     kit.codex_daemon = None;
     runtime.set_kit_state(crate::node::TEST_NODE, kit);
@@ -531,6 +531,16 @@ fn reopen_refuses_what_it_cannot_do_with_a_code_and_never_for_a_missing_hook() {
             reason: PaneReopenFailure::CodexUnread
         })
     );
+    // When the machine's kit worker is running, reopen hands off to the worker
+    // so it can refresh the capability through the kit before judging CodexUnread.
+    runtime.set_local_kit_running(true);
+    assert!(reopen(&mut runtime, "w1:p2"));
+    assert_eq!(
+        reopen_of(&runtime, "w1:p2"),
+        Some(PaneReopenSnapshot::Pending)
+    );
+    runtime.pane_reopens.remove("w1:p2");
+    runtime.set_local_kit_running(false);
 
     // Before the engine reports a native session there is no warning or recovery
     // control; even a stale request must not start a reopen.
@@ -1664,6 +1674,98 @@ fn a_session_hide_cannot_read_marks_its_pane_until_a_read_lands() {
         Some(true)
     );
     assert_eq!(connection_of(&runtime, "w1:p2"), None);
+}
+
+/// A pane whose agent moved its conversation to its own background session
+/// (with-hide/hide#4066) says no letter reaches it, whatever its hooks say,
+/// while it runs the agent's own process or a client of the background
+/// session that reports no session (`claude attach`); a new session started
+/// in the pane before its read lands runs another conversation and wears no
+/// such mark. It offers no Reopen, and taking the session up in the pane
+/// again takes the mark away. Another pane is untouched.
+#[test]
+fn a_pane_whose_conversation_moved_to_the_background_says_so_until_it_is_taken_up_again() {
+    use super::agent_background::{moved, read_overlay};
+    /// What `w1:p1` runs while its read still names the moved session.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Runs {
+        Own,
+        Client,
+        Another,
+    }
+    let mut runtime = runtime();
+    kit_rows(&mut runtime, None);
+    runtime.ingest_hook_diagnosis(diagnosis(installed(), installed()));
+    let panes = [("w1:p1", "claude", true), ("w1:p2", "claude", true)];
+    let observe = |runtime: &mut Runtime, resumed: bool, runs: Runs| {
+        let mut listed = session(&panes);
+        for (index, (pane, _, _)) in panes.iter().enumerate() {
+            let session = match (index, runs) {
+                (0, Runs::Client) => None,
+                (0, Runs::Another) => Some("session-new".to_owned()),
+                _ => Some(format!("session-{pane}")),
+            };
+            let agent = listed["agents"][index].as_object_mut().unwrap();
+            match session {
+                Some(session) => {
+                    agent.insert(
+                        "lineage_session".into(),
+                        serde_json::json!(crate::engine::tokens::session_digest(&session)),
+                    );
+                    agent.insert(
+                        "agent_session".into(),
+                        serde_json::json!({"kind": "id", "value": session}),
+                    );
+                }
+                // The engine names no session for a process that reports
+                // none (`engine::tokens::lineage`); the fixture would give it
+                // one of its own.
+                None => {
+                    agent.remove("agent_session");
+                    agent.insert("lineage_session".into(), serde_json::Value::Null);
+                }
+            }
+        }
+        let payload: crate::sidebar::SessionSnapshotPayload =
+            serde_json::from_value(listed.clone()).unwrap();
+        let labels = read_overlay("w1:p1", "session-w1:p1", &moved(resumed));
+        runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, Some(&labels));
+        for (pane, agent, _) in panes {
+            hook_reported(runtime, pane, agent, &format!("session-{pane}"), None);
+        }
+        runtime.ingest_session(Ok(
+            crate::sidebar::owned_label_fixture(listed).expect("session payload")
+        ));
+    };
+    for runs in [Runs::Own, Runs::Client] {
+        observe(&mut runtime, false, runs);
+        assert_eq!(
+            connection_of(&runtime, "w1:p1"),
+            Some(PaneConnectionSnapshot {
+                connected: false,
+                can_reopen: false,
+                reason: Some(PaneConnectionReason::InBackground),
+                reopen: None,
+                update: None,
+            }),
+            "{runs:?}"
+        );
+        assert_eq!(
+            connection_of(&runtime, "w1:p2").map(|connection| connection.connected),
+            Some(true)
+        );
+    }
+    observe(&mut runtime, false, Runs::Another);
+    assert_ne!(
+        connection_of(&runtime, "w1:p1").and_then(|connection| connection.reason),
+        Some(PaneConnectionReason::InBackground),
+        "another session in the pane is not the one that moved"
+    );
+    observe(&mut runtime, true, Runs::Own);
+    assert_eq!(
+        connection_of(&runtime, "w1:p1").map(|connection| connection.connected),
+        Some(true)
+    );
 }
 
 /// A turn an agent's hook reports asks the label reader to read the pane's

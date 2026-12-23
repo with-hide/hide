@@ -28,10 +28,10 @@ use super::seat::{self, SeatOrder, SeatReport};
 use crate::desk::DeskPlatform;
 use crate::handle::ChangeNotifier;
 use crate::model::DeskAgentState;
+use crate::recover::Resident;
 
 pub(super) enum Order {
-    /// Look at every agent (its adapter, Node, its own CLI), install every
-    /// adapter not in place (D-80), and read the commands of each agent in
+    /// Look at every agent (its adapter, Node, its own CLI), and read the commands of each agent in
     /// place and switched on in Settings › Agents (`on`) whose list is not
     /// read yet or is stale against its last read ahead (`marks`,
     /// [`super::lists`]).
@@ -102,10 +102,13 @@ pub(super) enum Report {
         commands: hide_desk::commands::Commands,
         read: Option<crate::agent_commands::ReadMark>,
     },
-    /// A read of the agent's commands ahead of the operator brought none.
+    /// A read of the agent's commands ahead of the operator brought none;
+    /// `detail` is why a read that failed did, which the catalog says of an
+    /// agent a definition file adds (`Runtime::acp_test`).
     Unread {
         adapter: AdapterId,
         why: crate::model::DeskCommandsUnread,
+        detail: Option<String>,
     },
     /// What the runner of seat `.0` learned of its process.
     Seat(usize, SeatReport),
@@ -120,6 +123,10 @@ pub(super) struct Reporter {
 }
 
 impl Reporter {
+    pub(super) fn handover(&self, thread: u64, tag: u64) -> Option<String> {
+        super::summary::handover(&self.runtime, thread, tag)
+    }
+
     pub(super) fn report(&self, report: Report) {
         let Some(runtime) = self.runtime.upgrade() else {
             return;
@@ -169,7 +176,8 @@ pub(super) fn start(
     tags: Arc<AtomicU64>,
 ) -> std::io::Result<Handle> {
     let (orders, received) = mpsc::channel();
-    let worker = Worker {
+    let mut worker = Worker {
+        ended: false,
         platform,
         reporter: Reporter { runtime, notifier },
         orders: orders.clone(),
@@ -182,9 +190,7 @@ pub(super) fn start(
         grants: Arc::new(AtomicU64::new(0)),
         tags,
     };
-    std::thread::Builder::new()
-        .name("hide-core-desk".into())
-        .spawn(move || worker.run(received))?;
+    Resident::spawn("hide-core-desk", move || worker.run(&received))?;
     Ok(Handle { orders })
 }
 
@@ -193,6 +199,8 @@ pub(super) fn start(
 pub(super) type OpenSessions = Arc<Mutex<BTreeMap<usize, AdapterId>>>;
 
 struct Worker {
+    /// Its last order came: a run after a panic takes no other.
+    ended: bool,
     platform: Arc<dyn DeskPlatform>,
     reporter: Reporter,
     /// The worker's own sender, for installs and the list reader.
@@ -223,12 +231,15 @@ struct Worker {
 }
 
 impl Worker {
-    fn run(mut self, received: Receiver<Order>) {
-        while let Ok(order) = received.recv() {
+    fn run(&mut self, received: &Receiver<Order>) {
+        while !self.ended
+            && let Ok(order) = received.recv()
+        {
             if matches!(order, Order::Shutdown) || self.reporter.gone() {
-                break;
+                self.ended = true;
+            } else {
+                self.handle(order);
             }
-            self.handle(order);
         }
         self.stop.store(true, Ordering::SeqCst);
         self.lists = None;
@@ -406,6 +417,7 @@ impl Worker {
                         self.report(Report::Unread {
                             adapter,
                             why: crate::model::DeskCommandsUnread::Failed,
+                            detail: Some(format!("the reader did not start: {error}")),
                         });
                     }
                     return;
@@ -429,7 +441,7 @@ impl Worker {
             Unread,
         >,
     ) {
-        let why = match result {
+        let (why, detail) = match result {
             Ok((commands, read)) => {
                 self.report(Report::Commands {
                     adapter,
@@ -439,8 +451,8 @@ impl Worker {
                 return;
             }
             Err(Unread::Stopped) => return,
-            Err(Unread::SignIn) => crate::model::DeskCommandsUnread::SignIn,
-            Err(Unread::NoList) => crate::model::DeskCommandsUnread::NoList,
+            Err(Unread::SignIn) => (crate::model::DeskCommandsUnread::SignIn, None),
+            Err(Unread::NoList) => (crate::model::DeskCommandsUnread::NoList, None),
             Err(Unread::Failed(detail)) => {
                 crate::diagnostic!(json!({
                     "component": "desk",
@@ -448,19 +460,23 @@ impl Worker {
                     "adapter": adapter.as_str(),
                     "error": detail,
                 }));
-                crate::model::DeskCommandsUnread::Failed
+                (crate::model::DeskCommandsUnread::Failed, Some(detail))
             }
         };
-        self.report(Report::Unread { adapter, why });
+        self.report(Report::Unread {
+            adapter,
+            why,
+            detail,
+        });
     }
 
     fn report(&self, report: Report) {
         self.reporter.report(report);
     }
 
-    /// Looks at every agent and installs each adapter that is not in
-    /// place, all at once (D-80): an agent is never left waiting for its
-    /// adapter until it is chosen.
+    /// Looks at every agent, and removes the installs other builds left
+    /// unused. It installs nothing: a turn that waits for an adapter not in
+    /// place fetches it (`desk_dispatch`).
     fn check(
         &mut self,
         marks: crate::agent_commands::ReadMarks,
@@ -493,6 +509,7 @@ impl Worker {
             .map(|(adapter, _, _)| *adapter)
             .collect();
         self.report(Report::Availability(states));
+        self.sweep(&places.adapters);
         // Every look replaces what the reader reads, so an agent switched
         // off since leaves it.
         self.read_ahead(super::lists::Wanted::Look {
@@ -502,6 +519,27 @@ impl Worker {
             signed_out,
             retry,
         });
+    }
+
+    /// Off this thread, which starts turns: an install is thousands of files.
+    fn sweep(&self, root: &std::path::Path) {
+        let now = std::time::SystemTime::now();
+        let unused: Vec<_> = AdapterId::all()
+            .flat_map(|adapter| install::unused(root, adapter, now))
+            .collect();
+        if unused.is_empty() {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("hide-core-desk-sweep".into())
+            .spawn(move || unused.iter().for_each(|dir| install::remove(dir)));
+        if let Err(error) = spawned {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.sweep_failed",
+                "error": error.to_string(),
+            }));
+        }
     }
 
     fn install(&mut self, adapter: AdapterId, asked: bool) {
@@ -583,17 +621,17 @@ pub(super) fn launch_for(
                 .map(|(_, value)| std::ffi::OsString::from(value))
         })
         .or_else(programs::account_path);
-    let own_cli = if replaced {
-        None
-    } else {
-        let cli = adapter.own_cli();
-        Some(
+    // A kind Hide does not talk to names no CLI, and `adapter::launch`
+    // refuses it by name.
+    let own_cli = match adapter.own_cli() {
+        Some(cli) if !replaced => Some(
             search
                 .as_deref()
-                .and_then(|search| programs::Program::find(search, cli))
+                .and_then(|search| programs::Program::find(search, &cli))
                 .ok_or_else(|| missing(&format!("{cli} is missing")))?
                 .into_path(),
-        )
+        ),
+        _ => None,
     };
     // From the same login shell read as the search, kept until a startup
     // file changes, so a start asks no shell of its own.
@@ -626,9 +664,12 @@ fn look(
     cli_found: &dyn Fn(&str) -> bool,
     installed: &dyn Fn(AdapterId) -> bool,
 ) -> (DeskAgentState, Option<String>) {
-    let cli = adapter.own_cli();
-    if !cli_found(cli) {
-        return (DeskAgentState::CliMissing, Some(cli.to_owned()));
+    // Only an agent Desk talks to is looked at; any other is not on.
+    let Some(cli) = adapter.own_cli() else {
+        return (DeskAgentState::Off, None);
+    };
+    if !cli_found(&cli) {
+        return (DeskAgentState::CliMissing, Some(cli.into_owned()));
     }
     if adapter.pin().is_none() || installed(adapter) {
         return (DeskAgentState::Ready, None);
@@ -677,6 +718,7 @@ mod tests {
         let (orders, _) = mpsc::channel();
         let platform: Arc<dyn DeskPlatform> = Arc::new(seat::tests::NoCapability);
         let mut worker = Worker {
+            ended: false,
             platform: Arc::clone(&platform),
             reporter: Reporter::for_test(&runtime),
             orders,
@@ -728,16 +770,21 @@ mod tests {
         installed: &[AdapterId],
     ) -> Vec<(&'static str, (DeskAgentState, Option<String>))> {
         AdapterId::all()
-            .map(|adapter| {
-                (
-                    adapter.as_str(),
+            .filter_map(|adapter| {
+                // The catalog's six by their kinds, and Hermes, which its
+                // built-in file adds.
+                let name = ["claude", "codex", "grok", "pi", "omp", "agy", "hermes"]
+                    .into_iter()
+                    .find(|name| *name == adapter.as_str())?;
+                Some((
+                    name,
                     look(
                         adapter,
                         &node,
                         &|cli| !missing_cli.contains(&cli),
                         &|adapter| installed.contains(&adapter),
                     ),
-                )
+                ))
             })
             .collect()
     }
@@ -756,6 +803,9 @@ mod tests {
                 ("pi", fetched()),
                 ("omp", (DeskAgentState::Ready, None)),
                 ("agy", (DeskAgentState::Ready, None)),
+                // An agent a definition file adds runs its own program:
+                // nothing is fetched for it.
+                ("hermes", (DeskAgentState::Ready, None)),
             ]
         );
         // An installed adapter is ready without the network.
@@ -781,6 +831,15 @@ mod tests {
         assert_eq!(
             looked[4],
             ("omp", (DeskAgentState::CliMissing, Some("omp".into())))
+        );
+        // The program an added agent's `[acp] run` starts with.
+        let added = self::looked(Ok(()), &["hermes"], &[]);
+        assert_eq!(
+            added[6],
+            (
+                "hermes",
+                (DeskAgentState::CliMissing, Some("hermes".into()))
+            )
         );
     }
 }

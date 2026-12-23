@@ -27,7 +27,12 @@ fn isolated(home: &Path, state: &Path) -> Command {
         Path::new(env!("CARGO_BIN_EXE_hided")),
         &["node", "--version"],
     );
-    let mut command = Command::new(env!("CARGO_BIN_EXE_hide"));
+    isolated_program(env!("CARGO_BIN_EXE_hide"), home, state)
+}
+
+/// [`isolated`] for the build's `program`.
+fn isolated_program(program: &str, home: &Path, state: &Path) -> Command {
+    let mut command = Command::new(program);
     for (key, _) in std::env::vars_os() {
         let upper = key.to_string_lossy().to_uppercase();
         if upper.starts_with("HERDR_") || upper.starts_with("HIDE_") {
@@ -141,6 +146,63 @@ fn connect_starts_the_daemon_beside_the_cli_and_stop_ends_it() {
     );
     let (_, after) = json(isolated(&home, &state).args(["status", "--json"]));
     assert_eq!(after["running"], false, "{after}");
+}
+
+/// `hide serve` runs the `hided` beside it in its own stead: on Unix it
+/// becomes that program under the same pid, on Windows it waits for it, and on
+/// both `hide stop` has the daemon stop itself and it ends with it.
+#[test]
+#[allow(clippy::disallowed_methods)] // a polling helper: it sleeps between observations of a state, bounded by a deadline
+fn serve_runs_the_daemon_beside_the_cli_and_ends_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    let _stop = StopOnDrop {
+        home: &home,
+        state: &state,
+    };
+
+    let mut serve = isolated(&home, &state)
+        .args(["serve", "--keep-alive"])
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("hide serve starts");
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let running = loop {
+        let (_, status) = json(isolated(&home, &state).args(["status", "--json"]));
+        if status["running"] == true {
+            break status;
+        }
+        if let Some(ended) = serve.try_wait().unwrap() {
+            panic!("hide serve ended with {ended} before its daemon ran");
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "hide serve's daemon did not run within 30 s: {status}"
+        );
+        std::thread::sleep(Duration::from_millis(50)); // wait-ok: the next ask of whether the daemon hide serve started is running
+    };
+    let pid = running["pid"].as_u64().expect("a daemon pid") as u32;
+    // The daemon is `hided`, not code inside `hide`.
+    #[cfg(unix)]
+    assert_eq!(pid, serve.id(), "hide serve became the daemon");
+    #[cfg(windows)]
+    assert_ne!(pid, serve.id(), "hide serve waits for the hided it started");
+    let program = hide_platform::process::image_path(pid).expect("the daemon's program");
+    assert_eq!(
+        program.file_stem().and_then(|name| name.to_str()),
+        Some("hided"),
+        "{}",
+        program.display()
+    );
+
+    let (stopped, _) = run(isolated(&home, &state).arg("stop"));
+    assert!(stopped, "hide stop failed");
+    let ended = serve.wait().expect("hide serve ends");
+    // The daemon stopped itself, its saves written; one ended from outside
+    // would answer with no success of its own.
+    assert!(ended.success(), "hide serve ended with {ended}");
 }
 
 /// Runs `hide` to the end and returns its exit status and what it printed on
@@ -267,6 +329,26 @@ fn a_command_on_the_daemons_whole_configuration_still_refuses_any_invalid_key() 
             "{key} unreported: {err}"
         );
     }
+}
+
+/// What the core's login item runs, started with the folder's marker gone, as
+/// launchd does once more when the core ends right after `hide stop` took the
+/// marker (with-hide/hide#3284): it ends at once and no core runs.
+#[test]
+fn a_login_items_start_without_its_marker_ends_and_runs_no_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+
+    let mut login = isolated_program(env!("CARGO_BIN_EXE_hided"), &home, &state);
+    login.args(["core-login", "--state-dir"]).arg(&state);
+    let (code, _, err) = finished(&mut login);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        !state.join("hided.json").exists(),
+        "a core ran on a folder whose marker is gone"
+    );
 }
 
 /// Lets every account read `folder`, as a folder an earlier build made with

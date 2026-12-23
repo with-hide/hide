@@ -21,7 +21,6 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use hide_session::label_transcript::{
@@ -51,6 +50,7 @@ use crate::links::ledger::{
     without_attachments,
 };
 use crate::links::worker::LinkClient;
+use crate::recover::Resident;
 use crate::suggestions::ledger::{ImprovementKind, Signal};
 
 mod threads;
@@ -206,8 +206,9 @@ pub(crate) struct SightedPullRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SightedMemoryReceipt {
     pub(crate) context_reset: bool,
-    /// Memory's provider id: the agent's engine kind.
-    pub(crate) provider: &'static str,
+    /// Memory's provider id: the agent's engine kind, or the kind its
+    /// definition file gives an agent Hide Bot talks to by that file.
+    pub(crate) provider: String,
     pub(crate) session_id: String,
     /// The pane's cwd, or the seat's bot folder, which names the Project.
     pub(crate) cwd: String,
@@ -1142,7 +1143,7 @@ impl LabelWorker {
         self.receipts
             .extend(receipts.iter().map(|receipt| SightedMemoryReceipt {
                 context_reset: receipt.context_reset,
-                provider,
+                provider: provider.to_owned(),
                 session_id: session_id.clone(),
                 cwd: cwd.clone(),
                 offset: receipt.offset,
@@ -2203,6 +2204,8 @@ impl LabelWorker {
             record.wake_read(),
             record.turn_ended(),
             record.answered_calls(),
+            record.continued_elsewhere(),
+            record.continued_in().map(str::to_owned),
         );
         let lost_before = record
             .turns
@@ -2218,6 +2221,8 @@ impl LabelWorker {
             record.wake_read(),
             record.turn_ended(),
             record.answered_calls(),
+            record.continued_elsewhere(),
+            record.continued_in().map(str::to_owned),
         ) != waited;
         // The read the turn's end was owed landed. The read moved `turns_seq`
         // to the state it was owed for, so the release is published with it.
@@ -4119,7 +4124,7 @@ enum ReaderJob {
 
 struct Reader {
     jobs: Option<Sender<ReaderJob>>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<Resident>,
 }
 
 impl Reader {
@@ -4153,215 +4158,210 @@ impl Reader {
             legacy.truncate(512);
         }
         let (jobs, receiver) = channel::<ReaderJob>();
-        let thread = std::thread::Builder::new()
-            .name("hide-core-labels-reader".to_owned())
-            .spawn(move || {
-                while let Ok(job) = receiver.recv() {
-                    let job = match job {
-                        ReaderJob::Read(job) => *job,
-                        ReaderJob::Thread {
-                            number,
-                            generation,
-                            after,
-                            from_start,
-                        } => {
-                            let result =
-                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    source.read_thread(number, after)
-                                }))
-                                .unwrap_or_else(|_| {
-                                    Err(ReadFailure::Refused("reader_panicked".to_owned()))
-                                });
-                            if results
-                                .send(WorkerResult::ThreadRead {
-                                    number,
-                                    generation,
-                                    from_start,
-                                    result: Box::new(result),
-                                })
-                                .is_err()
-                            {
-                                return;
-                            }
-                            wake();
-                            continue;
-                        }
-                        ReaderJob::Write(write) => {
-                            let result =
-                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    let client = ledger
-                                        .lock()
-                                        .ok()
-                                        .and_then(|value| value.clone())
-                                        .ok_or("record_ledger_unavailable")?;
-                                    write.save(&client)
-                                }))
-                                .unwrap_or_else(|_| Err("reader_panicked".into()));
-                            if results
-                                .send(WorkerResult::Metadata { write, result })
-                                .is_err()
-                            {
-                                return;
-                            }
-                            wake();
-                            continue;
-                        }
-                    };
-                    // The answer must arrive whatever happens here: a panic
-                    // that escaped would leave this server's reads in flight
-                    // forever.
-                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let mut request = job.request.clone();
-                        let mut from_start = job.from_start;
-                        let resolved = if job.discover {
-                            match source.resolve(&job.pane, request.agent)? {
-                                Some((kind, value)) => {
-                                    if kind != request.reference_kind
-                                        || value != request.reference_value
-                                    {
-                                        from_start = true;
-                                        request.checkpoint = None;
-                                        request.subagents = Default::default();
-                                        request.turns = None;
-                                    }
-                                    request.reference_kind = kind.clone();
-                                    request.reference_value = value.clone();
-                                    Some((kind, value))
-                                }
-                                None => {
-                                    return Err(ReadFailure::Unavailable(
-                                        "session_reference_unconfirmed".into(),
-                                    ));
-                                }
-                            }
-                        } else {
-                            None
-                        };
-                        let transcript = source.read(&request)?;
-                        let old = legacy.iter().find(|(native, owner, _, _)| {
-                            Some(native) == transcript.confirmed.native_session_id.as_ref()
-                                && *owner == transcript.confirmed.owner
+        let thread = Resident::spawn("hide-core-labels-reader", move || {
+            while let Ok(job) = receiver.recv() {
+                let job = match job {
+                    ReaderJob::Read(job) => *job,
+                    ReaderJob::Thread {
+                        number,
+                        generation,
+                        after,
+                        from_start,
+                    } => {
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            source.read_thread(number, after)
+                        }))
+                        .unwrap_or_else(|_| {
+                            Err(ReadFailure::Refused("reader_panicked".to_owned()))
                         });
-                        let mut written = None;
-                        let metadata = (|| {
-                            let id = transcript
-                                .confirmed
-                                .native_session_id
-                                .as_ref()
-                                .ok_or("record_identity_unavailable")?;
-                            if label_reference_token(request.agent.as_str(), "id", id).as_deref()
-                                != Some(transcript.confirmed.owner.as_str())
-                            {
-                                return Err("record_identity_mismatch".into());
+                        if results
+                            .send(WorkerResult::ThreadRead {
+                                number,
+                                generation,
+                                from_start,
+                                result: Box::new(result),
+                            })
+                            .is_err()
+                        {
+                            return;
+                        }
+                        wake();
+                        continue;
+                    }
+                    ReaderJob::Write(write) => {
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let client = ledger
+                                .lock()
+                                .ok()
+                                .and_then(|value| value.clone())
+                                .ok_or("record_ledger_unavailable")?;
+                            write.save(&client)
+                        }))
+                        .unwrap_or_else(|_| Err("reader_panicked".into()));
+                        if results
+                            .send(WorkerResult::Metadata { write, result })
+                            .is_err()
+                        {
+                            return;
+                        }
+                        wake();
+                        continue;
+                    }
+                };
+                // The answer must arrive whatever happens here: a panic
+                // that escaped would leave this server's reads in flight
+                // forever.
+                let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut request = job.request.clone();
+                    let mut from_start = job.from_start;
+                    let resolved = if job.discover {
+                        match source.resolve(&job.pane, request.agent)? {
+                            Some((kind, value)) => {
+                                if kind != request.reference_kind
+                                    || value != request.reference_value
+                                {
+                                    from_start = true;
+                                    request.checkpoint = None;
+                                    request.subagents = Default::default();
+                                    request.turns = None;
+                                }
+                                request.reference_kind = kind.clone();
+                                request.reference_value = value.clone();
+                                Some((kind, value))
                             }
-                            let session = SessionIdentity {
-                                device_id: target.strip_prefix("device:").unwrap_or(&target).into(),
-                                agent: request.agent.as_str().into(),
-                                session_id: id.clone(),
-                            };
-                            let Some(client) = ledger.lock().ok().and_then(|l| l.clone()) else {
-                                return Err("record_ledger_unavailable".into());
-                            };
-                            if client.ledger_started_at().is_none() {
-                                return Err("record_ledger_unavailable".into());
+                            None => {
+                                return Err(ReadFailure::Unavailable(
+                                    "session_reference_unconfirmed".into(),
+                                ));
                             }
-                            if let Some((owner, saved)) = &job.metadata
-                                && *owner == transcript.confirmed.owner
-                            {
-                                return Ok(Some(saved.clone()));
+                        }
+                    } else {
+                        None
+                    };
+                    let transcript = source.read(&request)?;
+                    let old = legacy.iter().find(|(native, owner, _, _)| {
+                        Some(native) == transcript.confirmed.native_session_id.as_ref()
+                            && *owner == transcript.confirmed.owner
+                    });
+                    let mut written = None;
+                    let metadata = (|| {
+                        let id = transcript
+                            .confirmed
+                            .native_session_id
+                            .as_ref()
+                            .ok_or("record_identity_unavailable")?;
+                        if label_reference_token(request.agent.as_str(), "id", id).as_deref()
+                            != Some(transcript.confirmed.owner.as_str())
+                        {
+                            return Err("record_identity_mismatch".into());
+                        }
+                        let session = SessionIdentity {
+                            device_id: target.strip_prefix("device:").unwrap_or(&target).into(),
+                            agent: request.agent.as_str().into(),
+                            session_id: id.clone(),
+                        };
+                        let Some(client) = ledger.lock().ok().and_then(|l| l.clone()) else {
+                            return Err("record_ledger_unavailable".into());
+                        };
+                        if client.ledger_started_at().is_none() {
+                            return Err("record_ledger_unavailable".into());
+                        }
+                        if let Some((owner, saved)) = &job.metadata
+                            && *owner == transcript.confirmed.owner
+                        {
+                            return Ok(Some(saved.clone()));
+                        }
+                        let LedgerAnswer::Metadata(saved) =
+                            client.call(LedgerCall::Metadata(session.clone()))?
+                        else {
+                            return Err("record_answer_mismatch".into());
+                        };
+                        if let Some((_, _, display, at)) = old.filter(|_| job.import_legacy) {
+                            // A pre-migration title row is not proof that
+                            // its legacy goal/summary was imported. Fill
+                            // only missing history, under the legacy time
+                            // so a newer committed record still wins.
+                            let mut imported = saved.clone().unwrap_or_default();
+                            imported.native_title = imported
+                                .native_title
+                                .or_else(|| display.native_title.clone());
+                            imported.manual_title = imported
+                                .manual_title
+                                .or_else(|| display.manual_title.clone());
+                            imported.goal = imported.goal.or_else(|| display.goal.clone());
+                            if imported.summary.is_empty() {
+                                imported.summary.clone_from(&display.summary);
+                            }
+                            imported.analysed_start =
+                                imported.analysed_start.or(display.analysed_start);
+                            imported.analysed_end = imported.analysed_end.or(display.analysed_end);
+                            for pr in &display.created_prs {
+                                if !imported
+                                    .created_prs
+                                    .iter()
+                                    .any(|(repo, number, _)| repo == &pr.0 && *number == pr.1)
+                                {
+                                    imported.created_prs.push(pr.clone());
+                                }
+                            }
+                            imported.created_prs.truncate(20);
+                            if saved.as_ref() == Some(&imported) {
+                                return Ok(saved);
                             }
                             let LedgerAnswer::Metadata(saved) =
-                                client.call(LedgerCall::Metadata(session.clone()))?
+                                client.call(LedgerCall::SaveMetadata {
+                                    session,
+                                    metadata: Box::new(imported),
+                                    at_unix_ms: *at,
+                                })?
                             else {
                                 return Err("record_answer_mismatch".into());
                             };
-                            if let Some((_, _, display, at)) = old.filter(|_| job.import_legacy) {
-                                // A pre-migration title row is not proof that
-                                // its legacy goal/summary was imported. Fill
-                                // only missing history, under the legacy time
-                                // so a newer committed record still wins.
-                                let mut imported = saved.clone().unwrap_or_default();
-                                imported.native_title = imported
-                                    .native_title
-                                    .or_else(|| display.native_title.clone());
-                                imported.manual_title = imported
-                                    .manual_title
-                                    .or_else(|| display.manual_title.clone());
-                                imported.goal = imported.goal.or_else(|| display.goal.clone());
-                                if imported.summary.is_empty() {
-                                    imported.summary.clone_from(&display.summary);
-                                }
-                                imported.analysed_start =
-                                    imported.analysed_start.or(display.analysed_start);
-                                imported.analysed_end =
-                                    imported.analysed_end.or(display.analysed_end);
-                                for pr in &display.created_prs {
-                                    if !imported
-                                        .created_prs
-                                        .iter()
-                                        .any(|(repo, number, _)| repo == &pr.0 && *number == pr.1)
-                                    {
-                                        imported.created_prs.push(pr.clone());
-                                    }
-                                }
-                                imported.created_prs.truncate(20);
-                                if saved.as_ref() == Some(&imported) {
-                                    return Ok(saved);
-                                }
-                                let LedgerAnswer::Metadata(saved) =
-                                    client.call(LedgerCall::SaveMetadata {
-                                        session,
-                                        metadata: Box::new(imported),
-                                        at_unix_ms: *at,
-                                    })?
-                                else {
-                                    return Err("record_answer_mismatch".into());
-                                };
-                                written = saved.clone();
-                                return Ok(saved);
-                            }
-                            Ok(saved)
-                        })();
-                        let metadata = match metadata {
-                            Ok(value) => MetadataRead {
-                                value,
-                                persisted: written,
-                                failure: None,
-                            },
-                            Err(code) => MetadataRead {
-                                value: old.map(|(_, _, display, _)| display.clone()),
-                                persisted: None,
-                                failure: Some(code),
-                            },
-                        };
-                        Ok((resolved, transcript, metadata, from_start))
-                    }))
-                    .unwrap_or_else(|_| Err(ReadFailure::Refused("reader_panicked".to_owned())));
-                    let (resolved_reference, result, metadata, from_start) = match answer {
-                        Ok((resolved, transcript, metadata, from_start)) => {
-                            (resolved, Ok(transcript), metadata, from_start)
+                            written = saved.clone();
+                            return Ok(saved);
                         }
-                        Err(error) => (None, Err(error), MetadataRead::default(), job.from_start),
+                        Ok(saved)
+                    })();
+                    let metadata = match metadata {
+                        Ok(value) => MetadataRead {
+                            value,
+                            persisted: written,
+                            failure: None,
+                        },
+                        Err(code) => MetadataRead {
+                            value: old.map(|(_, _, display, _)| display.clone()),
+                            persisted: None,
+                            failure: Some(code),
+                        },
                     };
-                    if results
-                        .send(WorkerResult::Read {
-                            pane: job.pane,
-                            generation: job.generation,
-                            reference: job.reference,
-                            resolved_reference,
-                            metadata: Box::new(metadata),
-                            from_start,
-                            state_change_seq: job.state_change_seq,
-                            result: Box::new(result),
-                        })
-                        .is_err()
-                    {
-                        return;
+                    Ok((resolved, transcript, metadata, from_start))
+                }))
+                .unwrap_or_else(|_| Err(ReadFailure::Refused("reader_panicked".to_owned())));
+                let (resolved_reference, result, metadata, from_start) = match answer {
+                    Ok((resolved, transcript, metadata, from_start)) => {
+                        (resolved, Ok(transcript), metadata, from_start)
                     }
-                    wake();
+                    Err(error) => (None, Err(error), MetadataRead::default(), job.from_start),
+                };
+                if results
+                    .send(WorkerResult::Read {
+                        pane: job.pane,
+                        generation: job.generation,
+                        reference: job.reference,
+                        resolved_reference,
+                        metadata: Box::new(metadata),
+                        from_start,
+                        state_change_seq: job.state_change_seq,
+                        result: Box::new(result),
+                    })
+                    .is_err()
+                {
+                    return;
                 }
-            })
-            .map_err(|error| format!("label reader could not be started: {error}"))?;
+                wake();
+            }
+        })
+        .map_err(|error| format!("label reader could not be started: {error}"))?;
         Ok(Self {
             jobs: Some(jobs),
             thread: Some(thread),

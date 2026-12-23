@@ -429,6 +429,11 @@ fn main() -> ExitCode {
         }
         Err(reason) => {
             log.event("holder.start_failed", &[("reason", reason.as_str().into())]);
+            // Report to the starter first (after `Holder::start` has already
+            // ended any started child session) so a contended records lock in
+            // `claim.end` cannot stall past START_LIMIT and turn a known
+            // failure into silence.
+            report(&format!("failed {reason}"));
             if let Some(claim) = failure {
                 let end = hide_holder_protocol::record::End::new(
                     hide_holder_protocol::record::EndReason::StartFailed,
@@ -450,7 +455,6 @@ fn main() -> ExitCode {
                     );
                 }
             }
-            report(&format!("failed {reason}"));
             ExitCode::FAILURE
         }
     }

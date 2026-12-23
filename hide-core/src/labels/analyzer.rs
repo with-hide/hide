@@ -22,7 +22,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 
 use hide_ai::{AiRequest, AiResult, AiRouter, AiSettings, CancelToken, ProviderId};
 use serde_json::json;
@@ -30,6 +29,7 @@ use serde_json::json;
 use super::analysis::{Analysis, AnalysisFailure, AnalysisPhase};
 use super::context_label;
 use crate::ai::RouterFacts;
+use crate::recover::Resident;
 
 pub(crate) type AnalysisResult = Result<(ProviderId, Analysis), AnalysisFailure>;
 
@@ -49,10 +49,15 @@ pub(crate) type RouterFactory = Box<dyn Fn(&AiSettings) -> Arc<AiRouter> + Send>
 /// (`crate::ai::AiMachines::facts`).
 pub(crate) type Reach = Box<dyn Fn(&AiSettings) -> RouterFacts + Send>;
 
+/// A task runs only on the analyzer thread. None releases the caller on
+/// shutdown or when summaries were disabled while it waited.
+type Completion = Box<dyn FnOnce() + Send>;
+type Task = Box<dyn FnOnce(Option<(&AiRouter, &CancelToken)>) -> Completion + Send>;
+
 /// What the analyzer thread is handed: a job, or word that the profiles a
 /// router may ask moved.
 enum Message {
-    Job(Box<AnalysisJob>),
+    Job(Task),
     ProfilesMoved,
 }
 
@@ -63,7 +68,7 @@ pub(crate) struct LabelAnalyzer {
     cancel: CancelToken,
     /// The running job's own token, cancelled on shutdown too.
     running: Arc<Mutex<Option<CancelToken>>>,
-    worker: Mutex<Option<JoinHandle<()>>>,
+    worker: Mutex<Option<Resident>>,
 }
 
 impl LabelAnalyzer {
@@ -100,10 +105,10 @@ impl LabelAnalyzer {
             job: Arc::clone(&running),
             moved: Arc::clone(&moved),
         };
-        let worker = std::thread::Builder::new()
-            .name("hide-core-labels-analyzer".to_owned())
-            .spawn(move || run(receiver, settings, router, reach, standing, thread))
-            .map_err(|error| format!("label analyzer could not be started: {error}"))?;
+        let worker = Resident::spawn("hide-core-labels-analyzer", move || {
+            run(&receiver, &settings, &router, &reach, &standing, &thread);
+        })
+        .map_err(|error| format!("label analyzer could not be started: {error}"))?;
         Ok(Self {
             queue: Mutex::new(Some(sender)),
             moved,
@@ -116,21 +121,37 @@ impl LabelAnalyzer {
     /// Queues a job. After shutdown the job is answered at once as stopped,
     /// so its pane never stays in flight.
     pub(crate) fn submit(&self, job: AnalysisJob) {
-        let queue = self.queue.lock().unwrap_or_else(|error| error.into_inner());
-        let refused = match queue.as_ref() {
-            Some(sender) => match sender.send(Message::Job(Box::new(job))) {
-                Ok(()) => None,
-                Err(error) => match error.0 {
-                    Message::Job(job) => Some(*job),
-                    Message::ProfilesMoved => None,
-                },
-            },
-            None => Some(job),
-        };
-        drop(queue);
-        if let Some(job) = refused {
-            (job.done)(Err(AnalysisFailure::Stopped));
+        if let Err(task) = self.submit_task(Box::new(move |router| {
+            let Some((active, cancel)) = router else {
+                return Box::new(move || (job.done)(Err(AnalysisFailure::Stopped)));
+            };
+            // The outcome must arrive whatever happens on this thread: a panic
+            // that escaped would leave the pane in flight forever.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                analyze(active, job.phase, &job.request, cancel)
+            }))
+            .unwrap_or_else(|_| {
+                Err(AnalysisFailure::Worker(
+                    "analysis_worker_panicked".to_owned(),
+                ))
+            });
+            Box::new(move || (job.done)(result))
+        })) {
+            task(None)();
         }
+    }
+
+    /// Refusal returns the task to its caller. Never call back into a
+    /// runtime that still holds its lock while submitting work.
+    pub(crate) fn submit_task(&self, task: Task) -> Result<(), Task> {
+        let queue = lock(&self.queue);
+        let Some(sender) = queue.as_ref() else {
+            return Err(task);
+        };
+        sender.send(Message::Job(task)).map_err(|e| match e.0 {
+            Message::Job(task) => task,
+            Message::ProfilesMoved => unreachable!(),
+        })
     }
 
     /// Says a profile moved: the thread lets its router go when that
@@ -199,17 +220,17 @@ struct Running {
 }
 
 fn run(
-    receiver: Receiver<Message>,
-    settings: SettingsSource,
-    build: RouterFactory,
-    reach: Reach,
-    standing: Arc<crate::ai::AiStanding>,
-    running: Running,
+    receiver: &Receiver<Message>,
+    settings: &SettingsSource,
+    build: &RouterFactory,
+    reach: &Reach,
+    standing: &crate::ai::AiStanding,
+    running: &Running,
 ) {
     let mut router: Option<(AiSettings, RouterFacts, Arc<AiRouter>)> = None;
     while let Ok(message) = receiver.recv() {
         let job = match message {
-            Message::Job(job) => *job,
+            Message::Job(job) => job,
             Message::ProfilesMoved => {
                 // Cleared before the profiles are read, so a move after the
                 // read sends word again rather than being taken as read.
@@ -236,7 +257,7 @@ fn run(
             || !current.enabled
             || !current.chosen
         {
-            (job.done)(Err(AnalysisFailure::Stopped));
+            job(None)();
             continue;
         }
         // The switch is not the router's: turning it does not rebuild one.
@@ -284,19 +305,10 @@ fn run(
         {
             cancel.cancel();
         }
-        // The outcome must arrive whatever happens on this thread: a panic
-        // that escaped would leave the pane in flight forever.
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            analyze(&active, job.phase, &job.request, &cancel)
-        }))
-        .unwrap_or_else(|_| {
-            Err(AnalysisFailure::Worker(
-                "analysis_worker_panicked".to_owned(),
-            ))
-        });
+        let complete = job(Some((&active, &cancel)));
         lock(&running.job).take();
         standing.observe(&active);
-        (job.done)(result);
+        complete();
     }
 }
 

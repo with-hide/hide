@@ -338,7 +338,7 @@ function sceneRest(state: OnboardingState, system: OnboardingSystem): SnapshotRe
   const agents = refused ? [] : kitAgents(state, system).map((agent) => (step === "agents" || agent.availability !== "available" ? agent : { ...agent, enabled: true, chosen: true }));
   const kit = refused
     ? { agents, components: [], busy: false, refused: { cause: "unsafe", path: system === "windows" ? "D:\\" : system === "linux" ? "/srv/team" : "/Volumes/Team", variable: "HIDE_STATE_DIR", stop: REFUSED_STOP[system] } }
-    : { agents, components: [{ id: "cli", label: "hide", state: "off", why: null, location: system === "windows" ? `${HOME}/.local/bin/hide.cmd` : `${HOME}/.local/bin/hide` }], busy: false };
+    : { agents, components: [{ id: "cli", label: "hide", state: "off", why: null, location: system === "windows" ? `${HOME}/.local/bin/hide.exe` : `${HOME}/.local/bin/hide` }], busy: false };
   // A Host of the account's ssh config, the list Add device reads too.
   const host = (alias: string, address: string | null, patch: Partial<MachineProfile> = {}): MachineProfile => ({ id: `ssh:${alias}`, label: alias, target: alias, ssh_host: alias, address, added_as: null, device_id: null, problem: null, connect_state: "saved", connect_refusal: null, ...patch });
   // This PC's default WSL distribution, which the core lists first (PRD wsl-device B1, B29).

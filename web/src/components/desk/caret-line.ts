@@ -56,8 +56,8 @@ function drawnOnEdge(words: HTMLElement, caret: Range, edge: "first" | "last"): 
 /** What decides where a text box breaks its lines. */
 const WRAPPING = ["direction", "font-family", "font-feature-settings", "font-kerning", "font-size", "font-style", "font-variant", "font-weight", "letter-spacing", "line-break", "line-height", "overflow-wrap", "padding-left", "padding-right", "tab-size", "text-indent", "text-transform", "white-space", "word-break", "word-spacing"];
 
-/** `drawnOnEdge` for the place `at` in a plain text box's words, on a hidden copy that wraps them as the box does. */
-function textareaOnEdge(box: HTMLTextAreaElement, at: number, edge: "first" | "last"): boolean {
+/** Lays out a plain text box's words once more in a hidden copy that wraps them as the box does, and hands it to `read`. */
+function withCopy<T>(box: HTMLTextAreaElement, read: (copy: HTMLElement, words: Text) => T): T {
   const style = getComputedStyle(box);
   const copy = document.createElement("div");
   for (const name of WRAPPING) copy.style.setProperty(name, style.getPropertyValue(name));
@@ -74,13 +74,77 @@ function textareaOnEdge(box: HTMLTextAreaElement, at: number, edge: "first" | "l
   copy.append(words, document.createElement("br"));
   document.body.append(copy);
   try {
+    return read(copy, words);
+  } finally {
+    copy.remove();
+  }
+}
+
+/** `drawnOnEdge` for the place `at` in a plain text box's words, on a hidden copy that wraps them as the box does. */
+function textareaOnEdge(box: HTMLTextAreaElement, at: number, edge: "first" | "last"): boolean {
+  return withCopy(box, (copy, words) => {
     const caret = document.createRange();
     caret.setStart(words, at);
     caret.collapse(true);
     return drawnOnEdge(copy, caret, edge);
-  } finally {
-    copy.remove();
+  });
+}
+
+/**
+ * Where an editable box's words `start` to `end` fall in its nodes: its text counted as the draft reads it, a chip as
+ * its token (`data-desk-token`), never split.
+ */
+function editablePoint(box: HTMLElement, offset: number): { node: Node; offset: number } {
+  let left = offset;
+  const walk = (parent: Node): { node: Node; offset: number } | null => {
+    for (const [index, node] of Array.from(parent.childNodes).entries()) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const length = (node.nodeValue ?? "").length;
+        if (left <= length) return { node, offset: left };
+        left -= length;
+      } else if (node instanceof HTMLElement) {
+        const token = node.dataset.deskToken;
+        if (token !== undefined) {
+          if (left < token.length) return { node: parent, offset: index };
+          left -= token.length;
+        } else if (node.tagName !== "BR") {
+          const inside = walk(node);
+          if (inside) return inside;
+        }
+      }
+    }
+    return null;
+  };
+  return walk(box) ?? { node: box, offset: box.childNodes.length };
+}
+
+/**
+ * Where the words from `start` to `end` of `box`, a text box or an editable element, are drawn now, one rect per line
+ * part, in `box`'s own layout units from its border box's top left corner: what a fill that marks them is laid over.
+ * A box drawn scaled (a card as it opens) measures the same as at rest.
+ */
+export function wordRects(box: HTMLElement, start: number, end: number): DOMRect[] {
+  if (end <= start) return [];
+  if (box instanceof HTMLTextAreaElement) {
+    const padTop = parseFloat(getComputedStyle(box).paddingTop) || 0;
+    // The copy lies unscaled in the page, so its offsets are layout units already.
+    return withCopy(box, (copy, words) => {
+      const range = document.createRange();
+      const length = words.length;
+      range.setStart(words, Math.min(start, length));
+      range.setEnd(words, Math.min(end, length));
+      const origin = copy.getBoundingClientRect();
+      return Array.from(range.getClientRects(), (rect) => new DOMRect(box.clientLeft + rect.left - origin.left, box.clientTop + padTop - box.scrollTop + rect.top - origin.top, rect.width, rect.height));
+    });
   }
+  const from = editablePoint(box, start);
+  const to = editablePoint(box, end);
+  const range = document.createRange();
+  range.setStart(from.node, from.offset);
+  range.setEnd(to.node, to.offset);
+  const view = box.getBoundingClientRect();
+  const scale = box.offsetWidth > 0 ? view.width / box.offsetWidth : 1;
+  return Array.from(range.getClientRects(), (rect) => new DOMRect((rect.left - view.left) / scale, (rect.top - view.top) / scale, rect.width / scale, rect.height / scale));
 }
 
 /**

@@ -3,7 +3,7 @@ import type { Actions } from "../../actions";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { answerView, reasonKey, useMissionAnswer, type AnswerView } from "../../missionAnswer";
-import { missionNumber, missionPullCard, missionPulls, nodeRepo, pullKey, turnItems, type TurnItem } from "../../missions";
+import { awaitsOperator, missionNumber, missionPullCard, missionPulls, nodeRepo, pullKey, turnItems, type TurnItem } from "../../missions";
 import { repoName } from "../../missionRepos";
 import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
@@ -125,6 +125,27 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
   return { ask, foot, missionAnswer };
 }
 
+/**
+ * Mission `id` of thread `thread` as `확인할 것` over a bot's main box holds it: the thread's own card, answered here as
+ * there. `line`, the check's plain line with its press, stands instead while this window holds no record of the mission
+ * or nothing to answer in it.
+ */
+export function MissionCheckCard({ id, thread, actions, line }: { id: string; thread: number; actions: Actions; line: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const mission = useShellStore((s) => (s.rest?.missions?.failed ? null : (s.rest?.missions?.items.find((one) => one.id === id) ?? null)));
+  const device = useShellStore((s) => (mission?.stale ? machineName(s.rest?.navigator?.devices, mission.device_id, t) : null));
+  const escalationOf = useWorkerEscalation();
+  const { view, send } = useMissionAnswer(mission, device, actions);
+  if (!mission) return line;
+  const shown = threadMissionView(mission, view, turnItems(mission, escalationOf));
+  if (!shown.decision && shown.others.length === 0) return line;
+  return (
+    <div className="px-md py-sm" data-desk-check-card={id}>
+      <ThreadMissionAsk key={`${id}:${view.key}`} mission={mission} thread={thread} decision={shown.decision} others={shown.others} device={device} actions={actions} onSend={send} onOpen={() => actions.openMission(id)} />
+    </div>
+  );
+}
+
 /** An answer line of the thread's conversation (`DeskItem` `mission_answer`). */
 type MissionAnswerItem = Extract<DeskItem, { kind: "mission_answer" }>;
 
@@ -150,6 +171,8 @@ export function ThreadMissionAsk({ mission, thread, decision, others, device, ac
 }) {
   const { t } = useInterfaceTranslation();
   const since = mission.asks?.[0]?.since_unix_ms ?? null;
+  const owed = (decision ? 1 : 0) + others.filter(awaitsOperator).length;
+  const putAway = <MissionPutAway mission={mission} actions={actions} label={t(owed > 1 ? "mission.putAllAway" : "taskLens.menu.putAway")} />;
   return (
     <div role="group" aria-label={mission.decision ?? t("desk.thread.mission.asks")} className="tone-hold mb-xs flex min-w-0 flex-col gap-sm rounded-lg border border-mission-hold/30 bg-mission-hold/8 px-md py-sm" data-thread-mission-ask={mission.id}>
       {decision ? (
@@ -157,7 +180,7 @@ export function ThreadMissionAsk({ mission, thread, decision, others, device, ac
           <Button variant="text-link" size="inline" className="min-w-0 shrink whitespace-normal text-left text-body font-semibold text-foreground" title={mission.title} onClick={onOpen} data-thread-mission-open="true">
             <span className="min-w-0 break-keep">{missionName(mission)} · <span data-thread-mission-question="true">{mission.decision}</span></span>
           </Button>
-          <MissionPutAway mission={mission} actions={actions} />
+          {putAway}
         </div>
       ) : (
         <div className="flex min-w-0 items-center gap-xs text-caption">
@@ -166,7 +189,7 @@ export function ThreadMissionAsk({ mission, thread, decision, others, device, ac
           <Button variant="text" size="inline" className="min-w-0 truncate text-muted-foreground" title={mission.title} onClick={onOpen} data-thread-mission-open="true">{missionName(mission)}</Button>
           {/* While the mission's device does not answer, the wait is not counted on (B35). */}
           {since !== null && !mission.stale ? <><span aria-hidden="true" className="text-muted-foreground">·</span><Elapsed since={since} className="shrink-0 text-muted-foreground tabular-nums" /></> : null}
-          <MissionPutAway mission={mission} actions={actions} />
+          {putAway}
         </div>
       )}
       {decision ? <DecisionPart mission={mission} view={decision} device={device} onSend={onSend} onView={(linked) => actions.openLinkedView(mission.id, { key: decision.key }, linked, thread)} /> : null}

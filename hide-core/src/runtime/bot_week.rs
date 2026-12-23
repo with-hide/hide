@@ -30,6 +30,7 @@ const WEEK_MS: u64 = crate::usage_ledger::project_cost::DAYS as u64 * crate::usa
 /// One kept thread of a bot, as the runtime reads it from Desk's lines.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BotThread {
+    pub conversation: bool,
     pub bot: String,
     pub number: u64,
     pub title: String,
@@ -126,7 +127,7 @@ pub fn build(
     for thread in threads {
         let bot = bots.entry(thread.bot.as_str()).or_default();
         if thread.last_at_ms.saturating_add(WEEK_MS) >= now {
-            bot.week.threads += 1;
+            bot.week.threads += u32::from(!thread.conversation);
             bot.week.replies = bot.week.replies.saturating_add(thread.replies);
         }
     }

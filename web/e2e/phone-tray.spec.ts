@@ -52,14 +52,13 @@ test("a session's conversation draws the desktop's tray over its reply bar, and 
   await both(page, "phone-tray-session-running");
   await tray.locator("[data-running-head]").tap();
 
-  // A View pressed in the tray opens full screen, as a row of 볼 것 does.
+  // A View pressed in the tray opens full screen, as a row of 볼 것 does, and its back is the conversation it was pressed in.
   await tray.locator("[data-tray-views-head]").tap();
   await tray.locator('[data-desk-view-row="v-notes"]').tap();
   await expect(page.locator("[data-phone-viewing]")).toHaveAttribute("data-phone-viewing", "release-notes.md");
   await expect(page.locator("[data-phone-detail]")).toContainText("새 단축키");
   await both(page, "phone-tray-view-open");
-  await page.locator('[data-phone-back="looks"]').tap();
-  await page.locator('[data-phone-view="conversation"]').tap();
+  await page.locator('[data-phone-back="conversation"]').tap();
 
   // The note the operator sent opens in the same viewer, read by the name Hide kept it under, and back is the conversation.
   await page.locator('[data-desk-thread-line="user"] [data-desk-attachment-open="release-notes.md"]').tap();
@@ -78,7 +77,7 @@ test("a Hide Bot thread draws the same tray over its box, and its View opens ful
   relay.state.look = { id: "v-notes", kind: "doc", name: "mention-버튼-정리.md", mode: "markdown", bytes: Buffer.from("# mention 버튼\n\n정리했어요.\n") };
   await pairRelay(page, relay);
   await page.locator('[data-phone-bot="hide"] button').tap();
-  await page.locator('[data-phone-bot-room="hide"] [data-desk-thread-bar="42"]').tap();
+  await page.locator('[data-phone-bot-room="hide"] [data-desk-line="42"] [data-desk-line-open]').tap();
   const tray = page.locator('[data-phone-bot-box="thread:42"] [data-desk-thread-asks]');
   await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveText("테스트가 끝나면 PR까지 바로 올릴까요?");
   await expect(tray.locator("[data-tray-views-head]")).toContainText("mention-버튼-정리.md");
@@ -99,7 +98,7 @@ test("a computer that sends no tray line shows the phone as it was", async ({ pa
   await both(page, "phone-tray-older-session");
   await page.locator('[data-phone-back="true"]').tap();
   await page.locator('[data-phone-bot="hide"] button').tap();
-  await page.locator('[data-phone-bot-room="hide"] [data-desk-thread-bar="42"]').tap();
+  await page.locator('[data-phone-bot-room="hide"] [data-desk-line="42"] [data-desk-line-open]').tap();
   await expect(page.locator('[data-phone-bot-box="thread:42"]')).toBeVisible();
   await expect(page.locator("[data-desk-thread-asks]")).toHaveCount(0);
   await both(page, "phone-tray-older-bot-thread");

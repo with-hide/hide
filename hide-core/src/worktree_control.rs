@@ -4,6 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::{Engine, EngineError, SharedEngine, Wait};
+use crate::recover::Resident;
 use serde_json::json;
 
 use crate::checkout_owner::open::{OwnedTab, create_tab_in, open_owner_tab, replace_tab};
@@ -648,7 +649,7 @@ enum PurposeMirrorMessage {
 /// later token change makes a new intent.
 pub struct PurposeMirror {
     sender: SyncSender<PurposeMirrorMessage>,
-    worker: Option<thread::JoinHandle<()>>,
+    worker: Option<Resident>,
     observed: BTreeMap<(String, String, String), Option<String>>,
     issue_worktrees: BTreeSet<(String, String, String)>,
 }
@@ -662,9 +663,7 @@ impl PurposeMirror {
         node: Arc<dyn crate::node_access::NodeLink>,
     ) -> Result<Self, String> {
         let (sender, receiver) = sync_channel(Self::QUEUE_CAPACITY);
-        let worker = thread::Builder::new()
-            .name("hide-core-purpose-mirror".to_owned())
-            .spawn(move || {
+        let worker = Resident::spawn("hide-core-purpose-mirror", move || {
                 let git = NodeGit(node.as_ref());
                 while let Ok(message) = receiver.recv() {
                     let request = match message {
@@ -1347,13 +1346,19 @@ fn start_task_agent(
                 crate::launch::Request::new(&start.kind, start.profile.clone())
                     .with_choice(&choice),
             );
-            (start, held)
+            (start, machine, held)
         }),
         Err(_) => return,
     };
-    let Some((start, held)) = pending else {
+    let Some((mut start, machine, held)) = pending else {
         return;
     };
+    start.codex_daemon = crate::codex_launch::refresh_on_machine(
+        &Arc::downgrade(&runtime),
+        &machine,
+        &start.kind,
+        start.codex_daemon,
+    );
     let generation = runtime
         .lock()
         .ok()
@@ -4148,6 +4153,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture works in /tmp")]
     fn created_path_mismatch_is_rolled_back() {
         let missing = "/private/tmp/hide-created-path-missing";
         let server = server(vec![
@@ -4218,6 +4224,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture works in /tmp")]
     fn created_path_alias_is_not_a_mismatch() {
         let folder = tempfile::Builder::new()
             .prefix("hide-created-path-alias-")
@@ -4705,9 +4712,7 @@ mod tests {
             ("agy", &[][..], &["--dangerously-skip-permissions"]),
             ("omp", &["--", "-fix the tests"][..], &["--auto-approve"]),
         ] {
-            // No Windows journey cell proves a launch, so there every first
-            // prompt is typed.
-            let typed = prompt.is_empty() || cfg!(windows);
+            let typed = prompt.is_empty();
             let mut replies = vec![shell_ready(), started()];
             if typed {
                 replies.extend(typed_replies(kind));
@@ -4916,6 +4921,9 @@ mod tests {
         (*server).set_agent_definitions(Arc::new(hide_agent_adapter::definition::Catalog {
             definitions,
             rejected: Vec::new(),
+            logos: Default::default(),
+            set_aside: Vec::new(),
+            set_aside_total: 0,
         }));
         let outcome = launch_with_prompt(
             &*server,

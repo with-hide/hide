@@ -1115,7 +1115,9 @@ describe("an automation pressed inside a bot's room", () => {
     expect(useUiStore.getState().screen?.kind).toBe("desk");
     expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b1", thread: null, automation: "a1" });
     actions.editAutomation("a1", "bot");
-    expect(useUiStore.getState().deskRoom).toMatchObject({ automation: "a1", editing: "a1" });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ automation: "a1", editing: { id: "a1", task: false } });
+    actions.editAutomation("a1", "bot", true);
+    expect(useUiStore.getState().deskRoom.editing).toEqual({ id: "a1", task: true });
     expect(useUiStore.getState().automations.form).toBeNull();
     actions.closeAutomationEdit();
     expect(useUiStore.getState().deskRoom.editing).toBeNull();

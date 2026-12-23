@@ -2,6 +2,394 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.5.1",
+      "date": "2026-12-20",
+      "highlights": [
+        {
+          "drawing": "bot-automation",
+          "measure": "hide_automation_created",
+          "chapter": "automation",
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Hand all your tasks to one bot with the much improved automations",
+              "line": "Say \"tell me when a competitor posts news\", \"tell me when the flight is under 100,000 won\" or \"call me at 9 tomorrow\": one bot watches, alerts and reminds, and speaks up only when needed."
+            },
+            "ko": {
+              "title": "크게 좋아진 자동화로 봇 하나에 내 일을 모두 맡겨 보세요",
+              "line": "\"경쟁사 사이트에 새 소식 올라오면 알려 줘\", \"항공권이 10만 원 아래면 알려 줘\", \"내일 9시에 나 불러 줘\"처럼 말하면 지켜보기, 알림, 예약을 봇 하나가 다 해요. 볼 게 있을 때만 알려 줘요."
+            },
+            "zh-CN": {
+              "title": "借助大幅改进的自动化，把你的事都交给一个机器人",
+              "line": "说“竞争对手网站有新消息时告诉我”“机票降到10万韩元以下时告诉我”“明天9点叫我”，盯着看、提醒和预约都由一个机器人完成。只在有需要你看的内容时才告诉你。"
+            },
+            "ja": {
+              "title": "大きく良くなった自動化で、ひとつのボットに用事をまとめて任せましょう",
+              "line": "「競合のサイトに新しいお知らせが出たら教えて」「航空券が10万ウォンを下回ったら教えて」「明日9時に呼んで」と話せば、見守り、通知、予約をひとつのボットがこなします。見るべきことがあるときだけ知らせます。"
+            }
+          }
+        },
+        {
+          "drawing": "voice",
+          "measure": "hide_feature_used:voice",
+          "chapter": null,
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Give a bot orders by voice",
+              "line": "Press 🎤 in a bot's box and speak: your words turn into text right on this computer, ready to read over and send. It works on the phone too."
+            },
+            "ko": {
+              "title": "음성으로 봇에게 명령해 보세요",
+              "line": "봇 입력창의 🎤를 누르고 말하면 이 컴퓨터 안에서 바로 글자로 바뀌어요. 다시 읽어 보고 보내면 돼요. 폰에서도 돼요."
+            },
+            "zh-CN": {
+              "title": "用语音给机器人下指令",
+              "line": "在机器人的输入框按下 🎤 说话，文字会直接在这台电脑上转写出来，看一遍再发送即可。手机上也可以。"
+            },
+            "ja": {
+              "title": "音声でボットに指示しましょう",
+              "line": "ボットの入力欄で 🎤 を押して話すと、このコンピュータでそのまま文字になります。読み直してから送れます。スマホでも使えます。"
+            }
+          }
+        },
+        {
+          "drawing": "hide-peek",
+          "measure": "hide_feature_used:hide_peek",
+          "chapter": null,
+          "settings": "labs",
+          "text": {
+            "en": {
+              "title": "Labs: call Hide from anywhere with Hide & Peek",
+              "line": "Press the shortcut in any app, pick the window you want to ask about or drag over an area, and ask. Turn it on in Settings › Labs."
+            },
+            "ko": {
+              "title": "실험실: Hide & Peek으로 어디서든 Hide를 불러 보세요",
+              "line": "어느 앱에서든 단축키를 누르고, 다루고 싶은 앱을 고르거나 드래그로 구역을 정해 물어보세요. 설정 › 실험실에서 켤 수 있어요."
+            },
+            "zh-CN": {
+              "title": "实验室：用 Hide & Peek 随时随地呼叫 Hide",
+              "line": "在任何应用里按下快捷键，选择想问的窗口或拖动框选区域，然后提问。可以在 设置 › 实验室 中开启。"
+            },
+            "ja": {
+              "title": "ラボ：Hide & Peek でどこからでも Hide を呼びましょう",
+              "line": "どのアプリでもショートカットを押し、聞きたいウィンドウを選ぶかドラッグで範囲を決めて質問できます。設定 › ラボでオンにできます。"
+            }
+          }
+        }
+      ],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "A bot's room has named tabs on the right for its threads, files and automations, and its threads are listed by what is going on.",
+            "ko": "봇 방 오른쪽에 스레드, 파일, 자동화 탭이 생겼고, 스레드는 지금 무슨 일이 있는지에 따라 나뉘어 보여요.",
+            "zh-CN": "机器人房间右侧有了线程、文件、自动化标签，线程按当前进展分组显示。",
+            "ja": "ボットのルームの右側にスレッド、ファイル、自動化のタブができ、スレッドは今の状況ごとに分かれて表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Your own messages show as bubbles on the right that fold past seven lines, and a bot's steps fold into one line once it answers.",
+            "ko": "내 메시지는 오른쪽 말풍선으로 보이고 일곱 줄이 넘으면 접혀요. 봇이 거친 단계는 답이 끝나면 한 줄로 접혀요.",
+            "zh-CN": "你自己的消息显示为右侧气泡，超过七行会折叠；机器人的步骤在回答完成后折叠成一行。",
+            "ja": "自分のメッセージは右側の吹き出しで表示され、7行を超えると折りたたまれます。ボットの手順は返事が終わると1行にまとまります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Ctrl+Tab walks through the bot threads you were in.",
+            "ko": "Ctrl+Tab으로 내가 있던 봇 스레드를 차례로 오갈 수 있어요.",
+            "zh-CN": "按 Ctrl+Tab 可以依次切换你待过的机器人线程。",
+            "ja": "Ctrl+Tab で、いたことのあるボットのスレッドを順に移動できます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Each sidebar section has a menu to reorder, fold or hide it, and pull requests moved into Overview with a PR filter in Tasks.",
+            "ko": "사이드바 섹션마다 순서 바꾸기, 접기, 숨기기 메뉴가 생겼어요. PR은 개요로 옮겼고 작업 목록에 PR 필터가 생겼어요.",
+            "zh-CN": "侧边栏每个分区都有菜单，可以调整顺序、折叠或隐藏。PR 移到了概览里，任务列表新增了 PR 筛选。",
+            "ja": "サイドバーの各セクションに、並べ替え・折りたたみ・非表示のメニューができました。PR は概要に移り、タスク一覧に PR フィルターが加わりました。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Panes are rounded cards, the one with the keyboard rings once when you arrive from elsewhere, and focus mode no longer dims the rest and comes back to the View you last looked at.",
+            "ko": "터미널 칸이 둥근 카드가 됐고, 다른 곳에서 넘어오면 키보드가 있는 칸이 한 번 빛나요. 집중 모드는 나머지를 어둡게 하지 않고, 돌아오면 마지막에 보던 보기를 열어요.",
+            "zh-CN": "窗格变成了圆角卡片，从别处切换过来时，有键盘焦点的窗格会亮一下。专注模式不再调暗其他部分，回来时会打开你最后看的视图。",
+            "ja": "ペインは角の丸いカードになり、ほかの場所から移ってくるとキーボードのあるペインが一度光ります。集中モードはほかを暗くせず、戻ると最後に見ていたビューを開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "The list beside the viewer and beside a bot room's files folds from a button in its head, and the files tab gathers everything a bot opened for you to look at.",
+            "ko": "뷰어와 봇 방 파일 탭 옆의 목록 칸을 머리의 버튼으로 접을 수 있고, 파일 탭의 볼 것에 봇이 연 것이 모두 모여요.",
+            "zh-CN": "查看器和机器人房间文件标签旁的列表可以用标题上的按钮折叠，文件标签会汇集机器人为你打开的所有内容。",
+            "ja": "ビューアとボットのルームのファイルタブの横にあるリストは見出しのボタンで折りたためます。ファイルタブには、ボットが開いたものがすべて集まります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Practice has a new section on using bots: a bot's room, carrying a conversation on in threads, handing jobs to automations and connecting outside tools.",
+            "ko": "연습에 봇 사용법 섹션이 생겼어요. 봇 방, 스레드로 대화 이어 가기, 자동화에 일 맡기기, 외부 도구 연결을 따라 해 볼 수 있어요.",
+            "zh-CN": "练习里新增了机器人用法一节：机器人房间、在线程里接着聊、把事交给自动化、连接外部工具，都可以跟着做一遍。",
+            "ja": "練習にボットの使い方の章が加わりました。ボットのルーム、スレッドで会話を続けること、自動化に任せること、外部ツールの接続を順に試せます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A terminal that could not be restored offers Retry and no longer stalls for seconds each time you come back to it.",
+            "ko": "복구하지 못한 터미널에 다시 시도 버튼이 생겼고, 다시 볼 때마다 몇 초씩 멈추지 않아요.",
+            "zh-CN": "无法恢复的终端有了重试按钮，再次查看时不会每次卡住几秒。",
+            "ja": "復元できなかったターミナルに再試行ボタンができ、戻るたびに数秒止まることがなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A bot's question card stays folded on every screen once you fold it.",
+            "ko": "봇의 질문 카드를 접으면 어느 화면에서나 접힌 채로 있어요.",
+            "zh-CN": "机器人的问题卡片折叠后，在所有界面上都保持折叠。",
+            "ja": "ボットの質問カードは、一度たたむとどの画面でもたたんだままになります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On Windows, the hide command passes its arguments unchanged, and asking for administrator rights works again.",
+            "ko": "Windows에서 hide 명령이 인자를 그대로 넘기고, 관리자 권한 요청도 다시 돼요.",
+            "zh-CN": "在 Windows 上，hide 命令会原样传递参数，请求管理员权限也恢复正常。",
+            "ja": "Windows で hide コマンドが引数をそのまま渡し、管理者権限の要求も再び動きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A hide command typed directly works beside a Hide from before 1.5.0.",
+            "ko": "1.5.0 이전 Hide가 켜져 있어도 직접 입력한 hide 명령이 동작해요.",
+            "zh-CN": "即使运行的是 1.5.0 之前的 Hide，直接输入的 hide 命令也能正常使用。",
+            "ja": "1.5.0 より前の Hide が動いていても、直接入力した hide コマンドが動きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Terminals stay responsive while slow work runs, and a failed start no longer holds a start slot.",
+            "ko": "느린 작업이 도는 동안에도 터미널이 바로 반응하고, 시작에 실패한 칸이 시작 자리를 잡고 있지 않아요.",
+            "zh-CN": "慢任务运行时终端仍能及时响应，启动失败的窗格不再占用启动名额。",
+            "ja": "重い処理の間もターミナルがすぐ反応し、起動に失敗したペインが起動枠を占めなくなりました。"
+          }
+        }
+      ]
+    },
+    {
+      "version": "1.5.0",
+      "date": "2026-12-17",
+      "highlights": [
+        {
+          "drawing": "hide-bots",
+          "measure": "hide_desk_thread_started",
+          "chapter": "hide-bots",
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Keep talking with a bot in one conversation",
+              "line": "Talk in one conversation, and the bot opens a thread for long work by itself. Open a thread yourself any time, or ask \"what did we decide last time?\" and it finds the answer in past talks."
+            },
+            "ko": {
+              "title": "봇과 한 대화로 이어서 이야기해 보세요",
+              "line": "평소엔 한 대화에서 다 이야기하고, 긴 일은 봇이 알아서 스레드를 열어요. 스레드를 직접 열 수도 있고, \"지난번에 뭐로 정했지?\" 하면 지난 대화를 찾아 답해요."
+            },
+            "zh-CN": {
+              "title": "和机器人在一个对话里接着聊吧",
+              "line": "平时在一个对话里聊所有事，耗时的工作由机器人自己开线程。你也可以自己开线程，问一句“上次定的是什么？”，它会从过去的对话里找到答案。"
+            },
+            "ja": {
+              "title": "ボットとひとつの会話で続けて話しましょう",
+              "line": "ふだんはひとつの会話で話し、長い作業はボットが自分でスレッドを開きます。スレッドを自分で開くこともでき、「前回なんて決めたっけ？」と聞けば過去の会話から探して答えます。"
+            }
+          }
+        },
+        {
+          "drawing": "local-hide",
+          "measure": "hide_feature_used:local_hide",
+          "chapter": null,
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Call Hide from the other AI tools you use",
+              "line": "Claude, the Codex app, Orca and Herdr on this computer use all of hide with no connection. An outside AI assistant joins one bot with the sentence from its Overview."
+            },
+            "ko": {
+              "title": "다른 AI 도구에서도 Hide를 불러 보세요",
+              "line": "Claude, Codex 앱, Orca, Herdr처럼 이 컴퓨터의 AI 도구는 연결 없이 hide를 전부 써요. 바깥의 외부 AI 비서도 봇 개요의 연결 문장 하나로 그 봇과 일해요."
+            },
+            "zh-CN": {
+              "title": "在你用的其他 AI 工具里呼叫 Hide 吧",
+              "line": "这台电脑上的 Claude、Codex 应用、Orca、Herdr 无需连接即可使用 hide 的全部功能。外部的 AI 助手只要用机器人概览里的连接语句，就能和那个机器人一起工作。"
+            },
+            "ja": {
+              "title": "使っているほかの AI ツールから Hide を呼びましょう",
+              "line": "このコンピューターの Claude、Codex アプリ、Orca、Herdr は接続なしで hide をすべて使えます。外部の AI アシスタントも、ボットの概要にある接続の文ひとつでそのボットと働きます。"
+            }
+          }
+        }
+      ],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "A session you press inside another session opens beside it in the document area, and your screen stays where it was.",
+            "ko": "세션 안에서 다른 세션을 누르면 화면이 바뀌지 않고 옆의 문서 자리에 열려요.",
+            "zh-CN": "在一个会话里点开另一个会话时，它会在旁边的文档区打开，当前画面保持不变。",
+            "ja": "セッションの中で別のセッションを押すと、画面は切り替わらず横のドキュメント欄に開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Add an agent beyond the built-in ones with a definition file and use it in bot conversations; it shows under Added in Settings › Agents, and Hide Bot can add one for you.",
+            "ko": "정의 파일로 기본 외 에이전트를 추가해 봇 대화에 쓸 수 있어요. 설정 › 에이전트의 '직접 추가'에 보이고, Hide Bot에게 추가를 부탁할 수도 있어요.",
+            "zh-CN": "可以用定义文件添加内置以外的智能体，并在机器人对话中使用。它显示在 设置 › 智能体 的“自行添加”里，也可以请 Hide Bot 帮你添加。",
+            "ja": "定義ファイルで標準以外のエージェントを追加し、ボットの会話で使えます。設定 › エージェントの「追加したエージェント」に表示され、Hide Bot に追加を頼むこともできます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Full connections are gone: programs on this computer run hide directly, and another computer joins one bot through a bot connection.",
+            "ko": "'전체 연결'이 없어졌어요. 이 컴퓨터의 프로그램은 hide를 바로 쓰고, 다른 컴퓨터는 봇 연결로 한 봇에만 붙어요.",
+            "zh-CN": "“全部连接”已取消：这台电脑上的程序直接使用 hide，其他电脑通过机器人连接只接入一个机器人。",
+            "ja": "「全体接続」はなくなりました。このコンピューターのプログラムは hide を直接使い、ほかのコンピューターはボット接続でひとつのボットにだけつながります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Old short bot invite codes are no longer accepted; copy the connection sentence again from the bot's Overview.",
+            "ko": "예전의 짧은 봇 초대 코드는 더 이상 받지 않아요. 봇 개요에서 연결 문장을 다시 복사해 주세요.",
+            "zh-CN": "旧的短机器人邀请码不再可用，请从机器人概览里重新复制连接语句。",
+            "ja": "以前の短いボット招待コードは使えなくなりました。ボットの概要から接続の文をもう一度コピーしてください。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Close every View at once from the View tabs' menu, and put a mission question away right inside its card.",
+            "ko": "보기 탭 메뉴에서 모든 보기를 한 번에 닫고, 미션 질문은 카드 안에서 바로 치울 수 있어요.",
+            "zh-CN": "可以在视图标签的菜单里一次关闭所有视图，任务的问题也能直接在卡片里收起。",
+            "ja": "表示タブのメニューからすべての表示を一度に閉じ、ミッションの質問はカードの中でそのまま片付けられます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Start an agent in a folder that is not in your list; it opens as a temporary project.",
+            "ko": "목록에 없는 폴더에서도 에이전트를 시작할 수 있어요. 그 폴더는 임시 프로젝트로 열려요.",
+            "zh-CN": "也可以在列表之外的文件夹里启动智能体，该文件夹会作为临时项目打开。",
+            "ja": "一覧にないフォルダーでもエージェントを始められます。そのフォルダーは一時的なプロジェクトとして開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "The phone's terminal keys add Tab, Shift+Tab and all four arrows.",
+            "ko": "폰 터미널 키에 Tab, Shift+Tab, 네 방향 화살표가 생겼어요.",
+            "zh-CN": "手机的终端按键新增 Tab、Shift+Tab 和四个方向键。",
+            "ja": "スマホのターミナルキーに Tab、Shift+Tab、4 方向の矢印が加わりました。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Fold a session call left in a Hide Bot thread with ×.",
+            "ko": "Hide Bot 스레드에 남은 세션 호출을 ×로 접을 수 있어요.",
+            "zh-CN": "Hide Bot 线程里留下的会话调用可以用 × 收起。",
+            "ja": "Hide Bot のスレッドに残ったセッションの呼び出しを × でたためます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Phones no longer drop right after connecting.",
+            "ko": "폰이 연결 직후 끊기던 문제를 고쳤어요.",
+            "zh-CN": "修复了手机刚连接就断开的问题。",
+            "ja": "スマホが接続直後に切れる問題を直しました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On the phone, the conversation no longer jumps while scrolling or hides behind the keyboard, and Codex answers lose their stray citation marks.",
+            "ko": "폰 대화에서 스크롤이 튀거나 키보드가 화면을 가리던 것, Codex 답 끝에 이상한 표시가 붙던 것을 고쳤어요.",
+            "zh-CN": "手机对话滚动时不再跳动，也不会被键盘挡住，Codex 回答末尾多余的引用标记也去掉了。",
+            "ja": "スマホの会話でスクロールが跳ねたりキーボードに隠れたりしなくなり、Codex の回答に付く不要な引用マークも消えました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Antigravity shows its five-hour usage limit, and reads as waiting, not stopped, while it waits on its own background task.",
+            "ko": "Antigravity의 5시간 사용량이 보이고, 자기 백그라운드 작업을 기다릴 때 멈춘 것이 아니라 기다리는 중으로 보여요.",
+            "zh-CN": "Antigravity 会显示 5 小时用量上限，等待自己的后台任务时显示为等待中，而不是已停止。",
+            "ja": "Antigravity の 5 時間の使用量が表示され、自分のバックグラウンド作業を待つあいだは止まったのではなく待機中と表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A failed command in a conversation shows why it failed and the folder it ran in.",
+            "ko": "대화에서 실패한 명령은 실패한 이유와 실행한 폴더가 보여요.",
+            "zh-CN": "对话里失败的命令会显示失败原因和运行的文件夹。",
+            "ja": "会話で失敗したコマンドは、失敗した理由と実行したフォルダーが表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Starting agents keeps working after a paired computer updates or is removed.",
+            "ko": "연결된 컴퓨터가 업데이트되거나 연결을 끊은 뒤에도 에이전트 시작이 실패하지 않아요.",
+            "zh-CN": "配对的电脑更新或移除后，启动智能体也不会失败。",
+            "ja": "接続したコンピューターが更新されたり外されたりしたあとも、エージェントを問題なく始められます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A Claude Code agent whose conversation moved to its background session shows as background.",
+            "ko": "Claude Code에서 백그라운드로 옮긴 에이전트는 백그라운드로 보여요.",
+            "zh-CN": "在 Claude Code 中移到后台会话的智能体会显示为后台。",
+            "ja": "Claude Code でバックグラウンドに移したエージェントは、バックグラウンドと表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "hide commands from a Claude Code session in a pane are no longer refused.",
+            "ko": "창 안의 Claude Code 세션에서 hide 명령이 거절되던 문제를 고쳤어요.",
+            "zh-CN": "修复了窗格里的 Claude Code 会话执行 hide 命令被拒绝的问题。",
+            "ja": "ペインの Claude Code セッションから hide コマンドが拒否される問題を直しました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A letter reaches an agent even when its input box holds only a suggestion no one typed.",
+            "ko": "에이전트 입력창에 누가 쓴 게 아닌 제안 글만 있을 때도 편지가 막히지 않아요.",
+            "zh-CN": "即使智能体的输入框里只有无人输入的建议文字，信件也能送达。",
+            "ja": "エージェントの入力欄に誰も入力していない提案の文字だけがあるときも、手紙が届きます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.4.3",
       "date": "2026-12-13",
       "highlights": [

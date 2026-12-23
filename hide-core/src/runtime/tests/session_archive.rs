@@ -256,6 +256,7 @@ fn register_root(runtime: &mut Runtime) {
         project: None,
         actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -564,6 +565,7 @@ fn with_registrations(runtime: &mut Runtime) -> String {
             project: None,
             actor: runtime.delivery_observations[pane].actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -823,6 +825,7 @@ fn a_status_check_waits_for_a_devices_session_to_load() {
             host_scope: None,
             floor: None,
             panes: Some(Default::default()),
+            shells: Default::default(),
         },
     );
     runtime.snapshot.status.remote.push(RemoteStatusSnapshot {

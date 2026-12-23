@@ -5,13 +5,13 @@
 use super::AgentRecord;
 use crate::delivery::ledger::Ledger;
 use crate::engine::{Engine, SharedEngine, Wait};
+use crate::recover::{Resident, caught, lock};
 use crate::runtime::Runtime;
 use crate::session_sync::ProjectedAgent;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
-use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const KEYS: [&str; 4] = [
@@ -52,7 +52,7 @@ pub(crate) struct Writer {
     queued: Arc<AtomicBool>,
     #[cfg(test)]
     plans: usize,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<Resident>,
     device: String,
     // Only signatures still missing from the latest snapshot are retained.
     // Generation checks keep obsolete batch completions from changing a retry.
@@ -100,16 +100,18 @@ impl Writer {
         let queued = Arc::new(AtomicBool::new(false));
         let worker_queued = queued.clone();
         let worker_device = device.clone();
-        let worker = thread::Builder::new()
-            .name("hide-lineage".into())
-            .spawn(move || {
+        let worker = Resident::spawn("hide-lineage", move || {
                 while let Ok(batch) = receiver.recv() {
                     worker_queued.store(false, Ordering::Release);
                     for patch in batch.patches {
                         if stop.load(Ordering::Acquire) || runtime.upgrade().is_none() {
                             return;
                         }
-                        let result = write(engine.as_ref(), &patch);
+                        // Its completion is told whatever happens: a patch
+                        // without one stays in flight and is never planned
+                        // again.
+                        let result = caught(|| write(engine.as_ref(), &patch))
+                            .unwrap_or_else(|_| Err("write_panicked".to_owned()));
                         let _ = done.try_send(Completion {
                             signature: signature(&patch),
                             generation: batch.generation,
@@ -124,7 +126,10 @@ impl Writer {
                     }
                     for work in batch.names {
                         if stop.load(Ordering::Acquire) { return; }
-                        let state = runtime.upgrade().and_then(|runtime| runtime.lock().ok().and_then(|guard| Some((guard.naming_client()?, guard.delivery_state().ok()?))));
+                        let state = runtime.upgrade().and_then(|runtime| {
+                            let guard = lock(&runtime);
+                            Some((guard.naming_client()?, guard.delivery_state().ok()?))
+                        });
                         let Some((client, ledger)) = state else {
                             crate::diagnostic!(serde_json::json!({"component":"spawn_naming", "kind":"checkpoint_unavailable", "spawn_id":work.id}));
                             continue;
@@ -715,6 +720,7 @@ mod tests {
                 session: crate::engine::tokens::session_digest(session),
             },
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

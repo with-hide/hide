@@ -35,6 +35,7 @@
 use serde_json::{Value, json};
 
 use super::Runtime;
+use super::desk::AcpTest;
 use crate::core_calls::{Catalog, CatalogAsk};
 use crate::model::{BackgroundAiProviderSnapshot, ProfileSnapshot};
 
@@ -168,11 +169,48 @@ impl Runtime {
         if pending {
             self.ask_ai_catalog_read();
         }
+        // The core's own machine also lists every agent definition: where
+        // each came from and which screen rules it reads (PRD
+        // engine-bundle-3-core-owns B21). Before the first read of them
+        // there is no state and the answer is the catalog's agents alone.
+        //
+        // Each one that names `[acp]` says how its test went (mission-164):
+        // the first ask of an agent not tested yet starts its read, as the
+        // first `/` on it does, and the answer says `acp_tests_pending`
+        // while one is on its way, which the daemon waits for as it waits
+        // for the model lists.
+        let tests: Vec<(String, AdapterTest)> = self
+            .agent_definitions
+            .as_ref()
+            .filter(|_| on_core)
+            .map(|definitions| {
+                definitions
+                    .catalog
+                    .definitions
+                    .iter()
+                    .filter_map(|definition| {
+                        let run = definition.acp_run.clone()?;
+                        let agent = hide_desk::AdapterId::named(&definition.id)
+                            .filter(|agent| agent.added().is_some())?;
+                        Some((definition.id.clone(), agent, run))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, agent, run)| {
+                let mut test = self.acp_test(agent);
+                // The read the first ask started is under way from here on.
+                if test == AcpTest::Pending && !timed_out {
+                    self.desk_read_asked(agent);
+                    test = self.acp_test(agent);
+                }
+                (id, AdapterTest { run, test })
+            })
+            .collect();
+        let tests_pending =
+            !timed_out && tests.iter().any(|(_, test)| test.test == AcpTest::Pending);
         let kit = self.kit_states.get(machine);
-        // With the development switch on, the core's own machine also lists
-        // every agent definition: where each came from and which screen
-        // rules it reads (PRD engine-bundle-3-core-owns B21). Off, there is
-        // no state and the answer is the seven agents as before (B1).
         let definitions = self.agent_definitions.as_ref().filter(|_| on_core);
         let Some(definitions) = definitions else {
             return Ok(json!({
@@ -195,7 +233,7 @@ impl Runtime {
                 .iter()
                 .find(|definition| definition.id == id);
             if let (Some(row), Some(definition)) = (item.as_object_mut(), definition) {
-                row.extend(definition_fields(definition, true));
+                row.extend(definition_fields(definition, true, None));
             }
         }
         let started: Vec<&str> = hide_agent_adapter::ADAPTERS
@@ -207,8 +245,8 @@ impl Runtime {
             if started.contains(&definition.id.as_str()) {
                 continue;
             }
-            // Hide's own features and a spawn come with the agents node of
-            // the same bundle; until then such an agent is listed only.
+            // Hide starts only the catalog's agents in a pane: such an
+            // agent is listed, and one that names `[acp]` is Hide Bot's.
             let mut row = json!({
                 "agent": definition.id,
                 "id": definition.id,
@@ -228,8 +266,12 @@ impl Runtime {
                 "weekly_resets_at_ms": Value::Null,
                 "past_usage_limit": false,
             });
+            let test = tests
+                .iter()
+                .find(|(id, _)| *id == definition.id)
+                .map(|(_, test)| test);
             if let Some(row) = row.as_object_mut() {
-                row.extend(definition_fields(definition, false));
+                row.extend(definition_fields(definition, false, test));
             }
             items.push(row);
         }
@@ -237,6 +279,9 @@ impl Runtime {
             "machine": machine,
             "installed_known": kit.is_some(),
             "models_read_pending": pending,
+            // A test of an agent a definition file adds is on its way; the
+            // answer after it ends says how it went.
+            "acp_tests_pending": tests_pending,
             "items": items,
             "candidates": self.candidate_items(machine),
             // Each of the operator's files left out, with why in one line.
@@ -435,6 +480,7 @@ impl Runtime {
 fn definition_fields(
     definition: &hide_agent_adapter::definition::Definition,
     spawn: bool,
+    test: Option<&AdapterTest>,
 ) -> serde_json::Map<String, Value> {
     use hide_agent_adapter::definition::Source;
     let source = |source: &Source| match source {
@@ -455,7 +501,29 @@ fn definition_fields(
         }),
     );
     fields.insert("spawn".into(), json!(spawn));
+    // How Hide Bot talks to it, for a file that names `[acp]`: the words
+    // that start it and how its test went, `reason` saying why it did not
+    // pass or was not run.
+    fields.insert(
+        "acp".into(),
+        test.map_or(Value::Null, |test| {
+            let (state, reason) = match &test.test {
+                AcpTest::Passed => ("passed", None),
+                AcpTest::Failed(why) => ("failed", Some(why.clone())),
+                AcpTest::Pending => ("pending", None),
+                AcpTest::Untested(why) => ("untested", Some(why.reason())),
+            };
+            json!({ "run": test.run, "test": state, "reason": reason })
+        }),
+    );
     fields
+}
+
+/// An agent a definition file adds to Hide Bot's, as a catalog row says it:
+/// the words of its `[acp] run` and how its test went.
+struct AdapterTest {
+    run: Vec<String>,
+    test: AcpTest,
 }
 
 /// An agent's model lists as Hide AI last read them on the core's machine:

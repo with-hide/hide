@@ -456,6 +456,24 @@ function parseTarget(text: string): LinkTarget | null {
 }
 
 /** The root kept by the wire spelling: a POSIX root, Windows drive or share. */
+/** Whether `path`, in either slash, is a Windows path: a drive letter, or a share's `//`. */
+export function windowsPath(path: string): boolean {
+  return /^[A-Za-z]:[\\/]/u.test(path) || /^[\\/]{2}/u.test(path);
+}
+
+/**
+ * `path` as two spellings of one file compare: the wire spells `/` between names on every system, and a Windows path
+ * is read in either slash and either case (docs/ARCHITECTURE.md, The platform layer); any other path stays as it is.
+ */
+export function wireKey(path: string): string {
+  return windowsPath(path) ? path.replaceAll("\\", "/").toLowerCase() : path;
+}
+
+/** The last name of `path`, in either slash. */
+export function baseName(path: string): string {
+  return path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
+}
+
 export function absolutePathRoot(path: string): string | null {
   const drive = /^[A-Za-z]:\//u.exec(path);
   if (drive) return drive[0];

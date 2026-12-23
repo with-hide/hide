@@ -103,6 +103,17 @@ impl CoreLink for Wire {
         Ok(serde_json::to_vec(&export).unwrap())
     }
 
+    /// A bot's call counted by the other core, as its owner thread runs it.
+    fn bot_call(&self, _: &str, call: Value, _: Duration) -> Result<Value, String> {
+        let there = self.there.upgrade().ok_or("machine_unavailable")?;
+        let call = serde_json::from_value(call).map_err(|_| "invalid_request")?;
+        there
+            .lock()
+            .unwrap()
+            .desk_away_called(&self.here, &call)
+            .map(|(value, _)| value)
+    }
+
     fn outbox_moved(&self) {
         self.moved.fetch_add(1, Ordering::SeqCst);
     }
@@ -751,6 +762,95 @@ fn a_letter_the_other_core_refuses_ends_with_its_reason_and_its_sender_is_told()
     );
     assert!(again.is_none());
     assert_eq!(cells(&pair.mac), told);
+}
+
+/// with-hide/hide#4066: a letter the other core kept for an agent that then
+/// moved its conversation to its own background session comes back saying
+/// so, even when its sender lost the first answer and asks again: the retry
+/// answers why it ended there, its sender's letter keeps that reason, and its
+/// sender is told once. A new letter to that agent is refused the same way.
+#[test]
+fn a_kept_letter_whose_agent_moved_to_its_background_comes_back_saying_so_on_a_retry() {
+    use super::agent_background::{moved, read_overlay};
+    let pair = Pair::start();
+    let there = agent_there(MINI, &pair.mini.ids["worker"]);
+    let sent = pair
+        .mac
+        .agent("worker", send(&there, "away", "request"))
+        .unwrap();
+    let sent_id = sent["id"].as_str().unwrap().to_owned();
+    // The Mac mini keeps it, and its answer never reaches the MacBook.
+    let carried = outbox(&pair.mac, &mini_key());
+    assert_eq!(carried.len(), 1);
+    let prepared = pair
+        .mini
+        .runtime
+        .lock()
+        .unwrap()
+        .prepare_core_letter(&mac_key(), carried[0].clone());
+    assert_eq!(
+        take(prepared, WITHIN).unwrap(),
+        Outcome::Taken {
+            recipient: agent(&pair.mini)
+        }
+    );
+    // The Mac mini's worker moves its conversation to its background, and
+    // the store's next pass ends what waited for it.
+    {
+        let mut mini = pair.mini.runtime.lock().unwrap();
+        let agents: Vec<Value> = ["worker", "other"]
+            .iter()
+            .map(|pane| {
+                json!({"id": pane, "pane_id": pane, "agent": "codex", "agent_status": "working",
+                    "state_change_seq": 1,
+                    "lineage_session": crate::engine::tokens::session_digest(
+                        &format!("{pane}-session"))})
+            })
+            .collect();
+        let payload = serde_json::from_value(json!({ "agents": agents })).unwrap();
+        let labels = read_overlay("worker", "worker-session", &moved(false));
+        mini.observe_delivery_laid(MINI, &payload, None, Some(&labels));
+    }
+    let store = pair
+        .mini
+        .runtime
+        .lock()
+        .unwrap()
+        .delivery_client
+        .clone()
+        .unwrap();
+    store.submit(Effect::HumanClaim, WITHIN).unwrap();
+    let kept = letters(&pair.mini);
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].ended_in_background(), "{:?}", kept[0]);
+
+    let reason = || Outcome::Refused {
+        reason: "target_in_background".into(),
+    };
+    assert_eq!(pair.mac_to_mini(), [reason()], "the retry says why");
+    let ended = letter(&pair.mac, &sent_id);
+    assert_eq!(ended.state, State::NoRecipient);
+    assert_eq!(
+        ended.bell_failure.map(|failure| failure.code).as_deref(),
+        Some("target_in_background")
+    );
+    let told = cells(&pair.mac);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, format!("letter:{sent_id}"));
+    for part in [
+        sent_id.as_str(),
+        "target_in_background",
+        "background session",
+    ] {
+        assert!(told[0].1.contains(part), "{part}: {}", told[0].1);
+    }
+    assert!(pair.mac_to_mini().is_empty(), "nothing is asked again");
+    assert_eq!(cells(&pair.mac), told);
+
+    pair.mac
+        .agent("worker", send(&there, "after", "request"))
+        .unwrap();
+    assert_eq!(pair.mac_to_mini(), [reason()], "a new letter is refused");
 }
 
 /// PRD letters-missions-simplify D-21: a letter between two machines names
@@ -1411,5 +1511,331 @@ fn what_a_ledger_keeps_of_another_machine_over_a_released_state_folder_is_the_sa
             "{tag}: kept once"
         );
         assert_eq!(carried(&pair, second), taken, "{tag}");
+    }
+}
+
+fn desk_delivery(fixture: &Fixture, node: &str, command: Command) -> Result<Value, String> {
+    let prepared = fixture.runtime.lock().unwrap().prepare_delivery(
+        node,
+        &crate::runtime::desk::test_desk_caller(),
+        &crate::desk::desk_context(node),
+        None,
+        command,
+    )?;
+    prepared.run(WITHIN)
+}
+
+fn desk_pane(
+    fixture: &Fixture,
+    node: &str,
+    command: crate::pane_command::PaneCommand,
+) -> Result<crate::pane_command::Step, String> {
+    fixture
+        .runtime
+        .lock()
+        .unwrap()
+        .prepare_pane_command(
+            node,
+            &crate::runtime::desk::test_desk_caller(),
+            &crate::desk::desk_context(node),
+            command,
+        )
+        .map(|prepared| prepared.step)
+}
+
+/// Issue #4183: a Hide Bot work thread on a machine that opens a paired
+/// machine reads that machine's agents and panes on the same path as a pane
+/// agent, while keeping Desk's own-pane send boundary and the peer direction
+/// refusal.
+#[test]
+fn a_hide_bot_thread_reads_agents_and_panes_of_a_paired_machine_it_opens() {
+    use crate::coordination::Command as Agents;
+    use crate::pane_command::{PaneCommand, Step};
+
+    let pair = Pair::start();
+    pair.mac.runtime.lock().unwrap().open_test_desk();
+    pair.mini.runtime.lock().unwrap().open_test_desk();
+
+    let list = |machine: &str| Command::Agents {
+        command: Agents::List {
+            live: true,
+            machine: Some(machine.into()),
+        },
+    };
+    let listed = desk_delivery(&pair.mac, crate::node::TEST_NODE, list(MINI)).unwrap();
+    let mut ids: Vec<&str> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    ids.sort();
+    let mut there: Vec<&str> = pair.mini.ids.values().map(String::as_str).collect();
+    there.sort();
+    assert_eq!(ids, there, "the Hide Bot thread sees the Mac mini's agents");
+
+    let worker_there = agent_there(MINI, &pair.mini.ids["worker"]);
+    let shown = desk_delivery(
+        &pair.mac,
+        crate::node::TEST_NODE,
+        Command::Agents {
+            command: Agents::Show {
+                id: worker_there.clone(),
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(shown["id"], pair.mini.ids["worker"]);
+    assert_eq!(shown["pane"], "core:mac-mini:pane:worker");
+
+    let pane_there = format!("core:{MINI}:pane:worker");
+    assert!(
+        matches!(
+            desk_pane(
+                &pair.mac,
+                crate::node::TEST_NODE,
+                PaneCommand::Read {
+                    pane: pane_there.clone(),
+                    lines: 10,
+                },
+            ),
+            Ok(Step::Core(_))
+        ),
+        "a Hide Bot thread reads a paired machine's pane"
+    );
+    assert!(
+        matches!(
+            desk_pane(
+                &pair.mac,
+                crate::node::TEST_NODE,
+                PaneCommand::AgentRead {
+                    agent: worker_there,
+                    lines: 10,
+                },
+            ),
+            Ok(Step::Core(_))
+        ),
+        "a Hide Bot thread reads a paired machine's agent"
+    );
+    // Desk's pane-send boundary stays: a thread types only into panes it owns.
+    assert_eq!(
+        desk_pane(
+            &pair.mac,
+            crate::node::TEST_NODE,
+            PaneCommand::Send {
+                pane: pane_there,
+                text: Some("hi".into()),
+                keys: Vec::new(),
+                enter: true,
+                paste: false,
+            },
+        )
+        .err()
+        .as_deref(),
+        Some(crate::access::DESK_NOT_OWN_PANE)
+    );
+    // A Hide Bot thread on the machine that does NOT open the peer is still
+    // refused by the connection direction.
+    assert_eq!(
+        desk_delivery(&pair.mini, MINI, list(MAC)).unwrap_err(),
+        "machine_not_permitted"
+    );
+}
+
+/// Issue #4183: sending a letter from an unregistered local Hide Bot thread
+/// registers the thread as its sender (for local letters as well as across a
+/// paired machine) and delivers replies back to the thread.
+#[test]
+fn a_hide_bot_thread_sends_letters_locally_and_across_a_paired_machine() {
+    let pair = Pair::start();
+    pair.mac.runtime.lock().unwrap().open_test_desk();
+
+    // First letter to a local agent lazily registers the thread itself.
+    let local = desk_delivery(
+        &pair.mac,
+        crate::node::TEST_NODE,
+        send(&pair.mac.ids["worker"], "local-note", "report"),
+    )
+    .unwrap();
+    let local_id = local["id"].as_str().unwrap().to_owned();
+    let local_letter = letter(&pair.mac, &local_id);
+    assert!(local_letter.from.is_some());
+    assert!(
+        pair.mac
+            .runtime
+            .lock()
+            .unwrap()
+            .delivery_state()
+            .unwrap()
+            .agents
+            .iter()
+            .any(|record| !record.ended && record.actor.desk_thread_number() == Some(1)),
+        "local letter registers the sending Hide Bot thread"
+    );
+
+    // Sending across the peer link reuses that registration and delivers replies.
+    let worker_there = agent_there(MINI, &pair.mini.ids["worker"]);
+    let sent = desk_delivery(
+        &pair.mac,
+        crate::node::TEST_NODE,
+        send(&worker_there, "bot-ask", "request"),
+    )
+    .unwrap();
+    let sent_id = sent["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        pair.mac_to_mini(),
+        [Outcome::Taken {
+            recipient: agent(&pair.mini)
+        }]
+    );
+    let kept = letters(&pair.mini);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].core_id.as_deref(), Some(sent_id.as_str()));
+    pair.mini
+        .agent(
+            "worker",
+            Command::Reply {
+                id: kept[0].id.clone(),
+                intent: "bot-reply".into(),
+                body: "on it".into(),
+                now: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(pair.mini_to_mac().len(), 1);
+    assert!(
+        letters(&pair.mac)
+            .iter()
+            .any(|letter| letter.kind == "reply"
+                && letter.reply_to.as_deref() == Some(sent_id.as_str())
+                && letter.recipient.desk_thread_number().is_some()),
+        "reply reaches the Hide Bot thread"
+    );
+}
+
+/// Issue #4183: non-thread code-owned callers (direct terminal, external tool,
+/// internal Hide roles, foreign-node threads, and foreign-core agents) stay
+/// refused across paired machines, and a Hide Bot thread's parentless spawn
+/// stays refused through the full delivery path.
+#[test]
+fn non_thread_code_owned_callers_and_parentless_thread_spawns_stay_refused_across_machines() {
+    use crate::coordination::Command as Agents;
+    use crate::pane_command::PaneCommand;
+
+    let pair = Pair::start();
+    pair.mac.runtime.lock().unwrap().open_test_desk();
+
+    let list = |machine: &str| Command::Agents {
+        command: Agents::List {
+            live: true,
+            machine: Some(machine.into()),
+        },
+    };
+    let handoff = Command::Agents {
+        command: Agents::Spawn {
+            pick: None,
+            mission: None,
+            plan_node: None,
+            plan: None,
+            parent: None,
+            machine: Some(MINI.into()),
+            name: "remote-helper".into(),
+            intent: "bot-handoff".into(),
+            kind: "codex".into(),
+            repo: Some("/checkouts/fixture".into()),
+            branch: None,
+            path: None,
+            args: Vec::new(),
+            launch: Default::default(),
+            task: None,
+            brief: None,
+            beside: false,
+            profile: None,
+        },
+    };
+    // `hided` checks `admit_seat` before calling `prepare_delivery`, refusing
+    // a parentless spawn from a Hide Bot thread, and `core_delivery_forward`
+    // also never forwards it to the paired core.
+    assert_eq!(
+        crate::access::admit_seat(crate::access::delivery_need(&handoff)),
+        Err("mission_spawn_parent_required")
+    );
+    assert!(
+        pair.mac
+            .runtime
+            .lock()
+            .unwrap()
+            .core_delivery_forward(
+                &crate::delivery::Actor::desk_thread(1, crate::node::TEST_NODE),
+                &handoff,
+            )
+            .unwrap()
+            .is_none(),
+        "parentless spawn from a Hide Bot thread is not forwarded to the paired core"
+    );
+
+    // A direct local terminal (`Actor::operator`), an external tool
+    // (`Actor::access`), Hide's own internal roles, a thread belonging to
+    // another machine, and another core's agent are all still refused across
+    // paired machines (no third-machine transit).
+    let whole = crate::access::LOCAL.to_owned();
+    assert_eq!(
+        pair.mac.tool(&whole, list(MINI)).unwrap_err(),
+        "machine_not_permitted"
+    );
+    let operator_context = crate::workspace_control::Context {
+        device_id: crate::node::TEST_NODE.into(),
+        workspace_id: "access".into(),
+        checkout_id: "access".into(),
+        checkout_path: String::new(),
+    };
+    assert_eq!(
+        pair.mac
+            .runtime
+            .lock()
+            .unwrap()
+            .prepare_pane_command(
+                crate::node::TEST_NODE,
+                &crate::workspace_control::access_caller_id(&whole, None),
+                &operator_context,
+                PaneCommand::Read {
+                    pane: format!("core:{MINI}:pane:worker"),
+                    lines: 10,
+                },
+            )
+            .err()
+            .as_deref(),
+        Some("machine_not_permitted"),
+        "direct terminal pane read across paired machines stays refused"
+    );
+    let foreign_core_actor = crate::delivery::Actor::core(
+        crate::address::CoreAddress {
+            device: MINI,
+            item: crate::address::CoreItem::Agent,
+            id: &pair.mini.ids["worker"],
+        },
+        &mini_key(),
+        "Mac mini",
+        "worker",
+        crate::node::TEST_NODE,
+    );
+    for blocked in [
+        crate::delivery::Actor::access("ext-1", "external-tool", crate::node::TEST_NODE),
+        crate::delivery::Actor::hide("memory", crate::node::TEST_NODE),
+        crate::delivery::Actor::desk_thread(1, MINI),
+        foreign_core_actor,
+    ] {
+        assert_eq!(
+            pair.mac
+                .runtime
+                .lock()
+                .unwrap()
+                .core_delivery_forward(&blocked, &list(MINI))
+                .err()
+                .as_deref(),
+            Some("machine_not_permitted"),
+            "non-local or non-thread code-owned caller stays refused: {:?}",
+            blocked.pane_id
+        );
     }
 }

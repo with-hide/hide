@@ -9,11 +9,17 @@ import { screenshot } from "./wire";
 // draws, so on a line it wraps the arrows move the caret.
 // e2e: where a line wraps is the browser's own layout of the real fonts and box, which jsdom does not have.
 
-/** Long enough to wrap to three or more lines in either box, and short of the eight at which a box scrolls. */
+/** Long enough to wrap to three or more lines in a session's box, and short of the eight at which a box scrolls. */
 const LONG = [
   ["English", "please check the release notes once more before we ship them and tell me which of the fixes still lack a screenshot or a short line for the people who reported them to us last week"],
   ["Korean", "릴리스 노트를 내보내기 전에 한 번 더 확인해 주시고 아직 화면 사진이 없거나 지난주에 제보해 주신 분들께 드릴 짧은 한 줄이 빠진 수정이 어느 것인지 하나씩 알려 주세요 부탁드립니다 그리고 남은 일도 함께"],
 ] as const;
+
+/**
+ * The words a bot thread's box walks: said twice, since that box stands in the room's half-wide panel (mission-168),
+ * wider than a session's, where the words once wrap to two lines; twice they wrap to three or more and stay short of eight.
+ */
+const inThread = (words: string) => `${words} ${words}`;
 
 /** The box's words, its caret's place in them, and how many lines it draws them on. */
 const boxState = (input: Locator) => input.evaluate((box) => {
@@ -135,15 +141,16 @@ for (const [language, long] of LONG) {
 
   test(`in a bot thread, ↑ and ↓ move through a wrapped ${language} line before they call a message back (with-hide/hide#3782) @platform`, async ({ page }) => {
     test.setTimeout(120_000);
-    const thread = threadOf(1, long, "ok", [], []);
+    const said = inThread(long);
+    const thread = threadOf(1, said, "ok", [], []);
     const files = { index: JSON.stringify({ schema_version: 1, next_number: 2, lines: [thread.line] }), bodies: [JSON.stringify(thread.body)] };
     const { engine, daemon } = await startRooms(page, `composer-arrows-bot-${language}`, false, false, files);
     try {
       await page.locator('[data-sidebar-bot="hide"]').click();
-      await page.locator("[data-desk-thread-open='1']").click();
+      await page.locator("[data-desk-line='1'] [data-desk-line-open]").click();
       const side = page.locator('[data-desk-find-scope="side"]');
       await expect(side.locator("[data-hide-bot-thread='1']")).toBeVisible();
-      await arrows(page, side.locator("[data-desk-composer-input]"), long, `${long} typed`);
+      await arrows(page, side.locator("[data-desk-composer-input]"), said, `${said} typed`);
       await screenshot(page, `composer-arrows-bot-${language}`);
     } finally {
       daemon.stop();
@@ -158,15 +165,17 @@ test("in a bot thread, a message with chips first and near its end walks the sam
   const token = "@project(/work/app app)";
   const thread = threadOf(1, "older", "ok", [], []);
   // A later reply of the operator's, the newest message the box calls back, with a chip first and one near its end.
-  (thread.body as { conversation: { next_id: number; items: unknown[] } }).conversation.items.push({ kind: "user", id: 3, text: `${token} ${LONG[1][1]} ${token} 끝`, at_ms: 1_796_000_120_000, mentions: [chip] });
+  (thread.body as { conversation: { next_id: number; items: unknown[] } }).conversation.items.push({ kind: "user", id: 3, text: `${token} ${inThread(LONG[1][1])} ${token} 끝`, at_ms: 1_796_000_120_000, mentions: [chip] });
   (thread.body as { conversation: { next_id: number } }).conversation.next_id = 4;
   const files = { index: JSON.stringify({ schema_version: 1, next_number: 2, lines: [thread.line] }), bodies: [JSON.stringify(thread.body)] };
   const { engine, daemon } = await startRooms(page, "composer-arrows-chips", false, false, files);
   try {
     await page.locator('[data-sidebar-bot="hide"]').click();
-    await page.locator("[data-desk-thread-open='1']").click();
+    await page.locator("[data-desk-line='1'] [data-desk-line-open]").click();
     const side = page.locator('[data-desk-find-scope="side"]');
     await expect(side.locator("[data-hide-bot-thread='1']")).toBeVisible();
+    // The box calls back the messages of the thread it has read, so the newest one is on screen first.
+    await expect(side.getByText(inThread(LONG[1][1]).slice(0, 20)).first()).toBeVisible();
     const input = side.locator("[data-desk-composer-input]");
     await input.click();
     await page.keyboard.press("ArrowUp");

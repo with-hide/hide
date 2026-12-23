@@ -11,49 +11,58 @@
 //! device's helper (`server::send_file_bytes`,
 //! `server::stream_device_file_bytes`), so a path is confined to a checkout
 //! the same way for both. A diff is a list of changed file names and line
-//! counts, never a line of code; a page's screen is the picture the desktop
+//! counts, and the changed lines of one file of it are a read of their own,
+//! which the phone asks by the file's place in the list it was sent
+//! ([`SentList`], [`open_code`]); a page's screen is the picture the desktop
 //! app shows of it now (`page_shot.rs`), sent as an image beside its address,
 //! the machine that took it and when; an HTML file of a checkout is sent as
 //! one document with the files it names folded in (`html_look.rs`), which the
-//! phone draws itself.
+//! phone draws itself; a PDF is sent as its bytes to a phone that says it
+//! draws one ([`Reads`]).
 //!
-//! A file outside every checkout that an agent opened is the desktop window's
-//! to read: the core holds only the window's grant for it (`outside_open.rs`),
-//! so the bytes are asked of that window by the grant, now, each time the
-//! phone opens the View (`BrowserControl::external_read`), and nothing is
-//! copied or kept. A grant the window no longer holds, a file gone or swapped
-//! for something else, and no window to ask are each answered as their own
-//! state, as a checkout file that is gone is.
+//! A file outside every checkout that an agent opened has only its grant in
+//! the core (`outside_open.rs`), so the bytes are read by that grant, now,
+//! each time the phone opens the View, whether the desktop window is open or
+//! not (`OutsideFiles::read`), and nothing is copied. A grant no longer held
+//! and a file gone or swapped for something else are each answered as their
+//! own state, as a checkout file that is gone is; one the operator clicked
+//! is the window's alone, and is read while one is open.
 //!
 //! Content leaves as JSON text, so bytes travel as base64 chunks of one relay
-//! frame each (`CHUNK`). The relay drops a phone whose eight-frame queue
-//! fills, so the connection keeps at most `LOOK_FRAMES` of these frames that
-//! the phone has not confirmed (`look_ack`), whichever transfer sent them
-//! (`Pace`): a transfer is paced by the phone and never by a timer.
+//! frame each (`CHUNK`). A transfer is paced by the phone and never by a
+//! timer, through the connection's one ledger (`pace.rs`): with every other
+//! message for a phone that confirms every message, else by `look_ack` alone.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::ws::Message;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use hide_core::agent_state::phone::FRAME_LIMIT;
 use hide_core::workspace_control::ExternalKind;
-use hide_core::{ChangedFileStatus, DisplayKind, LookChange, LookView, LookViews};
-use hide_relay_protocol::{frame::MAX_QUEUED_FRAMES, noise::CHUNK_DATA};
+use hide_core::{ChangedFileStatus, DisplayKind, LookChange, LookChanges, LookView, LookViews};
+use hide_node_link::git::DiffNotice;
+use hide_relay_protocol::noise::CHUNK_DATA;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
 use super::Mobile;
 use super::html_look::{self, Place};
+use super::look_budget::LookBudget;
+use super::pace::{self, Pace, Part};
 use super::page_shot;
 use super::projection::{AgentKey, PhoneMissions};
+use super::public_page::opens_on_the_internet;
 use crate::server;
 
 /// The most a text document sends: the first 1 MiB, then "the rest is on the
 /// Mac" (D-10).
 pub const TEXT_CAP: u64 = 1024 * 1024;
-/// The largest image a phone is sent (D-10).
+/// The largest image, folded page or PDF a phone is sent (D-10). It bounds
+/// what a phone holds and one View takes of the relay's day; how large a file
+/// may be to open on the desktop is another rule (`contracts/outside-kinds.json`
+/// for one outside every project), so a larger file opens there and is only
+/// named here.
 pub const IMAGE_CAP: u64 = 10 * 1024 * 1024;
 /// A `look_chunk` frame's text beside its base64: its type, a request id of
 /// at most 64 characters (`request`), a sequence number and the JSON around
@@ -62,26 +71,29 @@ const CHUNK_FRAME_EXTRA: usize = 160;
 /// Raw bytes in one chunk: the most whose frame is one relay frame, in whole
 /// three-byte groups, so the phone joins the chunks' base64 as one text.
 const CHUNK: usize = (CHUNK_DATA - CHUNK_FRAME_EXTRA) / 4 * 3;
-/// The relay frames of View content a connection may have out that the phone
-/// has not confirmed: the socket's eight less the relay frames of the largest
-/// frame the phone is sent beside them (`FRAME_LIMIT`, five), so a list or a
-/// conversation page of any size still fits beside a transfer.
-/// That holds while the phone opens one View at a time. A View opened before
-/// the last one's chunk 0 was confirmed adds that transfer's head and chunk 0
-/// (`Ledger::may_send`): one such reopen leaves three frames, about 196 KiB,
-/// for the rest, and only a phone that opens three Views in a row without
-/// receiving anything can fill the queue (`docs/ARCHITECTURE.md`).
-const LOOK_FRAMES: u64 = (MAX_QUEUED_FRAMES - FRAME_LIMIT.div_ceil(CHUNK_DATA)) as u64;
 const _: () = assert!(CHUNK.is_multiple_of(3));
 const _: () = assert!(CHUNK.div_ceil(3) * 4 + CHUNK_FRAME_EXTRA <= CHUNK_DATA);
-// A head and a chunk 0 must fit, or a View could never start.
-const _: () = assert!(LOOK_FRAMES >= 2);
+/// The most a frame of a View takes on the relay beside its base64: the JSON
+/// around it, a page's address in its head, and what each envelope adds.
+const FRAME_EXTRA: usize = 2048;
 /// Changed files a list names; the totals still count every file.
 const CHANGE_FILES: usize = 200;
 /// Characters of a name, an address or a folder one frame carries, so the
 /// list of 64 Views stays under one relay message.
 const NAME_CHARS: usize = 200;
 const URL_CHARS: usize = 500;
+/// The bytes of the longest address a phone is offered to open itself, which
+/// it must get whole; a longer one is cut as any other and keeps its picture.
+const OPEN_URL_BYTES: usize = 2000;
+
+/// What a phone says in its first frame that it draws beyond what every
+/// bundle does. An older bundle says nothing and is told of each View what
+/// it was told before.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Reads {
+    /// A PDF, from its bytes. Else it is named, as `other`.
+    pub pdf: bool,
+}
 
 /// How a phone treats a View, from what the list already knows of it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -96,36 +108,44 @@ pub enum Shown {
     /// A document drawn from its text.
     Document,
     Image,
-    /// Named, never read: a PDF, a video, a board.
+    Pdf,
+    /// Named, never read: a video, a board, a PDF on a phone that draws none.
     NameOnly,
 }
 
 impl Shown {
-    pub fn of(view: &LookView) -> Self {
+    pub fn of(view: &LookView, reads: Reads) -> Self {
         if html_path(view).is_some() {
             return Self::Html;
         }
-        match view.kind {
+        let shown = match view.kind {
             DisplayKind::Diff => Self::Changes,
             DisplayKind::Browser => Self::Page,
             // An outside file is shown as the window's grant decided to show
-            // it: its page, its image or its text; a PDF and a video are named.
+            // it: its page, its image, its PDF or its text; a video is named.
             DisplayKind::External => match view.external.as_ref().map(|file| file.kind) {
                 Some(ExternalKind::Html) => Self::Html,
                 Some(ExternalKind::Image) => Self::Image,
                 Some(ExternalKind::Text) => Self::Document,
-                Some(ExternalKind::Pdf | ExternalKind::Video) | None => Self::NameOnly,
+                Some(ExternalKind::Pdf) => Self::Pdf,
+                Some(ExternalKind::Video) | None => Self::NameOnly,
             },
             // A card has no opener, so no agent's list holds one.
             DisplayKind::Card => Self::NameOnly,
-            // The table of outputs decides: an image is drawn, a PDF, a video
-            // and a board are named (reading a movie to find that out would
-            // cost the day's relay budget), anything else is read as text.
+            // The table of outputs decides: an image and a PDF are drawn, a
+            // video and a board are named (reading a movie to find that out
+            // would cost the day's relay budget), anything else is read as
+            // text.
             DisplayKind::File => match view.output {
                 Some("image") => Self::Image,
-                Some("pdf" | "video" | "board") => Self::NameOnly,
+                Some("pdf") => Self::Pdf,
+                Some("video" | "board") => Self::NameOnly,
                 _ => Self::Document,
             },
+        };
+        match shown {
+            Self::Pdf if !reads.pdf => Self::NameOnly,
+            shown => shown,
         }
     }
 
@@ -137,6 +157,7 @@ impl Shown {
             Self::Html => "html",
             Self::Document => "doc",
             Self::Image => "image",
+            Self::Pdf => "pdf",
             Self::NameOnly => "other",
         }
     }
@@ -182,23 +203,49 @@ impl Scope {
     }
 }
 
-/// The list frame for `scope`: one row per View, with no path.
-pub fn list_frame(scope: &Scope, looks: &LookViews) -> Value {
+/// What a phone calls a View: its tab's name on the desktop, but a diff by
+/// its file alone. That tab says which side it compares in the desktop's own
+/// English, and the phone says what a View is in its own words, by its kind.
+fn name(view: &LookView) -> &str {
+    match view.kind {
+        DisplayKind::Diff => hide_platform::path::wire_name(&view.path),
+        _ => &view.label,
+    }
+}
+
+/// The list frame for `scope`: one row per View, with no path. A page whose
+/// address a phone may open itself says so (`public`) and has it whole.
+pub fn list_frame(scope: &Scope, looks: &LookViews, reads: Reads) -> Value {
     let views: Vec<Value> = looks
         .views
         .iter()
         .map(|view| {
-            let shown = Shown::of(view);
+            let shown = Shown::of(view, reads);
             let mut row = json!({
                 "id": view.display_id,
                 "kind": shown.word(),
-                "name": cut(&view.label, NAME_CHARS),
+                "name": cut(name(view), NAME_CHARS),
                 "unseen": view.unseen,
                 "at": view.at_unix_ms,
             });
+            if let Some(opened) = view.opened_at_unix_ms {
+                row["opened"] = json!(opened);
+            }
+            // Its name says nothing of where it is, so the phone says it.
+            if view.external.is_some() {
+                row["outside"] = json!(true);
+            }
             // A local page's address is its path, which a phone never gets.
             if let Some(url) = view.url.as_ref().filter(|_| shown != Shown::Html) {
-                row["url"] = json!(cut(url, URL_CHARS));
+                let public = shown == Shown::Page
+                    && url.len() <= OPEN_URL_BYTES
+                    && opens_on_the_internet(url);
+                if public {
+                    row["url"] = json!(url);
+                    row["public"] = json!(true);
+                } else {
+                    row["url"] = json!(cut(url, URL_CHARS));
+                }
             }
             row
         })
@@ -260,6 +307,106 @@ pub fn request(message: &Value) -> Result<Request<'_>, Malformed> {
         view_id,
     })
 }
+
+/// What a `look_code` may carry, and nothing else: what a `look_open` does,
+/// the change list it read and the file's place in it.
+const CODE_FIELDS: [&str; 8] = [
+    "type",
+    "request_id",
+    "device_id",
+    "pane_id",
+    "thread",
+    "view_id",
+    "list",
+    "file",
+];
+
+/// A request for the changed lines of one file of a change list, by the list
+/// (the request that read it) and the file's place in it, never by a path.
+#[derive(Debug, Eq, PartialEq)]
+pub struct CodeRequest<'a> {
+    pub list: &'a str,
+    pub file: usize,
+}
+
+/// Reads the part of a `look_code` that `look_open` does not have; the rest
+/// is answered as the `look_open` it then is, for [`request`] to read.
+pub fn code_request(message: &Value) -> Result<(CodeRequest<'_>, Value), Malformed> {
+    let Some(fields) = message.as_object() else {
+        return Err(Malformed::Invalid);
+    };
+    if let Some(name) = fields
+        .keys()
+        .find(|name| !CODE_FIELDS.contains(&name.as_str()))
+    {
+        return Err(Malformed::Beyond(name.chars().take(32).collect()));
+    }
+    let list = message
+        .get("list")
+        .and_then(Value::as_str)
+        .filter(|id| valid_request_id(id))
+        .ok_or(Malformed::Invalid)?;
+    let file = message
+        .get("file")
+        .and_then(Value::as_u64)
+        .and_then(|file| usize::try_from(file).ok())
+        .ok_or(Malformed::Invalid)?;
+    let mut view = message.clone();
+    if let Some(fields) = view.as_object_mut() {
+        fields.remove("list");
+        fields.remove("file");
+    }
+    Ok((CodeRequest { list, file }, view))
+}
+
+/// The change list a connection sent last, as the phone may name its files:
+/// by the request that read it and each file's place. The paths stay here. A
+/// newer list replaces it, and it ends with the connection; a file asked of
+/// any other list is answered `list_changed`, and the phone reads the list
+/// again.
+#[derive(Debug, Default)]
+pub struct SentList {
+    request_id: String,
+    /// The change the list was read of; none before a list was sent.
+    of: Option<Change>,
+    paths: Vec<String>,
+}
+
+/// Which change a diff View shows. A View's id alone does not say: each
+/// checkout numbers its own, so two checkouts' Views share one.
+#[derive(Debug, Eq, PartialEq)]
+struct Change {
+    device_id: String,
+    checkout_path: String,
+    display_id: String,
+    committed: bool,
+}
+
+impl Change {
+    /// The change `view` shows; none for a View of anything else.
+    fn of(view: &LookView) -> Option<Self> {
+        (view.kind == DisplayKind::Diff).then(|| Self {
+            device_id: view.device_id.clone(),
+            checkout_path: view.checkout_path.clone(),
+            display_id: view.display_id.clone(),
+            committed: view.committed.unwrap_or(false),
+        })
+    }
+}
+
+impl SentList {
+    /// The path of the file `request` names, when its list is this one and
+    /// `view`, as it stands now, shows the change the list was read of.
+    fn path(&self, request: &CodeRequest<'_>, view: &LookView) -> Option<&String> {
+        let of = self.of.as_ref()?;
+        (self.request_id == request.list && Change::of(view).as_ref() == Some(of))
+            .then(|| self.paths.get(request.file))
+            .flatten()
+    }
+}
+
+/// One connection's last sent list, shared with the task that reads one.
+pub type Lists = Arc<Mutex<SentList>>;
 
 /// What a `still_open` may carry, and nothing else.
 const STILL_FIELDS: [&str; 3] = ["type", "request_id", "still"];
@@ -337,6 +484,26 @@ pub fn sent_request(message: &Value) -> Result<SentRequest<'_>, Malformed> {
     Ok(SentRequest { request_id, name })
 }
 
+/// Reads a `still_open` that names `picture`: a request id and the name a
+/// message of the open conversation was sent with, a token's hex digits.
+pub fn picture_request(message: &Value) -> Result<(&str, &str), Malformed> {
+    let fields = message.as_object().ok_or(Malformed::Invalid)?;
+    if let Some(name) = fields
+        .keys()
+        .find(|name| !["type", "request_id", "picture"].contains(&name.as_str()))
+    {
+        return Err(Malformed::Beyond(name.chars().take(32).collect()));
+    }
+    let word = |field: &str| message.get(field).and_then(Value::as_str);
+    let name = word("picture")
+        .filter(|name| name.len() == 24 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or(Malformed::Invalid)?;
+    let request_id = word("request_id")
+        .filter(|id| valid_request_id(id))
+        .ok_or(Malformed::Invalid)?;
+    Ok((request_id, name))
+}
+
 /// The kept pictures a mission frame lists on its steps: a connection keeps
 /// the set of the frame it last sent, and a phone reads only a picture that
 /// frame showed it, never one a name could guess or another connection saw.
@@ -369,147 +536,49 @@ pub fn find(looks: &LookViews, view_id: &str) -> Option<LookView> {
         .cloned()
 }
 
-/// The View frames one phone connection has sent and not yet known to have
-/// left the relay's queue. One per connection, for its whole life, shared by
-/// every transfer it runs: a View the phone gave up, closed or replaced
-/// leaves its frames in the relay's queue ahead of the next one's, and the
-/// phone drops them without a confirmation.
-pub struct Pace {
-    ledger: watch::Sender<Ledger>,
-    /// Held while a frame is numbered and handed to the socket, so frames
-    /// reach the socket in the order they are numbered.
-    sending: tokio::sync::Mutex<()>,
+/// Where a connection's View content goes, and what holds it.
+#[derive(Clone)]
+pub struct Outlet {
+    /// The connection's frames of View content, apart from every other
+    /// frame, so its loop takes one only while nothing else is there to send.
+    pub frames: mpsc::Sender<Value>,
+    pub pace: Arc<Pace>,
+    /// The Views' share of the relay's day, for a phone that came over the
+    /// relay; none on the direct road.
+    pub budget: Option<Arc<LookBudget>>,
 }
 
-#[derive(Default)]
-struct Ledger {
-    /// View frames numbered on this connection.
-    sent: u64,
-    /// Every frame numbered below this has left the relay's queue.
-    drained: u64,
-    /// The one transfer that may send; an earlier one stops at its next frame.
-    current: Option<Current>,
-}
+impl Outlet {
+    /// Hands over an answer that is no content. The connection may be gone.
+    async fn answer(&self, frame: Value) {
+        let _ = self.frames.send(frame).await;
+    }
 
-struct Current {
-    request_id: String,
-    /// The number of its chunk 0, once sent.
-    first_chunk: u64,
-    chunks_sent: u64,
-    /// Whether the phone confirmed any of its chunks.
-    confirmed: bool,
-}
-
-/// Which frame of a transfer is to be sent.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Part {
-    Head,
-    Chunk,
-    End,
-}
-
-impl Ledger {
-    /// Whether `request_id` may send its next frame now; `None` once a later
-    /// transfer took its place.
-    fn may_send(&self, request_id: &str) -> Option<bool> {
-        let current = self
-            .current
+    /// Whether content of `bytes` relay bytes may go now; else the phone is
+    /// answered with when it will fit.
+    async fn admits(&self, request_id: &str, view_id: &str, bytes: u64) -> bool {
+        let Some(Err(opens_at)) = self
+            .budget
             .as_ref()
-            .filter(|current| current.request_id == request_id)?;
-        // Only a confirmed chunk of this transfer proves that what earlier
-        // ones left in the queue is gone (the relay keeps a socket's frames in
-        // order), so its head and chunk 0, or its end when it has none, go
-        // whatever is still out: holding them back could wait forever.
-        let opening = !current.confirmed && current.chunks_sent == 0;
-        Some(opening || self.sent - self.drained < LOOK_FRAMES)
-    }
-
-    /// Numbers the next frame of `request_id`; false once it is not current.
-    fn record(&mut self, request_id: &str, part: Part) -> bool {
-        let number = self.sent;
-        let Some(current) = self
-            .current
-            .as_mut()
-            .filter(|current| current.request_id == request_id)
+            .map(|budget| budget.room_for(super::now_ms(), bytes))
         else {
-            return false;
+            return true;
         };
-        if part == Part::Chunk {
-            if current.chunks_sent == 0 {
-                current.first_chunk = number;
-            }
-            current.chunks_sent += 1;
-        }
-        self.sent += 1;
-        true
+        hide_core::diagnostic!(json!({
+            "component": "mobile_phone", "kind": "look.budget_spent",
+            "bytes": bytes, "opens_at": opens_at,
+        }));
+        // An older bundle reads the state it does not know as a failed read.
+        let mut frame = result(request_id, view_id, "budget_spent");
+        frame["opens_at"] = json!(opens_at);
+        self.answer(frame).await;
+        false
     }
 }
 
-impl Default for Pace {
-    fn default() -> Self {
-        Self {
-            ledger: watch::channel(Ledger::default()).0,
-            sending: tokio::sync::Mutex::new(()),
-        }
-    }
-}
-
-impl Pace {
-    /// `request_id` becomes the one transfer that sends; the one before stops.
-    fn begin(&self, request_id: &str) {
-        self.ledger.send_modify(|ledger| {
-            ledger.current = Some(Current {
-                request_id: request_id.to_owned(),
-                first_chunk: 0,
-                chunks_sent: 0,
-                confirmed: false,
-            });
-        });
-    }
-
-    /// The phone received chunk `seq` of `request_id`, and with it every frame
-    /// sent before it. A confirmation of another request, or of a chunk not
-    /// sent, proves nothing and changes nothing.
-    pub fn ack(&self, request_id: &str, seq: u64) {
-        self.ledger.send_if_modified(|ledger| {
-            let Some(current) = ledger
-                .current
-                .as_mut()
-                .filter(|current| current.request_id == request_id && seq < current.chunks_sent)
-            else {
-                return false;
-            };
-            current.confirmed = true;
-            let drained = current.first_chunk + seq + 1;
-            let changed = drained > ledger.drained;
-            ledger.drained = ledger.drained.max(drained);
-            changed
-        });
-    }
-
-    /// Sends one frame of `request_id` once the ledger has room for it; false
-    /// when a later transfer took its place or the socket is gone.
-    async fn send(
-        &self,
-        request_id: &str,
-        part: Part,
-        frame: Value,
-        frames: &mpsc::Sender<Value>,
-    ) -> bool {
-        let mut ledger = self.ledger.subscribe();
-        let room = ledger
-            .wait_for(|ledger| ledger.may_send(request_id) != Some(false))
-            .await
-            .map(|ledger| ledger.may_send(request_id).is_some());
-        if !matches!(room, Ok(true)) {
-            return false;
-        }
-        let _sending = self.sending.lock().await;
-        let mut current = false;
-        self.ledger
-            .send_modify(|ledger| current = ledger.record(request_id, part));
-        current && frames.send(frame).await.is_ok()
-    }
+/// The most `size` bytes of content take on the relay, in `chunks`.
+fn relay_bytes(size: usize, chunks: usize) -> u64 {
+    (size.div_ceil(3) * 4 + (chunks + 2) * FRAME_EXTRA) as u64
 }
 
 /// A transfer in progress; it ends with the detail or with the next request.
@@ -532,16 +601,58 @@ fn result(request_id: &str, view_id: &str, state: &str) -> Value {
 /// `look_chunk`s and a `look_end`.
 pub fn open(
     mobile: &Arc<Mobile>,
-    pace: &Arc<Pace>,
+    outlet: &Outlet,
     request_id: &str,
     view: LookView,
-    frames: mpsc::Sender<Value>,
+    reads: Reads,
+    lists: &Lists,
 ) -> Transfer {
-    pace.begin(request_id);
-    let (mobile, pace) = (Arc::clone(mobile), Arc::clone(pace));
+    outlet.pace.begin(request_id);
+    let (mobile, outlet, lists) = (Arc::clone(mobile), outlet.clone(), Arc::clone(lists));
     let id = request_id.to_owned();
     let task = tokio::spawn(async move {
-        send(&mobile, &id, &view, &frames, &pace).await;
+        send(&mobile, &id, &view, reads, &lists, &outlet).await;
+    });
+    Transfer { task }
+}
+
+/// Starts sending the changed lines of one file of the change list
+/// `request` names, as [`open`] sends a View: the read a window's diff View
+/// makes (`PreparedChanges::read_diff`), so a file of a connected device's
+/// checkout is read there, as a `look_head` of mode `diff`, its chunks and a
+/// `look_end`. The text is the unified diff from its first hunk on, which
+/// holds the line numbers and no name, up to the host's cap for a diff
+/// (`MAX_DIFF_BYTES`), its last whole line, and `truncated` when cut there.
+/// A file with no line to show (a rename, a mode) is an empty one; a binary
+/// file is a `look_result` `binary`, and a list or a file that is not the
+/// one sent any more is `list_changed`.
+pub fn open_code(
+    mobile: &Arc<Mobile>,
+    outlet: &Outlet,
+    request_id: &str,
+    view: LookView,
+    request: &CodeRequest<'_>,
+    lists: &Lists,
+) -> Transfer {
+    outlet.pace.begin(request_id);
+    let (mobile, outlet) = (Arc::clone(mobile), outlet.clone());
+    let id = request_id.to_owned();
+    let path = lists
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .path(request, &view)
+        .cloned();
+    let task = tokio::spawn(async move {
+        let code = match path {
+            Some(path) => code(&mobile, &view, path).await,
+            None => Err("list_changed"),
+        };
+        match code {
+            Ok(read) => send_read(&id, &view.display_id, "diff", read, &outlet).await,
+            Err(state) => {
+                outlet.answer(result(&id, &view.display_id, state)).await;
+            }
+        }
     });
     Transfer { task }
 }
@@ -555,20 +666,19 @@ pub fn open(
 /// replaces it.
 pub fn open_still(
     mobile: &Arc<Mobile>,
-    pace: &Arc<Pace>,
+    outlet: &Outlet,
     request_id: &str,
     still: &str,
-    frames: mpsc::Sender<Value>,
 ) -> Transfer {
-    pace.begin(request_id);
-    let (mobile, pace) = (Arc::clone(mobile), Arc::clone(pace));
+    outlet.pace.begin(request_id);
+    let (mobile, outlet) = (Arc::clone(mobile), outlet.clone());
     let (id, still) = (request_id.to_owned(), still.to_owned());
     let task = tokio::spawn(async move {
         let opened = mobile.page_stills().open(&still);
         match read_still(&id, &still, "still", opened, IMAGE_CAP, true).await {
-            Ok(read) => send_read(&id, &still, "image", read, &frames, &pace).await,
+            Ok(read) => send_read(&id, &still, "image", read, &outlet).await,
             Err(state) => {
-                let _ = frames.send(result(&id, &still, state)).await;
+                outlet.answer(result(&id, &still, state)).await;
             }
         }
     });
@@ -582,14 +692,9 @@ pub fn open_still(
 /// sent (`Attachments::open_sent_file`), its text or Markdown, its first
 /// `TEXT_CAP` bytes and said cut when it is longer, or a `look_result`
 /// `other` when it is not text, as a PDF View is named. A file not kept any more is a `look_result` `not_found`.
-pub fn open_sent(
-    mobile: &Arc<Mobile>,
-    pace: &Arc<Pace>,
-    request: &SentRequest<'_>,
-    frames: mpsc::Sender<Value>,
-) -> Transfer {
-    pace.begin(request.request_id);
-    let (mobile, pace) = (Arc::clone(mobile), Arc::clone(pace));
+pub fn open_sent(mobile: &Arc<Mobile>, outlet: &Outlet, request: &SentRequest<'_>) -> Transfer {
+    outlet.pace.begin(request.request_id);
+    let (mobile, outlet) = (Arc::clone(mobile), outlet.clone());
     let (id, name) = (request.request_id.to_owned(), request.name.to_owned());
     let task = tokio::spawn(async move {
         let picture = hide_node_link::attachments::picture_name(&name);
@@ -599,14 +704,46 @@ pub fn open_sent(
             (mobile.attachments().open_sent_file(&name), TEXT_CAP)
         };
         match read_still(&id, &name, "sent", opened, cap, picture).await {
-            Ok(read) if picture => send_read(&id, &name, "image", read, &frames, &pace).await,
+            Ok(read) if picture => send_read(&id, &name, "image", read, &outlet).await,
             Ok(read) if !is_text(&read.bytes) => {
-                let _ = frames.send(result(&id, &name, "other")).await;
+                outlet.answer(result(&id, &name, "other")).await;
             }
-            Ok(read) => send_read(&id, &name, text_mode(&name), read, &frames, &pace).await,
+            Ok(read) => send_read(&id, &name, text_mode(&name), read, &outlet).await,
             Err(state) => {
-                let _ = frames.send(result(&id, &name, state)).await;
+                outlet.answer(result(&id, &name, state)).await;
             }
+        }
+    });
+    Transfer { task }
+}
+
+/// Starts sending a picture of the operator's own that only the open
+/// conversation's record holds, such as one pasted into the agent's own
+/// input, by the name its message was sent with (`Transcript::picture`).
+pub fn open_picture(
+    mobile: &Arc<Mobile>,
+    outlet: &Outlet,
+    (request_id, name): (&str, &str),
+    pane_id: &str,
+) -> Transfer {
+    outlet.pace.begin(request_id);
+    let (mobile, outlet) = (Arc::clone(mobile), outlet.clone());
+    let (id, name, pane_id) = (request_id.to_owned(), name.to_owned(), pane_id.to_owned());
+    let task = tokio::spawn(async move {
+        let wanted = name.clone();
+        let read =
+            tokio::task::spawn_blocking(move || super::phone::picture(&mobile, &pane_id, &wanted))
+                .await
+                .unwrap_or(None);
+        match read {
+            Some(bytes) if bytes.len() as u64 > IMAGE_CAP => {
+                outlet.answer(result(&id, &name, "too_large")).await;
+            }
+            Some(bytes) => {
+                let total = bytes.len() as u64;
+                send_read(&id, &name, "image", Read::file(bytes, total), &outlet).await;
+            }
+            None => outlet.answer(result(&id, &name, "not_found")).await,
         }
     });
     Transfer { task }
@@ -638,35 +775,39 @@ async fn read_still(
     let outcome = collect(frames, still, cap, whole).await;
     reading.abort();
     let (bytes, total) = outcome?;
-    Ok(Read {
-        bytes,
-        total,
-        page: None,
-    })
+    Ok(Read::file(bytes, total))
 }
 
 async fn send(
     mobile: &Arc<Mobile>,
     request_id: &str,
     view: &LookView,
-    frames: &mpsc::Sender<Value>,
-    pace: &Pace,
+    reads: Reads,
+    lists: &Lists,
+    outlet: &Outlet,
 ) {
-    let shown = Shown::of(view);
+    let shown = Shown::of(view, reads);
     let answer = match shown {
-        Shown::Changes => changes(mobile, request_id, view).await,
+        Shown::Changes => {
+            let path = view.path.clone();
+            match read_changes(mobile, view, move |prepared| prepared.read(&path)).await {
+                Ok(changes) => return send_list(request_id, view, &changes, lists, outlet).await,
+                Err(state) => result(request_id, &view.display_id, state),
+            }
+        }
         Shown::Page => match page_shot::take(mobile, view, IMAGE_CAP).await {
             Ok(shot) => {
                 let read = Read {
                     total: shot.jpeg.len() as u64,
                     bytes: shot.jpeg,
+                    cut: false,
                     page: Some(PageFacts {
                         url: cut(view.url.as_deref().unwrap_or(""), URL_CHARS),
                         taken_unix_ms: shot.taken_unix_ms,
                         device_id: shot.device_id,
                     }),
                 };
-                return chunks(request_id, view, shown, read, frames, pace).await;
+                return chunks(request_id, view, shown, read, outlet).await;
             }
             // The address is what the phone has when the picture cannot be
             // taken (B21), with why when the operator can act on it; every
@@ -682,112 +823,214 @@ async fn send(
         },
         Shown::NameOnly => result(request_id, &view.display_id, "other"),
         Shown::Html => match html_page(mobile, request_id, view).await {
-            Ok(read) => return chunks(request_id, view, shown, read, frames, pace).await,
+            Ok(read) => return chunks(request_id, view, shown, read, outlet).await,
             Err(state) => result(request_id, &view.display_id, state),
         },
-        Shown::Document | Shown::Image => {
-            let cap = if shown == Shown::Image {
-                IMAGE_CAP
-            } else {
-                TEXT_CAP
-            };
-            let image = shown == Shown::Image;
+        Shown::Document | Shown::Image | Shown::Pdf => {
+            // A text is its first part; an image or a PDF is whole or not sent.
+            let whole = shown != Shown::Document;
+            let cap = if whole { IMAGE_CAP } else { TEXT_CAP };
             let read = match &view.external {
-                Some(file) => read_outside(mobile, view, &file.grant, None, cap, image).await,
-                None => read(mobile, request_id, view, &view.path, cap, image).await,
+                Some(file) => read_outside(mobile, view, file, None, cap, whole).await,
+                None => read(mobile, request_id, view, &view.path, cap, whole).await,
             };
             match read {
-                Ok(read) => return chunks(request_id, view, shown, read, frames, pace).await,
+                Ok(read) => return chunks(request_id, view, shown, read, outlet).await,
                 Err(state) => result(request_id, &view.display_id, state),
             }
         }
     };
-    let _ = frames.send(answer).await;
+    outlet.answer(answer).await;
 }
 
-/// The change list of the View's checkout: names, statuses and line counts.
-async fn changes(mobile: &Arc<Mobile>, request_id: &str, view: &LookView) -> Value {
-    match changed_files(mobile, request_id, view).await {
-        Ok(frame) => frame,
-        Err(state) => result(request_id, &view.display_id, state),
-    }
+/// The files a list of `changes` names, the first [`CHANGE_FILES`], and the
+/// place among them of the file the View was opened on, which the phone
+/// unfolds. That file is always one of them: past the cap it takes the last
+/// place.
+fn listed(changes: &LookChanges) -> (Vec<&LookChange>, Option<usize>) {
+    let mut listed: Vec<&LookChange> = changes.files.iter().take(CHANGE_FILES).collect();
+    let opened = changes.opened.map(|at| {
+        if at < CHANGE_FILES {
+            return at;
+        }
+        listed[CHANGE_FILES - 1] = &changes.files[at];
+        CHANGE_FILES - 1
+    });
+    (listed, opened)
 }
 
-async fn changed_files(
-    mobile: &Arc<Mobile>,
+/// Sends the change list of the View's checkout: names, statuses and line
+/// counts, content as a View's bytes are, and which file the View was opened
+/// on (`opened`, its place, null once it is not in the change). What it names
+/// is kept once it goes, so the phone may ask for a file's lines.
+async fn send_list(
     request_id: &str,
     view: &LookView,
-) -> Result<Value, &'static str> {
+    changes: &LookChanges,
+    lists: &Lists,
+    outlet: &Outlet,
+) {
+    let (listed, opened) = listed(changes);
+    let mut frame = changes_frame(request_id, &view.display_id, &changes.files, &listed);
+    frame["opened"] = json!(opened);
+    let size = frame.to_string().len();
+    let bytes = (size + pace::envelopes(size) * FRAME_EXTRA) as u64;
+    if !outlet.admits(request_id, &view.display_id, bytes).await {
+        return;
+    }
+    *lists.lock().unwrap_or_else(PoisonError::into_inner) = SentList {
+        request_id: request_id.to_owned(),
+        of: Change::of(view),
+        paths: listed.iter().map(|file| file.path.clone()).collect(),
+    };
+    outlet.answer(frame).await;
+}
+
+/// The changed lines of `path`, a file the View's change list named, as
+/// [`open_code`] sends them.
+async fn code(mobile: &Arc<Mobile>, view: &LookView, path: String) -> Result<Read, &'static str> {
+    let diff = read_changes(mobile, view, move |prepared| prepared.read_diff(&path)).await?;
+    let cut = match diff.notice {
+        None => false,
+        Some(DiffNotice::Truncated { .. }) => true,
+        // Committed, taken back or moved away since the list was read.
+        Some(
+            DiffNotice::NoUncommittedChanges
+            | DiffNotice::NoBranchChanges
+            | DiffNotice::NoBase
+            | DiffNotice::Outside { .. },
+        ) => return Err("list_changed"),
+        Some(DiffNotice::Unreadable) => return Err("unavailable"),
+    };
+    let lines = hunks(&diff.text, cut).ok_or("binary")?;
+    Ok(Read {
+        cut,
+        ..Read::file(lines.as_bytes().to_vec(), lines.len() as u64)
+    })
+}
+
+/// The hunks of a unified diff: its text from the first hunk's header on, up
+/// to its last whole line when `cut`; empty for a diff that has none, and
+/// `None` for one Git took of a binary file.
+fn hunks(text: &str, cut: bool) -> Option<&str> {
+    let at = if text.starts_with("@@ ") {
+        Some(0)
+    } else {
+        text.find("\n@@ ").map(|at| at + 1)
+    };
+    let Some(at) = at else {
+        let binary = text
+            .lines()
+            .any(|line| line.starts_with("Binary files ") || line == "GIT binary patch");
+        return (!binary).then_some("");
+    };
+    let hunks = &text[at..];
+    let end = if cut {
+        hunks.rfind('\n').map_or(0, |end| end + 1)
+    } else {
+        hunks.len()
+    };
+    Some(&hunks[..end])
+}
+
+/// Runs `read` on the View's checkout. The core answers which root and host
+/// to read on its owner thread; the Git read runs here, on the blocking pool.
+/// The error is the `look_result` state to answer.
+async fn read_changes<T: Send + 'static>(
+    mobile: &Arc<Mobile>,
+    view: &LookView,
+    read: impl FnOnce(hide_core::PreparedChanges) -> Result<T, String> + Send + 'static,
+) -> Result<T, &'static str> {
     let core = Arc::clone(mobile.core());
     let (device, checkout) = (view.device_id.clone(), view.checkout_path.clone());
     let committed = view.committed.unwrap_or(false);
-    // The core answers which root and host to read on its owner thread; the
-    // Git read runs here, on the blocking pool.
     let read = tokio::task::spawn_blocking(move || {
         core.prepare_checkout_changes(&device, &checkout, committed)
-            .and_then(hide_core::PreparedChanges::read)
+            .and_then(read)
     })
     .await;
-    let files = match read {
-        Ok(Ok(files)) => files,
+    match read {
+        Ok(Ok(read)) => Ok(read),
         Ok(Err(reason)) => {
             hide_core::diagnostic!(json!({
                 "component": "mobile_phone", "kind": "look.changes_unavailable",
                 "view_id": view.display_id, "reason": reason,
             }));
-            return Err(if reason.starts_with("link.") {
+            Err(if reason.starts_with("link.") {
                 "device_unreachable"
             } else {
                 "unavailable"
-            });
+            })
         }
         Err(error) => {
             hide_core::diagnostic!(json!({
                 "component": "mobile_phone", "kind": "look.changes_failed",
                 "view_id": view.display_id, "message": error.to_string(),
             }));
-            return Err("unavailable");
+            Err("unavailable")
         }
-    };
-    Ok(changes_frame(request_id, &view.display_id, &files))
+    }
 }
 
-/// The `look_changes` frame: every file's status and counts, never a line of
-/// code. The desktop's list shows no number for a file Git does not track yet,
-/// and neither does this one; a file is `binary` only when Git tracks it and
-/// could not count it.
-fn changes_frame(request_id: &str, view_id: &str, files: &[LookChange]) -> Value {
-    let (mut added, mut removed) = (0_u64, 0_u64);
-    let mut rows = Vec::new();
-    for (index, file) in files.iter().enumerate() {
-        added += u64::from(file.added.unwrap_or(0));
-        removed += u64::from(file.removed.unwrap_or(0));
-        if index < CHANGE_FILES {
+/// The `look_changes` frame: the status and counts of each file of `listed`,
+/// its lines a read of their own ([`open_code`]), and the totals of every
+/// file of `files`. The desktop's list shows no number for a file Git does
+/// not track yet, and neither does this one; a file is `binary` only when Git
+/// tracks it and could not count it.
+fn changes_frame(
+    request_id: &str,
+    view_id: &str,
+    files: &[LookChange],
+    listed: &[&LookChange],
+) -> Value {
+    let sum = |side: fn(&LookChange) -> Option<u32>| {
+        files
+            .iter()
+            .map(|file| u64::from(side(file).unwrap_or(0)))
+            .sum::<u64>()
+    };
+    let rows: Vec<Value> = listed
+        .iter()
+        .map(|file| {
             let binary = file.added.is_none()
                 && file.removed.is_none()
                 && file.status != ChangedFileStatus::Untracked;
-            rows.push(json!({
+            json!({
                 "path": cut(&file.path, URL_CHARS),
                 "status": file.status,
                 "added": file.added,
                 "removed": file.removed,
                 "binary": binary,
-            }));
-        }
-    }
+            })
+        })
+        .collect();
     json!({
         "type": "look_changes", "request_id": request_id, "view_id": view_id,
-        "files": rows, "count": files.len(), "added": added, "removed": removed,
+        "files": rows, "count": files.len(),
+        "added": sum(|file| file.added), "removed": sum(|file| file.removed),
     })
 }
 
-/// What the file readers answered: the bytes up to the cap, the file's size,
-/// and whether the cap cut it.
+/// What the file readers answered: the bytes up to the cap and the file's
+/// size, which says whether the cap cut it.
 struct Read {
     bytes: Vec<u8>,
     total: u64,
+    /// The bytes are the first part of something whose size is not known.
+    cut: bool,
     /// What a page's picture carries beside its bytes; absent for a file.
     page: Option<PageFacts>,
+}
+
+impl Read {
+    fn file(bytes: Vec<u8>, total: u64) -> Self {
+        Self {
+            bytes,
+            total,
+            cut: false,
+            page: None,
+        }
+    }
 }
 
 /// A page's picture is the page as of a moment, on one machine's desktop.
@@ -841,11 +1084,7 @@ async fn read(
     let outcome = collect(frames, &view.display_id, cap, refuse_past_cap).await;
     reading.abort();
     let (bytes, total) = outcome?;
-    Ok(Read {
-        bytes,
-        total,
-        page: None,
-    })
+    Ok(Read::file(bytes, total))
 }
 
 /// Joins the frames a `file_bytes` reader sends into the bytes up to `cap`
@@ -905,9 +1144,9 @@ async fn html_page(
     view: &LookView,
 ) -> Result<Read, &'static str> {
     let origin = match &view.external {
-        // An outside page's files are the ones in its folder, which the
-        // window's grant covers; the page is that folder's root.
-        Some(file) => Origin::Outside(&file.grant),
+        // An outside page's files are the ones in its folder, which its
+        // grant covers; the page is that folder's root.
+        Some(file) => Origin::Outside(file),
         None => {
             let path = html_path(view).ok_or("failed")?;
             Origin::Checkout(Place::of(&view.checkout_path, &path).ok_or("failed")?)
@@ -969,19 +1208,16 @@ async fn html_page(
     if document.len() as u64 > IMAGE_CAP {
         return Err("too_large");
     }
-    Ok(Read {
-        total: document.len() as u64,
-        bytes: document.into_bytes(),
-        page: None,
-    })
+    let total = document.len() as u64;
+    Ok(Read::file(document.into_bytes(), total))
 }
 
 /// Where an HTML page and the files it names are read from.
 enum Origin<'a> {
     /// A file of the View's checkout, through the desktop's file readers.
     Checkout(Place),
-    /// A file outside every checkout, through the window that granted it.
-    Outside(&'a str),
+    /// A file outside every checkout, by its grant.
+    Outside(&'a hide_core::ExternalFile),
 }
 
 impl Origin<'_> {
@@ -999,43 +1235,38 @@ impl Origin<'_> {
                 let path = place.wire(file.unwrap_or(&place.page));
                 read(mobile, request_id, view, &path, cap, true).await
             }
-            Self::Outside(grant) => {
+            Self::Outside(page) => {
                 let file = file.map(hide_platform::path::RelPath::as_str);
-                read_outside(mobile, view, grant, file, cap, true).await
+                read_outside(mobile, view, page, file, cap, true).await
             }
         }
     }
 }
 
-/// Reads an outside file through the window that granted it, now: the
-/// granted file, or with `file` one in its folder. The error is the
-/// `look_result` state to answer, and why is logged.
+/// Reads the outside file the View shows, now, or with `file` one in its
+/// folder. The error is the `look_result` state to answer, and why is logged.
 async fn read_outside(
     mobile: &Arc<Mobile>,
     view: &LookView,
-    grant: &str,
+    shown: &hide_core::ExternalFile,
     file: Option<&str>,
     cap: u64,
     refuse_past_cap: bool,
 ) -> Result<Read, &'static str> {
-    let control = Arc::clone(mobile.browser_control());
-    let (grant, file) = (grant.to_owned(), file.map(str::to_owned));
+    let files = Arc::clone(mobile.outside_files());
+    let (grant, agent_opened) = (shown.grant.clone(), shown.agent_opened);
+    let file = file.map(str::to_owned);
     let answer =
-        tokio::task::spawn_blocking(move || control.external_read(&grant, file.as_deref(), cap))
+        tokio::task::spawn_blocking(move || files.read(&grant, agent_opened, file.as_deref(), cap))
             .await;
     let reason = match answer {
-        Ok(Ok(Ok(read))) => {
+        Ok(Ok(read)) => {
             if refuse_past_cap && read.total > cap {
                 return Err("too_large");
             }
-            return Ok(Read {
-                bytes: read.bytes,
-                total: read.total,
-                page: None,
-            });
+            return Ok(Read::file(read.bytes, read.total));
         }
-        Ok(Ok(Err(reason))) => reason,
-        Ok(Err((reason, _))) => reason.to_owned(),
+        Ok(Err(reason)) => reason,
         Err(_) => "worker_lost".to_owned(),
     };
     hide_core::diagnostic!(json!({
@@ -1045,16 +1276,16 @@ async fn read_outside(
     Err(outside_state(&reason))
 }
 
-/// The `look_result` state for why an outside file could not be read: the
-/// window no longer holds its grant (it restarted since the agent opened the
-/// file), the file is gone, it was swapped for a link or something that is
-/// not a file, or there is no window to ask. The phone shows each as its
-/// reason with nothing to retry; anything else is a read that failed.
+/// The `look_result` state for why an outside file could not be read: its
+/// grant is no longer held, the file is gone, it was swapped for a link or
+/// something its viewer does not show, or it is the desktop window's alone to
+/// read and none is open. The phone shows each as its reason with nothing to
+/// retry; anything else is a read that failed.
 fn outside_state(reason: &str) -> &'static str {
     match reason {
         "grant_gone" => "grant_expired",
-        // An asleep file the read woke is judged again: `missing` and
-        // `changed` are its reasons (desktop/src/main/externalFiles.ts, `wake`).
+        // A reason is `OutsideFiles::read`'s, or the window's own where the
+        // window read it (desktop/src/main/externalFiles.ts, `readPart`).
         "ENOENT" | "ENOTDIR" | "missing" => "not_found",
         "not_physical" | "not_a_file" | "changed" => "file_replaced",
         "outside_file_no_window" => "no_window",
@@ -1128,27 +1359,33 @@ fn is_text(bytes: &[u8]) -> bool {
     }
 }
 
+/// Whether the bytes are a PDF's, whose header its readers look for in the
+/// first kilobyte.
+fn is_pdf(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(1024)];
+    head.windows(5).any(|window| window == b"%PDF-")
+}
+
 /// Sends the head, the chunks and the end of one read, paced by the phone.
-async fn chunks(
-    request_id: &str,
-    view: &LookView,
-    shown: Shown,
-    read: Read,
-    frames: &mpsc::Sender<Value>,
-    pace: &Pace,
-) {
+async fn chunks(request_id: &str, view: &LookView, shown: Shown, read: Read, outlet: &Outlet) {
     let id = &view.display_id;
-    if shown == Shown::Document && !is_text(&read.bytes) {
-        let _ = frames.send(result(request_id, id, "other")).await;
+    let other = match shown {
+        Shown::Document => !is_text(&read.bytes),
+        Shown::Pdf => !is_pdf(&read.bytes),
+        _ => false,
+    };
+    if other {
+        outlet.answer(result(request_id, id, "other")).await;
         return;
     }
     let mode = match shown {
         Shown::Image => "image",
+        Shown::Pdf => "pdf",
         Shown::Page => "page",
         Shown::Html => "html",
         _ => text_mode(file_name(view)),
     };
-    send_read(request_id, id, mode, read, frames, pace).await;
+    send_read(request_id, id, mode, read, outlet).await;
 }
 
 /// How a document named `name` is drawn: Markdown by the desktop's own rule
@@ -1164,20 +1401,21 @@ fn text_mode(name: &str) -> &'static str {
 
 /// Sends the head of mode `mode`, the chunks and the end of one read of
 /// `id` (a View's id, or a kept picture's name), paced by the phone.
-async fn send_read(
-    request_id: &str,
-    id: &str,
-    mode: &str,
-    read: Read,
-    frames: &mpsc::Sender<Value>,
-    pace: &Pace,
-) {
+async fn send_read(request_id: &str, id: &str, mode: &str, read: Read, outlet: &Outlet) {
     let size = read.bytes.len();
+    let count = size.div_ceil(CHUNK);
+    if !outlet
+        .admits(request_id, id, relay_bytes(size, count))
+        .await
+    {
+        return;
+    }
+    let (pace, frames) = (&outlet.pace, &outlet.frames);
     let mut head = json!({
         "type": "look_head", "request_id": request_id, "view_id": id, "mode": mode,
         "size": size, "total": read.total.max(size as u64),
-        "truncated": read.total > size as u64,
-        "chunks": size.div_ceil(CHUNK),
+        "truncated": read.cut || read.total > size as u64,
+        "chunks": count,
     });
     if let Some(page) = &read.page {
         head["url"] = json!(page.url);
@@ -1198,6 +1436,16 @@ async fn send_read(
     }
     let end = json!({"type": "look_end", "request_id": request_id, "view_id": id});
     pace.send(request_id, Part::End, end, frames).await;
+}
+
+/// Whether `frame` carries what a View shows, which the Views' share of the
+/// relay's day counts (`look_budget.rs`); a `look_result`, which says why
+/// there is nothing to show, is not one.
+pub fn is_content(frame: &Value) -> bool {
+    matches!(
+        frame.get("type").and_then(Value::as_str),
+        Some("look_head" | "look_chunk" | "look_end" | "look_changes")
+    )
 }
 
 /// The name of the file a View shows: an outside file's name as its grant
@@ -1225,6 +1473,9 @@ pub fn seen_event(view: &LookView) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mobile::pace::LOOK_FRAMES;
+    use hide_core::agent_state::phone::FRAME_LIMIT;
+    use hide_relay_protocol::frame::MAX_QUEUED_FRAMES;
 
     fn view(label: &str, kind: DisplayKind) -> LookView {
         LookView {
@@ -1240,6 +1491,7 @@ mod tests {
             external: None,
             unseen: true,
             at_unix_ms: 1,
+            opened_at_unix_ms: Some(1),
         }
     }
 
@@ -1248,7 +1500,7 @@ mod tests {
         let shown = |label: &str, kind, output| {
             let mut view = view(label, kind);
             view.output = output;
-            Shown::of(&view)
+            Shown::of(&view, Reads { pdf: true })
         };
         assert_eq!(
             shown("a.png", DisplayKind::File, Some("image")),
@@ -1261,7 +1513,7 @@ mod tests {
         assert_eq!(shown("main.rs", DisplayKind::File, None), Shown::Document);
         assert_eq!(
             shown("deck.pdf", DisplayKind::File, Some("pdf")),
-            Shown::NameOnly
+            Shown::Pdf
         );
         assert_eq!(
             shown("clip.mov", DisplayKind::File, Some("video")),
@@ -1269,8 +1521,12 @@ mod tests {
         );
         assert_eq!(shown("main.rs", DisplayKind::Diff, None), Shown::Changes);
         assert_eq!(shown("localhost", DisplayKind::Browser, None), Shown::Page);
-        // An outside file is shown as its grant's viewer: a page, an image
-        // or text is drawn, a PDF and a video are named.
+        // A phone that does not say it draws a PDF is told its name alone.
+        let mut deck = view("deck.pdf", DisplayKind::File);
+        deck.output = Some("pdf");
+        assert_eq!(Shown::of(&deck, Reads::default()), Shown::NameOnly);
+        // An outside file is shown as its grant's viewer: a page, an image,
+        // a PDF or text is drawn, a video is named.
         let outside = |kind| {
             let mut view = view("report", DisplayKind::External);
             view.external = Some(hide_core::ExternalFile {
@@ -1279,12 +1535,12 @@ mod tests {
                 kind,
                 agent_opened: true,
             });
-            Shown::of(&view)
+            Shown::of(&view, Reads { pdf: true })
         };
         assert_eq!(outside(ExternalKind::Html), Shown::Html);
         assert_eq!(outside(ExternalKind::Image), Shown::Image);
         assert_eq!(outside(ExternalKind::Text), Shown::Document);
-        assert_eq!(outside(ExternalKind::Pdf), Shown::NameOnly);
+        assert_eq!(outside(ExternalKind::Pdf), Shown::Pdf);
         assert_eq!(outside(ExternalKind::Video), Shown::NameOnly);
         assert_eq!(shown(".env", DisplayKind::File, None), Shown::Document);
         // An HTML file of the checkout is drawn by the phone, opened as a
@@ -1298,7 +1554,7 @@ mod tests {
             let mut view = view("", DisplayKind::Browser);
             view.path = String::new();
             view.url = Some(url.into());
-            Shown::of(&view)
+            Shown::of(&view, Reads { pdf: true })
         };
         assert_eq!(page("file:///repo/design/mock.html"), Shown::Html);
         assert_eq!(page("file:///repo/design/my%20mock.html#top"), Shown::Html);
@@ -1323,6 +1579,7 @@ mod tests {
                 views: vec![local, web],
                 omitted: 0,
             },
+            Reads::default(),
         );
         assert_eq!(frame["views"][0]["kind"], "html");
         assert!(frame["views"][0].get("url").is_none());
@@ -1343,12 +1600,47 @@ mod tests {
                 views: vec![shown],
                 omitted: 2,
             },
+            Reads::default(),
         );
         let sent = frame.to_string();
         assert!(!sent.contains("/repo"), "{sent}");
         assert_eq!(frame["views"][0]["id"], "d-1");
         assert_eq!(frame["views"][0]["kind"], "doc");
         assert_eq!(frame["omitted"], 2);
+        // By when it was opened the phone stands it under its turn's reply.
+        assert_eq!(frame["views"][0]["opened"], 1);
+        assert!(frame["views"][0].get("outside").is_none());
+    }
+
+    /// The desktop's tab names a diff's side in English; the phone says a
+    /// View's kind in its own language, so the list names the file alone.
+    #[test]
+    fn a_diff_is_listed_by_its_files_name_alone() {
+        let mut diff = view("discount.ts (working diff)", DisplayKind::Diff);
+        diff.path = "/repo/src/checkout/discount.ts".into();
+        let looks = LookViews {
+            views: vec![diff],
+            omitted: 0,
+        };
+        let frame = list_frame(&Scope::Thread(7), &looks, Reads::default());
+        assert_eq!(frame["views"][0]["kind"], "changes");
+        assert_eq!(frame["views"][0]["name"], "discount.ts");
+    }
+
+    /// The phone says a file is outside the project by the list's own mark,
+    /// since its name says nothing of where it is.
+    #[test]
+    fn a_file_outside_every_checkout_is_marked_in_the_list() {
+        let frame = list_frame(
+            &Scope::Thread(12),
+            &LookViews {
+                views: vec![outside('a', "mockup.html", ExternalKind::Html)],
+                omitted: 0,
+            },
+            Reads::default(),
+        );
+        assert_eq!(frame["views"][0]["outside"], true);
+        assert_eq!(frame["views"][0]["kind"], "html");
     }
 
     /// mission-135: a Hide Bot thread's list is named by the thread alone,
@@ -1361,6 +1653,7 @@ mod tests {
                 views: vec![view("notes.md", DisplayKind::File)],
                 omitted: 0,
             },
+            Reads::default(),
         );
         assert_eq!(frame["thread"], 12);
         assert!(frame.get("pane_id").is_none() && frame.get("device_id").is_none());
@@ -1382,12 +1675,238 @@ mod tests {
                 views: vec![long; 64],
                 omitted: 0,
             },
+            Reads::default(),
         );
         assert!(
             frame.to_string().len() < 200 * 1024,
             "{}",
             frame.to_string().len()
         );
+        // The longest address a phone is offered whole, on every row.
+        let mut public = view(&"n".repeat(4000), DisplayKind::Browser);
+        let start = "https://example.com/";
+        public.url = Some(format!(
+            "{start}{}",
+            "u".repeat(OPEN_URL_BYTES - start.len())
+        ));
+        let frame = list_frame(
+            &Scope::Thread(1),
+            &LookViews {
+                views: vec![public; 64],
+                omitted: 0,
+            },
+            Reads::default(),
+        );
+        assert_eq!(frame["views"][63]["public"], true);
+        assert!(frame.to_string().len() < FRAME_LIMIT);
+    }
+
+    /// A page the phone may open itself says so and has its address whole; a
+    /// page of this machine or its network, and one too long to send whole,
+    /// is never offered.
+    #[test]
+    fn a_page_on_the_internet_is_offered_to_the_phone_and_a_private_one_never() {
+        let row = |url: String| {
+            let mut page = view("site", DisplayKind::Browser);
+            page.url = Some(url);
+            let looks = LookViews {
+                views: vec![page],
+                omitted: 0,
+            };
+            list_frame(&Scope::Thread(1), &looks, Reads::default())["views"][0].clone()
+        };
+        let long = format!("https://example.com/{}", "a".repeat(1_000));
+        let shown = row(long.clone());
+        assert_eq!(
+            (&shown["public"], &shown["url"]),
+            (&json!(true), &json!(long))
+        );
+        for private in [
+            "http://localhost:5173/".to_owned(),
+            "https://192.168.0.7/".to_owned(),
+            "http://example.com/".to_owned(),
+            format!("https://example.com/{}", "a".repeat(OPEN_URL_BYTES)),
+        ] {
+            let shown = row(private);
+            assert_eq!(
+                (&shown["kind"], shown.get("public")),
+                (&json!("page"), None)
+            );
+            assert!(shown["url"].as_str().unwrap().len() <= URL_CHARS);
+        }
+    }
+
+    /// A file's lines are the diff from its first hunk on: no name, no index
+    /// line, and a half line the cap cut is not sent as a whole one.
+    #[test]
+    fn a_diff_is_sent_as_its_hunks_alone() {
+        let text = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@ fn a() {\n keep\n-old\n+new\n";
+        let lines = "@@ -1,2 +1,2 @@ fn a() {\n keep\n-old\n+new\n";
+        assert_eq!(hunks(text, false), Some(lines));
+        assert_eq!(
+            hunks(&text[..text.len() - 2], true),
+            Some(&lines[..lines.len() - 5])
+        );
+        let renamed = "diff --git a/a b/b\nsimilarity index 100%\nrename from a\nrename to b\n";
+        assert_eq!(hunks(renamed, false), Some(""));
+        assert_eq!(hunks("", false), Some(""));
+        let binary = "diff --git a/a.png b/a.png\nindex 1..2 100644\nBinary files a/a.png and b/a.png differ\n";
+        assert_eq!(hunks(binary, false), None);
+    }
+
+    /// The phone names a file of the list it was sent by its place, never a
+    /// path.
+    #[test]
+    fn a_file_is_named_by_its_place_in_a_list() {
+        let ask = json!({
+            "type": "look_code", "request_id": "r-2", "thread": 12, "view_id": "d-1",
+            "list": "r-1", "file": 1,
+        });
+        let (code, view) = code_request(&ask).unwrap();
+        assert_eq!(
+            code,
+            CodeRequest {
+                list: "r-1",
+                file: 1
+            }
+        );
+        assert_eq!(
+            request(&view),
+            Ok(Request {
+                request_id: "r-2",
+                view_id: "d-1"
+            })
+        );
+        let with = |name: &str, value: Value| {
+            let mut ask = ask.clone();
+            ask[name] = value;
+            code_request(&ask).err()
+        };
+        assert_eq!(
+            with("path", json!("/etc/passwd")),
+            Some(Malformed::Beyond("path".into()))
+        );
+        for file in [json!("src/a.rs"), json!(-1), json!(1.5), Value::Null] {
+            assert_eq!(with("file", file), Some(Malformed::Invalid));
+        }
+        assert_eq!(with("list", json!("../r")), Some(Malformed::Invalid));
+    }
+
+    fn diff_of(checkout: &str) -> LookView {
+        let mut view = view("a.rs", DisplayKind::Diff);
+        view.checkout_path = checkout.into();
+        view.committed = Some(false);
+        view
+    }
+
+    fn changed(paths: &[&str]) -> LookChanges {
+        let files = paths
+            .iter()
+            .map(|path| LookChange {
+                path: (*path).into(),
+                status: ChangedFileStatus::Modified,
+                added: Some(1),
+                removed: Some(0),
+            })
+            .collect();
+        LookChanges {
+            files,
+            opened: None,
+        }
+    }
+
+    /// A list opens the files of the change it was read of and of nothing
+    /// else: not of a View of the same id in another checkout or on another
+    /// device, of the other side of the change, or of another kind.
+    #[tokio::test]
+    async fn a_list_opens_only_the_files_of_its_own_change() {
+        let (frames, mut sent) = mpsc::channel(8);
+        let (outlet, lists) = (unmetered(&frames, &paced("r-1")), Lists::default());
+        let own = diff_of("/repo");
+        send_list("r-1", &own, &changed(&["a.rs", ".env"]), &lists, &outlet).await;
+        assert_eq!(sent_next(&mut sent).await["type"], "look_changes");
+        let sent = lists.lock().unwrap();
+        let ask = |list, file| CodeRequest { list, file };
+        assert_eq!(sent.path(&ask("r-1", 1), &own), Some(&".env".to_owned()));
+        assert_eq!(sent.path(&ask("r-1", 2), &own), None);
+        assert_eq!(sent.path(&ask("r-0", 1), &own), None);
+
+        let mut elsewhere = diff_of("/repo");
+        elsewhere.device_id = "mini".into();
+        let mut committed = diff_of("/repo");
+        committed.committed = Some(true);
+        let mut file = diff_of("/repo");
+        file.kind = DisplayKind::File;
+        let mut other = diff_of("/repo");
+        other.display_id = "d-2".into();
+        for view in [diff_of("/other"), elsewhere, committed, file, other] {
+            assert_eq!(sent.path(&ask("r-1", 1), &view), None, "{view:?}");
+        }
+    }
+
+    /// The list says which of its files the View was opened on, by its place:
+    /// past the cap that file takes the last one and its lines are still its
+    /// own, and one not in the change has none.
+    #[tokio::test]
+    async fn a_list_says_which_file_its_view_was_opened_on() {
+        let many: Vec<String> = (0..CHANGE_FILES + 5).map(|at| format!("f{at}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let last = CHANGE_FILES - 1;
+        for (at, place) in [
+            (Some(2), Some(2)),
+            (Some(0), Some(0)),
+            (None, None),
+            (Some(CHANGE_FILES + 3), Some(last)),
+        ] {
+            let (frames, mut sent) = mpsc::channel(8);
+            let (outlet, lists) = (unmetered(&frames, &paced("r-1")), Lists::default());
+            let view = diff_of("/repo");
+            let changes = LookChanges {
+                opened: at,
+                ..changed(&many)
+            };
+            send_list("r-1", &view, &changes, &lists, &outlet).await;
+            let frame = sent_next(&mut sent).await;
+            assert_eq!(frame["opened"], json!(place), "{at:?}");
+            assert_eq!(frame["count"], many.len());
+            let (Some(at), Some(place)) = (at, place) else {
+                continue;
+            };
+            assert_eq!(frame["files"][place]["path"], many[at]);
+            let request = CodeRequest {
+                list: "r-1",
+                file: place,
+            };
+            let sent = lists.lock().unwrap();
+            assert_eq!(
+                sent.path(&request, &view).map(String::as_str),
+                Some(many[at])
+            );
+        }
+    }
+
+    /// A list the day has no room for is not sent, so none of its files can
+    /// be named; the one the phone holds still stands.
+    #[tokio::test]
+    async fn a_list_the_day_has_no_room_for_names_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let budget = Arc::new(LookBudget::load(dir.path().join("views.json")));
+        let (frames, mut sent) = mpsc::channel(8);
+        let mut outlet = unmetered(&frames, &paced("r-1"));
+        outlet.budget = Some(Arc::clone(&budget));
+        let (lists, view) = (Lists::default(), diff_of("/repo"));
+        send_list("r-1", &view, &changed(&["a.rs"]), &lists, &outlet).await;
+        assert_eq!(sent_next(&mut sent).await["type"], "look_changes");
+        let _ = budget.charge(
+            crate::mobile::now_ms(),
+            crate::mobile::look_budget::DAY_BYTES,
+        );
+        send_list("r-2", &view, &changed(&["b.rs"]), &lists, &outlet).await;
+        assert_eq!(sent_next(&mut sent).await["state"], "budget_spent");
+        let sent = lists.lock().unwrap();
+        let ask = |list| CodeRequest { list, file: 0 };
+        assert_eq!(sent.path(&ask("r-2"), &view), None);
+        assert_eq!(sent.path(&ask("r-1"), &view), Some(&"a.rs".to_owned()));
     }
 
     #[test]
@@ -1418,6 +1937,15 @@ mod tests {
             .expect("the transfer is still sending")
     }
 
+    /// Where a transfer goes on the direct road, which has no day's share.
+    fn unmetered(frames: &mpsc::Sender<Value>, pace: &Arc<Pace>) -> Outlet {
+        Outlet {
+            frames: frames.clone(),
+            pace: Arc::clone(pace),
+            budget: None,
+        }
+    }
+
     /// A ledger with `request_id` as its transfer, as `open` leaves it.
     fn paced(request_id: &str) -> Arc<Pace> {
         let pace = Arc::new(Pace::default());
@@ -1443,13 +1971,17 @@ mod tests {
     ) -> tokio::task::JoinHandle<()> {
         let (pace, frames, request_id) = (Arc::clone(pace), frames.clone(), request_id.to_owned());
         tokio::spawn(async move {
-            let read = Read {
-                total: bytes.len() as u64,
-                bytes,
-                page: None,
-            };
+            let total = bytes.len() as u64;
+            let read = Read::file(bytes, total);
             let looked = view("photo.png", DisplayKind::File);
-            chunks(&request_id, &looked, Shown::Image, read, &frames, &pace).await;
+            chunks(
+                &request_id,
+                &looked,
+                Shown::Image,
+                read,
+                &unmetered(&frames, &pace),
+            )
+            .await;
         })
     }
 
@@ -1462,12 +1994,15 @@ mod tests {
         let pace = paced("r-1");
         let paced_here = Arc::clone(&pace);
         let task = tokio::spawn(async move {
-            let read = Read {
-                bytes,
-                total,
-                page: None,
-            };
-            chunks("r-1", &looked, Shown::Document, read, &frames, &paced_here).await;
+            let read = Read::file(bytes, total);
+            chunks(
+                "r-1",
+                &looked,
+                Shown::Document,
+                read,
+                &unmetered(&frames, &paced_here),
+            )
+            .await;
         });
         let head = sent_next(&mut sent).await;
         assert_eq!(head["type"], "look_head");
@@ -1488,19 +2023,19 @@ mod tests {
             nothing_waiting(&mut sent).await,
             "a chunk left past the ledger"
         );
-        pace.ack("r-1", 6);
-        pace.ack("r-0", 0);
+        pace.look_ack("r-1", 6);
+        pace.look_ack("r-0", 0);
         assert!(
             nothing_waiting(&mut sent).await,
             "an ack of nothing sent made room"
         );
         // Chunk 0 confirmed: it and the head have left, so two more go.
-        pace.ack("r-1", 0);
+        pace.look_ack("r-1", 0);
         assert_eq!(sent_next(&mut sent).await["seq"], LOOK_FRAMES - 1);
         assert_eq!(sent_next(&mut sent).await["seq"], LOOK_FRAMES);
         assert!(nothing_waiting(&mut sent).await);
         for seq in LOOK_FRAMES..=6 {
-            pace.ack("r-1", seq);
+            pace.look_ack("r-1", seq);
         }
         let mut rest = Vec::new();
         while let Ok(frame) =
@@ -1508,7 +2043,7 @@ mod tests {
         {
             let frame = frame.expect("the transfer is still sending");
             if let Some(seq) = frame["seq"].as_u64() {
-                pace.ack("r-1", seq);
+                pace.look_ack("r-1", seq);
             }
             rest.push(frame);
             if rest.last().is_some_and(|frame| frame["type"] == "look_end") {
@@ -1622,7 +2157,7 @@ mod tests {
         let first = transfer(&pace, "r-1", vec![1; 10], &frames);
         assert_eq!(sent_next(&mut sent).await["type"], "look_head");
         assert_eq!(sent_next(&mut sent).await["seq"], 0);
-        pace.ack("r-1", 0);
+        pace.look_ack("r-1", 0);
         assert_eq!(sent_next(&mut sent).await["type"], "look_end");
         first.await.unwrap();
         // An empty View: a head and an end, nothing to confirm.
@@ -1638,7 +2173,7 @@ mod tests {
         loop {
             let frame = sent_next(&mut sent).await;
             if let Some(seq) = frame["seq"].as_u64() {
-                pace.ack("r-3", seq);
+                pace.look_ack("r-3", seq);
                 chunks += 1;
             }
             if frame["type"] == "look_end" {
@@ -1724,18 +2259,13 @@ mod tests {
         ] {
             let looked = view(name, DisplayKind::File);
             let (frames, mut sent) = mpsc::channel(8);
-            let read = Read {
-                bytes: b"# title".to_vec(),
-                total: 7,
-                page: None,
-            };
+            let read = Read::file(b"# title".to_vec(), 7);
             chunks(
                 "r-3",
                 &looked,
                 Shown::Document,
                 read,
-                &frames,
-                &paced("r-3"),
+                &unmetered(&frames, &paced("r-3")),
             )
             .await;
             assert_eq!(sent_next(&mut sent).await["mode"], mode, "{name}");
@@ -1751,13 +2281,21 @@ mod tests {
         let read = Read {
             bytes: vec![0xff, 0xd8, 0xff, 0xe0, 1, 2, 3],
             total: 7,
+            cut: false,
             page: Some(PageFacts {
                 url: "http://localhost:5173/".to_owned(),
                 taken_unix_ms: 1_700_000_000_000,
                 device_id: "mac-1".to_owned(),
             }),
         };
-        chunks("r-5", &looked, Shown::Page, read, &frames, &paced("r-5")).await;
+        chunks(
+            "r-5",
+            &looked,
+            Shown::Page,
+            read,
+            &unmetered(&frames, &paced("r-5")),
+        )
+        .await;
         let head = sent_next(&mut sent).await;
         assert_eq!(head["type"], "look_head");
         assert_eq!(head["mode"], "page");
@@ -1789,7 +2327,7 @@ mod tests {
             change("src/fresh.ts", Untracked, None),
             change("assets/logo.png", Modified, None),
         ];
-        let frame = changes_frame("r-1", "d-1", &files);
+        let frame = changes_frame("r-1", "d-1", &files, &files.iter().collect::<Vec<_>>());
         let rows: Vec<(&str, Value, Value, bool)> = frame["files"]
             .as_array()
             .unwrap()
@@ -1833,18 +2371,13 @@ mod tests {
     async fn a_document_that_is_not_text_is_named_and_never_sent() {
         let looked = view("notes.txt", DisplayKind::File);
         let (frames, mut sent) = mpsc::channel(8);
-        let read = Read {
-            bytes: vec![0x50, 0x4b, 0, 3, 4],
-            total: 5,
-            page: None,
-        };
+        let read = Read::file(vec![0x50, 0x4b, 0, 3, 4], 5);
         chunks(
             "r-2",
             &looked,
             Shown::Document,
             read,
-            &frames,
-            &paced("r-2"),
+            &unmetered(&frames, &paced("r-2")),
         )
         .await;
         let answer = sent_next(&mut sent).await;
@@ -1853,71 +2386,6 @@ mod tests {
             (Some("look_result"), Some("other"))
         );
         assert!(sent.try_recv().is_err(), "nothing follows the answer");
-    }
-
-    /// What a scripted desktop window answers `/external-read` with: the
-    /// bytes and the file's size, or `ExternalFiles.readPart`'s reason.
-    enum WindowRead {
-        Bytes(Vec<u8>, u64),
-        Refused(&'static str),
-    }
-
-    /// A desktop window's gateway that answers `/external-read` by `answer`
-    /// for each request body, and keeps every body it was asked with.
-    fn scripted_window(
-        answer: fn(&Value) -> WindowRead,
-    ) -> (String, Arc<std::sync::Mutex<Vec<Value>>>) {
-        use std::io::{Read as _, Write as _};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let seen = Arc::clone(&bodies);
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let mut raw = Vec::new();
-                let mut chunk = [0_u8; 1024];
-                let body = loop {
-                    let read = stream.read(&mut chunk).unwrap_or(0);
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .map(|n| n.trim().parse::<usize>().unwrap_or(0))
-                            })
-                            .unwrap_or(0);
-                        if body.len() >= length || read == 0 {
-                            break body.to_owned();
-                        }
-                    }
-                };
-                let body: Value = serde_json::from_str(&body).unwrap();
-                let (kind, extra, bytes) = match answer(&body) {
-                    WindowRead::Bytes(bytes, total) => (
-                        "application/octet-stream",
-                        format!("X-Hide-Total: {total}\r\n"),
-                        bytes,
-                    ),
-                    WindowRead::Refused(reason) => (
-                        "application/json",
-                        String::new(),
-                        json!({"failure": reason}).to_string().into_bytes(),
-                    ),
-                };
-                seen.lock().unwrap().push(body);
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
-                    bytes.len()
-                );
-                let _ = stream.write_all(&bytes);
-            }
-        });
-        (endpoint, bodies)
     }
 
     /// An agent's View of a file outside every checkout: the core's grant
@@ -1939,12 +2407,19 @@ mod tests {
     async fn answered(mobile: &Arc<Mobile>, looked: LookView) -> Vec<Value> {
         let pace = Arc::new(Pace::default());
         let (frames, mut sent) = mpsc::channel(64);
-        let _transfer = open(mobile, &pace, "r-1", looked, frames);
+        let _transfer = open(
+            mobile,
+            &unmetered(&frames, &pace),
+            "r-1",
+            looked,
+            Reads::default(),
+            &Lists::default(),
+        );
         let mut got = Vec::new();
         loop {
             let frame = sent_next(&mut sent).await;
             if let Some(seq) = frame["seq"].as_u64() {
-                pace.ack("r-1", seq);
+                pace.look_ack("r-1", seq);
             }
             let last = matches!(frame["type"].as_str(), Some("look_end" | "look_result"));
             got.push(frame);
@@ -2068,7 +2543,7 @@ mod tests {
 
         let pace = Arc::new(Pace::default());
         let (frames, mut sent) = mpsc::channel(64);
-        let _transfer = open_still(&mobile, &pace, "s-1", name, frames.clone());
+        let _transfer = open_still(&mobile, &unmetered(&frames, &pace), "s-1", name);
         let head = sent_next(&mut sent).await;
         assert_eq!(
             (
@@ -2095,73 +2570,54 @@ mod tests {
             }
             assert_eq!(frame["request_id"], "s-1");
             joined.extend(STANDARD.decode(frame["data"].as_str().unwrap()).unwrap());
-            pace.ack("s-1", frame["seq"].as_u64().unwrap());
+            pace.look_ack("s-1", frame["seq"].as_u64().unwrap());
         }
         assert_eq!(joined, jpeg);
 
         let gone = "f".repeat(32);
-        let _transfer = open_still(&mobile, &pace, "s-2", &gone, frames);
+        let _transfer = open_still(&mobile, &unmetered(&frames, &pace), "s-2", &gone);
         assert_eq!(
             sent_next(&mut sent).await,
             json!({"type": "look_result", "request_id": "s-2", "view_id": gone, "state": "not_found"})
         );
     }
 
-    /// Doop 10: a file outside every checkout is read through the desktop
-    /// window that granted it, now, on each open, and drawn like any other
-    /// file; an HTML page has the files of its folder that it names folded
-    /// in. A window that no longer holds the grant, a file gone or swapped
-    /// for a link, and no window at all are each answered with their reason;
-    /// so is a page with no window to take its picture.
+    /// Doop 10, mission-177: a file outside every checkout that an agent
+    /// opened is read with no desktop window open, now, on each open, and
+    /// drawn like any other file; an HTML page has the files of its folder
+    /// that it names folded in. A file gone or swapped for something else,
+    /// and one the operator clicked, which only an open window reads, are
+    /// each answered with their reason and no content. A page still needs a window to take
+    /// its picture.
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_outside_file_is_read_through_the_window_that_granted_it() {
+    async fn an_agents_outside_file_is_read_with_no_window_open() {
+        use crate::outside_files::tests::hold;
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\nimage";
         let directory = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = super::super::test_mobile(directory.path(), &gate);
-        let state = |frames: &[Value]| frames.last().unwrap()["state"].clone();
-
-        // No desktop window: the file has no one to read it, and a page no
-        // one to take its picture.
-        let looked = outside('a', "shot.png", ExternalKind::Image);
-        assert_eq!(state(&answered(&mobile, looked).await), "no_window");
-        let mut page = view("landing", DisplayKind::Browser);
-        page.url = Some("https://example.com/".into());
-        let frames = answered(&mobile, page).await;
-        assert_eq!(frames[0]["state"], "page");
-        assert_eq!(frames[0]["reason"], "no_window");
-        assert_eq!(frames[0]["url"], "https://example.com/");
-
-        const PNG: &[u8] = b"\x89PNG\r\n\x1a\nimage";
-        let (endpoint, bodies) = scripted_window(|body| {
-            let grant = body["grant"].as_str().unwrap();
-            match (&grant[..1], body["file"].as_str()) {
-                ("a", None) => WindowRead::Bytes(PNG.to_vec(), PNG.len() as u64),
-                ("b", None) => WindowRead::Refused("grant_gone"),
-                ("c", None) => WindowRead::Refused("not_physical"),
-                ("d", None) => WindowRead::Refused("ENOENT"),
-                ("e", None) => {
-                    let page = b"<img src=\"art/logo.png\"><img src=\"gone.png\">".to_vec();
-                    let total = page.len() as u64;
-                    WindowRead::Bytes(page, total)
-                }
-                ("e", Some("art/logo.png")) => WindowRead::Bytes(PNG.to_vec(), PNG.len() as u64),
-                ("e", Some(_)) => WindowRead::Refused("ENOENT"),
-                ("f", None) => WindowRead::Bytes(b"# notes".to_vec(), 7),
-                ("g", None) => WindowRead::Bytes(PNG.to_vec(), IMAGE_CAP + 1),
-                // An asleep file the read woke, judged gone or changed since.
-                ("h", None) => WindowRead::Refused("missing"),
-                ("i", None) => WindowRead::Refused("changed"),
-                _ => WindowRead::Refused("read_failed"),
-            }
-        });
-        mobile
-            .browser_control()
-            .register(crate::browser_control::Registration {
-                owner_pid: std::process::id() as i32,
-                endpoint,
-                token: "t".repeat(40),
-            })
-            .unwrap();
+        let answer = |frames: &[Value]| {
+            assert_eq!(frames.len(), 1, "content went out: {frames:?}");
+            frames[0]["state"].clone()
+        };
+        let place = tempfile::tempdir().unwrap();
+        let put = |name: &str, bytes: &[u8]| {
+            let path = place.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        std::fs::create_dir(place.path().join("art")).unwrap();
+        put("art/logo.png", PNG);
+        let shot = put("shot.png", PNG);
+        let notes = put("notes.md", b"# notes");
+        let mock = put(
+            "mock.html",
+            b"<img src=\"art/logo.png\"><img src=\"gone.png\">",
+        );
+        let files = mobile.outside_files();
+        hold(files, 'a', &shot, ExternalKind::Image);
+        hold(files, 'b', &notes, ExternalKind::Text);
+        hold(files, 'c', &mock, ExternalKind::Html);
 
         let frames = answered(&mobile, outside('a', "shot.png", ExternalKind::Image)).await;
         assert_eq!(frames[0]["mode"], "image");
@@ -2174,31 +2630,14 @@ mod tests {
         );
         assert_eq!(frames.last().unwrap()["type"], "look_end");
         // Each open reads again: nothing was kept from the first.
-        answered(&mobile, outside('a', "shot.png", ExternalKind::Image)).await;
-        let asked = bodies.lock().unwrap().clone();
-        assert_eq!(asked.len(), 2);
-        assert_eq!(
-            asked[0],
-            json!({"grant": "a".repeat(32), "file": null, "limit": IMAGE_CAP})
-        );
+        put("shot.png", b"\x89PNG again");
+        let frames = answered(&mobile, outside('a', "shot.png", ExternalKind::Image)).await;
+        assert_eq!(frames[0]["total"], 10);
 
-        for (grant, reason) in [
-            ('b', "grant_expired"),
-            ('c', "file_replaced"),
-            ('d', "not_found"),
-            ('h', "not_found"),
-            ('i', "file_replaced"),
-        ] {
-            let looked = outside(grant, "notes.txt", ExternalKind::Text);
-            assert_eq!(state(&answered(&mobile, looked).await), reason, "{grant}");
-        }
-        let looked = outside('g', "huge.png", ExternalKind::Image);
-        assert_eq!(state(&answered(&mobile, looked).await), "too_large");
-
-        let frames = answered(&mobile, outside('f', "notes.md", ExternalKind::Text)).await;
+        let frames = answered(&mobile, outside('b', "notes.md", ExternalKind::Text)).await;
         assert_eq!(frames[0]["mode"], "markdown");
 
-        let frames = answered(&mobile, outside('e', "mock.html", ExternalKind::Html)).await;
+        let frames = answered(&mobile, outside('c', "mock.html", ExternalKind::Html)).await;
         assert_eq!(frames[0]["mode"], "html");
         let document: String = frames
             .iter()
@@ -2208,5 +2647,48 @@ mod tests {
         assert!(document.contains("data:image/png;base64,"), "{document}");
         // A file its folder does not have stays as its address.
         assert!(document.contains("src=\"gone.png\""), "{document}");
+
+        put("notes.md", b"\x7fELF\x02\x01");
+        let looked = || outside('b', "notes.md", ExternalKind::Text);
+        assert_eq!(answer(&answered(&mobile, looked()).await), "file_replaced");
+        std::fs::remove_file(&notes).unwrap();
+        assert_eq!(answer(&answered(&mobile, looked()).await), "not_found");
+        std::fs::File::create(&shot)
+            .unwrap()
+            .set_len(IMAGE_CAP + 1)
+            .unwrap();
+        let looked = outside('a', "shot.png", ExternalKind::Image);
+        assert_eq!(answer(&answered(&mobile, looked).await), "too_large");
+
+        // The operator clicked the very page the agent opened, in another
+        // agent's terminal: the same grant, and still the window's to read.
+        let mut clicked = outside('c', "mock.html", ExternalKind::Html);
+        clicked.external.as_mut().unwrap().agent_opened = false;
+        assert_eq!(answer(&answered(&mobile, clicked).await), "no_window");
+
+        let mut page = view("landing", DisplayKind::Browser);
+        page.url = Some("https://example.com/".into());
+        let frames = answered(&mobile, page).await;
+        assert_eq!(frames[0]["state"], "page");
+        assert_eq!(frames[0]["reason"], "no_window");
+        assert_eq!(frames[0]["url"], "https://example.com/");
+    }
+
+    /// Every reason a read can give is a state the phone words.
+    #[test]
+    fn an_outside_files_reason_becomes_the_state_the_phone_words() {
+        for (reason, state) in [
+            ("grant_gone", "grant_expired"),
+            ("missing", "not_found"),
+            ("ENOENT", "not_found"),
+            ("not_physical", "file_replaced"),
+            ("not_a_file", "file_replaced"),
+            ("changed", "file_replaced"),
+            ("outside_file_no_window", "no_window"),
+            ("no_answer", "failed"),
+            ("read_failed", "failed"),
+        ] {
+            assert_eq!(outside_state(reason), state, "{reason}");
+        }
     }
 }

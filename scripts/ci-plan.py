@@ -157,12 +157,15 @@ PEER_LINK_CONTRACT = "contracts/peer-link.json"
 # in its source (`include_str!`), so a change to it is a change to that crate,
 # and the packaging scripts read it too (READERS, MACOS_LANE_INPUTS).
 APP_IDENTITY_CONTRACT = "contracts/app-identity.json"
-# What `cargo deny` reads (`scripts/verify-cargo.sh deny`): a pull request
-# that changes one has every crate's license and the advisory database
-# checked in its Rust lane. The nightly checks too, and finds an advisory
-# published against a crate main already has; main's push run does not, so a
-# new advisory never stops merges (CONTRIBUTING.md, CI gates).
-DENY_PATHS = ("Cargo.lock", "deny.toml", "scripts/install-cargo-deny.sh")
+# What `cargo deny` (`scripts/verify-cargo.sh deny`) and the npm audit
+# (`scripts/audit-shipped-packages.py`) read: a pull request that changes one
+# has every crate's license and the advisory database checked in its Rust
+# lane, and the npm packages that ship in `checks`. The nightly checks too, and
+# finds an advisory published against a package main already has; main's push
+# run does not, so a new advisory never stops merges (CONTRIBUTING.md, CI
+# gates).
+DENY_PATHS = ("Cargo.lock", "deny.toml", "scripts/install-cargo-deny.sh",
+              "pnpm-lock.yaml", "pnpm-workspace.yaml", "scripts/audit-shipped-packages.py")
 # The WSL device lane (`wsl-device.yml`) connects a real WSL 2 distribution
 # through `wsl.exe`, and the runner's own OpenSSH Server and an sshd in that
 # distribution over Windows' own `ssh.exe`: the crates the links cross (the
@@ -919,7 +922,8 @@ def windows_lanes(status, name, crates, root=ROOT, change=None):
     path = PurePosixPath(name)
     lanes, _, _ = classify(path, status, crates, root) if status in ("A", "M", "D") else (None, None, None)
     rust = (name == "Cargo.lock" or (lanes is not None and (
-        path.parts[0] in crates or path.parts[:2] == ("vendor", "portable-pty"))))
+        path.parts[0] in crates
+        or path.parts[:2] in (("vendor", "portable-pty"), ("vendor", "whisper-rs-sys")))))
     if rust:
         return own - set(RUST_WINDOWS_OFF), why
     return own, why
@@ -980,6 +984,7 @@ POLICY_ONLY = (
     # The contribution intake: forms, the approved list and the gate that reads it.
     ".github/ISSUE_TEMPLATE/*", ".github/DISCUSSION_TEMPLATE/*", ".github/APPROVED_CONTRIBUTORS",
     "scripts/tests/*",
+    "scripts/run-script-tests.py",
     # Scripts only `policy`, another workflow or nobody runs.
     "scripts/check-capability-readers-off-lock.sh",
     "scripts/check-harness-ignore-anchor.sh",
@@ -987,6 +992,7 @@ POLICY_ONLY = (
     "scripts/check-iroh-stays-behind-the-seam.py",
     "scripts/check-code-host-seam.py",
     "scripts/check-timed-waits.py", "scripts/timed-waits-baseline.json",
+    "scripts/check-poisoned-locks.py", "scripts/poisoned-locks-baseline.json",
     "scripts/check-ai-prompt-language.py", "scripts/check-pr-screenshots.py",
     "scripts/check-agent-screen-rules.py", "scripts/check-device-kits-single-source.py",
     "scripts/check-agent-folders.sh", "scripts/check-docs.py",
@@ -1318,6 +1324,9 @@ def classify(path, status, crates, root):
     if parts[:2] == ("vendor", "portable-pty"):
         # The root manifest patches it in for the holder, its one user.
         crate = crates.get("hide-holder")
+    if parts[:2] == ("vendor", "whisper-rs-sys"):
+        # The root manifest patches it in for hide-voice, its one user.
+        crate = crates.get("hide-voice")
     if path.as_posix() == DEVICE_KIT_CONTRACT:
         crate = crates.get("hide-node")
     if path.as_posix() == PEER_LINK_CONTRACT:

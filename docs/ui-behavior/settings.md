@@ -1,6 +1,6 @@
 # Settings: general, notifications, skills, missions and Hide AI
 
-- Code: `web/src/settings.ts`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/OpeningGroup.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/LabsTab.tsx`, `web/src/settings/AppNotes.tsx`, `web/src/askHotkey.ts`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
+- Code: `web/src/settings.ts`, `web/src/settings/ChordButton.tsx`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/SidebarGroup.tsx`, `web/src/settings/OpeningGroup.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/LabsTab.tsx`, `web/src/settings/AppNotes.tsx`, `web/src/askHotkey.ts`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Settings: each machine's install kit
@@ -22,16 +22,22 @@ Settings opens on General unless the way in names a page: Explorer's and a devic
 ### Labs
 
 Settings › 실험실 (`Labs`, the App group's last page) holds features a person turns on themselves before they are everyone's (operator decision, 2026-12-15).
-It has one feature now: `단축키로 묻기` with its chord as a keycap (⌘⇧Space, Ctrl+Shift+Space on Windows), one line of what it does, and its switch, off at first ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
-The switch is the desktop app's own (`ask-hotkey.json`), read and turned over the bridge (`hideHost.askHotkey`), so it moves when the app says so, also when the app menu or the tray turned it off.
-When another app holds the chord the switch stays off and the row says so in the warning colour (`다른 앱이 ⌘⇧Space 단축키를 쓰고 있어서 켤 수 없어요.`), until it can be turned on; macOS refuses no chord, so the line is seen on Windows.
+It has one feature now: `Hide & Peek`, one line of what it does that names the chord (`어느 앱에서든 ⇧⌘Space 키를 누르고, 콕 집어서 Hide에게 물어봐요.`), and its switch, off at first ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
+Under the note stands `키 <chord>` with `기본값으로 복원` beside it (operator-approved mockup, 2026-12-16), the chord ⇧⌘Space (Ctrl+Shift+Space on Windows) until the operator picks another.
+The chord is the control Settings › Shortcuts' rows have (`ChordButton`): pressing it, or Enter on it, shows `단축키를 누르세요…` with `Esc를 누르면 그대로예요.` under it, and the next chord goes to the app at once; Escape keeps the old one.
+While it records, the app's own chord stands aside, so the current key can be recorded too, and it is taken back however the recording ends ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
+A chord the rules refuse leaves the old one and says why in the error colour, in Settings › Shortcuts' words (`macOS나 앱 메뉴가 쓰는 단축키예요: ⌘Space`); the rules are in [Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app).
+`기본값으로 복원` is dimmed while the chord is the default, and hidden while a chord is being recorded.
+The switch and the chord are the desktop app's own (`ask-hotkey.json`, per computer), read, turned and chosen over the bridge (`hideHost.askHotkey`), so they move when the app says so, also when the app menu or the tray turned the switch off.
+When another app holds the chord the switch stays off, or a new chord leaves the old one in place, and the row says so in the warning colour (`다른 앱이 ⌃⌥Space 키를 쓰고 있어서 켤 수 없어요. 다른 키를 골라 주세요.`), until a turn on or a chord goes through; macOS refuses no chord, so the line is seen on Windows.
+Settings › Shortcuts lists the chord once, as one line `Hide & Peek · 어느 앱에서나 <chord>` under the fixed chords, which goes to this page when pressed; it is not changed there ([navigation.md](navigation.md#every-command)).
 While the switch is on and Hide has learned something about an app, one folded line stands under it, `앱별로 알게 된 것 N개`, N being the apps; it opens the plain list of them, the one learned about last first: the app's name, the lines agents left, how many tries did not go through in the background (`뒤에서 안 된 시도 N번`), and `지우기`, with `모두 지우기` at the foot ([What Hide learns about each app](ask-window.md#what-hide-learns-about-each-app)).
 What is deleted does not come back, so each delete is pressed twice in place: the first press turns it into `정말 지우기`, and looking elsewhere turns it back.
 The list follows what Hide learns while the page is open, and a delete that did not go through says so in the warning colour where it was pressed (`지우지 못했어요. 다시 해 보세요.`).
 With nothing learned, or the switch off, there is no such line.
 The page is there only in the macOS and Windows desktop app's own window; a browser tab, the phone, Linux and another computer's screen have no Labs page at all, rather than an empty one (`settingsGroups`).
 
-Check: `web/src/settings/LabsTab.test.tsx`, `web/src/settings/AppNotes.test.tsx`, `desktop/src/main/ask/hotkey.test.ts` (the switch), `desktop/e2e/ask-labs.spec.ts` (nothing of it in the app before it is turned on or after it is turned off, and what was learned about an app deleted from the page).
+Check: `web/src/settings/LabsTab.test.tsx` (the chord recorded, refused, restored and taken), `web/src/settings/ShortcutsTab.test.tsx` (the Hide & Peek line), `web/src/settings/AppNotes.test.tsx`, `desktop/src/main/ask/hotkey.test.ts` (the switch and the chord kept), `desktop/e2e/ask-labs.spec.ts` (nothing of it in the app before it is turned on or after it is turned off, the registered chord following the one picked on the page, and what was learned about an app deleted from the page).
 
 ### Copying settings from the window's computer
 
@@ -58,7 +64,8 @@ A failure the operator cannot act on stays in the diagnostic log; the screen sen
 
 ### General
 
-General has the Appearance group and, under it, the Opening group (`열기`).
+General has the Appearance group, the Sidebar group (`사이드바`) and, under them, the Opening group (`열기`).
+Sidebar (`SidebarGroup`) holds one `Switch` per hideable sidebar section (`바로가기` and `봇`), waiting for a live connection and sending `sidebar_sections_set`; hidden sections are restored here and nowhere else, and `목록` cannot be hidden so it has no switch ([Sidebar](sidebar.md#sidebar-hierarchy)).
 Appearance contains Language, Color theme, Mode, Accent, Interface text, Terminal text, Terminal font and `도구 아이콘의 숫자`; Accent shows its swatches and no hex value (PRD settings-left-nav B5; hide-color-theme B1).
 Interface text, 11 to 17 pt with 13 the default, sizes every text outside the terminals and the editor's code, the sidebar included.
 Text outside the terminals and the editor's code is drawn in faces the app ships, so every system draws the same letters: Inter for Latin, and Pretendard, made to sit beside Inter, for Hangul and for circled numbers and letters (① to ⑳, Ⓐ), which it draws at 125% so the digit inside reads at the smallest size; Inter's own ① is nearly twice the capital height and stops at ⑨.
@@ -130,7 +137,8 @@ Usage follows Notifications in the App group, with a gauge mark and the localize
 The page walks the shared adapter declaration so all six agents appear even before a read.
 An agent with limit support has one card: its mark and name with Hide, then a row for each declared account window with its current value and a pin switch.
 A window the account reports as not offered has no row or switch.
-When a fresh reading explicitly marks a window not offered or unreadable, the core removes its saved pin so an invisible row cannot hold a chip slot; loading, failed and retained readings preserve choices.
+A window that could not be read keeps its row with `Unavailable`: a pin already on it can be switched off, and with no pin its switch is disabled.
+When a fresh reading marks a window not offered, the core removes its saved pin so an invisible row cannot hold a chip slot; an unreadable window and loading, failed and retained readings preserve choices, and an unreadable window takes no new pin.
 The initial choices are the weekly window for Claude and Codex; the core stores the choices for every connected window and retains them across restart.
 At three pins, an unselected switch is disabled with “The sidebar shows at most three chips. Switch one off to pick this one.” beneath that row; removing a pin enables it again.
 Every window switch stays in one right-aligned column beside the first line of its label; a long value wraps below the label, including unavailable and refused-fourth-pin rows.
@@ -215,7 +223,7 @@ An update opens with the old and new version and the commits' subjects, and take
 An agent's `hide skill add`, `hide skill update`, `hide mcp add` or `hide mcp edit` stands as that agent's person's turn, `Install confirm · <name>` ([status-model.md](../status-model.md#a-persons-turn-an-agent-declares)), and 확인하기 opens this page on that machine with the same confirm, whose Install or Cancel the command waits for; the page also lists the confirms waiting on it at its head.
 Each such confirm also stands in the window's lower right corner as an important notice with its line (`스킬 설치 요청: <name>`) and 확인하기, which opens the same confirm and takes the notice away; the notice stays until the confirm is answered or gone, so an operator who is in another screen is not left to find it in 내 차례 (`web/src/storeAskNotice.ts`).
 Before the machine's first report the page shows three quiet rows, and a machine with nothing yet says `Nothing on <machine> yet` with Add.
-A machine that is not connected shows its last tables dimmed with no control and one line saying so; a store whose MCP keys' secret was lost says that nothing can change and links the start-over by hand ([agent-hooks.md](../agent-hooks.md#when-the-mcp-keys-secret-is-lost)).
+A machine that is not connected shows its last tables dimmed with no control and one line saying so; a store whose MCP keys' secret was lost keeps its last tables read only, says that nothing can change and links the start-over by hand ([agent-hooks.md](../agent-hooks.md#when-the-mcp-keys-secret-is-lost)).
 Test owners: `web/e2e/skills-mcp.spec.ts`, `web/e2e/skills-mcp-cli.spec.ts`, `web/src/settings/SkillsTab.test.tsx`, `web/src/settings/skillsMcp.test.ts` and `hide-kit/src/store/avatar.rs`.
 
 ### Mission

@@ -1,6 +1,6 @@
 # Device admission, routing and the server's limits
 
-- Code: `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs`
+- Code: `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs`, `hided/src/mobile/pace.rs`, `hided/src/mobile/look_budget.rs`, `web/src/mobile/acks.ts`
 - Index: [RELAY_PROTOCOL.md](../RELAY_PROTOCOL.md)
 
 ## Device admission and routing
@@ -55,7 +55,7 @@ Knowing a room hash grants no phone credential: the endpoint must still complete
 | Control message | Protocol `MAX_CONTROL`, 2,048 bytes | `frame_limit` | `control_size` |
 | Forwarded bytes per room, both directions including binary headers and handshakes | 1 GiB in a 24-hour window | `daily_limit` | `bytes_per_room_per_day` |
 | Unexpired IP / room accounting entries | 4,096 each | `rate_limit` / `connection_limit` | `ip_records` / `room_records` |
-| Data output per socket, including an in-progress write | 8 frames (`hide_relay_protocol::frame::MAX_QUEUED_FRAMES`, which a device paces its sends to a phone by) | `connection_limit` | `outbound_queue` |
+| Data output per socket, including an in-progress write | 8 frames (`hide_relay_protocol::frame::MAX_QUEUED_FRAMES`; the sender keeps within it, [Who paces what](#who-paces-what)) | `connection_limit` | `outbound_queue` |
 | Data output of every socket together, including in-progress writes | 256 MiB | `connection_limit` | `queued_bytes` |
 | Control output per socket, including reserved phone departures | 16 messages | `connection_limit` | `control_queue` |
 
@@ -85,6 +85,50 @@ The device relay runs beside it on the same e2-small (2 GiB): Caddy proxies both
 Every binary forward parses one bounded envelope, charges one room counter, and queues it for one recipient; there is no room broadcast or background sweep.
 Admission alone prunes the bounded accounting tables; there is no per-frame full-table scan.
 
+### Who paces what
+
+The relay paces nothing: it forwards each envelope as it arrives and refuses a phone whose eight data frames are full (`outbound_queue`), so every sender keeps what it has out within them.
+hided hands the relay a phone's messages far faster than a phone's link takes them: its first lists alone are ten messages and a message past about 64 KiB is two to five envelopes, so a burst sent back to back filled a phone's eight in the moment after it authenticated, and the relay refused it.
+Every application message hided sends one phone connection therefore passes one ledger of that connection (`hided/src/mobile/pace.rs`), counted in relay envelopes, on the relay and on the direct door alike.
+
+| Phone | What it confirms | What waits in hided |
+| --- | --- | --- |
+| A bundle whose first frame says `acks: true` | Every message: after each, `{type: "ack", received}`, the count of messages it has received on the session, `paired` and `hello` included | Every message, until at most seven envelopes are out unconfirmed (`pace::WINDOW`) |
+| An older bundle, which says nothing | A View's chunks, by `look_ack` | Only a View's frames, at most three (`pace::LOOK_FRAMES`); everything else goes at once, as before |
+
+The window is the relay's eight less one, kept for the `refused` that ends a connection, the one message that leaves without waiting, and the largest message (`FRAME_LIMIT`, five envelopes) fits in it once what is out drains.
+While a message waits, the first lists wait in order behind it, an answer to the phone's request waits in order, a list that changes is read only once nothing waits, as its newest value, and the open detail's frames and a View's chunks wait in the connection's bounded frame queue, which holds back the tasks that make them; no timer releases anything.
+A View's frames wait on a queue of their own, which the loop reads only when the phone has said nothing, no list changed and no detail frame waits, so a conversation waits behind what the window already holds and never behind the rest of a large View (`a_large_view_lets_every_other_frame_go_first`).
+A phone that keeps asking without reading is the one case where nothing can be dropped: past 64 waiting messages hided ends the connection (`phone.behind`) and the phone reconnects to fresh lists.
+hided's own queue to the carrier (32 envelopes per relay link or direct socket) waits for room rather than failing, within the ten-second send limit that records `phone.stalled`.
+
+The two sides agree in the first exchange, with no change to `PHONE_PROTOCOL`: a phone asks with `acks: true` in its first frame, and a computer that paces by it says `acks: true` in its `hello`, after which the phone sends `ack` and no longer `look_ack`.
+Every socket a phone opens to a computer asks the same way and counts its own messages (`web/src/mobile/acks.ts`): its session, and each computer's list observer while the gathered view is on screen, which is sent the same first lists.
+An older computer ignores the field, says nothing, and the phone keeps sending `look_ack` alone; an older phone never asks, so a computer never waits for an `ack` that will not come.
+An older phone is still sent its first lists and list changes back to back and can still be refused over a large burst until its bundle updates; that transition path, and `look_ack` with it, is removed when `PHONE_PROTOCOL` is next raised.
+An `ack` past what was sent, or from a phone that did not ask, is refused and recorded as `scope.refused`.
+The `refused` that ends a connection is confirmed by the same `ack` whether or not the two agreed on pacing (`Acks.refused`), and the computer closes the connection once it hears that, or after three seconds; an older phone confirms it only on a connection it already paces.
+A bot connection from another computer (`hided/src/mobile/bot_relay.rs`) answers one command with one message of at most five envelopes, so it stays within the eight without a ledger.
+
+### The Views' share
+
+The relay closes a room that passed its 1 GiB a day, conversation included, and what spends it is the content of Views: images, pages, PDFs, documents, kept and sent pictures, changed lines and change lists.
+hided therefore gives them 700 MiB of any 24 hours for one computer, all its phones together (`hided/src/mobile/look_budget.rs`), and leaves the relay's own limit as it is.
+
+| Question | Answer |
+| --- | --- |
+| What is counted | The envelopes a View's content leaves in over the relay, header and encryption included, as the relay charges them; nothing else a phone is sent, and nothing on the direct road |
+| Which 24 hours | The last ones, kept by the hour; an hour counts until a day after its end |
+| A View that does not fit in what is left | None of it is sent; `look_result` `budget_spent` with `opens_at`, when that View will fit |
+| A smaller View then | Goes, since each is judged by its own size |
+| Everything else of the connection | Goes on (`a_spent_day_stops_the_views_of_the_relay_and_nothing_else`) |
+| Where the count lives | In hided's memory, so a phone that reconnects finds it as it was, and as numbers alone in `mobile-views.json` of the state folder, written each 4 MiB and when Hide stops, so a restart does too; a crash forgets less than 4 MiB |
+
+The day is no window of its own because the relay's starts when the relay chooses and starts over when it restarts: with a fixed one, a share spent just before it ended and again just after would put 1.4 GiB in one of the relay's.
+A View is judged once, before its first frame, so none is cut in the middle; phones that start one at the same moment can pass the share by one View each, at most 14 MiB as sent for each of the relay's four phones, inside the 324 MiB left.
+The size is read from the content itself, so a View the day has no room for is still read on the computer.
+A bundle from before the state shows it as a read that failed.
+
 ### Socket lifetime and client recovery
 
 The first routing hello and device proof must complete within ten seconds of WebSocket establishment.
@@ -109,13 +153,17 @@ Clients own reconnect backoff and application intent deduplication; relay restar
 
 ### Logs and deployment boundary
 
-The binary writes JSON lines to stderr with only `event`, optional byte `size`, and optional `cap` name.
+The binary writes JSON lines to stderr with only `event`, optional byte `size`, and optional `cap` name, one of the names in the Log `cap` column above (`hide-relay/src/event.rs`, `Cap`).
 No line names a computer or a phone: not the room hash, an address, a key or a push token, so a log cannot tell which computer a line belongs to or link two lines to one computer.
 The collector's own receive time dates each line, and `size` keeps the byte counts.
 `peer_closed` includes the bytes received for forwarding; refusals name their category and cap, never a wire object or underlying exception.
+Once an hour `forwarded_bytes` gives in `size` the envelope bytes queued to a recipient since the last such line, every room together and 0 for an idle hour, so the phone relay's traffic reads apart from the machine's total and from the device relay's.
+It leaves out control messages, pushes, TLS and WebSocket overhead, and frames for a retired or refused peer.
+A restart writes the part of the hour so far; a relay that is killed loses it.
 No IP address, key, credential, URL, application payload or close reason supplied by a peer is logged.
 A disconnected stderr collector does not panic connection tasks; deployment must monitor its collector too.
 The relay itself retains no log files; deployment owns the stderr collector, seven-day retention and alerts on `cap_exceeded`, `server_failed` and missing health responses.
+The collector (`deploy/relay/fluent-bit.conf`) sends on only the alert events, its own canary and `forwarded_bytes`, each with `event` alone, plus `cap` when it is one of those names and `size` on `forwarded_bytes`.
 Those collection and alert settings are deployment work, not established by running the binary locally.
 The public statement of what the relay sees, logs and keeps is `site/public/privacy.html`, section 3; a change to the log fields or the retention edits it in the same pull request.
 Installing and operating the production relay, with its collector, retention and alerts, is owned by a private operations document.

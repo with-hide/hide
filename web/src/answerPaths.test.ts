@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CHECK_WAIT_MS, CHECKING, clearAnswerPathChecks, findAnswerPaths, MAX_PATHS, MAX_THREAD_FOLDERS, threadFolders, writtenPaths } from "./answerPaths";
 import type { DeskOutput } from "./desk";
 import { requestFileBytesWithTotal } from "./fileBytes";
-import { hostBridge, type ProbedPath } from "./host";
+import { pathHost, type ProbedPath } from "./host";
 import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { clearProbeCache } from "./terminalLinkProvider";
 
 vi.mock("./fileBytes", () => ({ requestFileBytesWithTotal: vi.fn() }));
-vi.mock("./host", async (original) => ({ ...(await original<typeof import("./host")>()), hostBridge: vi.fn() }));
+vi.mock("./host", async (original) => ({ ...(await original<typeof import("./host")>()), pathHost: vi.fn() }));
 
 /** The spellings `text` writes, as the chips would cover them. */
 const spelled = (text: string) => writtenPaths(text).map((one) => [text.slice(one.from, one.to), one.written]);
@@ -54,7 +54,7 @@ describe("findAnswerPaths", () => {
     clearProbeCache();
     probe.mockClear();
     useShellStore.setState({ rest });
-    vi.mocked(hostBridge).mockReturnValue({ probePaths: probe } as never);
+    vi.mocked(pathHost).mockReturnValue({ probePaths: probe } as never);
     vi.mocked(requestFileBytesWithTotal).mockReset().mockImplementation(async (path) => {
       if (!files.has(path)) throw new Error("not_found");
       return { bytes: new Uint8Array([1]), total: 10 };

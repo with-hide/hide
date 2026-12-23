@@ -28,6 +28,10 @@
           "description": "Explicitly requests independently retained rest fields, with nested navigator, terminal and status omissions. Missing keeps schema-2 complete-rest replacement. Unknown formats close with schema_mismatch (4003).",
           "const": "semantic-rest-v1"
         },
+        "rest_patch": {
+          "description": "With snapshot_format, asks for the changed rows of the long lists in place of each whole list (see restPatch). A field of its own because a daemon from before it refuses a format it does not know and ignores this.",
+          "type": "boolean"
+        },
         "have_core": {
           "description": "The `core_instance` of the daemon frame that came before the snapshot `have_revision` was read from. A core started since (a move, a rollback or an update) answers a whole snapshot whatever `have_revision` says, since each core numbers its own revisions.",
           "type": "string",
@@ -46,7 +50,8 @@
       "properties": {
         "type": { "const": "workspace_query" },
         "request_id": { "$ref": "#/$defs/workspaceRequestId" },
-        "query": { "enum": ["info", "view_list"] }
+        "query": { "enum": ["info", "view_list"] },
+        "background_session": { "$ref": "#/$defs/backgroundSession" }
       }
     },
     "projectOpen": {
@@ -108,8 +113,15 @@
       "properties": {
         "type": { "const": "workspace_action" },
         "request_id": { "$ref": "#/$defs/workspaceRequestId" },
-        "command": { "$ref": "#/$defs/workspaceCommand" }
+        "command": { "$ref": "#/$defs/workspaceCommand" },
+        "background_session": { "$ref": "#/$defs/backgroundSession" }
       }
+    },
+    "backgroundSession": {
+      "description": "The coding agent's background session the command ran in, as its own environment names it. It decides whose the command's Views are and nothing else: the credential alone says which Workspace the command acts on.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
     },
     "workspaceRequestId": {
       "type": "string",
@@ -165,18 +177,22 @@
       }
     },
     "serverFrame": {
-      "description": "snapshot/delta carry the core state; terminal carries pane output beside them, never through the core (see terminalFrame); clipboard {pane_id, text_base64} is what a pane's program wrote to the clipboard (OSC 52), at most 192 KiB of text, sent once to each desktop or web window connected when it was written and kept for none that connects, resumes or redraws later, so a window in front writes it to its clipboard once; error answers a malformed client event; directory_list answers a `file_list`, and path_refused answers any event whose path failed its boundary - the $HOME line for `create_workspace` and `clone_repository`, the checkout-root line for `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import`, `path_trash` and `file_bytes` (see directoryList and pathRefused). A `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import` or `path_trash` that names an SSH device in `device_id` never meets this machine's checkout roots: the core accepts it only for the checkout in front on that device and the device's helper confines every path to that checkout's opened root. file_bytes_error answers a `file_bytes` read the daemon could not serve as bytes (see fileBytes). directory_unavailable answers a `file_list` for a checkout on an SSH device that its helper could not list (see directoryUnavailable). directory_changed announces that a watched folder changed, so the client re-reads that one folder (see directoryChanged). file_changed announces that a file the View areas of the Workspace in front show changed on disk, so each View showing it reads it again (see fileChanged). attachment_refused answers an `attachment_stage` or `attachment_commit` that could not be staged (see attachments). file_index_result answers a `file_index` query with the ranked checkout paths (see fileIndex), and file_index_all_result a `file_index_all` query with the ranked paths of every registered project (see fileIndexAll). pane_ask and pane_choice_result answer a window's `pane_ask` and `pane_choice`, to that connection alone (see paneAsk and paneChoice). project_target answers a `project_target` probe (see projectTarget and projectTargetResult). automation_result answers an `automation_call` to the window that sent it (see automationCall and automationResult). desk_thread_result answers a `desk_thread_call` to the window that sent it (see deskThreadCall and deskThreadResult). access_result answers an `access_call` to this machine's own window that sent it, the only frame that carries a made bot's code (see accessCall and accessResult). guest_pane_close_result answers a `guest_pane_close` to the window that sent it (see guestPaneClosePayload and guestPaneCloseResult). clone_target answers a `clone_target` question about where a clone would land (see cloneTarget). daemon is the first frame after a valid handshake and describes the daemon itself (see daemonInfo). agent_notice reaches only a desktop window, and only while one has asked for it with `desktop_notices` (see agentNotice and desktopNoticesPayload). core_link is where a node's link to its core stands, sent to a screen the node holds while the core cannot draw it: `phase` `connecting`, `updating`, `waiting`, `stopped` or `disconnected`, `machine`, the core machine's name when its hello gave it, else null, `alias`, the SSH alias the node dials its core by, which a screen that has not drawn the core names instead of an empty machine, `problem`, the ssh failure as the device row groups it (`sign_in_needed`, `sign_in_refused`, `host_key_changed`, `cannot_connect`, ...) while `stopped`, else null, `splits`, whether this machine becomes a Hide of its own once it reaches its core, which only a build that offers connections between two Hides does, so a `waiting` screen says the migration waits and any other that it reconnects, and `sign_in`, what ssh asks the dial a held screen's Retry started, in the device row's shape (`question`, `kind` and its fields, `key_command`), sent to that screen only, else null; that screen answers it with a `core_link` event {action: `sign_in`, question, reply: `text` with `text`, `accept` or `cancel`}, another screen's answer reaches nothing, and a `cancel`, that screen's end, or five minutes on a browser check or a key touch ends the attempt, whether or not a question showed yet; a connect no screen made (`hide connect`, a launch) asks nobody; one press asks at most one sign-in. `stopped` is a failure only the operator can fix: nothing dials again until a window connects (`hide connect`) or a screen's `core_link` event {action: `retry`}. `disconnected` is the operator's own end of the link: a screen's `core_link` event {action: `disconnect`} ends it from that machine's node daemon, which records it so a restart keeps it, and {action: `reconnect`} restores it; the node takes that event even while it holds the screen, and answers a change it could not make with an error frame whose payload is {kind: `core_link`, reason: `not_changed`}. Once the core draws a node's screen, the node's daemon sends one more before the core's snapshot, `phase` `live` with `split_failed`: why this machine was not made a Hide of its own, paired with its core's machine, on this connection (`split_not_reached`, `split_refused`, `split_not_connected` or `split_not_saved`), else null; a screen's {action: `retry`} then ends the link and tries once more. browser_comment answers a window's `browser_comment` event, which turns Comment mode on a browser View on or off: {workspace, display_id, on, reason} names the View in its checkout, since display ids repeat across checkouts, and on: false says the mode ended, with `reason` null when the operator ended it, or why it could not start or went on (`display_busy`, `comment_limit`, `comment_unavailable_here`, or the page's lease failure); while it is on, a frame with `pick` {id, anchor, at} is a place the operator picked in the page, whose screenshot hided holds, one with `open` {id, at} a pin they pressed, `at` being where it shows as fractions of the page's viewport, and one with `dropped` true says the page navigated, to another document or within the same one, and the held pick is gone; the window writes the note itself and adds it with a `browser_comment` event carrying `add` {pick, note}; only this machine's own window (a desktop or web window whose connection its token proved, never a pane's scoped connection) may send it, and only a window, this machine's or another machine's view of it, `view_comment` and `view_feedback_send`. A `file_bytes` read that succeeds is answered with one or more binary frames on the same socket, not a text frame (see fileBytes). window_call reaches every window of the core's machine after a `hide <path>` brought a project in front (see projectOpen), its payload {device_id, path, checkout_id} naming that project's checkout, `checkout_id` null while a device's new project is not listed yet: a desktop window comes forward, and every window shows that project once the core has it in front; or after a `desk_thread_call` `send` with `open` was taken, its payload {desk_thread: {thread, bot}}: a window that opens bot rooms comes forward on that thread, and the small window of Ask with a hotkey, which opens none, does nothing. pairing is the pairings under way between this machine and another Hide (see pairingView), sent first and on every change to this machine's own windows only, never to a phone or to another machine's view of this one, so a screen without it offers no pairing; pairing_result answers one `pairing_*` event to the window that sent it (see pairingResult). refused answers, to that connection alone, an event it may not send or a kind no one classified (see refused): every client event kind declares which connections may send it (`hided/src/server/event_class.rs`), another machine's view of this one sends only the kinds that work a screen, the core never sees a refused event and no screen's `status.last_error` names it; the page ignores the frame and the daemon logs an `event.refused` diagnostic. viewer {key} is sent once, as it opens, to a view another machine shows of this one and to no other screen (see viewerFrame): the key of the machine whose view it is, by which its Settings find that machine's copy of its settings (`status.settings_copy`) and whether it may copy (`navigator.peers[].settings_copy`).",
+      "description": "snapshot/delta carry the core state; terminal carries pane output beside them, never through the core (see terminalFrame); clipboard {pane_id, text_base64} is what a pane's program wrote to the clipboard (OSC 52), at most 192 KiB of text, sent once to each desktop or web window connected when it was written and kept for none that connects, resumes or redraws later, so a window in front writes it to its clipboard once; error answers a malformed client event; directory_list answers a `file_list`, and path_refused answers any event whose path failed its boundary - the $HOME line for `create_workspace` and `clone_repository`, the checkout-root line for `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import`, `path_trash` and `file_bytes` (see directoryList and pathRefused). A `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import` or `path_trash` that names an SSH device in `device_id` never meets this machine's checkout roots: the core accepts it only for the checkout in front on that device and the device's helper confines every path to that checkout's opened root. file_bytes_error answers a `file_bytes` read the daemon could not serve as bytes (see fileBytes). directory_unavailable answers a `file_list` for a checkout on an SSH device that its helper could not list (see directoryUnavailable). directory_changed announces that a watched folder changed, so the client re-reads that one folder (see directoryChanged). file_changed announces that a file the View areas of the Workspace in front show changed on disk, so each View showing it reads it again (see fileChanged). attachment_refused answers an `attachment_stage` or `attachment_commit` that could not be staged (see attachments). file_index_result answers a `file_index` query with the ranked checkout paths (see fileIndex), and file_index_all_result a `file_index_all` query with the ranked paths of every registered project (see fileIndexAll). pane_ask and pane_choice_result answer a window's `pane_ask` and `pane_choice`, to that connection alone (see paneAsk and paneChoice). project_target answers a `project_target` probe (see projectTarget and projectTargetResult). automation_result answers an `automation_call` to the window that sent it (see automationCall and automationResult). desk_thread_result answers a `desk_thread_call` to the window that sent it (see deskThreadCall and deskThreadResult). access_result answers an `access_call` to this machine's own window that sent it, the only frame that carries a made bot's code (see accessCall and accessResult). guest_pane_close_result answers a `guest_pane_close` to the window that sent it (see guestPaneClosePayload and guestPaneCloseResult). clone_target answers a `clone_target` question about where a clone would land (see cloneTarget). daemon is the first frame after a valid handshake and describes the daemon itself (see daemonInfo). agent_notice reaches only a desktop window, and only while one has asked for it with `desktop_notices` (see agentNotice and desktopNoticesPayload). core_link is where a node's link to its core stands, sent to a screen the node holds while the core cannot draw it: `phase` `connecting`, `updating`, `waiting`, `stopped` or `disconnected`, `machine`, the core machine's name when its hello gave it, else null, `alias`, the SSH alias the node dials its core by, which a screen that has not drawn the core names instead of an empty machine, `problem`, the ssh failure as the device row groups it (`sign_in_needed`, `sign_in_refused`, `host_key_changed`, `cannot_connect`, ...) while `stopped`, else null, `splits`, whether this machine becomes a Hide of its own once it reaches its core, which only a build that offers connections between two Hides does, so a `waiting` screen says the migration waits and any other that it reconnects, and `sign_in`, what ssh asks the dial a held screen's Retry started, in the device row's shape (`question`, `kind` and its fields, `key_command`), sent to that screen only, else null; that screen answers it with a `core_link` event {action: `sign_in`, question, reply: `text` with `text`, `accept` or `cancel`}, another screen's answer reaches nothing, and a `cancel`, that screen's end, or five minutes on a browser check or a key touch ends the attempt, whether or not a question showed yet; a connect no screen made (`hide connect`, a launch) asks nobody; one press asks at most one sign-in. `stopped` is a failure only the operator can fix: nothing dials again until a window connects (`hide connect`) or a screen's `core_link` event {action: `retry`}. `disconnected` is the operator's own end of the link: a screen's `core_link` event {action: `disconnect`} ends it from that machine's node daemon, which records it so a restart keeps it, and {action: `reconnect`} restores it; the node takes that event even while it holds the screen, and answers a change it could not make with an error frame whose payload is {kind: `core_link`, reason: `not_changed`}. Once the core draws a node's screen, the node's daemon sends one more before the core's snapshot, `phase` `live` with `split_failed`: why this machine was not made a Hide of its own, paired with its core's machine, on this connection (`split_not_reached`, `split_refused`, `split_not_connected` or `split_not_saved`), else null; a screen's {action: `retry`} then ends the link and tries once more. browser_comment answers a window's `browser_comment` event, which turns Comment mode on a browser View on or off: {workspace, display_id, on, reason} names the View in its checkout, since display ids repeat across checkouts, and on: false says the mode ended, with `reason` null when the operator ended it, or why it could not start or went on (`display_busy`, `comment_limit`, `comment_unavailable_here`, or the page's lease failure); while it is on, a frame with `pick` {id, anchor, at} is a place the operator picked in the page, whose screenshot hided holds, one with `open` {id, at} a pin they pressed, `at` being where it shows as fractions of the page's viewport, and one with `dropped` true says the page navigated, to another document or within the same one, and the held pick is gone; the window writes the note itself and adds it with a `browser_comment` event carrying `add` {pick, note}; only this machine's own window (a desktop or web window whose connection its token proved, never a pane's scoped connection) may send it, and only a window, this machine's or another machine's view of it, `view_comment` and `view_feedback_send`. A `file_bytes` read that succeeds is answered with one or more binary frames on the same socket, not a text frame (see fileBytes). window_call reaches every window of the core's machine after a `hide <path>` brought a project in front (see projectOpen), its payload {device_id, path, checkout_id} naming that project's checkout, `checkout_id` null while a device's new project is not listed yet: a desktop window comes forward, and every window shows that project once the core has it in front; or after a `desk_thread_call` `send` with `open` was taken, its payload {desk_thread: {thread, bot}}: a window that opens bot rooms comes forward on that thread, and the small window of Ask with a hotkey, which opens none, does nothing. pairing is the pairings under way between this machine and another Hide (see pairingView), sent first and on every change to this machine's own windows only, never to a phone or to another machine's view of this one, so a screen without it offers no pairing; pairing_result answers one `pairing_*` event to the window that sent it (see pairingResult). refused answers, to that connection alone, an event it may not send or a kind no one classified (see refused): every client event kind declares which connections may send it (`hided/src/server/event_class.rs`), another machine's view of this one sends only the kinds that work a screen, the core never sees a refused event and no screen's `status.last_error` names it; the page ignores the frame and the daemon logs an `event.refused` diagnostic. viewer {key} is sent once, as it opens, to a view another machine shows of this one and to no other screen (see viewerFrame): the key of the machine whose view it is, by which its Settings find that machine's copy of its settings (`status.settings_copy`) and whether it may copy (`navigator.peers[].settings_copy`). voice_model, voice_phrase, voice_utterance_end, voice_final and voice_error carry dictation: speech a window records goes to this machine's daemon and comes back as text, phrase by phrase (see voice).",
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "payload"],
       "properties": {
-        "type": { "type": "string", "enum": ["daemon", "snapshot", "delta", "terminal", "error", "directory_list", "directory_unavailable", "path_refused", "project_target", "file_bytes_error", "directory_changed", "file_changed", "file_index_result", "file_index_all_result", "pane_ask", "pane_choice_result", "attachment_refused", "thread_input_result", "open_external_result", "clone_target", "home_folder_list", "importable_projects", "core_link", "agent_notice", "browser_comment", "window_call", "clipboard", "automation_result", "desk_thread_result", "access_result", "guest_pane_close_result", "viewer", "pairing", "pairing_result", "refused"] },
+        "type": { "type": "string", "enum": ["daemon", "snapshot", "delta", "terminal", "error", "directory_list", "directory_unavailable", "path_refused", "project_target", "file_bytes_error", "directory_changed", "file_changed", "file_index_result", "file_index_all_result", "pane_ask", "pane_choice_result", "attachment_refused", "thread_input_result", "open_external_result", "clone_target", "home_folder_list", "importable_projects", "core_link", "agent_notice", "browser_comment", "window_call", "clipboard", "automation_result", "desk_thread_result", "access_result", "guest_pane_close_result", "viewer", "pairing", "pairing_result", "refused", "voice_model", "voice_phrase", "voice_utterance_end", "voice_final", "voice_error"] },
         "payload": {
           "type": "object",
           "properties": {
             "rest_format": {
               "description": "Present only after snapshot_format negotiation. Each rest field replaces one semantic value; omissions retain, explicit null/empty values clear. Navigator, terminal and status merge their independently revisioned fields. Cursor zero/reset carries all fields.",
               "const": "semantic-rest-v1"
+            },
+            "rest_patch": {
+              "description": "The changed rows of navigator.workspaces, agents, devices and agent_scope and of status.remote, only on a connection that asked for them; rest beside it leaves those fields out. A snapshot, and the first delta after a reconnect, carry them whole in rest and no patch.",
+              "$ref": "#/$defs/restPatch"
             },
             "usage": {
               "description": "The independently revisioned top-level usage section in a snapshot or delta. Delta omission preserves the previous value; an empty nodes array clears it. A fresh snapshot, including a future-cursor reset, always carries the complete section. Usage-only changes do not resend rest.",
@@ -187,8 +203,48 @@
         "message": { "type": "string" }
       }
     },
+    "restPatch": {
+      "description": "What changed since the state this connection was last sent, whose revision is base. A client whose revision is another, or that lacks a row a step names, holds a state the patch does not follow: it applies none of it, forgets its revision and connects again for a whole snapshot.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base"],
+      "properties": {
+        "base": { "type": "integer", "minimum": 0 },
+        "navigator": { "type": "object", "additionalProperties": { "$ref": "#/$defs/restPatchStep" } },
+        "status": { "type": "object", "additionalProperties": { "$ref": "#/$defs/restPatchStep" } }
+      }
+    },
+    "restPatchStep": {
+      "description": "One value's change. {to} replaces it, or adds it where it was not. {in, drop} changes an object: the named fields, then the ones that went. {key, rows, order} changes a list whose rows each carry their own id in the field key: the changed and new rows by id, and, only when rows came, went or moved, the whole list's ids in order. A row or field not named is unchanged.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["to"],
+          "properties": { "to": {} }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key"],
+          "properties": {
+            "key": { "type": "string" },
+            "rows": { "type": "object", "additionalProperties": { "$ref": "#/$defs/restPatchStep" } },
+            "order": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "in": { "type": "object", "additionalProperties": { "$ref": "#/$defs/restPatchStep" } },
+            "drop": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      ]
+    },
     "terminalFrame": {
-      "description": "Payload of a terminal frame: pane output from the screen-side hub (PRD core-host-node-terminal D-11, D-22), in the order the panes' nodes produced it. One sequence numbers every pane's chunks; terminal_sequence is the client's cursor after this frame, which it names as have_terminal_sequence, with terminal_epoch as have_terminal_epoch, when it reconnects; each daemon's hub has its own epoch, so a cursor resumes only on the hub that gave it. After a whole snapshot the client resets every terminal and is sent a terminal frame with no chunks that gives its new cursor. A pane whose output a client left unsent past 1 MiB, or that a resume cannot reach, sends that client nothing more until a full frame redraws it. Keys go the other way as the `key` event {pane_id or pending_request, bytes_base64, paste?}, where `paste: true` marks text the screen pasted, its line breaks carriage returns, which the pane's holder wraps in bracketed paste only when the program turned that mode on (the screen cannot know: the fragments it draws never carry the mode), and a view's grid as `terminal_viewport` {pane_id, cols, rows, new_view}; both reach the pane's node directly and never the core.",
+      "description": "Payload of a terminal frame: pane output from the screen-side hub (PRD core-host-node-terminal D-11, D-22), in the order the panes' nodes produced it. One sequence numbers every pane's chunks; terminal_sequence is the client's cursor after this frame, which it names as have_terminal_sequence, with terminal_epoch as have_terminal_epoch, when it reconnects; each daemon's hub has its own epoch, so a cursor resumes only on the hub that gave it. After a whole snapshot the client resets every terminal and is sent a terminal frame with no chunks that gives its new cursor. A pane whose output a client left unsent past 1 MiB, or that a resume cannot reach, sends that client nothing more until a full frame redraws it. Keys go the other way as the `key` event {pane_id or pending_request, bytes_base64, paste?}, where `paste: true` marks text the screen pasted, its line breaks carriage returns, which the pane's holder wraps in bracketed paste only when the program turned that mode on (the screen cannot know: the fragments it draws never carry the mode), a wheel as `terminal_scroll` {pane_id, direction, lines, column?, row?, modifiers?}, a pointer event as `terminal_mouse` {pane_id, action, button?, column, row, modifiers?, outside?}, and a view's grid as `terminal_viewport` {pane_id, cols, rows, new_view}; all reach the pane's node directly and never the core.",
       "type": "object",
       "additionalProperties": false,
       "required": ["chunks", "terminal_epoch", "terminal_sequence"],
@@ -1035,7 +1091,7 @@
       }
     },
     "guestPaneCloseResult": {
-      "description": "Payload of a guest_pane_close_result frame: whether the `guest_pane_close` with this `request_id` ended its pane, or the code it was refused with (`pane_unavailable` for a pane the daemon does not list, `node_unavailable` when the node that runs it could not be told, `guest_close_invalid` for a call it cannot read), which the window words.",
+      "description": "Payload of a guest_pane_close_result frame: whether the `guest_pane_close` with this `request_id` ended its pane, or the code it was refused with (`pane_unavailable` for a pane the daemon does not list, `node_unavailable` when the node that runs it did not say the pane ended, so it may still run, `guest_close_invalid` for a call it cannot read), which the window words.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],
@@ -1102,6 +1158,79 @@
         "state": { "description": "`desk_thread_state` in snapshot-wire-enums.json.", "type": "string", "enum": ["asking", "thinking", "waiting", "stopped", "working", "done"] }
       }
     },
+    "deskThreadPlace": {
+      "description": "The centre conversation and hotkey each have one row per bot. Outside posts are grouped by opener.id (connection), opener.from (program) or terminal.",
+      "enum": ["conversation", "hotkey", "connection", "program", "terminal"]
+    },
+    "deskThreadStart": {
+      "description": "A shortcut places the new message and opens its thread in one send. A draft names an existing message. Repeat the draft's intent to retrieve the same thread.",
+      "oneOf": [
+        { "const": "new" },
+        {
+          "type": "object", "additionalProperties": false, "required": ["conversation", "item"],
+          "properties": {
+            "conversation": { "type": "integer", "minimum": 1 },
+            "item": { "type": "integer", "minimum": 1 }
+          }
+        }
+      ]
+    },
+    "deskThreadOrigin": {
+      "type": "object", "additionalProperties": false,
+      "required": ["conversation", "item", "opened_by", "asked_in"],
+      "properties": {
+        "conversation": { "type": "integer", "minimum": 1 },
+        "item": { "type": "integer", "minimum": 1 },
+        "opened_by": { "enum": ["operator", "bot", "automation"] },
+        "asked_in": { "enum": ["conversation", "thread"] }
+      }
+    },
+    "deskThreadHeadFlags": {
+      "description": "is_start is true only when the opening post is the starting message. A bot author is identified independently of the agent that spoke.",
+      "type": "object",
+      "properties": {
+        "is_start": { "const": true },
+        "author": { "$ref": "#/$defs/deskThreadOpener" }
+      },
+      "additionalProperties": false
+    },
+    "deskThreadPageLinks": {
+      "description": "A conversation page includes the threads anchored to the returned items. On overflow threads_more is true and list supplies the rest. Refresh visible pages on bots[].rows_rev changes and keep the greater row.rev. The phone uses its own row and head file shapes. Letter and handed items optionally identify the other side by thread number.",
+      "type": "object",
+      "properties": {
+        "threads": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/deskThreadRowLabel" } },
+        "threads_more": { "const": true },
+        "start": {
+          "type": "object", "required": ["item", "author", "agent", "at_unix_ms", "text", "mentions", "attachments"],
+          "properties": {
+            "item": { "type": "integer", "minimum": 1 },
+            "author": { "$ref": "#/$defs/deskThreadOpener" },
+            "agent": { "type": ["string", "null"] },
+            "at_unix_ms": { "type": "integer" },
+            "text": { "type": "string" },
+            "mentions": { "type": "array" },
+            "attachments": { "type": "array" }
+          }
+        }
+      }
+    },
+    "deskBotConversation": {
+      "description": "On desk_threads.bots the conversation is its row, on the phone number and rev, with its phone row as row while the frame has room for it. Null until the first message, absent on older hosts. The conversation never enters the post list.",
+      "type": "object", "required": ["number", "rev"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "rev": { "type": "integer", "minimum": 0 },
+        "row": { "type": "object" }
+      }
+    },
+    "windowThread": {
+      "description": "A window reports both visible places together. Null or absent conversation while the room is covered or in the background.",
+      "type": "object", "additionalProperties": false, "required": ["thread"],
+      "properties": {
+        "thread": { "type": ["integer", "null"], "minimum": 1 },
+        "conversation": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
     "deskThreadRowLabel": {
       "description": "The fields of a `desk_threads` row (`DeskThreadRow` in `hide-core/src/model/desk.rs`) that name the thread and say what its turn does now (PRD bot-thread-analysis D-05 to D-07); the row's other fields are outside this contract. The phone's row (`PhoneThreadRow`) carries the same `title` and `working_line`.",
       "type": "object",
@@ -1111,6 +1240,8 @@
         "title": { "description": "Hide AI's short title, the goal of its conversation as a session's title is, renamed when its flow changes; its first post's first line (at most 120 characters) before Hide AI named it, while Hide AI is off, and for an automation's thread, which its name and day title.", "type": "string" },
         "text": { "description": "Its first post, cut at 400 bytes, chips read as their names: the title's hover shows it and the searches match it.", "type": "string" },
         "text_cut": { "type": "boolean" },
+        "source": { "$ref": "#/$defs/deskThreadPlace" },
+        "origin": { "$ref": "#/$defs/deskThreadOrigin" },
         "working_line": { "description": "Hide AI's line for the turn its bot runs now, its turn start's as a session's working line is; absent before that line came, once the turn ended, and with Hide AI off.", "type": "string", "minLength": 1 }
       }
     },
@@ -1242,8 +1373,9 @@
       "description": "The opener of a bot thread and the author of posts, queued replies and answers. An absent author is the operator. A local program is optional attribution on that same operator.",
       "oneOf": [
         { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "operator" }, "from": { "type": "string" } } },
-        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name", "day"], "properties": { "kind": { "const": "automation" }, "id": { "type": "string" }, "name": { "type": "string" }, "day": { "type": "string" } } },
-        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name"], "properties": { "kind": { "const": "connection" }, "id": { "type": "string" }, "name": { "type": "string" } } }
+        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name", "day"], "properties": { "kind": { "const": "automation" }, "id": { "type": "string" }, "name": { "type": "string" }, "day": { "type": "string", "description": "The day its run wrote (`MM-DD`); empty on the first post of an automation's one thread, which is titled by the automation's name (ADR 0070)." }, "run": { "description": "The run whose message this is in the automation's one thread, and how it ended as its agent reported (`hide automation report`); no `outcome` once a reply follows is a run that ended without reporting, which counts as found. Absent on a post from before one thread per automation.", "type": "object", "additionalProperties": false, "required": ["number"], "properties": { "number": { "type": "integer", "minimum": 0 }, "outcome": { "enum": ["found", "nothing", "unchecked", "done"] }, "note": { "type": "string" } } } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name"], "properties": { "kind": { "const": "connection" }, "id": { "type": "string" }, "name": { "type": "string" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name"], "properties": { "kind": { "const": "bot" }, "id": { "type": "string" }, "name": { "type": "string" } } }
       ]
     },
     "accessMode": {
@@ -1641,7 +1773,7 @@
       }
     },
     "deskThreadCall": {
-      "description": "A client `desk_thread_call` event is a call on Hide Bot's threads whose answer the window waits for (PRD hide-bot-threads D-02, B15, B24, B46). `call` holds exactly one of: `send` {thread?, bot?, text, mentions, stages, kept, again?, ask?, way?, intent?, source?, context?, open?}, a post without `thread` and a reply with it, `source` (`hotkey`) a message to the bot's one conversation from that place, which the first one makes and every later one joins, refused `invalid_request` with `thread`, `context` what its agent alone reads after the words (at most 131072 bytes, `message_size` past it), never drawn in the conversation, and `open` a send whose taking brings this machine's windows forward on its thread (a `window_call` {desk_thread: {thread, bot}}, mission-156), `stages` the staged uploads hided commits only after the core admitted the message and `kept` the paths of files a cancelled post gave back, `ask` the question card a reply answers and `way` how (`choice`, a choice pressed, or `direct`, words of the operator's own even when they spell a choice; a window that sends none is read by the words), `intent` a post's key from its window, at most 128 bytes, so a post sent again before or after a restart answers the thread the first one made (PRD Hide Bot 2 B52); `open` {thread}, a thread named to open with nothing sent (the small window's ⌘Enter on an empty box and its presses, mission-156): the core refuses a gone one `thread_not_found` and moves its bot's kept side to it, answered {thread}, and hided then brings this machine's windows forward on it as after a `send` with `open`; `read` {thread or pane, before?, through?}, a page of a thread, by its number or by a pane one of its sessions runs in, `before` an item id, `through` an item id the page reaches back to whatever its bounds (a find's hit, refused `item_not_found` when the thread holds no such item before `before`); `list` {before, bot?, through?}, the threads older than that number, one bot's alone when it names one, back at least to the thread `through` names; `cancel` {thread}, a post that still waits for a seat taken back; `stop` {thread}, ■ on the thread's turn under way: it stops with its cards and the messages waiting behind it pause, and when the agent had written nothing, made no call, opened no file and asked no card, the operator's message that began the turn comes back to the window that pressed it, its files held for ten minutes as a taken-back post's, while the message stays in the thread as sent; a second ■ before the turn ends gives nothing more (mission-135); `delete` {thread}, a thread deleted for good from its row's right-click: it leaves every list at once with its seat and its conversation, the sessions it started run on as the operator's own and its bot and that bot's Memory stay, a deleted bot's thread refused `thread_not_found`; hided answers it once the index without its line and the removal of its file are on disk, `desk_thread_unsaved` when one failed or took past ten seconds, and the same delete asked again, its line gone or not, writes both again and answers as the first would have, while a number no thread took is refused `thread_not_found` before anything is written; `gone` {threads}, at most 100 numbers, which of them have no thread now, each once, by which a window checks after a sweep the chips of the replies it holds, older ones the core no longer keeps too; `bot_create` {name, look?, photo?, agent?, model?, effort?, project?, words?, memory?, intent?} and `bot_edit` {id, and any of those but `intent`}, a bot of Hide Bot made or changed (PRD Hide Bot 2 B4, B6, B8, B9, B25, B26), `model` and `effort` at most 128 bytes each and `intent` the make's key, so a make sent again answers the bot it made; changed settings or picture take a new key. hided checks the create settings before committing its staged picture. `photo` the stage of a picture hided commits as the bot's face, a `null` `look`, `agent`, `model`, `effort` or `project` clearing it; `bot_delete` {id}, a made bot deleted with its threads, Memory, folder and picture (B28): it leaves every list and takes no message at once, and its threads, Memory, folder, picture and record go in that order as the disk takes each, a stop between them finished by the next start. A window sends `list.bot`, the bot calls, and `send.bot`, `send.ask`, `send.way` and `send.intent` only when the snapshot carries `desk.bots`, since older cores can refuse the new fields. A `send` names its bot with `bot`, none being the default bot `hide`. A window never sends `files`, `check`, `staged` or `photo_file`, which hided writes itself (`hide_core::DeskThreadCall`). hided asks the core on a blocking task and answers this window alone with a desk_thread_result frame under the same `request_id`; a call it cannot read is answered `desk_thread_call_invalid` without asking the core.",
+      "description": "A client `desk_thread_call` event is a call on Hide Bot's threads whose answer the window waits for (PRD hide-bot-threads D-02, B15, B24, B46). `call` holds exactly one of: `send` {thread?, bot?, text, mentions, stages, kept, again?, ask?, way?, intent?, source?, start?, continue_with?, context?, picked?, open?, spoken?}, a post without `thread` and a reply with it, `start` (deskThreadStart) opens a thread from a message and an older unqualified post acts as start=new. With source=conversation or a thread reply, continue_with selects a ready agent for that thread alone only when blocked. Replies while blocked wait for that choice or the existing agent to return. An empty text resumes the waiting message once per intent, otherwise the supplied text follows it. `source` (`hotkey` or `conversation`) sends a message to the bot's one conversation from that place, which the first one makes and every later one joins, refused `invalid_request` with `thread`, `context` what its agent alone reads after the words (at most 131072 bytes, `message_size` past it), never drawn in the conversation, and `open` a send whose taking brings this machine's windows forward on its thread (a `window_call` {desk_thread: {thread, bot}}, mission-156), `stages` the staged uploads hided commits only after the core admitted the message and `kept` the paths of files a cancelled post gave back, `ask` the question card a reply answers and `way` how (`choice`, a choice pressed, or `direct`, words of the operator's own even when they spell a choice; a window that sends none is read by the words), `intent` a post's key from its window, at most 128 bytes, so a post sent again before or after a restart answers the thread the first one made (PRD Hide Bot 2 B52); `open` {thread}, a thread named to open with nothing sent (the small window's ⌘Enter on an empty box and its presses, mission-156): the core refuses a gone one `thread_not_found` and moves its bot's kept side to it, answered {thread}, and hided then brings this machine's windows forward on it as after a `send` with `open`; `read` {thread or pane, before?, through?}, a page of a thread, by its number or by a pane one of its sessions runs in, `before` an item id, `through` an item id the page reaches back to whatever its bounds (a find's hit, refused `item_not_found` when the thread holds no such item before `before`); `list` {before, bot?, through?}, the threads older than that number, one bot's alone when it names one, back at least to the thread `through` names; `cancel` {thread}, a post that still waits for a seat taken back; `stop` {thread}, ■ on the thread's turn under way: it stops with its cards and the messages waiting behind it pause, and when the agent had written nothing, made no call, opened no file and asked no card, the operator's message that began the turn comes back to the window that pressed it, its files held for ten minutes as a taken-back post's, while the message stays in the thread as sent; a second ■ before the turn ends gives nothing more (mission-135); `delete` {thread}, a thread deleted for good from its row's right-click: it leaves every list at once with its seat and its conversation, the sessions it started run on as the operator's own and its bot and that bot's Memory stay, a deleted bot's thread refused `thread_not_found`; hided answers it once the index without its line and the removal of its file are on disk, `desk_thread_unsaved` when one failed or took past ten seconds, and the same delete asked again, its line gone or not, writes both again and answers as the first would have, while a number no thread took is refused `thread_not_found` before anything is written; `gone` {threads}, at most 100 numbers, which of them have no thread now, each once, by which a window checks after a sweep the chips of the replies it holds, older ones the core no longer keeps too; `bot_create` {name, look?, photo?, agent?, model?, effort?, project?, words?, answer_style?, memory?, intent?} and `bot_edit` {id, and any of those but `intent`}, a bot of Hide Bot made or changed (PRD Hide Bot 2 B4, B6, B8, B9, B25, B26), `model` and `effort` at most 128 bytes each and `intent` the make's key, so a make sent again answers the bot it made; changed settings or picture take a new key. hided checks the create settings before committing its staged picture. `photo` the stage of a picture hided commits as the bot's face, a `null` `look`, `agent`, `model`, `effort` or `project` clearing it; `bot_delete` {id}, a made bot deleted with its threads, Memory, folder and picture (B28): it leaves every list and takes no message at once, and its threads, Memory, folder, picture and record go in that order as the disk takes each, a stop between them finished by the next start. `spoken` true says the words were spoken in talk mode and sent as the operator stopped: the message keeps it while it waits (`queued[].spoken`) and on its post (a `user` item's `spoken`, absent when typed), and every screen that draws the conversation marks it with 🎤 (docs/ui-behavior/voice-input.md, Talk mode). A window sends `list.bot`, the bot calls, and `send.bot`, `send.ask`, `send.way` and `send.intent` only when the snapshot carries `desk.bots`, and `send.spoken` only when it carries `desk.spoken_posts`, since older cores can refuse the new fields. A `send` names its bot with `bot`, none being the default bot `hide`. A window never sends `files`, `check`, `staged` or `photo_file`, which hided writes itself (`hide_core::DeskThreadCall`). hided asks the core on a blocking task and answers this window alone with a desk_thread_result frame under the same `request_id`; a call it cannot read is answered `desk_thread_call_invalid` without asking the core.",
       "type": "object",
       "required": ["request_id", "call"],
       "properties": {
@@ -1666,6 +1798,27 @@
                 "bot": { "type": ["string", "null"] },
                 "ask": { "type": "integer", "minimum": 0 },
                 "way": { "enum": ["choice", "direct"] },
+                "source": { "enum": ["conversation", "hotkey"] },
+                "start": { "$ref": "#/$defs/deskThreadStart" },
+                "continue_with": { "type": "string" },
+                "open": { "type": "boolean" },
+                "new_conversation": { "type": "boolean" },
+                "spoken": { "type": "boolean" },
+                "context": { "type": "string" },
+                "picked": {
+                  "type": "object", "additionalProperties": false, "required": ["app", "pid", "window_id", "title"],
+                  "properties": {
+                    "app": { "type": "string" }, "pid": { "type": "integer" },
+                    "window_id": { "type": "string" }, "title": { "type": "string" }
+                  }
+                },
+                "pick": {
+                  "type": "object", "additionalProperties": false,
+                  "properties": {
+                    "agent": { "type": ["string", "null"] }, "model": { "type": ["string", "null"] },
+                    "effort": { "type": ["string", "null"] }, "profile": { "type": ["string", "null"] }
+                  }
+                },
                 "intent": { "type": "string", "maxLength": 128 }
               }
             },
@@ -1689,6 +1842,8 @@
                 "through": { "type": "integer", "minimum": 1 }
               }
             },
+            "threads": { "$ref": "#/$defs/deskThreadsRead" },
+            "threads_stop": { "$ref": "#/$defs/deskThreadsSearch" },
             "cancel": {
               "type": "object",
               "additionalProperties": false,
@@ -1701,11 +1856,38 @@
               "required": ["thread"],
               "properties": { "thread": { "type": "integer", "minimum": 1 } }
             },
+            "stop_taken": {
+              "description": "The words ■ gave back (`stop`'s `back`) stand in the window's box, so message `item` leaves the thread once its turn ends with nothing done; without it the message stays, with its end line. Said twice it changes nothing.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["thread", "item"],
+              "properties": { "thread": { "type": "integer", "minimum": 1 }, "item": { "type": "integer", "minimum": 1 } }
+            },
             "delete": {
               "type": "object",
               "additionalProperties": false,
               "required": ["thread"],
               "properties": { "thread": { "type": "integer", "minimum": 1 } }
+            },
+            "deliver": {
+              "description": "`지금 전달` on waiting message `id` (with-hide/hide#4185): the turn that runs reads it without ending. Sent only for a message whose page says `deliverable`; refused `desk_not_deliverable` when the turn ended or the message left meanwhile, the message waiting as before.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["thread", "id"],
+              "properties": { "thread": { "type": "integer", "minimum": 1 }, "id": { "type": "integer", "minimum": 1 } }
+            },
+            "retry": {
+              "description": "`다시 시도` on a thread, on its line, its notice or its check (`desk_threads.bots[].checks`): its last message goes again with its files as whoever wrote it, an automation's run runs again, and a thread whose process ended sends the message it was cut in, then what waited. `since`, the check's `since_unix_ms`, names the stop, and pressed again after it went it sends nothing.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["thread"],
+              "properties": { "thread": { "type": "integer", "minimum": 1 }, "since": { "type": "integer", "minimum": 0 } }
+            },
+            "topic": {
+              "description": "`새 주제로 시작` in a bot's room (mission-163): its next message starts a new topic; no bot is the default one.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "bot": { "type": "string" } }
             },
             "gone": {
               "type": "object",
@@ -1737,6 +1919,80 @@
         }
       }
     },
+    "deskThreadSpot": {
+      "description": "A place in a bot's threads by when each last moved. A read goes on after it; with `part`, a find goes on inside that same thread.",
+      "type": "object", "additionalProperties": false, "required": ["at_unix_ms", "thread"],
+      "properties": {
+        "at_unix_ms": { "type": "integer", "minimum": 0 },
+        "thread": { "type": "integer", "minimum": 1 },
+        "part": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "deskThreadsRead": {
+      "description": "One bot's threads, the one that moved last first, at most 50 a page. `place` is `room` (every thread started in Hide, the default), `outside` (those a connection, a program or a terminal wrote) or `all` (the 스레드 tab: every one, the hotkey's conversations among them); the room's lasting conversation stands in `desk_threads.bots[].conversation`, never here, and the hotkey's in `desk_threads.sources`, here only for `all`. `filter` keeps one project's threads or those of none, and `opened` those opened in one way: `room` (by the operator or the bot), `automation`, `outside`, or one `place` outside as `deskOutsidePlace` names it. `ongoing` keeps only the threads in 내 차례, 읽을 것 or 작업 중 (`true`) or only the others (`false`). `find` finds words in a title, a first post, the line under a title or anything written in a thread, in either case, or a number (`#12` finds 12 and 120). `from` is the `next` of the page before. A thread that moves can stand ahead of every `from`, so a list catches up with `since`, the `rev` of a page it read before: only the threads that changed after it. `unread` keeps those of `desk_threads.reads`. `search` names the list that asks and its turn: its next read, or a `threads_stop` of that turn, ends what it still has reading, answered `desk_threads_stopped`. A core that takes this call sends `desk_threads.bots[].listed`.",
+      "type": "object", "additionalProperties": false, "required": ["bot"],
+      "properties": {
+        "bot": { "type": "string" },
+        "place": { "enum": ["room", "outside", "all"] },
+        "filter": { "oneOf": [
+          { "type": "null" },
+          { "type": "object", "additionalProperties": false, "required": ["kind", "id"], "properties": { "kind": { "const": "project" }, "id": { "type": "string" } } },
+          { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "no_project" } } }
+        ] },
+        "opened": { "oneOf": [
+          { "type": "null" },
+          { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "enum": ["room", "automation", "outside"] } } },
+          { "type": "object", "additionalProperties": false, "required": ["kind", "place"], "properties": { "kind": { "const": "place" }, "place": { "enum": ["hotkey", "connection", "program", "terminal"] }, "id": { "type": "string" }, "name": { "type": "string" } } }
+        ] },
+        "find": { "type": ["string", "null"] },
+        "from": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/deskThreadSpot" }] },
+        "since": { "type": ["integer", "null"], "minimum": 0 },
+        "unread": { "type": "boolean" },
+        "ongoing": { "type": ["boolean", "null"] },
+        "search": { "$ref": "#/$defs/deskThreadsSearch" }
+      }
+    },
+    "deskThreadsSearch": {
+      "description": "One turn of one list on one screen: `list` is a name no other list has, and `turn` grows each time it is asked for something else. Calls are answered side by side, so a later one can come first: a turn that ended or was passed never reads again, and a stop never reaches a later turn. The lists a socket named end with it.",
+      "type": "object", "additionalProperties": false, "required": ["list", "turn"],
+      "properties": {
+        "list": { "type": "string", "maxLength": 64 },
+        "turn": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "deskThreadHit": {
+      "description": "Where the words of a find stand in a thread when that is neither its title nor its number: the message to open it at (absent for a first post from before its item was kept) and the line as it was written, cut around the words.",
+      "type": "object", "additionalProperties": false, "required": ["thread", "text"],
+      "properties": {
+        "thread": { "type": "integer", "minimum": 1 },
+        "item": { "type": "integer", "minimum": 0 },
+        "text": { "type": "string" }
+      }
+    },
+    "deskThreadsPage": {
+      "description": "The answer to `threads`. `rows` are `desk_threads` rows (`DeskThreadRow`). A find reads a bounded part of the record at a time, so a page can hold few rows or none and still name a `next`, the place to go on from; null once every thread was read. `rev` is how far the threads had changed when this was answered, counted anew by each core that starts, `unreadable` the threads a find could not read whole and found nothing in, so the words may still be there, and `total` how many threads the read takes, its words aside, absent for a find.",
+      "type": "object", "additionalProperties": false, "required": ["rows", "hits", "next", "rev", "unreadable"],
+      "properties": {
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/deskThreadRowLabel" } },
+        "hits": { "type": "array", "items": { "$ref": "#/$defs/deskThreadHit" } },
+        "next": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/deskThreadSpot" }] },
+        "rev": { "type": "integer", "minimum": 0 },
+        "unreadable": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+        "total": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "deskOutsidePlace": {
+      "description": "One place a bot's talk from outside came from (`desk_threads.bots[].outside`, the hotkey first, then the one that moved last first, at most 32 with `outside_more` counting the rest, the quietest, never a connection that stands; their threads are still read by `threads`): `id` is a connection's, the one its threads' `opener` names, and `name` a connection's or a program's. A connection that was cut stays while it has a thread. `last_words` is its newest thread's title.",
+      "type": "object", "additionalProperties": false, "required": ["place", "threads", "last_at_unix_ms"],
+      "properties": {
+        "place": { "$ref": "#/$defs/deskThreadPlace" },
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "threads": { "type": "integer", "minimum": 1 },
+        "last_at_unix_ms": { "type": "integer", "minimum": 0 },
+        "last_words": { "type": "string", "description": "The title of the newest thread that came from this place, which 개요's row shows under its name (mission-168, frame 17); absent from a core before it." }
+      }
+    },
     "deskBotSettings": {
       "type": "object",
       "properties": {
@@ -1759,7 +2015,7 @@
       }
     },
     "deskThreadResult": {
-      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `cancel`: {text, mentions, kept}; `stop`: {back}, the message ■ gave back as {text, mentions, kept}, null when it gave none or no turn ran; `delete`: {thread}; `gone`: {gone}, the numbers asked that have no thread, ascending; `bot_create` and `bot_edit`: {bot}; `bot_delete`: {bot}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, `desk_bot_name_empty`, `desk_bot_name_long`, `desk_bots_full`, `desk_bot_default`, `desk_bot_unknown`, `desk_bot_words_long`, `desk_bot_photo_size`, `desk_bot_photo_type`, `desk_bot_project_unknown`, `desk_bots_unreadable`, `desk_bot_value_long`, `desk_bots_large`, `desk_thread_unsaved`, `agent_not_offered`, `invalid_request`, ...), which the window words; on a refusal the box keeps its words and files. A send refused after hided committed its staged files (another window's message filled the line between the core's check and the send) carries `kept`, those files as a taken-back post's {name, bytes, path}: they are held for the box for ten minutes and sent again as `kept` paths, since their stages are gone.",
+      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `threads`: deskThreadsPage; `threads_stop`: {}; `cancel`: {text, mentions, kept}; `stop`: {back, item, thread_leaves}, `back` the message ■ gave back as {text, mentions, kept}, null when it gave none or no turn ran, `item` its number, which `stop_taken` names, `thread_leaves` true when the thread holds only that message and leaves with it, both absent otherwise; `stop_taken`: {thread}; `delete`: {thread}; `topic`: {thread}, the room; `deliver`: {thread}; `gone`: {gone}, the numbers asked that have no thread, ascending; `bot_create` and `bot_edit`: {bot}; `bot_delete`: {bot}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `desk_not_deliverable`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, `desk_bot_name_empty`, `desk_bot_name_long`, `desk_bots_full`, `desk_bot_default`, `desk_bot_unknown`, `desk_bot_words_long`, `desk_bot_photo_size`, `desk_bot_photo_type`, `desk_bot_project_unknown`, `desk_bots_unreadable`, `desk_bot_value_long`, `desk_bots_large`, `desk_conversation_unreadable` (restore that conversation and restart), `desk_thread_unsaved`, `agent_not_offered`, `invalid_request`, ...), which the window words; on a refusal the box keeps its words and files. A send refused after hided committed its staged files (another window's message filled the line between the core's check and the send) carries `kept`, those files as a taken-back post's {name, bytes, path}: they are held for the box for ten minutes and sent again as `kept` paths, since their stages are gone.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],
@@ -1975,7 +2231,7 @@
         "device_id": { "type": "string" },
         "root": { "type": "string" },
         "outside": {
-          "description": "In place of a path, the View of an image, a PDF or a text file outside every checkout that an agent of this machine opened, which only another machine's view of this one asks for and which is read whole through the desktop window that granted it, at most `max_read_bytes` of contracts/outside-reads.json; `path` is then empty, and any other connection, a View the core names to no screen (a closed tab, a file the operator clicked, a video, an HTML page, an old load) and a view that ended are answered `view_unavailable` (docs/browser-displays/other-computer.md, Its outside files).",
+          "description": "In place of a path, the View of an image, a PDF or a text file outside every checkout that an agent of this machine opened, which only another machine's view of this one asks for and which is read whole on this machine by its grant, at most `max_read_bytes` of contracts/outside-reads.json; `path` is then empty, and any other connection, a View the core names to no screen (a closed tab, a file the operator clicked, a video, an HTML page, an old load) and a view that ended are answered `view_unavailable` (docs/browser-displays/other-computer.md, Its outside files).",
           "type": "object",
           "additionalProperties": false,
           "required": ["device_id", "checkout_path", "display_id", "load"],
@@ -2082,6 +2338,94 @@
       "required": ["key"],
       "properties": {
         "key": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "voice": {
+      "description": "Dictation (`hide-voice`, `hided/src/voice.rs`): a window records the microphone and streams it to the daemon of its own machine, which transcribes it with Whisper on this machine and sends the text back phrase by phrase. Audio never leaves the machine and is dropped once transcribed, never written to disk. The client events are `voice_model_read` {} (answered with a voice_model frame, and from then on every change of the model's state reaches that connection), `voice_model_warm` {} (asks this machine's engine to load the model ahead of a press when it is downloaded on disk and not yet loaded, or restarts its 45-minute idle clock when already loaded; repeated calls converge to one load, a session started during the load joins it without a second load, and when the model is missing, downloading, failed or the processor is unsupported it does nothing and sends no error), `voice_model_download` {} (fetches the model when it is missing or failed; a download under way or a model present changes nothing; its progress comes as voice_model frames), `voice_model_download_cancel` {} (stops a download under way: what arrived is kept for the next download to resume from, and the model reads `missing` once it stopped; a download asked for again before it stopped goes on), `voice_start` (see voiceStart), `voice_stop` and `voice_cancel` (see voiceSession). Audio goes as binary frames framed like an attachment's: a 4-byte big-endian header length, the header JSON (see voiceAudioHeader), then 16 kHz mono signed 16-bit little-endian samples, an even number of bytes, at most 64 KiB in one frame. One session runs per machine at a time, whichever window started it; it belongs to the connection that started it, and that connection's close cancels it. The daemon splits the speech where it pauses: each phrase is transcribed as soon as its pause is heard and sent as voice_phrase; a longer silence after speech is sent as voice_utterance_end once the phrase before it was sent; `voice_stop` transcribes what is left and ends the session with voice_final, the phrases joined; `voice_cancel` ends it with nothing more sent, a phrase already read but not yet sent included, and so does it after a `voice_stop`, before the final. A session stops listening after two minutes of audio and ends with voice_final whose `capped` is true; one that runs two and a half minutes by the clock ends the same way, and one that gets no audio for 15 seconds ends with voice_error `audio_stalled`, so a window that stopped sending never holds the machine's one session. On a processor the engine cannot run on, `voice_model_read` and `voice_model_download` are answered with voice_error `cpu_unsupported` instead, and nothing is downloaded. A failure is a voice_error. Only a window of this machine sends these kinds: another machine's view of this one is refused, and the daemon of the machine that shows that view serves them on its own, so the computer whose window has the microphone is the one that transcribes.",
+      "type": "object"
+    },
+    "voiceStart": {
+      "description": "Payload of a `voice_start` event: the session id the window chose, which every later frame of this session names, and the language spoken, an ISO 639-1 code such as `ko` or `en`, or null to have each phrase's language detected.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session"],
+      "properties": {
+        "session": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "language": { "type": ["string", "null"], "pattern": "^[a-z]{2,3}$" }
+      }
+    },
+    "voiceSession": {
+      "description": "Payload of a `voice_stop` or `voice_cancel` event: the session it ends. One naming a session this connection does not hold is answered with voice_error `unknown_session`, except the session that just ended, whose late stop or cancel changes nothing. A window may start a new session under an id it used before; the daemon tells the two apart itself, and nothing of the earlier one reaches the later.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session"],
+      "properties": {
+        "session": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "voiceAudioHeader": {
+      "description": "Header of a binary audio frame of a session (see voice). Audio for the session that just ended, sent before the window read its voice_final, is dropped.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "session"],
+      "properties": {
+        "type": { "const": "voice_audio" },
+        "session": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "voiceModel": {
+      "description": "Payload of a voice_model frame: where the speech model stands on this machine. `missing` until it is downloaded, `downloading` with `percent` while it is fetched, `ready` once its file is whole and its SHA-256 matched, `loading` while a warm-up or session loads the model into memory (after the daemon started or after 45 idle minutes; a session started meanwhile takes its audio all the while and joins the load), then `ready` again, `failed` with `reason` when a download stopped: `network` (nothing arrived, or the server refused; what arrived is kept and the next download resumes from it), `checksum` (the file was not the pinned model; it was removed), `disk` (the file could not be written). `size_bytes` is the model's whole size.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "percent", "reason", "size_bytes"],
+      "properties": {
+        "state": { "type": "string", "enum": ["missing", "downloading", "ready", "loading", "failed"] },
+        "percent": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "reason": { "type": ["string", "null"], "enum": ["network", "checksum", "disk", null] },
+        "size_bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "voicePhrase": {
+      "description": "Payload of a voice_phrase frame: one phrase's text, `index` counting the session's phrases from 0. A pause with no words in it sends nothing. `start_ms` and `end_ms` are its audio's span, in milliseconds of the session's audio from the first sample the session took (from 300 ms before its first sound to 200 ms after its last): when it was said, however late the engine writes it down, which talk mode's echo test judges by. A daemon from before them sends neither, and its phrase is taken as said when it arrives.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session", "index", "text"],
+      "properties": {
+        "session": { "type": "string" },
+        "index": { "type": "integer", "minimum": 0 },
+        "text": { "type": "string", "minLength": 1 },
+        "start_ms": { "type": "integer", "minimum": 0 },
+        "end_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "voiceUtteranceEnd": {
+      "description": "Payload of a voice_utterance_end frame: the person stopped talking for a while after speech, so a window in talk mode may send what it has. The session goes on listening.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session"],
+      "properties": {
+        "session": { "type": "string" }
+      }
+    },
+    "voiceFinal": {
+      "description": "Payload of a voice_final frame, the last of a session that ended by `voice_stop` or at the two-minute cap: every phrase's text joined with a space, empty when nothing was said, and `capped` true when the cap ended it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session", "text", "capped"],
+      "properties": {
+        "session": { "type": "string" },
+        "text": { "type": "string" },
+        "capped": { "type": "boolean" }
+      }
+    },
+    "voiceError": {
+      "description": "Payload of a voice_error frame: why a voice event failed, none of it about the microphone, which is the window's. `busy` refuses a start while another session runs on this machine, or while this connection's own waits for its final; `model_missing` a start before the model is ready; `model_failed` a model that could not be loaded; `cpu_unsupported` a processor without the instructions the speech engine needs (AVX2, FMA and F16C on x86-64); `invalid_request` a payload or audio frame this contract does not allow; `unknown_session` a stop, cancel or audio frame naming no session of this connection; `transcribe_failed` a phrase the engine could not transcribe, or an engine that ended on a failure, which ends the session; `audio_stalled` a session that got no audio for 15 seconds, which it ends. `session` is null for an event that names none.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session", "reason"],
+      "properties": {
+        "session": { "type": ["string", "null"] },
+        "reason": { "type": "string", "enum": ["busy", "model_missing", "model_failed", "cpu_unsupported", "invalid_request", "unknown_session", "transcribe_failed", "audio_stalled"] }
       }
     },
     "health": {

@@ -41,6 +41,8 @@
 
 @theme inline {
   --color-background: var(--background);
+  --color-pane-canvas: var(--pane-canvas);
+  --color-pane-veil: var(--pane-veil);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -141,6 +143,8 @@
   --color-mission-stopped: var(--mission-stopped);
   --color-diff-added: var(--diff-added);
   --color-diff-removed: var(--diff-removed);
+  --color-diff-added-fill: var(--diff-added-fill);
+  --color-diff-removed-fill: var(--diff-removed-fill);
   --color-qr-foreground: var(--qr-foreground);
   --color-qr-background: var(--qr-background);
   --color-page-canvas: var(--page-canvas);
@@ -241,6 +245,7 @@
   --proposed-conversation-glyph: 16px;
   --opacity-subtle-fill: 0.08;
   --opacity-selected-fill: 0.09;
+  --opacity-dictated-fill: 0.22;
   --opacity-emphasis-fill: 0.16;
   --opacity-disabled: 0.45;
   --opacity-dimmed: 0.5;
@@ -262,6 +267,7 @@
   --size-rail-link-glyph: 10px;
   --size-rail-mark: 8px;
   --size-pane-header: 28px;
+  --size-pane-gap: 6px;
   --size-sidebar-min: 220px;
   --size-sidebar-ideal: 292px;
   --size-sidebar-max: 440px;
@@ -280,10 +286,9 @@
   --size-desk-shelf-list: 336px;
   --size-desk-queue-list: 108px;
   --size-desk-attach-thumb: 56px;
-  --size-bot-week-bars: 56px;
-  --size-bot-tile-min: 68px;
-  --size-bot-tile: 84px;
-  --size-bot-face-tile: 40px;
+  --size-bot-tile-min: 56px;
+  --size-bot-tile: 60px;
+  --size-bot-face-tile: 32px;
   --size-bot-face-phone: 56px;
   --size-bot-tile-phone-min: 76px;
   --size-desk-head-name: 200px;
@@ -417,6 +422,8 @@
   --size-mission-popover: 320px;
   --size-device-way-picture: 280px;
   --size-mission-edge: 1.5px;
+  --size-talk-orb: 84px;
+  --size-talk-orb-core: 52px;
   --size-chip-bar: 44px;
   --size-chip-track: 64px;
   --size-chip-track-h: 5px;
@@ -517,6 +524,8 @@
   --motion-row-arrive: 1.4;
   --motion-list-move: 0.5;
   --motion-ask-unfold: 0.18;
+  --motion-pane-veil: 0.14;
+  --motion-pane-arrive: 1.5;
   --motion-subagent-orbit: 9;
   --size-overview-projects-min: 960px;
   --size-overview-usage-content: 1120px;
@@ -549,6 +558,7 @@
 /* The palette: OKLCH ramps named by lightness. Semantic colors below draw from these; no class reaches them. */
 :root {
   --gray-0: #000000;
+  --gray-12: #050608;
   --gray-17: #0e0f12;
   --gray-20: #151619;
   --gray-23: #1c1d20;
@@ -567,9 +577,12 @@
   --gray-85: #cdced0;
   --gray-89: #d9dbdd;
   --gray-91: #e0e1e4;
+  --gray-94: #eaebee;
+  --gray-95: #edeef1;
   --gray-96-5: #f3f3f5;
   --gray-98: #f8f8fa;
   --gray-100: #ffffff;
+  --slate-14: #060a0e;
   --slate-20: #12171b;
   --slate-23: #191d22;
   --slate-26: #20252a;
@@ -587,6 +600,7 @@
   --slate-89: #d7dbe0;
   --slate-91: #dfe1e4;
   --slate-91-5: #e1e3e5;
+  --slate-94: #e9ebee;
   --slate-96: #f0f2f4;
   --slate-96-5: #f1f4f6;
   --slate-97: #f3f5f8;
@@ -608,6 +622,8 @@
 :root,
 .light {
   --background: var(--gray-100);
+  --pane-canvas: var(--gray-95);
+  --pane-veil: rgba(234, 235, 238, 0.42);
   --foreground: var(--gray-20);
   --card: var(--gray-96-5);
   --card-foreground: var(--foreground);
@@ -708,6 +724,8 @@
   --mission-stopped: var(--status-seen);
   --diff-added: var(--green-53);
   --diff-removed: var(--red-56);
+  --diff-added-fill: rgba(0, 129, 67, 0.15);
+  --diff-removed-fill: rgba(212, 33, 45, 0.15);
   --qr-foreground: #000000;
   --qr-background: #ffffff;
   --page-canvas: #ffffff;
@@ -748,6 +766,8 @@
 
 .dark {
   --background: var(--gray-17);
+  --pane-canvas: var(--gray-12);
+  --pane-veil: rgba(35, 36, 39, 0.45);
   --foreground: var(--gray-96-5);
   --card: var(--gray-23);
   --card-foreground: var(--foreground);
@@ -848,6 +868,8 @@
   --mission-stopped: var(--status-seen);
   --diff-added: var(--green-83);
   --diff-removed: var(--red-69);
+  --diff-added-fill: rgba(112, 227, 152, 0.15);
+  --diff-removed-fill: rgba(255, 92, 88, 0.15);
   --qr-foreground: #000000;
   --qr-background: #ffffff;
   --page-canvas: #ffffff;
@@ -891,6 +913,7 @@
 .palette-hide.light,
 .palette-hide .light {
   --background: var(--slate-98-5);
+  --pane-canvas: var(--slate-94);
   --foreground: var(--slate-20);
   --card: var(--slate-96-5);
   --popover: var(--gray-100);
@@ -919,6 +942,7 @@
 .palette-hide.dark,
 .palette-hide .dark {
   --background: var(--slate-20);
+  --pane-canvas: var(--slate-14);
   --foreground: var(--slate-96);
   --card: var(--slate-26);
   --popover: var(--slate-29);

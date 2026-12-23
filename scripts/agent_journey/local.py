@@ -230,13 +230,26 @@ def wrapper(directory, executable, operator, state, kind, home, sandbox, path, e
     return target
 
 
-def agy_onboarded(home):
-    """agy's first-run onboarding (a color scheme, then a security notice)
-    finished, the status it saves in `cache/onboarding.json`, as an account's
-    own agy keeps it once it has been used. In a HOME without it the
-    onboarding opens over the first prompt and can hold it, so the start
-    answers nothing (agy 1.5.18 writes it unfinished in a new HOME, and its
-    notice then took a signed-in journey's later input, 2026-11-28)."""
+def agy_used(home):
+    """What an account's own agy keeps in `home` once it has been used, made
+    before the candidate's kit first reads it and before agy first runs.
+
+    Its first-run onboarding (a color scheme, then a security notice)
+    finished, the status it saves in `cache/onboarding.json`. In a HOME
+    without it the onboarding opens over the first prompt and can hold it,
+    so the start answers nothing (agy 1.5.18 writes it unfinished in a new
+    HOME, and its notice then took a signed-in journey's later input,
+    2026-11-28).
+
+    Its settings folder, `~/.gemini/config`, which agy makes on its first
+    real run (not on `--version`) and the kit puts Hide's hook and skill in
+    only once it is there (`not_created_yet`). Without it the run depended
+    on the candidate's own first `agy -p /usage` usage read making it before
+    the first-run answer's kit pass: on 2026-12-20 the pass came first, the
+    hook stayed absent and the whole run timed out (#4221). agy 1.4.8's first
+    run keeps a hooks.json and a skill already in the folder and adds its own
+    files beside them (measured 2026-12-20)."""
+    private_directory(home / ".gemini/config")
     folder = home / ".gemini/antigravity-cli/cache"
     private_directory(folder)
     write_private(folder / "onboarding.json", json.dumps({
@@ -298,11 +311,10 @@ def omp_set_up(home):
 
 def agy_home(home, operator):
     """The daemon home a signed-in agy runs in (ROUTES), made before agy
-    first runs: its first-run onboarding finished, as the operator's own agy
-    keeps it, and HOME's `Library/Keychains`, where agy finds its sign-in
+    first runs: what the operator's own used agy keeps (agy_used), and HOME's `Library/Keychains`, where agy finds its sign-in
     (one keychain item), linked to the operator's, so the login stays the
     operator's own item, read and refreshed in place and never copied."""
-    agy_onboarded(home)
+    agy_used(home)
     keychains = home / "Library/Keychains"
     private_directory(keychains.parent)
     keychains.symlink_to(operator / "Library/Keychains", target_is_directory=True)

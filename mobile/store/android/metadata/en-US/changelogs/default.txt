@@ -1,6 +1,8 @@
-- A bot thread runs its own missions, and you answer their questions in the thread.
-- A mission across several repositories names the repository by each pull request.
-- A bot thread shows its title, what it is doing, its model, and the work it opened.
-- See the threads that need you, are unread or are working in one place.
-- After you send a reply, the scroll stays put and a line shows the bot is working.
-- Bold text next to Korean, Chinese or Japanese words shows correctly.
+- Open files, changed code and PDFs an agent opened, right on the phone.
+- See agent usage as rings, and each account's limits.
+- Stop a working bot, or pass it a waiting message with Send now.
+- Bots call other bots with @, even on another device.
+- Answer or put away a question above the message box.
+- The app opens on your last list; a short drop is a dot.
+- The in-app browser keeps the connection.
+- The list and keyboard stay put while the computer answers.

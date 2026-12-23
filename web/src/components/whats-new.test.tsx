@@ -21,6 +21,8 @@ const host = vi.hoisted(() => {
     kind: "electron",
     platform: "darwin",
     whatsNew: { onState: (listener: (state: unknown) => void) => { host.listener = listener; return () => undefined; }, save: (update: unknown) => host.save(update) },
+    // An app with Hide & Peek, so Settings lists Labs (`settingsGroups`).
+    askHotkey: { onStatus: (listener: (status: unknown) => void) => { listener({ on: false, chord: "⇧⌘Space", keys: { code: "Space", meta: true, shift: true }, custom: false, taken: null }); return () => undefined; } },
   };
   return host;
 });
@@ -92,6 +94,14 @@ it("offers Settings for a feature no chapter teaches, which closes the window an
   expect(windows()).toBe(0);
   expect(save).toHaveBeenCalledExactlyOnceWith({ shown: "1.2.11" });
   expect(useUiStore.getState()).toMatchObject({ overlay: "settings", settingsTab: "skills" });
+});
+
+it("offers Settings › Labs for a Labs feature in an app whose Settings lists Labs", async () => {
+  const { push } = await mount();
+  const peek = { ...entry("1.2.11", ["peek"]), highlights: [{ drawing: "hide-peek", chapter: null, settings: "labs", links: [], text: { en: { title: "peek", line: "peek line" } } }] };
+  await push({ feed: { versions: [peek, entry("1.2.10", ["ten"])] } });
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-whats-new-settings="labs"]')!.click());
+  expect(useUiStore.getState()).toMatchObject({ overlay: "settings", settingsTab: "labs" });
 });
 
 it("draws a feature's links in place of its chapter's button, each opening its address outside the app with the window kept open", async () => {

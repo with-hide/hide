@@ -11,11 +11,13 @@
 
 import path from "node:path";
 import { BrowserWindow, ipcMain, screen, type IpcMainEvent, type Rectangle } from "electron";
-import { MINI_CARD_CHANNEL, MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../../../channel";
+import { MINI_CARD_CHANNEL, MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_SMALL_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../../../channel";
+import type { HostMiniView } from "../physical/takeover";
 import type { MiniView } from "../../../../../web/src/ask/hostMini";
 import { readCardBox } from "../../../../../web/src/hostAsk";
 import { CardPointer } from "../cardPointer";
-import { miniBounds, miniOtherEdge, miniUnder, miniUrl } from "./placement";
+import { miniAbove, miniBounds, miniOtherEdge, miniUnder, miniUrl } from "./placement";
+import type { KeepBehind } from "../../keepBehind";
 import { loadFailureFields, type LogFields } from "../../log";
 
 type Log = { event(name: string, fields: LogFields): void };
@@ -25,26 +27,47 @@ export type MiniDeps = {
   language: () => string;
   distDir: string;
   log: Log;
+  /** On macOS a press on the mini (멈추기, 허락) never brings Hide in front (`keepBehind.ts`). */
+  keepBehind: KeepBehind;
   settle: (id: string, allow: boolean) => void;
   stop: () => void;
   expand: () => void;
-  /** The window or its page went while a request showed: the running step stops (review S8). */
+  /** What the mini pops out over instead of the system's corner: the desk Hide, or the small window beside it; null with neither. */
+  anchor: () => Rectangle | null;
+  /** `작은 창에서 보기`: the small window unfolds beside the desk Hide. */
+  small: () => void;
+  /** The window or its page went while a request showed: the running step stops (review S8). Stepping aside is not going. */
   gone: () => void;
+  /** The desk thread whose conversation the small window shows now (`AskHost.shownThread`); null while it shows none. */
+  smallThread: () => number | null;
   /** A point in agent-desktop's unit, where Electron draws it. */
   toDip: (point: { x: number; y: number }) => { x: number; y: number };
 };
+
+/**
+ * Whether the small window already shows `view`, so the mini steps aside for it (operator, 2026-12-18: one question
+ * stands in one window): a question asked in a thread (`asked: "thread"`) while the small window shows that thread, its
+ * card in the conversation. A question asked in the mini alone, or of another conversation, stays here, and so do the
+ * screen in use (its `멈추기` is the mini's alone, and a step runs only once it stands, review S8) and a step's
+ * finished line, which no conversation shows.
+ */
+export function shownInSmall(view: HostMiniView, smallThread: number | null): boolean {
+  return view.kind === "asking" && view.asked === "thread" && view.threadId !== null && view.threadId === smallThread;
+}
 
 export class MiniWindow {
   private window: BrowserWindow | null = null;
   private pointer: CardPointer | null = null;
   private url: string | null = null;
-  private view: MiniView = { kind: "idle" };
+  private view: HostMiniView = { kind: "idle" };
   /** The display a request's mini stands on, picked once when it first shows (review m4): a step that moves the pointer never moves the mini. */
   private placed: { id: string; workArea: Rectangle; flipped: boolean } | null = null;
   /** What the page last said it drew: a request's view (`asking`, `using`, `done`) and its id. */
   private drawn: string | null = null;
   /** Those waiting for the page to draw a view (`showing`). */
   private readonly waiting = new Set<() => void>();
+  /** The view stands in the small window, so the mini's window is hidden, its request still waiting (`shownInSmall`). */
+  private aside = false;
 
   constructor(private readonly deps: MiniDeps) {
     ipcMain.on(MINI_GET_CHANNEL, (event) => {
@@ -58,6 +81,9 @@ export class MiniWindow {
     });
     ipcMain.on(MINI_EXPAND_CHANNEL, (event) => {
       if (this.fromMini(event)) this.deps.expand();
+    });
+    ipcMain.on(MINI_SMALL_CHANNEL, (event) => {
+      if (this.fromMini(event)) this.deps.small();
     });
     ipcMain.on(MINI_CARD_CHANNEL, (event, value: unknown) => {
       const card = readCardBox(value);
@@ -113,9 +139,29 @@ export class MiniWindow {
     return window === this.window;
   }
 
-  /** Shows `view`, or hides the mini for `idle`. */
-  show(view: MiniView): void {
+  /**
+   * The small window came out, folded, hid or moved to another conversation: the mini steps aside for a question the
+   * small window shows now, or comes back over the desk Hide once it no longer does.
+   */
+  smallMoved(): void {
+    if (this.view.kind === "idle" || shownInSmall(this.view, this.deps.smallThread()) === this.aside) return;
+    // Where it pops out of is found again (`show`): the small window, or the desk Hide it folded into.
+    this.show(this.view);
+  }
+
+  /** Shows `view`, or hides the mini for `idle` and while the small window shows it (`shownInSmall`). */
+  show(view: HostMiniView): void {
     this.view = view;
+    this.aside = view.kind !== "idle" && shownInSmall(view, this.deps.smallThread());
+    if (this.aside) {
+      // Hidden, not gone: the request waits, answered in the small window, or here once the mini comes back.
+      if (this.window && !this.window.isDestroyed() && this.window.isVisible()) {
+        this.window.hide();
+        this.pointer?.rest();
+        this.deps.log.event("ask.mini_aside", {});
+      }
+      return;
+    }
     if (view.kind === "idle") {
       // The page draws nothing too, so the next request never shows the last one's line for a moment.
       if (this.window && !this.window.isDestroyed()) {
@@ -126,8 +172,8 @@ export class MiniWindow {
       return;
     }
     const daemon = this.deps.daemonUrl();
-    // A queued confirmation keeps the language it was written in, even when answered here alone.
-    const language = view.kind === "asking" && view.confirm && "language" in view.confirm ? view.confirm.language : this.deps.language();
+    // A queued question keeps the language it was written in, even when answered here alone.
+    const language = view.kind === "asking" ? view.language : this.deps.language();
     const url = daemon ? miniUrl(daemon, language, process.platform) : null;
     if (!url) {
       this.deps.log.event("ask.mini_unavailable", { daemon: daemon !== null });
@@ -135,7 +181,15 @@ export class MiniWindow {
     }
     if (this.window && (this.window.isDestroyed() || this.url !== url)) this.drop();
     if (this.placed?.id !== view.id) this.placed = { id: view.id, workArea: screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, flipped: false };
-    const bounds = view.kind === "asking" && view.confirm ? miniBounds(process.platform, this.placed.workArea, true) : miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
+    // While the desk Hide sits on the screen, the mini pops out over it (or the small window beside it), so all of
+    // Hide & Peek stands in one place.
+    const anchor = this.placed.flipped ? null : this.deps.anchor();
+    const tall = view.kind === "asking" && view.confirm !== undefined;
+    const bounds = anchor ? miniAbove(anchor, screen.getDisplayMatching(anchor).workArea, tall) : tall ? miniBounds(process.platform, this.placed.workArea, true) : miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
+    view = { ...view };
+    if (anchor) view.at = "hide";
+    else delete view.at;
+    this.view = view;
     if (!this.window) {
       this.window = this.make(url, bounds);
       this.pointer = new CardPointer(this.window, () => screen.getCursorScreenPoint());
@@ -172,6 +226,7 @@ export class MiniWindow {
       ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
       webPreferences: { preload: path.join(this.deps.distDir, "mini-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false, backgroundThrottling: false },
     });
+    this.deps.keepBehind(window);
     // A pick's capture never shows it.
     window.setContentProtection(true);
     if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });

@@ -577,8 +577,10 @@ impl Prepared {
                     still,
                 );
             }
-            // A Hide Bot thread never reaches another core's pane: that
-            // core's boundary passes on no code-owned identity.
+            // A Hide Bot thread may read another core's pane, never type into
+            // one: `prepare_pane_command` already refuses non-owned sends with
+            // `desk_thread_send_target` and sets `thread_answer` to `None` on
+            // `Step::Core`.
             Step::Core(_) if thread_answer.is_some() => {
                 return Err(crate::access::DESK_NOT_OWN_PANE.into());
             }
@@ -796,6 +798,39 @@ struct Send<'a> {
     answer: Option<&'a ThreadAnswer>,
 }
 
+/// One write of a send's in flight on its pane's observation
+/// (`Runtime::begin_pane_send_write`). It ends only after the write's input
+/// is noted: by [`Writing::wrote`] with the engine's answer, or, on a path
+/// that leaves without one (an unwind out of the engine call), as a write
+/// that may have landed, so the composer is never read as untouched while
+/// that write's text may stand in it.
+struct Writing<'s, 'a> {
+    send: &'s Send<'a>,
+    fence: Fence,
+    noted: bool,
+}
+
+impl Writing<'_, '_> {
+    /// Notes the write by the engine's answer ([`Send::wrote`]) and ends it.
+    fn wrote(mut self, written: &Result<(), EngineError>) -> Fence {
+        let next = self.send.wrote(self.fence, written);
+        self.noted = true;
+        next
+    }
+}
+
+impl Drop for Writing<'_, '_> {
+    fn drop(&mut self) {
+        let (fence, noted) = (self.fence, self.noted);
+        self.send.with_runtime(|runtime, pane| {
+            if !noted && let Fence::At(at) = fence {
+                runtime.note_pane_send_write(pane, at);
+            }
+            runtime.end_pane_send_write(pane);
+        });
+    }
+}
+
 /// One lock per stripe of panes, so two senders never interleave their
 /// writes to one pane; a fixed number, so the set never grows with panes.
 static SEND_STRIPES: [std::sync::Mutex<()>; 16] = [const { std::sync::Mutex::new(()) }; 16];
@@ -892,7 +927,7 @@ pub const PARTIAL: [&str; 4] = [
     crate::access::DESK_NO_PROMPT,
 ];
 
-impl Send<'_> {
+impl<'a> Send<'a> {
     /// What landed, or the refusal's code with what landed before it.
     fn run(
         &self,
@@ -962,6 +997,7 @@ impl Send<'_> {
             // Keys after the text go with it, after the prompt's gap: an
             // agent that reads fast keys as a paste, as Codex does, would
             // take an Enter right behind the text as a line break.
+            let writing = self.writing(fence);
             let written = if !pressed.is_empty() {
                 self.engine
                     .send_text_then_keys(self.wait, self.raw, &text, paste, &pressed)
@@ -970,7 +1006,7 @@ impl Send<'_> {
             } else {
                 self.engine.send_text(self.wait, self.raw, &text)
             };
-            fence = self.wrote(fence, &written);
+            fence = writing.wrote(&written);
             written.map_err(|error| refused(&self.failed("text", &error), landed))?;
             landed.text = true;
             landed.keys = !pressed.is_empty();
@@ -981,8 +1017,9 @@ impl Send<'_> {
         if text.is_none() && !pressed.is_empty() {
             self.unmoved(fence).map_err(|code| refused(code, landed))?;
             self.prompt_still().map_err(|code| refused(code, landed))?;
+            let writing = self.writing(fence);
             let written = self.engine.press_pane_keys(self.wait, self.raw, &pressed);
-            self.wrote(fence, &written);
+            writing.wrote(&written);
             written.map_err(|error| refused(&self.failed("keys", &error), landed))?;
             landed.keys = true;
         }
@@ -1025,6 +1062,19 @@ impl Send<'_> {
             Err("operator_typing")
         } else {
             Ok(())
+        }
+    }
+
+    /// A write about to be asked of the engine, in flight on the pane's
+    /// observation until its input is noted ([`Writing::wrote`]), so a
+    /// letter is never typed over text it may have left that no input
+    /// record shows yet.
+    fn writing(&self, fence: Fence) -> Writing<'_, 'a> {
+        self.with_runtime(|runtime, pane| runtime.begin_pane_send_write(pane));
+        Writing {
+            send: self,
+            fence,
+            noted: false,
         }
     }
 

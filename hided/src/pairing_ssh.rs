@@ -275,7 +275,7 @@ fn folder_program(reach: &Reach, system: &str) -> (bool, String) {
         None => (false, folder),
     };
     let name = if system == "windows" {
-        "hide.cmd"
+        "hide.exe"
     } else {
         "hide"
     };
@@ -2084,7 +2084,7 @@ mod tests {
             program(&default, "macos"),
             ["sh", "-c", "exec \"$HOME/$0\" \"$@\"", ".local/bin/hide"]
         );
-        assert_eq!(program(&default, "windows"), [".local\\bin\\hide.cmd"]);
+        assert_eq!(program(&default, "windows"), [".local\\bin\\hide.exe"]);
         let named = Reach {
             home: PathBuf::from("/Users/example"),
             command_folder: Some("/opt/hide/bin".to_owned()),

@@ -1,194 +1,92 @@
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, PanelRightIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { missionCounts } from "../../missions";
-import type { DeskJob } from "../../desk";
-import { roomProjects, startedBy, type RoomProject } from "../../deskBots";
-import { oneRowPerShown } from "../../deskThreads";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
+import { withParticle } from "../../i18n/particle";
 import { cn } from "../../lib/utils";
-import type { DeskBotFilter, DeskBotPart, DeskGlance, DeskGlanceFile, DeskMission, Mission, BotThreadRef } from "../../snapshot";
-import { Elapsed } from "../elapsed";
-import { MissionRowFace } from "../mission-chip";
 import { Button } from "../ui/button";
-import { Badge } from "../ui/badge";
-import { RowButton, RowOverlayButton } from "../ui/row-button";
+import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
-import { KindIcon } from "../kind-mark";
-import { UnseenMark } from "./desk-job-card";
-import { FilesButton } from "./desk-session";
-import { ViewMark } from "./output-shelf";
-import { PreviewTile, tileOf } from "./preview-tile";
-
-/** The files 개요 shows before `› n개 더` (PRD Hide Bot 2 D-47, B51; operator 2026-12-04). */
-export const GLANCE_FILE_ROWS = 3;
-
-/** A mission that ended: listed behind `› 끝남 n`. */
-const MISSION_ENDED: ReadonlySet<DeskMission["status"]> = new Set(["done", "cancelled"]);
-
-/** A mission belongs to the bot whose thread conducts it, independent of
- * the jobs window. Scene previews carry just the mission row's counts. */
-type GlanceSource = Mission | (DeskMission & { conductor: { thread?: BotThreadRef }; workspace_id: string; project: string; bot_folder_name?: string });
-type GlanceMission = { thread: number; mission: DeskMission; project: DeskJob["project"] };
-export type BotGlance = { missions: GlanceMission[]; files: DeskGlanceFile[]; names: ReadonlyMap<string, string> };
-
-export function botGlance(glance: Pick<DeskGlance, "files">, cards: readonly DeskJob[], bot: string, records: readonly GlanceSource[] = []): BotGlance {
-  const missions: GlanceMission[] = [];
-  for (const record of records) {
-    const owner = record.conductor.thread;
-    if (!owner || startedBy(owner) !== bot) continue;
-    // MissionRowFace reads the live turn from the notice list.
-    const mission = "nodes" in record
-      ? { id: record.id, title: record.title, status: record.status, ...missionCounts(record), turn: null, delay: record.delay }
-      : record;
-    const project = record.bot_folder_name
-      ? { workspace_id: null, label: record.bot_folder_name }
-      : { workspace_id: record.workspace_id, label: record.project };
-    missions.push({ thread: owner.thread, mission, project });
-  }
-  // The core keeps a file once per thread that opened it, for each thread's chips; the room lists it once.
-  const files = oneRowPerShown(glance.files.filter((file) => startedBy(file) === bot));
-  // A file names the session that opened it.
-  const names = new Map(cards.flatMap((card) => (card.pane_id ? [[card.pane_id, card.title] as const] : [])));
-  return { missions, files, names };
-}
 
 /**
- * 개요's projects (mission-134 decision 2): one row each (`roomProjects`), the room's filter, the project whose folder
- * the Explorer lists now, which projects have a folder to open, and the presses; `onFilter` is null on a core before
- * many bots, which keeps no filter.
+ * 개요, the first tab of a bot room's panel (mission-168, Doop frame 17, option A), parted by space: what goes on now, the
+ * bot's threads in 내 차례, 읽을 것 and 작업 중 as one list under `지금 n`, or `최근 스레드` while none does (`now`); `다음 자동화`, the next
+ * automation to run as its card with the way to the 자동화 tab (`automation`); `바깥에서 온 대화`, one row per place the
+ * talk from outside came from (`outside`, none on a core before many bots); and the `최근 7일` row at its foot (`week`).
+ * Projects and files are the 파일 tab's; the bot's sessions and missions are its threads'.
  */
-export type GlanceProjects = {
-  rows: readonly RoomProject[];
-  filter: DeskBotFilter | null;
-  shown: string | null;
-  opens: (project: string) => boolean;
-  onFilter: ((filter: DeskBotFilter | null) => void) | null;
-  onFiles: (project: string) => void;
-};
-
-/**
- * 개요's projects drawn with nothing to press, for a scene that shows the room without a core: the parts a core would
- * send (`parts`, none by default), then every project a mission runs in.
- */
-export function sceneProjects(glance: Pick<BotGlance, "missions">, parts: readonly DeskBotPart[] = []): GlanceProjects {
-  const lies = glance.missions.map((card) => (card.project.workspace_id ? { id: card.project.workspace_id, label: card.project.label } : null));
-  return { rows: roomProjects(parts, lies), filter: null, shown: null, opens: () => false, onFilter: null, onFiles: () => undefined };
-}
-
-/**
- * 개요, a bot room's right side while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
- * mission-134, drawing `2MhprVVwTe`): its head with `▯|`, which folds the whole panel so the room's list takes the room
- * (the bot's `⚙` is the room head's, operator 2026-12-13); then, while a thread of the bot stands in one, its 내 차례, 읽을 것 and 작업 중 line
- * (`GlanceNowLine`, operator decision 2026-12-10, thread #85), the bot's `최근 7일` line, its conversations from elsewhere (its
- * hotkey and external connections, first so a new answer there is seen; Doop page 단축키로 묻기 리디자인 ④), its projects one row
- * each, its automations, its missions with the ended ones behind `› 끝남 n`, and its files, each name after its kind's icon. A part
- * with something to start (`＋`) stands with nothing and says one quiet line; the missions and files, which offer
- * nothing to do while empty, stand only once they list something (operator 2026-12-06).
- */
-export function GlancePanel({ now = null, week, projects, start = null, automations, connections = null, glance, threadLabel, onMission, onFile, onFold }: {
-  /** The bot's threads in 내 차례, 읽을 것 and 작업 중 (`GlanceNowLine`), which opens `개요 › 지금`. */
+export function GlancePanel({ now = null, automation, outside = null, week, top = 0 }: {
   now?: ReactNode;
-  /** The `최근 7일` line (`BotWeekLine`). */
+  automation: ReactNode;
+  outside?: ReactNode;
+  /** The `최근 7일` row (`BotWeekLine`). */
   week: ReactNode;
-  projects: GlanceProjects;
-  /** What the projects part says while the bot has no start folder: a line and its `시작 폴더 정하기` (`StartFolder`). */
-  start?: ReactNode;
-  /** The bot's automations (`GlanceAutomations`), drawn whether it has any or not. */
-  automations: ReactNode;
-  /** The bot's conversations from elsewhere (`GlanceConnections`), drawn first after the top line (Doop ④). */
-  connections?: ReactNode;
-  glance: BotGlance;
-  /** A thread as a row names it, `#9 1.3.1 릴리스 준비됐어?`. */
-  threadLabel: (thread: number) => string;
-  /** The mission row opens its conducting thread with the map beside it (B50). */
-  onMission: (thread: number, mission: string) => void;
-  onFile: (file: DeskGlanceFile) => void;
-  onFold: () => void;
+  /** Moves with each press that asks for 개요's top. */
+  top?: number;
 }) {
   const { t } = useInterfaceTranslation();
-  const { missions, files, names } = glance;
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [top]);
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label={t("desk.glance.title")} data-desk-glance="true">
-      <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border pl-lg pr-xs">
-        <h2 className="min-w-0 flex-1 truncate text-caption font-semibold text-foreground">{t("desk.glance.title")}</h2>
-        <Hint label={t("desk.glance.fold")}>
-          <Button variant="ghost" size="icon-sm" className="text-subtle-foreground" aria-label={t("desk.glance.fold")} data-desk-glance-fold="true" onClick={onFold}><PanelRightIcon /></Button>
-        </Hint>
+      <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-xl overflow-y-auto p-lg" data-desk-glance-scroll="true">
+        {now}
+        {automation}
+        {outside}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-xl overflow-y-auto p-lg">
-        {/* The now line and the week line stand together as 개요's first part, a part's head-to-row step apart (operator
-            2026-12-11, PR 3881); the week line's row lights past its words, which stand on the parts' names. */}
-        <div className="flex min-w-0 flex-col gap-xs" data-desk-glance-top="true">
-          {now}
-          <div className="-mx-xs">{week}</div>
-        </div>
-        {connections}
-        <Part head={<PartHead icon={<FolderIcon />} label={projects.rows.length > 0 ? <CountedName phrase={(options) => t("desk.glance.projects", options)} count={projects.rows.length} /> : t("desk.glance.projectsNone")} />} label={projects.rows.length > 0 ? t("desk.glance.projects", { count: projects.rows.length }) : t("desk.glance.projectsNone")} kind="projects">
-          {projects.rows.map((row) => <ProjectRow key={row.project?.id ?? NO_PROJECT_ROW} row={row} projects={projects} />)}
-          {start}
-        </Part>
-        {automations}
-        {missions.length > 0 ? (
-          <Part head={<PartHead icon={<KindIcon kind="mission" />} label={<CountedName phrase={(options) => t("desk.glance.missions", options)} count={missions.length} />} />} label={t("desk.glance.missions", { count: missions.length })} kind="missions">
-            <Folded rows={missions} ended={(card) => MISSION_ENDED.has(card.mission.status)} more={(count) => t("desk.glance.ended", { count })} data="missions">
-              {(card) => <MissionRow key={card.mission.id} card={card} thread={threadLabel(card.thread)} onOpen={(mission) => onMission(card.thread, mission)} />}
-            </Folded>
-          </Part>
-        ) : null}
-        {files.length > 0 ? (
-          <Part head={<PartHead icon={<FileIcon />} label={<CountedName phrase={(options) => t("desk.glance.files", options)} count={files.length} />} />} label={t("desk.glance.files", { count: files.length })} kind="files">
-            <Capped rows={files} cap={GLANCE_FILE_ROWS} data="files">
-              {(file) => <FileRow key={`${file.device_id}:${file.checkout}:${file.id}`} file={file} names={names} onFile={onFile} />}
-            </Capped>
-          </Part>
-        ) : null}
-      </div>
+      {/* The week's row lights past its words, which stand on the parts' names. */}
+      {week ? <div className="shrink-0 px-lg pb-lg" data-desk-glance-foot="true">{week}</div> : null}
     </section>
   );
 }
 
-/** `프로젝트 없음`'s row: no project's id is this. */
-const NO_PROJECT_ROW = "";
-
-/** One of 개요's parts, apart from the next by space alone (Doop `YGr_N3Z_iL` A), with its name over it where it has one. */
-function Part({ head = null, label, kind, children }: { head?: ReactNode; label?: string; kind: string; children: ReactNode }) {
+/** A part's way on at its head's right (`자동화 3 ›`, `모두 5 ›`): words in the body's ink and a chevron. */
+export function GlanceMore({ label, onOpen, ...data }: { label: string; onOpen: () => void } & Record<`data-${string}`, string | number | undefined>) {
   return (
-    <section className="flex min-w-0 flex-col" aria-label={label} data-desk-glance-part={kind}>
-      {head}
+    <Button variant="text" size="inline" className="shrink-0 gap-xxs text-caption font-medium text-foreground" onClick={onOpen} {...data}>
+      {label}
+      <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" />
+    </Button>
+  );
+}
+
+/** A group of threads under its name, quiet over its rows, with how many it holds or what stands in that place (`end`). */
+export function GlanceGroup({ name, count = null, end = null, label, children, ...data }: { name: ReactNode; count?: number | string | null; end?: ReactNode; label: string; children?: ReactNode } & Record<`data-${string}`, string | number | undefined>) {
+  return (
+    <section className="flex min-w-0 flex-col" aria-label={label} {...data}>
+      <h3 className="flex min-w-0 items-center gap-sm pb-xs text-caption text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        {end ?? (count === null ? null : <span className="shrink-0 tabular-nums" data-desk-glance-group-count={count}>{count}</span>)}
+      </h3>
       {children}
     </section>
   );
 }
 
 /**
- * A part's name (operator 2026-12-06, Doop `YGr_N3Z_iL` A): its kind's icon once, here and on none of its rows, then the
- * name in the body's ink; `end` stands at its right (`＋ 새 자동화`, `＋ 연결하기`).
+ * A page in a tab of the panel: `‹ <back> › <title>` where it stands in another's place (`onBack`), none where the tab's
+ * own list stands, then what it lists, scrolled on its own.
  */
-export function PartHead({ icon, label, end = null }: { icon: ReactNode; label: ReactNode; end?: ReactNode }) {
+export function GlancePageFrame({ title, onBack = null, back, head = null, scrollRef, onScroll, children, ...data }: { title: string; onBack?: (() => void) | null; /** What its `‹` goes back to, 개요 unless said. */ back?: string; /** What stays over the list as it scrolls. */ head?: ReactNode; scrollRef?: Ref<HTMLDivElement>; onScroll?: () => void; children: ReactNode } & Record<`data-${string}`, string | undefined>) {
   return (
-    <h3 className="flex min-w-0 items-center gap-sm pb-xs text-subhead font-semibold text-foreground" data-desk-glance-head="true">
-      <GlanceSlot className="text-muted-foreground [&_svg]:size-(--size-icon)">{icon}</GlanceSlot>
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {end}
-    </h3>
+    <section className="flex min-h-0 flex-1 flex-col" aria-label={title} {...data}>
+      {onBack ? <GlanceCrumb title={title} back={back} onBack={onBack} /> : null}
+      {head}
+      <div ref={scrollRef} onScroll={onScroll} className="flex min-h-0 flex-1 flex-col gap-xl overflow-y-auto p-lg" data-desk-glance-page-scroll="true">{children}</div>
+    </section>
   );
 }
 
-/**
- * The column a part's name holds its icon in: a row under it leaves it empty or puts its own state there (a mission's
- * dot, a file's kind), so the row's words stand on the name's.
- */
+/** The column a row's own state stands in at its start (a thread's dot, the way back's `‹`), so its words line up. */
 export function GlanceSlot({ className, children = null }: { className?: string; children?: ReactNode }) {
   return <span className={cn("flex w-(--size-icon) shrink-0 items-center justify-center", className)} data-desk-glance-slot={children ? "true" : undefined}>{children}</span>;
 }
 
-/** What a part says while it lists nothing (`정해진 시간마다 이 봇에게 일을 맡겨요`): one quiet line, its words on the name's. */
+/** What a part says while it lists nothing (`정해진 시간마다 이 봇에게 일을 맡겨요`): one quiet line on the part's name's edge. */
 export function GlanceEmpty({ children, ...data }: { children: ReactNode } & Record<`data-${string}`, string>) {
   return (
-    <p className="flex min-w-0 items-start gap-sm text-body text-muted-foreground" {...data}>
-      <GlanceSlot />
-      <span className="min-w-0">{children}</span>
-    </p>
+    <p className="min-w-0 text-body text-muted-foreground" {...data}>{children}</p>
   );
 }
 
@@ -202,43 +100,14 @@ const COUNT_AT = "\uE000";
  * `미션 2` with its count dim: the phrase is said once with a mark in the count's place, so each language keeps its own
  * order and words, and the count is drawn there.
  */
-export function CountedName({ phrase, count }: { phrase: (options: { count: number; replace: { count: string } }) => string; count: number }) {
+export function CountedName({ phrase, count, shown = String(count) }: { phrase: (options: { count: number; replace: { count: string } }) => string; count: number; /** The count as drawn, `25+` while there can be more. */ shown?: string }) {
   const [before, after = ""] = phrase({ count, replace: { count: COUNT_AT } }).split(COUNT_AT);
   return (
     <>
       {before}
-      <span className="font-normal tabular-nums text-muted-foreground" data-desk-glance-count={count}>{count}</span>
+      <span className="font-normal tabular-nums text-muted-foreground" data-desk-glance-count={count}>{shown}</span>
       {after}
     </>
-  );
-}
-
-/**
- * One project's row (decision 2): its name, `시작 폴더` on the bot's start folder, its thread count and `📁 파일`, which
- * lists its folder in the Explorer of the room's own desk and is off for a project gone from Hide, whose name is
- * dimmed. The row's press shows its threads alone in the room and pressed again every thread (the core's filter).
- */
-function ProjectRow({ row, projects }: { row: RoomProject; projects: GlanceProjects }) {
-  const { t } = useInterfaceTranslation();
-  const { project, start, count } = row;
-  const { filter, shown, opens, onFilter, onFiles } = projects;
-  const id = project?.id ?? NO_PROJECT_ROW;
-  const label = project?.label ?? t("deskBots.filter.none");
-  const gone = project?.gone ?? false;
-  const own: DeskBotFilter = project ? { kind: "project", id: project.id } : { kind: "no_project" };
-  const selected = filter !== null && (filter.kind === "no_project" ? project === null : project?.id === filter.id);
-  const press = onFilter ? () => onFilter(selected ? null : own) : null;
-  return (
-    <div className={cn("relative flex h-(--size-control) items-center rounded-sm text-body", GLANCE_ROW, selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : press && "hover:bg-accent")} data-desk-glance-project={id || "none"} data-desk-glance-project-selected={selected ? "true" : undefined} data-desk-glance-project-gone={gone ? "true" : undefined}>
-      {press ? <RowOverlayButton aria-label={t("deskBots.project.filter", { name: label })} aria-pressed={selected} hover={false} className="rounded-sm" data-desk-glance-project-filter={id || "none"} onClick={press} /> : null}
-      <GlanceSlot />
-      <span className={cn("pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs", project ? "font-semibold text-foreground" : "text-muted-foreground", gone && "text-muted-foreground opacity-(--opacity-dimmed)")}>
-        <span className="min-w-0 truncate">{label}</span>
-        {start ? <Badge variant="outline" className="shrink-0 text-micro font-normal text-muted-foreground" data-desk-glance-project-working="true">{t("desk.glance.working")}</Badge> : null}
-      </span>
-      <span className="pointer-events-none relative shrink-0 text-caption tabular-nums text-muted-foreground">{t("desk.glance.threads", { count })}</span>
-      {project ? <FilesButton labelled open={shown === project.id} disabled={!opens(project.id)} className="pointer-events-auto relative shrink-0" data-desk-glance-project-files={project.id} onClick={() => onFiles(project.id)} /> : null}
-    </div>
   );
 }
 
@@ -257,7 +126,7 @@ export function Folded<Row>({ rows, ended, more, data, children }: { rows: reado
 }
 
 /** `› 끝남 n` or `› n개 더`: what a part folds, opened and closed in place. */
-function MoreLine({ label, open, onToggle, data }: { label: string; open: boolean; onToggle: () => void; data: string }) {
+export function MoreLine({ label, open, onToggle, data }: { label: string; open: boolean; onToggle: () => void; data: string }) {
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
     <RowButton className={cn(GLANCE_ROW, "py-xxs text-caption text-muted-foreground")} aria-expanded={open} data-desk-glance-more={data} onClick={onToggle}>
@@ -268,68 +137,36 @@ function MoreLine({ label, open, onToggle, data }: { label: string; open: boolea
 }
 
 /**
- * A mission the bot's thread started (B50, Doop ⑬): a plain row, the whole row opening its map, the thread it came
- * from at its end.
+ * The way back over what stands in another's place in the panel: `‹ <back> › <title>` (a page of 개요, an automation's
+ * detail, the bot settings). Escape does not go back.
  */
-function MissionRow({ card, thread, onOpen }: { card: GlanceMission; thread: string | null; onOpen: (mission: string) => void }) {
-  const mission = card.mission;
+export function GlanceCrumb({ title, lead = null, back, onBack }: { title: string; lead?: ReactNode; /** What `‹` goes back to, 개요 unless said. */ back?: string; onBack: () => void }) {
+  const { t, i18n } = useInterfaceTranslation();
   return (
-    <RowButton className={cn(GLANCE_ROW, "items-start py-xs")} aria-label={mission.title} data-desk-glance-mission={mission.id} onClick={() => onOpen(mission.id)}>
-      <MissionRowFace mission={mission} end={thread ? <span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground" data-desk-glance-thread={thread}>{thread}</span> : null} />
-    </RowButton>
-  );
-}
-
-/** The first `cap` rows, the rest behind `› n개 더`, which opens them in place. */
-function Capped<Row>({ rows, cap, data, children }: { rows: readonly Row[]; cap: number; data: string; children: (row: Row) => ReactNode }) {
-  const { t } = useInterfaceTranslation();
-  const [open, setOpen] = useState(false);
-  const folded = rows.length - cap;
-  return (
-    <>
-      {(open ? rows : rows.slice(0, cap)).map(children)}
-      {folded > 0 ? <MoreLine label={t("desk.glance.more", { count: folded })} open={open} onToggle={() => setOpen(!open)} data={data} /> : null}
-    </>
-  );
-}
-
-/** A file: its mark and name, the session that opened it and when, and its tile on hover (B51). */
-function FileRow({ file, names, onFile }: { file: DeskGlanceFile; names: ReadonlyMap<string, string>; onFile: (file: DeskGlanceFile) => void }) {
-  const by = file.pane_id === null ? null : (names.get(file.pane_id) ?? null);
-  return (
-    <Hint label={file.label} side="left" content={<PreviewTile file={tileOf(file)} />}>
-      <RowButton className={cn(GLANCE_ROW, "text-body")} data-desk-glance-file={file.id} data-desk-glance-unseen={file.seen ? undefined : "true"} onClick={() => onFile(file)}>
-        <GlanceSlot><ViewMark output={file} /></GlanceSlot>
-        <span className="min-w-0 flex-1 truncate text-foreground">{file.label}</span>
-        <span className="flex max-w-[45%] shrink-0 items-center gap-xxs text-caption text-muted-foreground" data-desk-glance-by={file.pane_id ?? "bot"}>
-          {by ? <span className="min-w-0 truncate">{by}</span> : null}
-          {by && file.opened_at_unix_ms ? <span aria-hidden="true">·</span> : null}
-          {file.opened_at_unix_ms ? <Elapsed since={file.opened_at_unix_ms} className="shrink-0" /> : null}
-        </span>
-        {file.seen ? null : <UnseenMark />}
-      </RowButton>
-    </Hint>
-  );
-}
-
-/**
- * The way back above the session open beside Desk: `‹ 한눈에 › <session>`.
- * `‹ 한눈에` closes the session and 한눈에 stands there again; Escape does not.
- */
-export function GlanceCrumb({ title, lead = null, onBack }: { title: string; lead?: React.ReactNode; onBack: () => void }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <nav aria-label={t("desk.glance.back")} className="flex h-(--size-tab-strip) shrink-0 items-center gap-xxs border-b border-border px-xs text-caption text-muted-foreground" data-desk-glance-crumb="true">
-      <Hint label={t("desk.glance.back")}>
-        <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xxs px-xs text-caption font-normal text-subtle-foreground" data-desk-glance-back="true" onClick={onBack}>
-          <ChevronLeftIcon aria-hidden="true" />
-          {t("desk.glance.title")}
-        </Button>
-      </Hint>
+    <nav aria-label={backWords(back, t, i18n.language)} className="flex h-(--size-tab-strip) shrink-0 items-center gap-xxs border-b border-border px-xs text-caption text-muted-foreground" data-desk-glance-crumb="true">
+      <GlanceBack label={back} onBack={onBack} />
       <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
       {lead}
-      <span className="min-w-0 truncate text-foreground" aria-current="page">{title}</span>
+      <span className="min-w-0 flex-1 truncate font-semibold text-foreground" aria-current="page">{title}</span>
     </nav>
   );
 }
 
+/** `개요로 돌아가기`: the way back named, the Korean particle following the name's last sound. */
+function backWords(back: string | undefined, t: ReturnType<typeof useInterfaceTranslation>["t"], language: string): string {
+  return t("desk.glance.backTo", { name: withParticle(back ?? t("desk.glance.title"), "toward", language) });
+}
+
+/** `‹ <back>`, the way back to what stood before (`GlanceCrumb`), 개요 unless said. */
+export function GlanceBack({ label, onBack }: { label?: string; onBack: () => void }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const words = label ?? t("desk.glance.title");
+  return (
+    <Hint label={backWords(label, t, i18n.language)}>
+      <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xxs px-xs text-caption font-normal text-subtle-foreground" data-desk-glance-back="true" onClick={onBack}>
+        <ChevronLeftIcon aria-hidden="true" />
+        {words}
+      </Button>
+    </Hint>
+  );
+}

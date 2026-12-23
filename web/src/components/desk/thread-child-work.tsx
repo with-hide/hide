@@ -1,8 +1,8 @@
-// The lines under a Hide Bot thread's reply bar (operator decisions 2026-12-10, mockups child-working-9 B and
-// child-working-10): while its missions or the sessions it started work or wait on the operator, a line for its mission,
-// then one for its sessions, whatever its bot does; nothing at all once none does. They hang from the bot's face on a
-// hairline, as a parent's children do in a tree, one text step under the bar and in its muted grey, so the bar stays
-// the post's line. Its own dot keeps its rule, so what moves is here: a mission's part at work and the sessions line's
+// The lines under a Hide Bot thread's line in its bot's conversation (operator decisions 2026-12-10, mockups child-working-9 B
+// and child-working-10): while its missions or the sessions it started work or wait on the operator, a line for its mission,
+// then one for its sessions, whatever its bot does; nothing at all once none does. They hang from the thread's title on the agent
+// tree's corner, one text step under it and in its muted grey, so the title stays the line's own and they read as its work
+// (operator 2026-12-22). Its own dot keeps its rule, so what moves is here: a mission's part at work and the sessions line's
 // dot and name. What waits on the operator stands still in the warning colour, and a reduced-motion setting stills both
 // (`motion-safe`, `.working-shimmer`).
 
@@ -14,7 +14,9 @@ import { cn } from "../../lib/utils";
 import { MissionHover } from "../../PaneMissionChip";
 import type { DeskThreadChildSession, DeskThreadChildWork, DeskThreadRow, Mission, SessionPull } from "../../snapshot";
 import { useShellStore } from "../../store";
+import type { LineAsk } from "../../talkLines";
 import { childHold, childMissionLine, childProgress, childSessionsLine, type ChildMissionLine } from "../../threadChildWork";
+import { RAIL_ELBOW } from "../agent-tree";
 import { KindIcon } from "../kind-mark";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
@@ -38,36 +40,57 @@ export type RowPulls = {
 };
 
 /**
- * Where the lines stand, from the reply bar's own parts (child-working-10): their hairline drops from the middle of the
- * bot's face, which follows the status mark and the bar's gap, and their words start where `답글 n` does, after the face
- * and, while its agent's logo hangs at its corner, that logo's overhang (`BotFaceWithDot`'s `mr-xs`). The phone's bar
- * has the same parts, so the same reckoning holds there.
+ * What the lines hang from, the last thing before the title (`ThreadFace`): its agent's logo or, where none is drawn, its
+ * status mark. The lines start where the title starts, and the branch comes down from that thing's middle.
  */
-const RAIL = "ml-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--size-icon-lg)/2-var(--size-hairline)/2)] border-l border-border";
-const RAIL_WORDS = { faced: "pl-[calc(var(--spacing-xs)*2+var(--size-icon-lg)/2-var(--size-hairline)/2)]", bare: "pl-[calc(var(--spacing-xs)+var(--size-icon-lg)/2-var(--size-hairline)/2)]" } as const;
+const FROM = {
+  logo: { words: "pl-[calc(var(--size-agent-mark)+var(--size-agent-badge-compact)+(var(--spacing-xs)+var(--spacing-xxs))*2)]", rail: "left-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--spacing-xxs)+var(--size-agent-badge-compact)/2)]", reach: "w-[calc(var(--size-agent-badge-compact)/2+var(--spacing-xs))]" },
+  mark: { words: "pl-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--spacing-xxs))]", rail: "left-[calc(var(--size-agent-mark)/2)]", reach: "w-[calc(var(--size-agent-mark)/2+var(--spacing-xs))]" },
+} as const;
 
-/** One line under the bar: a step under its words, a little shorter than a sidebar line. */
-const LINE = "pointer-events-none relative flex h-[calc(var(--size-sidebar-line-detail)+var(--spacing-xxs))] min-w-0 items-center gap-xs text-micro text-muted-foreground";
+/** One line under the bar: a step under its words and as tall as they are, so the thread's line keeps its height when one takes the other's place. */
+const LINE = "pointer-events-none relative flex h-[calc(var(--text-caption)*1.5)] min-w-0 items-center gap-xs text-micro text-muted-foreground";
+/** From the title's foot, past any words under it, to the middle of the last line. */
+const RAIL = "pointer-events-none absolute top-(--size-icon-lg) bottom-[calc(var(--text-caption)*0.75)] opacity-(--opacity-secondary)";
+
+/** What of a row's work has a line to draw: its first mission, once the window's store holds its record, and its sessions. */
+type StandingWork = { mission: Mission | null; sessions: readonly DeskThreadChildSession[] };
+
+/** The lines that stand under a row now; null while none does, and its own words then stand. */
+export function useStandingWork(work: DeskThreadChildWork | undefined): StandingWork | null {
+  const first = work?.missions?.[0];
+  const mission = useShellStore((s) => (first === undefined ? null : (s.rest?.missions?.items.find((one) => one.id === first) ?? null)));
+  const sessions = work?.sessions ?? NO_SESSIONS;
+  return mission || sessions.length > 0 ? { mission, sessions } : null;
+}
+
+const NO_SESSIONS: readonly DeskThreadChildSession[] = [];
+
+/** Whether the question `ask`, once read, is what one of the lines that stand says in the warning colour, so the line over them does not say it twice. */
+export function askSaidBelow(ask: LineAsk | null, row: Pick<DeskThreadRow, "asking_missions">, work: StandingWork): boolean {
+  if (ask?.ask.kind === "mission") return work.mission?.id === ask.ask.mission && row.asking_missions?.includes(ask.ask.mission) === true;
+  // The core marks `ask` on the one session its thread's question is about.
+  return ask?.ask.kind === "session" && work.sessions.some((session) => session.ask !== undefined);
+}
 
 /**
  * The lines of a thread's row: its first mission's, then its sessions', each only while it has one; `asking` is the
- * row's missions that ask the operator now (`asking_missions`), and `faced` says the bar's face wears its agent's logo.
+ * row's missions that ask the operator now (`asking_missions`). Its branch is laid out in the line's own frame (`LineFrame`).
  */
-export function ThreadChildWork({ work, asking, faced, onThread, actions }: { work: DeskThreadChildWork; asking: readonly string[]; faced: boolean; onThread: () => void; actions: ChildWorkActions }) {
-  const [mission] = work.missions ?? [];
-  const sessions = work.sessions ?? [];
+export function ThreadChildWork({ work: { mission, sessions }, asking, onThread, actions, from }: { work: StandingWork; asking: readonly string[]; onThread: () => void; actions: ChildWorkActions; /** Null under the operator's bubble, where the line stands at the right with no title to hang from (`ThreadFace` `mine`). */ from: keyof typeof FROM | null }) {
+  const place = from === null ? null : FROM[from];
   return (
-    <div className={cn("mt-xxs flex min-w-0 flex-col", RAIL, faced ? RAIL_WORDS.faced : RAIL_WORDS.bare)} data-desk-thread-children="true">
-      {mission ? <StoredMissionLine id={mission} asks={asking.includes(mission)} onThread={onThread} actions={actions} /> : null}
+    <div className={cn("flex min-w-0 flex-col", place?.words ?? "items-end")} data-desk-thread-children="true">
+      {place ? <span aria-hidden="true" className={cn(RAIL, place.rail, place.reach, RAIL_ELBOW)} data-desk-thread-child-branch="true" /> : null}
+      {mission ? (
+        <div className="relative flex min-w-0">
+          {place && sessions.length > 0 ? <span aria-hidden="true" className={cn("absolute top-1/2 right-full mr-xxs h-(--size-hairline) bg-lineage-rail opacity-(--opacity-secondary)", place.reach)} /> : null}
+          <MissionLine mission={mission} asks={asking.includes(mission.id)} onThread={onThread} actions={actions} />
+        </div>
+      ) : null}
       {sessions.length > 0 ? <SessionsLine sessions={sessions} onSession={actions.onSession} /> : null}
     </div>
   );
-}
-
-/** A mission's line, while the window's store holds the mission: its record draws it, as every chip of it is drawn. */
-function StoredMissionLine({ id, asks, onThread, actions }: { id: string; asks: boolean; onThread: () => void; actions: ChildWorkActions }) {
-  const mission = useShellStore((s) => s.rest?.missions?.items.find((one) => one.id === id) ?? null);
-  return mission ? <MissionLine mission={mission} asks={asks} onThread={onThread} actions={actions} /> : null;
 }
 
 /**

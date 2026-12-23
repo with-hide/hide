@@ -18,7 +18,7 @@
 // handler, which replaces xterm's confirm dialog.
 
 import type { IBufferRange, ILink, ILinkHandler, Terminal } from "@xterm/xterm";
-import { hostBridge, holdsCommandKey, type ProbedPath } from "./host";
+import { hostBridge, holdsCommandKey, pathHost, type ProbedPath } from "./host";
 import { remoteTargetOfPane } from "./remote";
 import { windowDeviceId } from "./screenMachine";
 import { bufferRow, type CellRow } from "./selection";
@@ -150,7 +150,7 @@ export type TerminalContextLink = { target: LinkTarget; found: FoundPath | null;
 
 /** null is outside every checkout; undefined is an unanswered ownership check. */
 export async function terminalPathOwner(found: FoundPath): Promise<{ checkout: Checkout; path: string; deviceId: string } | null | undefined> {
-  const bridge = hostBridge();
+  const bridge = pathHost();
   if (!bridge) return undefined;
   const rest = useShellStore.getState().rest;
   const deviceId = windowDeviceId(rest?.navigator?.devices);

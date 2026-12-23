@@ -41,7 +41,8 @@ impl Runtime {
         session_id: &str,
     ) -> Option<GiveScope> {
         // A Hide Bot seat's open question is the one its thread holds for
-        // the operator, given at each prompt while it stands (ADR 0068).
+        // the operator, given at each prompt while it stands (ADR 0068); a
+        // main conversation's come with its messages (`desk_with_checks`).
         if let crate::workspace_control::Caller::Desk { grant } =
             crate::workspace_control::Caller::parse(caller)
         {
@@ -123,7 +124,7 @@ impl Runtime {
             }
             if let (Some(ids), Some(agent)) = (
                 receipt_ids(&receipt.text),
-                hide_session::Agent::from_kind(receipt.provider),
+                hide_session::Agent::from_kind(&receipt.provider),
             ) {
                 given
                     .entry(SessionIdentity {

@@ -18,6 +18,7 @@ mod agent_adopt;
 mod agent_areas;
 #[path = "tests/agent_asks.rs"]
 mod agent_asks;
+pub(super) mod agent_background;
 #[path = "tests/agent_connection.rs"]
 mod agent_connection;
 #[path = "tests/agent_definitions.rs"]
@@ -124,6 +125,8 @@ mod key_routing;
 mod kit_store;
 #[path = "tests/labels.rs"]
 mod labels;
+#[path = "tests/late_key.rs"]
+mod late_key;
 #[path = "tests/launch_choice.rs"]
 mod launch_choice;
 #[path = "tests/launched_brief.rs"]
@@ -156,6 +159,8 @@ mod node_agent_areas;
 mod node_issues;
 #[path = "tests/notice_table.rs"]
 mod notice_table;
+#[path = "tests/observed_registration.rs"]
+mod observed_registration;
 #[path = "tests/open_asks.rs"]
 mod open_asks;
 #[path = "tests/operator_focus.rs"]
@@ -335,7 +340,7 @@ use crate::model::{
 use crate::model::{MAX_PANE_TEXT_SCALE, MIN_PANE_TEXT_SCALE};
 use crate::sidebar::SessionSnapshotPayload;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static NEXT_RUNTIME_STATE_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -455,6 +460,14 @@ impl hide_node_link::terminal::TerminalRoutes for RecordedTerminals {
             .lock()
             .unwrap()
             .push(format!("unstarted:{device}"));
+    }
+
+    fn keyboard_moved(&self) {}
+
+    /// A test reports a key as it is typed; one that reports a key late
+    /// takes the router's own answer (`tests/late_key.rs`).
+    fn typed_since_move(&self, _: &str) -> bool {
+        true
     }
 }
 
@@ -616,20 +629,28 @@ impl Drop for SharedRuntime {
     }
 }
 
-/// The usage statistics a test's runtime captured, in order.
+/// The usage statistics a test's runtime captured, in order; while they are
+/// off an event is dropped, as the daemon's client drops it.
 #[derive(Debug, Default)]
-pub(super) struct RecordedStatistics(Mutex<Vec<crate::product_analytics::Event>>);
+pub(super) struct RecordedStatistics {
+    enabled: AtomicBool,
+    events: Mutex<Vec<crate::product_analytics::Event>>,
+}
 
 impl crate::product_analytics::Sink for RecordedStatistics {
-    fn set_enabled(&self, _enabled: bool) {}
+    fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::SeqCst);
+    }
     fn capture(&self, event: crate::product_analytics::Event) {
-        self.0.lock().unwrap().push(event);
+        if self.enabled.load(Ordering::SeqCst) {
+            self.events.lock().unwrap().push(event);
+        }
     }
 }
 
 impl RecordedStatistics {
     pub(super) fn take(&self) -> Vec<crate::product_analytics::Event> {
-        std::mem::take(&mut self.0.lock().unwrap())
+        std::mem::take(&mut self.events.lock().unwrap())
     }
 }
 

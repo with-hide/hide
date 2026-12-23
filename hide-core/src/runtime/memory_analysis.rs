@@ -32,6 +32,7 @@ use crate::labels::worker::{MemoryHandoff, MemorySession, SightedMemoryReceipt};
 use crate::model::MemoryAnalysisState;
 use crate::node::NodeId;
 use crate::node_access::NodeLink;
+use crate::recover::{Resident, lock};
 use hide_ai::{AiError, AiRouter, CancelToken};
 use hide_memory::{
     AnalysisBatch, ApplyOptions, ApplySummary, Candidate, CandidateRelation, CursorReader,
@@ -449,46 +450,42 @@ impl Runtime {
         };
         self.memory_work.receipts_in_flight = true;
         let database = self.memory_database_path();
-        let spawn = thread::Builder::new()
-            .name("hide-memory-receipts".to_owned())
-            .spawn(move || {
-                let mut recorded_any = false;
-                loop {
-                    let Some(runtime) = context.runtime.upgrade() else {
+        let spawn = Resident::spawn("hide-memory-receipts", move || {
+            let mut recorded_any = false;
+            loop {
+                let Some(runtime) = context.runtime.upgrade() else {
+                    return;
+                };
+                let batches = {
+                    let mut guard = lock(&runtime);
+                    let pending = std::mem::take(&mut guard.memory_work.receipts_pending);
+                    if pending.is_empty() {
+                        guard.memory_work.receipts_in_flight = false;
+                        // The open Memory tab counts deliveries.
+                        if recorded_any {
+                            guard.refresh_project_memory();
+                        }
                         return;
-                    };
-                    let batches = match runtime.lock() {
-                        Ok(mut guard) => {
-                            let pending = std::mem::take(&mut guard.memory_work.receipts_pending);
-                            if pending.is_empty() {
-                                guard.memory_work.receipts_in_flight = false;
-                                // The open Memory tab counts deliveries.
-                                if recorded_any {
-                                    guard.refresh_project_memory();
-                                }
-                                return;
-                            }
-                            guard.receipt_batches(pending)
-                        }
-                        Err(_) => return,
-                    };
-                    drop(runtime);
-                    // A defect in one batch must not leave the flag set, which
-                    // would stop every later batch from starting a worker.
-                    recorded_any = true;
-                    let recorded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        for (node, link, batch) in batches {
-                            record_sighted_receipts(&node, link.as_ref(), &database, batch);
-                        }
-                    }));
-                    if recorded.is_err() {
-                        crate::diagnostic!(json!({
-                            "component": "memory",
-                            "kind": "receipts.worker_panicked",
-                        }));
                     }
+                    guard.receipt_batches(pending)
+                };
+                drop(runtime);
+                // A defect in one batch must not leave the flag set, which
+                // would stop every later batch from starting a worker.
+                recorded_any = true;
+                let recorded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    for (node, link, batch) in batches {
+                        record_sighted_receipts(&node, link.as_ref(), &database, batch);
+                    }
+                }));
+                if recorded.is_err() {
+                    crate::diagnostic!(json!({
+                        "component": "memory",
+                        "kind": "receipts.worker_panicked",
+                    }));
                 }
-            });
+            }
+        });
         if let Err(error) = spawn {
             self.memory_work.receipts_in_flight = false;
             crate::diagnostic!(json!({
@@ -2326,7 +2323,7 @@ fn record_sighted_receipts(
         if sighted.context_reset {
             match store.observe_context_reset(
                 &identity.id,
-                sighted.provider,
+                &sighted.provider,
                 &sighted.session_id,
                 sighted.offset,
             ) {
@@ -2339,7 +2336,7 @@ fn record_sighted_receipts(
             record_receipt(
                 &mut store,
                 &identity.id,
-                sighted.provider,
+                &sighted.provider,
                 &sighted.session_id,
                 true,
                 &sighted.text,
@@ -4551,6 +4548,24 @@ mod tests {
             .map(|request| request.text)
             .collect::<Vec<_>>();
         assert_eq!(requests, [typed]);
+    }
+
+    #[test]
+    fn a_closed_bot_session_is_not_analyzed_for_another_project() {
+        let fixture = Fixture::new();
+        let folder = fixture.home.join("desk/bots/b1");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut lines = fixture.lines.clone();
+        for line in &mut lines {
+            line["cwd"] = json!(folder);
+        }
+        fixture.write(&lines);
+        fixture.answer(&[]);
+        assert!(fixture.pass(false, true).is_empty());
+        assert!(fixture.backend.inputs.lock().unwrap().is_empty());
+
+        fixture.write(&fixture.lines);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
     }
 
     #[test]

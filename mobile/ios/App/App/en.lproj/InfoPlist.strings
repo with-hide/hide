@@ -1,1 +1,3 @@
 "NSCameraUsageDescription" = "Hide uses the camera only to scan the QR code that connects your computer.";
+"NSMicrophoneUsageDescription" = "Hide uses the microphone only while you dictate or talk to a bot. Only the words go to your computer: this iPhone turns speech into text, or Apple does where the iPhone can't.";
+"NSSpeechRecognitionUsageDescription" = "Hide turns what you say into words with this iPhone's speech recognition while you dictate or talk to a bot.";

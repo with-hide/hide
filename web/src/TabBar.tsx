@@ -32,7 +32,7 @@ const IN_FLIGHT = new Set(["transmitting", "awaiting_topology", "unknown"]);
 export function AgentDraftTab({ id, interaction, actions, number = null }: { id: string; interaction: AreaTabInteraction; actions: Actions; number?: number | null }) {
   const { t } = useInterfaceTranslation();
   const label = t("groups.newTab");
-  return <TabButton entry={{ id, source_id: id, kind: "engine", label, preview: false }} identity={label} agentPaneCount={0} editor={null} mark={<PanelsTopLeftIcon className="size-(--size-icon-sm) shrink-0" />} active={interaction.selected} areaActive={interaction.areaActive} closing={false} closeLabel={t("shell.closeTab", { title: label })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(id)} onPointerDown={interaction.press} />;
+  return <TabButton entry={{ id, source_id: id, kind: "engine", label, preview: false }} identity={label} agentPaneCount={0} editor={null} mark={<PanelsTopLeftIcon className="size-(--size-icon-sm) shrink-0" />} active={interaction.selected} closing={false} closeLabel={t("shell.closeTab", { title: label })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(id)} onPointerDown={interaction.press} />;
 }
 
 /** "closing…" while the core is still confirming a close with the engine. */
@@ -63,9 +63,9 @@ export function AgentTab({ entry, checkout, interaction, actions, renaming, onCa
     // draws no count of its sessions: its name is its thread's (operator 2026-12-04).
     return <TabButton entry={entry} editor={null} identity={said} agentPaneCount={0} mark={thread.bot ? <BotFace bot={thread.bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />}
       title={<span className="flex min-w-0 flex-1 items-center gap-xs" data-tab-title="true" data-tab-thread={thread.tab.thread}><span className="shrink-0 text-muted-foreground tabular-nums">#{thread.tab.thread}</span><span className="min-w-0 truncate">{thread.title ?? ""}</span>{threadTabMark(thread.row) ? <StatusMark mark={threadTabMark(thread.row)} read={thread.row?.mark_read ?? false} /> : null}</span>}
-      active={interaction.selected} areaActive={interaction.areaActive} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: name })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
+      active={interaction.selected} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: name })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
   }
-  return <TabButton recordAgent={recordAgent} entry={entry} editor={renaming ? <TabRenameInput key={entry.source_id} entry={entry} actions={actions} onCancel={onCancelRename} /> : null} identity={[identity, recordAgent && recordWords(t, recordAgent)].filter(Boolean).join(" · ")} agentPaneCount={agentPaneCount} mark={<TabMark status={agent ? <StatusMark mark={agent.mark} className={markTone(agent)} data-tab-status={agent.status_code} /> : null} kind={agent?.agent_kind} bot={botStarter(focusedAgent)} profile={agent?.profile} />} active={interaction.selected} areaActive={interaction.areaActive} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: entry.label })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
+  return <TabButton recordAgent={recordAgent} entry={entry} editor={renaming ? <TabRenameInput key={entry.source_id} entry={entry} actions={actions} onCancel={onCancelRename} /> : null} identity={[identity, recordAgent && recordWords(t, recordAgent)].filter(Boolean).join(" · ")} agentPaneCount={agentPaneCount} mark={<TabMark status={agent ? <StatusMark mark={agent.mark} className={markTone(agent)} data-tab-status={agent.status_code} /> : null} kind={agent?.agent_kind} bot={botStarter(focusedAgent)} profile={agent?.profile} />} active={interaction.selected} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: entry.label })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
 }
 
 function TabRenameInput({ entry, actions, onCancel }: { entry: StripTab; actions: Actions; onCancel: () => void }) {
@@ -121,7 +121,7 @@ function TabRenameInput({ entry, actions, onCancel }: { entry: StripTab; actions
           }}
         />
       </TooltipTrigger>
-      <TooltipContent side="bottom" align="start" className="max-w-none whitespace-nowrap text-destructive" id="tab-rename-failure" role="status">{t("shell.renameFailed")}</TooltipContent>
+      <TooltipContent side="bottom" align="start" className="max-w-max whitespace-nowrap text-destructive" id="tab-rename-failure" role="status">{t("shell.renameFailed")}</TooltipContent>
     </Tooltip>
   );
 }
@@ -141,7 +141,6 @@ const TabButton = memo(function TabButton({
   number,
   fit: slotFit,
   dragging,
-  areaActive,
   onSelect,
   onClose,
   onPointerDown,
@@ -163,7 +162,6 @@ const TabButton = memo(function TabButton({
   /** How the tab draws its contents in its slot (`AreaTabInteraction.fit`). */
   fit: TabFit;
   dragging: boolean;
-  areaActive: boolean;
   onSelect: () => void;
   onClose: () => void;
   onPointerDown: (event: React.PointerEvent<HTMLElement>) => void;
@@ -180,8 +178,8 @@ const TabButton = memo(function TabButton({
       data-tab={entry.source_id}
       data-tab-kind={entry.kind}
       data-closing={closing ? "true" : "false"}
-      className={`group relative flex min-w-0 flex-1 cursor-default select-none items-center gap-xs text-caption outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${fit.tab} ${
-        active ? `text-foreground ${areaActive ? "bg-background" : "bg-secondary"}` : "text-subtle-foreground hover:bg-accent"
+      className={`group relative my-xxs flex min-w-0 flex-1 cursor-default select-none items-center gap-xs rounded-md text-caption outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${fit.tab} ${
+        active ? "bg-secondary text-foreground" : "text-subtle-foreground hover:bg-accent"
       } ${dragging ? "opacity-[var(--opacity-dimmed)]" : ""}`}
       onPointerDown={onPointerDown}
       onClick={onSelect}
@@ -222,7 +220,6 @@ const TabButton = memo(function TabButton({
           <XIcon />
         </Button>
       </Hint>
-      {active && areaActive ? <span className="absolute inset-x-0 bottom-0 h-[var(--size-tab-indicator)] bg-primary" /> : null}
       {number !== null ? <Keycap number={number} className="right-auto left-xxs" /> : null}
 
     </div>

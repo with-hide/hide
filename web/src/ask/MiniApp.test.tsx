@@ -24,7 +24,7 @@ vi.mock("../deskThreadCall", async (original) => ({
 }));
 
 let show: (view: MiniView) => void = () => undefined;
-let bridge: HideMiniBridge & { settle: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; expand: ReturnType<typeof vi.fn>; shown: ReturnType<typeof vi.fn> };
+let bridge: HideMiniBridge & { settle: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; expand: ReturnType<typeof vi.fn>; shown: ReturnType<typeof vi.fn>; small: ReturnType<typeof vi.fn> };
 let root: ReturnType<typeof createRoot> | null = null;
 const saved = useShellStore.getState();
 
@@ -50,6 +50,7 @@ beforeEach(() => {
     settle: vi.fn(),
     stop: vi.fn(),
     expand: vi.fn(),
+    small: vi.fn(),
     shown: vi.fn(),
     card: vi.fn(),
   };
@@ -201,7 +202,21 @@ it("says what could not be read, in the card itself", async () => {
   expect(bridge.settle).toHaveBeenCalledWith("s-1", false);
 });
 
-it("says a confirmed step was done only when the host saw it, else asks the person to check, or says why nothing was pressed", async () => {
+// Doop page `Hide & Peek 최종 UI (12-17)`, 03 ②: unfolded from the folded small window's pill, the card grows up from its
+// corner and offers the small window and Hide's window where the expand arrow stood.
+it("offers the small window and Hide's window on a card unfolded from the pill", async () => {
+  threadPage();
+  await render({ ...asking, asked: "mini", threadId: null, line, confirm: { text: "안녕하세요", note: "", yes: "보내기" }, at: "hide" });
+  expect(document.querySelector("[data-mini-expand]")).toBeNull();
+  expect(document.querySelector("[data-mini] ")!.closest(".items-end")).not.toBeNull();
+  await press("[data-mini-small]");
+  await press("[data-mini-open]");
+  expect([bridge.small.mock.calls.length, bridge.expand.mock.calls.length]).toEqual([1, 1]);
+  await act(async () => show({ ...asking, asked: "mini", threadId: null, line, confirm: { text: "안녕하세요", note: "", yes: "보내기" } }));
+  expect([document.querySelector("[data-mini-small]"), document.querySelector("[data-mini-expand]") !== null]).toEqual([null, true]);
+});
+
+it("says a confirmed step was pressed, asks the person to check one that may have been, or says why nothing was pressed", async () => {
   threadPage();
   await render({ kind: "using", id: "s-1", threadId: 4, line, final: "send" });
   // Nothing of the screen is used and nothing can be stopped halfway.
@@ -210,7 +225,7 @@ it("says a confirmed step was done only when the host saw it, else asks the pers
     await act(async () => show({ kind: "done", id: "s-1", threadId: 4, line, action: "send", label: "전송", ...view } as MiniView));
     return [document.querySelector("[data-mini]")!.getAttribute("data-mini"), text("[data-mini-title]")];
   };
-  expect(await ended({ outcome: "done" })).toEqual(["done", "Sent"]);
+  expect(await ended({ outcome: "done" })).toEqual(["done", "Pressed send"]);
   expect(await ended({ outcome: "unconfirmed" })).toEqual(["asking", "Check that it was sent"]);
   expect(await ended({ outcome: "failed", why: "room" })).toEqual(["failed", "Not sent: the room or document changed"]);
   expect(await ended({ outcome: "failed", why: "by_hand" })).toEqual(["failed", "Please press it yourself"]);

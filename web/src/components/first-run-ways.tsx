@@ -102,7 +102,7 @@ function Pane({ agent, title, focused, children, className }: { agent: { id: str
   return (
     <span className={cn("flex min-w-0 flex-1 flex-col", className)}>
       <span className="relative flex h-(--size-pane-header) shrink-0 items-center gap-xs border-b border-border px-sm text-caption">
-        <AgentLogo agent={agent.id} label={agent.label} size="sm" />
+        <AgentLogo agent={agent.id} size="sm" />
         <span className="truncate">{title}</span>
         <span className={cn("frw-step absolute inset-x-0 -bottom-px h-(--spacing-xxs)", focused ? "bg-primary" : "bg-transparent")} />
       </span>
@@ -131,10 +131,10 @@ function Terminals({ at }: { at: number }) {
     <>
       <Rail>
         <RailMark front={!onCodex} turn={false}>
-          <AgentLogo agent={CLAUDE.id} label={CLAUDE.label} size="sm" />
+          <AgentLogo agent={CLAUDE.id} size="sm" />
         </RailMark>
         <RailMark front={onCodex} turn={at >= ASKED && at < FADED}>
-          <AgentLogo agent={CODEX.id} label={CODEX.label} size="sm" />
+          <AgentLogo agent={CODEX.id} size="sm" />
         </RailMark>
       </Rail>
       <span className="frw-work flex min-w-0 flex-1" data-faded={at >= FADED}>
@@ -176,7 +176,7 @@ function Terminals({ at }: { at: number }) {
 function SessionChip({ agent, title }: { agent: { id: string; label: string }; title: string }) {
   return (
     <span className="mt-xxs inline-flex max-w-full items-center gap-xs text-(--mention-session)">
-      <AgentLogo agent={agent.id} label={agent.label} size="sm" />
+      <AgentLogo agent={agent.id} size="sm" />
       <span className="truncate">{title}</span>
     </span>
   );

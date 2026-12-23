@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, safeName, type AttachmentInput } from "./attachments";
 import { markedMention, type AcpContentBlock, type DeskMention } from "./desk";
 import type { DeskCommand, DeskMentions } from "./snapshot";
-import { DESK_BOXES_KEPT, type DeskDraft } from "./ui";
+import { boxStart, isStartBox, type DeskDraft, type DraftMention } from "./deskBoxes";
 
 export type MentionSession = DeskMentions["sessions"][number];
 export type MentionProject = DeskMentions["projects"][number];
@@ -113,17 +113,43 @@ export function mentionTree(section: DeskMentions, query: string, folds: Readonl
   return { rows, found, threads, projects: section.projects.filter((project) => hit(project.name)) };
 }
 
+/** How many rows each group of an `@` list shows while nothing follows `@`, so every group stands in one look (operator 2026-12-21). */
+export const MENTION_GROUP_CAP = 3;
+
+/** What an `@` group's title says at its right: how many it holds behind `n개 모두 보기`, `접기` once it is open, nothing when it shows whole. */
+export type MentionMore = number | "open";
+
+/**
+ * The rows an `@` group shows: its first three until `모두 보기` opened it, every one while a search is on (`whole`).
+ * Only what `counts` is counted and cut, so a session's opened children come along with it.
+ */
+export function mentionGroup<T>(rows: readonly T[], { whole, open, counts = () => true }: { whole: boolean; open: boolean; counts?: (row: T) => boolean }): { rows: readonly T[]; more: MentionMore } {
+  const counted = rows.flatMap((row, at) => (counts(row) ? [at] : []));
+  if (whole || counted.length <= MENTION_GROUP_CAP) return { rows, more: 0 };
+  return open ? { rows, more: "open" } : { rows: rows.slice(0, counted[MENTION_GROUP_CAP]), more: counted.length };
+}
+
 /** A title as a chip carries it in `@thread(<n> <title>)`: no brackets and no line breaks, so the token stays whole (D-14, B20). */
 export function chipTitle(title: string): string {
   return title.replace(/[()[\]{}]/gu, "").replace(/\s+/gu, " ").trim();
 }
 
 /** A mention picked into the box, where its token stands in the text. */
-export type DraftChip = { start: number; end: number; mention: DeskMention };
+export type DraftChip = { start: number; end: number; mention: DraftMention };
+
+/** The picks the core reads in the words: every one but a bot's, whose `@<name>` is plain words to it. */
+export function wireMentions(mentions: readonly DraftMention[]): DeskMention[] {
+  return mentions.filter((mention): mention is DeskMention => mention.kind !== "bot");
+}
+
+/** How a box's words hold a pick: a bot as `@<name>` (PRD bot-to-bot-talk 3), anything else as its token (`markedMention`). */
+export function draftToken(mention: DraftMention): string {
+  return mention.kind === "bot" ? `@${mention.name}` : markedMention(mention);
+}
 
 /** Where each picked mention stands in the draft as its token, the longest token first so a name inside a longer one is not taken for it. */
 export function draftChips(draft: DeskDraft): DraftChip[] {
-  const tokens = draft.mentions.map((mention) => ({ mention, token: markedMention(mention) })).sort((a, b) => b.token.length - a.token.length);
+  const tokens = draft.mentions.map((mention) => ({ mention, token: draftToken(mention) })).sort((a, b) => b.token.length - a.token.length);
   const chips: DraftChip[] = [];
   for (let at = draft.text.indexOf("@"); at >= 0; at = draft.text.indexOf("@", at + 1)) {
     const hit = tokens.find((one) => draft.text.startsWith(one.token, at));
@@ -135,9 +161,9 @@ export function draftChips(draft: DeskDraft): DraftChip[] {
 }
 
 /** The draft once a mention is picked for the `@` word: the word becomes the mention's token and one space, the caret goes after the space, and the mention is kept once. */
-export function pickMention(draft: DeskDraft, at: { start: number; query: string }, mention: DeskMention): { draft: DeskDraft; caret: number } {
+export function pickMention(draft: DeskDraft, at: { start: number; query: string }, mention: DraftMention): { draft: DeskDraft; caret: number } {
   const after = draft.text.slice(at.start + 1 + at.query.length);
-  const token = markedMention(mention);
+  const token = draftToken(mention);
   const word = `${token}${/^\s/.test(after) ? "" : " "}`;
   const text = draft.text.slice(0, at.start) + word + after;
   const known = draft.mentions.some((one) => one.kind === mention.kind && one.id === mention.id);
@@ -180,14 +206,22 @@ export function chipStep(draft: DeskDraft, caret: number, forward: boolean): num
   return chip ? (forward ? chip.end : chip.start) : null;
 }
 
-/** What a send carries (B49): the words as written, each chip as its token, and the mentions whose chips are still there, in the order they stand; one the operator deleted is not sent. */
-export function outgoing(draft: DeskDraft): { text: string; mentions: DeskMention[] } {
+/**
+ * What a send carries (B49): the words as written, each chip as its token, and the mentions whose chips are still there,
+ * in the order they stand; one the operator deleted is not sent. A bot's chip goes as its id in `to` (PRD
+ * bot-to-bot-talk 3), its `@<name>` staying in the words only to be read.
+ */
+export function outgoing(draft: DeskDraft): { text: string; mentions: DeskMention[]; to: string[] } {
   const text = draft.text.trim();
   const mentions: DeskMention[] = [];
+  const to: string[] = [];
   for (const chip of draftChips({ ...draft, text })) {
-    if (!mentions.some((one) => one.kind === chip.mention.kind && one.id === chip.mention.id)) mentions.push(chip.mention);
+    const mention = chip.mention;
+    if (mention.kind === "bot") {
+      if (!to.includes(mention.id)) to.push(mention.id);
+    } else if (!mentions.some((one) => one.kind === mention.kind && one.id === mention.id)) mentions.push(mention);
   }
-  return { text, mentions };
+  return { text, mentions, to };
 }
 
 // Attachments (PRD desk-2-ui D-27, B41, B42): what a composer's tray holds,
@@ -203,8 +237,12 @@ export type TrayFile = {
   size: number;
   /** An image's thumbnail (an object URL the tray owns), else null. */
   preview: string | null;
-  /** `reading` while its bytes come in; `too_large` past a file's cap and `over_batch` past a message's (count or bytes), neither ever read; `unreadable` when the system would not give its bytes. None of the last three is sent. */
-  state: "reading" | "ready" | "too_large" | "over_batch" | "unreadable";
+  /**
+   * `reading` while its bytes come in; `too_large` past a file's cap and `over_batch` past a message's (count or bytes), neither ever read;
+   * `kept_full` past what the boxes kept together may hold while nothing kept can be let go (`TRAY_BYTES_KEPT`); `unreadable` when the
+   * system would not give its bytes. None of the last four is sent.
+   */
+  state: "reading" | "ready" | "too_large" | "over_batch" | "kept_full" | "unreadable";
   /** Bytes read in so far. */
   read: number;
 };
@@ -258,12 +296,13 @@ type TrayBytes = Map<string, { bytes: Uint8Array; type: string }>;
 type KeptTray = { files: TrayFile[]; bytes: TrayBytes; device: string | null };
 
 /**
- * The trays of the boxes that outlive their panel, by key: each bot's new-post box (`deskPostTray`), each of Hide Bot's thread
- * boxes (PRD hide-bot-threads D-15, B16) and each session's box beside Desk (`sessionTrayKey`). A file attached in
- * one stays there while the operator looks at another tab, thread or session, or goes to a terminal, and comes back.
- * At most `TRAYS_KEPT`, the one left longest ago let go first with its files' thumbnails.
+ * The trays of the boxes that outlive their panel, by key: each Hide Bot box (`deskBoxes.ts`) and each session's box
+ * beside Desk (`sessionTrayKey`). A file attached in one stays there while the operator looks at another tab, thread or
+ * session, or goes to a terminal, and comes back. They hold at most `TRAY_BYTES_KEPT` of files together, the one left
+ * longest ago let go first with its files' thumbnails; a box on screen and a new thread whose dashed line stands under
+ * its message are never let go.
  */
-const TRAYS_KEPT = DESK_BOXES_KEPT;
+const TRAY_BYTES_KEPT = 8 * MAX_BATCH_BYTES;
 const keptTrays = new Map<string, KeptTray>();
 /** Mounted boxes, told when any kept tray changes (their own edit, a send's answer, a pane that left). */
 const keptWatchers = new Set<() => void>();
@@ -273,11 +312,6 @@ const subscribeKept = (watch: () => void) => {
 };
 const keptChanged = () => keptWatchers.forEach((watch) => watch());
 const NO_FILES: TrayFile[] = [];
-
-/** A bot room's new-post box's tray, one per bot (PRD Hide Bot 2 D-06), so a file attached in one room is never another's. */
-export function deskPostTray(bot: string): string {
-  return `desk:${bot}`;
-}
 
 /**
  * The tray key of a session's box beside Desk: its pane, which is unique across devices as the pane's words are
@@ -298,15 +332,36 @@ function releaseFile(bytes: TrayBytes | undefined, file: TrayFile) {
   if (file.preview) URL.revokeObjectURL(file.preview);
 }
 
+/** What a tray's files weigh, those past a cap apart, which are never read in. */
+const trayBytes = (tray: KeptTray) => tray.files.reduce((total, file) => total + (file.state === "reading" || file.state === "ready" ? file.size : 0), 0);
+
 function keepTray(key: string, tray: KeptTray) {
   keptTrays.delete(key);
   keptTrays.set(key, tray);
+  let held = [...keptTrays.values()].reduce((total, one) => total + trayBytes(one), 0);
   for (const [oldest, gone] of keptTrays) {
-    if (keptTrays.size <= TRAYS_KEPT) break;
-    if (shown.has(oldest)) continue;
+    if (held <= TRAY_BYTES_KEPT) break;
+    if (shown.has(oldest) || isStartBox(oldest)) continue;
+    held -= trayBytes(gone);
     keptTrays.delete(oldest);
     gone.files.forEach((file) => releaseFile(gone.bytes, file));
   }
+}
+
+/**
+ * How many bytes tray `key` may still take: what the kept trays hold together may reach, less what none of them can let go
+ * (a box shown, a new thread whose dashed line stands, and this one); infinite for a tray that is not kept.
+ */
+function keptRoom(key: string | null): number {
+  if (key === null) return Infinity;
+  let held = 0;
+  for (const [one, tray] of keptTrays) if (one === key || shown.has(one) || isStartBox(one)) held += trayBytes(tray);
+  return TRAY_BYTES_KEPT - held;
+}
+
+/** A send reads the live tray after its answer, even if its composer has since unmounted. */
+export function trayFiles(key: string): readonly TrayFile[] {
+  return keptTrays.get(key)?.files ?? NO_FILES;
 }
 
 /** A send was taken: its files leave the tray `key`, a box that shows it included. */
@@ -318,6 +373,32 @@ export function dropTrayFiles(key: string, ids: readonly string[]): void {
   const files = tray.files.filter((file) => !ids.includes(file.id));
   if (files.length > 0) keptTrays.set(key, { ...tray, files });
   else keptTrays.delete(key);
+  keptChanged();
+}
+
+/**
+ * The messages of conversation `conversation` whose new thread's box holds files, as one string of their items, so a
+ * file picked or taken out redraws a conversation only when a dashed line comes or goes.
+ */
+export function useTrayStarts(conversation: number | null): string {
+  return useSyncExternalStore(subscribeKept, () => [...keptTrays.keys()].flatMap((key) => {
+    const start = boxStart(key);
+    return start !== null && start.conversation === conversation ? [start.item] : [];
+  }).sort((a, b) => a - b).join(" "));
+}
+
+/** The names of the files box `key` holds, for its folded line and a new thread's dashed one. */
+export function useTrayNames(key: string): string {
+  return useSyncExternalStore(subscribeKept, () => (keptTrays.get(key)?.files ?? NO_FILES).map((file) => file.name).join("\n"));
+}
+
+/** The files of box `from` become box `to`'s: a new thread's, once its first send made the thread, whatever was picked since. */
+export function moveTray(from: string, to: string): void {
+  const tray = keptTrays.get(from);
+  if (!tray) return;
+  keptTrays.delete(from);
+  const there = keptTrays.get(to);
+  keptTrays.set(to, there ? { ...there, files: [...there.files, ...tray.files], bytes: new Map([...there.bytes, ...tray.bytes]) } : tray);
   keptChanged();
 }
 
@@ -384,8 +465,28 @@ export function useComposerTray(keep: string | null = null, device: string | nul
       ownNow.current = NO_FILES;
     }
   }, []);
-  const update = (id: string, change: Partial<TrayFile>) => setFiles((now) => now.map((file) => (file.id === id ? { ...file, ...change } : file)));
   const read = async (id: string, file: File) => {
+    // A new thread can take its tray, even one still reading, into a reply box with files of its own.
+    let owner = keep;
+    const present = () => {
+      if (owner === null) return current().some((one) => one.id === id);
+      if (trayFiles(owner).some((one) => one.id === id)) return true;
+      if (!isStartBox(owner)) return false;
+      for (const [key, tray] of keptTrays) {
+        if (tray.files.some((one) => one.id === id)) {
+          owner = key;
+          return true;
+        }
+      }
+      return false;
+    };
+    const update = (change: Partial<TrayFile>) => {
+      const changed = (list: TrayFile[]) => list.map((one) => one.id === id ? { ...one, ...change } : one);
+      if (owner === null) return setFiles(changed);
+      const tray = keptTrays.get(owner)!;
+      tray.files = changed(tray.files);
+      keptChanged();
+    };
     const parts: Uint8Array[] = [];
     let total = 0;
     try {
@@ -393,33 +494,40 @@ export function useComposerTray(keep: string | null = null, device: string | nul
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (!current().some((one) => one.id === id)) {
+        if (!present()) {
           await reader.cancel();
           return;
         }
         parts.push(value);
         total += value.byteLength;
-        update(id, { read: total });
+        update({ read: total });
       }
     } catch {
       // It stays, red, holding the send until the operator takes it out, so no file goes missing from a message unseen.
-      if (current().some((one) => one.id === id)) update(id, { state: "unreadable" });
+      if (present()) update({ state: "unreadable" });
       return;
     }
-    if (!current().some((one) => one.id === id)) return;
+    if (!present()) return;
     const whole = new Uint8Array(total);
     let at = 0;
     for (const part of parts) {
       whole.set(part, at);
       at += part.byteLength;
     }
-    bytesOf()!.set(id, { bytes: whole, type: file.type });
-    update(id, { state: "ready", read: total });
+    (owner === null ? ownBytes.current : keptTrays.get(owner)!.bytes).set(id, { bytes: whole, type: file.type });
+    update({ state: "ready", read: total });
   };
   return {
     files,
     add: (picked) => {
-      const decided = trayEntries(current(), picked.map((file) => ({ id: crypto.randomUUID(), name: file.name, size: file.size })));
+      // Past what the kept boxes may hold with nothing left to let go, a file is refused with its reason, never kept unbounded.
+      let room = keptRoom(keep);
+      const decided = trayEntries(current(), picked.map((file) => ({ id: crypto.randomUUID(), name: file.name, size: file.size }))).map((entry): TrayFile => {
+        if (entry.state !== "reading") return entry;
+        if (entry.size > room) return { ...entry, state: "kept_full" };
+        room -= entry.size;
+        return entry;
+      });
       const entries = decided.map((entry, index) => {
         const file = picked[index]!;
         return { file, entry: entry.state === "reading" && file.type.startsWith("image/") ? { ...entry, preview: URL.createObjectURL(file) } : entry };
@@ -472,7 +580,7 @@ export function keepSent(stage: string, name: string, image: Blob | string | nul
  * when it kept one, and the name Hide gave the file when its path has one, by which a picture is read back
  * (`useSentPictures`).
  */
-export type SentAttachment = { name: string; size: number | null; preview: string | null; stored: string | null };
+export type SentAttachment = { name: string; size: number | null; preview: string | null; stored: string | null; /** What a picture only the session's record holds, such as one pasted into the agent's own input, is read back by (`recordPicture`); a phone's alone, which is sent no bytes with the message. */ record?: string };
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** The staged file name hided makes: `<stage>-<name>`, the stage a UUID and, from a composer, the file's place in its send. */
@@ -490,17 +598,29 @@ export function sentAttachment(path: string, size: number | null = null): SentAt
 }
 
 /**
- * The files an operator's message attached, read from the front of its words: each a path in double quotes, as the computer types an
+ * One path in quotes at the front of `text`, as `typed_path` (`hide-shell/src/quote.rs`) writes it: a Windows path as it is in
+ * double quotes, or in single quotes with each quote PowerShell reads doubled; any other with its escapes. A record from before
+ * with-hide/hide issue 4376 holds a Windows path with each `\` doubled, which its first ones tell.
+ */
+const TYPED_PATH = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[A-Za-z]:|\/\/|\\\\)(?:[^'\u2018-\u201B]|(['\u2018-\u201B])\3)*)')(?: |$)/;
+
+function typedPath(double: string | undefined, single: string | undefined): string {
+  if (double === undefined) return single!.replace(/(['\u2018-\u201B])\1/g, "$1");
+  return /^(?:[A-Za-z]:\\|\\\\)(?!\\)/.test(double) ? double : double.replace(/\\(.)/g, "$1");
+}
+
+/**
+ * The files an operator's message attached, read from the front of its words: each a path in quotes, as the computer types an
  * attached file, then the words, with each file's path as written. A message that does not start with one is all words.
  */
 export function attachedOf(text: string): { paths: string[]; words: string } {
   const paths: string[] = [];
   let rest = text;
   for (;;) {
-    const match = /^"((?:[^"\\]|\\.)*)"(?: |$)/.exec(rest);
+    const match = TYPED_PATH.exec(rest);
     if (!match) break;
-    const path = match[1]!.replace(/\\(.)/g, "$1");
-    if (!/^(?:\/|[A-Za-z]:[\\/])/.test(path)) break;
+    const path = typedPath(match[1], match[2]);
+    if (!/^(?:\/|\\\\|[A-Za-z]:[\\/])/.test(path)) break;
     paths.push(path);
     rest = rest.slice(match[0].length);
   }
@@ -517,13 +637,14 @@ export function sentWords(text: string): { files: SentAttachment[]; words: strin
  * The files an operator's line sent: the quoted paths a composer typed before its words, then each file the record names by its
  * path with no picture in it (what a phone is sent of a picture its agent recorded beside the words, as Codex does); where it
  * names none, one `photo` for each picture the record holds that this page was not sent the bytes of (a phone is sent a
- * picture's type alone), a picture the record left out for its size drawing nothing.
+ * picture's type and, from a computer that reads it back, its name in the record), a picture the record left out for its size
+ * drawing nothing.
  */
 export function lineFiles(line: { text: string; images: readonly AcpContentBlock[] }, photo: string): { files: SentAttachment[]; words: string } {
   const typed = sentWords(line.text);
   const named = line.images.flatMap((block) => (block.type === "image" && !block.data && block.uri ? [sentAttachment(block.uri)] : []));
   const files = [...typed.files, ...named];
   // A picture the record left out for its size is no one's to draw, here or anywhere (`_meta.hide.truncated`).
-  const unsent = files.length > 0 ? [] : line.images.flatMap((block) => (block.type === "image" && !block.data && !block.uri && !block._meta?.hide?.truncated ? [{ name: photo, size: null, preview: null, stored: null }] : []));
+  const unsent = files.length > 0 ? [] : line.images.flatMap((block) => (block.type === "image" && !block.data && !block.uri && !block._meta?.hide?.truncated ? [{ name: photo, size: null, preview: null, stored: null, ...(block._meta?.hide?.picture ? { record: block._meta.hide.picture } : {}) }] : []));
   return { files: [...files, ...unsent], words: typed.words };
 }

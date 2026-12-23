@@ -92,7 +92,7 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
     </ToggleGroup>
   );
   const list = (machine: ProfilesMachine = "live") => (
-    <Group title={t("agents.installedCount", { count: KIT.length })}>
+    <Group title={t("agents.builtinCount", { count: KIT.length })}>
       {KIT.map((agent, index) => (
         <div key={agent.id} data-agent-with-profiles={agent.id}>
           {agentRow(agent)}

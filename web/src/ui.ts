@@ -2,7 +2,8 @@
 // pending close confirmation, and the notices in the window's corner. Everything the core
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
-import type { DeskQuote } from "./deskQuote";
+import { type AnsweredHere, keepAnswered } from "./answeredHere";
+import { changeBox, type DeskBox } from "./deskBoxes";
 import type { ShownGuestPane } from "./remoteView";
 import type { RemoteScreensBridge, RemoteScreenState } from "./host";
 import { create } from "zustand";
@@ -18,9 +19,8 @@ import type { ViewFocusRequest, ViewWorkspace } from "./viewLayout";
 import type { KeyboardOwner } from "./viewFocus";
 import { DESK_ROOM_CLOSED, leaveRoom, type DeskFind, type DeskRoomWindow } from "./deskRoom";
 import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, type SessionDrafts } from "./sessionDrafts";
-import type { DeskAttachment, RemoteStatus } from "./snapshot";
+import type { RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
-import type { DeskMention } from "./desk";
 import type { AddProjectOpener } from "./addProject";
 import type { EscapeStop } from "./escapeStops";
 import { NO_CALLS_SEEN, NO_DRAWN_PAGES, type CallsSeen, type DrawnPages, type LaneMode, type LaneSide, type LaneView } from "./workspace";
@@ -146,26 +146,13 @@ export type AutomationPlace = {
 
 export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, doneOpen: false };
 
-/** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
-export type DeskDraft = { text: string; mentions: DeskMention[] };
-
-/** At most this many Hide Bot threads keep a box's words or files while the operator is elsewhere, as their trays (`deskComposer.ts`). */
-export const DESK_BOXES_KEPT = 16;
-
-/** Past `DESK_BOXES_KEPT` threads the oldest thread's box lets go first. */
-function capDeskBoxes<T>(boxes: Record<number, T>): Record<number, T> {
-  const threads = Object.keys(boxes).map(Number).sort((a, b) => a - b);
-  for (const box of threads.slice(0, Math.max(0, threads.length - DESK_BOXES_KEPT))) delete boxes[box];
-  return boxes;
-}
-
 /**
- * The Overview's five tabs share the selected device and project, except
+ * The Overview's six tabs share the selected device and project, except
  * account usage. Work is the first visit; reopening remembers the last tab.
  */
-export type MainView = "work" | "projects" | "backlog" | "history" | "usage";
+export type MainView = "work" | "prs" | "projects" | "backlog" | "history" | "usage";
 
-export const MAIN_VIEWS: readonly MainView[] = ["work", "projects", "backlog", "history", "usage"];
+export const MAIN_VIEWS: readonly MainView[] = ["work", "prs", "projects", "backlog", "history", "usage"];
 
 /** The panel open beside an Overview tab: a session's record at Home (B16; PRD sidebar-task-lens B17), a backlog item (B31) or a project (B57). */
 export type OverviewPanel =
@@ -188,6 +175,8 @@ export type OverviewPlace = {
   backlogLabels: readonly string[];
   /** The Projects rows stand by disk size (B52). */
   bySize: boolean;
+  /** The Overview PR tab's active chip filter. */
+  prFilter: import("./prWork").OverviewPrFilter;
   /** Folds the operator opened, by key (`more:<project>`, `quiet`). */
   open: readonly string[];
 };
@@ -200,7 +189,7 @@ export type OverviewPlace = {
  */
 export type OverviewReveal = { deviceId: string; paneId: string; sessionId: string };
 
-export const OVERVIEW_ENTRY: OverviewPlace = { deviceId: null, projectId: null, panel: null, backlogQuery: "", backlogLabels: [], bySize: false, open: [] };
+export const OVERVIEW_ENTRY: OverviewPlace = { deviceId: null, projectId: null, panel: null, backlogQuery: "", backlogLabels: [], bySize: false, prFilter: "all", open: [] };
 
 /** `folds` with `fold` opened, or closed again when it was open. */
 export function toggledFold(folds: readonly string[], fold: string): string[] {
@@ -365,30 +354,18 @@ type UiStore = {
    */
   remoteShowing: Record<string, ShownGuestPane | null>;
   setRemoteShowing: (device: string, shown: ShownGuestPane | null) => void;
-  /** What the operator is writing in each bot room's new-post box, by bot (PRD Hide Bot 2 D-06): a room's words never go to another bot. */
-  deskDrafts: Readonly<Record<string, DeskDraft>>;
-  setDeskDraft: (bot: string, draft: DeskDraft) => void;
+  /** What each Hide Bot box holds, by its key (`deskBoxes.ts`): a bot's conversation's, a thread's, a new thread's not sent yet. */
+  deskBoxes: Readonly<Record<string, DeskBox>>;
+  setDeskBox: (key: string, change: Partial<DeskBox>) => void;
+  /** The answers sent from a bot's conversation to another thread's question, each shown there until the conversation goes on (`answeredHere`). */
+  answeredHere: readonly AnsweredHere[];
+  noteAnswered: (answer: AnsweredHere) => void;
   /** The bot whose delete asks once (B28), by id; null while no delete asks. */
   botDelete: string | null;
   setBotDelete: (bot: string | null) => void;
   /** The new bot's window over the screen in front (the sidebar's `+`, mission-132). */
   botCreate: boolean;
   setBotCreate: (open: boolean) => void;
-  /** What the operator is writing in each Hide Bot thread's box, by thread (PRD hide-bot-threads B16): kept while they look at another tab or thread. */
-  deskThreadDrafts: Readonly<Record<number, DeskDraft>>;
-  setDeskThreadDraft: (thread: number, draft: DeskDraft) => void;
-  /** The post each thread's reply box quotes (`인용해 답글`, PRD Hide Bot 2 B14), by thread; kept for as many threads as the drafts. */
-  deskQuotes: Readonly<Record<number, DeskQuote>>;
-  setDeskQuote: (thread: number, quote: DeskQuote | null) => void;
-  /** The thread each bot room's new-post box quotes (`인용해 말하기`), by bot: a post of that thread, sent with the room's next post. */
-  deskPostQuotes: Readonly<Record<string, DeskQuote>>;
-  setDeskPostQuote: (bot: string, quote: DeskQuote | null) => void;
-  /** Files a thread's reply box got back, by thread: a send refused after hided took them, which the box sends again as `kept` paths (B24). */
-  deskKept: Readonly<Record<number, readonly DeskAttachment[]>>;
-  setDeskKept: (thread: number, files: readonly DeskAttachment[]) => void;
-  /** The same for each bot's new-post box, by bot (PRD Hide Bot 2 D-06): a cancelled post's files go back to its own room's box. */
-  deskPostKept: Readonly<Record<string, readonly DeskAttachment[]>>;
-  setDeskPostKept: (bot: string, files: readonly DeskAttachment[]) => void;
   /** What each session's input beside Desk holds, kept across opening another session and leaving Desk (`sessionDrafts.ts`). */
   sessionDrafts: SessionDrafts;
   /** Keeps `pane`'s words unless the edit makes them longer past one send (`sessionDraftTakes`); false when it did not take them. */
@@ -402,6 +379,9 @@ type UiStore = {
   /** Desk's room in this window: the session open beside Desk and Desk's desk (`deskRoom.ts`); its desk folds each time the room is left (PRD desk-2-ui B26), the session staying (`leaveRoom`). */
   deskRoom: DeskRoomWindow;
   setDeskRoom: (change: (room: DeskRoomWindow) => DeskRoomWindow) => void;
+  /** Hide Bot's room is too narrow for its right side beside the conversation, so a right side stands over it (`roomWidths`). */
+  deskNarrow: boolean;
+  setDeskNarrow: (narrow: boolean) => void;
   /** The conversation the find bar searches on Hide Bot's screen while `overlay` is `find` (`deskFindPlace`). */
   deskFind: DeskFind | null;
   /** One pane's conversation choice and bounded thread cache, kept only in this window. */
@@ -563,6 +543,12 @@ type UiStore = {
   focusWhenListed: string | null;
   /** A Workspace or agent asked for from All projects, an Overview or the Agents list, until it is in front or refused (S6 B2, B21). */
   opening: Opening | null;
+  /**
+   * The pane an open from the sidebar, Ctrl+Tab, a list or a link landed on, until that pane, once it holds the keyboard
+   * among other panes, draws its arrival ring, or the operator presses a key or the pointer first (`PaneArriveRing`);
+   * or the Hide Bot thread a press opened (`threadBox`), which draws it as it stands. `useArrivalRing` takes it.
+   */
+  arrival: { at: string; revision: number } | null;
   watchedRemoval: { deviceId: string; path: string; afterId: number } | null;
   /** True while a Shortcuts row is recording: the window listener then runs no command. */
   recordingShortcut: boolean;
@@ -658,6 +644,8 @@ type UiStore = {
   setWatchedTask: (id: number | null) => void;
   setFocusWhenListed: (paneId: string | null) => void;
   setOpening: (opening: Opening | null) => void;
+  /** Marks the pane an open landed on, or the bot thread it opened, as arrived at (`arrival`), or clears it with null. */
+  setArrival: (at: string | null) => void;
   setWatchedRemoval: (removal: { deviceId: string; path: string; afterId: number } | null) => void;
   setRecordingShortcut: (recording: boolean) => void;
   setHint: (hint: NumberedFamily | null) => void;
@@ -692,52 +680,14 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setRemoteScreenView: (remoteScreenView) => set({ remoteScreenView }),
   remoteShowing: {},
   setRemoteShowing: (device, shown) => set((state) => ({ remoteShowing: { ...state.remoteShowing, [device]: shown } })),
-  deskDrafts: {},
-  setDeskDraft: (bot, draft) => set((state) => {
-    const next = { ...state.deskDrafts };
-    if (draft.text === "" && draft.mentions.length === 0) delete next[bot];
-    else next[bot] = draft;
-    return { deskDrafts: next };
-  }),
+  deskBoxes: {},
+  setDeskBox: (key, change) => set((state) => ({ deskBoxes: changeBox(state.deskBoxes, key, change) })),
+  answeredHere: [],
+  noteAnswered: (answer) => set((state) => ({ answeredHere: keepAnswered(state.answeredHere, answer) })),
   botDelete: null,
   setBotDelete: (botDelete) => set({ botDelete }),
   botCreate: false,
   setBotCreate: (botCreate) => set({ botCreate }),
-  deskThreadDrafts: {},
-  deskQuotes: {},
-  setDeskQuote: (thread, quote) => set((state) => {
-    const next = { ...state.deskQuotes };
-    if (quote) next[thread] = quote;
-    else delete next[thread];
-    return { deskQuotes: capDeskBoxes(next) };
-  }),
-  deskPostQuotes: {},
-  setDeskPostQuote: (bot, quote) => set((state) => {
-    const next = { ...state.deskPostQuotes };
-    if (quote) next[bot] = quote;
-    else delete next[bot];
-    return { deskPostQuotes: next };
-  }),
-  setDeskThreadDraft: (thread, draft) => set((state) => {
-    const next = { ...state.deskThreadDrafts };
-    if (draft.text === "" && draft.mentions.length === 0) delete next[thread];
-    else next[thread] = draft;
-    return { deskThreadDrafts: capDeskBoxes(next) };
-  }),
-  deskKept: {},
-  setDeskKept: (thread, files) => set((state) => {
-    const next = { ...state.deskKept };
-    if (files.length === 0) delete next[thread];
-    else next[thread] = files;
-    return { deskKept: capDeskBoxes(next) };
-  }),
-  deskPostKept: {},
-  setDeskPostKept: (bot, files) => set((state) => {
-    const next = { ...state.deskPostKept };
-    if (files.length === 0) delete next[bot];
-    else next[bot] = files;
-    return { deskPostKept: next };
-  }),
   sessionDrafts: NO_SESSION_DRAFTS,
   setSessionDraft: (pane, device, text) => {
     if (!sessionDraftTakes(get().sessionDrafts, pane, text)) return false;
@@ -756,6 +706,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
     if (left !== drafts) set({ sessionDrafts: left });
   },
   deskRoom: DESK_ROOM_CLOSED,
+  deskNarrow: false,
+  setDeskNarrow: (deskNarrow) => set((state) => (state.deskNarrow === deskNarrow ? state : { deskNarrow })),
   setDeskRoom: (change) => set((state) => ({ deskRoom: change(state.deskRoom) })),
   deskFind: null,
   paneConversation: null,
@@ -832,6 +784,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   watchedTask: null,
   focusWhenListed: null,
   opening: null,
+  arrival: null,
   watchedRemoval: null,
   recordingShortcut: false,
   hint: null,
@@ -943,6 +896,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setWatchedTask: (watchedTask) => set({ watchedTask }),
   setFocusWhenListed: (focusWhenListed) => set({ focusWhenListed }),
   setOpening: (opening) => set({ opening }),
+  setArrival: (at) => set({ arrival: at === null ? null : { at, revision: (get().arrival?.revision ?? 0) + 1 } }),
   setWatchedRemoval: (watchedRemoval) => set({ watchedRemoval }),
   setRecordingShortcut: (recordingShortcut) => set({ recordingShortcut }),
   setHint: (hint) => {
