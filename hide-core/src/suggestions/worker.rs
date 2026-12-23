@@ -246,7 +246,6 @@ pub(crate) trait Sink: Send + 'static {
     }
 }
 
-#[derive(Clone)]
 pub(crate) struct Options {
     pub store: PathBuf,
     pub clock: Clock,
@@ -342,13 +341,15 @@ impl SuggestionWorker {
         let own = SuggestionClient(sender.clone());
         // Made on its thread, since it opens the store, and kept over a panic:
         // a run in flight answers to it.
+        let mut parts = Some((options, own, worker_stop));
         let mut worker = None;
         let join = Resident::spawn("hide-suggestions", move || {
-            worker
-                .get_or_insert_with(|| {
-                    Worker::new(options.clone(), own.clone(), worker_stop.clone())
-                })
-                .run(&receiver, &sink);
+            if let Some((options, own, stop)) = parts.take() {
+                worker = Some(Worker::new(options, own, stop));
+            }
+            if let Some(worker) = &mut worker {
+                worker.run(&receiver, &sink);
+            }
         })
         .map_err(|error| error.to_string())?;
         Ok(Self {

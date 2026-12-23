@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -2827,6 +2827,7 @@ mod tests {
     use crate::delivery::Actor;
     use hide_session::turns::Waiting;
     use serde_json::Value;
+    use std::sync::Arc;
 
     const NOW: u64 = 1_000_000;
     /// A letter whose wait is over, or that never had one: the bell's
