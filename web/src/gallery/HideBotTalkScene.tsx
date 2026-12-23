@@ -187,7 +187,7 @@ function drawn(state: SceneState, now: number): Drawn {
         sides: { 129: {
           ...comments,
           items: [...sorted, bot(4, at("10:09"), "처음 쓰는 사람 질문은 21개예요. “어디서부터 시작해요?”가 제일 많아요."), me(5, at("10:10"), "원문도 같이 보고 싶어. 표로 정리해 줘."), { kind: "job", id: 6, job_id: table.id }, bot(7, at("10:10"), "원문까지 붙이려면 양이 많아서 하나 더 띄워 나눠 볼게요.", [item(new TextEncoder().encode("원문까지 붙이려면 양이 많아서 하나 더 띄워 나눠 볼게요.").length, 6)])],
-          queued: [{ id: 8, text: "“설정 방법” 묶음은 빼도 돼.", at_ms: now - 10_000, mentions: [] }],
+          queued: [{ id: 8, text: "“설정 방법” 묶음은 빼도 돼.", at_ms: now - 10_000, mentions: [], deliverable: true }],
         } },
         room: openThread(ROOM, 129), boxes: {},
       };

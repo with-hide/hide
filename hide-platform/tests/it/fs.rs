@@ -1664,6 +1664,43 @@ fn a_write_waits_for_a_held_file_within_its_bound() {
     assert_eq!(names(outer.path()), ["p1.json"]);
 }
 
+/// A save exchanges two files and the Explorer renames one, and a scan that
+/// holds the file for a moment refuses neither
+/// (with-hide/hide#3372, with-hide/hide#3283).
+#[test]
+fn an_exchange_and_a_rename_wait_for_a_file_let_go_soon() {
+    let outer = folder();
+    let dir = open_dir(outer.path());
+    fs::write(outer.path().join("draft"), "new").unwrap();
+    fs::write(outer.path().join("file"), "old").unwrap();
+    let while_scanned = |name: &str, change: &dyn Fn() -> std::io::Result<()>| {
+        let mut options = File::options();
+        options.read(true);
+        // Read and write sharing, not delete, as a scanner opens a file.
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0x1 | 0x2);
+        let held = options.open(outer.path().join(name)).unwrap();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                hold_on();
+                drop(held);
+            });
+            change()
+        })
+    };
+    while_scanned("file", &|| {
+        atomic::exchange(&dir, OsStr::new("draft"), OsStr::new("file"))
+    })
+    .unwrap();
+    assert_eq!(read(&outer.path().join("file")), "new");
+    assert_eq!(read(&outer.path().join("draft")), "old");
+    while_scanned("file", &|| {
+        atomic::rename_no_replace(&dir, OsStr::new("file"), &dir, OsStr::new("renamed"))
+    })
+    .unwrap();
+    assert_eq!(names(outer.path()), ["draft", "renamed"]);
+}
+
 /// A durable write never keeps the access of the file it replaces: what it
 /// installs is the account's alone, and a program is runnable by its owner
 /// on Unix (Windows runs a file by its extension).

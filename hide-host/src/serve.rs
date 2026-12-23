@@ -1424,13 +1424,18 @@ pub fn handle_with_progress(
             base_override,
             remote_default,
             reuse_unchanged,
+            remeasure,
         } => to_value(worktrees::read(
             &absolute(&path)?,
             &bases,
             base_override.as_deref(),
             remote_default.as_deref(),
             &env.worktrees,
-            reuse_unchanged,
+            if reuse_unchanged {
+                worktrees::Remeasure::Moved { named: &remeasure }
+            } else {
+                worktrees::Remeasure::Every
+            },
         )),
         Call::BranchCheck { path, branch } => {
             worktrees::check_new_branch(&absolute(&path)?, &branch)?;

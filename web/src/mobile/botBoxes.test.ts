@@ -299,6 +299,24 @@ it("sends words ■ took back as a new message, one whose own send was never ans
   expect(last().intent).not.toBe(first.call.send.intent);
 });
 
+// Issue 4185: a turn given words while it ran gives several back at once, on lines of their own, and the lost send may be one of them.
+it.each([
+  ["one of them", "둘째 ", "첫째\n둘째"],
+  ["only the start of one", "둘", "첫째\n둘째\n둘"],
+])("puts several messages ■ gave back into the box in their order, each once, when the send never answered is %s", async (_, lost, boxed) => {
+  held();
+  const talk = boxKey(TALK);
+  setBotDraft(talk, { text: lost });
+  press(TALK);
+  refuseWaitingBotCalls();
+  stopBot(90);
+  await back("첫째\n둘째");
+  expect(draftOf(talk)?.text).toBe(boxed);
+  expect(asked().filter((call) => "stop_taken" in call)).toEqual([{ stop_taken: { thread: 90, item: 7 } }]);
+  press(TALK);
+  expect(last().text).toBe(boxed);
+});
+
 const STARTED = { conversation: 90, item: 5, opened_by: "operator", asked_in: "thread" };
 
 // A new thread's lost press is asked about by its intent, which the computer would answer with the thread that just left.

@@ -3657,7 +3657,7 @@ export type DeskOptionKind = "allow_once" | "allow_always" | "reject_once" | "re
 export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** A message sent while a reply was being written, waiting for the turn before it whole: its words, chips and files (`attachments`, absent when it has none); `desk_queued_remove` takes it out, and none is in `items` until its turn starts. */
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
-export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener; /** Spoken in talk mode; absent when typed and from an older core. */ spoken?: boolean };
+export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener; /** Spoken in talk mode; absent when typed and from an older core. */ spoken?: boolean; /** `지금 전달` gives it to the turn that runs (with-hide/hide issue 4185); absent when it cannot, its agent taking none mid-turn, and from an older core. */ deliverable?: boolean; /** On its way to the running turn; absent otherwise. */ delivering?: boolean; /** Why it did not go: `uncertain`, no one can say whether the running turn took it, so the line stopped at it; absent otherwise. */ failure?: InputQueueFailure };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent; `restart_in_room`: in a bot's conversation it starts with a command that starts the agent's session over (`[desk] restart`), so it was not sent and the room starts over with `새 주제로 시작` (mission-163); `switch_failed`: the agent picked for the thread could not open, so it stays on its own agent, held, `agent` naming the one that failed. */
 export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "restart_in_room" | "switch_failed" | "history_gap" | "guest_joined" | "guest_left" | "seats_full" | "bot_refused";
 export type DeskLocation = "desk" | "worktree" | "checkout";
@@ -4121,7 +4121,7 @@ export type AutomationsSection = {
   zone?: string;
   /** `~/hide/automations` on this machine, which the form names under its default folder (B5). */
   own_folder_root?: string;
-  /** The saved automations could not be read and were set aside as `file`; gone once an automation is made. */
+  /** The saved automations could not be read and are kept as `file`, set aside or in its place; gone once an automation is made. */
   unreadable?: { file: string; at_unix_ms: number };
 };
 

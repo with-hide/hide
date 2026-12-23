@@ -589,7 +589,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
                 {queued.map((one, index) => (
                   <li key={one.id}>
                     <ThreadMessage face={<AuthorFace author={one.author} bot={face} />} name={postName(one.author, authorMine(one.author))} at={null} grouped={index > 0 && authorKey(queued[index - 1]!.author) === authorKey(one.author)} ends={index === queued.length - 1} room={JOINED_ROOM} lit={queueHover.lit(0)} onHover={(on) => queueHover.hover(0, on)} mine={authorMine(one.author)} data-desk-message={authorKey(one.author)}>
-                      <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} mine={authorMine(one.author)} spoken={one.spoken === true} queued={{ onCancel: () => actions.deskQueue(thread!, "remove", one.id) }} onMention={chatActions.onMention} />
+                      <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} mine={authorMine(one.author)} spoken={one.spoken === true} queued={{ onCancel: () => actions.deskQueue(thread!, "remove", one.id), ...(one.deliverable ? { onDeliver: () => actions.deskDeliver(thread!, one.id), first: index === 0 } : {}), delivering: one.delivering === true }} onMention={chatActions.onMention} />
                     </ThreadMessage>
                   </li>
                 ))}
@@ -607,7 +607,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
         {thread !== null && (!quietLine || cleared) ? (
           <QueueGroup
             state={paused ? "paused" : held ? "held" : "waiting"}
-            lines={quietLine ? [] : queued.map((one) => ({ id: one.id, text: one.text, files: (one.attachments ?? []).map((file) => file.name), sending: one.once }))}
+            lines={quietLine ? [] : queued.map((one) => ({ id: one.id, text: one.text, files: (one.attachments ?? []).map((file) => file.name), sending: one.once || one.delivering, failure: one.failure }))}
             cleared={cleared}
             sendable={!answering && deskBoxSends(agent)}
             onAction={(action, id) => actions.deskQueue(thread, action, id)}
@@ -651,6 +651,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               waits={stuck ? t("desk.talk.sendWaits") : null}
               onSend={(draft) => send.send(draft, next === null ? {} : { agent: next })}
               onSendApart={centre ? (draft) => send.send(draft, { apart: true }) : undefined}
+              onEnterEmpty={thread !== null && queued[0]?.deliverable ? () => actions.deskDeliver(thread, queued[0]!.id) : undefined}
               onStop={thread === null ? undefined : () => actions.deskStop(thread)}
               escapeStops={!asks}
               talkSend={talks ? talkSend : undefined}

@@ -1,9 +1,9 @@
 import { expect, type ElectronApplication } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { closePane, newTab, preparePaneInput, splitPane, withControl } from "../../web/e2e/daemon-actions";
+import { closePane, focusPane, newTab, preparePaneInput, splitPane, withControl } from "../../web/e2e/daemon-actions";
 import { endPaneHolders } from "../../web/e2e/pane-holders.mjs";
-import { endWindowsProcesses, windowsProcessTree } from "../../web/e2e/platform-fixture";
+import { holderEnding } from "../../web/e2e/platform-fixture";
 import { enterWorkspace } from "../../web/e2e/wire";
 import { toPage } from "../src/main/wirePath";
 import { fitWindow, launchShell, startStack, test } from "./fixture";
@@ -26,6 +26,11 @@ test("failed terminals remain legible and keyboard reachable in a narrow native 
     // A tab whose only pane runs in that folder.
     const tab = await withControl(daemon, async (control) => {
       const made = await newTab(control, fixture, "복구 작업");
+      // The core can list the new tab a moment before it moves there, and the
+      // split below is of the pane it is on. `preparePaneInput` goes back to
+      // the pane it found in front, so asked in that moment it left the first
+      // tab in front and the split never came (with-hide/hide#3588).
+      await focusPane(control, made.pane);
       // No window is open yet to report the panes' sizes. Finish each
       // attachment before the next geometry operation, as the view would.
       await preparePaneInput(control, made.pane);
@@ -39,7 +44,7 @@ test("failed terminals remain legible and keyboard reachable in a narrow native 
     });
     // The engine's panes end and are made again from what was saved, as a reboot does.
     expect(run.hide(["stop"]).status).toBe(0);
-    endPaneHolders(daemon.stateDir, process.platform === "win32" ? { endTree: (pid: number) => endWindowsProcesses(windowsProcessTree(pid)) } : {});
+    endPaneHolders(daemon.stateDir, holderEnding);
     run.env.SHELL = path.join(run.root, "no-such-shell");
     const launched = await launchShell(run.env);
     app = launched.app;

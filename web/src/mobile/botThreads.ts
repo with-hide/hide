@@ -65,6 +65,8 @@ type Waiting =
   | { kind: "send"; from: BotBox; box: string; sent: Unanswered; unanswered: string }
   /** `새 주제로 시작`, which the core settles once however often it is pressed: its divider comes back with the page. */
   | { kind: "topic" }
+  /** `지금 전달`: the thread's page says what became of the message. */
+  | { kind: "deliver" }
   /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4): whether the core took it. */
   | { kind: "more"; settle: (answer: TalkMoreAnswer) => void }
   /** ■ on a thread's turn, with the row it had then: a thread that leaves takes its row with it. */
@@ -387,6 +389,11 @@ export function startTopic(bot: string): boolean {
   return call(requestId(), { topic: { bot } }, { kind: "topic" });
 }
 
+/** `지금 전달` on waiting message `id` of thread `thread`, the desktop's own `deliver` (with-hide/hide issue 4185); refused, it waits as it did. */
+export function deliverFromPhone(thread: number, id: number): boolean {
+  return call(requestId(), { deliver: { thread, id } }, { kind: "deliver" });
+}
+
 /**
  * `3번 더` on thread `thread`'s question once its talk between bots used its count up (PRD bot-to-bot-talk 4), the
  * desktop's own `talk_more`, to a computer whose hello says `bot_talk`; taken, or why not. The core refuses
@@ -426,9 +433,10 @@ async function takeBack(thread: number, row: PhoneThreadRow | null, { back, item
   if (back === null || item === undefined || (leaves && !row) || !botSendFits({ kind: "reply", thread }, back)) return;
   const own = threadBoxKey(thread);
   const { key: box, start } = stoppedBox(own, leaves, row?.origin, row?.bot ?? "");
-  // A send whose answer was lost is this message, taken after all: its key would send no other, and its words still stand in the box.
+  // A send whose answer was lost is this message, or one of the several it is, each on lines of its own (`지금 전달`): taken after
+  // all, its key would send no other, and its words still stand in the box.
   const lost = unanswered.get(unansweredKey(box));
-  const same = lost?.text.trim() === back && lost.files.length === 0;
+  const same = lost !== undefined && lost.files.length === 0 && `\n${back}\n`.includes(`\n${lost.text.trim()}\n`);
   if (same) unanswered.delete(unansweredKey(box));
   const given = (): BotDraft => {
     const drafts = usePhone.getState().botDrafts;
@@ -547,6 +555,7 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       return;
     }
     case "topic":
+    case "deliver":
       return;
     case "stop_taken":
       if (!frame.ok || !pending.left) return;

@@ -3480,7 +3480,7 @@ impl Runtime {
         });
         let notify = !already_focused
             || !engine_agrees
-            || !self.view_focus_settled_on(ViewFocusSlot::Pane, &pane_id)
+            || !self.pane_focus_settled_on(&pane_id)
             || self.pane_focus_in_flight.is_some();
         let same_pending = self
             .pending_pane_focus
@@ -3936,20 +3936,13 @@ impl Runtime {
                     .map(|checkout| (checkout.id.clone(), tab_id.to_owned()))
             })
     }
-    /// Rule 11: whether repeating this view-state change would converge on
-    /// what the core already holds, so the engine needs no second notification.
-    /// True when nothing is asked for, or what was asked last is this very
-    /// target.
-    pub(super) fn view_focus_settled_on(&self, slot: ViewFocusSlot, target_id: &str) -> bool {
-        match slot {
-            ViewFocusSlot::Tab => self
-                .newest_tab_ask()
-                .is_none_or(|tab_id| tab_id == target_id),
-            ViewFocusSlot::Pane => self
-                .pending_pane_focus
-                .as_ref()
-                .is_none_or(|pending| pending.target_id == target_id),
-        }
+    /// Rule 11: whether focusing `pane_id` again would converge on what the
+    /// core already holds, so the engine needs no second notification. True
+    /// when nothing is asked for, or what was asked last is this very pane.
+    fn pane_focus_settled_on(&self, pane_id: &str) -> bool {
+        self.pending_pane_focus
+            .as_ref()
+            .is_none_or(|pending| pending.target_id == pane_id)
     }
     /// The name of the engine this machine's session comes from, for a
     /// diagnostic that says which engine moved something; `None` before an

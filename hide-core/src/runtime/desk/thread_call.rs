@@ -19,10 +19,9 @@ use crate::desk::thread_store::{ThreadBody, ThreadLine, archive::Window};
 use crate::model::{
     DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_LIST_DEFAULT, DESK_THREAD_PAGE_BYTES,
     DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS, DeskAttachment, DeskItem, DeskMentionKind,
-    DeskQueuedMessage, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
-    DeskThreadHeadSnapshot, DeskThreadListCall, DeskThreadListPage, DeskThreadNewest,
-    DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSource,
-    DeskThreadSpawnedSnapshot, DeskThreadStopped,
+    DeskThreadCall, DeskThreadCancelled, DeskThreadCommand, DeskThreadHeadSnapshot,
+    DeskThreadListCall, DeskThreadListPage, DeskThreadNewest, DeskThreadPage, DeskThreadRead,
+    DeskThreadSend, DeskThreadSent, DeskThreadSource, DeskThreadSpawnedSnapshot, DeskThreadStopped,
 };
 use crate::product_analytics::ActiveSurface;
 
@@ -226,6 +225,7 @@ impl Runtime {
             | DeskThreadCall::BotDelete(_) => None,
             DeskThreadCall::StopTaken(taken) => Some(taken.thread),
             DeskThreadCall::TalkMore(more) => Some(more.thread),
+            DeskThreadCall::Deliver(deliver) => Some(deliver.thread),
             DeskThreadCall::Approval(answer) => Some(answer.thread),
         }
     }
@@ -305,6 +305,12 @@ impl Runtime {
             DeskThreadCall::TalkMore(more) => {
                 let thread = self.desk_talk_more(more.thread).map_err(str::to_owned)?;
                 Ok((json!({ "thread": thread }), true, Vec::new()))
+            }
+            // `지금 전달` on a waiting message (with-hide/hide#4185).
+            DeskThreadCall::Deliver(deliver) => {
+                self.desk_deliver(deliver.thread, deliver.id)
+                    .map_err(str::to_owned)?;
+                Ok((json!({ "thread": deliver.thread }), true, Vec::new()))
             }
             // A phone's answer to an approval card (PRD bot-other-device 6).
             DeskThreadCall::Approval(answer) => {
@@ -1293,12 +1299,7 @@ impl Runtime {
                 .queued
                 .iter()
                 .filter(|message| message.id != body.head.item)
-                .map(|message| DeskQueuedMessage {
-                    to_agent: None,
-                    hotkey: None,
-                    turn: None,
-                    ..message.clone()
-                })
+                .map(|message| self.desk_waiting_message(line, message))
                 .collect(),
             queued_max: DESK_QUEUED_MAX,
             queued_paused: line.paused && !body.queued.is_empty(),
@@ -5718,6 +5719,7 @@ pub(super) mod tests {
                     session_id: "claude-new-session".into(),
                     resume_failed: true,
                     choices: hide_desk::session::Choices::default(),
+                    steers: false,
                     grant: a_grant + 100,
                 },
             );
@@ -5814,6 +5816,7 @@ pub(super) mod tests {
                     session_id: "claude-session".into(),
                     resume_failed: false,
                     choices: hide_desk::session::Choices::default(),
+                    steers: false,
                     grant,
                 },
             );
@@ -6234,6 +6237,7 @@ pub(super) mod tests {
                     session_id: "a-late".into(),
                     resume_failed: false,
                     choices: hide_desk::session::Choices::default(),
+                    steers: false,
                     grant: late,
                 },
             );

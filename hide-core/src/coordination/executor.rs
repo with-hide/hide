@@ -1497,20 +1497,25 @@ fn mission_folder(
     else {
         return Err("repository_unavailable".into());
     };
-    // PathFacts identifies the main worktree, not which clone occupies
-    // that path now. Read the current origin before using any previous id.
-    let worktrees: Option<hide_node_link::worktrees::RepositoryWorktrees> =
-        serde_json::from_value(read(Call::Worktrees {
-            path: main.clone(),
-            bases: Default::default(),
-            base_override: None,
-            remote_default: None,
-            reuse_unchanged: false,
-        })?)
-        .map_err(|_| "repository_unavailable")?;
-    let origin = worktrees
-        .and_then(|facts| facts.origin_url)
-        .map(|url| hide_node_link::catalog::without_credentials(&url));
+    // The origin as the config names it now, before any earlier id is used:
+    // another clone may occupy that path since. A node older than
+    // `PathFacts::origins` says it only with the repository's worktrees.
+    let origin = match facts.origins.get(&main) {
+        Some(origin) => origin.clone(),
+        None => serde_json::from_value::<Option<hide_node_link::worktrees::RepositoryWorktrees>>(
+            read(Call::Worktrees {
+                path: main.clone(),
+                bases: Default::default(),
+                base_override: None,
+                remote_default: None,
+                reuse_unchanged: true,
+                remeasure: Vec::new(),
+            })?,
+        )
+        .map_err(|_| "repository_unavailable")?
+        .and_then(|facts| facts.origin_url),
+    }
+    .map(|url| hide_node_link::catalog::without_credentials(&url));
     let known = client
         .runtime
         .upgrade()

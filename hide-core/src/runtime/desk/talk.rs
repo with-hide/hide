@@ -3603,6 +3603,7 @@ mod tests {
             spoken: false,
             call,
             placed: false,
+            handing: false,
         };
         let bot = || DeskThreadOpener::Bot {
             id: "b1".into(),

@@ -29,7 +29,7 @@ fn a_public_read_spends_one_deadline_on_discovery_metadata_and_measurement() {
             None,
             None,
             &hide_host::worktrees::Measured::default(),
-            false,
+            hide_host::worktrees::Remeasure::Every,
         )
         .expect("the delayed real repository remains a repository");
         let elapsed = started.elapsed();
@@ -216,7 +216,7 @@ fn a_locked_worktree_is_named_with_its_reason_and_manual_unlock_action_before_re
         None,
         None,
         &hide_host::worktrees::Measured::default(),
-        false,
+        hide_host::worktrees::Remeasure::Every,
     )
     .unwrap();
     assert_eq!(facts.worktrees[1].lock_reason.as_deref(), Some(reason));
@@ -736,7 +736,7 @@ fn a_repository_with_no_remote_takes_its_main_worktrees_branch_as_its_default() 
             None,
             None,
             &hide_host::worktrees::Measured::default(),
-            false,
+            hide_host::worktrees::Remeasure::Every,
         )
         .unwrap();
         let merged = facts
@@ -812,7 +812,7 @@ fn the_default_branch_github_names_wins_over_origin_head_and_decides_merged() {
             None,
             remote_default,
             &hide_host::worktrees::Measured::default(),
-            false,
+            hide_host::worktrees::Remeasure::Every,
         )
         .unwrap();
         let feature = facts
@@ -1072,7 +1072,7 @@ fn an_origin_leaves_the_node_without_its_credentials() {
             None,
             None,
             &hide_host::worktrees::Measured::default(),
-            false,
+            hide_host::worktrees::Remeasure::Every,
         )
         .unwrap()
         .origin_url;
