@@ -155,7 +155,7 @@ fn plain_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
 /// The `hide.exe` the command folder's `hide` reaches now: the one its shim
 /// file names, or, for an earlier build's form, the one its batch file
 /// names, through the junction for an earlier desktop app's.
-fn reached(target: &KitTarget) -> Option<PathBuf> {
+pub(super) fn reached(target: &KitTarget) -> Option<PathBuf> {
     // A shim file alone, left by a pass that ended before its command, leads
     // nowhere and holds the name for nobody.
     if let Some(program) = std::fs::read_to_string(shim_path(target))
@@ -196,10 +196,7 @@ fn another_installs(target: &KitTarget) -> Option<PathBuf> {
 fn own_junction(target: &KitTarget) -> bool {
     std::fs::read_link(junction(target)).is_ok_and(|destination| {
         let destination = destination.join("hide.exe");
-        same_file(&destination, &wanted(target))
-            || super::install_at(&destination).as_deref() == Some(target.install.as_str())
-            || crate::record::load(&target.home, &target.install)
-                .is_ok_and(|record| record.owns_cli(&destination))
+        same_file(&destination, &wanted(target)) || super::installs_own(target, &destination)
     })
 }
 

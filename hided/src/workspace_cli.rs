@@ -1060,6 +1060,10 @@ pub fn request_store(
     })
 }
 
+/// Past the core's own wait for the machine's kit, so its reason arrives.
+const DEVICE_LEFTOVER_TIMEOUT: Duration =
+    Duration::from_secs(hide_core::core_calls::DEVICE_LEFTOVER_WAIT.as_secs() + 10);
+
 /// `hide device`: the core's own device registrations. A `list` is a read;
 /// an `add` or `remove` run again after a lost answer is refused as a
 /// duplicate or an unknown device, never applied twice.
@@ -1067,16 +1071,22 @@ pub fn request_device(
     credential: &mut Credential,
     command: &hide_core::device_command::DeviceCommand,
 ) -> Result<Value, String> {
-    let action = !matches!(command, hide_core::device_command::DeviceCommand::List);
+    use hide_core::device_command::DeviceCommand;
+    let action = !matches!(command, DeviceCommand::List);
+    let timeout = match command {
+        DeviceCommand::Leftover { .. } => DEVICE_LEFTOVER_TIMEOUT,
+        _ => TIMEOUT,
+    };
     credential.run(|path, after| {
         let reference = read_reference(path)?;
         let request_id = fresh_request_id()?;
-        run_exchange(
+        run_exchange_within(
             path,
             &reference,
             json!({"type":"device","request_id":request_id,"command":command}),
             &request_id,
             action,
+            timeout,
             after,
         )
     })

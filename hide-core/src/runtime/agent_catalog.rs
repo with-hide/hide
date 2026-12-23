@@ -2,7 +2,8 @@
 //! D-35, B10): the agents a machine has, the models each offers and the
 //! efforts each takes, for any agent that chooses who to start. It reads
 //! what the core already holds, the machine's install kit report and Hide
-//! AI's model list, and asks nothing of a machine itself.
+//! AI's model lists, which it reads on the core's own machine and on every
+//! device this core runs, with each machine's own logins and settings.
 //!
 //! Hide AI reads the model lists only while someone looks at them, so a
 //! catalog asked before Settings › Agents or a start panel was ever opened
@@ -10,8 +11,13 @@
 //! for one read the way the start panel does (`ask_ai_catalog_read`) and
 //! says `models_read_pending` while it is on its way; the daemon asks again
 //! until the read landed or its wait ran out, and then the answer carries
-//! `models_read_timeout` with the CLI's default model, so a plan made from
-//! it is never empty.
+//! `models_read_timeout`.
+//!
+//! `cli_default_model` is the listed model the agent runs with there when a
+//! start names none, as its own CLI said in that read. It is null until the
+//! list is read, and where the CLI does not say or runs a model it does not
+//! list: never the model Hide AI asks its own requests of
+//! (with-hide/hide#3846).
 //!
 //! `candidates` is the operator's agent list (Settings › Models by purpose): whom
 //! they want work handed to and what each row is for. Every agent that
@@ -151,15 +157,14 @@ impl Runtime {
                 )
             })
             .collect();
-        // One read is asked for while a model list is unread on the core's
-        // own machine; a device's lists are never read here.
-        let pending = on_core
-            && !timed_out
+        // One read is asked for while a model list there is unread; it
+        // reads every connected device's beside the core's own.
+        let pending = !timed_out
             && catalog_items.iter().any(|item| {
                 item.adapter
                     .start
                     .is_some_and(|dialect| !dialect.options().model.is_empty())
-                    && self.item_unread(item)
+                    && self.item_unread(item, machine)
             });
         let mut items: Vec<Value> = catalog_items
             .iter()
@@ -295,12 +300,16 @@ impl Runtime {
         }))
     }
 
-    /// Whether the model list of `item` on the core's own machine is still
-    /// to be read: its agent's row unread, or a profile the last read did
-    /// not list at its version now.
-    fn item_unread(&self, item: &Item<'_>) -> bool {
+    /// Whether the model list of `item` on `machine` is still to be read:
+    /// its agent's row unread, or a profile the last read did not list at
+    /// its version now. An agent Hide AI has no provider for has no list to
+    /// wait for.
+    fn item_unread(&self, item: &Item<'_>, machine: &str) -> bool {
+        if hide_ai::ProviderId::for_agent(item.adapter.id).is_none() {
+            return false;
+        }
         let Some(provider) = self
-            .catalog_provider(item.adapter.id)
+            .provider_on(machine, item.adapter.id)
             .filter(|provider| provider.state != "unread")
         else {
             return true;
@@ -319,17 +328,16 @@ impl Runtime {
         let reported = self.catalog_kit_agent(machine, adapter.id);
         let installed =
             reported.map(|agent| agent.availability == hide_kit::Availability::Available);
-        let provider = on_core.then(|| self.catalog_provider(adapter.id)).flatten();
+        let provider = self.provider_on(machine, adapter.id);
         let takes_model = !options.model.is_empty();
-        // Hide AI reads model lists on the core's own machine only; a
-        // device's agents are started with a model the caller names or the
-        // CLI's default.
         let models = if !takes_model {
             Models::none()
-        } else if !on_core {
-            Models::missing("models_read_on_this_machine_only")
-        } else if timed_out && self.item_unread(item) {
-            Models::missing("models_read_timeout")
+        } else if self.item_unread(item, machine) {
+            Models::missing(if timed_out {
+                "models_read_timeout"
+            } else {
+                "models_unread"
+            })
         } else {
             match (provider, item.profile) {
                 (None, _) => Models::missing("models_not_read_by_hide_ai"),
@@ -337,7 +345,6 @@ impl Runtime {
                 (Some(provider), Some(profile)) => Models::of_profile(provider, profile),
             }
         };
-        let cli_default_model = crate::missions::cli_default_model(adapter.id);
         let (signed_in, weekly) = match item.profile {
             None => (
                 provider.map(|provider| provider.state != "needs_login"),
@@ -379,7 +386,7 @@ impl Runtime {
             "model_labels": models.labels,
             "models_unavailable_reason": models.reason,
             "models_from_default": models.from_default,
-            "cli_default_model": cli_default_model,
+            "cli_default_model": models.default,
             "efforts": options.efforts,
             "signed_in": signed_in,
             "weekly_used_percent": weekly.map(|(used, _)| used),
@@ -419,8 +426,8 @@ impl Runtime {
     /// `profile` on `machine`, as the catalog offers that list: the
     /// profile's own at its version now, else its agent's when the profile's
     /// read failed. None while the list is unread, on another machine than
-    /// the core's own (whose lists Hide AI does not read), and for a model
-    /// the list does not name otherwise, which is then shown as it is.
+    /// the core's own, and for a model the list does not name otherwise,
+    /// which is then shown as it is.
     pub(crate) fn model_label(
         &self,
         machine: &str,
@@ -465,12 +472,23 @@ impl Runtime {
         &self,
         id: &str,
     ) -> Option<&crate::model::BackgroundAiProviderSnapshot> {
+        self.provider_on(self.node.as_str(), id)
+    }
+
+    /// Hide AI's last read of the agent `id` on `machine`, the core's own or
+    /// a connected device it runs; `None` before a read reached it there.
+    fn provider_on(
+        &self,
+        machine: &str,
+        id: &str,
+    ) -> Option<&crate::model::BackgroundAiProviderSnapshot> {
+        let device = (machine != self.node.as_str()).then_some(machine);
         self.snapshot
             .status
             .background_ai
             .providers
             .iter()
-            .find(|provider| provider.agent == id)
+            .find(|provider| provider.agent == id && provider.device_id.as_deref() == device)
     }
 }
 
@@ -598,10 +616,12 @@ fn read_for<'a>(
 }
 
 /// A catalog row's models: the list by the names a start passes, the names
-/// the agent shows for them, or why there is none.
+/// the agent shows for them and the one it runs with when none is named, or
+/// why there is none.
 struct Models {
     models: Value,
     labels: Value,
+    default: Value,
     reason: Value,
     from_default: bool,
 }
@@ -611,6 +631,7 @@ impl Models {
         Self {
             models: Value::Null,
             labels: Value::Null,
+            default: Value::Null,
             reason: Value::Null,
             from_default: false,
         }
@@ -636,6 +657,7 @@ impl Models {
         Self {
             models: json!(provider.models),
             labels: json!(provider.model_labels),
+            default: json!(provider.cli_default_model),
             ..Self::none()
         }
     }
@@ -650,10 +672,13 @@ impl Models {
             Some(models) if !models.models.is_empty() => Self {
                 models: json!(models.models),
                 labels: json!(models.model_labels),
+                default: json!(models.cli_default_model),
                 ..Self::none()
             },
+            // What the profile's own settings run is unknown with its list.
             Some(_) => Self {
                 from_default: true,
+                default: Value::Null,
                 ..Self::of_agent(provider)
             },
         }

@@ -2983,19 +2983,6 @@ pub(crate) fn takes_model(agent: &str) -> bool {
         .is_some_and(|dialect| !dialect.options().model.is_empty())
 }
 
-/// The model `agent` runs with when a start names none, as Hide AI measured
-/// it, which `hide agent catalog` offers as `cli_default_model` so a plan
-/// can name one while the list is unread; none for an agent that takes no
-/// model or whose own CLI keeps that default.
-pub(crate) fn cli_default_model(agent: &str) -> Option<&'static str> {
-    let adapter = hide_agent_adapter::builtin_adapter(agent)?;
-    takes_model(agent)
-        .then(|| hide_ai::ProviderId::for_agent(adapter.id))
-        .flatten()
-        .map(hide_ai::ProviderId::default_model)
-        .filter(|model| !model.is_empty())
-}
-
 /// Whether `agent` is an agent Hide starts, and `model` and `effort` are
 /// values it takes, by the agent's own declaration.
 pub(crate) fn check_worker(

@@ -94,7 +94,8 @@ impl GrokCliBackend {
 #[derive(Debug, Eq, PartialEq)]
 enum ModelsOutcome {
     NotAuthenticated,
-    Models(Vec<String>),
+    /// Every model, and the one marked `*`, which runs when none is asked for.
+    Models(Vec<String>, Option<String>),
     Unreadable,
 }
 
@@ -103,18 +104,25 @@ fn parse_models(stdout: &str, stderr: &str) -> ModelsOutcome {
     if text.contains("not authenticated") {
         return ModelsOutcome::NotAuthenticated;
     }
-    let models: Vec<String> = stdout
-        .lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            let rest = line.strip_prefix('*').or_else(|| line.strip_prefix('-'))?;
-            rest.split_whitespace().next().map(str::to_owned)
-        })
-        .collect();
+    let mut models = Vec::new();
+    let mut default = None;
+    for line in stdout.lines().map(str::trim) {
+        let marked = line.strip_prefix('*');
+        let Some(model) = marked
+            .or_else(|| line.strip_prefix('-'))
+            .and_then(|rest| rest.split_whitespace().next())
+        else {
+            continue;
+        };
+        if marked.is_some() {
+            default = Some(model.to_owned());
+        }
+        models.push(model.to_owned());
+    }
     if models.is_empty() {
         ModelsOutcome::Unreadable
     } else {
-        ModelsOutcome::Models(models)
+        ModelsOutcome::Models(models, default)
     }
 }
 
@@ -128,7 +136,7 @@ impl AiBackend for GrokCliBackend {
             return Availability::NotInstalled;
         };
         match self.list_models(&binary) {
-            Ok(ModelsOutcome::Models(_)) => Availability::Ready,
+            Ok(ModelsOutcome::Models(..)) => Availability::Ready,
             Ok(ModelsOutcome::NotAuthenticated) => Availability::NeedsLogin,
             Ok(ModelsOutcome::Unreadable) => Availability::Unavailable {
                 reason: "grok_models_unreadable".to_owned(),
@@ -144,7 +152,9 @@ impl AiBackend for GrokCliBackend {
             };
         };
         match self.list_models(&binary) {
-            Ok(ModelsOutcome::Models(models)) => ModelCatalog::plain(models),
+            Ok(ModelsOutcome::Models(models, default)) => {
+                ModelCatalog::plain(models).with_default(default.as_deref())
+            }
             Ok(ModelsOutcome::NotAuthenticated) => ModelCatalog::Unknown {
                 reason: "grok_not_authenticated".to_owned(),
             },
@@ -275,7 +285,10 @@ mod tests {
     fn the_models_text_is_a_list_a_login_signal_or_unreadable() {
         assert_eq!(
             parse_models("* grok-4.6 (default)\n- grok-4.5\n", ""),
-            ModelsOutcome::Models(vec!["grok-4.6".to_owned(), "grok-4.5".to_owned()])
+            ModelsOutcome::Models(
+                vec!["grok-4.6".to_owned(), "grok-4.5".to_owned()],
+                Some("grok-4.6".to_owned())
+            )
         );
         assert_eq!(
             parse_models("You are not authenticated.\n", ""),

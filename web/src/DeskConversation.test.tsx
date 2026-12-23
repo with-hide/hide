@@ -902,7 +902,7 @@ describe("a bot's lasting conversation", () => {
     let under = 60;
     const offsetTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetTop")!.get!;
     vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-desk-chat-field") ? under : offsetTop.call(this); });
-    talk = Array.from({ length: 80 }, (_, at) => (at % 2 ? bot(at + 1, `답 ${at + 1}`) : me(at + 1, `물음 ${at + 1}`)));
+    talk = Array.from({ length: 80 }, (_, at) => me(at + 1, `물음 ${at + 1}`));
     await open();
     const scroller = find("[data-desk-chat-scroll]")!;
     await readUp(scroller, 1500);
@@ -946,70 +946,81 @@ describe("a bot's lasting conversation", () => {
   // Drawing 12, Q-5 widened (operator 2026-12-15): a blocked box is never a dead end, in the conversation and in a thread.
   // It says why, offers the fix (signed out: the agent's sign-in, its command to copy where no project can start it), goes
   // on with another agent that can start now, and still takes words, which wait and go once by either way.
-  it("gives a blocked thread's box the sign-in, another agent and a send that waits, and the conversation's too", async () => {
-    rows = [row(7, "구독자 변화", { agent: "codex", state: "stopped", blocked: "signed_out" })];
-    await open();
-    await press("[data-desk-line='7'] [data-desk-line-open]");
-    expect(find(`${SIDE} [data-desk-composer-notice]`)?.textContent).toBe("Codex 로그인이 풀렸어요 · 써 둔 말은 풀리면 가요");
-    expect(input(SIDE).getAttribute("aria-placeholder"), "the box says the same before a press").toBe("써 두면 풀린 뒤에 가요");
-    expect(find(`${SIDE} [data-desk-talk-sign-in-command='codex'] code`)?.textContent, "no project to start it in: its command to copy").toBe("codex login");
-    expect(find(`${SIDE} [data-desk-composer-send]`)?.dataset.deskComposerSend).toBe("waits");
-    expect(find(`${SIDE} [data-desk-composer-send]`)?.getAttribute("aria-label")).toBe("보내 두기 · 풀리면 가요");
-    expect(document.activeElement, "the other box unfolds").toBe(input(CENTRE));
+  describe("a box whose agent is signed out", () => {
+    const blockedThread = async () => {
+      rows = [row(7, "구독자 변화", { agent: "codex", state: "stopped", blocked: "signed_out" })];
+      await open();
+      await press("[data-desk-line='7'] [data-desk-line-open]");
+    };
+    /** The agents 이어 가기 offers, opened from the keyboard. */
+    const goOn = async (at: string) => {
+      await act(async () => find(`${at} [data-desk-talk-continue]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      await settle();
+    };
 
-    // Words written there wait: a plain reply goes, and the core holds it until the way is open.
-    // It keeps its own form, never folded, so it is written in where it stands.
-    await act(async () => input(SIDE).focus());
-    await type(SIDE, "나머지 두 곳도 봐 줘");
-    await enter(SIDE);
-    expect(sends()).toEqual([{ thread: 7, text: "나머지 두 곳도 봐 줘", intent: expect.any(String), mentions: [] }]);
+    it("offers the sign-in in a thread's box, and a send that waits", async () => {
+      await blockedThread();
+      expect(find(`${SIDE} [data-desk-composer-notice]`)?.textContent).toBe("Codex 로그인이 풀렸어요 · 써 둔 말은 풀리면 가요");
+      expect(input(SIDE).getAttribute("aria-placeholder"), "the box says the same before a press").toBe("써 두면 풀린 뒤에 가요");
+      expect(find(`${SIDE} [data-desk-talk-sign-in-command='codex'] code`)?.textContent, "no project to start it in: its command to copy").toBe("codex login");
+      expect(find(`${SIDE} [data-desk-composer-send]`)?.dataset.deskComposerSend).toBe("waits");
+      expect(find(`${SIDE} [data-desk-composer-send]`)?.getAttribute("aria-label")).toBe("보내 두기 · 풀리면 가요");
+      expect(document.activeElement, "the other box unfolds").toBe(input(CENTRE));
 
-    await act(async () => find(`${SIDE} [data-desk-talk-continue]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await settle();
-    expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-talk-continue-with]")].map((one) => one.dataset.deskTalkContinueWith), "the agents that can start now").toEqual(["claude"]);
-    // With nothing written and nothing waiting there is nothing to send: the box keeps the pick, says so, and its next
-    // message goes with that agent (verify round 2, S2).
-    const before = sends().length;
-    await press("[data-desk-talk-continue-with='claude']");
-    expect(sends()).toHaveLength(before);
-    expect(find(`${SIDE} [data-desk-composer-notice]`)).toBeNull();
-    const hint = find(`${SIDE} [data-desk-composer-hint]`);
-    expect(hint?.textContent).toBe("다음 말부터 Claude Code로 이어 가요");
-    expect(hint?.classList.contains("text-muted-foreground")).toBe(true);
-    expect(find(`${SIDE} [data-desk-composer-send]`)?.dataset.deskComposerSend).not.toBe("waits");
-    expect(document.activeElement, "the box goes on as any other, with the cursor in it").toBe(input(SIDE));
-    await type(SIDE, "여기부터 봐 줘");
-    const finish = hold();
-    await enter(SIDE);
-    await type(SIDE, "여기부터 봐 줘 ");
-    await finish();
-    expect(sends().at(-1)).toEqual({ thread: 7, text: "여기부터 봐 줘", mentions: [], continue_with: "claude", intent: expect.any(String) });
-    expect(box(threadBox(7))?.draft.text).toBe("여기부터 봐 줘 ");
-    expect(box(threadBox(7))?.next).toBeNull();
-    await type(SIDE, "");
+      // Words written there wait: a plain reply goes, and the core holds it until the way is open.
+      // It keeps its own form, never folded, so it is written in where it stands.
+      await act(async () => input(SIDE).focus());
+      await type(SIDE, "나머지 두 곳도 봐 줘");
+      await enter(SIDE);
+      expect(sends()).toEqual([{ thread: 7, text: "나머지 두 곳도 봐 줘", intent: expect.any(String), mentions: [] }]);
+    });
 
-    // What already waits goes at once, leaving the quote for the operator's next words.
-    const quote = { item: 2, at_ms: 1, who: null, line: "이어가기" };
-    await act(async () => useUiStore.getState().setDeskBox(threadBox(7), { quote }));
-    side = { queued: [{ id: 9, text: "기다리던 말", mentions: [], attachments: [], at_unix_ms: 1 }] as never };
-    rows = rows.map((one) => ({ ...one, rev: one.rev + 1 }));
-    await draw();
-    await act(async () => find(`${SIDE} [data-desk-talk-continue]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await settle();
-    await press("[data-desk-talk-continue-with='claude']");
-    expect(sends().at(-1)).toEqual({ thread: 7, text: "", mentions: [], continue_with: "claude", intent: expect.any(String) });
-    expect(box(threadBox(7))?.quote).toBe(quote);
+    it("goes on in a thread's box with another agent from the next message", async () => {
+      await blockedThread();
+      await goOn(SIDE);
+      expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-talk-continue-with]")].map((one) => one.dataset.deskTalkContinueWith), "the agents that can start now").toEqual(["claude"]);
+      // With nothing written and nothing waiting there is nothing to send: the box keeps the pick, says so, and its next
+      // message goes with that agent (verify round 2, S2).
+      await press("[data-desk-talk-continue-with='claude']");
+      expect(sends()).toEqual([]);
+      expect(find(`${SIDE} [data-desk-composer-notice]`)).toBeNull();
+      const hint = find(`${SIDE} [data-desk-composer-hint]`);
+      expect(hint?.textContent).toBe("다음 말부터 Claude Code로 이어 가요");
+      expect(hint?.classList.contains("text-muted-foreground")).toBe(true);
+      expect(find(`${SIDE} [data-desk-composer-send]`)?.dataset.deskComposerSend).not.toBe("waits");
+      expect(document.activeElement, "the box goes on as any other, with the cursor in it").toBe(input(SIDE));
+      await type(SIDE, "여기부터 봐 줘");
+      const finish = hold();
+      await enter(SIDE);
+      await type(SIDE, "여기부터 봐 줘 ");
+      await finish();
+      expect(sends().at(-1)).toEqual({ thread: 7, text: "여기부터 봐 줘", mentions: [], continue_with: "claude", intent: expect.any(String) });
+      expect(box(threadBox(7))?.draft.text).toBe("여기부터 봐 줘 ");
+      expect(box(threadBox(7))?.next).toBeNull();
+    });
 
-    rows = [];
-    talkRow = { blocked: "signed_out" };
-    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, thread: null })));
-    await draw();
-    await act(async () => find(`${CENTRE} [data-desk-talk-continue]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await settle();
-    await press("[data-desk-talk-continue-with='codex']");
-    await type(CENTRE, "이어서 하자");
-    await enter(CENTRE);
-    expect(sends().at(-1)).toEqual({ bot: BOT, source: "conversation", text: "이어서 하자", mentions: [], continue_with: "codex", intent: expect.any(String) });
+    it("sends what already waits at once with another agent, leaving the quote for the operator's next words", async () => {
+      await blockedThread();
+      const quote = { item: 2, at_ms: 1, who: null, line: "이어가기" };
+      await act(async () => useUiStore.getState().setDeskBox(threadBox(7), { quote }));
+      side = { queued: [{ id: 9, text: "기다리던 말", mentions: [], attachments: [], at_unix_ms: 1 }] as never };
+      rows = rows.map((one) => ({ ...one, rev: one.rev + 1 }));
+      await draw();
+      await goOn(SIDE);
+      await press("[data-desk-talk-continue-with='claude']");
+      expect(sends().at(-1)).toEqual({ thread: 7, text: "", mentions: [], continue_with: "claude", intent: expect.any(String) });
+      expect(box(threadBox(7))?.quote).toBe(quote);
+    });
+
+    it("goes on in the conversation's own box with another agent", async () => {
+      talkRow = { blocked: "signed_out" };
+      await open();
+      await goOn(CENTRE);
+      await press("[data-desk-talk-continue-with='codex']");
+      await type(CENTRE, "이어서 하자");
+      await enter(CENTRE);
+      expect(sends().at(-1)).toEqual({ bot: BOT, source: "conversation", text: "이어서 하자", mentions: [], continue_with: "codex", intent: expect.any(String) });
+    });
   });
 
   // The core picks the message, never one a reply answered before the turn that failed (`Runtime::desk_thread_retry`).
@@ -1105,7 +1116,7 @@ describe("a bot's lasting conversation", () => {
     expect(find("[data-desk-checks-head]")?.textContent).toContain("확인할 것 3");
   });
 
-  it("answers a question in the operator's own words from the main box, and puts each away and back by itself", async () => {
+  it("puts a question being answered away and back by itself, the main box keeping its words", async () => {
     await open();
     await waits(question(7, 24, "이슈로 남길까요?"), question(8, 25, "언제 낼까요?"));
     await type(CENTRE, "쓰던 말");
@@ -1120,6 +1131,10 @@ describe("a bot's lasting conversation", () => {
     expect(opened()).toBe("desk:8:25");
     await press("[data-desk-check-undo]");
     expect(events.filter((event) => event.kind === "desk_ask_fold").at(-1)?.payload).toEqual({ id: "desk:7:24", status: "open" });
+  });
+
+  it("answers a question in the operator's own words from the main box", async () => {
+    await open();
     await waits(question(7, 24, "이슈로 남길까요?"), question(8, 25, "언제 낼까요?"));
     await press("[data-desk-check-act='write']");
     await type(CENTRE, "응, 남겨 줘");
@@ -1369,7 +1384,7 @@ describe("a bot's lasting conversation", () => {
       await answer();
     });
 
-    it("closes a thread deleted meanwhile, and takes a kept page off when its read is refused, until the link comes back", async () => {
+    it("takes a kept page off when its read is refused, until the link comes back", async () => {
       rows = [row(7, "첫 장면")];
       await openOn("a");
       await press("[data-desk-line='7'] [data-desk-line-open]");
@@ -1385,10 +1400,16 @@ describe("a bot's lasting conversation", () => {
       await act(async () => useShellStore.setState({ connection: "live" }));
       await settle();
       expect([reading(), words(SIDE) !== null], "read again once the link is back").toEqual([null, true]);
+    });
 
+    it("closes a thread deleted meanwhile", async () => {
+      rows = [row(7, "첫 장면")];
+      await openOn("a");
+      await press("[data-desk-line='7'] [data-desk-line-open]");
       await leave();
       const gone = holdReads();
       await back();
+      expect(words(SIDE), "it stands until its read answers").toContain("처음 10초");
       await gone({ ok: false, code: "thread_not_found" });
       expect(find(SIDE)).toBeNull();
     });
