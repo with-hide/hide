@@ -34,6 +34,7 @@ use hide_desk::rpc::{CallError, Incoming, Sink};
 use hide_desk::session::{self, Choices, OpenError, Update};
 use serde_json::{Value, json};
 
+use super::limit;
 use super::worker::{OpenSessions, Report, Reporter, launch_for};
 use crate::desk::{DeskCredential, DeskPlatform};
 use crate::labels::worker::SightedMemoryReceipt;
@@ -673,6 +674,9 @@ pub(super) enum TurnOutcome {
     /// one (a provider's refusal, a model it cannot reach), which the
     /// operator can act on; the rest is in the diagnostic log.
     Failed(Option<String>),
+    /// The turn failed because the agent's account has no usage left, with
+    /// the agent's own words of it.
+    Limited(Option<String>, limit::Limit),
     /// The process ended under it.
     Ended,
 }
@@ -688,6 +692,34 @@ fn reason(error: &CallError) -> Option<String> {
         return None;
     };
     first_line(&rejected.message)
+}
+
+/// How a turn `adapter` answered with `error` ended: past its account's
+/// limit when the refusal says so, with the agent's own words of it, else as
+/// a failure. `opens` is when the account opens, where the agent told that
+/// apart from the refusal.
+fn failure(adapter: AdapterId, error: &CallError, opens: Option<u64>) -> TurnOutcome {
+    let now_ms = crate::links::now_ms();
+    let CallError::Rejected(rejected) = error else {
+        return TurnOutcome::Failed(None);
+    };
+    let zone = jiff::tz::TimeZone::system();
+    let Some(refused) = limit::refused(adapter, rejected, now_ms, &zone) else {
+        return TurnOutcome::Failed(reason(error));
+    };
+    let words = limit::words(rejected)
+        .and_then(first_line)
+        .or_else(|| reason(error));
+    let opens_at_unix_ms = refused
+        .opens_at_unix_ms
+        .or(opens.filter(|opens| *opens > now_ms));
+    TurnOutcome::Limited(
+        words,
+        limit::Limit {
+            opens_at_unix_ms,
+            ..refused
+        },
+    )
 }
 
 /// The first line of the agent's own words with any text in it, cut to
@@ -806,6 +838,9 @@ struct Running {
     /// tells its context in a prompt's answer
     /// ([`AdapterId::context_in_reply`]).
     windows: Option<context::Windows>,
+    /// When the account it runs on opens again, as Claude Code's adapter
+    /// told it ahead of the refusal.
+    opens_at_unix_ms: Option<u64>,
     /// The running turn, its reply and its tool calls; it owns only what
     /// arrived after its prompt went out, so a `session/load`'s replay still
     /// waiting in the channel is no turn's.
@@ -1317,6 +1352,7 @@ impl SeatWorker {
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
                 windows: adapter.context_in_reply().then_some(opened.windows),
+                opens_at_unix_ms: None,
                 // What arrived before the session opened, a load's replay,
                 // begins no turn of the agent's own.
                 turn: session::TurnReader::new(opened.prelude, adapter.failed_turn_mark())
@@ -1414,6 +1450,11 @@ impl SeatWorker {
                 // The agent writing puts the call it spoke of behind it.
                 let cleared = text.as_ref().is_some_and(|(tag, _)| running.wrote(*tag));
                 let adapter = running.adapter;
+                if adapter == AdapterId::CLAUDE
+                    && let Some(opens) = limit::claude_opens(&params)
+                {
+                    running.opens_at_unix_ms = Some(opens);
+                }
                 let (grant, thread) = (running.grant, running.thread);
                 match update {
                     Update::Tool { id, call } => {
@@ -1514,6 +1555,7 @@ impl SeatWorker {
                     return;
                 };
                 let adapter = running.adapter;
+                let opens = running.opens_at_unix_ms;
                 let usage = running
                     .windows
                     .as_ref()
@@ -1579,7 +1621,7 @@ impl SeatWorker {
                     }
                     Err(error) => {
                         self.turn_failed(adapter, &error);
-                        TurnOutcome::Failed(reason(&error))
+                        failure(adapter, &error, opens)
                     }
                 };
                 if current {
@@ -2161,6 +2203,7 @@ pub(super) mod tests {
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
                 windows: adapter.context_in_reply().then(Default::default),
+                opens_at_unix_ms: None,
                 turn,
                 unprompted_logged: false,
                 guide: hide_desk::Guide::resumed(),
@@ -2841,6 +2884,7 @@ pub(super) mod tests {
             result: Err(CallError::Rejected(hide_desk::rpc::RpcError {
                 code: -32603,
                 message: "Internal error".into(),
+                data: None,
             })),
         };
         let told = |runtime: &Arc<Mutex<Runtime>>| {
@@ -3364,6 +3408,7 @@ pub(super) mod tests {
             CallError::Rejected(hide_desk::rpc::RpcError {
                 code: -32603,
                 message: message.into(),
+                data: None,
             })
         };
         assert_eq!(
@@ -3393,6 +3438,7 @@ pub(super) mod tests {
             CallError::Rejected(hide_desk::rpc::RpcError {
                 code,
                 message: "Internal error".into(),
+                data: None,
             })
         };
         assert!(session::signs_in(&rejected(session::AUTH_REQUIRED), false));

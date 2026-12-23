@@ -788,6 +788,7 @@ mod tests {
             Err(CallError::Rejected(crate::rpc::RpcError {
                 code,
                 message: String::new(),
+                data: None,
             }))
         };
         for (answer, becomes) in [
@@ -805,6 +806,7 @@ mod tests {
                 Err(CallError::Rejected(crate::rpc::RpcError {
                     code: -32603,
                     message: "Internal error: The Claude Agent session has ended. Please start a new session.".into(),
+                    data: None,
                 })),
                 Steered::NotTaken,
             ),

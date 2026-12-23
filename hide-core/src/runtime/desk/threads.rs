@@ -2229,6 +2229,7 @@ impl Runtime {
             // Off, Hide Bot calls no one: what a thread asks is drawn read.
             mark_read: mark == crate::agent_state::RowMark::Turn && (read || !calls),
             blocked: self.desk_thread_blocked(line),
+            limit: line.stopped_limit(),
             made: self
                 .desk
                 .threads
@@ -3942,12 +3943,15 @@ mod tests {
             run_read: 0,
             run: None,
             verdict: None,
+            relayed: None,
+            quiet: None,
             ai_title: None,
             line_since_ms: None,
             queued: 0,
             once: 0,
             paused: false,
             stopped: None,
+            limit: None,
             ask: None,
             earlier_asks: Vec::new(),
             folded: Vec::new(),

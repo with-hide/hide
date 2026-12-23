@@ -1787,7 +1787,23 @@ pub enum DeskItem {
         /// notice, and a reader from before it reads past it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
+        /// On a `turn_failed` whose agent said its account has no usage
+        /// left; a reader from before it reads past it and shows `detail`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<DeskLimit>,
     },
+}
+
+/// The usage limit a turn ran into, as far as its agent says it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskLimit {
+    /// The agent whose account it is.
+    pub agent: AdapterId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens_at_unix_ms: Option<u64>,
+    /// It opens bit by bit over a rolling window this long.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolling_hours: Option<u32>,
 }
 
 /// The work of a bot of another device that went when its device stopped
@@ -2837,6 +2853,10 @@ pub struct DeskThreadRow {
     /// until answered, or for a session's call folded.
     pub mark_read: bool,
     pub blocked: Option<DeskThreadBlocked>,
+    /// The usage limit its last turn stopped at, until it goes on; absent
+    /// otherwise and from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<DeskLimit>,
     /// What the sessions it started made, which its head draws as
     /// `뷰 N · 미션 · PR` on every screen (`DeskThreadMade`); absent while
     /// they made nothing and from a core before it.
@@ -3328,8 +3348,12 @@ pub enum DeskCheckKind {
     /// it: a sign-in, an agent that is off or not installed.
     Blocked { line: String },
     /// The thread's turn failed or its process ended: `다시 시도`
-    /// ([`DeskThreadCall::Retry`]).
-    Stopped,
+    /// ([`DeskThreadCall::Retry`]), or, past its agent's limit, another agent
+    /// first ([`DeskThreadSend::continue_with`]).
+    Stopped {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<DeskLimit>,
+    },
     /// An automation of the bot's stopped for a person: `다시 켜기`.
     AutomationStopped {
         id: String,

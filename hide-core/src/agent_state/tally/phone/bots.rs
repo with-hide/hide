@@ -19,9 +19,9 @@ use crate::agent_state::RowMark;
 use crate::agent_state::work::family::SessionPull;
 use crate::model::{
     DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskCheck, DeskCheckKind,
-    DeskOutputKind, DeskOutsidePlace, DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk,
-    DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview,
-    DeskThreadRow, DeskThreadState, DeskThreadsSection,
+    DeskLimit, DeskOutputKind, DeskOutsidePlace, DeskRunningWork, DeskSelection, DeskSnapshot,
+    DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadMade,
+    DeskThreadPreview, DeskThreadRow, DeskThreadState, DeskThreadsSection,
 };
 use hide_desk::AdapterId;
 
@@ -212,7 +212,10 @@ pub enum PhoneCheckKind {
     Blocked {
         line: String,
     },
-    Stopped,
+    Stopped {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<DeskLimit>,
+    },
     AutomationStopped {
         id: String,
         reason: crate::automations::PauseReason,
@@ -261,7 +264,7 @@ impl PhoneCheck {
                 line: line.as_deref().map(cut),
             },
             DeskCheckKind::Blocked { line } => PhoneCheckKind::Blocked { line: cut(line) },
-            DeskCheckKind::Stopped => PhoneCheckKind::Stopped,
+            DeskCheckKind::Stopped { limit } => PhoneCheckKind::Stopped { limit: *limit },
             DeskCheckKind::AutomationStopped { id, reason, note } => {
                 PhoneCheckKind::AutomationStopped {
                     id: id.clone(),
@@ -375,6 +378,9 @@ pub struct PhoneThreadRow {
     pub mark: RowMark,
     pub mark_read: bool,
     pub blocked: Option<DeskThreadBlocked>,
+    /// The usage limit its last turn stopped at (`DeskThreadRow::limit`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<DeskLimit>,
     /// What the sessions it started made, which its head draws as the
     /// desktop's does (`DeskThreadMade`, mission-135); absent while they
     /// made nothing, and from a Mac before it, whose phone head shows the
@@ -809,6 +815,7 @@ impl PhoneThreadRow {
             mark: row.mark,
             mark_read: row.mark_read,
             blocked: row.blocked,
+            limit: row.limit,
             made: PhoneThreadMade::of(&row.made),
             missions: row.row_missions.clone(),
             work: row.work.clone(),
@@ -1093,6 +1100,7 @@ mod tests {
             mark: RowMark::Quiet,
             mark_read: false,
             blocked: None,
+            limit: None,
             made: DeskThreadMade::default(),
             asking_missions: Vec::new(),
             missions: Vec::new(),

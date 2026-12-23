@@ -284,7 +284,7 @@ pub(crate) fn draw(
             value["thread"]
         ),
         DeskThreadCommand::Answer { .. } => format!(
-            "passed the operator's own words to #{}:{}; say in a line that you did\n",
+            "passed the operator's own words to #{}:{}\n",
             value["thread"], value["item"]
         ),
         DeskThreadCommand::Bots {} => draw_bots(&one_line(value)),
@@ -414,7 +414,7 @@ pub fn next_action(code: &str) -> &'static str {
             "That one takes no words: tell the operator to press it over their message box"
         }
         "desk_ask_not_waiting" => {
-            "That question no longer waits, so the operator's words did not go there: read its thread, and unless it was answered already, tell them so and which question stands there now"
+            "That question no longer waits, so nothing went there: read its thread, and unless it was answered already, tell the operator so and which question stands there now"
         }
         "desk_pane_not_own" => "Name a pane of a session your thread started, or leave out --pane",
         "thread_not_found" => "Check the thread number or report that the source is unavailable",

@@ -114,7 +114,8 @@ impl Runtime {
                     || line.stopped.is_some()
                     || line.last_reply_cut
                     || line.open_ask().is_some()
-                    || line.open_verdict().is_some()
+                    || line.asks()
+                    || line.quiet.is_some() && line.quiet == line.last_reply
                     // A talk between bots returns its conclusion, never a
                     // reply of a turn that called a bot (PRD bot-to-bot-talk 3).
                     || super::talk::awaits_conclusion(line)

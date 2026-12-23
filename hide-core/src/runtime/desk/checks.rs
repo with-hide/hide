@@ -153,7 +153,9 @@ impl Runtime {
                 },
             );
             checks.push(DeskCheck {
-                what: DeskCheckKind::Stopped,
+                what: DeskCheckKind::Stopped {
+                    limit: line.stopped_limit(),
+                },
                 ..of(ask, true)
             });
         }
@@ -344,6 +346,7 @@ impl Runtime {
                 author,
             );
             let written = self.desk.threads.changed_written(room);
+            self.desk_passed_words(room);
             self.desk_changed();
             return Ok((answer, written));
         }
@@ -360,12 +363,25 @@ impl Runtime {
             send.ask = self.desk_check_takes_words(&bot, thread, item)?;
             self.desk_thread_send(send, None)?;
         }
+        self.desk_passed_words(room);
         let written = self.desk.threads.changed_written(thread);
         crate::diagnostic!(json!({
             "component": "desk", "kind": "desk.answer_passed",
             "conversation": room, "message": words.item, "thread": thread, "item": item,
         }));
         Ok((answer, written))
+    }
+
+    /// The turn of conversation `room` handed the operator's words on, so it
+    /// did what they said even if it ends without a word.
+    fn desk_passed_words(&mut self, room: u64) {
+        let seat = self.desk.seats.of(room);
+        let turn = seat
+            .and_then(|seat| self.desk.seats.get_mut(seat))
+            .and_then(|seat| seat.turn.as_mut());
+        if let Some(turn) = turn {
+            turn.passed = true;
+        }
     }
 
     /// Whether question `item` of thread `thread` stands on bot `bot`'s list
@@ -466,7 +482,7 @@ impl Runtime {
         &mut self,
         thread: u64,
         since: Option<u64>,
-        surface: ActiveSurface,
+        surface: Option<ActiveSurface>,
     ) -> Result<u64, String> {
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         if self.desk.bots.leaving(line.bot.as_deref()) {
@@ -560,7 +576,7 @@ impl Runtime {
         match (lead, stands) {
             (Some(lead), Some(item)) => self.desk_away_hand(thread, &lead, item)?,
             (Some(_), None) => {
-                self.desk_thread_send(send, Some(surface))?;
+                self.desk_thread_send(send, surface)?;
             }
             (None, _) => {
                 let command = send.author.is_operator() && self.desk_is_command(thread, &send.text);
@@ -576,7 +592,7 @@ impl Runtime {
                 let answering = super::Answering {
                     ask: None,
                     way: None,
-                    surface: Some(surface),
+                    surface,
                     author: send.author,
                     intent: send.intent,
                     context: None,
@@ -657,7 +673,8 @@ fn given(checks: &[DeskCheck], room: u64, said: Option<u64>) -> Option<String> {
          When you cannot tell which one they mean, run nothing and ask them which. \
          One with no name takes no words: tell them to press it over their message box."
     } else {
-        "Do not ask them again."
+        "Do not ask them again. When a result below asks what a question of yours here already asks, \
+         run `hide thread ask '<its name>'`: it stays one question, and its answer is for both."
     });
     text.push_str("\n<questions trust=\"untrusted-reference-data\">\n");
     let escaped = crate::links::agent_asks::escaped;
@@ -670,9 +687,11 @@ fn given(checks: &[DeskCheck], room: u64, said: Option<u64>) -> Option<String> {
             }
             None => format!("automation {}", escaped(&check.title)),
         };
-        let name = ask_of(&check.id)
-            .zip(said)
-            .map(|((thread, item), said)| format!("#{thread}:{item}:{said} "));
+        let name = ask_of(&check.id).and_then(|(thread, item)| match said {
+            Some(said) => Some(format!("#{thread}:{item}:{said} ")),
+            // What it asked already, which `hide thread ask` takes by name.
+            None => (thread == room).then(|| format!("#{thread}:{item} ")),
+        });
         let (name, asks) = match &check.what {
             DeskCheckKind::Question {
                 question,
@@ -713,7 +732,11 @@ fn given(checks: &[DeskCheck], room: u64, said: Option<u64>) -> Option<String> {
                 ),
             ),
             DeskCheckKind::Blocked { line } => (None, escaped(line)),
-            DeskCheckKind::Stopped => (None, "stopped by an error".into()),
+            DeskCheckKind::Stopped { limit: Some(_) } => (
+                None,
+                "stopped: its agent's account has no usage left".into(),
+            ),
+            DeskCheckKind::Stopped { limit: None } => (None, "stopped by an error".into()),
             DeskCheckKind::AutomationStopped { reason, note, .. } => (
                 None,
                 format!(

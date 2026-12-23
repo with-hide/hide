@@ -34,6 +34,7 @@ mod give_back;
 mod glance;
 pub(super) mod jobs;
 pub(crate) mod labels;
+mod limit;
 mod lists;
 mod made;
 mod named;
@@ -73,9 +74,10 @@ use crate::desk::{
 use crate::handle::ChangeNotifier;
 use crate::model::{
     DESK_QUEUED_MAX, DESK_THREADS_CAP_MAX, DeskAgentSnapshot, DeskAgentState, DeskApprovalState,
-    DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskHostState, DeskItem, DeskLiveSnapshot,
-    DeskLiveTurn, DeskLocation, DeskMention, DeskNotice, DeskQueuedMessage, DeskReplyState,
-    DeskSnapshot, DeskThreadCancelled, DeskThreadStopped, SessionEnd,
+    DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskHostState, DeskItem, DeskLimit,
+    DeskLiveSnapshot, DeskLiveTurn, DeskLocation, DeskMention, DeskNotice, DeskQueuedMessage,
+    DeskReplyState, DeskSnapshot, DeskThreadCancelled, DeskThreadOpener, DeskThreadStopped,
+    SessionEnd,
 };
 use hide_desk::permission;
 use hide_desk::session::{Choice, Choices, OpenError};
@@ -513,6 +515,9 @@ struct Turn {
     /// person in once their talk's count was used up: its reply is no
     /// conclusion of those talks (`talk::desk_talk_kept_open`).
     called: Vec<u64>,
+    /// It passed the operator's words on to a question (`hide thread
+    /// answer`).
+    passed: bool,
 }
 
 /// A message the running turn took.
@@ -1600,6 +1605,7 @@ impl Runtime {
             return refused("thread_not_found");
         };
         line.fold(item, open, |folded| standing.contains(&folded));
+        line.quiet = line.last_reply.filter(|_| !open);
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true
@@ -2533,7 +2539,7 @@ impl Runtime {
         // An agent that answers a stop with an error failed at nothing the
         // person asked for: a turn ■ was pressed on ended as stopped.
         let outcome = match outcome {
-            TurnOutcome::Failed(_)
+            TurnOutcome::Failed(_) | TurnOutcome::Limited(..)
                 if self
                     .desk
                     .seats
@@ -2543,6 +2549,7 @@ impl Runtime {
             {
                 TurnOutcome::Cancelled
             }
+            TurnOutcome::Done if self.desk_left_unanswered(seat) => TurnOutcome::Failed(None),
             outcome => outcome,
         };
         if matches!(outcome, TurnOutcome::Done) && !own {
@@ -2581,23 +2588,9 @@ impl Runtime {
             TurnOutcome::Ended => {
                 self.finish_turn(seat, DeskReplyState::Stopped, Some(SessionEnd::Exited));
             }
-            TurnOutcome::Failed(reason) => {
-                let turn = self
-                    .desk
-                    .seats
-                    .get(seat)
-                    .and_then(|seat| seat.turn.as_ref())
-                    .map(|turn| (turn.thread, turn.agent));
-                // Its notice says why it failed; the reply draws no end line.
-                self.finish_turn(seat, DeskReplyState::Stopped, None);
-                if let Some((thread, agent)) = turn {
-                    self.desk_asked_failed(thread, reason.as_deref());
-                    self.push_notice(thread, DeskNotice::TurnFailed, Some(agent), reason);
-                    if let Some(line) = self.desk.threads.line_mut(thread) {
-                        line.stopped = Some(ThreadStopped::Failed);
-                    }
-                    self.desk.threads.changed(thread);
-                }
+            TurnOutcome::Failed(reason) => self.desk_turn_failed(seat, reason, None),
+            TurnOutcome::Limited(reason, limit) => {
+                self.desk_turn_failed(seat, reason, Some(limit));
             }
         }
         // However the turn ended, the divider asked for in it stands after
@@ -2605,6 +2598,120 @@ impl Runtime {
         if let Some(thread) = ended {
             self.desk_place_due_topic(thread);
         }
+    }
+
+    /// The turn of `seat` failed, `reason` the agent's own line of why, with
+    /// `limit` when its account has no usage left. Its notice says so; the
+    /// reply draws no end line.
+    fn desk_turn_failed(
+        &mut self,
+        seat: usize,
+        reason: Option<String>,
+        limit: Option<limit::Limit>,
+    ) {
+        let held = self.desk.seats.get(seat);
+        let Some((thread, agent)) = held
+            .and_then(|seat| seat.turn.as_ref())
+            .map(|turn| (turn.thread, turn.agent))
+        else {
+            return;
+        };
+        let profile = held.and_then(|seat| seat.profile.clone());
+        let limit = limit.map(|told| DeskLimit {
+            agent,
+            // The usage Hide reads of that account names the time where the
+            // agent's refusal does not.
+            opens_at_unix_ms: told.opens_at_unix_ms.or_else(|| {
+                let now_s = crate::links::now_ms() / 1000;
+                let kind = agent.catalog()?.engine_kind;
+                let usage = &self.snapshot.usage;
+                let opens = usage.exhausted_until(kind, profile.as_deref(), now_s)?;
+                told.rolling_hours
+                    .is_none()
+                    .then_some(opens.saturating_mul(1000))
+            }),
+            rolling_hours: told.rolling_hours,
+        });
+        self.finish_turn(seat, DeskReplyState::Stopped, None);
+        self.desk_asked_failed(thread, reason.as_deref());
+        self.push_notice(thread, DeskNotice::TurnFailed, Some(agent), reason);
+        if let Some((line, body)) = self.desk.threads.parts_mut(thread) {
+            line.stopped = Some(ThreadStopped::Failed);
+            line.limit = limit;
+            if let Some(DeskItem::Notice { limit: said, .. }) = body.conversation.items.last_mut() {
+                *said = limit;
+            }
+        }
+        self.desk.threads.changed(thread);
+    }
+
+    /// Whether the turn of `seat`, which its agent ended as done, left the
+    /// operator's own message, or the task a bot opened its thread with,
+    /// with nothing: no words, no question, no work it opened or handed on.
+    /// An agent whose connector hides a failure ends so (Pi's, with a
+    /// refused key), and it is no answer. A turn any other message or none
+    /// began (an automation's run, a session's notice, a result) may end in
+    /// silence, and one after a card the operator refused is told of it next.
+    fn desk_left_unanswered(&self, seat: usize) -> bool {
+        let Some(held) = self.desk.seats.get(seat) else {
+            return false;
+        };
+        let Some(turn) = held.turn.as_ref() else {
+            return false;
+        };
+        if turn.cut
+            || turn.stopping
+            || turn.passed
+            || turn.kind != hide_desk::commands::Kind::Message
+            || held.refusal.is_some()
+            || !turn.answer.text().trim().is_empty()
+            || turn.anchor.is_some()
+            || !turn.called.is_empty()
+            || !(turn.files.is_empty() && turn.drafts.is_empty() && turn.changed.is_empty())
+        {
+            return false;
+        }
+        let Some(body) = self.desk.threads.body(turn.thread) else {
+            return false;
+        };
+        let items = &body.conversation.items;
+        let said = |id: u64| {
+            // A thread's first message is its head.
+            if body.head.item == id {
+                let line = self.desk.threads.line(turn.thread);
+                return line.is_some_and(|line| {
+                    matches!(
+                        line.opener,
+                        DeskThreadOpener::Operator { .. } | DeskThreadOpener::Bot { .. }
+                    )
+                });
+            }
+            items.iter().any(|item| {
+                matches!(item, DeskItem::User { id: one, author, .. }
+                    if *one == id && author.is_operator())
+            })
+        };
+        let mut messages = turn
+            .message
+            .into_iter()
+            .chain(turn.delivered.iter().map(|one| one.message));
+        if !messages.any(said) {
+            return false;
+        }
+        let left = |id: u64| {
+            items.iter().any(|item| {
+                item.id() == id
+                    && matches!(
+                        item,
+                        DeskItem::Ask { .. } | DeskItem::Job { .. } | DeskItem::Handed { .. }
+                    )
+            })
+        };
+        !turn
+            .lines
+            .lines
+            .iter()
+            .any(|line| matches!(line, crate::model::DeskTurnLine::Item { id, .. } if left(*id)))
     }
 
     /// The message of the turn under way in `seat`, which the agent never
@@ -3100,6 +3207,7 @@ impl Runtime {
             own: false,
             talking,
             called: Vec::new(),
+            passed: false,
         });
         held.host.state = Some(if open {
             DeskHostState::Thinking
@@ -3215,6 +3323,7 @@ impl Runtime {
             own: true,
             talking: None,
             called: Vec::new(),
+            passed: false,
         });
         held.host.state = Some(DeskHostState::Thinking);
         held.host.detail = None;
@@ -4213,6 +4322,7 @@ impl Runtime {
             agent,
             detail,
             bot: None,
+            limit: None,
         });
         // The notice is the read mark even if no reply was written.
         if matches!(
@@ -4238,6 +4348,7 @@ impl Runtime {
             agent: None,
             detail: Some(code.to_owned()),
             bot: Some(bot.to_owned()),
+            limit: None,
         });
         if let Some(line) = self.desk.threads.line_mut(thread) {
             line.mark_for_reading(id);
@@ -4370,13 +4481,14 @@ impl Runtime {
             let relay = answered.then_some((id, questions));
             // Its question is the card it put up, which the operator may put
             // away; Hide AI's read of the words beside it asks nothing more.
-            let carded = body
+            let asked = body
                 .conversation
                 .items
                 .iter()
                 .rev()
                 .take_while(|item| !matches!(item, DeskItem::Reply { .. }))
-                .any(|item| matches!(item, DeskItem::Ask { .. }));
+                .find(|item| matches!(item, DeskItem::Ask { .. }))
+                .map(DeskItem::id);
             let mentions = session_chips(&turn.answer);
             let missions = mission_mentions(&turn.answer);
             let automations = automation_mentions(&turn.answer);
@@ -4411,7 +4523,12 @@ impl Runtime {
                 changed_automations,
                 bot: None,
             });
-            self.desk_label_carded(thread, id, carded, turn.started_at_ms);
+            if let Some(line) = self.desk.threads.line_mut(thread)
+                && asked.is_some_and(|card| line.folds(card))
+            {
+                line.quiet = Some(id);
+            }
+            self.desk_label_carded(thread, id, asked.is_some(), turn.started_at_ms);
             self.desk_given_back_reply(thread, turn.tag, id);
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its
@@ -6200,6 +6317,7 @@ impl Runtime {
             own: false,
             talking: None,
             called: Vec::new(),
+            passed: false,
         });
     }
 

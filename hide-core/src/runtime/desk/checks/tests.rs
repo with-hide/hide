@@ -5,13 +5,14 @@ use std::sync::mpsc::Receiver;
 use serde_json::{Value, json};
 
 use super::super::Report;
-use super::super::seat::{SeatReport, Send, TurnOutcome};
+use super::super::limit::Limit;
+use super::super::seat::{SeatOrder, SeatReport, Send, TurnOutcome};
 use super::super::tests::{
     ask_permission, claude_options, event, opened_in, permission_with, sent,
 };
 use super::super::thread_call::tests::{call, started};
 use super::super::worker::Order;
-use crate::model::{DeskCheck, DeskCheckKind, DeskItem};
+use crate::model::{DeskCheck, DeskCheckKind, DeskItem, DeskLimit};
 use crate::runtime::Runtime;
 use crate::workspace_control::desk_caller_id;
 
@@ -113,6 +114,49 @@ impl Desk {
         self.runtime
             .desk_thread_answer(&node, &desk_caller_id(grant), named)
             .map(|(answer, _)| answer)
+    }
+
+    /// `desk_ask_fold`: `×` or `되돌리기` on question `id`.
+    fn fold(&mut self, id: &str, status: &str) {
+        let payload = json!({"id": id, "status": status});
+        assert!(event(&mut self.runtime, "desk_ask_fold", payload));
+    }
+
+    /// A thread whose work ended, its result due in the main conversation.
+    fn worked(&mut self, text: &str) -> u64 {
+        let (job, _) = self.thread(text);
+        self.end(&job, TurnOutcome::Done);
+        job.thread
+    }
+
+    /// The main conversation's turn that tells the results that are due.
+    fn told(&mut self) -> (Send, u64) {
+        assert!(self.runtime.tick_desk_results(u64::MAX), "a result is due");
+        let (turn, grant) = self.next();
+        assert_eq!(turn.thread, ROOM);
+        (turn, grant)
+    }
+
+    /// Whether nothing goes to an agent, however long it waits.
+    fn quiet(&mut self) -> bool {
+        self.runtime.tick_desk_results(u64::MAX);
+        let mut orders = self.received.try_iter();
+        !orders.any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+    }
+
+    /// Hide AI reads the last reply of thread `thread` as a question.
+    fn read_as_question(&mut self, thread: u64, line: &str) -> String {
+        let reply = self.runtime.desk.threads.line(thread).unwrap().last_reply;
+        self.runtime
+            .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+                number: thread,
+                title: None,
+                working_line: None,
+                reply,
+                verdict: Some((line.into(), true)),
+                relayed: Vec::new(),
+            }]);
+        format!("desk:{thread}:{}", reply.unwrap())
     }
 
     fn checks(&self) -> &[DeskCheck] {
@@ -224,7 +268,7 @@ fn a_threads_question_and_a_stopped_thread_stand_until_answered() {
             more: false,
         }
     );
-    assert_eq!(stopped.what, DeskCheckKind::Stopped);
+    assert_eq!(stopped.what, DeskCheckKind::Stopped { limit: None });
     assert_eq!(stopped.thread, Some(broken.thread));
     assert!(question.folds && stopped.folds);
 
@@ -864,4 +908,251 @@ fn a_retry_passes_over_a_call_the_threads_own_bot_made() {
     .unwrap();
     let (again, _) = desk.next();
     assert!(again.text.ends_with("compare the two"), "{}", again.text);
+}
+
+/// One asking, one line: the bot tells two threads' results with one card, so
+/// what Hide AI reads in their replies is that card's to ask, read before the
+/// card or after it, across a restart and once it is answered. A later reply
+/// of a thread asks for itself.
+#[test]
+fn a_card_asked_while_telling_results_stands_for_what_those_threads_ask() {
+    let mut desk = Desk::new();
+    let (one, two) = (desk.worked("draw the list"), desk.worked("draw the menu"));
+    let (told, grant) = desk.told();
+    let early = desk.read_as_question(one, "Sign in to upload?");
+    assert_eq!(desk.ids(), [early.as_str()], "no card asks it yet");
+
+    let card = desk.ask(grant, "Sign in to the board?", &["Signed in", "Later"]);
+    let line = format!("desk:{ROOM}:{card}");
+    assert_eq!(desk.ids(), [line.as_str()]);
+    desk.end(&told, TurnOutcome::Done);
+    desk.read_as_question(two, "Sign in to upload?");
+    assert_eq!(desk.ids(), [line.as_str()], "read after the card too");
+
+    desk.fold(&line, "dismissed");
+    assert!(desk.checks().is_empty(), "both are put away as one");
+    desk.fold(&line, "open");
+    assert_eq!(desk.ids(), [line.as_str()]);
+
+    let Desk { runtime, root, .. } = desk;
+    drop(runtime);
+    let (runtime, received) = started(root.path());
+    let mut desk = Desk {
+        runtime,
+        received,
+        root,
+    };
+    assert_eq!(desk.ids(), [line.as_str()]);
+
+    let (answer, _) = desk
+        .turn(json!({"source": "conversation", "text": "Signed in", "ask": card, "way": "choice"}));
+    assert!(desk.checks().is_empty(), "answered: {:?}", desk.checks());
+    assert!(
+        answer.text.contains(&format!("#{one}, #{two}")),
+        "the bot hears whom it asked for: {}",
+        answer.text
+    );
+    desk.end(&answer, TurnOutcome::Done);
+
+    let (more, _) = desk.turn(json!({"thread": one, "text": "Now the footer"}));
+    desk.end(&more, TurnOutcome::Done);
+    let later = desk.read_as_question(one, "Which colour?");
+    assert_eq!(desk.ids(), [later.as_str()]);
+}
+
+/// The result of a second thread asks what the bot's card asks already: the
+/// bot names that card in place of asking again, and it stands once.
+#[test]
+fn a_bot_says_that_its_waiting_card_asks_what_a_later_result_asks() {
+    let mut desk = Desk::new();
+    let (turn, grant) = desk.say("draw both");
+    let card = desk.ask(grant, "Sign in to the board?", &["Signed in"]);
+    desk.end(&turn, TurnOutcome::Done);
+    let thread = desk.worked("draw the menu");
+    let (told, grant) = desk.told();
+    let read = desk.read_as_question(thread, "Sign in to upload?");
+    let line = format!("desk:{ROOM}:{card}");
+    assert_eq!(desk.ids(), [line.as_str(), read.as_str()]);
+    let name = format!("#{ROOM}:{card}");
+    assert!(told.text.contains(&format!("- {name} ")), "{}", told.text);
+    assert_eq!(desk.ask(grant, &name, &[]), card, "no second card");
+    assert_eq!(desk.ids(), [line.as_str()]);
+    desk.end(&told, TurnOutcome::Done);
+
+    desk.turn(json!({"source": "conversation", "text": "Signed in", "ask": card, "way": "choice"}));
+    assert!(desk.checks().is_empty(), "{:?}", desk.checks());
+    let node = desk.runtime.node.as_str().to_owned();
+    let gone =
+        desk.runtime
+            .desk_thread_ask_command(&node, &desk_caller_id(grant), &name, &[], None);
+    assert_eq!(gone.map(|_| ()), Err("desk_ask_not_waiting".into()));
+}
+
+/// A result that rides with a message of the operator's: the card may be
+/// about that message, so what the thread asks keeps its own line.
+#[test]
+fn a_card_put_up_while_answering_the_operator_hides_no_threads_question() {
+    let mut desk = Desk::new();
+    let thread = desk.worked("draw the list");
+    let (turn, grant) = desk.say("which release goes first?");
+    assert!(turn.text.contains("[Result #"), "{}", turn.text);
+    let card = desk.ask(grant, "Which release?", &["1.6", "1.7"]);
+    desk.end(&turn, TurnOutcome::Done);
+    let read = desk.read_as_question(thread, "Sign in to upload?");
+    let ids = desk.ids();
+    assert!(ids.contains(&read.as_str()) && ids.len() == 2, "{ids:?}");
+    assert!(ids.contains(&format!("desk:{ROOM}:{card}").as_str()));
+}
+
+/// `×` returns nothing to the bot, put away after the asking turn or while it
+/// runs, and whatever the operator writes there next; the question comes back
+/// with `되돌리기`, and what the thread does later is a result.
+#[test]
+fn putting_a_question_away_tells_the_bot_nothing_and_a_later_result_does() {
+    for during in [false, true] {
+        let mut desk = Desk::new();
+        let (job, grant) = desk.thread("plan the party");
+        let card = desk.ask(grant, "Which place?", &["Soup", "Pasta"]);
+        let id = format!("desk:{}:{card}", job.thread);
+        if during {
+            desk.fold(&id, "dismissed");
+            desk.end(&job, TurnOutcome::Done);
+        } else {
+            desk.end(&job, TurnOutcome::Done);
+            assert!(desk.quiet(), "it waits for its answer");
+            desk.fold(&id, "dismissed");
+        }
+        assert!(desk.quiet(), "put away: the bot says nothing");
+        desk.fold(&id, "open");
+        assert_eq!(desk.ids(), [id.as_str()]);
+        assert!(desk.quiet());
+        desk.fold(&id, "dismissed");
+
+        let (more, _) = desk.turn(json!({"thread": job.thread, "text": "Just book any place"}));
+        assert!(desk.quiet(), "the reply beside the question is no result");
+        desk.end(&more, TurnOutcome::Done);
+        let (told, _) = desk.told();
+        assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
+    }
+}
+
+/// A reply Hide AI read as a question goes the same way when it is put away
+/// before its result returned.
+#[test]
+fn a_reply_read_as_a_question_and_put_away_returns_no_result() {
+    let mut desk = Desk::new();
+    let thread = desk.worked("draw the list");
+    let id = desk.read_as_question(thread, "Merge it?");
+    assert!(desk.quiet(), "it waits for its answer");
+    desk.fold(&id, "dismissed");
+    assert!(desk.quiet());
+}
+
+/// A thread stopped at its account's limit says so with the time its agent
+/// named, until it goes on; another agent goes on with the message it was cut
+/// in, once however often the press is sent.
+#[test]
+fn a_thread_stopped_at_a_limit_says_when_it_opens_and_goes_on_with_another_agent() {
+    let mut desk = Desk::new();
+    let (job, _) = desk.thread("sort the pull requests");
+    let told = Limit {
+        opens_at_unix_ms: Some(1_800_347_520_000),
+        rolling_hours: None,
+    };
+    desk.end(
+        &job,
+        TurnOutcome::Limited(Some("You've hit your usage limit.".into()), told),
+    );
+    let limit = DeskLimit {
+        agent: job.adapter,
+        opens_at_unix_ms: told.opens_at_unix_ms,
+        rolling_hours: None,
+    };
+    let [stopped] = desk.checks() else {
+        panic!("{:?}", desk.checks());
+    };
+    assert_eq!(stopped.what, DeskCheckKind::Stopped { limit: Some(limit) });
+    let row = |desk: &Desk| {
+        let section = desk.runtime.snapshot.desk_threads.as_deref().unwrap();
+        let mut rows = section.live_rows.iter().chain(&section.rows);
+        rows.find(|row| row.number == job.thread).unwrap().limit
+    };
+    assert_eq!(row(&desk), Some(limit));
+    let body = desk.runtime.desk.threads.body(job.thread).unwrap();
+    assert!(matches!(
+        body.conversation.items.last(),
+        Some(DeskItem::Notice { limit: Some(said), detail: Some(detail), .. })
+            if *said == limit && detail == "You've hit your usage limit."
+    ));
+
+    let on = json!({"thread": job.thread, "text": "", "intent": "on", "continue_with": "codex"});
+    let (again, _) = desk.turn(on.clone());
+    assert_eq!(again.adapter, crate::desk::AdapterId::CODEX);
+    assert!(
+        again.text.contains("sort the pull requests"),
+        "{}",
+        again.text
+    );
+    call(&mut desk.runtime, json!({ "send": on })).expect("sent again it is taken");
+    assert_eq!(
+        desk.said(job.thread),
+        ["sort the pull requests", "sort the pull requests"],
+        "sent again once"
+    );
+    assert!(desk.checks().is_empty() && row(&desk).is_none());
+}
+
+/// An agent whose connector hides a failure ends the turn as done with
+/// nothing in it (Pi's, its key refused): the operator's message was not
+/// answered. A turn that asked, or that no message of theirs began, may end
+/// without a word.
+#[test]
+fn a_turn_that_leaves_the_operators_message_with_nothing_did_not_finish() {
+    let silent = |desk: &mut Desk, turn: &Send| {
+        let ended = SeatReport::TurnEnded {
+            tag: turn.tag,
+            outcome: TurnOutcome::Done,
+        };
+        desk.report(turn, ended);
+    };
+    let failed = |desk: &Desk, thread: u64| {
+        let body = desk.runtime.desk.threads.body(thread).unwrap();
+        let mut items = body.conversation.items.iter();
+        items.any(|item| {
+            matches!(
+                item,
+                DeskItem::Notice {
+                    notice: crate::model::DeskNotice::TurnFailed,
+                    detail: None,
+                    limit: None,
+                    ..
+                }
+            )
+        })
+    };
+    let mut desk = Desk::new();
+    let (turn, _) = desk.say("anything urgent?");
+    silent(&mut desk, &turn);
+    assert!(failed(&desk, ROOM));
+    let (work, _) = desk.thread("sort them");
+    silent(&mut desk, &work);
+    assert!(failed(&desk, work.thread));
+    assert_eq!(
+        desk.checks().last().unwrap().what,
+        DeskCheckKind::Stopped { limit: None },
+        "it can be tried again"
+    );
+
+    let mut desk = Desk::new();
+    let (turn, grant) = desk.say("which day?");
+    desk.ask(grant, "Which day?", &[]);
+    silent(&mut desk, &turn);
+    assert!(!failed(&desk, ROOM), "it asked");
+    desk.worked("draw the list");
+    let (told, _) = desk.told();
+    silent(&mut desk, &told);
+    assert!(
+        !failed(&desk, ROOM),
+        "no message of the operator's began it"
+    );
 }

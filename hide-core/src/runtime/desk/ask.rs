@@ -5,10 +5,12 @@
 //! `직접 답하기` or the box: the reply goes to the agent as the thread's next
 //! message, naming the question, and the agent passes it on to its session.
 
+use std::fmt::Write as _;
+
 use serde_json::{Value, json};
 
 use crate::agent_state::tally::phone::pathless;
-use crate::desk::thread_store::{ThreadAsk, WAITING_ASKS};
+use crate::desk::thread_store::{ThreadAsk, ThreadRelayed, WAITING_ASKS};
 use crate::links::agent_asks::ThreadQuestion;
 use crate::model::{
     DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenAsk, ScreenConfirm,
@@ -189,6 +191,16 @@ impl Runtime {
         if self.desk.threads.retry_full_history(thread) {
             return Err("desk_ask_unsaved".into());
         }
+        if let Some((room, item)) = named_question(question) {
+            let line = self.desk.threads.line(room).filter(|_| room == thread);
+            if line.is_none_or(|line| !line.is_conversation() || line.waiting_ask(item).is_none()) {
+                return Err("desk_ask_not_waiting".into());
+            }
+            self.desk_relay_results(room, item);
+            let written = self.desk.threads.changed_written(room);
+            self.desk_changed();
+            return Ok((json!({"thread": room, "item": item}), written));
+        }
         let session = match session {
             Some(pane) => {
                 let work = self
@@ -212,7 +224,14 @@ impl Runtime {
             by: asker,
             ..AskOf::default()
         };
-        let (id, written) = self.desk_place_ask(thread, question, choices, session, screen, of)?;
+        // A card about a session, or for the screen, asks what no result does.
+        let relays = session.is_none() && screen.is_none() && self.desk_tells_results(thread);
+        let (id, mut written) =
+            self.desk_place_ask(thread, question, choices, session, screen, of)?;
+        if relays {
+            self.desk_relay_results(thread, id);
+            written = self.desk.threads.changed_written(thread);
+        }
         self.desk_talk_asked(grant, thread);
         // A hidden seat's thread is the calling device's, by its number there.
         let there = self
@@ -222,6 +241,67 @@ impl Runtime {
             .and_then(|line| line.asked.as_ref())
             .map_or(thread, |asked| asked.thread);
         Ok((json!({"thread": there, "item": id}), written))
+    }
+
+    /// Whether conversation `room`'s turn only tells its threads' results, so
+    /// a card it puts up is about them: a message of the operator's that it
+    /// answers too may be what the card is about.
+    fn desk_tells_results(&self, room: u64) -> bool {
+        self.desk
+            .seats
+            .of(room)
+            .and_then(|seat| self.desk.seats.get(seat)?.turn.as_ref())
+            .is_some_and(|turn| {
+                turn.thread == room && turn.message.is_none() && turn.delivered.is_empty()
+            })
+    }
+
+    /// Card `card` of conversation `room` asks what the results its turn was
+    /// handed ask, so each of those replies asks nothing by itself
+    /// ([`ThreadLine::relayed`]): one asking, one line.
+    ///
+    /// [`ThreadLine::relayed`]: crate::desk::thread_store::ThreadLine::relayed
+    fn desk_relay_results(&mut self, room: u64, card: u64) {
+        let taken = self
+            .desk
+            .seats
+            .of(room)
+            .and_then(|seat| self.desk.seats.get(seat)?.turn.as_ref())
+            .filter(|turn| turn.thread == room)
+            .map(|turn| turn.read.results.clone())
+            .unwrap_or_default();
+        let told: Vec<(u64, u64)> = self
+            .desk
+            .threads
+            .body(room)
+            .into_iter()
+            .flat_map(|body| &body.conversation.results)
+            .filter(|receipt| !receipt.call && taken.contains(&receipt.item))
+            .map(|receipt| (receipt.thread, receipt.reply))
+            .collect();
+        for (thread, reply) in told {
+            if let Some(line) = self.desk.threads.line_mut(thread) {
+                line.relayed = Some(ThreadRelayed { reply, card });
+                self.desk.threads.line_changed(thread);
+            }
+        }
+    }
+
+    /// The threads whose results card `card` of conversation `room` asks for.
+    fn desk_relayed_by(&self, room: u64, card: u64) -> Vec<u64> {
+        let bot = self
+            .desk
+            .threads
+            .line(room)
+            .filter(|line| line.is_conversation())
+            .map(|line| self.desk.bots.owner(line.bot.as_deref()));
+        self.desk
+            .threads
+            .listed()
+            .filter(|line| line.relayed.is_some_and(|relayed| relayed.card == card))
+            .filter(|line| Some(self.desk.bots.owner(line.bot.as_deref())) == bot)
+            .map(|line| line.number)
+            .collect()
     }
 
     /// Thread `thread`'s question card, placed: it waits on the thread's
@@ -339,6 +419,7 @@ impl Runtime {
         surface: Option<crate::product_analytics::ActiveSurface>,
         author: crate::model::DeskThreadOpener,
     ) -> Option<String> {
+        let relayed = self.desk_relayed_by(thread, item);
         let (line, body) = self.desk.threads.parts_mut(thread)?;
         // Written with the answer, before the index lets the question go.
         let ask = line.take_ask(body, item)?;
@@ -434,11 +515,30 @@ impl Runtime {
             }
             _ => "The operator".to_owned(),
         };
-        Some(format!(
+        let mut words = format!(
             "{who} answered your question{about}: \"{}\"\nTheir answer:\n{text}",
             ask.line()
-        ))
+        );
+        // The threads it was asked for got no answer of their own.
+        if !relayed.is_empty() {
+            let threads: Vec<String> = relayed.iter().map(|one| format!("#{one}")).collect();
+            let _ = write!(
+                words,
+                "\n\n(You asked it for the result of thread {}. When work there goes on with this \
+                 answer, send it there: `hide letter send hide:thread:<n> --kind request`.)",
+                threads.join(", ")
+            );
+        }
+        Some(words)
     }
+}
+
+/// `question` as the name of a question that waits, `#<thread>:<item>`: the
+/// bot says that one asks what the results it tells ask, in place of asking
+/// it again.
+fn named_question(question: &str) -> Option<(u64, u64)> {
+    let (thread, item) = question.strip_prefix('#')?.split_once(':')?;
+    Some((thread.parse().ok()?, item.parse().ok()?))
 }
 
 /// Whose question a card is, when it is not the thread's own agent's.
@@ -1554,6 +1654,7 @@ mod tests {
                 agent: None,
                 detail: None,
                 bot: None,
+                limit: None,
             });
         }
         assert_eq!(card_of(&bot.items(), QUESTION), card, "the card stayed");

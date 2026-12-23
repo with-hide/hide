@@ -18,8 +18,8 @@ use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
     DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
-    DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskReplyState,
-    DeskSelection, DeskThreadAskKind, DeskThreadRow, ThreadChoice,
+    DeskLimit, DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd,
+    DeskReplyState, DeskSelection, DeskThreadAskKind, DeskThreadRow, ThreadChoice,
 };
 use hide_desk::AdapterId;
 
@@ -450,6 +450,10 @@ pub enum PhoneItem {
         /// absent on every other notice.
         #[serde(skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
+        /// The usage limit a `turn_failed` ran into (`DeskLimit`); an older
+        /// phone reads past it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<DeskLimit>,
     },
     /// Another agent went on with a conversation or a thread whose own was
     /// blocked (`DeskItem::Profile` naming one), which is `agent`. A phone
@@ -722,6 +726,8 @@ enum ItemIn {
         detail: Option<String>,
         #[serde(default)]
         bot: Option<String>,
+        #[serde(default)]
+        limit: Option<DeskLimit>,
     },
     Job {
         id: u64,
@@ -1365,6 +1371,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             agent,
             detail,
             bot,
+            limit,
         } => PhoneItem::Notice {
             id,
             notice,
@@ -1376,6 +1383,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 )
             }),
             bot,
+            limit,
         },
         ItemIn::Job { id, job_id } => {
             let card = cards.iter().find(|card| card.id == job_id);
