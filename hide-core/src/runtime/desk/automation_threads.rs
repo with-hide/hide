@@ -354,8 +354,9 @@ impl Runtime {
         Some(match (ended, state) {
             (Some(RunTurnEnd::Failed), _) => AutomationTurn::Stopped(line.stopped),
             (Some(RunTurnEnd::Stopped), _) => AutomationTurn::Withdrawn,
-            (_, Some(DeskThreadState::Asking)) => AutomationTurn::Asking,
+            // Whatever the lists read last, a question just answered included.
             (Some(RunTurnEnd::Done), _) if held_back => AutomationTurn::Stopped(line.stopped),
+            (_, Some(DeskThreadState::Asking)) => AutomationTurn::Asking,
             // What stopped the thread since is not this run's: its own turn
             // finished.
             (Some(RunTurnEnd::Done), Some(DeskThreadState::Done | DeskThreadState::Stopped)) => {
