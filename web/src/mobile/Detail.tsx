@@ -696,7 +696,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
           }
           disabled={ended}
           away={offline}
-          over={keys && chords ? { shown: holding, field: (look) => <HeldKeyField className={look} onFocus={() => setComposing(true)} onBlur={() => setComposing(false)} /> } : undefined}
+          over={keys && chords ? { shown: holding && !ended, field: (look) => <HeldKeyField className={look} off={ended} onFocus={() => setComposing(true)} onBlur={() => setComposing(false)} /> } : undefined}
           lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { void pickFiles().then((picked) => attachPicked(REPLY_BAR, picked)); }} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{

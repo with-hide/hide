@@ -179,7 +179,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
   lines?: boolean;
   /** Focus lights the frame's border and ring, as `Input` draws them; off, the frame keeps one quiet border in focus. */
   ring?: boolean;
-  /** A field over the written words, in their look: `shown`, it hides them and takes what is typed. It stays there while it is not. */
+  /** A field over the written words, in their look: `shown`, it hides them, from a screen reader too, and takes what is typed. It stays there while it is not. */
   over?: { shown: boolean; field: (className: string) => ReactNode };
   /** What stands before the field inside its frame, such as the reply bar's `+` (Doop 08). */
   lead?: ReactNode;
@@ -221,6 +221,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
           disabled={off}
+          inert={over?.shown}
           enterKeyHint="enter"
           autoComplete="off"
           className={cn(field, "py-sm leading-normal", tall.grown && "px-lg", over?.shown && "opacity-0")}
@@ -233,6 +234,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
           disabled={off}
+          inert={over?.shown}
           enterKeyHint="send"
           autoComplete="off"
           autoCorrect="off"

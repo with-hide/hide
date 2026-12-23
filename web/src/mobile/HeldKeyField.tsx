@@ -14,24 +14,28 @@ const reply = () => document.querySelector<HTMLElement>("[data-phone-reply]");
 export const focusHeldKey = (): void => document.querySelector<HTMLElement>("[data-phone-held-key]")?.focus();
 
 /** `className` is the reply field's own look; `onFocus` and `onBlur` are the reply's, for which this is the same field. */
-export function HeldKeyField({ className, onFocus, onBlur }: { className: string; onFocus: () => void; onBlur: () => void }) {
+export function HeldKeyField({ className, off, onFocus, onBlur }: { className: string; /** Nobody is there to press a key for. */ off: boolean; onFocus: () => void; onBlur: () => void }) {
   const { t } = useInterfaceTranslation();
   const held = useTerminalKeys((s) => s.held);
-  const holding = held.at(-1);
+  const holding = off ? undefined : held.at(-1);
   const field = useRef<HTMLTextAreaElement>(null);
-  // Let go, or gone with the terminal, the words have the cursor again where it was.
+  // Let go, or gone with the terminal, the words have the cursor again where it was. A reply switched off takes none, and what is
+  // typed must not go on into a field no one sees.
   useLayoutEffect(() => {
-    if (!holding && document.activeElement === field.current) reply()?.focus();
+    if (holding || document.activeElement !== field.current) return;
+    reply()?.focus();
+    if (document.activeElement === field.current) field.current?.blur();
   }, [holding]);
   useLayoutEffect(() => {
     const own = field.current;
     return () => { if (document.activeElement === own) reply()?.focus(); };
   }, []);
   const press = (typed: string) => {
-    const key = typedKey("", typed);
+    // Several at once are pasted, dictated or a suggested word, no key of which was pressed.
+    const key = [...typed].length === 1 ? typedKey("", typed) : null;
     const sent = key === null ? null : withHeld(useTerminalKeys.getState().held, key);
     // One that cannot go now, or that no terminal has, leaves the modifier held.
-    if (sent !== null && sendKey(sent)) letGo();
+    if (holding && sent !== null && sendKey(sent)) letGo();
   };
   const hint = holding ? t(`mobile.keys.with.${holding}`, { before: held.slice(0, -1).map((one) => `${keyLabel(one)}+`).join("") }) : "";
   return (

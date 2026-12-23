@@ -350,6 +350,34 @@ it("sends a held key's Korean letter and leaves the words written in the reply a
   expect(reply.value).toBe("아ㅏ");
 });
 
+it("sends nothing for several characters that come at once with a key held, and keeps it held", async () => {
+  const { container, key, tap, pressed } = await onTerminal(true, CHORDS);
+  await tap("ctrl");
+  // Pasted, dictated or a suggested word: its last letter would be Ctrl-D, which ends a shell.
+  await write(container, "hello world");
+  expect([pressed(), key("ctrl").getAttribute("aria-pressed")]).toEqual([[], "true"]);
+  await write(container, "r");
+  expect(pressed()).toEqual(["w1:p1 ctrl+r"]);
+});
+
+it("shows a screen reader one field at a time, the held key's while one is held", async () => {
+  const { container, tap } = await onTerminal(true, CHORDS);
+  const reply = container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  const shown = () => [reply.hasAttribute("inert"), container.querySelector("[data-phone-held-key]")!.getAttribute("aria-hidden")];
+  await tap("ctrl");
+  expect(shown()).toEqual([true, "false"]);
+  await tap("ctrl");
+  expect(shown()).toEqual([false, "true"]);
+});
+
+it("leaves the field a held key is typed in once the reply is switched off, so nothing is typed unseen", async () => {
+  const { container, serve, tap, pressed } = await onTerminal(true, CHORDS);
+  const reply = container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  await tap("ctrl");
+  await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null });
+  expect([reply.disabled, document.activeElement, pressed()]).toEqual([true, document.body, []]);
+});
+
 it("keeps a modifier held when its key cannot go yet, and lets it go when another agent's terminal opens", async () => {
   const { container, key, tap, open, serve, connection, pressed } = await onTerminal(true, CHORDS);
   const held = () => key("ctrl").getAttribute("aria-pressed");
