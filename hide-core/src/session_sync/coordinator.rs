@@ -2084,7 +2084,7 @@ mod worktree_observer_tests {
                 .runtime
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            runtime.snapshot().ui_state.selected_pane_id.clone()
+            runtime.snapshot().terminal.pane_id.clone()
         };
         assert_eq!(selected().as_deref(), Some("w1:p1"));
         let mut planted = true;
