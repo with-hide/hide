@@ -2415,6 +2415,9 @@ pub struct ResultSnapshot {
     pub label: String,
 }
 
+/// A thread's bot, and the question one of its automations' runs puts there.
+pub type BotQuestion = (String, Option<AutomationQuestion>);
+
 /// What the section reads of the runtime besides the book.
 pub struct SectionReads<'a> {
     pub run_pane: &'a dyn Fn(&Run) -> Option<String>,
@@ -2426,7 +2429,7 @@ pub struct SectionReads<'a> {
     pub thread_state: &'a dyn Fn(u64) -> Option<crate::model::DeskThreadState>,
     /// A thread's bot and the question a run of an automation, by its id,
     /// puts to the operator there now; none for a thread that is gone.
-    pub thread_ask: &'a dyn Fn(u64, &str) -> Option<(String, Option<AutomationQuestion>)>,
+    pub thread_ask: &'a dyn Fn(u64, &str) -> Option<BotQuestion>,
 }
 
 impl AutomationsSnapshot {

@@ -573,7 +573,7 @@ impl Runtime {
         &self,
         thread: u64,
         id: &str,
-    ) -> Option<(String, Option<crate::automations::AutomationQuestion>)> {
+    ) -> Option<crate::automations::BotQuestion> {
         let line = self.desk.threads.line(thread)?;
         let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
         let verdict = line
