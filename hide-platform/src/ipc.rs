@@ -1921,7 +1921,7 @@ mod sys {
             let accepted = self
                 .accepted
                 .lock()
-                .map_err(|_| io::Error::other("an accept panicked"))?;
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(accepted) = accepted.as_ref() else {
                 return Err(listener_closed());
             };

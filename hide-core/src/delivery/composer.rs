@@ -31,6 +31,7 @@ use hide_agent_adapter::composer::{Composer, Input, Miss, Verdict};
 use serde_json::json;
 
 use crate::engine::{Engine, EngineError, Wait};
+use crate::recover::lock;
 use crate::runtime::{Runtime, delivery::Observation};
 
 use super::Actor;
@@ -121,11 +122,7 @@ impl Reader {
         recipient: &Actor,
         now: u64,
     ) -> Release {
-        let Some((episode, read)) = owner
-            .lock()
-            .ok()
-            .and_then(|guard| guard.composer_release_due(recipient, now))
-        else {
+        let Some((episode, read)) = lock(owner).composer_release_due(recipient, now) else {
             return Release::default();
         };
         let pane = &recipient.pane_id;
@@ -181,9 +178,8 @@ impl Reader {
             "pane_id":pane,"agent":read.agent,"version":read.version,
             "verdict":verdict_code(reading),"reason":miss_code(reading),
             "size":read.size.map(|(rows, cols)| json!({"rows":rows,"cols":cols}))}));
-        if reading == Ok(Ok(()))
-            && let Ok(mut guard) = owner.lock()
-        {
+        if reading == Ok(Ok(())) {
+            let mut guard = lock(owner);
             guard.release_empty_composer(&read.observed, now);
         }
         Release {
@@ -202,7 +198,8 @@ impl Reader {
             return false;
         }
         self.next_check_at = now.saturating_add(CHECK_EVERY_MS);
-        let Some(read) = owner.lock().ok().and_then(|guard| {
+        let Some(read) = ({
+            let guard = lock(owner);
             guard.retain_composer_attempts(&mut self.attempted);
             guard.composer_check_due(&self.attempted, now)
         }) else {
@@ -213,10 +210,9 @@ impl Reader {
         let reading = screen(owner, &read);
         // A failed read says nothing about the screen, so it is no miss and
         // the version waits for its next known-empty moment.
-        let check = reading.ok().and_then(|judged| {
+        let check = reading.ok().map(|judged| {
             let miss = judged.err().map(Miss::code);
-            let mut guard = owner.lock().ok()?;
-            Some(guard.record_composer_check(read.agent, &read.version, miss, now))
+            lock(owner).record_composer_check(read.agent, &read.version, miss, now)
         });
         crate::diagnostic!(
             json!({"component":"delivery","kind":"composer.version_checked",
@@ -250,10 +246,8 @@ fn miss_code(reading: Reading) -> Option<&'static str> {
 /// Reads the pane's visible screen with styling and judges it. The engine
 /// is looked up under the lock; the read itself runs off it.
 fn screen(owner: &Mutex<Runtime>, read: &Read) -> Reading {
-    let engine = owner
-        .lock()
-        .ok()
-        .and_then(|guard| guard.delivery_engine(&read.observed.actor.device_id))
+    let engine = lock(owner)
+        .delivery_engine(&read.observed.actor.device_id)
         .ok_or("pane_unavailable")?;
     judge(engine.as_ref(), read)
 }

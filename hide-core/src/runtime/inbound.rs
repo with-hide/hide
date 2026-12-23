@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::model::DeviceRegistration;
+use crate::recover::lock;
 use crate::remote::Arrived;
 
 /// The most nodes that dial this core it keeps registered: each is a
@@ -209,9 +210,7 @@ impl InboundLink {
             .runtime
             .upgrade()
             .ok_or_else(|| "the runtime has ended".to_owned())?;
-        let mut guard = runtime
-            .lock()
-            .map_err(|_| "the runtime lock is poisoned".to_owned())?;
+        let mut guard = lock(&runtime);
         guard.node_link(&self.device_id)
     }
 }

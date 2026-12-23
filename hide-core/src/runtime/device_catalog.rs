@@ -10,6 +10,7 @@ use super::agents::FailureReport;
 use super::*;
 use crate::device_catalog::{self, DeviceFacts, Fact};
 use crate::node_access::{LinkError, call_as};
+use crate::recover::lock;
 use hide_project::ProjectFacts;
 use std::time::Duration;
 
@@ -594,11 +595,9 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_device_facts(&device, generation, answers, failure)
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    guard.ingest_device_facts(&device, generation, answers, failure)
                 };
                 drop(runtime);
                 if changed {
@@ -785,10 +784,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_device_worktrees(&device, generation, answer),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_device_worktrees(&device, generation, answer);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1236,11 +1232,9 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_device_registration(&target, &folder, label, temporary, answer)
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    guard.ingest_device_registration(&target, &folder, label, temporary, answer)
                 };
                 drop(runtime);
                 if changed {
@@ -1298,10 +1292,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.settle_device_project(&target, &path, label, made),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).settle_device_project(&target, &path, label, made);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();

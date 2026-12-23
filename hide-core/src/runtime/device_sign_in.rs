@@ -21,6 +21,7 @@ use serde::Deserialize;
 
 use super::*;
 use crate::model::DeviceSignInSnapshot;
+use crate::recover::lock;
 use crate::remote::Wake;
 use hide_node_link::device::{Answer, Refusal, ShownSignIn, SignIn, SignInReply, SignInWait};
 
@@ -61,7 +62,7 @@ impl RowSignIn {
     fn with_runtime<T>(&self, apply: impl FnOnce(&mut Runtime) -> (bool, T)) -> Option<T> {
         let runtime = self.context.runtime.upgrade()?;
         let (changed, value) = {
-            let mut guard = runtime.lock().ok()?;
+            let mut guard = lock(&runtime);
             apply(&mut guard)
         };
         drop(runtime);

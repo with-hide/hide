@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use hide_agent_hooks::hook_request::install::{self, PaneRequest};
 use hide_core::address;
 use hide_core::engine::EngineHandle;
+use hide_core::recover::lock;
 use hide_core::workspace_control::{Caller, Context, Query, checkout_caller_id};
 use hide_node::pane_proof::{PaneIdentity, caller_directory, descends_from, process_start};
 use hide_node::ssh::RemoteHost;
@@ -409,7 +410,7 @@ impl Registry {
         holder: Option<(i32, u64)>,
     ) -> Result<(PathBuf, bool, String), &'static str> {
         let path = self.reference_path(nonce)?;
-        let mut entries = self.entries.lock().map_err(|_| "capability_unavailable")?;
+        let mut entries = lock(&self.entries);
         if self.closed.load(Ordering::SeqCst) {
             return Err("hide_unavailable");
         }
@@ -471,7 +472,7 @@ impl Registry {
         attestation: &Attestation,
         grant: RemoteGrant,
     ) -> Result<(String, bool), &'static str> {
-        let mut entries = self.entries.lock().map_err(|_| "capability_unavailable")?;
+        let mut entries = lock(&self.entries);
         if self.closed.load(Ordering::SeqCst) || grant.link.closed_reason().is_some() {
             return Err("hide_unavailable");
         }
@@ -541,7 +542,7 @@ impl Registry {
 
     /// Binds the Desk capability at `path` to the process that started.
     pub fn bind_desk(&self, path: &Path, pid: i32, started: u64) -> Result<(), &'static str> {
-        let mut entries = self.entries.lock().map_err(|_| "capability_unavailable")?;
+        let mut entries = lock(&self.entries);
         let entry = entries
             .values_mut()
             .find(|entry| {
@@ -573,7 +574,8 @@ impl Registry {
 
     /// Ends the Desk capability at `path`.
     pub fn revoke_desk(&self, path: &Path) {
-        if let Ok(mut entries) = self.entries.lock() {
+        {
+            let mut entries = lock(&self.entries);
             entries.retain(|_, entry| {
                 let desk = entry.path == path && matches!(entry.binding, Binding::Desk { .. });
                 if desk {
@@ -585,7 +587,7 @@ impl Registry {
     }
 
     pub fn get(&self, token: &str) -> Option<Capability> {
-        let mut entries = self.entries.lock().ok()?;
+        let mut entries = lock(&self.entries);
         if self.closed.load(Ordering::SeqCst) {
             return None;
         }
@@ -599,9 +601,8 @@ impl Registry {
     }
 
     pub fn revoke(&self, token: &str) {
-        if let Ok(mut entries) = self.entries.lock()
-            && let Some(entry) = entries.remove(token)
-        {
+        let mut entries = lock(&self.entries);
+        if let Some(entry) = entries.remove(token) {
             remove_local_reference(&entry);
         }
     }
@@ -641,10 +642,10 @@ impl Registry {
     }
 
     pub fn revoke_vouched(&self, node: &str, link: &RemoteHost, token: &str) {
-        if let Ok(mut entries) = self.entries.lock()
-            && entries
-                .get(token)
-                .is_some_and(|entry| entry.vouched_by(node, link))
+        let mut entries = lock(&self.entries);
+        if entries
+            .get(token)
+            .is_some_and(|entry| entry.vouched_by(node, link))
         {
             entries.remove(token);
         }
@@ -653,15 +654,11 @@ impl Registry {
     /// Whether a command claimed `token`, while the registry holds it.
     #[cfg(test)]
     pub(crate) fn claimed(&self, token: &str) -> Option<bool> {
-        self.entries
-            .lock()
-            .ok()?
-            .get(token)
-            .map(|entry| entry.claimed)
+        lock(&self.entries).get(token).map(|entry| entry.claimed)
     }
 
     pub fn claim(&self, token: &str) -> Result<(), &'static str> {
-        let mut entries = self.entries.lock().map_err(|_| "capability_unavailable")?;
+        let mut entries = lock(&self.entries);
         let entry = entries.get_mut(token).ok_or("credential_expired")?;
         if !entry_alive(entry) {
             let stale = entries.remove(token).expect("entry exists");
@@ -791,7 +788,7 @@ impl Registry {
             return Err("pane_changed");
         }
         if actual.pane_id != cap.pane_id {
-            let mut entries = self.entries.lock().map_err(|_| "credential_expired")?;
+            let mut entries = lock(&self.entries);
             let stored = entries.get_mut(token).ok_or("credential_expired")?;
             if !stored.same_identity(&cap) {
                 return Err("pane_changed");
@@ -805,13 +802,15 @@ impl Registry {
     /// Revokes every credential `node` vouched for over `link`, at once,
     /// when the link ends (B18).
     pub fn revoke_link(&self, node: &str, link: &RemoteHost) {
-        if let Ok(mut entries) = self.entries.lock() {
+        {
+            let mut entries = lock(&self.entries);
             entries.retain(|_, entry| !entry.vouched_by(node, link));
         }
     }
 
     pub fn revoke_all(&self) {
-        if let Ok(mut entries) = self.entries.lock() {
+        {
+            let mut entries = lock(&self.entries);
             self.closed.store(true, Ordering::SeqCst);
             for entry in entries.values() {
                 remove_local_reference(entry);
@@ -826,21 +825,18 @@ impl Registry {
     /// The core is asked with the lock released, so a bootstrap or a
     /// validation never waits behind the sweep's round trips.
     pub fn sweep(&self, core: &CoreHandle) {
-        let checkouts: Vec<(String, String, String, Context)> = match self.entries.lock() {
-            Ok(entries) => entries
-                .iter()
-                .filter(|(_, entry)| entry.binding == Binding::Checkout && entry_alive(entry))
-                .map(|(token, entry)| {
-                    (
-                        token.clone(),
-                        entry.context.device_id.clone(),
-                        entry.pane_id.clone(),
-                        entry.context.clone(),
-                    )
-                })
-                .collect(),
-            Err(_) => return,
-        };
+        let checkouts: Vec<(String, String, String, Context)> = lock(&self.entries)
+            .iter()
+            .filter(|(_, entry)| entry.binding == Binding::Checkout && entry_alive(entry))
+            .map(|(token, entry)| {
+                (
+                    token.clone(),
+                    entry.context.device_id.clone(),
+                    entry.pane_id.clone(),
+                    entry.context.clone(),
+                )
+            })
+            .collect();
         let gone: HashMap<String, &'static str> = checkouts
             .into_iter()
             .filter_map(|(token, device_id, caller_id, context)| {
@@ -851,7 +847,8 @@ impl Registry {
                 }
             })
             .collect();
-        if let Ok(mut entries) = self.entries.lock() {
+        {
+            let mut entries = lock(&self.entries);
             entries.retain(|token, entry| {
                 let mut alive = entry_alive(entry);
                 if let (true, Some(reason)) = (alive, gone.get(token)) {

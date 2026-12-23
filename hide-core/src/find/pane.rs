@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 
 use crate::engine::{Engine, PaneText, SharedEngine};
+use crate::recover::lock;
 
 use crate::agent_find::AgentFind;
 use crate::find::PaneFindOptions;
@@ -98,9 +99,9 @@ impl PaneApiRoute {
                 let Some(runtime) = self.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => ingest(&mut guard, &self.pane_id, result),
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    ingest(&mut guard, &self.pane_id, result)
                 };
                 drop(runtime);
                 if changed {

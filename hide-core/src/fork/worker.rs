@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::Engine;
+use crate::recover::lock;
 use serde_json::json;
 
 use crate::checkout_owner::open::create_tab_in;
@@ -41,7 +42,7 @@ pub fn spawn_agent_fork(context: LiveContext, mut request: ForkRequest) -> Resul
                         // (`launch::holds`), on this machine.
                         profile: &|start| {
                             let runtime = context.runtime.upgrade().ok_or("runtime stopped")?;
-                            let mut runtime = runtime.lock().map_err(|_| "runtime unavailable")?;
+                            let mut runtime = lock(&runtime);
                             let machine = runtime.node().to_string();
                             runtime
                                 .hold_profile_start(&machine, start)
@@ -163,7 +164,7 @@ fn fork_execution_current(context: &LiveContext, request: &ForkRequest) -> Resul
     {
         return Ok(());
     }
-    let runtime = runtime.lock().map_err(|_| "runtime unavailable")?;
+    let runtime = lock(&runtime);
     if !runtime.fork_request_is_current(request, &context.engine)
         || !Arc::ptr_eq(&runtime.own_node(), &context.node)
     {

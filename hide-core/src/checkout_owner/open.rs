@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::Engine;
+use crate::recover::lock;
 use serde_json::json;
 
 use crate::checkout_owner::OwnerOpen;
@@ -151,11 +152,7 @@ pub fn spawn_workspace_creation(
             let worktrees = context
                 .runtime
                 .upgrade()
-                .and_then(|runtime| {
-                    let read = runtime.lock().ok().map(|guard| guard.worktree_catalog());
-                    drop(runtime);
-                    read
-                })
+                .map(|runtime| lock(&runtime).worktree_catalog())
                 .unwrap_or_default();
             // The node makes the folder and the repository, and answers the
             // real path the project is registered by. hided judged the path
@@ -272,10 +269,8 @@ pub fn spawn_workspace_creation(
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let changed = match runtime.lock() {
-                Ok(mut guard) => guard.ingest_workspace_creation(&request_path, result, elapsed_ms),
-                Err(_) => return,
-            };
+            let changed =
+                lock(&runtime).ingest_workspace_creation(&request_path, result, elapsed_ms);
             drop(runtime);
             if changed {
                 context.notifier.notify();

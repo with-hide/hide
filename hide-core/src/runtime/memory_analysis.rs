@@ -599,10 +599,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.finish_memory_pass(outcome),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).finish_memory_pass(outcome);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -953,9 +950,9 @@ fn apply_pass_report(context: &RuntimeWorkerContext, report: PassReport) {
     let Some(runtime) = context.runtime.upgrade() else {
         return;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => guard.apply_memory_report(report),
-        Err(_) => false,
+    let changed = {
+        let mut guard = lock(&runtime);
+        guard.apply_memory_report(report)
     };
     drop(runtime);
     if changed {
@@ -982,17 +979,9 @@ pub(crate) fn report_memory_change(
     let Some(runtime) = context.runtime.upgrade() else {
         return;
     };
-    let applied = match runtime.lock() {
-        Ok(mut guard) => {
-            guard.note_memory_change(project_id, change);
-            true
-        }
-        Err(_) => false,
-    };
+    lock(&runtime).note_memory_change(project_id, change);
     drop(runtime);
-    if applied {
-        context.notifier.notify();
-    }
+    context.notifier.notify();
 }
 
 /// What one pass needs, taken under the lock when it starts.

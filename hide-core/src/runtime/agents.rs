@@ -1,5 +1,5 @@
 use super::*;
-use crate::recover::Resident;
+use crate::recover::{Resident, lock};
 
 /// The agents phones may have open at once: hided serves at most four phones
 /// with two sockets each, so a longer list is not one hided sends.
@@ -206,15 +206,12 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_remote_file_list_result(
-                        &worker_target_id,
-                        &worker_root_path,
-                        generation,
-                        result,
-                    ),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_remote_file_list_result(
+                    &worker_target_id,
+                    &worker_root_path,
+                    generation,
+                    result,
+                );
                 drop(runtime);
                 if changed {
                     context.notifier.notify();

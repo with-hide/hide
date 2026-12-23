@@ -6,6 +6,7 @@ use crate::checkout_git::{
     CatchUpView, Ci, CiAnswer, CiRequest, CiState, CommitLink, GitAnswer, GitRequest, GitState,
     Header,
 };
+use crate::recover::lock;
 use hide_node_link::branch::CatchUpOutcome;
 use hide_node_link::protocol::Call;
 use serde_json::json;
@@ -482,9 +483,7 @@ impl Runtime {
                     let Some(runtime) = runtime.upgrade() else {
                         return;
                     };
-                    let Ok(mut guard) = runtime.lock() else {
-                        return;
-                    };
+                    let mut guard = lock(&runtime);
                     if guard.ingest_checkout_catch_up(&worker_target, answer) {
                         guard.refresh_checkout_header();
                         drop(guard);

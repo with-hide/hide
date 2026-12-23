@@ -11,6 +11,7 @@ use crate::model::{
     SuggestionCountsSnapshot, SuggestionGroup, SuggestionHold, SuggestionState, SuggestionsAi,
     SuggestionsGithub, SuggestionsSnapshot,
 };
+use crate::recover::lock;
 use crate::suggestions::analysis::{Analysis, TagGrouping};
 use crate::suggestions::investigation::node::{Checkout, ProjectReads};
 use crate::suggestions::investigation::{Admission, Investigation};
@@ -1017,9 +1018,9 @@ impl RuntimeSink {
         let Some(runtime) = self.runtime.upgrade() else {
             return;
         };
-        let changed = match runtime.lock() {
-            Ok(mut guard) => change(&mut guard),
-            Err(_) => return,
+        let changed = {
+            let mut guard = lock(&runtime);
+            change(&mut guard)
         };
         drop(runtime);
         if changed {
@@ -1042,9 +1043,7 @@ impl Sink for RuntimeSink {
         let Some(runtime) = self.runtime.upgrade() else {
             return closed;
         };
-        runtime
-            .lock()
-            .map_or(closed, |guard| guard.suggestions_gate())
+        lock(&runtime).suggestions_gate()
     }
 
     fn restore_memory(&self, workspace_id: String) {
@@ -1053,7 +1052,7 @@ impl Sink for RuntimeSink {
 
     fn link(&self, node: &crate::node::NodeId) -> Option<Arc<dyn crate::node_access::NodeLink>> {
         let runtime = self.runtime.upgrade()?;
-        let guard = runtime.lock().ok()?;
+        let guard = lock(&runtime);
         guard.linked_node(node.as_str()).ok().map(|(_, link)| link)
     }
 
@@ -1076,7 +1075,8 @@ impl Sink for RuntimeSink {
         let Some(runtime) = self.runtime.upgrade() else {
             return false;
         };
-        runtime.lock().is_ok_and(|guard| match outcome {
+        let guard = lock(&runtime);
+        match outcome {
             // A document fix needs a git repository for its branch (PRD
             // hide-ai-branch-first-apply D-09).
             Outcome::Pr => guard.is_git_project(&node, &location.path),
@@ -1084,7 +1084,7 @@ impl Sink for RuntimeSink {
                 guard.suggestions_github(&node, &location.path) == SuggestionsGithub::Connected
             }
             Outcome::Local => false,
-        })
+        }
     }
 
     fn thread_sources(
@@ -1210,7 +1210,7 @@ pub(super) fn analysis_factory(runtime: Weak<Mutex<Runtime>>) -> AnalysisFactory
             .ai_ready
             .then(|| runtime.upgrade())
             .flatten()
-            .and_then(|runtime| runtime.lock().ok()?.investigation_parts());
+            .and_then(|runtime| lock(&runtime).investigation_parts());
         let Some(parts) = parts else {
             return Box::new(TagGrouping) as Box<dyn Analysis>;
         };
@@ -1257,7 +1257,7 @@ pub(crate) fn spawn_worker(
     notifier: ChangeNotifier,
 ) -> Result<SuggestionWorker, String> {
     let (state_path, local) = {
-        let guard = runtime.lock().map_err(|_| "runtime lock poisoned")?;
+        let guard = lock(runtime);
         (guard.state_path.clone(), guard.node.as_str().to_owned())
     };
     let directory = state_path
@@ -1276,7 +1276,7 @@ pub(crate) fn spawn_worker(
             local,
         },
     )?;
-    let mut guard = runtime.lock().map_err(|_| "runtime lock poisoned")?;
+    let mut guard = lock(runtime);
     guard.suggestions_work.client = Some(worker.client());
     // What the GitHub reads restored at start already say.
     guard.feed_suggestion_prs();

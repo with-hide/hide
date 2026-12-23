@@ -14,6 +14,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use hide_core::recover::lock;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -650,7 +651,7 @@ fn idle_remaining_secs(state: &AppState) -> Option<u64> {
     if state.clients.load(Ordering::SeqCst) > 0 {
         return Some(state.idle_secs);
     }
-    let gone = *state.last_client_gone.lock().expect("client timestamp");
+    let gone = *lock(&state.last_client_gone);
     Some(state.idle_secs.saturating_sub(gone.elapsed().as_secs()))
 }
 
@@ -7380,7 +7381,7 @@ pub(crate) fn client_gone(state: &AppState, connection: u64, renderer: bool, des
         .fetch_sub(1, Ordering::SeqCst)
         .saturating_sub(1);
     if remaining == 0 {
-        *state.last_client_gone.lock().expect("client timestamp") = Instant::now();
+        *lock(&state.last_client_gone) = Instant::now();
     }
 }
 
@@ -7468,7 +7469,7 @@ fn live_work(
 ) -> Arc<dyn Fn() -> Result<usize, String> + Send + Sync> {
     let probe = Mutex::new(probe);
     Arc::new(move || {
-        let paired = probe.lock().expect("paired probe").paired(&state_dir)?;
+        let paired = lock(&probe).paired(&state_dir)?;
         Ok(live_panes()? + usize::from(paired))
     })
 }
@@ -7507,7 +7508,7 @@ pub(crate) fn watch_idle(
                 continue;
             }
             if held() {
-                *idle.last_client_gone.lock().expect("client timestamp") = Instant::now();
+                *lock(&idle.last_client_gone) = Instant::now();
                 continue;
             }
             // The core's own engine's panes run in holders that outlive the
@@ -7524,10 +7525,10 @@ pub(crate) fn watch_idle(
                     .unwrap_or(true);
             }
             if panes_live {
-                *idle.last_client_gone.lock().expect("client timestamp") = Instant::now();
+                *lock(&idle.last_client_gone) = Instant::now();
                 continue;
             }
-            let gone = *idle.last_client_gone.lock().expect("client timestamp");
+            let gone = *lock(&idle.last_client_gone);
             if gone.elapsed() >= Duration::from_secs(idle.idle_secs) {
                 idle.shutdown.end();
                 return;

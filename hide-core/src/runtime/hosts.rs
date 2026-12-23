@@ -19,6 +19,7 @@ use super::*;
 use crate::agent_state::header::LinkWait;
 use crate::model::{DeviceHostSnapshot, HostConsent};
 use crate::node_access::NodeLink;
+use crate::recover::lock;
 use crate::remote::{
     Attempt, Cancel, EstablishError, Established, HOST_CONSENT_CARRIED_FROM, HOST_CONSENT_CONTRACT,
     NodeReady, OnClose, SshFailure, SshProblem, Wake,
@@ -682,9 +683,8 @@ impl Runtime {
                     let spawned = thread::Builder::new()
                         .name("hide-core-device-attempt-ended".to_owned())
                         .spawn(move || {
-                            if let Some(runtime) = runtime.upgrade()
-                                && let Ok(mut guard) = runtime.lock()
-                            {
+                            if let Some(runtime) = runtime.upgrade() {
+                                let mut guard = lock(&runtime);
                                 guard.forget_ended_attempts(&ended_device);
                             }
                         });
@@ -709,12 +709,8 @@ impl Runtime {
                     let Some(runtime) = close_context.runtime.upgrade() else {
                         return;
                     };
-                    let changed = match runtime.lock() {
-                        Ok(mut guard) => {
-                            guard.ingest_host_closed(&close_device, generation, reason)
-                        }
-                        Err(_) => return,
-                    };
+                    let changed =
+                        lock(&runtime).ingest_host_closed(&close_device, generation, reason);
                     drop(runtime);
                     if changed {
                         close_context.notifier.notify();
@@ -767,10 +763,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_host_established(&device, generation, result),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_host_established(&device, generation, result);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1927,7 +1920,7 @@ fn now_unix_ms() -> u64 {
 pub(crate) fn device_links(runtime: Weak<Mutex<Runtime>>) -> crate::ai::DeviceLinks {
     Arc::new(move |device: &str| {
         let runtime = runtime.upgrade()?;
-        let guard = runtime.lock().ok()?;
+        let guard = lock(&runtime);
         let (_, link) = guard.linked_node(device).ok()?;
         Some(crate::ai::DeviceLink {
             generation: guard.device_host_generation(device),

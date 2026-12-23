@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::AsyncOperationSnapshot;
+use crate::recover::lock;
 use crate::terminal_attachments::{self as ingress, AttachmentFile};
 use hide_node_link::terminal::{AttachmentInputOutcome, TerminalControl};
 use std::sync::{
@@ -611,14 +612,16 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                if let Ok(mut runtime) = runtime.lock()
-                    && runtime
+                {
+                    let mut runtime = lock(&runtime);
+                    if runtime
                         .attachment
                         .as_ref()
                         .is_some_and(|pending| pending.operation.id == request_id)
-                {
-                    runtime.clear_attachment();
-                    runtime.sync_async_operations();
+                    {
+                        runtime.clear_attachment();
+                        runtime.sync_async_operations();
+                    }
                 }
                 context.notifier.notify();
             }) {
@@ -715,11 +718,9 @@ impl Runtime {
                     }
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut runtime) => {
-                        runtime.finish_attachment(&request_id, prepared.ok(), result)
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut runtime = lock(&runtime);
+                    runtime.finish_attachment(&request_id, prepared.ok(), result)
                 };
                 let cleaned_cancellation = cancelled.load(Ordering::Acquire);
                 if clipboard && (cleaned_cancellation || remote_uploaded) {
@@ -730,9 +731,9 @@ impl Runtime {
                 }
                 // All I/O is finished before releasing worker ownership. An immediate
                 // retry is either admitted now or handed off here, even without a live tick.
-                let draining_cleanup = match runtime.lock() {
-                    Ok(mut runtime) => runtime.complete_attachment_worker(cleaned_cancellation),
-                    Err(_) => false,
+                let draining_cleanup = {
+                    let mut runtime = lock(&runtime);
+                    runtime.complete_attachment_worker(cleaned_cancellation)
                 };
                 // Drop already owns this worker's JoinHandle. Complete any cancellation
                 // that arrived after the first check here, never in an unjoined child.

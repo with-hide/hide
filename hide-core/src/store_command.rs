@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Mutex, Weak};
 use std::time::Duration;
 
+use crate::recover::lock;
 use hide_agent_hooks::mcp::Reach;
 use hide_kit::store::{
     CellState, ChangeOutcome, Column, ItemKind, ItemReport, SourceSpec, Version,
@@ -428,10 +429,7 @@ impl Prepared {
             Ok(answer) => answer,
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
                 if let Some(runtime) = self.runtime.upgrade() {
-                    let changed = runtime
-                        .lock()
-                        .map(|mut runtime| runtime.abandon_store_run(&run))
-                        .unwrap_or(false);
+                    let changed = lock(&runtime).abandon_store_run(&run);
                     if changed {
                         self.notifier.notify();
                     }

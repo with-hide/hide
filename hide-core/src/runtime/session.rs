@@ -1,4 +1,5 @@
 use super::*;
+use crate::recover::lock;
 use std::time::Duration;
 
 /// The most tabs Hide can have created and not yet seen leave the engine. A tab
@@ -4697,15 +4698,12 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_explorer_operation_result(
-                        id,
-                        &worker_target,
-                        &operation,
-                        result,
-                    ),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_explorer_operation_result(
+                    id,
+                    &worker_target,
+                    &operation,
+                    result,
+                );
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
