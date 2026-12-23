@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 /// written instead (#4392).
 pub(crate) fn answer_schema<T: JsonSchema>() -> Value {
     SchemaSettings::draft07()
-        .with_transform(ReplaceConstValue)
+        .with_transform(ReplaceConstValue::default())
         .with_transform(RecursiveTransform(as_format_2))
         .into_generator()
         .into_root_schema_for::<T>()
