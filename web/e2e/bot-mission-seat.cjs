@@ -1,4 +1,4 @@
-/* global __dirname, setInterval, setTimeout */
+/* global __dirname, clearInterval, setInterval, setTimeout */
 // A stand-in ACP seat. Only Desk can give its process the authority to run
 // these CLI calls as the thread. No credential leaves this process.
 const { spawnSync } = require("node:child_process");
@@ -105,6 +105,18 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     }
     // A connector that hides its agent's failure: the turn ends as done with nothing in it.
     if (next?.nothing) return end("");
+    // A reply half said, and the rest once the spec lets it on (`goOn` in bot-seat.ts).
+    if (next?.half) {
+      send({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: next.half } } } });
+      const on = path.join(__dirname, "go-on");
+      const wait = setInterval(() => {
+        if (!fs.existsSync(on)) return;
+        clearInterval(wait);
+        fs.unlinkSync(on);
+        end(next.rest);
+      }, 50);
+      return undefined;
+    }
     // Work that goes on until the seat is stopped.
     if (next?.goesOn) return undefined;
     // Its process ends under the turn once the spec says so, as one killed does: the connection closes with no answer.

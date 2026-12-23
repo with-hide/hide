@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { DeskSection, DeskThreadPage } from "../src/snapshot";
 import { deskCall, look } from "./bot-calls";
-import { nextTurn, prepareBotSeat, tookTurn, type SeatTurn } from "./bot-seat";
+import { asksFirst, cutRooms, goOn, nextTurn, prepareBotSeat, tookTurn, type SeatTurn } from "./bot-seat";
 import { bundledExecutable } from "./bundled-app";
 import { startFixture } from "./engine-fixture";
 import { connectControl, useControl } from "./hided-control.mjs";
@@ -67,10 +67,21 @@ async function startPaired(page: Page, env: NodeJS.ProcessEnv = {}) {
      */
     const away = async (meanwhile: () => Promise<void>) => {
       fs.writeFileSync(path.join(there.daemon.home, ".zlogin"), "sleep 12\n");
-      const again = await there.daemon.restart(meanwhile);
+      const again = await there.daemon.restart((stateDir) => {
+        cutRooms(stateDir);
+        return meanwhile();
+      });
       stops.push(again.stop);
     };
-    return { here: here.daemon, there: there.daemon, seat: there.seat, build, away, stop };
+    const stack = {
+      here: here.daemon, there: there.daemon, seat: there.seat, build, away, stop,
+      /** The Hide of `side` stopped and started again as an update does it, its bots at work left in their rooms. */
+      updated: async (side: "here" | "there") => {
+        stack[side] = await stack[side].restart();
+        stops.push(stack[side].stop);
+      },
+    };
+    return stack;
   } catch (error) {
     throw afterCleanup(error, stop);
   }
@@ -104,8 +115,6 @@ async function callBuild(page: Page, here: Daemon, build: { id: string; device: 
   return { line, side };
 }
 
-/** The agent on `daemon` asks before each command, as 권한 `물어보기` has it. */
-const asksFirst = async (daemon: Daemon) => useControl(await connectControl({ ...daemon, clientKind: "web" }), async (control) => control.send("agent_permission_set", { device_id: daemon.node, agent: "claude", mode: "ask" }));
 const CLEANS: SeatTurn = { run: "rm -rf nightly/build-12-10", options: [{ optionId: "always", name: "Yes, and don't ask again", kind: "allow_always" }, { optionId: "once", name: "Yes", kind: "allow_once" }, { optionId: "no", name: "No", kind: "reject_once" }] };
 
 const say = async (page: Page, side: Locator, words: string) => {
@@ -184,6 +193,29 @@ test("a device that stops right after a message went to it leaves no wait: work 
     await card.locator('[data-desk-ask-choice="0"]').click();
     await expect(done).toHaveCount(2, { timeout: 30_000 }); // wait-ok: the same message goes again and the seat answers
     await expect(side.locator('[data-desk-ask-card="waiting"]')).toHaveCount(0);
+  } finally {
+    stack.stop();
+  }
+});
+
+test("work on another device goes on when the Hide there and then the Hide here start again: one whole answer, and nothing asks", async ({ page }) => {
+  test.setTimeout(120_000); // wait-ok: two private daemons start, pair and connect, and each stops and starts again
+  const stack = await startPaired(page);
+  try {
+    const { seat, build } = stack;
+    const { line } = await callBuild(page, stack.here, build, "1.6 빌드 준비됐어?");
+    const thread = Number(await line.getAttribute("data-desk-line"));
+    const read = async () => (await deskCall({ page, daemon: stack.here }, { read: { thread } })) as unknown as DeskThreadPage;
+    const answers = async () => (await read()).items.flatMap((item) => (item.kind === "reply" ? [item.text] : item.kind === "ask" ? ["a question"] : []));
+    nextTurn(seat, { half: "돌리는 중이에요. ", rest: "다 됐어요." });
+    await say(page, page.locator("[data-desk-thread-drop]"), "그럼 다시 돌려 줘");
+    await expect.poll(() => fs.existsSync(path.join(seat, "next-turn.json")), { timeout: 30_000, message: "the bot has it" }).toBe(false); // wait-ok: the message crosses to the seat on the other device
+    await stack.updated("there");
+    await stack.updated("here");
+    await page.goto("about:blank");
+    await page.goto(`${stack.here.origin}/#token=${stack.here.token}`);
+    goOn(seat);
+    await expect.poll(answers, { timeout: 60_000 }).toEqual(["Done", "돌리는 중이에요. 다 됐어요."]); // wait-ok: the two are connected again and the seat writes the rest
   } finally {
     stack.stop();
   }

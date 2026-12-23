@@ -90,12 +90,37 @@ export async function addCodexSeat(engine: AgentFixture, running: Daemon): Promi
   return { daemon, seat };
 }
 
-/** What a seat's next message has it do in place of a plain reply: ask leave to run a command, ask the operator and write on a moment later, work on with no end, run `hide` commands and say something, fail, end with nothing, or have its process end once [`die`] says so. */
-export type SeatTurn = { run: string; options: { optionId: string; name: string; kind: string }[] } | { ask: string; choices: string[] } | { goesOn: true } | { hide: string[][]; says: string } | { fails: string; /** What the agent adds to its refusal, such as which one it is. */ data?: Record<string, unknown> } | { nothing: true } | { dies: true };
+/** The agent on `daemon` asks before each command, as 권한 `물어보기` has it. */
+export const asksFirst = async (daemon: Daemon) => useControl(await connectControl({ ...daemon, clientKind: "web" }), async (control) => control.send("agent_permission_set", { device_id: daemon.node, agent: "claude", mode: "ask" }));
+
+/** What a seat's next message has it do in place of a plain reply: ask leave to run a command, ask the operator and write on a moment later, say half of a reply and the rest once [`goOn`] says so, work on with no end, run `hide` commands and say something, fail, end with nothing, or have its process end once [`die`] says so. */
+export type SeatTurn = { run: string; options: { optionId: string; name: string; kind: string }[] } | { ask: string; choices: string[] } | { half: string; rest: string } | { goesOn: true } | { hide: string[][]; says: string } | { fails: string; /** What the agent adds to its refusal, such as which one it is. */ data?: Record<string, unknown> } | { nothing: true } | { dies: true };
 
 /** Has the stand-in at `seat` do `turn` for the next message it is handed, once (`bot-mission-seat.cjs`). */
 export function nextTurn(seat: string, turn: SeatTurn): void {
   fs.writeFileSync(path.join(seat, "next-turn.json"), JSON.stringify(turn));
+}
+
+/** Lets the turn given `half` say the rest and end. */
+export function goOn(seat: string): void {
+  fs.writeFileSync(path.join(seat, "go-on"), "");
+}
+
+/** Ends every bot's room of a daemon that is down, with the agent in it, as the computer's restart does: what they did is cut, not gone on with. */
+export function cutRooms(stateDir: string): void {
+  const folder = path.join(stateDir, "bot-rooms");
+  if (!fs.existsSync(folder)) return;
+  for (const name of fs.readdirSync(folder).filter((file) => file.endsWith(".json"))) {
+    const record = JSON.parse(fs.readFileSync(path.join(folder, name), "utf8")) as { holder: { pid: number } | null; program: { pid: number } | null };
+    for (const one of [record.holder, record.program]) {
+      try {
+        if (one) process.kill(one.pid, "SIGKILL");
+      } catch (error) {
+        // The one ended with the other.
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    }
+  }
 }
 
 /** Ends the process of the turn given `dies`. */

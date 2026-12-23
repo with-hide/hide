@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DeskThreadPage } from "../src/snapshot";
 import { deskCall, look } from "./bot-calls";
-import { nextTurn, prepareBotSeat, tookTurn } from "./bot-seat";
+import { asksFirst, cutRooms, goOn, nextTurn, prepareBotSeat, tookTurn } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
 import type { Stack } from "./hide-bot-stack";
 import { startHided } from "./hided-fixture";
@@ -11,9 +11,10 @@ import { startLoopbackRelay } from "./loopback-relay";
 import { pairPhone } from "./phone-pair";
 import { screenshot } from "./wire";
 
-// A bot's turn cut by the end of Hide (with-hide/hide#4110), on an isolated engine and hided whose bot is the stand-in
-// seat: the daemon is killed under the turn and started again. Only a real daemon and a real agent process show what the
-// disk held at that moment and what reaches the agent after it.
+// A bot's turn under which Hide ends (with-hide/hide#4110), on an isolated engine and hided whose bot is the stand-in
+// seat: the daemon is killed under the turn and started again. The bot works on in its room and the thread goes on; where
+// the room went too, as in a reboot, the work was cut and one question stands. Only a real daemon and a real agent process
+// show what the disk held at that moment and what reaches the agent after it.
 
 type Held = Stack & { seat: string };
 
@@ -35,10 +36,11 @@ async function works(held: Held, text: string, behind: string): Promise<number> 
   return number;
 }
 
-/** Kills the daemon as a crash does, starts it again and opens the bot's room. */
-async function killed(held: Held, page: Page): Promise<void> {
+/** Kills the daemon as a crash does, with the bots' rooms as a reboot does if `rooms`, starts it again and opens the bot's room. */
+async function killed(held: Held, page: Page, rooms: "rooms too" | "rooms stay"): Promise<void> {
   process.kill(held.daemon.pid, "SIGKILL");
   await expect.poll(() => fetch(`${held.daemon.origin}/health`).then(() => "up", () => "gone")).toBe("gone");
+  if (rooms === "rooms too") cutRooms(held.daemon.stateDir);
   held.daemon = await held.daemon.restart();
   await page.goto("about:blank");
   await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
@@ -58,7 +60,7 @@ test("work a killed Hide cut is one question in its thread, over the main box an
     await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
     await look(page, "dark");
     const fix = await works(held, "배포 스크립트 고쳐 줘", "끝나면 알려 줘");
-    await killed(held, page);
+    await killed(held, page, "rooms too");
 
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
     await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText(QUESTION);
@@ -96,7 +98,7 @@ test("work a killed Hide cut is one question in its thread, over the main box an
     // The stand-in's next turn is asked for once the main bot told the first thread's result, a turn of its own.
     await expect(page.locator(`[data-desk-find-scope="room"] [data-desk-result-thread="${fix}"]`).first()).toBeVisible();
     const search = await works(held, "로그 찾아 줘", "그럼 이것만 봐 줘");
-    await killed(held, page);
+    await killed(held, page, "rooms too");
     await page.locator(`${CHECKS} [data-desk-check-act="choice-1"]`).click();
     await expect(page.locator(CHECKS)).toHaveCount(0);
     await expect.poll(async () => (await read(held, search)).row.state).toBe("done");
@@ -106,5 +108,57 @@ test("work a killed Hide cut is one question in its thread, over the main box an
     held.daemon.stop();
     engine.stop();
     await relay.stop();
+  }
+});
+
+test("a bot works on through a killed Hide: its half reply goes on, its card still takes the answer, and nothing asks", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const engine = await startFixture({ agents: false });
+  const first = await startHided(engine, "bot-goes-on", undefined, {}, true);
+  const held = { page, engine, daemon: first, agent: null, seat: "" } as Held;
+  try {
+    Object.assign(held, await prepareBotSeat(engine, first));
+    await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
+    await look(page, "dark");
+    await asksFirst(held.daemon);
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    /** A thread whose agent does `turn` with `text`; its number. */
+    const begins = async (text: string, turn: Parameters<typeof nextTurn>[1]) => {
+      nextTurn(held.seat, turn);
+      const number = (await deskCall(held, { send: { text, mentions: [], start: "new", intent: text } })).thread as number;
+      await expect.poll(() => fs.existsSync(path.join(held.seat, "next-turn.json")), "the agent has it").toBe(false);
+      return number;
+    };
+    /** Each thread's finished replies and cards, in order. */
+    const holds = async (number: number) => (await read(held, number)).items.map((item) => (item.kind === "reply" ? item.text : item.kind));
+    const half = page.locator("[data-desk-thread-drop] [data-conversation-text]").filter({ hasText: "초안을 쓰고" });
+    const report = await begins("보고서 써 줘", { half: "초안을 쓰고 ", rest: "다듬었어요." });
+    await page.locator(`[data-desk-line="${report}"]`).click();
+    await expect(half).toBeVisible();
+    const cleans = await begins("빌드 폴더 비워 줘", { run: "rm -rf nightly/build-12-10", options: [{ optionId: "once", name: "Yes", kind: "allow_once" }, { optionId: "no", name: "No", kind: "reject_once" }] });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+
+    await killed(held, page, "rooms stay");
+    // The half reply stands and is being written, the card waits as before, and no question of a cut work stands beside them.
+    await page.locator(`[data-desk-line="${report}"]`).click();
+    await expect(half).toBeVisible();
+    expect((await read(held, report)).row.state).toBe("thinking");
+    await screenshot(page, "goes-on-half");
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+    await page.locator(`${CHECKS} [data-desk-check-open]`).click();
+    const card = page.locator('[data-desk-approval="waiting"]');
+    await expect(card).toContainText("rm -rf nightly/build-12-10");
+    await screenshot(page, "goes-on-card");
+    await card.locator('[data-desk-approval-kind="allow_once"]').click();
+    await expect.poll(() => holds(cleans), "the agent got the answer").toEqual(["approval", "Pressed once"]);
+    await expect(page.locator(CHECKS)).toHaveCount(0);
+
+    goOn(held.seat);
+    await expect.poll(() => holds(report), "one whole reply").toEqual(["초안을 쓰고 다듬었어요."]);
+    await expect.poll(async () => (await read(held, report)).row.state).toBe("done");
+  } finally {
+    held.daemon.stop();
+    engine.stop();
   }
 });
