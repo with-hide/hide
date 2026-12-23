@@ -6,7 +6,7 @@
       "date": "2026-12-23",
       "highlights": [
         {
-          "drawing": "hide-bots",
+          "drawing": "bot-call",
           "measure": "hide_desk_thread_started",
           "chapter": null,
           "settings": null,
