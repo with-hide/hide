@@ -31,6 +31,7 @@ use crate::model::{
     ViewOpenerSnapshot,
 };
 use crate::node_access::{LinkError, NodeLink, call_as};
+use crate::recover::Resident;
 use crate::view_feedback::{
     Anchor, COMMENTS_PER_CHECKOUT, COMMENTS_PER_VIEW, Comment, CommentState, Feedback, LetterItem,
     OpenedBy, Opener, Shot, Target, WAITING_SENDS, WaitingSend,
@@ -65,7 +66,7 @@ pub(super) struct FeedbackRuntime {
     reopens: Vec<Reopen>,
     jobs: VecDeque<Job>,
     running: bool,
-    workers: Vec<thread::JoinHandle<()>>,
+    workers: Vec<Resident>,
     stop: Arc<AtomicBool>,
     /// Machines whose orphaned feedback files this run has swept (D-16).
     swept: HashSet<String>,
@@ -1762,10 +1763,9 @@ impl Runtime {
             .workers
             .retain(|worker| !worker.is_finished());
         let stop = Arc::clone(&self.view_feedback.stop);
-        match thread::Builder::new()
-            .name("hide-core-view-feedback".into())
-            .spawn(move || feedback_worker(context, stop))
-        {
+        match Resident::spawn("hide-core-view-feedback", move || {
+            feedback_worker(&context, &stop);
+        }) {
             Ok(worker) => {
                 self.view_feedback.running = true;
                 self.view_feedback.workers.push(worker);
@@ -1780,7 +1780,7 @@ impl Runtime {
 
     /// Stops the feedback worker for the core's end; the caller joins what
     /// this returns outside the lock.
-    pub(crate) fn take_view_feedback_workers(&mut self) -> Vec<thread::JoinHandle<()>> {
+    pub(crate) fn take_view_feedback_workers(&mut self) -> Vec<Resident> {
         self.view_feedback.stop.store(true, Ordering::Release);
         self.view_feedback.jobs.clear();
         std::mem::take(&mut self.view_feedback.workers)
@@ -1949,7 +1949,7 @@ impl Runtime {
     }
 }
 
-fn feedback_worker(context: RuntimeWorkerContext, stop: Arc<AtomicBool>) {
+fn feedback_worker(context: &RuntimeWorkerContext, stop: &AtomicBool) {
     loop {
         let Some(runtime) = context.runtime.upgrade() else {
             return;
@@ -1982,7 +1982,7 @@ fn feedback_worker(context: RuntimeWorkerContext, stop: Arc<AtomicBool>) {
                 }
             }
             Job::Send(job) => {
-                let outcome = run_send(&job, &context.runtime, &stop);
+                let outcome = run_send(&job, &context.runtime, stop);
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };

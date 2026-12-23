@@ -54,6 +54,7 @@ Together they own the reproduction procedure, the isolation checklist, the measu
 - Preserve distinct failure categories when a caller branches on them.
 - Reject missing, malformed, or refused state explicitly rather than converting it to an empty success.
 - Use `?`, `ok_or_else`, and `map_err` to keep the failing operation visible in the returned message.
+- Take a lock with `recover::lock` and start a worker that lives as long as the core with `recover::Resident`: the daemon goes on after a panic, so neither may stop at one (`docs/adr/0006-resident-process-ownership.md`, A panic in the daemon).
 - Emit operational diagnostics with `diagnostic!(json!(...))` and a stable `kind` field.
 - Include the relevant workspace, tab, pane, checkout, request, or generation identifier when it is already available.
 - Keep diagnostic sink and rotation behavior in `diagnostics.rs`.
