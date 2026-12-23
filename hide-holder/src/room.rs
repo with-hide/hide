@@ -27,7 +27,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hide_holder_protocol::record::{Identity, now_unix_ms};
+use hide_holder_protocol::record::Identity;
 use hide_holder_protocol::room::{
     self, FromRoom, MAX_LINE, RoomEnd, RoomRecord, Side, ToRoom, VERSION, Welcome, agree, closed,
     read_hello, read_to_room, write_from_room,
@@ -934,31 +934,36 @@ impl Room {
         *self.ending.lock().unwrap_or_else(PoisonError::into_inner) = Some(ending.clone());
         self.log
             .event("room.ending", &[("reason", reason.name().into())]);
-        self.closer.close();
         let over = self.end_program(reason, Duration::ZERO);
-        let end = if over.reason == CloseReason::TreeEndUnconfirmed {
-            Closed {
-                exit_code: None,
-                ..over
-            }
+        let unconfirmed = over.reason == CloseReason::TreeEndUnconfirmed;
+        let why = if unconfirmed {
+            over.detail.clone()
         } else {
-            Closed {
-                exit_code: over.exit_code,
-                ..closed(reason, why)
-            }
+            why
+        };
+        let end = Closed {
+            reason: if unconfirmed { over.reason } else { reason },
+            detail: match finish {
+                Finish::Asked => over.detail,
+                _ => why.clone(),
+            },
+            ..over
         };
         let unasked = match finish {
             // What may still run is told to the next hided, asked or not.
-            _ if end.reason == CloseReason::TreeEndUnconfirmed => Some(end.reason.name()),
+            _ if unconfirmed => Some(end.reason.name()),
             Finish::Asked => None,
             Finish::Quiet => Some(room::END_QUIET),
             Finish::Failed(_) => Some(end.reason.name()),
         };
         self.leave_files(unasked.map(|reason| RoomEnd {
             reason: reason.to_owned(),
-            detail: end.detail.clone(),
-            at_unix_ms: now_unix_ms(),
+            detail: why.clone(),
         }));
+        // Only now does the listener let go of its lock, by which the next
+        // hided tells that the room is gone: the program has ended and the
+        // record says why.
+        self.closer.close();
         if let Some(connection) = self.current.take() {
             self.close(connection, end.clone());
         }
@@ -984,7 +989,7 @@ impl Room {
             "room.ended",
             &[
                 ("reason", end.reason.name().into()),
-                ("why", end.detail.into()),
+                ("why", why.into()),
                 ("failed", failed.into()),
             ],
         );
@@ -1242,6 +1247,31 @@ mod tests {
         talk.let_taken_go().unwrap();
         assert_eq!(talk.kept.held(), 0);
         assert_eq!(talk.hold(2, None).unwrap().turn, 4);
+    }
+
+    /// What a connection sent before another took the room over is kept, and
+    /// nothing after: a line it had read, or one that waited for room, reaches
+    /// nobody, and it takes no lines from the one that holds the room.
+    #[test]
+    fn a_connection_that_no_longer_holds_the_room_is_not_heard() {
+        let shared = Shared {
+            talk: Mutex::new(talk(1024)),
+            for_hided: Condvar::new(),
+            for_program: Condvar::new(),
+            for_room: Condvar::new(),
+            log: Log::open(None, ("room", "r")).unwrap(),
+        };
+        shared.talk().hold(1, None).unwrap();
+        assert!(shared.hear_hided(1, b"in time").unwrap());
+        shared.talk().hold(2, None).unwrap();
+        assert!(!shared.hear_hided(1, b"too late").unwrap());
+        assert!(!shared.taken(1, 1).unwrap());
+        assert!(shared.next_for(1).unwrap().is_none());
+        let Some(FromRoom::Line(line)) = shared.next_for(2).unwrap() else {
+            panic!("the line in time is not there");
+        };
+        assert_eq!((line.number, &line.bytes[..]), (1, &b"in time"[..]));
+        assert_eq!(shared.talk().kept.end().number, 2);
     }
 
     /// Only what passed with nobody there and not a word counts: a line or a

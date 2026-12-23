@@ -596,13 +596,60 @@ fn a_room_asked_to_end_ends_its_whole_tree() {
     let record = house.start(&[]);
     let mut client = house.connect(&record.room, None);
     let tree = tree(&house, &record, &mut client);
-    house.rooms.end(&record.room).unwrap();
+    client.say("error not signed in");
+    client.say("ping");
+    client.until(&heard(4));
+    // A bot that lived until now says why it was no use, as its error
+    // output does today.
+    assert_eq!(house.rooms.end(&record.room).unwrap(), "not signed in");
     assert_tree_gone(&house, &tree);
     assert!(matches!(client.end(), FromRoom::Closed(_)));
     assert_eq!(house.found(), []);
     assert_eq!(house.left_of(&record.room), Vec::<String>::new());
     // Again, for a hided that did not hear the first answer.
-    house.rooms.end(&record.room).unwrap();
+    assert_eq!(house.rooms.end(&record.room).unwrap(), "");
+}
+
+/// A room that can no longer keep its lines ends with its tree, tells the
+/// connection and leaves why in its record.
+#[test]
+fn a_room_that_loses_its_lines_ends_and_says_why() {
+    let house = house();
+    let record = house.start(&[]);
+    let mut client = house.connect(&record.room, None);
+    client.say("hello");
+    client.until(&heard(5));
+    drop(client);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(layout::bot_room_lines(&house.state, &record.room))
+        .unwrap()
+        .set_len(0)
+        .unwrap();
+    let mut client = house.connect(&record.room, None);
+    let FromRoom::Closed(closed) = client.end() else {
+        panic!("the connection was not told");
+    };
+    assert_eq!(closed.reason, CloseReason::HolderFailed, "{closed:?}");
+    Running::named(record.program.unwrap()).wait_gone();
+    let found = found_over(&house);
+    let end = found.record.end.unwrap();
+    assert_eq!(end.reason, "holder_failed", "{end:?}");
+    assert_eq!(end.detail, closed.detail);
+}
+
+/// The one room of the house as it is first found over. A room says why it
+/// ends before it is seen gone, so what is found then is already whole.
+fn found_over(house: &House) -> hide_kit::panes::rooms::Found {
+    let begun = Instant::now();
+    loop {
+        let mut found = house.rooms.find().unwrap();
+        assert_eq!(found.len(), 1);
+        if !found[0].lives {
+            return found.remove(0);
+        }
+        assert!(begun.elapsed() < HANG_LIMIT, "the room never ended");
+    }
 }
 
 /// The program exits and leaves a process that holds its output open: that
@@ -659,14 +706,12 @@ fn a_room_killed_outright_takes_its_tree_with_it_and_is_found_over() {
 fn a_room_nobody_comes_for_ends_when_it_is_quiet_and_leaves_why() {
     let house = house();
     let record = house.start(&[(QUIET_MS, "300")]);
-    Running::named(record.holder.unwrap()).wait_gone();
-    Running::named(record.program.unwrap()).wait_gone();
-    let found = house.rooms.find().unwrap();
-    assert_eq!(found.len(), 1);
-    assert!(!found[0].lives);
-    let end = found[0].record.end.clone().unwrap();
+    let found = found_over(&house);
+    let end = found.record.end.expect("found gone before it said why");
     assert_eq!(end.reason, END_QUIET, "{end:?}");
-    assert_eq!(found[0].record.note, record.note);
+    assert_eq!(found.record.note, record.note);
+    let program = Running::named(record.program.unwrap());
+    assert!(!program.is_running(), "found gone before its program was");
     assert_eq!(
         house.left_of(&record.room),
         [format!("{}.json", record.room)]
@@ -707,7 +752,6 @@ fn a_room_is_in_no_list_and_no_count_of_the_terminals_beside_it() {
     );
     let reconciled = panes.reconcile(&owner, Duration::from_secs(10));
     assert_eq!(reconciled.panes.keys().collect::<Vec<_>>(), ["p1"]);
-    assert_eq!(house.rooms.live().unwrap(), 1);
     assert_eq!(house.found(), [(room.room.clone(), true)]);
 
     // Each takes only its own opening.
@@ -806,7 +850,11 @@ fn a_room_whose_starter_is_gone_before_it_runs_ends_itself() {
         Running::named(started).wait_gone();
     }
     let left = room::read_record(&path).unwrap().unwrap();
-    assert_eq!(left.end.unwrap().detail, "its starter is gone");
+    let end = left.end.unwrap();
+    assert_eq!(
+        (&*end.reason, &*end.detail),
+        ("holder_failed", "its starter is gone")
+    );
     if let Some(program) = left.program {
         Running::named(program).wait_gone();
     }

@@ -69,15 +69,17 @@ They are not in `holders/records`, where the two were compared:
 | `hided/src/access.rs`, who runs in a pane | Refuses every outside caller, since one record cannot be read | Unchanged |
 | `Panes::live`, `live_ids`, `live_holders`, `reconcile`, the core's engine, `holder_restart`, a guest's node, the test cleanups | Each must learn to pass it over | Unchanged |
 
-The record holds the room's id, the state folder's identity, the room's and the agent's process by pid and start time, and a note the starter gives, which the room never reads: what `hided` needs to know whose room it found.
+The record holds the room's id, the state folder and boot it was started in, the room's and the agent's process by pid and start time, and a note the starter gives, which the room never reads: what `hided` needs to know whose room it found.
 The note is in the file and never on a command line.
 
-Whether a room runs is not read from the record but asked of one fact, the lock its listener holds until the system ends its process.
-A reboot, a copied state folder and a pid used again all read as gone from it, so there is no boot to compare, and no process is ever ended by a pid of a room that is gone.
+Whether a room runs is not read from the record but asked of one fact, the lock its listener holds.
+A room lets go of it only once its agent has ended and its record says why, and the system lets go of it when the process is killed, so a room found gone is over and its record is whole.
+A reboot, a copied state folder and a pid used again all read as gone from it, and no process is ever ended by a pid of a room that is gone.
+The pids in a record are only waited for, so the next agent never opens a session the last one still holds, and only where the record's folder and boot are this one's; a record of an earlier boot still answers for its room, since the work it names was cut like any other.
 A room's id is made at its start and never given twice, so no two starts meet on a record and none needs a lock.
 
 `hide_kit::panes::rooms::Rooms` starts, finds (`find`), takes over (`connect`) and ends (`end`) rooms.
-A room is a bot's process and no pane, so `Panes::live` never counts one and `Rooms::live` answers for rooms alone; whether a bot at work keeps `hided` up is the core's question, not the count's.
+A room is a bot's process and no pane, so `Panes::live` never counts one and `find` answers for rooms alone; whether a bot at work keeps `hided` up is the core's question, not a count's.
 A state folder keeps at most 128 rooms, as many as panes; at the cap the oldest that is over goes, and with none over the start is refused.
 
 ### How a room ends
@@ -92,6 +94,7 @@ A state folder keeps at most 128 rooms, as many as panes; at the cap the oldest 
 | It is killed, or the machine restarts | Ended | Gone; its record stays as it was |
 | Its starter is gone before it said it runs | Ended | Ends |
 
+The last line of the agent's error output goes with its end, and with the answer to an ask to end, for the diagnostic of an agent that was of no use.
 The agent's end does not end the room, so a `hided` that ends between hearing the last line and saving it leaves it for the next.
 
 A room whose `hided` never comes back, because Hide was removed, may not live for ever, and it may not cut a turn that still works.

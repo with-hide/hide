@@ -11,9 +11,9 @@
 //! One hided owns a state folder and its rooms, and a room's id is made here
 //! and never given twice, so no two starts meet on one record and none needs
 //! a lock. Whether a room lives is asked of one fact, the lock its listener
-//! holds from before its program starts until the system ends the process,
-//! which a reboot, a copy of the state folder and a pid used again all read
-//! as gone. A room's program ends with the room, so nothing here ends a
+//! holds from before its program starts until the program has ended and the
+//! record says why, or the system ended the process; a reboot, a copy of the
+//! state folder and a pid used again all read as gone from it. A room's program ends with the room, so nothing here ends a
 //! process whose room is gone; it only waits for that end.
 
 use std::ffi::OsString;
@@ -93,7 +93,7 @@ impl Rooms {
         Ok(Self {
             home: home.to_owned(),
             state_dir: state_dir.to_owned(),
-            owner: owner_of(state_dir)?,
+            owner: owner_here(state_dir)?,
             sink,
             names: holders::VersionNames::default(),
         })
@@ -135,14 +135,7 @@ impl Rooms {
         let path = layout::bot_room_record(&self.state_dir, &room);
         room::write_record(&path, &record)
             .map_err(|error| format!("the room's record could not be written: {error}"))?;
-        let started = self
-            .start_holder(&room, request, &reservation)
-            .and_then(|()| match room::read_record(&path) {
-                Ok(Some(started)) if started.holder.is_some() => Ok(started),
-                other => Err(format!(
-                    "the room said it was ready but its record reads {other:?}"
-                )),
-            });
+        let started = self.start_holder(&room, request, &reservation);
         match &started {
             Ok(started) => self.emit(
                 "bot_room.started",
@@ -163,14 +156,15 @@ impl Rooms {
         started
     }
 
-    /// Runs the holder in its room mode until it says how its start went; one
-    /// that did not say it is ready is gone when this answers.
+    /// Runs the holder in its room mode until it says how its start went, and
+    /// answers the record it wrote; one that is not ready is gone when this
+    /// answers.
     fn start_holder(
         &self,
         room: &str,
         request: &RoomRequest,
         reservation: &holders::Reservation,
-    ) -> Result<(), String> {
+    ) -> Result<RoomRecord, String> {
         let mut command = ResidentCommand::new(&reservation.program);
         command.current_dir(&reservation.dir);
         // First, as in a pane's start: the holder reads it before the rest.
@@ -201,14 +195,19 @@ impl Rooms {
         let (resident, reader) = start_reporting(&command, &reservation.program)?;
         let holder = Identity::of(resident.pid);
         let reason = match first_line(reader, START_LIMIT) {
-            Report::Line(line) if line.starts_with("ready ") => return Ok(()),
+            Report::Line(line) if line.starts_with("ready ") => {
+                match room::read_record(&layout::bot_room_record(&self.state_dir, room)) {
+                    Ok(Some(started)) if started.holder.is_some() => return Ok(started),
+                    other => format!("the room is ready and its record reads {other:?}"),
+                }
+            }
             Report::Line(line) => line.strip_prefix("failed ").unwrap_or(&line).to_owned(),
             Report::Closed => "the room ended before it said it was ready or why".to_owned(),
             Report::Unreadable(error) => format!("the room's report could not be read: {error}"),
             Report::Silent => format!("the room said nothing within {} s", START_LIMIT.as_secs()),
         };
-        // One that said why, or said nothing more, ends by itself; one still
-        // silent is ended here.
+        // One that said why, or said nothing more, ends by itself; one that
+        // still runs is ended here, since nothing will name it.
         if let Some(holder) = holder {
             wait_gone(|| holder.judge(), LEFTOVER_LIMIT);
             if let Err(left) = end_holder_tree(holder, &self.socket(room)) {
@@ -246,10 +245,19 @@ impl Rooms {
     pub fn find(&self) -> Result<Vec<Found>, String> {
         let mut found = Vec::new();
         for room in self.recorded()? {
-            // Asked before the record is read, so what a room wrote as it
-            // ended is read once it is found gone.
+            let read = || room::read_record(&layout::bot_room_record(&self.state_dir, &room));
+            let mut record = read();
+            if matches!(record, Ok(None)) {
+                continue;
+            }
+            // Asked after the record was read, which a start writes once its
+            // room listens, and read again once the room is found gone, which
+            // it is only after it wrote why it ended.
             let lives = self.lives(&room);
-            let record = match room::read_record(&layout::bot_room_record(&self.state_dir, &room)) {
+            if !lives {
+                record = read();
+            }
+            let record = match record {
                 Ok(Some(record)) => record,
                 Ok(None) => continue,
                 Err(error) => {
@@ -264,14 +272,6 @@ impl Rooms {
                     continue;
                 }
             };
-            if record.owner != self.owner && !lives {
-                // This folder's copy of another's record, or one of an
-                // earlier boot that named the volume otherwise: the room was
-                // never here, or is as gone as any other.
-                self.emit("bot_room.copy_removed", json!({ "room": room }));
-                self.remove_files(&room);
-                continue;
-            }
             let age = now_unix_ms().saturating_sub(record.started_at_unix_ms);
             if record.holder.is_none() && Duration::from_millis(age) < START_LIMIT {
                 continue;
@@ -289,14 +289,6 @@ impl Rooms {
         Ok(found)
     }
 
-    /// How many rooms live, whatever they do: read without waiting for or
-    /// removing anything. A room is a bot's process and no pane, so
-    /// [`super::Panes::live`] and this never count the same thing.
-    pub fn live(&self) -> Result<usize, String> {
-        let recorded = self.recorded()?;
-        Ok(recorded.iter().filter(|room| self.lives(room)).count())
-    }
-
     /// Takes the room over: the connection that held it is closed, and this
     /// one is sent every line kept `from` a number on, or from the turn's
     /// start, and the live ones after them ([`Welcome`]). Read it with
@@ -311,12 +303,14 @@ impl Rooms {
 
     /// Ends the room, its program and everything that started, if it lives,
     /// and removes what is left of it. A room that is gone already answers the
-    /// same, so asking again converges. An error names what still runs, and
-    /// the room's record stays for the next ask.
-    pub fn end(&self, room: &str) -> Result<(), String> {
+    /// same, so asking again converges. Answers the last line of the program's
+    /// error output, empty when it has none or the room was gone. An error
+    /// names what still runs, and the room's record stays for the next ask.
+    pub fn end(&self, room: &str) -> Result<String, String> {
         let path = layout::bot_room_record(&self.state_dir, room);
         // Read first: a room asked to end removes it.
         let record = room::read_record(&path).ok().flatten();
+        let mut said = String::new();
         if self.lives(room) {
             let asked = self.ask_to_end(room);
             let deadline = Instant::now() + CLOSE_LIMIT;
@@ -338,6 +332,8 @@ impl Rooms {
                         "the room could not be ended ({why}): {left:?} runs"
                     ));
                 }
+            } else {
+                said = asked.unwrap_or_default();
             }
         }
         if let Some(record) = &record
@@ -347,21 +343,26 @@ impl Rooms {
         }
         self.remove_files(room);
         self.emit("bot_room.ended", json!({ "room": room }));
-        Ok(())
+        Ok(said)
     }
 
-    /// Asks the room to end until it says it did.
-    fn ask_to_end(&self, room: &str) -> Result<(), String> {
+    /// Asks the room to end until it says it did, and answers the last line of
+    /// its program's error output.
+    fn ask_to_end(&self, room: &str) -> Result<String, String> {
         let socket = self.socket(room);
         let deadline = Instant::now() + CLOSE_LIMIT;
         loop {
             let (mut stream, _) =
                 room::open(&socket, None, deadline).map_err(|error| error.to_string())?;
             stream.set_deadline(deadline);
+            let mut said = String::new();
             let answer = match write_to_room(&mut stream, &ToRoom::End) {
                 Ok(()) => loop {
                     match read_from_room(&mut stream) {
-                        Ok(FromRoom::Closed(closed)) => break asked_to_end(closed.reason),
+                        Ok(FromRoom::Closed(closed)) => {
+                            said = closed.detail;
+                            break asked_to_end(closed.reason);
+                        }
                         Ok(_) => {}
                         Err(error) => break dropped_connection(error),
                     }
@@ -369,7 +370,7 @@ impl Rooms {
                 Err(error) => dropped_connection(FrameError::Io(error)),
             };
             match answer {
-                Asked::Ended(_) => return Ok(()),
+                Asked::Ended(_) => return Ok(said),
                 Asked::Again(_) if self.lives(room) && Instant::now() < deadline => {}
                 Asked::Again(why) | Asked::Refused(why) => return Err(why),
             }
@@ -388,9 +389,13 @@ impl Rooms {
         })
     }
 
-    /// A room found gone: waits for its program to be gone too, which its
+    /// A room found gone that did not end by itself, which its lines still
+    /// being there says: waits for its program to be gone too, which its
     /// supervisor or its job is ending, and removes what was said in it.
     fn settle_over(&self, record: &RoomRecord) {
+        if !layout::bot_room_lines(&self.state_dir, &record.room).exists() {
+            return;
+        }
         let left = self.program_left(record);
         self.remove_said(&record.room);
         self.emit(
@@ -405,7 +410,7 @@ impl Rooms {
     }
 
     /// Whether the program of a room that is gone still runs once its end had
-    /// its time.
+    /// its time. A record of another boot or folder names no process here.
     fn program_left(&self, record: &RoomRecord) -> bool {
         let Some(program) = record.program.filter(|_| record.owner == self.owner) else {
             return false;
@@ -489,6 +494,17 @@ impl Rooms {
         for (_, path) in &logs[..past] {
             self.remove(path);
         }
+    }
+}
+
+/// What a record of a room started here now names as its owner: the state
+/// folder's identity and this boot, where the system names one.
+fn owner_here(state_dir: &Path) -> Result<String, String> {
+    let folder = owner_of(state_dir)?;
+    match hide_platform::process::boot_id() {
+        Ok(boot) => Ok(format!("{folder}@{boot}")),
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => Ok(folder),
+        Err(error) => Err(format!("this boot could not be named: {error}")),
     }
 }
 
@@ -597,7 +613,6 @@ mod tests {
         let quiet = RoomEnd {
             reason: END_QUIET.to_owned(),
             detail: "nobody came".to_owned(),
-            at_unix_ms: 9,
         };
         folder.write(&RoomRecord {
             end: Some(quiet.clone()),
@@ -618,7 +633,6 @@ mod tests {
             ]
         );
         assert_eq!(found[2].record.note, "note of c");
-        assert_eq!(folder.rooms.live().unwrap(), 1);
         let lines = |room: &str| layout::bot_room_lines(&folder.state, room).exists();
         assert_eq!((lines("a"), lines("b"), lines("c")), (true, false, false));
 
@@ -628,19 +642,51 @@ mod tests {
         assert_eq!(folder.found(), [("a".into(), true), ("c".into(), false)]);
         drop(listener);
         assert_eq!(folder.found(), [("a".into(), false), ("c".into(), false)]);
-        assert_eq!(folder.rooms.live().unwrap(), 0);
+        // Each is told in the log once, however often it is found.
+        assert_eq!(folder.events("bot_room.over"), 3);
     }
 
-    /// What this folder cannot call its own: a copy of another folder's
-    /// record, a record cut off or of another format, lines without a record.
-    /// Each goes, unless a room lives behind it.
+    /// After a reboot, when macOS may number the folder's volume anew, a
+    /// room's record still says whose work was cut, and the process now at
+    /// its program's pid is neither waited for nor taken for it.
     #[test]
-    fn what_no_room_of_this_folder_left_is_removed_unless_a_room_lives_there() {
+    fn a_room_of_an_earlier_boot_is_found_over_and_its_pids_name_nothing() {
+        let folder = Folder::new();
+        let this_test = Identity::of(std::process::id());
+        folder.write(&RoomRecord {
+            owner: "1000012:12a9ed47@an-earlier-boot".to_owned(),
+            program: this_test,
+            ..folder.recorded("cut", 1)
+        });
+        let begun = Instant::now();
+        let found = folder.rooms.find().unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(!found[0].lives);
+        assert_eq!(found[0].record.note, "note of cut");
+        assert!(!layout::bot_room_lines(&folder.state, "cut").exists());
+        folder.rooms.end("cut").unwrap();
+        assert_eq!(folder.found(), []);
+        assert!(begun.elapsed() < LEFTOVER_LIMIT, "it waited for this test");
+    }
+
+    /// The program of a room of this boot that still runs is not called gone:
+    /// the room is not ended until it is.
+    #[test]
+    fn a_room_whose_program_still_runs_is_not_ended() {
         let folder = Folder::new();
         folder.write(&RoomRecord {
-            owner: "another".to_owned(),
-            ..folder.recorded("copy", 1)
+            program: Identity::of(std::process::id()),
+            ..folder.recorded("left", 1)
         });
+        assert!(folder.rooms.end("left").is_err());
+        assert_eq!(folder.found(), [("left".into(), false)]);
+    }
+
+    /// A record cut off or of another format, and lines without a record,
+    /// say nothing to anyone. Each goes, unless a room lives behind it.
+    #[test]
+    fn what_cannot_be_read_is_removed_unless_a_room_lives_there() {
+        let folder = Folder::new();
         let path = |room: &str| layout::bot_room_record(&folder.state, room);
         std::fs::write(path("cut"), b"{\"format\":1").unwrap();
         std::fs::write(path("newer"), b"{\"format\":9}").unwrap();
@@ -654,7 +700,6 @@ mod tests {
         left.retain(|name| name.ends_with(".json") || name.ends_with(".lines"));
         assert_eq!(left, ["newer-lives.json"]);
         assert_eq!(folder.events("bot_room.record_unreadable"), 3);
-        assert_eq!(folder.events("bot_room.copy_removed"), 1);
     }
 
     /// A start under way has a record and no process in it yet. It is neither

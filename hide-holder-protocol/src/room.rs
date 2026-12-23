@@ -144,11 +144,14 @@ pub struct Line {
 pub enum FromRoom {
     Welcome(Welcome),
     Line(Line),
-    /// The program is over and every line it wrote was sent before this. The
+    /// The program is over and every line it wrote was sent before this. Its
+    /// detail is the last line of the program's error output, if any. The
     /// room stays, keeping its lines, until hided says [`ToRoom::End`], so a
     /// hided that ends before it took this in leaves it for the next.
     Ended(Closed),
-    /// The room's last message on this connection.
+    /// The room's last message on this connection. Where this connection
+    /// asked for the end, its detail is the last line of the program's error
+    /// output, or nothing.
     Closed(Closed),
 }
 
@@ -355,8 +358,10 @@ pub struct RoomRecord {
     pub format: u64,
     /// The room's id, which names its files.
     pub room: String,
-    /// The state folder the room was started in, by the identity of the
-    /// folder itself, so a copy of a state folder is not taken for it.
+    /// The state folder and the boot the room was started in, by the
+    /// identity of the folder itself. Only where both are the reader's do
+    /// [`Self::holder`] and [`Self::program`] name processes: after a reboot,
+    /// or in a copy of the folder, their pids are other programs'.
     pub owner: String,
     pub started_at_unix_ms: u64,
     /// The room's process.
@@ -381,7 +386,6 @@ pub struct RoomEnd {
     pub reason: String,
     /// What happened, for the log; never what the program wrote.
     pub detail: String,
-    pub at_unix_ms: u64,
 }
 
 /// Nobody held the room and its program said nothing for a day.
@@ -625,7 +629,6 @@ mod tests {
             end: Some(RoomEnd {
                 reason: END_QUIET.to_owned(),
                 detail: "nobody came".to_owned(),
-                at_unix_ms: 8,
             }),
             ..record.clone()
         };
