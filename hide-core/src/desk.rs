@@ -1029,19 +1029,17 @@ impl Conversation {
             .any(|item| matches!(item, DeskItem::Ask { no_result, .. } if silent || *no_result))
     }
 
-    /// The turn that ends now left no reply, so what a card of it said of
-    /// that reply (`no_result`) is spent and says nothing of a later turn's.
-    /// Whether one was.
-    pub(crate) fn spend_no_result(&mut self) -> bool {
-        let mut spent = false;
+    /// A card after the last reply is of a turn that left none, silent or cut
+    /// by an end of Hide: what it said of that reply (`no_result`) says
+    /// nothing of the next one's.
+    pub(crate) fn spend_no_result(&mut self) {
         for item in self.items.iter_mut().rev() {
             match item {
                 DeskItem::Reply { .. } => break,
-                DeskItem::Ask { no_result, .. } => spent |= std::mem::take(no_result),
+                DeskItem::Ask { no_result, .. } => *no_result = false,
                 _ => {}
             }
         }
-        spent
     }
 
     /// The files the operator's message `item` carried, which `다시 시도`

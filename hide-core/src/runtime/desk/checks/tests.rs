@@ -1250,6 +1250,22 @@ impl Desk {
         asked.map(|(asked, _)| asked["item"].as_u64().unwrap())
     }
 
+    /// Hide ended and started again on what it had saved.
+    fn restarted(self) -> Self {
+        let Desk {
+            runtime,
+            received,
+            root,
+        } = self;
+        drop((runtime, received));
+        let (runtime, received) = started(root.path());
+        Desk {
+            runtime,
+            received,
+            root,
+        }
+    }
+
     /// Its agent ends turn `job` with no word.
     fn end_silent(&mut self, job: &Send) {
         let ended = SeatReport::TurnEnded {
@@ -1439,18 +1455,7 @@ fn a_thread_that_only_asked_returns_nothing_until_its_answer() {
     desk.fold(&id, "dismissed");
     assert!(desk.quiet(), "put away");
     desk.fold(&id, "open");
-    let Desk {
-        runtime,
-        received,
-        root,
-    } = desk;
-    drop((runtime, received));
-    let (runtime, received) = started(root.path());
-    let mut desk = Desk {
-        runtime,
-        received,
-        root,
-    };
+    let mut desk = desk.restarted();
     assert!(desk.quiet(), "after a restart");
 
     let press = json!({"thread": job.thread, "text": "Friday", "ask": card, "way": "choice"});
@@ -1488,11 +1493,12 @@ fn a_reply_beside_a_card_that_says_nothing_was_finished_is_no_result() {
 }
 
 /// What a card says of its turn's reply is about that turn alone: a turn its
-/// sessions woke that asked so and left no reply leaves the next one's reply a
-/// result, the card still standing or put away.
+/// sessions woke that asked so and left no reply, silent or cut by an end of
+/// Hide, leaves the next one's reply a result, the card still standing or put
+/// away.
 #[test]
 fn a_card_that_says_nothing_was_finished_says_nothing_of_a_later_turn() {
-    for away in [false, true] {
+    for (cut, away) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut desk = Desk::new();
         let (thread, _) = desk.worked_and_asks(Asks::Session);
         let (told, _) = desk.told();
@@ -1501,8 +1507,12 @@ fn a_card_that_says_nothing_was_finished_says_nothing_of_a_later_turn() {
         let (woke, grant) = desk.next();
         assert_eq!(woke.thread, thread);
         let card = desk.ask_no_result(grant).unwrap();
-        desk.end_silent(&woke);
-        assert!(desk.quiet(), "it only asked");
+        if cut {
+            desk = desk.restarted();
+        } else {
+            desk.end_silent(&woke);
+            assert!(desk.quiet(), "it only asked");
+        }
         if away {
             desk.fold(&format!("desk:{thread}:{card}"), "dismissed");
         }
@@ -1512,7 +1522,7 @@ fn a_card_that_says_nothing_was_finished_says_nothing_of_a_later_turn() {
         desk.end(&woke, TurnOutcome::Done);
         let (told, _) = desk.told();
         let result = format!("[Result #{thread}] Done with that.");
-        assert!(told.text.contains(&result), "{}", told.text);
+        assert!(told.text.contains(&result), "{cut} {away}: {}", told.text);
     }
 }
 

@@ -3145,6 +3145,7 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
+        body.conversation.spend_no_result();
         let from = body.conversation.next_id + 1;
         let to_agent = message
             .as_ref()
@@ -3332,6 +3333,7 @@ impl Runtime {
             line.stopped = None;
         }
         let now = crate::links::now_ms();
+        body.conversation.spend_no_result();
         line.turn = Some(ThreadTurn {
             from: body.conversation.next_id + 1,
             at_ms: now,
@@ -4585,16 +4587,13 @@ impl Runtime {
             }
             // The sessions it names get their cards (D-86).
             self.compose_desk_jobs();
-        } else {
-            let body = self.desk.threads.body_mut(thread);
-            let spent = body.is_some_and(|body| body.conversation.spend_no_result());
-            self.desk_turn_over(thread, state, cut);
+        } else if leaves_nothing || !turn.read.results.is_empty() {
             // Even a silent Done must commit its receipts.
-            if leaves_nothing || spent || !turn.read.results.is_empty() {
-                self.desk.threads.changed(thread);
-            } else {
-                self.desk.threads.line_changed(thread);
-            }
+            self.desk_turn_over(thread, state, cut);
+            self.desk.threads.changed(thread);
+        } else {
+            self.desk_turn_over(thread, state, cut);
+            self.desk.threads.line_changed(thread);
         }
         // A guest's reply joins the thread it takes part in, and a turn of a
         // talk that called nobody ends that talk (PRD bot-to-bot-talk).
