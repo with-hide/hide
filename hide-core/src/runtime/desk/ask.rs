@@ -188,6 +188,10 @@ impl Runtime {
         }
         let seat_thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
         if let Some(name) = named_question(question) {
+            // The card named has its own choices and session.
+            if !choices.is_empty() || session.is_some() || screen.is_some() {
+                return Err("invalid_request".into());
+            }
             return self.desk_ask_stands_for(seat_thread, name, named);
         }
         let (thread, asker) = self.desk_ask_place(seat_thread, named, screen.is_some())?;
@@ -313,6 +317,9 @@ impl Runtime {
         if let Some((line, body)) = self.desk.threads.parts_mut(told[0].0)
             && let Some(put) = line.ask.as_ref()
             && put.by.as_ref() == Some(&bot)
+            // One about a session or for the screen asks what no result does.
+            && put.session.is_none()
+            && put.screen.is_none()
             && let item = put.item
             && let Some(put) = line.drop_ask(item)
         {

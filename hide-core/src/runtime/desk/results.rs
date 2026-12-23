@@ -54,14 +54,17 @@ impl Runtime {
 
     /// Whether the last reply of `line` goes with a question that still waits
     /// for the operator, put away or not: one of its own
-    /// ([`ThreadLine::reply_waits`]) or one of its sessions' they put away.
-    /// It is no result yet, and a later reply is one.
+    /// ([`ThreadLine::reply_waits`]) or one of its sessions' they put away
+    /// beside it ([`ThreadLine::put_away_at`]). It is no result yet, and a
+    /// later reply is one.
     pub(super) fn desk_result_waits(&self, line: &ThreadLine) -> bool {
         line.reply_waits()
-            || line
-                .folded
-                .iter()
-                .any(|item| self.desk_session_ask_stands(line.number, *item))
+            || line.put_away_at.is_some()
+                && line.put_away_at == line.last_reply
+                && line
+                    .folded
+                    .iter()
+                    .any(|item| self.desk_session_ask_stands(line.number, *item))
     }
 
     pub(super) fn desk_has_results(&self, line: &ThreadLine) -> bool {

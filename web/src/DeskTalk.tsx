@@ -450,20 +450,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
         return;
       }
       case "retry":
-        return retryBefore(notice.id);
+        return send.again();
     }
-  };
-  // 다시 시도 sends the last message before it again, with its files (B34). In a thread the core picks it
-  // (`Runtime::desk_thread_retry`); in the main conversation it is the newest the operator wrote here before notice
-  // `before`, or the first one, which the page keeps as its head rather than among the items. One that went straight into
-  // a thread of its own is not this conversation's to send.
-  const retryBefore = (before: number) => {
-    if (!page) return;
-    if (!centre) return send.again(null);
-    const at = items.findIndex((item) => item.id === before);
-    const last = items.slice(0, at < 0 ? undefined : at).reverse().find((item) => item.kind === "user" && item.author?.kind !== "automation" && !ownThread(page.threads, item));
-    if (last?.kind === "user") return send.again(last);
-    return send.again({ id: page.head.item, text: page.head.text, mentions: page.head.mentions });
   };
   const chatActions: DeskChatActions = {
     onOpen: (job) => room.pane(job.pane_id),
@@ -679,7 +667,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               {limit ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-x-md gap-y-xxs">
                   {limit.fixed ? null : <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={limit.agent} onPick={(id) => { send.goOn(id, true); enter(); }} />}
-                  <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-retry="true" onClick={() => send.again(null)}>{t("desk.action.retry")}</Button>
+                  <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-retry="true" onClick={() => send.again()}>{t("desk.action.retry")}</Button>
                 </span>
               ) : null}
               {blocked ? (
@@ -709,11 +697,6 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
       )}
     </FileDropZone>
   );
-}
-
-/** Whether the operator's message `item` went straight into a thread of its own (⌘↵): the thread's first post is that message. */
-function ownThread(threads: readonly DeskThreadRow[] | undefined, item: Extract<DeskItem, { kind: "user" }>): boolean {
-  return (threads ?? []).some((row) => row.origin?.item === item.id && row.origin.opened_by === "operator" && row.origin.asked_in === "conversation");
 }
 
 /**

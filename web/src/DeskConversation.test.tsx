@@ -1012,12 +1012,13 @@ describe("a bot's lasting conversation", () => {
     expect(sends().at(-1)).toEqual({ bot: BOT, source: "conversation", text: "이어서 하자", mentions: [], continue_with: "codex", intent: expect.any(String) });
   });
 
-  it.each(["conversation", "thread"] as const)("retries the last conversation message by its origin when asked in %s", async (asked_in) => {
-    talk.push(me(3, "표로 정리"), { kind: "notice", id: 4, notice: "turn_failed", agent: "claude", detail: null });
-    rows = [row(7, "표", { origin: { conversation: TALK, item: 3, opened_by: "operator", asked_in } })];
+  // The core picks the message, never one a reply answered before the turn that failed (`Runtime::desk_thread_retry`).
+  it("leaves which message goes again on the conversation's 다시 시도 to the core", async () => {
+    talk.push(me(3, "표로 정리"), { kind: "reply", id: 4, agent: "claude", text: "표예요", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] }, { kind: "notice", id: 5, notice: "turn_failed", agent: "claude", detail: null });
     await open();
     await press(CENTRE + " [data-desk-notice-action='retry']");
-    expect(sends()[0]?.again).toBe(asked_in === "conversation" ? 1 : 3);
+    expect(calls.made).toContainEqual({ retry: { thread: TALK } });
+    expect(sends()).toEqual([]);
   });
 
   const question = (thread: number, item: number, words: string, extra: Partial<DeskCheck> = {}, choices: string[] = []): DeskCheck => ({ id: `desk:${thread}:${item}`, thread, title: `스레드 ${thread}`, since_unix_ms: item, folds: true, what: { kind: "question", question: words, choices, item, writes: true }, ...extra });

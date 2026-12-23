@@ -17,6 +17,7 @@ use crate::runtime::Runtime;
 use crate::workspace_control::desk_caller_id;
 
 const ROOM: u64 = hide_kit::layout::DESK_CONVERSATION_BASE;
+const SESSION_PANE: &str = "w1:p7";
 
 /// The default bot with its main conversation and its threads, their agents
 /// played by the test.
@@ -171,6 +172,29 @@ impl Desk {
                 relayed: Vec::new(),
             }]);
         format!("desk:{thread}:{}", reply.unwrap())
+    }
+
+    /// A session thread `thread` started stops on an approval at `at`, which
+    /// wakes the thread; the question's id.
+    fn session_asks(&mut self, thread: u64, at: u64) -> String {
+        let mut row = crate::sidebar::project_agents(
+            serde_json::from_value(json!({"agents": [{
+                "pane_id": SESSION_PANE, "agent": "claude", "agent_status": "idle",
+                "state_change_seq": 1,
+            }]}))
+            .unwrap(),
+        )
+        .agents
+        .remove(0);
+        row.bot_owner = Some(crate::model::BotOwner::kept(thread));
+        row.changed_at_unix_ms = Some(at);
+        row.set_activity("stopped");
+        row.demand = "approval".into();
+        row.blocked = true;
+        row.detail = Some("Run the release?".into());
+        self.runtime.snapshot.navigator.agents = vec![row];
+        self.runtime.desk_note_session_asks();
+        format!("desk:{thread}:{at}")
     }
 
     fn checks(&self) -> &[DeskCheck] {
@@ -1096,6 +1120,40 @@ fn a_card_the_bot_put_in_a_thread_gives_its_place_to_the_bots_own() {
     assert!(desk.checks().is_empty(), "{:?}", desk.checks());
 }
 
+/// The bot's own card takes the place of no card about a session, which no
+/// result asks, and a card named in place of a question brings its own
+/// choices.
+#[test]
+fn a_named_card_leaves_a_session_question_and_takes_no_choices() {
+    let mut desk = Desk::new();
+    let one = desk.worked("draw the list");
+    let (_, grant) = desk.say("and then?");
+    let there = desk.ask_in(grant, one, "Answer the session?");
+    let line = desk.runtime.desk.threads.line_mut(one).unwrap();
+    line.ask.as_mut().unwrap().session = Some(crate::model::DeskAskSession {
+        agent_id: Some("agent-1".into()),
+        pane_id: SESSION_PANE.into(),
+        name: "worker".into(),
+    });
+    let card = desk.ask(grant, "Tuesday or Thursday?", &[]);
+    let name = format!("#{ROOM}:{card}");
+    let node = desk.runtime.node.as_str().to_owned();
+    let refused = desk.runtime.desk_thread_ask_in(
+        &node,
+        &desk_caller_id(grant),
+        (&name, &["Tuesday".to_owned()]),
+        None,
+        Some(one),
+    );
+    assert_eq!(refused.map(|_| ()), Err("invalid_request".to_owned()));
+    assert_eq!(desk.stands_for(grant, &name, Some(one)), Ok(card));
+    let ids = desk.ids();
+    assert!(
+        ids.contains(&format!("desk:{one}:{there}").as_str()),
+        "{ids:?}"
+    );
+}
+
 /// A result that rides with a message of the operator's: the card may be
 /// about that message, so what the thread asks keeps its own line.
 #[test]
@@ -1160,6 +1218,34 @@ fn a_reply_read_as_a_question_and_put_away_returns_no_result() {
     assert!(desk.quiet(), "it waits for its answer");
     desk.fold(&id, "dismissed");
     assert!(desk.quiet());
+}
+
+/// A session's question put away keeps back only the reply that stood beside
+/// it, put away after that reply or while its turn ran: while the session
+/// still asks, what the thread does next is a result.
+#[test]
+fn a_sessions_question_put_away_keeps_back_no_later_result() {
+    for during in [false, true] {
+        let mut desk = Desk::new();
+        let (job, _) = desk.thread("release it");
+        desk.end(&job, TurnOutcome::Done);
+        let id = desk.session_asks(job.thread, 7);
+        let (woke, _) = desk.next();
+        assert_eq!(woke.thread, job.thread);
+        if during {
+            desk.fold(&id, "dismissed");
+            desk.end(&woke, TurnOutcome::Done);
+        } else {
+            desk.end(&woke, TurnOutcome::Done);
+            desk.fold(&id, "dismissed");
+        }
+        assert!(desk.quiet(), "put away: the bot says nothing ({during})");
+
+        let (more, _) = desk.turn(json!({"thread": job.thread, "text": "write the notes"}));
+        desk.end(&more, TurnOutcome::Done);
+        let (told, _) = desk.told();
+        assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
+    }
 }
 
 /// What the thread did beside a question put away is not lost: the bot reads

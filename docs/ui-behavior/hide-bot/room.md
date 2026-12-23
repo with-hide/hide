@@ -91,7 +91,7 @@ When the bot cannot tell which question they are for, it asks, and nothing is an
 
 A turn its agent's account had no usage left for says so with the time it opens, as far as the agent says it, in its notice, its line, `확인할 것` and under the box: `Codex 사용 한도를 다 썼어요 · 1월 19일 오후 5:32에 풀려요` (`DeskLimit`, `hide-core/src/runtime/desk/limit.rs`, `web/src/deskLimit.ts`).
 Claude Code, Codex and Grok name it over ACP, Grok a rolling window and no time; where the agent names none, the usage Hide reads of that account does, else the agent's own line stands; Pi, omp and Antigravity name none, so theirs look as any other end.
-While it stands `다른 에이전트로 이어 가기` comes before `다시 시도`, in `확인할 것` and in the box, and sends the message that turn was cut in to the one picked, once; an automation's thread keeps the retry alone (`DeskLimit::fixed`), and what waits behind is held and goes after that message.
+While it stands `다른 에이전트로 이어 가기` comes before `다시 시도`, in `확인할 것` and in the box, and sends the message that turn was cut in to the one picked, once; an automation's thread keeps the retry alone (`DeskLimit::fixed`), and what waits behind is held and goes after that message, until a new message of anyone's goes there, which lets it go on.
 A turn that ends as done with nothing but thoughts for the operator's message reads `답을 끝내지 못했어요` with `다시 시도`, since Pi's connector ends a refused turn so (`Runtime::desk_left_unanswered`); a turn no message of theirs began may end in silence.
 
 ### A thread's line

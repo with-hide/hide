@@ -515,6 +515,9 @@ struct Turn {
     /// person in once their talk's count was used up: its reply is no
     /// conclusion of those talks (`talk::desk_talk_kept_open`).
     called: Vec<u64>,
+    /// The operator put a question of its thread's sessions away while it
+    /// ran, so its reply goes with that one (`ThreadLine::put_away_at`).
+    put_away: bool,
 }
 
 /// A message the running turn took.
@@ -1598,10 +1601,21 @@ impl Runtime {
             .copied()
             .filter(|folded| self.desk_thread_question_stands(line, *folded))
             .collect();
+        let sessions = !open && self.desk_session_ask_stands(thread, item);
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return refused("thread_not_found");
         };
         line.fold(item, open, |folded| standing.contains(&folded));
+        if sessions {
+            line.put_away_at = line.last_reply;
+            if let Some(seat) = self.desk.seats.of(thread)
+                && let Some(seat) = self.desk.seats.get_mut(seat)
+                && let Some(turn) = &mut seat.turn
+                && turn.thread == thread
+            {
+                turn.put_away = true;
+            }
+        }
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true
@@ -3188,6 +3202,7 @@ impl Runtime {
             own: false,
             talking,
             called: Vec::new(),
+            put_away: false,
         });
         held.host.state = Some(if open {
             DeskHostState::Thinking
@@ -3303,6 +3318,7 @@ impl Runtime {
             own: true,
             talking: None,
             called: Vec::new(),
+            put_away: false,
         });
         held.host.state = Some(DeskHostState::Thinking);
         held.host.detail = None;
@@ -4504,6 +4520,9 @@ impl Runtime {
             });
             if let Some(line) = self.desk.threads.line_mut(thread) {
                 line.beside = asked.map(|card| ReplyCard { reply: id, card });
+                if turn.put_away {
+                    line.put_away_at = Some(id);
+                }
             }
             self.desk_label_carded(thread, id, asked.is_some(), turn.started_at_ms);
             self.desk_given_back_reply(thread, turn.tag, id);
@@ -6296,6 +6315,7 @@ impl Runtime {
             own: false,
             talking: None,
             called: Vec::new(),
+            put_away: false,
         });
     }
 
