@@ -271,7 +271,12 @@ mod tests {
         };
         let asked = |line: &ThreadLine| line.cut_turn().is_some() && line.held();
 
-        assert!(asked(&settled(turn, &[user.clone()], false, false)));
+        assert!(asked(&settled(
+            turn,
+            std::slice::from_ref(&user),
+            false,
+            false
+        )));
         let stopped = reply(json!({"text": "", "state": "stopped",
             "end": {"reason": "interrupted", "worked_ms": 1}}));
         for ended in [reply(json!({})), stopped] {
@@ -287,9 +292,12 @@ mod tests {
             assert!(asked(&settled(turn, &[user.clone(), other], false, false)));
         }
         assert_eq!(settled(turn, &[], true, false).turn, None);
-        assert_eq!(settled(cut, &[user.clone()], false, true).turn, None);
         assert_eq!(
-            settled(cut, &[user.clone()], false, false).turn,
+            settled(cut, std::slice::from_ref(&user), false, true).turn,
+            None
+        );
+        assert_eq!(
+            settled(cut, std::slice::from_ref(&user), false, false).turn,
             Some(cut),
             "found cut before, it is the same cut"
         );
