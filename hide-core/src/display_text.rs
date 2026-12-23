@@ -35,19 +35,27 @@ fn ignorable(c: char) -> bool {
 
 /// One line: ignorable characters dropped, controls and runs of whitespace
 /// as one space, at most `max_chars` characters; `None` when nothing is left.
+/// Reads no further than those characters: a letter's whole body can be one
+/// line, and the delivery store cuts every letter it holds at each change.
 pub(crate) fn one_line(text: &str, max_chars: usize) -> Option<String> {
-    let kept: String = text
-        .chars()
-        .filter(|&c| !ignorable(c))
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let line: String = kept
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(max_chars)
-        .collect();
+    let mut line = String::new();
+    let mut left = max_chars;
+    let mut gap = false;
+    for c in text.chars().filter(|&c| !ignorable(c)) {
+        if c.is_control() || c.is_whitespace() {
+            gap = !line.is_empty();
+            continue;
+        }
+        if std::mem::take(&mut gap) && left > 0 {
+            line.push(' ');
+            left -= 1;
+        }
+        if left == 0 {
+            break;
+        }
+        line.push(c);
+        left -= 1;
+    }
     (!line.is_empty()).then_some(line)
 }
 
@@ -91,6 +99,8 @@ mod tests {
         );
         assert_eq!(one_line("\u{200B}\u{3164} ", 64), None);
         assert_eq!(one_line("가나다라", 2).as_deref(), Some("가나"));
+        assert_eq!(one_line(" \t가 \n 나  다 ", 4).as_deref(), Some("가 나 "));
+        assert_eq!(one_line("가 나 ", 3).as_deref(), Some("가 나"));
         assert_eq!(block("첫 줄\u{202E}\n\t둘째\u{0007}"), "첫 줄\n\t둘째");
         assert_eq!(block("👩\u{200D}💻 ❤\u{FE0F}"), "👩\u{200D}💻 ❤\u{FE0F}");
     }
