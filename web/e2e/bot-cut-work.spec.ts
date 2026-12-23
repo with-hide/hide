@@ -30,6 +30,8 @@ async function works(held: Held, text: string, behind: string): Promise<number> 
   await expect.poll(async () => (await read(held, number)).row.state).toBe("thinking");
   await expect.poll(() => fs.existsSync(path.join(held.seat, "next-turn.json")), "the agent has it").toBe(false);
   await deskCall(held, { send: { thread: number, text: behind, mentions: [] } });
+  const file = path.join(held.daemon.stateDir, "desk", "threads", `${number}.json`);
+  await expect.poll(() => fs.readFileSync(file, "utf8"), "what the kill leaves holds it").toContain(behind);
   return number;
 }
 
@@ -65,8 +67,9 @@ test("work a killed Hide cut is one question in its thread, over the main box an
     const card = page.locator('[data-desk-ask-card="waiting"]');
     await expect(card.locator("[data-desk-ask-lost]")).toContainText("Hide가 꺼졌다 켜졌어요");
     await expect(card.locator("[data-desk-ask-question]")).toHaveText(QUESTION);
+    await expect(page.locator('[data-queue-group="asked"]'), "what waits says what it waits for").toContainText("답하면 보내요");
     await screenshot(page, "cut-thread-desktop");
-    expect((await read(held, fix)).queued.map((one) => one.text), "it waits for the answer").toEqual(["끝나면 알려 줘"]);
+    expect((await read(held, fix)).queued.map((one) => one.text)).toEqual(["끝나면 알려 줘"]);
     expect(prompt(held), "nothing went by itself").toContain("배포 스크립트 고쳐 줘");
 
     const paired = await pairPhone(browser, held.daemon, relay, { locale: "ko-KR", viewport: { width: 390, height: 844 } });
@@ -78,6 +81,7 @@ test("work a killed Hide cut is one question in its thread, over the main box an
     await phone.locator("[data-desk-checks] [data-desk-check-open]").tap();
     const onPhone = phone.locator('[data-desk-ask-card="waiting"]');
     await expect(onPhone.locator("[data-desk-ask-question]")).toHaveText(QUESTION);
+    await expect(phone.locator("[data-phone-bot-queued]")).toContainText("답하면 보내요");
     await screenshot(phone, "cut-thread-phone");
 
     // `이어서 시키기`, pressed on the phone: the agent is told what happened, once, then given what waited.

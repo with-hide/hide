@@ -17,7 +17,7 @@ import { useComposerMenus } from "./components/desk/composer-menus";
 import type { AskLine } from "./components/open-asks";
 import { answeredThread, questionQuote } from "./deskQuote";
 import { boxWords, seatBot, type MentionPlace } from "./botTalk";
-import { deviceLine, deviceStops, seatAway, workUnheard } from "./deviceBots";
+import { deviceLine, deviceStops, seatAway, waitsForAnswer, workUnheard } from "./deviceBots";
 import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "./components/desk/bot-talk";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
@@ -610,7 +610,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
         {/* `모두 지우기` ends the pause, so the undo stands here on its own once the line is quiet again (desk-queue D-09). */}
         {thread !== null && (!quietLine || cleared) ? (
           <QueueGroup
-            state={paused ? "paused" : held ? "held" : "waiting"}
+            state={paused ? "paused" : held ? (waitsForAnswer(items) ? "asked" : "held") : "waiting"}
             lines={quietLine ? [] : queued.map((one) => ({ id: one.id, text: one.text, files: (one.attachments ?? []).map((file) => file.name), sending: one.once || one.delivering, failure: one.failure }))}
             cleared={cleared}
             sendable={!answering && deskBoxSends(agent)}

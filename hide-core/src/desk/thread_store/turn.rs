@@ -218,7 +218,7 @@ mod tests {
     /// cut. A guest's reply and the place a turn holds are no end of it.
     #[test]
     fn a_start_reads_what_became_of_a_turn_from_the_thread_s_words() {
-        let user = json!({"kind": "user", "id": 1, "text": "일", "at_ms": 1});
+        let user = json!({"kind": "user", "id": 1, "text": "일", "at_ms": 1, "mentions": []});
         let reply = |more: serde_json::Value| {
             let mut reply = json!({"kind": "reply", "id": 5, "agent": "claude", "text": "답",
                 "at_ms": 1, "state": "done"});
@@ -299,7 +299,7 @@ mod tests {
             line.settle_turn(&mut body);
             (line.cut_turn().is_some(), line.queued)
         };
-        let user = json!({"kind": "user", "id": 1, "text": "일", "at_ms": 1});
+        let user = json!({"kind": "user", "id": 1, "text": "일", "at_ms": 1, "mentions": []});
         let reply = json!({"kind": "reply", "id": 2, "agent": "claude", "text": "답",
             "at_ms": 1, "state": "done"});
         assert_eq!(settled(json!([user])), (true, 0));

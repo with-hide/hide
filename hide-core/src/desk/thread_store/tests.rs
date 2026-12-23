@@ -2509,7 +2509,7 @@ fn a_turn_s_mark_is_kept_and_an_older_file_and_an_older_hide_read_without_it() {
     line.session = Some("s1".into());
     let mut body = ThreadBody::lost(&mut line);
     body.conversation.items = serde_json::from_value(serde_json::json!([
-        {"kind": "user", "id": 1, "text": "일", "at_ms": 1}
+        {"kind": "user", "id": 1, "text": "일", "at_ms": 1, "mentions": []}
     ]))
     .unwrap();
     let save = |line: &ThreadLine, body: &ThreadBody| {

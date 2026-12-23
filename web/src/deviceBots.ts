@@ -102,6 +102,11 @@ export function lostWords(bot: { name: string; device?: string } | null, t: T, l
   };
 }
 
+/** Whether what waits in a thread's line goes only once the person answered Hide's question about cut work among `items`. */
+export function waitsForAnswer(items: readonly DeskItem[]): boolean {
+  return items.some((item) => item.kind === "ask" && item.lost !== undefined && !item.answer && !item.replaced);
+}
+
 /** The device a card of bot `bot` waits for: no answer reaches it until the two are connected again (`reconnecting`). */
 export function cardWaitsFor(bot: string | undefined, bots: readonly TalkBotFace[], row: DeviceRow | null | undefined): string | null {
   const away = row?.reconnecting;

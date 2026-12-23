@@ -34,7 +34,7 @@ import { useTalkAnswers } from "../voice/talk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
 import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
 import { deskAskItem } from "../ownAsks";
-import { askedOnDevice, deviceStops, workUnheard } from "../deviceBots";
+import { askedOnDevice, deviceStops, waitsForAnswer, workUnheard } from "../deviceBots";
 import { answerApproval, answerBot, boxKey, deliverFromPhone, findInThread, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, stopBot, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, askTalkLooks, noTalkLooks, openFoldedSession, openThreadLook, pressThreadLook, settleMissionAnswer } from "./connection";
 import { FindBar } from "./FindBar";
@@ -433,7 +433,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
             return (
               <li key={one.id} data-phone-bot-queued-id={one.id}>
                 <ThreadMessage face={<AuthorFace author={author} />} name={postName(author, authorMine(author))} at={null} grouped={grouped} ends={index === queued.length - 1} room={JOINED_ROOM} size="phone" mine={authorMine(author)}>
-                  <DeskUserMessage text={one.text} mentions={[]} mine={authorMine(author)} spoken={one.spoken === true} queued={{ ...(one.deliverable && !away ? { onDeliver: () => void deliverFromPhone(thread, one.id) } : {}), delivering: one.delivering === true, failure: one.failure, size: "touch" }} />
+                  <DeskUserMessage text={one.text} mentions={[]} mine={authorMine(author)} spoken={one.spoken === true} queued={{ ...(one.deliverable && !away ? { onDeliver: () => void deliverFromPhone(thread, one.id) } : {}), delivering: one.delivering === true, asked: waitsForAnswer(items), failure: one.failure, size: "touch" }} />
                 </ThreadMessage>
               </li>
             );

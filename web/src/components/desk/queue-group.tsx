@@ -14,9 +14,10 @@ export type QueueGroupLine = { id: number; text: string; files: readonly string[
 /**
  * `waiting` sends one at each rest; `paused` waits for `보내기` or `▶ 이어 보내기` (■, a turn the operator stopped, an
  * agent that left the pane, a line that did not go); `held` is Desk's line its agent refused, which the notice's
- * `다시 시작` lets go (PRD desk-queue B31).
+ * `다시 시작` lets go (PRD desk-queue B31), and `asked` is a line behind a turn Hide cut, which goes once the person
+ * answered whether its bot goes on (`waitsForAnswer` in `web/src/deviceBots.ts`).
  */
-export type QueueGroupState = "waiting" | "paused" | "held";
+export type QueueGroupState = "waiting" | "paused" | "held" | "asked";
 
 export const QUEUE_FAILURE: Record<InputQueueFailure, MessageKey> = {
   uncertain: "desk.queue.failure.uncertain",
@@ -35,6 +36,7 @@ export const QUEUE_HEAD = {
   waiting: "desk.queue.waiting",
   paused: "desk.queue.paused",
   held: "desk.queue.held",
+  asked: "desk.queue.asked",
 } as const satisfies Record<QueueGroupState, MessageKey>;
 
 /**

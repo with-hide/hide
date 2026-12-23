@@ -426,7 +426,7 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
    * A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요`, `지금 전달`
    * where the running turn takes it (`first`, the one ↵ in the empty box gives) and `취소`, or `전달하는 중` on its way.
    */
-  queued?: { onCancel?: () => void; onDeliver?: () => void; first?: boolean; delivering?: boolean; failure?: InputQueueFailure; /** `touch`: a finger's height, the phone's. */ size?: "compact" | "touch" };
+  queued?: { onCancel?: () => void; onDeliver?: () => void; first?: boolean; delivering?: boolean; /** It goes once Hide's question about cut work is answered (`waitsForAnswer`). */ asked?: boolean; failure?: InputQueueFailure; /** `touch`: a finger's height, the phone's. */ size?: "compact" | "touch" };
   onMention?: (mention: DeskMention) => void;
   /** The thread's post it is, whose right-click copies or quotes it and its files (PRD Hide Bot 2 B12). */
   menu?: { post: QuotedPost; actions: DeskPostMenu };
@@ -472,7 +472,7 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
       {queued ? (
         <p className="flex items-center gap-sm text-caption text-muted-foreground">
           {queued.failure ? null : <StatusMark mark="quiet" read />}
-          {queued.failure ? <span className="text-warning" data-desk-thread-queued-failure={queued.failure}>{t(QUEUE_FAILURE[queued.failure])}</span> : t(queued.delivering ? "desk.queue.delivering" : "desk.panel.queuedBubble")}
+          {queued.failure ? <span className="text-warning" data-desk-thread-queued-failure={queued.failure}>{t(QUEUE_FAILURE[queued.failure])}</span> : t(queued.delivering ? "desk.queue.delivering" : queued.asked ? "desk.panel.queuedAsked" : "desk.panel.queuedBubble")}
           {queued.onDeliver && !queued.delivering ? (
             <Button variant="text-link" size="inline" className={cn("gap-xxs text-caption text-foreground", queued.size === "touch" && "min-h-(--size-touch-target) px-xs")} data-desk-thread-queued-deliver="true" onClick={queued.onDeliver}>
               {t("desk.queue.deliver")}
