@@ -46,7 +46,8 @@ An end waits while anything below the child in the registrations' lineage still 
 A child that left a shell before the core restarted still holds the ends above it until its pane closes.
 The core judges each end while its row still rests on that turn: the child spoke when its registration's record of its last ringing letter to its parent (`AgentRecord::said_at`, written in the same ledger change as the letter, which the store publishes before the send returns) is no older than the turn's start, so neither how long the turn ran nor how long the ledger keeps the letter changes the answer.
 A ledger an older build wrote reads `said_at` from its letters when the store opens it and writes it at once, refusing to open if the write fails.
-A hand-over that gives a child a new parent reads it again from the letters to that parent, those handed on with it included; the store records a turn spoken only while `said_at` still says so, so a hand-over in the same upkeep leaves it silent.
+A `progress` letter is such a word from when it becomes the answer to its parent's request, since it rings from then on.
+A hand-over that gives a child a new parent, or a new agent the pane of one, reads it again from the letters to that parent, those handed on with it included; the store records a turn spoken only while `said_at` still says so, so a hand-over in the same upkeep leaves it silent.
 The core keeps each delegated session's current turn number on its registration and resumes it on restart.
 The number is independent of the start time a delayed session read gives the row.
 The confirmed request gives the start used to attribute a report.
@@ -91,7 +92,10 @@ Each letter, registration and spawn record is a row of its own table, its JSON e
 What each registered agent saw of its status cells is a row per agent in the `seen` table, which is additive: every open makes it when it is missing and the schema version stays 1, so a build that does not know it, such as 1.2.11, reads the ledger as before and leaves the table alone; after such a build ran, what the table holds may be older than the cells, which only means a cell is given once more.
 An admitted mutation is committed to the file, with SQLite WAL and full synchronous commits, before the daemon publishes it or returns success.
 The store writes only when a batch of up to 32 admitted requests changed what it holds, and then only the rows that differ from what the file holds, found by comparing each record by id, in one transaction; an unchanged pass, such as a watch tick that moved nothing, writes nothing.
-A failed write answers each request of its batch `ledger_unavailable` and logs `ledger.write_failed` with the ids of the records it was to put or take away (B29); a write SQLite refused leaves the file as it was, and a failed commit, which may or may not have kept the rows, disables further delivery effects until a validated restart.
+A failed write answers each request of its batch `ledger_unavailable` and logs `ledger.write_failed` with the ids of the records it was to put or take away (B29); a write SQLite refused leaves the file as it was.
+A failed commit may or may not have kept the rows, so the store closes the file, opens it again as a start does and goes on from the ledger it holds (`worker::reread`, `ledger.reread` in the log), never from the memory the commit left in doubt; the same command sent again is then one letter whichever it was.
+While the file cannot be read, every letter command and bell is refused `ledger_unavailable`, and the store's own pass tries it again, at most once a second, so letters go again once the disk is back, with no restart; a file that is gone or empty is waited for, never made again.
+The log tells a new reason (`ledger.unread`) and the read that ends it, and an upkeep that fails the same way on every pass once.
 The file's page cap sits above everything the size limit below lets through, so it only stops a write that limit did not bound, which then fails as any failed write does.
 
 The first start of a build with the store imports `delivery-ledger.json`, where builds before it kept the ledger (`hide_kit::layout::delivery_ledger`), in the one transaction that makes the tables (D-08, D-20).
@@ -142,7 +146,7 @@ A bell reserved and then lost with its machine's link spends one of the letter's
 A letter an earlier build acknowledged without a receipt stops awaiting intake when its agent ends: the hook no longer hands it over, its receipt reads `null` like the legacy acknowledged records below, and it no longer counts against the open-letter limit unless it still awaits a reply.
 Legacy records with missing or null `hook_confirmed` prove intake only in `delivered` state; older `acknowledged` records remain unknown, excluded from pull and subject to their previous closed-state retention rules unless still awaiting a reply.
 The 24-hour answer deadline is judged in the store's same maintenance pass, which runs when some letter or registration needs it: a wait past its deadline counts as such work, so no new thread or timer exists.
-A registration ending hands the letters still awaiting intake to the agent after it, or ends them as above, and only a letter the recipient took in has its answer wait ended.
+A registration ending hands the letters still awaiting intake to the agent after it, or ends them as above, and only a letter the recipient took in has its answer wait ended; one taken in after its asker ended keeps its wait to the 24-hour deadline.
 The first pass of a build that has this rule closes every wait older than 24 hours in the ledger it finds and leaves the younger ones; the ledger stays at version 1, and an older build ignores the new field and drops it at its next save.
 Each closed wait logs one `delivery` diagnostic `answer_wait.ended` with the letter id, both agents' names and panes and the reason, never the body, and nothing reaches the screen.
 `expired` is reached only at the update above; no letter end reaches the operator, the sender reads it in `hide letter show` and `hide inbox`.

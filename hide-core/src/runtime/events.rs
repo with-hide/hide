@@ -2933,7 +2933,17 @@ impl Runtime {
                 if attached {
                     self.session_thread_screen_attached();
                 }
-                false
+                // The window opens on an empty Hide while the state it lost
+                // is still there to put back.
+                let told = payload.attached && std::mem::take(&mut self.state_set_aside);
+                if told {
+                    self.set_error(
+                        "ui_state.set_aside",
+                        "The saved state was set aside; ui_state.unread names where",
+                        false,
+                    );
+                }
+                told
             }
             Event::GuestPanes(payload) => {
                 // A tap can read the flag before resume ends and collect a
@@ -3498,9 +3508,13 @@ impl Runtime {
                 }
                 // Rule 11: reaching for the tab already showing, with nothing
                 // in flight, converges on the state it is already in and
-                // sends the engine no second notification.
+                // sends the engine no second notification. An Agent layout
+                // brings its tab forward here before the engine hears of it,
+                // so the engine has to be on that tab, or asked for it: one
+                // left on another tab puts that tab back in front after a
+                // restart (with-hide/hide#3442).
                 if already_visible
-                    && self.view_focus_settled_on(ViewFocusSlot::Tab, &payload.tab_id)
+                    && (self.live.is_none() || self.engine_told_of_tab(&payload.tab_id))
                 {
                     return true;
                 }

@@ -57,6 +57,19 @@ export function BotAskFold({ answered, over = false, question, size, by = null, 
   );
 }
 
+/** A question that waits with its buttons over the box (`확인할 것`): one line where it was asked, never a second card. */
+export function BotAskOver({ question, size }: { question: string; size: "compact" | "touch" }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <p className={cn("flex min-w-0 items-center gap-xs text-muted-foreground", size === "compact" ? "text-caption" : "text-body")} title={question} data-desk-item="ask" data-desk-ask-card="over">
+      <MessageCircleQuestionIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-warning" />
+      <span className="shrink-0 text-warning">{t("desk.ask.question")}</span>
+      <span aria-hidden="true">·</span>
+      <span className="min-w-0 truncate">{question}</span>
+    </p>
+  );
+}
+
 /** Show attributed answers in the folded line. A direct answer keeps the question. */
 function attributedAnswer(answer: DeskAskAnswer | null): DeskAskAnswer | null {
   const author = answer?.author;

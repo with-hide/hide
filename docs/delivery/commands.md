@@ -127,6 +127,7 @@ The envelope identifies the sender and letter kind; it is not a session-level au
 The current first-line format is `Hide letter <id> from <name> (<agent>) [<kind>]`, with independent writer and transcript-reader examples in [delivery-envelope.json](../../contracts/delivery-envelope.json).
 
 A pane of another Hide's work on this machine, while that Hide is not connected, has no core to ask: `hide letter send` there is kept by the pane's node and answers `{"queued": true, "intent": …}` (the `queued` answer of the contract), and the letter is recorded with its id once that Hide is back, under the same intent, as its sender's whether or not the sender's pane still runs then.
+A second send there under the same intent with another body or target is kept too, and read as any two sends are; a letter that Hide then refuses comes back to its sender, `no_recipient` with the refusal in `bell_failure`, under `returned` in `hide inbox` and as a status line of its own.
 A full box refuses the send `outbox_full`, a box the node could not write `outbox_unavailable`, and every other command there answers `owner_offline` at once; the contract's `away` section lists the three with their next actions ([ARCHITECTURE.md](../ARCHITECTURE.md#a-guest-nodes-events-while-its-core-is-away)).
 
 ### An agent in its background

@@ -1981,6 +1981,9 @@ pub struct Runtime {
     /// Whether a window draws the snapshot (`ui_attached`); a core no daemon
     /// told otherwise is drawn.
     ui_attached: bool,
+    /// The saved state this start could not read was set aside, and no window
+    /// was told yet.
+    state_set_aside: bool,
     /// The View store's generation the rows' unseen Views were last laid
     /// against (`settle_unseen_views`).
     unseen_laid_generation: u64,
@@ -2524,8 +2527,17 @@ impl Runtime {
                 "ui_state.missing",
                 "UI state was not found; safe defaults were loaded",
             )],
-            persistence::LoadDisposition::Unread(why) => vec![("ui_state.unread", why.as_str())],
+            persistence::LoadDisposition::Unread { message, .. } => {
+                vec![("ui_state.unread", message)]
+            }
         };
+        let state_set_aside = matches!(
+            disposition,
+            persistence::LoadDisposition::Unread {
+                set_aside: true,
+                ..
+            }
+        );
         for (kind, message) in diagnostics {
             crate::diagnostic!(serde_json::json!({
                 "component": "ui_state",
@@ -2914,6 +2926,7 @@ impl Runtime {
             restore_hint_pending: true,
             last_session_spaces: Vec::new(),
             ui_attached: true,
+            state_set_aside,
             unseen_laid_generation: 0,
             label_overlay: Default::default(),
             agents_in_background: Default::default(),

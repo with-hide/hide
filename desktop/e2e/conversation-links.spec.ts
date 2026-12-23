@@ -3,12 +3,12 @@
 // browser by the window's one way out (`window.open`, which the host hands to the system's browser), and a drag that
 // selects it opens nothing. Only the native shell proves the press reaches the host through the conversation's own
 // handling of a press.
-import { expect, type ElectronApplication } from "@playwright/test";
+import { expect, type ElectronApplication, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { agentIn, withControl } from "../../web/e2e/daemon-actions";
 import { claudeProjects, type FixtureRoot } from "../../web/e2e/pane-fixture";
-import { compositorPresents } from "../../web/e2e/wait";
+import { compositorPresents, unchangedForFrames } from "../../web/e2e/wait";
 import { enterWorkspace, sendEvent } from "../../web/e2e/wire";
 import { captureElectronWindow } from "./electron-window";
 import { fitWindow, launchShell, startStack, test } from "./fixture";
@@ -28,6 +28,16 @@ function appendTurn(fixture: FixtureRoot, sessionId: string, ask: string, answer
     { type: "system", subtype: "turn_duration", isSidechain: false, isMeta: false, sessionId, timestamp: "2026-10-01T09:05:02Z" },
   ];
   fs.appendFileSync(path.join(claudeProjects(fixture), "e2e", `${sessionId}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+}
+
+/** Chooses the default browser in Settings, where the choice shown is the core's own: once it reads so, the page's links follow it (with-hide/hide#4067). */
+async function openInDefaultBrowser(page: Page): Promise<void> {
+  await page.locator("[data-open-settings]").click();
+  await page.locator('[data-settings-tab="general"]').click();
+  await page.locator('[data-link-open-option="browser"]').click();
+  await expect(page.locator('[data-link-open-choice="browser"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-settings="true"]')).toHaveCount(0);
 }
 
 // @platform: how a press meets the page's selection, and how the host lets a link out, are each system's own.
@@ -63,7 +73,12 @@ test("a conversation's links open in Hide on a plain click and in the browser on
     // link at the list's top edge, where Chromium scrolls the list under a drag that selects (20 px from an edge), so
     // it is brought to the middle first; on a narrow window it wraps, so the drag runs along its first line, not the
     // middle of the box around all of them, which is the gap between two lines.
+    // The list moves for a moment as its messages measure themselves, and a press on where the link stood before misses
+    // its words (with-hide/hide#4067), so the link stands still before it is brought there and before it is measured.
+    const standsStill = () => unchangedForFrames(page, () => link("bare").boundingBox());
+    await standsStill();
     await link("bare").evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await standsStill();
     const bare = (await link("bare").boundingBox())!;
     const line = await link("bare").evaluate((element) => [...element.getClientRects()].map(({ x, width, y, height }) => ({ x, width, y: y + height / 2 })).find(({ width }) => width > 0)!);
     await page.mouse.move(line.x + 2, line.y);
@@ -118,7 +133,7 @@ test("a conversation's links open in Hide on a plain click and in the browser on
 
     // Settings > General > Opening on the default browser swaps the two for a web address: a plain click goes to the
     // system's browser, and the modifier opens it in Hide; a mail address still goes to the mail app.
-    await sendEvent(page, daemon, "link_open_set", { link_open: "browser" });
+    await openInDefaultBrowser(page);
     await link("words").click();
     want.push(`${ADDRESS}?words`);
     await expect.poll(opened).toEqual(want);
@@ -129,7 +144,6 @@ test("a conversation's links open in Hide on a plain click and in the browser on
     await expect(page.locator("[data-browser-address]")).toHaveValue(SWAPPED.replace(/^https?:\/\//, ""));
     await expect(page.locator("[data-browser-display]")).toHaveCount(1);
     expect(await opened()).toEqual(want);
-    await sendEvent(page, daemon, "link_open_set", { link_open: "hide" });
 
     const facts = { paneId, home: run.env.HOME, state: run.env.HIDE_STATE_DIR, opened: want, provider: "synthetic Claude record" };
     for (const theme of ["light", "dark"] as const) {

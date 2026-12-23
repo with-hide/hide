@@ -141,7 +141,11 @@ impl Opening {
     /// The core placed the View, so its place stands with it; answers the
     /// grants forgotten to make room for it, whose tabs are to close. An
     /// open the core refused never gets here, and costs no tab its file.
+    /// It waits out an answer of the core asked before the View was there,
+    /// which would drop the place of a View that just opened: its tab lost
+    /// its file, and the next open made a second one (with-hide/hide#4290).
     pub fn placed(self) -> Vec<String> {
+        let _settling = self.files.settle();
         let mut held = self.files.held();
         if let Some(held) = held.get_mut(&self.grant) {
             held.placed = true;
@@ -1006,6 +1010,35 @@ pub(crate) mod tests {
         );
         assert!(!files.forget_closed(HashMap::new));
         assert!(files.places().is_empty());
+    }
+
+    /// with-hide/hide#4290: the core is asked for the open Views, places one
+    /// more, and only then does its older answer arrive. The View that opened
+    /// meanwhile keeps its file, and opening it again is the same grant.
+    #[test]
+    fn an_answer_from_before_a_view_opened_leaves_it_its_file() {
+        let place = tempfile::tempdir().unwrap();
+        let page = place.path().join("page.html");
+        std::fs::write(&page, "<p>page</p>").unwrap();
+        let files = Arc::new(no_window());
+        let shown = granted(&files, &page, true).unwrap_or_else(|why| panic!("{why:?}"));
+        let (grant, opening) = (shown.grant, shown.opening);
+        let (done, placed) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            assert!(files.forget_closed(|| {
+                scope.spawn(move || {
+                    opening.placed();
+                    done.send(()).unwrap();
+                });
+                // Over at once where nothing holds it back; held back, it
+                // ends once this answer was applied.
+                let _ = placed.recv_timeout(Duration::from_millis(200));
+                HashMap::new()
+            }));
+        });
+        assert_eq!(files.grants(), std::slice::from_ref(&grant));
+        let again = granted(&files, &page, true).unwrap_or_else(|why| panic!("{why:?}"));
+        assert_eq!(again.grant, grant);
     }
 
     /// What hided does not grant: a path that is not there or that the

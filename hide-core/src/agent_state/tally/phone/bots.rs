@@ -18,8 +18,8 @@ use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::agent_state::work::family::SessionPull;
 use crate::model::{
-    DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskOutputKind,
-    DeskOutsidePlace, DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk,
+    DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskCheck, DeskCheckKind,
+    DeskOutputKind, DeskOutsidePlace, DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk,
     DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview,
     DeskThreadRow, DeskThreadState, DeskThreadsSection,
 };
@@ -28,6 +28,13 @@ use hide_desk::AdapterId;
 /// The most of a frame the bots' conversations' rows take: a quarter, so the
 /// threads' rows keep the rest.
 const CONVERSATION_BUDGET: usize = LIST_BUDGET / 4;
+
+/// The bytes every bot's `확인할 것` may take whole, the oldest first; one
+/// past them is sent with its first line and no choices, says so (`cut`) and
+/// is answered in its thread. Past twice as many bytes the newest are left
+/// out and counted (`checks_more`) until older ones are answered, so no
+/// number of questions makes a frame the relay refuses.
+const CHECKS_BUDGET: usize = LIST_BUDGET / 4;
 
 /// The longest reply line a row carries, in characters: one line on a
 /// phone's row.
@@ -129,11 +136,154 @@ pub struct PhoneBot {
     pub outside: Vec<DeskOutsidePlace>,
     /// Places left out of `outside`.
     pub outside_more: u32,
+    /// What waits on the operator over its main box, the oldest first
+    /// (`DeskBotThreads::checks`). Sent empty too, so a phone tells it from
+    /// a computer before it, whose list the phone makes of what it is sent.
+    pub checks: Vec<PhoneCheck>,
+    /// Checks left out of `checks` past [`CHECKS_BUDGET`], the newest: the
+    /// phone counts them and says they are on the computer.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub checks_more: usize,
     /// The first sentence of its words, which the box's `@` lists beside its
     /// name (`DeskBotSnapshot::role`, PRD bot-to-bot-talk 3); absent for
     /// empty words and from a Mac before it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+}
+
+/// A [`DeskCheck`] as the phone is sent it: its words without a path, and
+/// the pane of a session left on the Mac.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneCheck {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_thread: Option<u64>,
+    pub title: String,
+    pub since_unix_ms: u64,
+    pub what: PhoneCheckKind,
+    pub folds: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub automation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_bot: Option<crate::model::DeskDeviceBot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lost: Option<crate::model::DeskLostWork>,
+}
+
+/// [`DeskCheckKind`] with the phone's words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PhoneCheckKind {
+    Question {
+        question: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        choices: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        item: Option<u64>,
+        writes: bool,
+        #[serde(skip_serializing_if = "is_false")]
+        more: bool,
+        /// Only its first line, and none of its choices, are here
+        /// ([`CHECKS_BUDGET`]): its thread holds it whole.
+        #[serde(skip_serializing_if = "is_false")]
+        cut: bool,
+    },
+    Approval {
+        card: crate::model::DeskCardKind,
+    },
+    Session {
+        name: String,
+        line: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        subject: Option<crate::model::AskSubject>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        asks: Option<crate::model::DeskAskKind>,
+    },
+    Mission {
+        mission: String,
+        title: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+    },
+    Blocked {
+        line: String,
+    },
+    Stopped,
+    AutomationStopped {
+        id: String,
+        reason: crate::automations::PauseReason,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+}
+
+impl PhoneCheck {
+    fn of(check: &DeskCheck) -> Self {
+        let what = match &check.what {
+            DeskCheckKind::Question {
+                question,
+                choices,
+                item,
+                writes,
+                more,
+            } => PhoneCheckKind::Question {
+                question: pathless(question),
+                choices: choices.clone(),
+                item: *item,
+                writes: *writes,
+                more: *more,
+                cut: false,
+            },
+            DeskCheckKind::Approval { card } => PhoneCheckKind::Approval { card: *card },
+            DeskCheckKind::Session {
+                name,
+                line,
+                subject,
+                asks,
+                ..
+            } => PhoneCheckKind::Session {
+                name: name.clone(),
+                line: cut(line),
+                subject: subject.clone(),
+                asks: *asks,
+            },
+            DeskCheckKind::Mission {
+                mission,
+                title,
+                line,
+            } => PhoneCheckKind::Mission {
+                mission: mission.clone(),
+                title: cut(title),
+                line: line.as_deref().map(cut),
+            },
+            DeskCheckKind::Blocked { line } => PhoneCheckKind::Blocked { line: cut(line) },
+            DeskCheckKind::Stopped => PhoneCheckKind::Stopped,
+            DeskCheckKind::AutomationStopped { id, reason, note } => {
+                PhoneCheckKind::AutomationStopped {
+                    id: id.clone(),
+                    reason: *reason,
+                    note: note.as_deref().map(cut),
+                }
+            }
+        };
+        Self {
+            id: check.id.clone(),
+            thread: check.thread,
+            in_thread: check.in_thread,
+            title: check.title.clone(),
+            since_unix_ms: check.since_unix_ms,
+            what,
+            folds: check.folds,
+            automation: check.automation,
+            asker: check.asker.clone(),
+            device_bot: check.device_bot.clone(),
+            lost: check.lost,
+        }
+    }
 }
 
 /// Even a frame too full for its row identifies the room to read.
@@ -479,6 +629,7 @@ impl PhoneBots {
                 ..agent.clone()
             })
             .partition(|agent| agent.id.key().is_some());
+        bound_checks(&mut bots, CHECKS_BUDGET);
         let beside = wire_len(&bots)
             + wire_len(&agents)
             + wire_len(&added_agents)
@@ -592,6 +743,10 @@ fn phone_bot(
         listed: threads.map_or(0, |of| of.listed),
         outside: threads.map(|of| of.outside.clone()).unwrap_or_default(),
         outside_more: threads.map_or(0, |of| of.outside_more),
+        checks: threads.map_or_else(Vec::new, |of| {
+            of.checks.iter().map(PhoneCheck::of).collect()
+        }),
+        checks_more: 0,
         role: bot.role.as_deref().map(cut),
     }
 }
@@ -712,6 +867,50 @@ pub(super) fn phone_ask_kind(ask: &DeskThreadAskKind) -> PhoneBotAskKind {
             title: cut(title),
             line: line.as_deref().map(cut),
         },
+    }
+}
+
+/// Holds what waits over every bot's box to `budget` ([`CHECKS_BUDGET`]).
+fn bound_checks(bots: &mut [PhoneBot], budget: usize) {
+    let mut order: Vec<(u64, usize, usize)> = Vec::new();
+    for (bot, of) in bots.iter().enumerate() {
+        let checks = of.checks.iter().enumerate();
+        order.extend(checks.map(|(at, check)| (check.since_unix_ms, bot, at)));
+    }
+    order.sort_unstable();
+    let mut spent = 0;
+    let mut out = Vec::new();
+    for (_, bot, at) in order {
+        let check = &mut bots[bot].checks[at];
+        if spent + wire_len(&*check) > budget
+            && let PhoneCheckKind::Question {
+                question,
+                choices,
+                writes,
+                cut: short,
+                ..
+            } = &mut check.what
+        {
+            *question = cut(question);
+            choices.clear();
+            *writes = false;
+            *short = true;
+        }
+        spent += wire_len(&*check);
+        if spent > budget * 2 {
+            out.push((bot, at));
+        }
+    }
+    if out.is_empty() {
+        return;
+    }
+    crate::diagnostic!(serde_json::json!({
+        "component": "phone", "kind": "phone.checks_cut", "dropped": out.len(),
+    }));
+    out.sort_unstable();
+    for (bot, at) in out.into_iter().rev() {
+        bots[bot].checks.remove(at);
+        bots[bot].checks_more += 1;
     }
 }
 
@@ -1388,6 +1587,70 @@ mod tests {
         // for it, and its line of 읽을 것 is drawn from its row.
         let reads = vec![5];
         assert_eq!(project(&DeskThreadsSection { reads, ..threads }), [1, 5, 9]);
+    }
+
+    /// mission-181: however many questions wait, the frame passes: the oldest
+    /// whole, then their first line alone, and the newest left out.
+    #[test]
+    fn any_number_of_waiting_questions_fits_the_frame_the_oldest_whole() {
+        let check = |n: u64| DeskCheck {
+            id: format!("desk:{n}:1"),
+            thread: Some(n),
+            in_thread: None,
+            title: format!("Thread {n}"),
+            since_unix_ms: n,
+            what: DeskCheckKind::Question {
+                question: format!("Question {n}?\n{}", "x".repeat(2000)),
+                choices: vec!["y".repeat(200); 6],
+                item: Some(1),
+                writes: true,
+                more: false,
+            },
+            folds: true,
+            automation: false,
+            asker: None,
+            device_bot: None,
+            lost: None,
+        };
+        let mut threads = DeskThreadsSection::default();
+        // Two bots whose questions came in turns.
+        for (id, odd) in [("hide", 1), ("deploy", 0)] {
+            threads.bots.push(DeskBotThreads {
+                bot: id.into(),
+                checks: (1..=1200).filter(|n| n % 2 == odd).map(check).collect(),
+                ..DeskBotThreads::default()
+            });
+        }
+        let bots = PhoneBots::project(
+            Some(&desk(true, vec![bot("hide", true), bot("deploy", false)])),
+            Some(&threads),
+        );
+        assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
+        let words = |bot: &str, at: usize| match &bots.bot(bot).unwrap().checks[at].what {
+            PhoneCheckKind::Question {
+                question, choices, ..
+            } => (question.len(), choices.len()),
+            other => panic!("{other:?}"),
+        };
+        for bot in ["hide", "deploy"] {
+            assert!(words(bot, 0).0 > 2000 && words(bot, 0).1 == 6, "{bot}");
+            let last = bots.bot(bot).unwrap().checks.len() - 1;
+            assert_eq!(words(bot, last).1, 0, "{bot}: a later one by its line");
+            assert!(
+                matches!(
+                    &bots.bot(bot).unwrap().checks[last].what,
+                    PhoneCheckKind::Question {
+                        cut: true,
+                        writes: false,
+                        ..
+                    }
+                ),
+                "{bot}: and it says so"
+            );
+            let left = bots.bot(bot).unwrap().checks_more;
+            assert_eq!(last + 1 + left, 600, "{bot}: every one is counted");
+            assert!(last > 20 && last < 599, "{bot}: {last}");
+        }
     }
 
     /// Review S12: source rows that alone pass the budget leave, newest

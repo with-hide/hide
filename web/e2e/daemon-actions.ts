@@ -227,10 +227,13 @@ export function agentIn(rest: Rest, pane: string): AgentRow | undefined {
  * start pending, and its row reads Starting, until the agent's screen rests
  * past the start's settle (3 s); a row changes its line and its height when it
  * settles, so a helper that starts an agent hands it on only through this.
+ * An agent typed at a prompt is listed before its screen was read, and Hide
+ * refuses to close a pane whose activity is unknown, so that row is not settled
+ * either (with-hide/hide#3415, with-hide/hide#3500).
  */
 export function startedAgentIn(rest: Rest, pane: string): AgentRow | undefined {
   const row = agentIn(rest, pane);
-  return row && row.status_code !== "starting" ? row : undefined;
+  return row && row.status_code !== "starting" && row.status_code !== "unknown" ? row : undefined;
 }
 
 /** A project the daemon opened: its checkout, the checkout's first tab and that tab's shell. */

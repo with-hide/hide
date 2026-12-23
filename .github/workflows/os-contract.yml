@@ -66,7 +66,7 @@ jobs:
         # other machine's test may reach.
         if: matrix.system == 'macos'
         timeout-minutes: 5
-        run: bash scripts/verify-cargo.sh nextest --profile ci -p hide-platform --test it -E 'test(/^user_agents::a_login_agent_restarts/)' --run-ignored only --no-capture
+        run: bash scripts/verify-cargo.sh nextest --profile ci -p hide-platform --test it -E 'test(/^user_agents::a_login_agent_restarts/)' --run-ignored only --success-output immediate --test-threads 1
       - name: What a login agent's run started, on the runner's real service manager
         # hide-platform/tests/it/user_agents.rs: what a login agent's run
         # started to outlive it, as a pane's holder is, goes on when the run
@@ -89,7 +89,7 @@ jobs:
               exit 1
             fi
           fi
-          bash scripts/verify-cargo.sh nextest --profile ci -p hide-platform --test it -E 'test(/^user_agents::what_an_agents_run/)' --run-ignored only --no-capture
+          bash scripts/verify-cargo.sh nextest --profile ci -p hide-platform --test it -E 'test(/^user_agents::what_an_agents_run/)' --run-ignored only --success-output immediate --test-threads 1
       - name: Lint the platform crate
         run: bash scripts/verify-cargo.sh clippy -p hide-platform --all-targets -- -D warnings
       - name: Mint the development issues token

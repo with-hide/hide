@@ -45,7 +45,8 @@ test("a pasted text or image path is bracketed only for a program that turned br
       const after = () => paneText(page, pane).then((text) => text.split(`${marker}_TWO`).pop()!);
       await expect.poll(after, { timeout: 20_000 }).toMatch(/\.png"/); // wait-ok: the core read the staged image and the pane's node pasted its path
       await page.keyboard.type("Z");
-      await expect.poll(after).toMatch(/Z/);
+      // The staged path names the run's random folders, which can hold a Z of their own, so the key is read where it lands.
+      await expect.poll(after).toMatch(/\.png"\S* Z/);
       const read = (await paneText(page, pane)).split(`READY_${marker}_42`).pop()!;
       await page.keyboard.press("Control+C");
       return read;

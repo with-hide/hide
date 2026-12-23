@@ -999,10 +999,10 @@ impl Runtime {
                 .iter()
                 .any(|owed| owed.wakes && told.is_none_or(|told| !told.letters.contains(&owed.id)))
         });
-        // While the thread's own question about a session waits for the
-        // operator, that session's prompt is what it asked about: it wakes
-        // the thread no more, after a restart too, until the answer.
-        let asked = line.ask.as_ref().and_then(|ask| ask.pane());
+        // While a question of the thread's own about a session waits for
+        // the operator, that session's prompt is what it asked about: it
+        // wakes the thread no more, after a restart too, until the answer.
+        let asked: Vec<&str> = line.waiting_asks().filter_map(|ask| ask.pane()).collect();
         letter
             || self.desk_has_results(line)
             || self.desk_ends_owed(line.number)
@@ -1014,7 +1014,7 @@ impl Runtime {
             || parent.asks.get(&line.number).is_some_and(|asks| {
                 asks.iter().any(|ask| {
                     !ask.human
-                        && asked != Some(ask.pane_id.as_str())
+                        && !asked.contains(&ask.pane_id.as_str())
                         && told.is_none_or(|told| !told.asks.contains_key(&ask.key))
                 })
             })
@@ -3178,12 +3178,23 @@ pub(super) mod tests {
             "in its row's own words: {line:?}"
         );
         let page = super::super::tests::page(&bot.runtime);
+        let over = |bot: &Bot| {
+            let section = bot.runtime.snapshot.desk_threads.as_deref().unwrap();
+            section.bots[0].checks.clone()
+        };
+        let [check] = over(&bot).try_into().expect("over the main box too");
+        assert_eq!((&check.id, check.folds), (&line.id, true));
+        assert!(
+            matches!(&check.what, crate::model::DeskCheckKind::Session { line, .. } if line == "Pick the signing key"),
+            "{check:?}"
+        );
         assert_eq!(page.question, Some(line), "the tray shows the line");
         assert!(page.question_folds, "a session's call can be folded");
 
         bot.row(|row| row.set_activity("working"));
         assert_ne!(bot.state(), DeskThreadState::Asking);
         assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+        assert!(over(&bot).is_empty());
     }
 
     /// Folding a session's call (`desk_ask_fold` `dismissed`) takes it out of

@@ -1,4 +1,4 @@
-/* global __dirname, setTimeout */
+/* global __dirname, setInterval, setTimeout */
 // A stand-in ACP seat. Only Desk can give its process the authority to run
 // these CLI calls as the thread. No credential leaves this process.
 const { spawnSync } = require("node:child_process");
@@ -95,8 +95,25 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     }
     // An agent writes on after it asked, once its question is out.
     if (next?.ask) return void setTimeout(() => end("Done"), 1500);
+    if (next?.hide) {
+      const refused = next.hide.map((args) => spawnSync(cli, args, { encoding: "utf8", timeout: 60_000 })).find((run) => run.status !== 0);
+      return end(refused ? "refused: " + refused.stderr : next.says);
+    }
+    if (next?.fails) {
+      turn = null;
+      return send({ id, error: { code: -32603, message: next.fails } });
+    }
     // Work that goes on until the seat is stopped.
     if (next?.goesOn) return undefined;
+    // Its process ends under the turn once the spec says so, as one killed does: the connection closes with no answer.
+    if (next?.dies) {
+      const gone = path.join(__dirname, "die");
+      return void setInterval(() => {
+        if (!fs.existsSync(gone)) return;
+        fs.unlinkSync(gone);
+        process.kill(process.pid, "SIGKILL");
+      }, 50);
+    }
     return end("Done");
   }
   if (id !== undefined) send({ id, result: {} });

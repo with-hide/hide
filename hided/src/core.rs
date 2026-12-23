@@ -100,7 +100,7 @@ enum Command {
         pane_id: String,
         terminal_id: String,
         command: Box<hide_core::delivery::Command>,
-        reply: Sender<Result<hide_core::delivery::worker::Prepared, String>>,
+        reply: Sender<Result<hide_core::delivery::worker::KeptLetter, String>>,
     },
     MemoryPrepare {
         device_id: String,
@@ -764,7 +764,7 @@ impl CoreHandle {
         pane: &str,
         terminal: &str,
         command: hide_core::delivery::Command,
-    ) -> Result<hide_core::delivery::worker::Prepared, String> {
+    ) -> Result<hide_core::delivery::worker::KeptLetter, String> {
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::KeptLetterPrepare {
@@ -1297,8 +1297,8 @@ impl CoreHandle {
             .map_err(|_| "desk_thread_unavailable".to_owned())?
     }
 
-    /// `hide thread list|read|ask`, answered on the core's owner thread; an
-    /// ask is judged by the caller that runs it.
+    /// `hide thread list|read|ask|answer`, answered on the core's owner
+    /// thread; an ask and an answer are judged by the caller that runs them.
     pub fn desk_thread_command(
         &self,
         device: &str,
@@ -2707,6 +2707,9 @@ fn owner_loop(
                         .map(hide_core::DeskThreadAnswer::ready),
                     hide_core::DeskThreadCommand::Ask { .. } => core
                         .desk_thread_ask(&device, &caller, &command)
+                        .map(hide_core::DeskThreadAnswer::ready),
+                    hide_core::DeskThreadCommand::Answer { thread, item, said } => core
+                        .desk_thread_answer(&device, &caller, (thread, item, said))
                         .map(hide_core::DeskThreadAnswer::ready),
                     _ => core.desk_thread_command(&device, &caller, &command),
                 });

@@ -1007,6 +1007,35 @@ impl Runtime {
         ))
     }
 
+    /// The bot automations that stopped for a person, each with its bot and
+    /// the stop (`확인할 것`, `desk_automation_stops`).
+    pub(super) fn automation_stops(&self) -> Vec<(String, &Automation, crate::automations::Pause)> {
+        self.automations
+            .book
+            .automations
+            .iter()
+            .filter_map(|automation| {
+                let pause = automation.paused.filter(|pause| pause.reason.asks())?;
+                Some((automation.bot()?.id.clone(), automation, pause))
+            })
+            .collect()
+    }
+
+    /// When an automation that wakes thread `thread` stopped for a person.
+    pub(super) fn automation_stopped_at(&self, thread: u64) -> Option<u64> {
+        self.automation_stops()
+            .iter()
+            .find(|(_, automation, _)| automation.bot_run.thread == Some(thread))
+            .map(|(.., pause)| pause.at_unix_ms)
+    }
+
+    /// `다시 시도` on a thread whose automation's run failed: a run by hand.
+    pub(super) fn automation_run_again(&mut self, id: &str) -> Result<(), String> {
+        self.automation_call(Call::Run { id: id.to_owned() })
+            .0
+            .map(|_| ())
+    }
+
     /// The threads a bot run goes in now (`automation_wakes`).
     pub(super) fn automation_waking(&self) -> HashSet<u64> {
         self.automations

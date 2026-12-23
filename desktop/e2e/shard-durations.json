@@ -2,7 +2,6 @@
   "add-project.spec.ts › Add a project picks a folder with the native picker, and a cancel or a refusal keeps the dialog": 21.4,
   "add-project.spec.ts › Clone from URL clones a repository into a folder under home and adds it as a project": 14.6,
   "add-project.spec.ts › Create new project makes a Git repository and adds it; a name already taken is refused before anything is sent": 14.6,
-  "agent-handoff.spec.ts › handoff roots have provenance without delegation or a focus change in either checkout path": 15.2,
   "agent-logo-peek.spec.ts › ⌥ shows the logos with the keycaps while hidden, and a key, a blur or the release ends it": 8.0,
   "agent-spawn.spec.ts › a spawned child appears in the native delegation tree": 15.6,
   "agent-tab-groups.spec.ts › Agent edge drag splits the desktop column into two live tab groups": 6.8,

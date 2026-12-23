@@ -1,7 +1,7 @@
 {
   "name": "hide-mobile",
   "private": true,
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "The Hide iOS app host: a Capacitor shell that carries the phone web app inside the app.",
   "type": "module",
   "scripts": {
@@ -13,11 +13,11 @@
   },
   "dependencies": {
     "@capacitor/android": "8.6.0",
-    "@capacitor/cli": "8.6.0",
     "@capacitor/core": "8.6.0",
     "@capacitor/ios": "8.6.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "8.6.0",
     "vitest": "^3.1.1"
   },
   "engines": {

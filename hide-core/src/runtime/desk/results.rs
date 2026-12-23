@@ -371,19 +371,16 @@ impl Runtime {
         ready
     }
 
-    /// The bot automations' threads whose results the turn of conversation
-    /// `room` that took receipts `taken` told, in the order they came: its
-    /// reply points at each (round-3 decision 13), as a registration
-    /// card's reply points at the thread its first run made.
-    pub(super) fn desk_told_automation_threads(&self, room: u64, taken: &[u64]) -> Vec<u64> {
+    /// The threads whose results the turn of conversation `room` that took
+    /// receipts `taken` told, in the order they came: its reply is headed by
+    /// their names. A bot's call it took is no result.
+    pub(super) fn desk_told_threads(&self, room: u64, taken: &[u64]) -> Vec<u64> {
         let Some(body) = self.desk.threads.body(room) else {
             return Vec::new();
         };
         let mut threads = Vec::new();
         for receipt in &body.conversation.results {
-            if taken.contains(&receipt.item)
-                && !threads.contains(&receipt.thread)
-                && self.automation_owns_thread(receipt.thread)
+            if taken.contains(&receipt.item) && !receipt.call && !threads.contains(&receipt.thread)
             {
                 threads.push(receipt.thread);
             }

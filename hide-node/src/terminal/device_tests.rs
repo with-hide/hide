@@ -1181,7 +1181,10 @@ fn keys_a_link_wrote_after_the_last_line_it_heard_are_told_when_it_ends() {
     let inbound = proxy.inbound();
     link.release();
     type_keys(&proxy, "w1:p1".into(), b"ls\r".to_vec(), 1);
+    // Written, and set unheard by the writer after it: a line handled in
+    // between would leave the key unheard, as the next test has it.
     link.wait_for_lines(|lines| ends_with_key(lines, "w1:p1", b"ls\r"));
+    wait_for(|| lock(&proxy.shared.state).unheard.contains_key("w1:p1"));
     inbound(
         &line_of(TerminalUp::Report {
             report: TerminalReport::State {
