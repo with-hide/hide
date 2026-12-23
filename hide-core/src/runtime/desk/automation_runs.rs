@@ -91,8 +91,15 @@ impl Work {
     /// book, and only then starts what sends messages, whose first word is
     /// which agents are there (`handle.rs`, `install_desk`).
     fn start_again(&mut self, root: &Path) {
+        self.start_after(root, || {});
+    }
+
+    /// [`Self::start_again`] once `meanwhile` did its harm to the files the
+    /// stop left, which nothing writes again before the start.
+    fn start_after(&mut self, root: &Path, meanwhile: impl FnOnce()) {
         let automations = self.core().automation_book();
         self.core().desk.threads.test_saved();
+        meanwhile();
         let (mut runtime, received) = runtime(root);
         let mut desk = crate::desk::restore(&root.join("state"));
         desk.stored.settings.enabled = true;
@@ -234,6 +241,13 @@ impl Work {
             "thread": thread, "text": ask["choices"][at], "ask": ask["item"], "way": "choice",
         }});
         thread_call(&mut self.core(), answer).unwrap();
+    }
+
+    /// The thread automation `id` wakes, as its book keeps it.
+    fn wakes(&self, id: &str) -> Option<u64> {
+        let book = self.core().automation_book();
+        let found = book.iter().find(|automation| automation.id == id);
+        found.unwrap().bot_run.thread
     }
 
     /// When automation `id` calls again.
@@ -510,10 +524,9 @@ fn a_call_put_off_rings_at_its_time_after_hide_starts_again() {
 fn a_run_whose_thread_cannot_be_read_ends_failed() {
     let root = tempfile::tempdir().unwrap();
     let (mut work, [called, next]) = put_off(root.path(), true);
-    work.core().desk.threads.test_saved();
     let dir = work.core().desk.threads.dir().unwrap();
-    std::fs::write(hide_kit::layout::desk_thread_file(&dir, 1), b"{").unwrap();
-    work.start_again(root.path());
+    let words = hide_kit::layout::desk_thread_file(&dir, 1);
+    work.start_after(root.path(), || std::fs::write(words, b"{").unwrap());
     work.run(&next);
     for _ in 0..3 {
         work.tick();
@@ -574,22 +587,19 @@ fn threads_that_cannot_be_read_are_no_deleted_ones_to_a_run() {
     let root = tempfile::tempdir().unwrap();
     let (mut work, [id, _]) = put_off(root.path(), false);
     let index = hide_kit::layout::desk_threads_index(&work.core().desk.threads.dir().unwrap());
-    work.core().desk.threads.test_saved();
-    let kept = std::fs::read(&index).unwrap();
-    std::fs::write(&index, b"{").unwrap();
-    work.start_again(root.path());
+    let mut kept = Vec::new();
+    work.start_after(root.path(), || {
+        kept = std::fs::read(&index).unwrap();
+        std::fs::write(&index, b"{").unwrap();
+    });
+    assert!(work.core().desk.threads.unreadable());
     work.now += 60_000;
     work.tick();
     work.tick();
     assert_eq!(work.state(&id), "running");
-    let shown = show(&mut work.core(), &id);
-    assert_eq!(
-        (&shown["thread"]["number"], &shown["paused"]),
-        (&json!(1), &Value::Null),
-        "{shown}"
-    );
-    std::fs::write(&index, kept).unwrap();
-    work.start_again(root.path());
+    assert_eq!(show(&mut work.core(), &id)["paused"], Value::Null);
+    assert_eq!(work.wakes(&id), Some(1), "it keeps its thread");
+    work.start_after(root.path(), || std::fs::write(&index, kept).unwrap());
     work.tick();
     work.tick();
     let ask = show(&mut work.core(), &id)["thread"]["ask"].clone();
@@ -613,9 +623,10 @@ fn a_run_begun_while_a_list_cannot_be_read_fails_and_its_automation_stays() {
             let index = hide_kit::layout::desk_threads_index(&dir);
             (index, "desk_threads_unreadable")
         };
-        assert!(file.exists(), "{file:?}");
-        std::fs::write(&file, b"{").unwrap();
-        work.start_again(root.path());
+        work.start_after(root.path(), || {
+            assert!(file.exists(), "{file:?}");
+            std::fs::write(&file, b"{").unwrap();
+        });
         work.run(&id);
         work.tick();
         let shown = show(&mut work.core(), &id);
@@ -625,9 +636,7 @@ fn a_run_begun_while_a_list_cannot_be_read_fails_and_its_automation_stays() {
             (&json!("failed"), &json!(code), &Value::Null),
             "{shown}"
         );
-        let book = work.core().automation_book();
-        let automation = book.iter().find(|automation| automation.id == id);
-        assert_eq!(automation.unwrap().bot_run.thread, Some(1));
+        assert_eq!(work.wakes(&id), Some(1), "it keeps its thread");
     }
 }
 
