@@ -3,9 +3,9 @@
 // and its runs, newest first, each with its mark, time, tags and result.
 // The rest of a run (its terminal, its conversation) stays on the desktop.
 
-import { CheckIcon, CircleAlertIcon, Loader2Icon, MinusIcon, SquareIcon, XIcon } from "lucide-react";
-import { lineTime, onceTaken, recordText, spendText, whenText, type RecordTone } from "../automationWords";
-import { StatusMark } from "../components/status-mark";
+import { Loader2Icon } from "lucide-react";
+import { ToneMark } from "../automationMarks";
+import { lineTime, onceTaken, recordText, spendText, whenText } from "../automationWords";
 import { Button } from "../components/ui/button";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -121,22 +121,9 @@ function Buttons({ automation, reachable }: { automation: PhoneAutomation; reach
   );
 }
 
-const TONE: Record<Exclude<RecordTone, "running">, { icon: typeof CheckIcon; className: string }> = {
-  ok: { icon: CheckIcon, className: "text-success" },
-  failed: { icon: XIcon, className: "text-destructive" },
-  skipped: { icon: MinusIcon, className: "text-muted-foreground" },
-  stopped: { icon: SquareIcon, className: "fill-current text-muted-foreground" },
-  asking: { icon: CircleAlertIcon, className: "text-warning" },
-};
-
 /** When a record happened, in the computer's zone: a run's start, a skipped or missed line's one time; a line of several times says its own span. */
 function recordAt(record: PhoneAutomationRecord): number | null {
   return record.kind === "run" ? record.started_at_unix_ms : lineTime(record);
-}
-
-function ToneIcon({ tone }: { tone: Exclude<RecordTone, "running"> }) {
-  const { icon: Icon, className } = TONE[tone];
-  return <Icon aria-hidden="true" className={cn("size-(--size-icon) shrink-0", className)} />;
 }
 
 /** One record (B19-B22): its mark, when it started with its tags and unseen dot, and its result. */
@@ -157,7 +144,7 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
     <div className={cn("relative flex min-h-(--size-touch-target) items-center py-md", line.gone && "opacity-(--opacity-dimmed)")} data-phone-automation-record={record.kind} data-phone-automation-record-tone={line.tone} data-phone-automation-thread={thread?.number}>
       {thread ? <RowOverlayButton aria-label={t("mobile.automations.openThread", { thread: thread.number })} hover={false} className="active:bg-accent" onClick={() => openThread(thread.bot, thread.number, thread.item)} /> : null}
       <TwoLineRow
-        lead={line.tone === "running" ? <StatusMark mark="going" /> : <ToneIcon tone={line.tone} />}
+        lead={<ToneMark tone={line.tone} size="phone" />}
         head={
           <>
             {at !== null ? <span className="shrink-0 text-title text-foreground">{whenText(at, now, zone, language, t)}</span> : null}

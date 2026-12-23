@@ -55,13 +55,13 @@ export function automation(id: string, name: string, extra: Partial<Automation>,
   return { id, name, task: "하네스 강의 질문 중 아직 답 안 한 것 찾기", schedule: daily("09:00"), reads_as: daily("09:00"), next_run_at_unix_ms: null, agent: { kind: "claude" }, bot: { id: bot }, running: false, done: false, unseen: 0, records: [], ...extra };
 }
 
-/** The runs of one automation in its one thread, newest first, each ended its own way, and one whose thread was deleted; the thread itself is done now. */
-export function oneThreadRuns(now: number, bot = BOT): Extract<Automation["records"][number], { kind: "run" }>[] {
-  const run = (number: number, state: "succeeded" | "failed" | "stopped", minutes: number, thread = THREAD) => {
+/** The runs of one automation in its one thread, newest first, each ended its own way, and one whose thread was deleted; the thread itself is done now, or `asking` for its newest run, which still goes. */
+export function oneThreadRuns(now: number, bot = BOT, asking = false): Extract<Automation["records"][number], { kind: "run" }>[] {
+  const run = (number: number, state: "running" | "succeeded" | "failed" | "stopped", minutes: number, thread = THREAD) => {
     const at = now - (6 - number) * DAY;
-    return { kind: "run" as const, number, trigger: "scheduled" as const, due_unix_ms: at, started_at_unix_ms: at, ended_at_unix_ms: at + minutes * MINUTE, state, attempt: 1, opened: false, resumable: false, conversation_missing: false, seen: true, thread: { number: thread, bot, state: thread === THREAD ? "done" as const : null, item: number * 10 } };
+    return { kind: "run" as const, number, trigger: "scheduled" as const, due_unix_ms: at, started_at_unix_ms: at, ...(state === "running" ? {} : { ended_at_unix_ms: at + minutes * MINUTE }), state, attempt: 1, opened: false, resumable: false, conversation_missing: false, seen: true, thread: { number: thread, bot, state: thread !== THREAD ? null : asking ? "asking" as const : "done" as const, item: number * 10 } };
   };
-  return [run(5, "succeeded", 3), run(4, "failed", 1), run(3, "stopped", 2), run(2, "succeeded", 4), run(1, "succeeded", 3, THREAD - 30)];
+  return [...(asking ? [run(6, "running", 0)] : []), run(5, "succeeded", 3), run(4, "failed", 1), run(3, "stopped", 2), run(2, "succeeded", 4), run(1, "succeeded", 3, THREAD - 30)];
 }
 
 export function row(number: number, now: number, title: string, extra: Partial<DeskThreadRow> = {}, bot = BOT): DeskThreadRow {
