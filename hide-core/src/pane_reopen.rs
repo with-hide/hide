@@ -9,9 +9,10 @@
 //! conversation is kept, and the runtime tells the operator once through
 //! `last_error` (`pane_reopen.not_restarted`), which the shell turns into a
 //! notice. Before the end the agent's sleep record is put on disk, so a daemon
-//! that dies before the new agent runs draws the row asleep too. Every call here runs on a worker thread,
-//! never under `Mutex<Runtime>`; the answer is a code the pane's popover turns
-//! into one line, and the engine's own words stay in the diagnostic.
+//! that dies before the new agent runs draws the row asleep too. Every call
+//! here runs on a worker thread, never under `Mutex<Runtime>`; the answer is a
+//! code the pane's popover turns into one line, and the engine's own words
+//! stay in the diagnostic.
 
 use std::thread;
 
