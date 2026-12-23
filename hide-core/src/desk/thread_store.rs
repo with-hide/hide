@@ -672,6 +672,11 @@ pub(crate) struct ThreadAsk {
     /// the thread's agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost: Option<crate::model::DeskLostWork>,
+    /// The automation whose run the thread worked for as its agent asked
+    /// ([`ThreadLine::hold_ask`]); none for a question no run asked. An older
+    /// Hide reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<String>,
 }
 
 /// A first line's length, in characters.
@@ -702,6 +707,7 @@ impl ThreadAsk {
                 call: None,
                 by: bot.clone(),
                 lost: *lost,
+                automation: None,
             }),
             _ => None,
         }
@@ -1047,8 +1053,13 @@ impl ThreadLine {
         Some(ask)
     }
 
-    /// `ask`, just asked, waits, beside those that wait already.
-    pub(crate) fn hold_ask(&mut self, ask: ThreadAsk) {
+    /// `ask`, just asked, waits, beside those that wait already. It is the
+    /// run's the thread works for, but Hide's own, a call or a question about
+    /// lost work, which names whose it is or is no run's.
+    pub(crate) fn hold_ask(&mut self, mut ask: ThreadAsk) {
+        if ask.call.is_none() && ask.lost.is_none() {
+            ask.automation = self.run.as_ref().map(|run| run.automation.clone());
+        }
         self.earlier_asks.extend(self.ask.replace(ask));
     }
 
@@ -1061,9 +1072,20 @@ impl ThreadLine {
     /// operator did not fold it: of several, the oldest they have not read,
     /// else the oldest.
     pub(crate) fn open_ask(&self) -> Option<&ThreadAsk> {
-        self.open_asks()
-            .find(|ask| !self.question_read(Some(ask.item)))
-            .or_else(|| self.open_asks().next())
+        self.first_open_ask(|_| true)
+    }
+
+    /// [`Self::open_ask`] among those a run of automation `id` waits on: its
+    /// call, or what its agent asked in its turn.
+    pub(crate) fn open_ask_of(&self, id: &str) -> Option<&ThreadAsk> {
+        self.first_open_ask(|ask| ask.call.as_deref().or(ask.automation.as_deref()) == Some(id))
+    }
+
+    fn first_open_ask(&self, theirs: impl Fn(&ThreadAsk) -> bool) -> Option<&ThreadAsk> {
+        let mut asks = self.open_asks().filter(|ask| theirs(ask)).peekable();
+        let first = asks.peek().copied();
+        asks.find(|ask| !self.question_read(Some(ask.item)))
+            .or(first)
     }
 
     /// A reply Hide AI read as a question still open the operator did not

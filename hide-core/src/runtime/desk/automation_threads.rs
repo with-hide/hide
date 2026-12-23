@@ -564,17 +564,22 @@ impl Runtime {
         moved
     }
 
-    /// Thread `thread`'s bot and the question it puts to the operator now,
-    /// whole: its agent's card, or a reply Hide AI read as one; none once
-    /// the thread is gone. Read from the line alone, which memory always
-    /// holds.
+    /// Thread `thread`'s bot and the question a run of automation `id` puts
+    /// to the operator there now, whole: its call, its agent's card, or its
+    /// reply Hide AI read as one. A question of another automation that wakes
+    /// the thread, or of no run, is not its own. None once the thread is gone.
+    /// Read from the line alone, which memory always holds.
     pub(in crate::runtime) fn desk_automation_ask(
         &self,
         thread: u64,
+        id: &str,
     ) -> Option<(String, Option<crate::automations::AutomationQuestion>)> {
         let line = self.desk.threads.line(thread)?;
         let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
-        let ask = match (line.open_ask(), line.open_verdict()) {
+        let verdict = line
+            .open_verdict()
+            .filter(|_| line.run.as_ref().is_some_and(|run| run.automation == id));
+        let ask = match (line.open_ask_of(id), verdict) {
             (Some(card), _) => Some(crate::automations::AutomationQuestion {
                 id: card
                     .screen
