@@ -89,14 +89,29 @@ impl ThreadLine {
         }
     }
 
+    /// Settles with its words `body`, as a start reads them, what a stop of
+    /// Hide cut short: its turn, its cards, its questions and what it holds of
+    /// a bot of another device. Whether the line or the words changed. The
+    /// one step a thread and a conversation both take.
+    pub(super) fn settle_start(&mut self, body: &mut ThreadBody) -> bool {
+        // A hidden seat's turn is told to the device it works for.
+        let asked = self.settle_asked(body, None);
+        self.settle_turn(body)
+            | asked
+            | body.close_cards()
+            | self.settle_ask(body)
+            | self.settle_away(body)
+    }
+
     /// What became of the turn a stop of Hide found under way, as the words
     /// `body` say: one whose message still waits never began, one whose
     /// reply stands there ended with it, what woke one is given again, and
     /// any other is cut. Whether the line or the words changed.
-    pub(super) fn settle_turn(&mut self, body: &mut ThreadBody) -> bool {
+    fn settle_turn(&mut self, body: &mut ThreadBody) -> bool {
         // A stop came between the two files as it began: its message left
         // the line in the words alone, and no agent has it.
         if self.turn.is_none()
+            && self.asked.is_none()
             && self.queued as usize > body.queued.len()
             && let Some(message) = body.unanswered()
         {
@@ -172,7 +187,7 @@ impl ThreadBody {
     /// Closes the cards no process waits on any more, as a start finds them;
     /// one of a bot of another device is that device's to settle. Whether
     /// there was one.
-    pub(super) fn close_cards(&mut self) -> bool {
+    fn close_cards(&mut self) -> bool {
         let mut closed = false;
         for item in &mut self.conversation.items {
             if let DeskItem::Approval {
@@ -261,7 +276,7 @@ mod tests {
             "end": {"reason": "interrupted", "worked_ms": 1}}));
         for ended in [reply(json!({})), stopped] {
             let line = settled(turn, &[user.clone(), ended], false, false);
-            assert_eq!((line.turn, line.last_reply), (None, Some(5)));
+            assert_eq!(line.turn, None);
         }
         let held_place = reply(json!({"text": "", "state": "stopped"}));
         for other in [

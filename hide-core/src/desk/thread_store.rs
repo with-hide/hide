@@ -2157,9 +2157,7 @@ pub(crate) fn restore(
     {
         match read_body(dir, line.number) {
             Ok(Some(mut body)) => {
-                // A hidden seat's is told to the device it works for
-                // (`settle_asked`).
-                let settled = line.asked.is_none() && line.settle_turn(&mut body);
+                let settled = line.settle_start(&mut body);
                 // A crash may leave the last reply on disk ahead of
                 // its index. Re-read it before deciding there is no work.
                 if line.reporting {
@@ -2175,20 +2173,14 @@ pub(crate) fn restore(
                 {
                     line.turn_untaken(item);
                 }
-                if settled
-                    | body.close_cards()
-                    | line.settle_ask(&mut body)
-                    | line.settle_asked(&body, None)
-                    | line.settle_away(&body)
-                {
+                if settled {
                     rebuilt.push(line.number);
                 }
                 bodies.insert(line.number, body);
             }
             Ok(None) => {
                 let mut body = ThreadBody::lost(line);
-                line.settle_asked(&body, None);
-                line.settle_turn(&mut body);
+                line.settle_start(&mut body);
                 bodies.insert(line.number, body);
                 rebuilt.push(line.number);
             }

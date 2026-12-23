@@ -199,6 +199,14 @@ fn a_message_on_its_way_when_the_process_or_hide_ends_is_never_sent_again_by_its
     event(&mut runtime, "desk_restart", json!({"thread": 1}));
     let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
     assert_eq!(page["queued"][0]["failure"], "uncertain");
+    // Its turn was cut, which the operator leaves (`desk/cut.rs`).
+    let items = page["items"].as_array().unwrap();
+    let asked = items.iter().find(|item| item["kind"] == "ask").unwrap();
+    let leaves =
+        json!({"thread": 1, "text": asked["choices"][1], "ask": asked["id"], "way": "choice"});
+    call(&mut runtime, json!({"send": leaves})).unwrap();
+    let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
+    assert_eq!(page["queued"][0]["failure"], "uncertain");
     assert_eq!(page["queued_paused"], true);
     let went = std::iter::from_fn(|| received.try_recv().ok())
         .any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_))));
