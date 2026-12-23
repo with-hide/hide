@@ -1342,10 +1342,40 @@ mod tests {
         assert!(registry.acquire_relay().is_ok());
     }
 
+    /// The head and the whole body of one request. A stand-in that answers
+    /// and closes with part of the request unread resets the connection on
+    /// Windows, and the caller loses the answer.
+    fn read_request(stream: &mut std::net::TcpStream) -> (String, String) {
+        use std::io::Read;
+        let mut raw = Vec::new();
+        let mut chunk = [0_u8; 1024];
+        loop {
+            let read = stream.read(&mut chunk).unwrap();
+            assert!(read > 0, "the request ended before its body did");
+            raw.extend_from_slice(&chunk[..read]);
+            let Some(end) = raw.windows(4).position(|four| four == b"\r\n\r\n") else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&raw[..end]).into_owned();
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|length| length.trim().parse::<usize>().unwrap())
+                })
+                .unwrap_or(0);
+            let body = &raw[end + 4..];
+            if body.len() >= length {
+                return (head, String::from_utf8_lossy(body).into_owned());
+            }
+        }
+    }
+
     /// A scripted gateway that answers `/connect` with a capability for
     /// itself and keeps each request body it was asked with.
     fn scripted_gateway() -> (String, Arc<Mutex<Vec<Value>>>) {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let bodies = Arc::new(Mutex::new(Vec::new()));
@@ -1354,26 +1384,7 @@ mod tests {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
-                let mut raw = Vec::new();
-                let mut chunk = [0_u8; 1024];
-                let body = loop {
-                    let read = stream.read(&mut chunk).unwrap_or(0);
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .map(|n| n.trim().parse::<usize>().unwrap_or(0))
-                            })
-                            .unwrap_or(0);
-                        if body.len() >= length || read == 0 {
-                            break body.to_owned();
-                        }
-                    }
-                };
+                let (_, body) = read_request(&mut stream);
                 seen.lock()
                     .unwrap()
                     .push(serde_json::from_str(&body).unwrap());
@@ -1400,7 +1411,7 @@ mod tests {
     /// bytes and for any other display with the host's reason, keeping each
     /// path and body it was asked with.
     fn scripted_still_window() -> (String, Asked) {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -1408,27 +1419,8 @@ mod tests {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
-                let mut raw = Vec::new();
-                let mut chunk = [0_u8; 1024];
-                let (path, body) = loop {
-                    let read = stream.read(&mut chunk).unwrap_or(0);
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .map(|n| n.trim().parse::<usize>().unwrap_or(0))
-                            })
-                            .unwrap_or(0);
-                        if body.len() >= length || read == 0 {
-                            let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
-                            break (path, body.to_owned());
-                        }
-                    }
-                };
+                let (head, body) = read_request(&mut stream);
+                let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
                 let body: Value = serde_json::from_str(&body).unwrap();
                 let (kind, bytes) = if body["display_id"] == "browser-a" {
                     ("application/octet-stream", b"\xff\xd8\xffjpeg".to_vec())
@@ -1936,14 +1928,12 @@ mod tests {
         let token = "a".repeat(40);
         let expected_auth = format!("authorization: bearer {token}");
         let server = std::thread::spawn(move || {
-            use std::io::{Read, Write};
+            use std::io::Write;
             let answer = |status: &str, body: &str| {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 4096];
-                let n = stream.read(&mut buf).unwrap();
-                let text = String::from_utf8_lossy(&buf[..n]).to_lowercase();
-                assert!(text.starts_with("post /echo http/1.1"), "{text}");
-                assert!(text.contains(&expected_auth), "{text}");
+                let head = read_request(&mut stream).0.to_lowercase();
+                assert!(head.starts_with("post /echo http/1.1"), "{head}");
+                assert!(head.contains(&expected_auth), "{head}");
                 let response = format!(
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
