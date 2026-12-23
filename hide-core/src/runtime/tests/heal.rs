@@ -1275,7 +1275,11 @@ fn news_an_older_build_left_goes_with_the_agent_that_ended_meanwhile() {
     core.stop();
     change_ledger(&state, |ledger| {
         assert!(ledger.owed_notices.news.contains_key("agent-9"));
-        ledger.agents[0].ended = true;
+        let receiver = ledger
+            .agents
+            .iter_mut()
+            .find(|record| record.id == "agent-9");
+        receiver.expect("the receiver").ended = true;
     });
 
     let core = Core::start(&state);
