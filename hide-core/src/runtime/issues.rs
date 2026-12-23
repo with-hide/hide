@@ -16,6 +16,7 @@ struct IssueDetailRead {
     after: Option<String>,
 }
 use crate::issues::{ISSUE_LIMIT, IssueCandidate, IssueLinkSnapshot, IssueReference};
+use crate::recover::Resident;
 
 pub(super) struct UnconfirmedIssueToken {
     pub value: String,
@@ -1764,37 +1765,37 @@ impl Runtime {
             return;
         }
         self.local_issues_save_active = true;
-        let spawned = thread::Builder::new()
-            .name("hide-local-issues-save".into())
-            .spawn(move || {
-                let Some(runtime) = context.runtime.upgrade() else {
-                    return;
-                };
-                loop {
-                    let store = {
-                        let mut guard = runtime.lock().unwrap_or_else(|error| error.into_inner());
-                        let store = match (&guard.local_issues, guard.local_issues_save_pending) {
-                            (Ok(store), true) => store.clone(),
-                            _ => {
-                                guard.local_issues_save_active = false;
-                                return;
-                            }
-                        };
-                        guard.local_issues_save_pending = false;
-                        store
+        let spawned = Resident::spawn("hide-local-issues-save", move || {
+            let Some(runtime) = context.runtime.upgrade() else {
+                return;
+            };
+            loop {
+                let store = {
+                    let mut guard = runtime.lock().unwrap_or_else(|error| error.into_inner());
+                    let store = match (&guard.local_issues, guard.local_issues_save_pending) {
+                        (Ok(store), true) => store.clone(),
+                        _ => {
+                            guard.local_issues_save_active = false;
+                            return;
+                        }
                     };
-                    if let Err(reason) = crate::local_issues::save(&path, &store) {
-                        runtime
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner())
-                            .push_diagnostic(
-                                "local_issues.save_failed",
-                                format!("Local issues were not saved; they stay for this session: {reason}"),
-                            );
-                        context.notifier.notify();
-                    }
+                    guard.local_issues_save_pending = false;
+                    store
+                };
+                if let Err(reason) = crate::local_issues::save(&path, &store) {
+                    runtime
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .push_diagnostic(
+                            "local_issues.save_failed",
+                            format!(
+                                "Local issues were not saved; they stay for this session: {reason}"
+                            ),
+                        );
+                    context.notifier.notify();
                 }
-            });
+            }
+        });
         if let Err(error) = spawned {
             self.local_issues_save_active = false;
             self.push_diagnostic(

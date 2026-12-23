@@ -1546,6 +1546,20 @@ async fn screen_loop(
                                     let _ = answers.send(answer.to_string()).await;
                                 });
                             }
+                            Ok(ClientAction::GuestClose(event)) => {
+                                // The node's answer is waited for off this
+                                // loop, which keeps the terminals moving.
+                                let guests = Arc::clone(&state.guests);
+                                let answers = device_frames_tx.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    let answer = guest_close_answer(&event, |pane| guests.close_pane(pane))
+                                        .unwrap_or_else(|code| Some(json!({"type":"error","payload":{},"message": code})));
+                                    if let Some(frame) = answer {
+                                        // A window that left has no one to tell.
+                                        let _ = answers.blocking_send(frame.to_string());
+                                    }
+                                });
+                            }
                             Ok(ClientAction::BrowserComment(event)) => {
                                 // A linked node's screen shows pages its own
                                 // machine's window holds, which this daemon's
@@ -3604,6 +3618,9 @@ enum ClientAction {
     /// Something the operator does about pairing (`pairing_*`), which the
     /// daemon's pairing answers for this client alone.
     Pairing(Value),
+    /// A window's close of a guest's pane (`guest_pane_close`), answered
+    /// once the guest's node said how it went.
+    GuestClose(Value),
     /// A `file_list` for a checkout on an SSH device, answered by its helper.
     DeviceListing(Value),
     /// Add a project's question for a machine's node: a folder under its
@@ -4022,14 +4039,7 @@ fn handle_client_text(
         // that may type into it ends it, after its confirm (the `Window`
         // class), and hears whether it did.
         Some("guest_pane_close") => {
-            let answer = guest_close_answer(&event, |pane| state.guests.close_pane(pane))
-                .map_err(str::to_owned)?;
-            return Ok(ClientAction::Replies(
-                answer
-                    .map(|frame| Message::Text(frame.to_string().into()))
-                    .into_iter()
-                    .collect(),
-            ));
+            return Ok(ClientAction::GuestClose(event));
         }
         Some(kind) if kind.starts_with("pairing_") => {
             return Ok(ClientAction::Pairing(event));
@@ -8939,6 +8949,10 @@ mod tests {
     /// address is not the boundary's to judge, and a layout action other than
     /// navigate carries no address.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_file_address_reaches_the_core_only_under_a_checkout() {
         let home = tempfile::tempdir().unwrap();
         let checkout = home.path().join("check out");
@@ -8998,6 +9012,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_page_desk_opens_reaches_the_core_only_for_a_file_under_its_checkout() {
         let home = tempfile::tempdir().unwrap();
         let checkout = home.path().join("check out");
@@ -9140,6 +9158,10 @@ mod tests {
     /// A clone's folder is checked on the `$HOME` line before the core sees
     /// the event, and a `clone_target` question is answered on the same line.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn clone_events_meet_the_home_line() {
         let home = tempfile::tempdir().unwrap();
         let projects = home.path().join("projects");
@@ -9205,6 +9227,10 @@ mod tests {
     /// would be refused for, and the create itself is forwarded as the
     /// canonical path only when the folder is free or a leftover of its own.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_new_project_is_checked_on_the_home_line_before_its_folder_is_made() {
         let home = tempfile::tempdir().unwrap();
         let projects = home.path().join("projects");
@@ -9305,6 +9331,10 @@ mod tests {
     /// when the event carries the operator's confirmation of that path; the
     /// refusal before it says so and reads nothing there.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_folder_outside_home_is_forwarded_only_with_its_confirmation() {
         let home = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();

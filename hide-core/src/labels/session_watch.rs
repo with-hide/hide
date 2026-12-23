@@ -20,10 +20,10 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::node_access::{LinkError, NodeLink};
+use crate::recover::Resident;
 use hide_node_link::protocol::Call;
 use hide_node_link::sessions::SessionWatchReport;
 
@@ -48,13 +48,13 @@ pub(super) enum Told {
 #[derive(Default)]
 pub(super) struct SessionWatches {
     running: Option<Running>,
-    stopping: Vec<JoinHandle<()>>,
+    stopping: Vec<Resident>,
 }
 
 struct Running {
     paths: BTreeSet<String>,
     stop: Arc<AtomicBool>,
-    thread: JoinHandle<()>,
+    thread: Resident,
 }
 
 impl SessionWatches {
@@ -82,14 +82,12 @@ impl SessionWatches {
         }
         let node = node()?;
         let stop = Arc::new(AtomicBool::new(false));
-        let paths = wanted.iter().cloned().collect();
-        let thread = std::thread::Builder::new()
-            .name("hide-core-session-watch".to_owned())
-            .spawn({
-                let stop = Arc::clone(&stop);
-                move || watch(node.as_ref(), paths, &stop, &told)
-            })
-            .map_err(|error| error.to_string())?;
+        let paths: Vec<String> = wanted.iter().cloned().collect();
+        let thread = Resident::spawn("hide-core-session-watch", {
+            let stop = Arc::clone(&stop);
+            move || watch(node.as_ref(), paths.clone(), &stop, &told)
+        })
+        .map_err(|error| error.to_string())?;
         self.running = Some(Running {
             paths: wanted.clone(),
             stop,

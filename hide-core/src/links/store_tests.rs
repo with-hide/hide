@@ -1693,6 +1693,10 @@ fn an_address_a_tool_only_printed_links_nothing_and_a_call_that_named_the_pull_r
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the fixture names POSIX paths, which are not absolute on Windows"
+)]
 fn a_number_named_alone_belongs_to_the_project_whose_folder_the_call_ran_in() {
     let home = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();

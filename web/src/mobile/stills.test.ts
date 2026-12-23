@@ -167,7 +167,7 @@ it("reads a sent picture by its stored name in the same line, as the desktop's r
   expect(await missing).toEqual({ error: new Error("not_found") });
   expect(sentOpens().map(({ sent }) => sent)).toEqual([gone, stored]);
   serveImage(sentOpens()[1]!.request_id, stored, JPEG);
-  expect(await picture).toEqual({ value: { bytes: JPEG, total: JPEG.length } });
+  expect(await picture).toEqual({ value: { bytes: JPEG, total: JPEG.length, mime: "image/jpeg" } });
   online = false;
   const unsent = await settled(phoneSentPictures(stored, null, 1024));
   expect("error" in unsent && unsent.error).toBeInstanceOf(BytesUnsent);

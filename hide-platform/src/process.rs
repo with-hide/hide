@@ -4403,17 +4403,23 @@ mod sys {
             (encoded >> 8) & 0xfff,
             (encoded & 0xff) | ((encoded >> 12) & 0xfff00),
         );
-        // The kernel names the terminal nowhere else; a shell holds it on
-        // its standard streams.
-        for stream in 0..3 {
-            let path = std::path::PathBuf::from(format!("/proc/{pid}/fd/{stream}"));
-            if let Ok(terminal) = open_terminal(&path, |rdev| rdev == device) {
+        // The kernel names the terminal nowhere else, so it is found where
+        // the process holds it: bash, zsh and fish on their standard streams,
+        // csh and tcsh on a descriptor they moved it to, those closed. Each
+        // one is looked at by name first, since opening one that is not the
+        // terminal (a pipe, another device) could be felt at its other end.
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        for held in std::fs::read_dir(format!("/proc/{pid}/fd"))? {
+            let path = held?.path();
+            let is_terminal = std::fs::metadata(&path)
+                .is_ok_and(|held| held.file_type().is_char_device() && held.rdev() == device);
+            if is_terminal && let Ok(terminal) = open_terminal(&path, |rdev| rdev == device) {
                 return input_of(&terminal);
             }
         }
         Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("no standard stream of process {pid} is its terminal"),
+            format!("process {pid} holds its terminal on no descriptor"),
         ))
     }
 

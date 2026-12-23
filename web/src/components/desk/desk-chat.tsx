@@ -1233,14 +1233,30 @@ const raisedAt = (hold: MessageHold | undefined, item: number | undefined) => (h
  */
 function HeldMessage({ hold, post, children }: { hold: MessageHold | undefined; post: QuotedPost | null; children: ReactNode }) {
   const press = useLongPress(hold && post ? () => hold.onHold(post) : null);
+  const raised = post !== null && hold?.item === post.item;
+  const card = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (raised && card.current) hugMine(card.current);
+  }, [raised]);
   if (!hold || !post) return <>{children}</>;
-  const raised = hold.item === post.item;
   return (
     <div {...press} className="relative isolate select-none [-webkit-touch-callout:none] [&_*]:select-none" data-desk-message-hold={post.item} data-desk-message-raised={raised ? "true" : undefined}>
-      {raised ? <span aria-hidden="true" className="absolute inset-y-0 inset-x-sm -z-10 rounded-lg bg-raised shadow-modal" /> : null}
+      {raised ? <span ref={card} aria-hidden="true" className="absolute inset-y-0 inset-x-sm -z-10 rounded-lg bg-raised shadow-modal" data-desk-message-card="true" /> : null}
       {children}
     </div>
   );
+}
+
+/**
+ * The card under a raised message of the operator's own reaches as far left as its bubble and the lines under it do, with the
+ * room it leaves at their right (issue 4200); a bot's message fills the row, and so does its card.
+ */
+function hugMine(card: HTMLElement): void {
+  const parts = [...(card.parentElement?.querySelectorAll("[data-desk-message-mine] > *") ?? [])].map((part) => part.getBoundingClientRect()).filter((part) => part.width > 0);
+  if (parts.length === 0) return;
+  const row = card.getBoundingClientRect();
+  const room = row.right - Math.max(...parts.map((part) => part.right));
+  card.style.left = `${card.offsetLeft + Math.min(...parts.map((part) => part.left)) - room - row.left}px`;
 }
 
 /** A thread's first post as the item it is, for the runs of an automation's thread (`runShow`), which reads items. */

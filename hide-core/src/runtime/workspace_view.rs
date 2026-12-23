@@ -19,6 +19,7 @@ use super::*;
 use crate::model::{
     BrowserAreaScopeRow, BrowserViewInventoryRow, LaneCallSide, WorkspaceViewSnapshot,
 };
+use crate::recover::Resident;
 use crate::view_layout::DisplayKind;
 use crate::workspace_views::Place;
 use crate::workspace_views::{self, Tool, WorkspaceView, WorkspaceViews};
@@ -140,7 +141,7 @@ pub(super) struct WorkspaceViewStore {
     frozen: bool,
     save_pending: bool,
     save_active: bool,
-    save_worker: Option<thread::JoinHandle<()>>,
+    save_worker: Option<Resident>,
     /// The card whose data is being read: the tray in front's card tab in
     /// front, as `sync_card_reads` last saw it (PRD lane-desk-pair-view,
     /// conductor decision 3), and whether a press asked it to be read again.
@@ -1672,44 +1673,42 @@ impl Runtime {
             return;
         }
         store.save_active = true;
-        let spawned = thread::Builder::new()
-            .name("hide-workspace-views-save".into())
-            .spawn(move || {
-                let Some(runtime) = context.runtime.upgrade() else {
-                    return;
-                };
-                loop {
-                    let (path, views) = {
-                        let mut guard = runtime.lock().unwrap_or_else(|e| e.into_inner());
-                        let Some(store) = guard.workspace_views.as_mut() else {
-                            return;
-                        };
-                        if !store.save_pending {
-                            store.save_active = false;
-                            return;
-                        }
-                        store.save_pending = false;
-                        (store.path.clone(), store.views.clone())
+        let spawned = Resident::spawn("hide-workspace-views-save", move || {
+            let Some(runtime) = context.runtime.upgrade() else {
+                return;
+            };
+            loop {
+                let (path, views) = {
+                    let mut guard = runtime.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(store) = guard.workspace_views.as_mut() else {
+                        return;
                     };
-                    let result = workspace_views::save(&path, &views);
-                    runtime
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .acknowledge_group_start_save(&views, &result);
-                    runtime
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .acknowledge_pane_move_save(&views, &result);
-                    if let Err(message) = result {
-                        runtime.lock().unwrap_or_else(|e| e.into_inner()).set_error(
-                            "workspace_views.save_failed",
-                            message,
-                            true,
-                        );
-                        context.notifier.notify();
+                    if !store.save_pending {
+                        store.save_active = false;
+                        return;
                     }
+                    store.save_pending = false;
+                    (store.path.clone(), store.views.clone())
+                };
+                let result = workspace_views::save(&path, &views);
+                runtime
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .acknowledge_group_start_save(&views, &result);
+                runtime
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .acknowledge_pane_move_save(&views, &result);
+                if let Err(message) = result {
+                    runtime.lock().unwrap_or_else(|e| e.into_inner()).set_error(
+                        "workspace_views.save_failed",
+                        message,
+                        true,
+                    );
+                    context.notifier.notify();
                 }
-            });
+            }
+        });
         let store = self.workspace_views.as_mut().expect("checked above");
         match spawned {
             // A finished worker's handle is replaced; the one that may still
@@ -1750,7 +1749,7 @@ impl Runtime {
         state
     }
 
-    pub(crate) fn take_workspace_views_save_worker(&mut self) -> Option<thread::JoinHandle<()>> {
+    pub(crate) fn take_workspace_views_save_worker(&mut self) -> Option<Resident> {
         self.workspace_views.as_mut()?.save_worker.take()
     }
 

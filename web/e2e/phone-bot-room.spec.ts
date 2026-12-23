@@ -285,6 +285,36 @@ test("a thread's head shows its Views, mission and pull request, and each opens 
   await expect(page.locator('[data-phone-automation-page="nightly"]')).toBeVisible();
 });
 
+// Issue 4200: only the built page lays the bubble and the card out.
+test("a held message of mine is raised on a card its own size, with the lines under it, and a bot's on its whole row", async ({ page, relay }) => {
+  relay.state.bots = true;
+  relay.state.botRoom = true;
+  relay.state.botTalk = true;
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-bot="hide"] button').tap();
+  const input = await page.context().newCDPSession(page);
+  const raised = async (item: number) => {
+    const row = page.locator(`[data-desk-message-hold="${item}"]`).first();
+    await expect(row).toBeInViewport();
+    const box = (await row.boundingBox())!;
+    await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+    await expect(page.locator("[data-phone-message-sheet]")).toBeVisible();
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const card = (await row.locator("[data-desk-message-card]").boundingBox())!;
+    const parts = await row.locator("[data-desk-message-mine] > *").evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ left, right }) => ({ left, right })));
+    await screenshot(page, `phone-bot-held-${item}`);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-phone-message-sheet]")).toHaveCount(0);
+    return { card, box, parts };
+  };
+  const mine = await raised(28);
+  const [left, right] = [Math.min(...mine.parts.map((part) => part.left)), Math.max(...mine.parts.map((part) => part.right))];
+  expect(mine.parts.length, "the bubble and the lines under it").toBe(2);
+  expect(left - mine.card.x).toBeCloseTo(mine.card.x + mine.card.width - right, 0);
+  const bots = await raised(29);
+  expect(bots.card.width).toBeCloseTo(bots.box.width - 2 * (bots.card.x - bots.box.x), 0);
+});
+
 // Mission-160 (contract B1, B5, B6, B21; drawing 14). The unit tests hold what each page draws and sends; only the built page shows a
 // finger's hold opening the tools with the message raised and in sight over them, the line and the draft under their message, and
 // the conversation coming back at the place it was left.

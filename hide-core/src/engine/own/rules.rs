@@ -7,8 +7,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread::JoinHandle;
 
+use crate::recover::Resident;
 use hide_node_link::holders::{HolderError, PaneHolders, ScreenRules};
 
 #[derive(Default)]
@@ -33,7 +33,7 @@ type Shared = Arc<(Mutex<Pending>, Condvar)>;
 
 pub(super) struct RulesWorker {
     pending: Shared,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<Resident>,
 }
 
 impl RulesWorker {
@@ -47,10 +47,10 @@ impl RulesWorker {
                 .phase = Phase::Ready;
         }
         let waiting = Arc::clone(&pending);
-        let thread = std::thread::Builder::new()
-            .name("hide-own-engine-rules".into())
-            .spawn(move || give_loop(&waiting, holders.as_ref()))
-            .map_err(|error| format!("the screen rules thread could not start: {error}"))?;
+        let thread = Resident::spawn("hide-own-engine-rules", move || {
+            give_loop(&waiting, holders.as_ref());
+        })
+        .map_err(|error| format!("the screen rules thread could not start: {error}"))?;
         Ok(Self {
             pending,
             thread: Some(thread),

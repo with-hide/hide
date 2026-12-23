@@ -713,6 +713,8 @@ fn watch_life(life: &Life, terminals: &NodeTerminals, tap: &tap::TapHub) {
         tap.live(&live);
         if live.is_empty() && after_last_pane {
             record("guest_node.last_pane_ended", json!({}));
+            // The host that closed it answers its window by hearing it gone.
+            tap.flushed(TAP_FLUSH_WITHIN);
             std::process::exit(launch::EXIT_ENDED);
         }
         let idle = live.is_empty() && !linked;

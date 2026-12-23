@@ -137,8 +137,11 @@ it("draws each mission the app holds as its one-line chip in its name's place, i
     const missions = [{ id: "mission-63", title: "결제 흐름 정리" }, { id: "mission-64", title: "설치 정리" }, { id: "mission-65", title: "문서 정리" }, { id: "mission-9", title: "모르는 미션" }];
     const text = "| 미션 | 상태 |\n| --- | --- |\n| @mission(mission-63 결제 흐름 정리) | running |\n\n- 머지 대기: @mission(mission-64 설치 정리)\n\n@mission(mission-65 문서 정리)도 돌고 @mission(mission-9 모르는 미션)은 몰라요.\n\nSecond paragraph names no mission.";
     const host = await render(<DeskReply text={text} missions={missions} onMission={() => {}} />);
-    // The table is drawn once the lazily loaded Markdown language parsed the reply.
-    await act(() => vi.waitFor(() => expect(host.querySelector(".cm-md-table [data-mission-chip]")).not.toBeNull()));
+    // The table and the list below it are drawn as the lazily loaded Markdown language's parse reaches each.
+    await act(() => vi.waitFor(() => {
+      expect(host.querySelector(".cm-md-table [data-mission-chip]")).not.toBeNull();
+      expect(host.querySelector(".cm-md-list-mark")).not.toBeNull();
+    }));
     const chips = [...host.querySelectorAll("[data-mission-chip]")];
     // Each mission is drawn once, on one line where the words name it.
     expect(chips.map((chip) => [chip.getAttribute("data-mission-chip"), chip.getAttribute("data-mission-chip-lines"), chip.closest(".cm-md-table") !== null])).toEqual([
@@ -171,10 +174,9 @@ it("keeps the answer's title in a table cell for a mission the app does not hold
     const known = "@mission(mission-63 결제 흐름 정리)";
     const text = `| 미션 |\n| --- |\n| ${known} |\n| @mission(mission-9 모르는 미션) |\n\n${known} 다음, ${known} 마무리.\n\n\`${known}\` 는 토큰이에요.\n\n\`\`\`\n${known}\n\`\`\``;
     const host = await render(<DeskReply text={text} missions={missions} onMission={() => {}} />);
-    await act(() => vi.waitFor(() => expect(host.querySelector(".cm-md-table [data-mission-chip]")).not.toBeNull()));
-    const chips = [...host.querySelectorAll("[data-mission-chip]")];
     // The table holds one chip, for the mission the app holds; the paragraph naming it twice holds two, each in its place.
-    expect(chips.map((chip) => [chip.getAttribute("data-mission-chip"), chip.getAttribute("data-mission-chip-lines"), chip.closest(".cm-md-table") !== null])).toEqual([["mission-63", "1", true], ["mission-63", "1", false], ["mission-63", "1", false]]);
+    // The parse reaches the table before the code below it, and a token in code is a chip until the parse has read that far.
+    await act(() => vi.waitFor(() => expect([...host.querySelectorAll("[data-mission-chip]")].map((chip) => [chip.getAttribute("data-mission-chip"), chip.getAttribute("data-mission-chip-lines"), chip.closest(".cm-md-table") !== null])).toEqual([["mission-63", "1", true], ["mission-63", "1", false], ["mission-63", "1", false]])));
     expect(host.querySelector(".cm-md-table")?.textContent).toContain("모르는 미션");
     expect(host.querySelector(".cm-md-table")?.textContent).not.toContain("@mission(");
     // Inline code and a code block keep the token as written.

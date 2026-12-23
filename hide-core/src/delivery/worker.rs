@@ -6,13 +6,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, Weak};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
 use crate::handle::ChangeNotifier;
 use crate::model::InterfaceLanguage;
+use crate::recover::{Resident, lock};
 use crate::runtime::Runtime;
 use crate::runtime::delivery::Observation;
 use crate::workspace_control::{Context, Query};
@@ -301,10 +302,7 @@ impl Prepared {
                 &target.actor,
                 || {
                     self.client.runtime.upgrade().is_some_and(|runtime| {
-                        runtime
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .untouched_since_submission(&target.actor)
+                        lock(&runtime).untouched_since_submission(&target.actor)
                     })
                 },
             )
@@ -333,9 +331,7 @@ impl Prepared {
             && (result.is_ok() || !stale_prompt)
             && let Some(runtime) = runtime.upgrade()
         {
-            let mut guard = runtime
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = lock(&runtime);
             hand_over_status(&mut guard, &actor, inbox, tool, &mut result);
         }
         if let Some(after) = self.then {
@@ -397,10 +393,7 @@ impl KeptLetter {
         let letter: ledger::Letter =
             serde_json::from_value(value.clone()).map_err(|_| "invalid_response")?;
         if let Some(runtime) = self.client.runtime.upgrade() {
-            runtime
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .kept_letter_came_back(&letter, &reason);
+            lock(&runtime).kept_letter_came_back(&letter, &reason);
         }
         Ok(value)
     }
@@ -801,7 +794,7 @@ fn read_target(mut group: Vec<WatchWork>) -> Vec<watch::Reading> {
 }
 
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
-fn watch_loop(runtime: Weak<Mutex<Runtime>>, client: Client, stop: Arc<AtomicBool>) {
+fn watch_loop(runtime: &Weak<Mutex<Runtime>>, client: &Client, stop: &AtomicBool) {
     let mut next = Instant::now();
     let mut failure_logs = std::collections::HashMap::<String, Instant>::new();
     let mut rejection_logs = std::collections::HashMap::<String, Instant>::new();
@@ -813,10 +806,7 @@ fn watch_loop(runtime: Weak<Mutex<Runtime>>, client: Client, stop: Arc<AtomicBoo
         }
         let started = Instant::now();
         let work = match runtime.upgrade() {
-            Some(runtime) => match runtime.lock() {
-                Ok(mut guard) => guard.delivery_watch_work(),
-                Err(_) => break,
-            },
+            Some(runtime) => lock(&runtime).delivery_watch_work(),
             None => break,
         };
         let active: std::collections::HashSet<_> =
@@ -915,8 +905,8 @@ fn watch_loop(runtime: Weak<Mutex<Runtime>>, client: Client, stop: Arc<AtomicBoo
 
 pub(crate) struct Worker {
     stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-    producers: Vec<JoinHandle<()>>,
+    thread: Option<Resident>,
+    producers: Vec<Resident>,
 }
 
 impl Worker {
@@ -931,18 +921,20 @@ impl Worker {
         let bell_runtime = runtime.clone();
         let bell_client = client.clone();
         let bell_stop = Arc::clone(&worker.stop);
-        let producer = thread::Builder::new()
-            .name("hide-delivery-doorbell".into())
-            .spawn(move || super::doorbell::run(bell_runtime, bell_client, bell_stop))
-            .map_err(|_| "delivery_unavailable".to_owned())?;
+        // Kept over a panic: what it rang and holds decides what rings next.
+        let mut doorbell = super::doorbell::Doorbell::default();
+        let producer = Resident::spawn("hide-delivery-doorbell", move || {
+            super::doorbell::run(&mut doorbell, &bell_runtime, &bell_client, &bell_stop);
+        })
+        .map_err(|_| "delivery_unavailable".to_owned())?;
         worker.producers.push(producer);
         let watch_runtime = runtime;
         let watch_client = client.clone();
         let watch_stop = Arc::clone(&worker.stop);
-        let producer = thread::Builder::new()
-            .name("hide-delivery-watch".into())
-            .spawn(move || watch_loop(watch_runtime, watch_client, watch_stop))
-            .map_err(|_| "delivery_unavailable".to_owned())?;
+        let producer = Resident::spawn("hide-delivery-watch", move || {
+            watch_loop(&watch_runtime, &watch_client, &watch_stop);
+        })
+        .map_err(|_| "delivery_unavailable".to_owned())?;
         worker.producers.push(producer);
         Ok((worker, client))
     }
@@ -966,7 +958,7 @@ impl Worker {
         runtime: Weak<Mutex<Runtime>>,
         notifier: ChangeNotifier,
         path: PathBuf,
-        write: impl FnMut(&mut LedgerStore, &Changes<'_>) -> Result<(), ledger::SaveError>
+        mut write: impl FnMut(&mut LedgerStore, &Changes<'_>) -> Result<(), ledger::SaveError>
         + Send
         + 'static,
     ) -> Result<(Self, Client), String> {
@@ -974,10 +966,19 @@ impl Worker {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let store_runtime = runtime.clone();
-        let thread = thread::Builder::new()
-            .name("hide-delivery-store".into())
-            .spawn(move || run(store_runtime, notifier, path, receiver, stopped, write))
-            .map_err(|_| "delivery_unavailable".to_owned())?;
+        let mut again = false;
+        let thread = Resident::spawn("hide-delivery-store", move || {
+            run(
+                &store_runtime,
+                &notifier,
+                &path,
+                &receiver,
+                &stopped,
+                std::mem::replace(&mut again, true),
+                &mut write,
+            );
+        })
+        .map_err(|_| "delivery_unavailable".to_owned())?;
         let client = Client { requests, runtime };
         let worker = Self {
             stop,
@@ -996,7 +997,7 @@ impl Worker {
         runtime: Weak<Mutex<Runtime>>,
         path: PathBuf,
         effect: Effect,
-        write: impl FnMut(&mut LedgerStore, &Changes<'_>) -> Result<(), ledger::SaveError>
+        mut write: impl FnMut(&mut LedgerStore, &Changes<'_>) -> Result<(), ledger::SaveError>
         + Send
         + 'static,
     ) -> (Self, Receiver<Result<Value, String>>) {
@@ -1005,17 +1006,21 @@ impl Worker {
         requests.send(Request { effect, reply }).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
-        let thread = thread::spawn(move || {
+        let mut again = false;
+        let thread = Resident::spawn("hide-delivery-store", move || {
+            // Held while the store runs, so it ends by its stop.
+            let _requests = &requests;
             run(
-                runtime,
-                ChangeNotifier::noop(),
-                path,
-                receiver,
-                stopped,
-                write,
+                &runtime,
+                &ChangeNotifier::noop(),
+                &path,
+                &receiver,
+                &stopped,
+                std::mem::replace(&mut again, true),
+                &mut write,
             );
-            drop(requests);
-        });
+        })
+        .unwrap();
         (
             Self {
                 stop,
@@ -1407,21 +1412,28 @@ fn apply(
 /// The store thread: applies each batch of requests to the published ledger
 /// and keeps the rows it changed in the file at `path` before it publishes
 /// the result and answers (D-31). `write` keeps them; the core passes the
-/// store's own.
+/// store's own. Run `again` after a panic, it cannot tell what the pass that
+/// panicked kept, so it reads the file first, as after a save in doubt
+/// ([`reread`]).
 fn run(
-    runtime: Weak<Mutex<Runtime>>,
-    notifier: ChangeNotifier,
-    path: PathBuf,
-    requests: Receiver<Request>,
-    stop: Arc<AtomicBool>,
+    runtime: &Weak<Mutex<Runtime>>,
+    notifier: &ChangeNotifier,
+    path: &std::path::Path,
+    requests: &Receiver<Request>,
+    stop: &AtomicBool,
+    again: bool,
     mut write: impl FnMut(&mut LedgerStore, &Changes<'_>) -> Result<(), ledger::SaveError>,
 ) {
     // The file and the ledger it holds, which each write is the difference
     // from: what this thread last kept, never what the runtime shows, so the
     // file follows every write whoever published last. A file that does not
     // open leaves every change refused, as an unwritable one did.
-    let mut store = LedgerStore::open(&path).map(|(store, ledger, _)| (store, Arc::new(ledger)));
-    if let Err(code) = &store {
+    let mut store = if again {
+        Err("ledger_unavailable".to_owned())
+    } else {
+        LedgerStore::open(path).map(|(store, ledger, _)| (store, Arc::new(ledger)))
+    };
+    if let (Err(code), false) = (&store, again) {
         crate::diagnostic!(
             json!({"component":"delivery","kind":"ledger.store_unavailable",
             "code":code})
@@ -1430,7 +1442,10 @@ fn run(
     let mut maintenance_at = 0;
     // The file whose last commit is in doubt, until it was read again
     // ([`reread`]); none while the file is known.
-    let mut unread: Option<Unread> = None;
+    let mut unread = again.then(|| Unread {
+        again_at: 0,
+        why: "store_panicked".to_owned(),
+    });
     // The failure the log last told, until a change is saved: a disk that
     // stays full fails the same upkeep every pass, and is told once.
     let mut told: Option<Value> = None;
@@ -1457,14 +1472,13 @@ fn run(
             break;
         };
         if let Some(earlier) = unread.take_if(|unread| now() >= unread.again_at) {
-            unread = reread(&mut store, &path, &runtime, &notifier, Some(earlier));
+            unread = reread(&mut store, path, &runtime, notifier, Some(earlier));
         }
-        let state = runtime
-            .lock()
-            .map_err(|_| "delivery_unavailable".to_owned())
-            .and_then(|guard| {
-                Ok((
-                    guard.delivery_state()?,
+        let state = {
+            let guard = lock(&runtime);
+            guard.delivery_state().map(|state| {
+                (
+                    state,
                     guard.delivery_registrations_gone(),
                     guard.delivery_registration_rebinds(),
                     guard.delivery_successions(),
@@ -1475,8 +1489,9 @@ fn run(
                     guard.delivery_core_machines(),
                     guard.delivery_child_ends(),
                     guard.delivery_turn_checkpoints(),
-                ))
-            });
+                )
+            })
+        };
         let (
             state,
             gone,
@@ -1571,7 +1586,7 @@ fn run(
         let changed = fits.is_some();
         let candidate = Arc::new(candidate);
         let known = told.as_ref().filter(|_| batch.is_empty());
-        let mut saved = match (fits, &mut store) {
+        let saved = match (fits, &mut store) {
             (None, _) => Ok(()),
             (Some(Err(code)), _) => Err(ledger::SaveError::Validation(code)),
             (Some(Ok(())), Err(code)) => Err(ledger::SaveError::Validation(code.clone())),
@@ -1585,7 +1600,7 @@ fn run(
             }
             told = Some(failure);
             if error.uncertain() {
-                unread = reread(&mut store, &path, &runtime, &notifier, None);
+                unread = reread(&mut store, path, &runtime, notifier, None);
             }
         } else if changed {
             told = None;
@@ -1652,20 +1667,9 @@ fn run(
             // The turn cards' letter index is built here, off the runtime
             // lock, from the ledger just saved (`correspondence`).
             let index = Arc::new(super::correspondence::Correspondence::of(&candidate));
-            match runtime.lock() {
-                Ok(mut guard) => {
-                    let published = guard.publish_delivery_indexed(candidate, index, transitions);
-                    drop(guard);
-                    if published {
-                        notifier.notify();
-                    }
-                }
-                Err(_) => {
-                    saved = Err(ledger::SaveError::Validation("delivery_unavailable".into()));
-                    crate::diagnostic!(
-                        json!({"component":"delivery","kind":"ledger.publish_failed"})
-                    );
-                }
+            let published = lock(&runtime).publish_delivery_indexed(candidate, index, transitions);
+            if published {
+                notifier.notify();
             }
         }
         for (request, result) in batch.into_iter().zip(results) {
@@ -1718,7 +1722,7 @@ fn reread(
                 crate::diagnostic!(json!({"component":"delivery","kind":"ledger.unread",
                     "why":why}));
             }
-            runtime.lock().ok()?.invalidate_delivery();
+            lock(runtime).invalidate_delivery();
             let again_at = now().saturating_add(REREAD_MS);
             return Some(Unread { again_at, why });
         }
@@ -1728,10 +1732,7 @@ fn reread(
             "letters":held.letters.len()}));
     }
     let index = Arc::new(super::correspondence::Correspondence::of(&held));
-    let published = runtime
-        .lock()
-        .ok()?
-        .publish_delivery_indexed(held, index, true);
+    let published = lock(runtime).publish_delivery_indexed(held, index, true);
     if published {
         notifier.notify();
     }
@@ -1872,12 +1873,7 @@ impl<'a> BookHolds<'a> {
 impl crate::coordination::Holds for BookHolds<'_> {
     fn held(&self) -> Result<&crate::coordination::Held, String> {
         self.read
-            .get_or_init(|| {
-                self.runtime
-                    .lock()
-                    .map_err(|_| "delivery_unavailable".to_owned())
-                    .and_then(|guard| guard.delivery_held())
-            })
+            .get_or_init(|| lock(self.runtime).delivery_held())
             .as_ref()
             .map_err(Clone::clone)
     }
@@ -1896,65 +1892,63 @@ fn current(
             authority,
             actor,
             mutation,
-        } => runtime
-            .lock()
-            .map_err(|_| "delivery_unavailable".to_owned())
-            .and_then(|guard| {
-                // A mission worker's spawn waits on its device out of the
-                // lock after its admission: a hold or a start gate set on
-                // its node meanwhile stops it here, where its place is
-                // reserved.
-                if let crate::coordination::Mutation::Reserve {
-                    command:
-                        crate::coordination::Command::Spawn {
-                            mission: Some(admission),
-                            intent,
-                            ..
-                        },
-                    ..
-                } = &**mutation
-                    && let Some(refused) = guard.mission_intent_refusal(&admission.mission, intent)
+        } => {
+            let guard = lock(runtime);
+            // A mission worker's spawn waits on its device out of the
+            // lock after its admission: a hold or a start gate set on
+            // its node meanwhile stops it here, where its place is
+            // reserved.
+            if let crate::coordination::Mutation::Reserve {
+                command:
+                    crate::coordination::Command::Spawn {
+                        mission: Some(admission),
+                        intent,
+                        ..
+                    },
+                ..
+            } = &**mutation
+                && let Some(refused) = guard.mission_intent_refusal(&admission.mission, intent)
+            {
+                return Err(refused);
+            }
+            if actor.code_owned() {
+                // Only the core's code-owned callers
+                // hold this authority; neither has a pane to
+                // re-check. A Hide Bot thread that left still ends
+                // its own registration, and the sessions its delete's
+                // `세션도 끝내기` handed it, and nothing else.
+                if !guard.code_owned_authority_current(&authority.caller, actor)
+                    && !guard.desk_left_thread_ends_itself(
+                        &authority.caller,
+                        actor,
+                        mutation,
+                        candidate,
+                    )
+                    && !guard.desk_left_thread_ends_its_session(
+                        &authority.caller,
+                        actor,
+                        mutation,
+                        candidate,
+                    )
                 {
-                    return Err(refused);
-                }
-                if actor.code_owned() {
-                    // Only the core's code-owned callers
-                    // hold this authority; neither has a pane to
-                    // re-check. A Hide Bot thread that left still ends
-                    // its own registration, and the sessions its delete's
-                    // `세션도 끝내기` handed it, and nothing else.
-                    if !guard.code_owned_authority_current(&authority.caller, actor)
-                        && !guard.desk_left_thread_ends_itself(
-                            &authority.caller,
-                            actor,
-                            mutation,
-                            candidate,
-                        )
-                        && !guard.desk_left_thread_ends_its_session(
-                            &authority.caller,
-                            actor,
-                            mutation,
-                            candidate,
-                        )
-                    {
-                        return Err("caller_identity_changed".into());
-                    }
-                    // What another core's agent changes is judged again
-                    // by how its machine stands now (D-72).
-                    if actor.core_address().is_some() {
-                        guard.core_mutation_current(actor, mutation)?;
-                    }
-                    return Ok(());
-                }
-                let context = guard
-                    .workspace_control_query(&actor.device_id, &authority.caller, Query::Info)
-                    .map_err(|_| "caller_context_changed")?
-                    .context;
-                if context != authority.context || !guard.delivery_identity_current(actor) {
                     return Err("caller_identity_changed".into());
                 }
-                Ok(())
-            }),
+                // What another core's agent changes is judged again
+                // by how its machine stands now (D-72).
+                if actor.core_address().is_some() {
+                    guard.core_mutation_current(actor, mutation)?;
+                }
+                return Ok(());
+            }
+            let context = guard
+                .workspace_control_query(&actor.device_id, &authority.caller, Query::Info)
+                .map_err(|_| "caller_context_changed")?
+                .context;
+            if context != authority.context || !guard.delivery_identity_current(actor) {
+                return Err("caller_identity_changed".into());
+            }
+            Ok(())
+        }
         Effect::Command {
             authority,
             actor,
@@ -1973,82 +1967,69 @@ fn current(
                         authority.written.and_then(|written| body.get(..written)).unwrap_or(body), None,
                         |stored| target.as_ref().is_some_and(|target| target.actor.same_identity(stored)),
                         now).is_none());
-            runtime
-                .lock()
-                .map_err(|_| "delivery_unavailable".to_owned())
-                .and_then(|guard| {
-                    if authority.proven == Proven::WhenWritten {
-                        // Only a kept letter is proven so.
-                        if !matches!(command, Command::Send { .. }) {
-                            return Err("caller_identity_changed".into());
-                        }
-                        actor.require_native_identity()?;
-                    } else if actor.code_owned() {
-                        if !guard.code_owned_authority_current(&authority.caller, actor) {
-                            return Err("caller_identity_changed".into());
-                        }
-                        // What another core's agent asks is judged again
-                        // by how its machine stands now (D-72).
-                        if actor.core_address().is_some() {
-                            guard.core_command_current(actor, command)?;
-                        }
-                    } else {
-                        // The caller is the agent's own pane.
-                        let current = guard
-                            .workspace_control_query(
-                                &actor.device_id,
-                                &authority.caller,
-                                Query::Info,
-                            )
-                            .map_err(|_| "caller_context_changed")?
-                            .context;
-                        if current != authority.context {
-                            return Err("caller_context_changed".into());
-                        }
-                        actor.require_native_identity()?;
-                        if !guard.delivery_identity_current(actor) {
-                            return Err("caller_identity_changed".into());
-                        }
-                    }
-                    if target_required {
-                        let target = target.as_ref().ok_or("target_unavailable")?;
-                        if matches!(command, Command::Send { .. } | Command::WatchAssign { .. }) {
-                            target.actor.require_native_identity()?;
-                        }
-                        let current = if target.actor.core_address().is_some() {
-                            // An agent of another core: its machine still
-                            // takes this caller's letter.
-                            matches!(command, Command::Send { .. })
-                                && guard.core_recipient_current(actor, &target.actor, command)
-                        } else if let Some(thread) = target.actor.desk_thread_number() {
-                            // A Hide Bot thread takes letters while it is
-                            // one this machine keeps (D-33): it has no pane
-                            // to observe, so the thread is the identity.
-                            matches!(command, Command::Send { .. })
-                                && guard.desk_thread_recipient_current(thread, &target.actor)
-                        } else if target.actor.code_owned() {
-                            false
-                        } else if matches!(command, Command::Send { .. }) {
-                            // A sleeping recipient takes letters too.
-                            guard.delivery_recipient_current(&target.actor)
-                        } else {
-                            guard.delivery_identity_current(&target.actor)
-                        };
-                        if !current {
-                            return Err("target_identity_changed".into());
-                        }
-                    }
-                    Ok(())
-                })
+            let guard = lock(runtime);
+            if authority.proven == Proven::WhenWritten {
+                // Only a kept letter is proven so.
+                if !matches!(command, Command::Send { .. }) {
+                    return Err("caller_identity_changed".into());
+                }
+                actor.require_native_identity()?;
+            } else if actor.code_owned() {
+                if !guard.code_owned_authority_current(&authority.caller, actor) {
+                    return Err("caller_identity_changed".into());
+                }
+                // What another core's agent asks is judged again
+                // by how its machine stands now (D-72).
+                if actor.core_address().is_some() {
+                    guard.core_command_current(actor, command)?;
+                }
+            } else {
+                // The caller is the agent's own pane.
+                let current = guard
+                    .workspace_control_query(&actor.device_id, &authority.caller, Query::Info)
+                    .map_err(|_| "caller_context_changed")?
+                    .context;
+                if current != authority.context {
+                    return Err("caller_context_changed".into());
+                }
+                actor.require_native_identity()?;
+                if !guard.delivery_identity_current(actor) {
+                    return Err("caller_identity_changed".into());
+                }
+            }
+            if target_required {
+                let target = target.as_ref().ok_or("target_unavailable")?;
+                if matches!(command, Command::Send { .. } | Command::WatchAssign { .. }) {
+                    target.actor.require_native_identity()?;
+                }
+                let current = if target.actor.core_address().is_some() {
+                    // An agent of another core: its machine still
+                    // takes this caller's letter.
+                    matches!(command, Command::Send { .. })
+                        && guard.core_recipient_current(actor, &target.actor, command)
+                } else if let Some(thread) = target.actor.desk_thread_number() {
+                    // A Hide Bot thread takes letters while it is
+                    // one this machine keeps (D-33): it has no pane
+                    // to observe, so the thread is the identity.
+                    matches!(command, Command::Send { .. })
+                        && guard.desk_thread_recipient_current(thread, &target.actor)
+                } else if target.actor.code_owned() {
+                    false
+                } else if matches!(command, Command::Send { .. }) {
+                    // A sleeping recipient takes letters too.
+                    guard.delivery_recipient_current(&target.actor)
+                } else {
+                    guard.delivery_identity_current(&target.actor)
+                };
+                if !current {
+                    return Err("target_identity_changed".into());
+                }
+            }
+            Ok(())
         }
-        Effect::BellAttempt { id, observed, .. } => runtime
-            .lock()
-            .map_err(|_| "delivery_unavailable".to_owned())
-            .and_then(|guard| {
-                guard
-                    .delivery_bell_current(id, observed, None)
-                    .map_err(|_| "doorbell_observation_changed".into())
-            }),
+        Effect::BellAttempt { id, observed, .. } => lock(runtime)
+            .delivery_bell_current(id, observed, None)
+            .map_err(|_| "doorbell_observation_changed".into()),
         _ => Ok(()),
     }
 }
@@ -3079,6 +3060,43 @@ mod tests {
         assert_eq!(state.letters[0].state, ledger::State::Pending);
         submit_send(&client, &actor, &target, "new", "private").unwrap();
         assert_eq!(intents(&store::load(&path).unwrap()), ["pending", "new"]);
+    }
+
+    /// The pass that panics has kept its letter already, so only the file
+    /// knows of it: the store reads it before it takes the next letter.
+    #[test]
+    fn a_store_pass_that_panics_after_its_write_loses_no_letter_and_the_store_goes_on() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, actor, target, path) = fixture(root.path());
+        let mut panicked = false;
+        let (_worker, client) = Worker::store_writing(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+            move |file, changes| {
+                let kept = file.apply(changes);
+                assert!(
+                    !keeps_a_letter(changes) || std::mem::replace(&mut panicked, true),
+                    "planted"
+                );
+                kept
+            },
+        )
+        .unwrap();
+        assert!(submit_send(&client, &actor, &target, "first", "private").is_err());
+        submit_send(&client, &actor, &target, "second", "private").unwrap();
+        let intents = |ledger: &Ledger| {
+            let mut intents: Vec<_> = ledger
+                .letters
+                .iter()
+                .map(|letter| letter.intent.clone())
+                .collect();
+            intents.sort();
+            intents
+        };
+        let published = lock(&runtime).delivery_state().unwrap();
+        assert_eq!(intents(&published), ["first", "second"]);
+        assert_eq!(intents(&store::load(&path).unwrap()), ["first", "second"]);
     }
 
     #[test]

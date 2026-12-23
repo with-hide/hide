@@ -16,7 +16,6 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -25,6 +24,7 @@ use super::jobs::DeskHandle;
 use crate::desk::bots::{BotMemory, DEFAULT_BOT, FolderRefused};
 use crate::latest_file::{DISK_WAIT, Written};
 use crate::model::MemoryAction;
+use crate::recover::Resident;
 
 /// Pictures waiting to be removed, at most; past it the oldest is left
 /// and said in the log, since a picture left among Desk's sent files is
@@ -88,7 +88,7 @@ pub(super) struct BotFiles {
 struct FileWorker {
     places: Option<Arc<Places>>,
     shared: Arc<Shared>,
-    worker: Mutex<Option<JoinHandle<()>>>,
+    worker: Mutex<Option<Resident>>,
 }
 
 impl BotFiles {
@@ -178,10 +178,7 @@ impl FileWorker {
             let _ = finished.join();
         }
         let shared = Arc::clone(&self.shared);
-        match std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || work(&shared, &places, turn))
-        {
+        match Resident::spawn(name, move || work(&shared, &places, turn)) {
             Ok(handle) => {
                 queue.active = true;
                 *worker = Some(handle);
@@ -205,7 +202,7 @@ impl Drop for FileWorker {
         // let go last may be dropped on the worker itself, which then ends
         // on its own.
         if let Some(worker) = worker
-            && worker.thread().id() != std::thread::current().id()
+            && !worker.is_current()
         {
             let _ = worker.join();
         }

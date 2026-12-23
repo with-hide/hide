@@ -22,6 +22,7 @@ use crate::recent_closed::reopen::{
     ReopenIntentStage, export_reopen_layout, pane_ids_with_reopen_marker, reopen_intent_env,
     reopen_intent_marker,
 };
+use crate::recover::{caught, lock};
 use crate::runtime::{LaneStart, PendingPaneFocusControl, Runtime};
 use crate::sidebar::{
     SessionLayoutPanePayload, SessionLayoutPayload, SessionLayoutRect, SessionSnapshotPayload,
@@ -798,36 +799,42 @@ pub(crate) fn confirm_session_launch(
         Instant::now() + Duration::from_secs(10),
     )
     .map_err(|error| {
-        let reason = match &error {
-            crate::node_access::LinkError::Refused(error)
-                if error.code == hide_node_link::ErrorCode::Busy =>
-            {
-                "session_route_in_motion"
-            }
-            crate::node_access::LinkError::Refused(error) => match error
-                .message
-                .strip_prefix("session_checkpoint_invalid:")
-                .unwrap_or(&error.message)
-            {
-                "cursor_launch_root_unsupported"
-                | "cursor_launch_root_ambiguous"
-                | "cursor_launch_environment_invalid"
-                | "cursor_launch_root_unconfirmed"
-                | "cursor_launch_root_changed" => error
-                    .message
-                    .strip_prefix("session_checkpoint_invalid:")
-                    .unwrap_or(&error.message),
-                _ => "session_route_unconfirmed",
-            },
-            _ => "session_route_unconfirmed",
-        };
         crate::diagnostic!(json!({
             "component": "session_route", "kind": "session_route.refused",
-            "agent_kind": kind, "native_session_id": id, "reason": reason,
+            "agent_kind": kind, "native_session_id": id, "reason": route_refusal(&error),
         }));
         "session_route_unconfirmed".to_owned()
     })?;
     check()
+}
+
+/// Why a launch's route proof failed, for the log: the code the node's
+/// reader refused with, or how the call ended without the reader's answer.
+/// Text that is not a code, such as the system's own words for a failed
+/// read, is named by the refusal's kind instead.
+fn route_refusal(error: &crate::node_access::LinkError) -> &str {
+    use crate::node_access::LinkError;
+    match error {
+        LinkError::NotConnected(_) => "node_not_connected",
+        LinkError::Busy => "node_busy",
+        LinkError::Unknown(_) => "node_answer_unknown",
+        LinkError::Refused(refused) if refused.code == hide_node_link::ErrorCode::Busy => {
+            "session_route_in_motion"
+        }
+        LinkError::Refused(refused) => {
+            let code = refused
+                .message
+                .strip_prefix("session_checkpoint_invalid:")
+                .unwrap_or(&refused.message);
+            // Every code a reader refuses with is words joined by `_`, some
+            // with a limit after `:`; a file's or a person's name is not.
+            let coded = code.contains('_')
+                && code
+                    .bytes()
+                    .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b':'));
+            if coded { code } else { refused.code.as_str() }
+        }
+    }
 }
 
 fn fetch_pane_layout(engine: &dyn Engine, pane_id: &str) -> Result<PaneLayoutSnapshot, String> {
@@ -918,17 +925,20 @@ pub(crate) fn spawn_control_lane(first: LaneStart) -> Result<(), String> {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let (changed, next) = match runtime.lock() {
-                    Ok(mut guard) => match finished {
+                // A panic while the result is settled gives up that job alone:
+                // the lane still goes on to the next one.
+                let (changed, next) = caught(|| {
+                    let mut guard = lock(&runtime);
+                    match finished {
                         Finished::Tab(action, result) => {
                             guard.complete_lane_tab(action, result, elapsed_ms)
                         }
                         Finished::PaneFocus(control, result) => {
                             guard.complete_lane_pane_focus(control, result, elapsed_ms)
                         }
-                    },
-                    Err(_) => return,
-                };
+                    }
+                })
+                .unwrap_or_else(|_| (true, lock(&runtime).advance_lane()));
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1002,15 +1012,12 @@ pub fn spawn_pane_control_with_generation(
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let changed = match runtime.lock() {
-                Ok(mut guard) => guard.ingest_pane_control_failure_with_generation(
-                    action,
-                    result,
-                    elapsed_ms,
-                    connection_generation,
-                ),
-                Err(_) => return,
-            };
+            let changed = lock(&runtime).ingest_pane_control_failure_with_generation(
+                action,
+                result,
+                elapsed_ms,
+                connection_generation,
+            );
             drop(runtime);
             if changed {
                 context.notifier.notify();
@@ -1160,17 +1167,14 @@ pub(crate) fn spawn_remote_control_checked(
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let changed = match runtime.lock() {
-                Ok(mut guard) => guard.ingest_remote_control_failure_with_generation(
-                    &target_id,
-                    &request_id,
-                    action,
-                    result,
-                    elapsed_ms,
-                    Some(connection_generation),
-                ),
-                Err(_) => return,
-            };
+            let changed = lock(&runtime).ingest_remote_control_failure_with_generation(
+                &target_id,
+                &request_id,
+                action,
+                result,
+                elapsed_ms,
+                Some(connection_generation),
+            );
             drop(runtime);
             if changed {
                 context.notifier.notify();
@@ -1305,17 +1309,13 @@ pub(crate) fn install(
         engine: own_engine,
         node: Arc::clone(&own_node),
     };
-    if let Ok(mut guard) = runtime.lock() {
-        guard.set_live(context.clone());
-    }
+    lock(runtime).set_live(context.clone());
     match crate::session_sync::spawn(
         crate::session_sync::SessionSyncContext::local(&context, own_node),
         Some(usage_paths),
     ) {
         Ok(handle) => {
-            if let Ok(mut guard) = runtime.lock() {
-                guard.set_republish_waker(handle.republish_waker());
-            }
+            lock(runtime).set_republish_waker(handle.republish_waker());
             Some(handle)
         }
         Err(message) => {
@@ -1324,9 +1324,8 @@ pub(crate) fn install(
                 "kind": "coordinator.spawn_failed",
                 "message": message,
             }));
-            let changed = runtime.lock().ok().is_some_and(|mut guard| {
-                guard.ingest_session(Err(SessionFetchError::Unreachable(message)))
-            });
+            let changed =
+                lock(runtime).ingest_session(Err(SessionFetchError::Unreachable(message)));
             if changed {
                 context.notifier.notify();
             }
@@ -1507,6 +1506,44 @@ mod tests {
 
     use super::*;
     use crate::engine::fake::{FakeEngine, refused, reply};
+
+    /// with-hide/hide#3414: the log named every refusal the same, so what
+    /// refused a wake was lost.
+    #[test]
+    fn a_refused_route_is_logged_by_the_readers_own_code() {
+        use hide_node_link::{ErrorCode, HostError, LinkError};
+        let refused = |code, message: &str| LinkError::Refused(HostError::new(code, message));
+        for (error, reason) in [
+            (
+                refused(ErrorCode::Io, "session_route_owner_changed"),
+                "session_route_owner_changed",
+            ),
+            (
+                refused(
+                    ErrorCode::Io,
+                    "session_checkpoint_invalid:cursor_launch_root_changed",
+                ),
+                "cursor_launch_root_changed",
+            ),
+            // The system's words can hold a path or a name of the person's.
+            (
+                refused(ErrorCode::Io, "session_open: a file: Permission denied"),
+                "io",
+            ),
+            (refused(ErrorCode::NotFound, "notes.md"), "not_found"),
+            (
+                refused(ErrorCode::Busy, "anything"),
+                "session_route_in_motion",
+            ),
+            (LinkError::NotConnected("gone".into()), "node_not_connected"),
+            (
+                LinkError::Unknown("no answer".into()),
+                "node_answer_unknown",
+            ),
+        ] {
+            assert_eq!(route_refusal(&error), reason);
+        }
+    }
 
     #[test]
     fn tab_rename_uses_the_selected_host_and_reports_refusal() {

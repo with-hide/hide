@@ -3,6 +3,7 @@
 // `session_thread_history` and the page the session is still writing in
 // `session_thread`, each on its own revision; the screen draws them as one.
 
+import type { TFunction } from "i18next";
 import { letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type DeskOutput, type DeskSessionRef, type ThreadHidePart, type ThreadLine, type ThreadReadFailure } from "./desk";
 import { missionCounts, missionTurn } from "./missions";
 import { heldBy } from "./components/mission-hold";
@@ -54,6 +55,12 @@ export function threadFound(thread: SessionThreadSection | null, history: Sessio
   if (!thread || !find?.current || find.generation !== thread.generation || find.term === "") return null;
   const { ids } = threadConversation(thread, history);
   const at = `${find.current.record}@${find.current.start}:${find.current.update}`;
+  const id = lineHolding(ids, lines, at);
+  return id === null ? null : { id, term: find.term, at };
+}
+
+/** The line of words that update `at` of `ids` is part of; null while the updates do not hold it. */
+export function lineHolding(ids: readonly string[], lines: readonly ThreadLine[], at: string): string | null {
   const place = ids.indexOf(at);
   if (place < 0) return null;
   const index = new Map(ids.map((id, position) => [lineIdOf(id), position]));
@@ -65,7 +72,7 @@ export function threadFound(thread: SessionThreadSection | null, history: Sessio
     if (first > place) break;
     id = line.id;
   }
-  return id === null ? null : { id, term: find.term, at };
+  return id;
 }
 
 /**
@@ -188,4 +195,18 @@ function fileOfPage(target: string): string | null {
   if (/^file:/iu.test(target)) return fileAddressPath(target);
   if (hasScheme(target)) return null;
   return PATH_START.test(target) || isHtmlFile(target) ? target : null;
+}
+
+/**
+ * What a conversation's find bar counts for `term`: `찾는 중` while the core reads the record, why it stopped short, or
+ * the hit shown of all it found (`+` when the record holds more than was searched); nothing before the term is searched,
+ * nor while the find section is another conversation's (`ours`).
+ */
+export function threadFindCount(find: SessionThreadFindSection | null, ours: (find: SessionThreadFindSection) => boolean, term: string, t: TFunction<"translation">): string {
+  if (!find || !ours(find) || find.term !== term || term.trim() === "") return "";
+  if (find.searching) return t("shell.findSearching");
+  const count = `${find.index}/${find.total}${find.truncated ? "+" : ""}`;
+  if (find.unavailable_reason === "record_changed") return t("shell.findRecordChanged");
+  if (find.unavailable_reason) return `${count} · ${t("shell.findUnavailable")}`;
+  return count;
 }

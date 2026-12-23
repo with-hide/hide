@@ -300,6 +300,7 @@ pub mod phone {
     mod automations;
     mod bot_thread;
     mod bot_threads;
+    mod bot_turns;
     mod bots;
     mod missions;
     mod notices;
@@ -316,6 +317,7 @@ pub mod phone {
         PhoneThreadPage, PhoneThreadQuestion, PhoneThreadStopped, rows_of_wire,
     };
     pub use bot_threads::PhoneThreadsPage;
+    pub use bot_turns::{PhoneBotTurn, PhoneBotTurns};
     pub use bots::{
         PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots, PhoneThreadLine, PhoneThreadRow,
     };
