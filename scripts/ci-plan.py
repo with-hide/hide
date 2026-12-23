@@ -1196,6 +1196,7 @@ NAMED_LANES = (
     ("web/eslint-rules/*", {"checks"}),
     ("web/scripts/check-e2e-test-size.mjs", {"checks"}),
     ("web/scripts/gen-types.mjs", {"checks", "web-e2e"}),
+    ("web/scripts/gen-types.test.mjs", {"checks"}),
     # `vite build` in `checks` and in the web and desktop e2e builds (Linux,
     # Windows, macOS), and its `test` block is vitest's in `checks` and
     # `windows check`.

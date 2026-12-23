@@ -41,6 +41,8 @@ workspace-hack = { version = "0.1", path = "../workspace-hack" }
 [dev-dependencies]
 hide-node = { path = "../hide-node" }
 hex = "=0.4.3"
+# Holds the snapshot types' contract to values serde wrote (src/schema.rs).
+jsonschema = { version = "=0.58.6", default-features = false }
 md5 = "=0.8.1"
 
 [lints.rust]

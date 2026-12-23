@@ -73,7 +73,7 @@ What holds the two sides together is therefore the shell's compiler, and only wh
 
 **The screen's types are generated from the Rust types that are serialized**, one part of the snapshot at a time; [contracts/README.md](../../contracts/README.md#snapshot-types) says which parts are, how one is moved and the commands.
 The core writes `contracts/snapshot-types.schema.json` from its own types (`hide-core/src/schema.rs`), and `web/scripts/gen-types.mjs`, which already made the WebSocket frames' types, writes `web/src/generated/snapshot.ts` from it; nobody edits either file, and `web/src/snapshot.ts` exports the generated names, so nothing that imports them moves.
-Two tests hold the chain, each in a lane that already has what it needs: hide-core's own (a Rust type that changed without the contract fails) and `web/scripts/gen-types.test.mjs` (a contract that changed without the types fails).
+Three tests hold the chain, each in a lane that already has what it needs: hide-core's two (a Rust type that changed without the contract fails, and so does a contract that does not describe a value serde wrote) and `web/scripts/gen-types.test.mjs` (a contract that changed without the types fails).
 
 - schemars 1.x writes the schema, because the screen branches on `null` against a field that is not there and only its serialize contract says which one a field is.
   schemars 0.8 describes what reading would accept, so every `Option` came out as both; about 670 of the model's are always written and about 380 fields can be left out.

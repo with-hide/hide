@@ -16,7 +16,10 @@ pnpm --dir web gen:types
 To move a part:
 
 1. Derive `JsonSchema` on the Rust types the part serializes, with `#[schemars(rename = "...")]` where the name the screen imports is another; two types of one name are refused.
-2. Name the part's outermost types in `snapshot_parts`, and write both files again.
+   A derive describes a derived `Serialize` only: a type that writes itself (`impl Serialize`) or a field with `serialize_with` needs its schema by hand, its own `JsonSchema` or `#[schemars(with = "...")]`.
+   An `Option` that can be left out uses `skip_serializing_if = "Option::is_none"` and no other rule, since the contract says it is never `null`.
+2. Name the part's outermost types in `snapshot_parts`, give a filled value of each in `hide-core/src/schema/written_parts.rs`, and write both files again.
+   `the_contract_describes_what_serde_writes` holds the contract to those values: a field that is written and not described, or described and not written, fails, and so does a type no value holds.
 3. Replace the hand types in `web/src/snapshot.ts` with an export of the generated names, and read every field the two disagree on: the generated one is what is written.
 4. Take the part's enums out of `snapshot-wire-enums.json` and `wire_enum_tests`, but for one `hide-cli.json` names.
 

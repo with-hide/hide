@@ -1604,6 +1604,7 @@ dependencies = [
  "hide-session",
  "hide-shell",
  "jiff",
+ "jsonschema",
  "libc",
  "md5",
  "percent-encoding",
