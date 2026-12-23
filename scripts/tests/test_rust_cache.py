@@ -26,11 +26,12 @@ SAVERS = {
         ('rust.yml', 'build'): ON_MAIN,
         # The Windows build of every member's tests but hide-core's, the most
         # any Windows job builds; hide-core's beside it only restores.
-        # The two share their steps, so both carry the condition.
+        # The two share their steps, so both carry the condition, on the job's own
+        # `PART`, which only one of them sets to `other`.
         ('windows-check.yml', 'build-other'):
-            "${{ github.ref == 'refs/heads/main' && github.job == 'build-other' }}",
+            "${{ github.ref == 'refs/heads/main' && env.PART == 'other' }}",
         ('windows-check.yml', 'build-core'):
-            "${{ github.ref == 'refs/heads/main' && github.job == 'build-other' }}",
+            "${{ github.ref == 'refs/heads/main' && env.PART == 'other' }}",
         # The one macOS build of a desktop e2e lane with shards; the shards
         # build nothing, and a lone shard only restores.
         ('desktop-e2e.yml', 'build'):

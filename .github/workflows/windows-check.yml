@@ -68,7 +68,7 @@ jobs:
       - uses: ./.github/actions/rust-cache
         with:
           set: workspace
-          save: ${{ github.ref == 'refs/heads/main' && github.job == 'build-other' }}
+          save: ${{ github.ref == 'refs/heads/main' && env.PART == 'other' }}
       # hide-vt's Zig inputs and caches, which the vt lane saves.
       - uses: ./.github/actions/vt-cache
         with:
