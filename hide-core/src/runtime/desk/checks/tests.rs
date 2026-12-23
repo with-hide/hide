@@ -1471,6 +1471,43 @@ fn a_thread_that_only_asked_returns_nothing_until_its_answer() {
     assert_eq!(desk.held(), (1, 0));
 }
 
+/// The bot told of a result asks in that thread what the thread's own card
+/// asks already, its card put away or not: it is refused, and the card stands
+/// with its choices and its answer goes back to the thread. A question the bot
+/// put there itself it may ask anew.
+#[test]
+fn a_bot_takes_no_place_of_a_question_its_thread_asks() {
+    for away in [false, true] {
+        let mut desk = Desk::new();
+        let (job, grant) = desk.thread("fix the list, then ask me the day");
+        let card = desk.ask(grant, "Which day?", &["Tuesday", "Friday"]);
+        desk.end(&job, TurnOutcome::Done);
+        let id = format!("desk:{}:{card}", job.thread);
+        if away {
+            desk.fold(&id, "dismissed");
+        }
+        let (told, bot) = desk.told();
+        let refused = Err("desk_ask_stands".into());
+        let again = desk.stands_for(bot, "Tuesday or Friday?", Some(job.thread));
+        assert_eq!(again, refused, "{away}");
+        desk.end_silent(&told);
+        if away {
+            desk.fold(&id, "open");
+        }
+        assert_eq!(desk.ids(), [id.as_str()], "{away}: the thread's own");
+        let press = json!({"thread": job.thread, "text": "Friday", "ask": card, "way": "choice"});
+        let (on, _) = desk.turn(press);
+        assert_eq!(on.thread, job.thread, "{away}: back to who asked");
+        desk.end(&on, TurnOutcome::Done);
+        let (told, bot) = desk.told();
+        let first = desk.ask_in(bot, job.thread, "Which room?");
+        let next = desk.ask_in(bot, job.thread, "Which room, then?");
+        assert_ne!(first, next);
+        desk.end(&told, TurnOutcome::Done);
+        assert_eq!(desk.ids(), [format!("desk:{}:{next}", job.thread)]);
+    }
+}
+
 /// Its agent says as it asks that the turn finished nothing: the words it
 /// writes beside the card are no result, put away or not. The next reply is
 /// one, whatever it says; and a main conversation has no result to say it of.

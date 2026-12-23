@@ -429,6 +429,9 @@ pub fn next_action(code: &str) -> &'static str {
         "desk_ask_full" => {
             "The operator already has as many of your questions as the conversation holds: wait for an answer, or add this one to your reply"
         }
+        "desk_ask_stands" => {
+            "That thread's own question is on the operator's list, and their answer goes back to the bot that asked it. Your question was not put up and nothing is missing: do not ask it, and say nothing of it"
+        }
         "desk_answer_not_bot" => {
             "Only a Hide Bot's main conversation passes the operator's words on with hide thread answer"
         }

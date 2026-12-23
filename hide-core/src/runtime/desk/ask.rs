@@ -206,6 +206,15 @@ impl Runtime {
             return Err("invalid_request".into());
         }
         let (thread, asker) = self.desk_ask_place(seat_thread, named, screen.is_some())?;
+        // Told a thread's result while the thread asks, the room's bot takes
+        // no place of that question: its answer goes back to who asked it.
+        if self.desk.threads.exempt(seat_thread)
+            && let Some(line) = self.desk.threads.line(thread)
+            && !line.is_conversation()
+            && line.ask.as_ref().is_some_and(|ask| ask.by != asker)
+        {
+            return Err("desk_ask_stands".into());
+        }
         if self.desk.threads.retry_full_history(thread) {
             return Err("desk_ask_unsaved".into());
         }

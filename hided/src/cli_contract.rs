@@ -4279,6 +4279,7 @@ pub const COMMANDS: &[Spec] = &[
             "desk_pane_not_own",
             "desk_ask_unsaved",
             "desk_ask_full",
+            "desk_ask_stands",
             "desk_ask_not_waiting",
             "desk_ask_other_device",
             "thread_not_found",
