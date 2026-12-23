@@ -223,7 +223,7 @@ test("a post that starts with a long quote stays inside the conversation's colum
 
 // Doop 16 and 18 (mission-168): my words stand at the right as a bubble no wider than 72% of the conversation, a message
 // past seven lines shows six with 더 보기 and ends unfolded with 접기, measured in the window's own font, its tools float
-// over the bubble with 스레드 열기 first, and the line of a thread started from it hangs from the bubble's right.
+// over the bubble with 답하기 first, and the line of a thread started from it hangs from the bubble's right.
 test("my message is a bubble at the right that folds past seven lines, its tools over it and its thread's line hanging from its right", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1200, height: 900 });
@@ -261,13 +261,13 @@ test("my message is a bubble at the right that folds past seven lines, its tools
     await long.locator("[data-folded-words-toggle='less']").click();
     await expect(fold).toHaveAttribute("data-folded-words", "folded");
 
-    // The last post Hide kept, with its thread: the tools stand over its bubble, 스레드 열기 first, and the line hangs from its right.
+    // The last post Hide kept, with its thread: the tools stand over its bubble, 답하기 first, and the line hangs from its right.
     const first = room.locator("[data-desk-message-mine]").filter({ has: page.locator(`[data-desk-line='${POSTS}']`) });
     await first.scrollIntoViewIfNeeded();
     await first.locator("[data-desk-user-words='mine']").hover();
     const tools = first.locator("[data-desk-post-tools='bubble']");
     await expect(tools).toBeVisible();
-    await expect(tools.locator("[data-desk-post-tool]").first()).toHaveAttribute("data-desk-post-tool", "start");
+    await expect(tools.locator("[data-desk-post-tool]").first()).toHaveAttribute("data-desk-post-tool", "quote");
     const line = first.locator(`[data-desk-line='${POSTS}']`);
     await expect(line).toHaveAttribute("data-desk-line-side", "right");
     // One read of the three, since the conversation moves as the bot answers.

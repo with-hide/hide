@@ -25,7 +25,7 @@ export const HIDE_BOT_TALK_SCENES = [
   { state: "thread", label: "A thread open at the right with its question: its line stands on the selection, the conversation's box stands dimmed with the words written there" },
   { state: "both", label: "The conversation's box with the cursor beside a thread at work, whose box stands whole and dimmed, keeps its own words and stops its turn" },
   { state: "waits", label: "A message waiting behind a thread's turn, and the session the thread started" },
-  { state: "idle", label: "The conversation with no thread open; a message under the pointer offers 스레드 열기" },
+  { state: "idle", label: "The conversation with no thread open; a message under the pointer offers 답하기 first" },
   { state: "start", label: "새 스레드 from a message, not sent yet: the quote, its box, and the dashed line under the message" },
   { state: "sent", label: "The new thread sent: named by Hide AI, its replies, and its line resting" },
   { state: "blocked", label: "A thread whose agent signed out: its box says why and offers Settings, the conversation's box takes the cursor; a stopped line offers 다시 시도, a waiting one 취소" },
