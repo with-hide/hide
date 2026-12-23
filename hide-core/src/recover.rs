@@ -159,10 +159,11 @@ pub(crate) mod tests {
             let _held = lock(runtime);
             panic!("the words a person wrote");
         });
-        assert!(unwound.is_err() && runtime.is_poisoned());
+        assert!(unwound.is_err());
     }
 
-    /// Waits until some thread took the poisoned lock back.
+    /// Waits until some thread took the poisoned lock back, which one that
+    /// runs already may do before this is asked.
     pub(crate) fn wait_for_recovery(runtime: &Mutex<Runtime>, who: &str) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while runtime.is_poisoned() {
@@ -177,6 +178,7 @@ pub(crate) mod tests {
         let runtime = Arc::new(Mutex::new(crate::runtime::tests::runtime()));
         let (core, _) = crate::Core::for_runtime_fixture(Arc::clone(&runtime));
         let ((), records) = capture(|| panic_under(&runtime));
+        assert!(runtime.is_poisoned());
         assert_eq!(records.len(), 1, "{records:?}");
         assert_eq!(records[0]["kind"], "core.panicked");
         assert_eq!(records[0]["times"], 1);
