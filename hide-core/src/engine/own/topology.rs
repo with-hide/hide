@@ -1790,7 +1790,8 @@ impl Topology {
     }
 
     /// Keeps `pane`, whose shell ended, when a restore still owed it its
-    /// agent: the resume was to be typed, or was typed and had not come up.
+    /// agent: the resume was to be typed, was typed and had not come up, or
+    /// had come up and not rested once ([`PaneAgent::resume_missed`]).
     /// The agent stays the pane's saved one, with no holder running it, and is
     /// answered as one that was not resumed. `None` leaves the pane to be
     /// closed: no restore is under way in it, or a close is.
@@ -1807,7 +1808,7 @@ impl Topology {
             session: cut.session.clone(),
             ..PaneAgent::default()
         };
-        let why = "the pane's shell ended before its conversation was resumed";
+        let why = "the pane's shell ended before its restored conversation came to rest";
         let left = NotResumed {
             pane_id: pane.to_owned(),
             agent: saved.kind.clone(),
