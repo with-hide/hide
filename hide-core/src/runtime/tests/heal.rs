@@ -1096,6 +1096,9 @@ fn a_child_its_pane_holds_is_told_not_woken_once_and_back_after_retry() {
         runtime.observe_delivery_laid(&node, &read(true, other), Some("scope"), None);
         assert!(runtime.delivery_registrations_gone().is_empty());
         assert_eq!(life(&runtime), crate::delivery::answer::Runtime::Closed);
+        // What a mission's and a plan's cap leave out, and a mission reads as
+        // no worker, as for an agent closed for Reopen closed.
+        assert!(runtime.closed_registration_ids().contains("agent-1"));
         let told = admit(&mut runtime);
         if other == "w1:p2" {
             assert_eq!(told.len(), 1, "{told:?}");
@@ -1109,6 +1112,7 @@ fn a_child_its_pane_holds_is_told_not_woken_once_and_back_after_retry() {
     heal(&mut runtime, &node, &["w1:p1".to_owned()], 3_000);
     runtime.observe_delivery_laid(&node, &read(false, "w1:p3"), Some("scope"), None);
     assert_eq!(life(&runtime), crate::delivery::answer::Runtime::Running);
+    assert!(runtime.closed_registration_ids().is_empty());
     runtime.hook_after_heal(&node, "w1:p1", true);
     observe(&mut runtime, &child);
     let mut told = admit(&mut runtime);

@@ -339,10 +339,10 @@ pub struct PsAgent {
 
 /// The row's mark as every surface draws it (docs/status-model.md, The
 /// mark), `disconnected` for a row on a device that does not answer,
-/// `closed` for a registration whose pane was closed for Reopen closed,
-/// `background` for a registration whose agent moved its conversation to its
-/// own background session outside its pane, and `ended` for an ended
-/// registration.
+/// `closed` for a registration whose pane was closed for Reopen closed or
+/// waits for Retry with its shell gone, `background` for a registration whose
+/// agent moved its conversation to its own background session outside its
+/// pane, and `ended` for an ended registration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PsState {
