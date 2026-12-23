@@ -1,8 +1,0 @@
-{
-  "hide-core/src/runtime/agents.rs": 1,
-  "hide-core/src/runtime/devices.rs": 1,
-  "hide-core/src/worktree_control.rs": 33,
-  "hide-host/src/label_lock.rs": 1,
-  "hide-node/src/ssh/host.rs": 1,
-  "hide-platform/src/fs/lock.rs": 2
-}
