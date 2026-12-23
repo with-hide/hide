@@ -12,7 +12,7 @@ import { sameParts, takenParts, type SentParts } from "../sentParts";
 import { translate } from "../i18n/translator";
 import { keepAnswered } from "../answeredHere";
 import { answeredElsewhere } from "../components/desk/post-menu";
-import { answeredThread } from "../deskQuote";
+import { answeredThread, type DeskQuote } from "../deskQuote";
 import { startBox, stoppedBox, withStopped, type BotPick, type DeskDraft, type ThreadStart } from "../deskBoxes";
 import { outgoing } from "../deskComposer";
 import type { TalkMoreAnswer } from "../components/desk/bot-talk";
@@ -68,7 +68,7 @@ type Waiting =
   | { kind: "topic" }
   /** `지금 전달`: the thread's page says what became of the message. */
   | { kind: "deliver" }
-  /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4): whether the core took it. */
+  /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4), or `다시 시도` on a thread that stopped: whether the core took it. */
   | { kind: "more"; settle: (answer: TalkMoreAnswer) => void }
   /** ■ on a thread's turn, with the row it had then: a thread that leaves takes its row with it. */
   | { kind: "stop"; thread: number; row: PhoneThreadRow | null }
@@ -245,6 +245,11 @@ export function sendCall(box: BotBox, text: string, intent: string | null, stage
   }
 }
 
+/** `sent` naming the card its box's question has, so of several standing over the box its words answer that one alone. */
+function answering(sent: BotThreadCall, quote: DeskQuote | undefined): BotThreadCall {
+  return quote?.card !== undefined && "send" in sent ? { send: { ...sent.send, ask: quote.card, way: "direct" } } : sent;
+}
+
 /** Whether `text` from `box`, with `files` files, fits one message hided reads (`MAX_FRAME_BYTES`). */
 export function botSendFits(box: BotBox, text: string, files = 0): boolean {
   const stages = Array.from({ length: files }, () => "x".repeat(STAGE_CHARS));
@@ -290,7 +295,8 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
   const to = state.botTalks ? pickedBots(press.draft?.bots, press.text) : [];
   // An answer to another thread's question goes to that thread, from whichever box it was written in.
   const answers = spoken ? null : answeredThread(draft?.quote);
-  const sent = call(id, sendCall(answers === null ? box : { kind: "reply", thread: answers }, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), { kind: "send", from: box, box: key, sent: press, unanswered: kept });
+  const send = answering(sendCall(answers === null ? box : { kind: "reply", thread: answers }, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), spoken ? undefined : draft?.quote);
+  const sent = call(id, send, { kind: "send", from: box, box: key, sent: press, unanswered: kept });
   patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return sent;
 }
@@ -406,6 +412,13 @@ export function startTopic(bot: string): boolean {
 /** `지금 전달` on waiting message `id` of thread `thread`, the desktop's own `deliver` (with-hide/hide issue 4185); refused, it waits as it did. */
 export function deliverFromPhone(thread: number, id: number): boolean {
   return call(requestId(), { deliver: { thread, id } }, { kind: "deliver" });
+}
+
+/** `다시 시도` on thread `thread`, stopped since `since` (`확인할 것`): the core sends its last message again, once however often it is pressed. */
+export function retryFromPhone(thread: number, since: number): Promise<TalkMoreAnswer> {
+  return new Promise((settle) => {
+    if (!call(requestId(), { retry: { thread, since } }, { kind: "more", settle })) settle({ ok: false, code: "offline" });
+  });
 }
 
 /**

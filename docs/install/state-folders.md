@@ -48,6 +48,7 @@ A saved file a start cannot use (damaged, written by a newer build, or locked by
   A locked `core-state.json` stops the daemon's start instead, and the app names the file.
 - A folder with an index (`missions/`, and `desk/threads/` with `desk/bots.json`) stays as it is and is not written in that run, since a new index would drop what the folder still holds.
   A bot list that cannot be read closes the threads with it, whose lines name its bots.
+  A conversation whose own file is gone gets a card back for each question that still waits on its line, however many (`ThreadLine::earlier_asks`, `ThreadLine::settle_ask`); an older Hide keeps the newest of several and closes the rest.
 - The pairing records (`peers/grants.json`, `peers/known.json`) refuse to open, so nothing connects on them and nothing is saved over them.
 
 The daemon's log names the file and where the original is.

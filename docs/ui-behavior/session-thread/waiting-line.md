@@ -65,7 +65,7 @@ A slot Hide has no line for (omp's model, whose own command opens a menu or is s
 
 ## Answering a question from the box
 
-`답하기` stands on each question of the `확인할 것` tray, over a session's box and a Hide Bot thread's, and on a question card at the foot of a bot's conversation, the desktop's and the phone's alike (operator 2026-12-22).
+`답하기` stands on each question of the `확인할 것` tray, over a session's box and a Hide Bot thread's, and as `직접 쓰기` on a question over a bot's main box ([What waits over the main box](../hide-bot/room.md#what-waits-over-the-main-box)), the desktop's and the phone's alike (operator 2026-12-22).
 A press puts the question over the words, `질문에 답하기` with its line in the question colour (`AnswerBand`), gives the box the keyboard and keeps what was written; a thread's box drops its `#n <title>에 답하기` line while the band stands, which says it already (operator 2026-12-22); the question's row or card stays lit, and the band's `✕` or Esc takes it out, the words staying.
 The desktop's band stands inside the box, at its top; the phone's stands over its field, where a quote does.
 The next message answers that question, so an agent that asked several reads which one is meant:
@@ -78,5 +78,5 @@ The next message answers that question, so an agent that asked several reads whi
 
 A question answered where it stands offers no `답하기`: an approval card, a mission's question, a session's question a thread lists (its row opens the session, whose own tray offers it), Hide's own question for using the screen, and an automation's call, whose two answers are Hide's.
 
-`×` puts a question away without answering it, on the tray and on the card at the conversation's foot; its line stays struck through with `되돌리기` while the conversation is drawn, and one being answered leaves the box.
+`×` puts a question away without answering it, on the tray and over a bot's main box; its line stays struck through with `되돌리기` while the conversation is drawn, and one being answered leaves the box.
 From the phone a thread's question goes as `bot_ask_fold`, and a session's as `session_ask_fold`, which names the row and the question while the computer names the session; each is offered only where the computer's hello says it takes it (`ask_fold`, `session_ask_fold`).

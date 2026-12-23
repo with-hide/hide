@@ -150,7 +150,7 @@ impl Runtime {
         if facts.approval {
             return Some(DeskWaitEnd::Approval);
         }
-        if line.ask.as_ref().is_some_and(|ask| !line.folds(ask.item)) {
+        if line.open_ask().is_some() {
             return Some(DeskWaitEnd::Question);
         }
         // A reply placed after the item read through ends it whenever no

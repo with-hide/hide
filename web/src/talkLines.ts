@@ -24,26 +24,14 @@ export type StartedThreads = ReadonlyMap<number, readonly DeskThreadRow[]>;
 /** The row of two with the greater `rev`: a page's copy never takes the place of a newer one the section sent. */
 const newer = (a: DeskThreadRow | undefined, b: DeskThreadRow): DeskThreadRow => (a && a.rev >= b.rev ? a : b);
 
-/**
- * The automation threads the main bot's replies among `items` tell (round-3 decision 13, 정한 것 19): each thread's number
- * with the replies that told a run of it, oldest first. Its line stands under each of them, as under the reply its
- * thread started from, the same thread, never a new one.
- */
-export type ToldThreads = ReadonlyMap<number, readonly number[]>;
+/** The threads whose results the main bot's replies among `items` tell, whose names head those replies (`ResultHead`). */
+export type ToldThreads = ReadonlySet<number>;
 
-export const NO_TOLD: ToldThreads = new Map();
+export const NO_TOLD: ToldThreads = new Set();
 
 export function toldThreads(items: readonly DeskItem[]): ToldThreads {
-  const told = new Map<number, number[]>();
-  for (const item of items) {
-    if (item.kind !== "reply") continue;
-    for (const thread of item.automation_threads ?? []) {
-      const list = told.get(thread);
-      if (list) list.push(item.id);
-      else told.set(thread, [item.id]);
-    }
-  }
-  return told.size === 0 ? NO_TOLD : told;
+  const told = items.flatMap((item) => (item.kind === "reply" ? (item.automation_threads ?? []) : []));
+  return told.length === 0 ? NO_TOLD : new Set(told);
 }
 
 /** `held` with every row of `rows` started from conversation `conversation`, or told by one of its replies (`told`), the newer copy of each. */
@@ -59,21 +47,22 @@ export function withStarted(held: ReadonlyMap<number, DeskThreadRow>, rows: read
   return next ?? held;
 }
 
-export function startedByItem(rows: Iterable<DeskThreadRow>, told: ToldThreads = NO_TOLD, conversation: number | null = null): StartedThreads {
+/** The threads of `rows` started from conversation `conversation`'s messages, by message; every row's own start where none is named. */
+export function startedByItem(rows: Iterable<DeskThreadRow>, conversation: number | null = null): StartedThreads {
   const byItem = new Map<number, DeskThreadRow[]>();
-  const put = (item: number, row: DeskThreadRow) => {
-    const list = byItem.get(item);
-    if (!list) byItem.set(item, [row]);
-    else if (!list.includes(row)) list.push(row);
-  };
   for (const row of rows) {
-    // A told thread started in another conversation, or in none, stands only under the replies that tell it.
-    if (row.origin && (conversation === null || row.origin.conversation === conversation)) put(row.origin.item, row);
-    for (const item of told.get(row.number) ?? []) put(item, row);
+    // A thread whose result is told here may have started in another conversation, or in none: it has no line here.
+    if (!row.origin || (conversation !== null && row.origin.conversation !== conversation)) continue;
+    const list = byItem.get(row.origin.item);
+    if (list) list.push(row);
+    else byItem.set(row.origin.item, [row]);
   }
   for (const list of byItem.values()) list.sort((a, b) => a.at_unix_ms - b.at_unix_ms || a.number - b.number);
   return byItem;
 }
+
+/** The titles of `rows`, by thread, as a result's head names them. */
+export const threadTitles = (rows: Iterable<Pick<DeskThreadRow, "number" | "title">>): ReadonlyMap<number, string> => new Map([...rows].map((row) => [row.number, row.title]));
 
 /** From this many lines under one message on, the finished ones fold into one (contract, drawing 00). */
 export const LINES_FOLD = 4;

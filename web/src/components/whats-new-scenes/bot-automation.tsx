@@ -3,21 +3,22 @@
 // Jeju flight drops below 100,000 won; Hide answers in one line and the automation's card stands under its answer
 // (every hour, until it drops below 100,000 won). Then they ask to be called tomorrow at nine to send the tax papers, and
 // the call's card stands under the next answer. The night passes quietly: the conversation dims, the scene's small clock
-// runs from 23:10 to 09:00, and today's day line comes in. At nine the call rings at the conversation's foot with its own
-// buttons, and Hide tells the fare found, the automation's thread line under its words. The room stands with its panel
+// runs from 23:10 to 09:00, and today's day line comes in. At nine the call rings over the box with its own buttons, and
+// Hide tells the fare found, the automation's thread at the head of its words. The room stands with its panel
 // folded, so the conversation takes the picture's width. Drawn from the room's own parts and words (`DeskChatHead`,
-// `SceneTalk`, `ReplyAutomationCards`, `BottomAskCard`) and the core's shapes, as the practice's automation world stages them (`practice/worlds/automation.ts`); the clock is the
+// `SceneTalk`, `ReplyAutomationCards`, `useChecksTray`) and the core's shapes, as the practice's automation world stages them (`practice/worlds/automation.ts`); the clock is the
 // scene's own, standing for the night passing. The fares and papers are examples, never the operator's.
 
 import { MoonIcon, SunIcon } from "lucide-react";
 import { useMemo } from "react";
-import { bottomAsks, newestCards, replyCards, threadAuto } from "../../autoCard";
+import { newestCards, replyCards, threadAuto } from "../../autoCard";
 import type { DeskItem, ThreadTurnLine } from "../../desk";
 import { nowParts } from "../../deskNow";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
-import type { Automation, AutomationSchedule, DeskBot, DeskThreadAsk, DeskThreadRow } from "../../snapshot";
-import { BottomAskCard, ReplyAutomationCards, type BottomAskPresses } from "../desk/auto-card";
+import type { Automation, AutomationSchedule, DeskBot, DeskCheck, DeskThreadAsk, DeskThreadRow } from "../../snapshot";
+import { ReplyAutomationCards } from "../desk/auto-card";
+import { useChecksTray, type CheckPresses } from "../desk/checks-tray";
 import { DeskChatHead } from "../desk/desk-room";
 import type { AutomationPresses } from "../desk/glance-automations";
 import { ThreadAutos, type ThreadAutoReads } from "../desk/thread-face";
@@ -106,25 +107,25 @@ export function BotAutomationScene({ at }: SceneProps) {
     if (reply?.kind !== "reply") return null;
     return <ReplyAutomationCards cards={replyCards(reply, automations, TALK, newest)} zone={undefined} presses={NO_PRESSES} onRegister={null} onEditDraft={null} />;
   }, [talk.items, automations, newest]);
-  const asks = useMemo(() => bottomAsks(automations, BOT_ID, t), [automations, t]);
+  const checks = useMemo<DeskCheck[]>(() => automations.flatMap(({ name, thread }) => (thread?.ask ? [{
+    id: `desk:${thread.number}:${thread.ask.item}`, thread: thread.number, title: name, since_unix_ms: thread.ask.at_ms, automation: true, folds: true,
+    what: { kind: "question", question: thread.ask.question, choices: thread.ask.choices ?? [], writes: false },
+  } satisfies DeskCheck] : [])), [automations]);
+  const tray = useChecksTray({ checks, conversation: TALK, folded: false, onToggle: noop, answering: null, presses: NO_CHECK_PRESSES });
   const night = at >= NIGHT && at < MORNING;
   return (
     <div className="relative flex aspect-[2/1] flex-col overflow-hidden bg-background text-foreground" data-whats-new-scene="bot-automation" data-scene-beat={beatOf(at)} aria-hidden inert>
       <style>{SCENE_CSS}{ROOM_CSS}</style>
       {/* The room with its panel folded, so the conversation, its cards and the call at its foot take the picture's width. */}
       <div className="relative flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md">
-        <DeskChatHead bot={told.hide} now={nowParts({ asking: asks.length, reads: 0, active: talk.working ? 1 : 0 })} onUnfold={noop} />
+        <DeskChatHead bot={told.hide} now={nowParts({ asking: checks.length, reads: 0, active: talk.working ? 1 : 0 })} onUnfold={noop} />
         <SceneClock at={at} />
       </div>
       <ThreadAutos.Provider value={reads}>
         {/* Held to the bottom as the room is: a new message comes in under the others, and those past the top move out of view. */}
         <div className={cn("flex min-h-0 flex-1 flex-col justify-end overflow-hidden transition-opacity duration-500", night && "opacity-(--opacity-dimmed)")} data-scene-room={BOT_ID} data-scene-threads={talk.threads.map((one) => one.number).join(",")} data-scene-automations={automations.map((one) => one.id).join(",")}>
           <SceneTalk bot={told.hide} items={talk.items} threads={talk.threads} asks={talk.asks} working={talk.working} held={held} days />
-          {asks.length > 0 ? (
-            <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-sm px-lg pt-md pb-sm" data-desk-talk-foot="true">
-              {asks.map((ask) => <BottomAskCard key={ask.automation.id} ask={ask} zone={undefined} presses={NO_ASK_PRESSES} />)}
-            </div>
-          ) : null}
+          {tray === null ? null : <div className="mx-auto w-full max-w-(--size-editor-measure) shrink-0 px-lg pb-sm"><div className="overflow-hidden rounded-lg border border-warning/50" data-scene-checks={checks.length}>{tray}</div></div>}
         </div>
       </ThreadAutos.Provider>
     </div>
@@ -133,11 +134,12 @@ export function BotAutomationScene({ at }: SceneProps) {
 
 const noop = () => undefined;
 const NO_PRESSES: AutomationPresses = { onAction: noop, onChange: noop, onEditTask: noop, onCompose: noop };
-const NO_ASK_PRESSES: BottomAskPresses = { onAnswer: () => Promise.resolve(false), onResume: noop, onThread: noop };
+const taken = () => Promise.resolve({ ok: true } as const);
+const NO_CHECK_PRESSES: CheckPresses = { onAnswer: taken, onWrite: noop, onOpen: noop, onMission: noop, onRetry: taken, onResume: noop, onMore: taken };
 /** A message, a card and a thread's line rise in as they come; the call pops in. */
 const ROOM_CSS = `[data-whats-new-scene="bot-automation"] :is([data-scroll-anchor], [data-desk-line], [data-auto-reply-cards]) { animation: wns-rise 0.4s cubic-bezier(0.2, 1, 0.3, 1) both; }
-[data-whats-new-scene="bot-automation"] [data-auto-bottom-ask] { animation: wns-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
-@media (prefers-reduced-motion: reduce) { [data-whats-new-scene="bot-automation"] :is([data-scroll-anchor], [data-desk-line], [data-auto-reply-cards], [data-auto-bottom-ask]) { animation: none; } }`;
+[data-whats-new-scene="bot-automation"] [data-scene-checks] { animation: wns-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+@media (prefers-reduced-motion: reduce) { [data-whats-new-scene="bot-automation"] :is([data-scroll-anchor], [data-desk-line], [data-auto-reply-cards], [data-scene-checks]) { animation: none; } }`;
 
 /** The scene's clock at `at`: 23:10 through the evening, then running through the night to 09:00, the moon turning to the sun. */
 function SceneClock({ at }: { at: number }) {

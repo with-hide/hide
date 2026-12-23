@@ -18,7 +18,7 @@ import type { DeskAskWords } from "../ownAsks";
 import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { AgentUsage, LimitCell, UsagePreferences, DeskOutsidePlace, DeskThreadHeadFlags, DeskThreadHit, DeskThreadOpener, DeskThreadSpot, DeskThreadStart } from "../generated/hided-ws";
-import type { DeskStepKind, DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskDeviceBot, DeskLostWork, DeskMention, DeskMissionMention, DeskNotice, DeskOption, DeskOptionKind, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
+import type { DeskStepKind, DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskCheck, DeskDeviceBot, DeskLostWork, DeskMention, DeskMissionMention, DeskNotice, DeskOption, DeskOptionKind, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
@@ -823,6 +823,10 @@ export type PhoneBot = {
   outside_more?: number;
   /** The first sentence of its words, which the box's `@` lists beside its name (PRD bot-to-bot-talk 3); absent for empty words and from an older computer. */
   role?: string;
+  /** What waits on the operator over its main box, the oldest first (`desk_threads.bots[].checks`), no session's pane among it; absent from a computer before it, which the phone makes its list for (`checksOfOlder`). */
+  checks?: DeskCheck[];
+  /** How many more wait, the newest, left out of `checks` for the frame's size. */
+  checks_more?: number;
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
@@ -895,6 +899,8 @@ export type BotThreadCall =
   | { talk_more: { thread: number } }
   /** `지금 전달` on waiting message `id`, one its page says is `deliverable` (with-hide/hide issue 4185). */
   | { deliver: { thread: number; id: number } }
+  /** `다시 시도` on a thread that stopped, by its line of `확인할 것`, to a computer whose bots carry `checks`. */
+  | { retry: { thread: number; since: number } }
   /** ■ on a thread's turn, to a computer whose hello says `bot_stop`; answered with what it gives back (`PhoneThreadStopped`). */
   | { stop: { thread: number } }
   /** The words ■ gave this phone stand in its box, so message `item` may leave the thread; said twice it changes nothing. */

@@ -8,7 +8,7 @@
 use serde_json::{Value, json};
 
 use crate::agent_state::tally::phone::pathless;
-use crate::desk::thread_store::ThreadAsk;
+use crate::desk::thread_store::{ThreadAsk, WAITING_ASKS};
 use crate::links::agent_asks::ThreadQuestion;
 use crate::model::{
     DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenAsk, ScreenConfirm,
@@ -27,6 +27,11 @@ impl Runtime {
         }
         let thread = self.desk_grant_thread(grant)?;
         let line = self.desk.threads.line(thread)?;
+        // A main conversation is told of its own and its threads' with each
+        // message (`desk_with_checks`).
+        if line.is_conversation() {
+            return None;
+        }
         let facts = self.desk_thread_facts_of(thread);
         let question = self.desk_thread_question(line, &facts)?;
         Some(match question.ask {
@@ -60,12 +65,13 @@ impl Runtime {
     /// `hide thread ask`, its sizes already admitted
     /// (`DeskThreadCommand::valid`): only a Hide Bot thread's agent, in the
     /// seat it sits in now, asks; a session it names is one of its own
-    /// (D-34). The thread holds one question: a new one takes the place of
-    /// one still waiting, whose card says so, since the agent asks what it
-    /// needs now. With the answer comes the wait for the index holding the
-    /// question to reach the disk: the agent is told it asked only once it
-    /// did, so a question a stop cut before its index is one the agent
-    /// knows it must ask again (review round 2, S3).
+    /// (D-34). A work thread holds one question: a new one takes the place
+    /// of one still waiting, whose card says so, since the agent asks what
+    /// it needs now. The main conversation's each stand until answered.
+    /// With the answer comes the wait for the index holding the question to
+    /// reach the disk: the agent is told it asked only once it did, so a
+    /// question a stop cut before its index is one the agent knows it must
+    /// ask again (review round 2, S3).
     #[cfg(test)]
     pub(crate) fn desk_thread_ask_command(
         &mut self,
@@ -218,9 +224,9 @@ impl Runtime {
         Ok((json!({"thread": there, "item": id}), written))
     }
 
-    /// Thread `thread`'s question card, placed: the one question that waits
-    /// on its line (`ThreadLine::ask`), a card it replaces saying so. Its
-    /// item, and the wait for the index holding it.
+    /// Thread `thread`'s question card, placed: it waits on the thread's
+    /// line (`ThreadLine::waiting_asks`), a card it takes the place of
+    /// saying so. Its item, and the wait for the index holding it.
     pub(super) fn desk_place_ask(
         &mut self,
         thread: u64,
@@ -230,18 +236,43 @@ impl Runtime {
         screen: Option<(&str, &str)>,
         AskOf { call, by, lost }: AskOf,
     ) -> Result<(u64, Option<crate::latest_file::Written>), String> {
-        // The line keeps the one question that waits (`ThreadLine::ask`);
-        // the card it replaces says so.
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found".into());
         };
-        let waiting = line.ask.take();
+        // A work thread keeps one question, whose card says it was replaced;
+        // the main conversation's requests are apart, so each of its stands,
+        // up to [`WAITING_ASKS`].
+        let waiting = if line.is_conversation() {
+            // Asked again word for word while it waits (its agent missed the
+            // answer to the command) it is the same question.
+            let pane = session.as_ref().map(|session| session.pane_id.as_str());
+            let again = line.open_asks().find(|ask| {
+                screen.is_none()
+                    && ask.screen.is_none()
+                    && (&ask.question, &ask.call, &ask.by) == (&question.to_owned(), &call, &by)
+                    && ask.pane() == pane
+                    && ask
+                        .choices
+                        .iter()
+                        .eq(choices.iter().map(|choice| choice.trim()))
+            });
+            if let Some(item) = again.map(|ask| ask.item) {
+                return Ok((item, self.desk.threads.changed_written(thread)));
+            }
+            if line.waiting_asks().count() < WAITING_ASKS {
+                None
+            } else {
+                let away = line.waiting_asks().find(|ask| line.folds(ask.item));
+                let away = away.map(|ask| ask.item).ok_or("desk_ask_full")?;
+                line.take_ask(body, away)
+            }
+        } else {
+            let one = line.ask.as_ref().map(|ask| ask.item);
+            one.and_then(|item| line.drop_ask(item))
+        };
         // A screen question the new one takes the place of is answered no
         // (the agent asks something else first), so its step never runs.
         let replaced_screen = waiting.as_ref().and_then(|waiting| waiting.screen.clone());
-        if let Some(waiting) = &waiting {
-            line.unfold(waiting.item);
-        }
         if let Some(waiting) = &waiting
             && let Some(DeskItem::Ask { replaced, .. }) = body
                 .conversation
@@ -267,12 +298,14 @@ impl Runtime {
             bot: by.clone(),
             lost,
         };
-        line.ask = ThreadAsk::of(&card).map(|ask| ThreadAsk {
-            screen_host: screen.map(|(_, host)| host.to_owned()),
-            call,
-            by,
-            ..ask
-        });
+        if let Some(ask) = ThreadAsk::of(&card) {
+            line.hold_ask(ThreadAsk {
+                screen_host: screen.map(|(_, host)| host.to_owned()),
+                call,
+                by,
+                ..ask
+            });
+        }
         body.conversation.push(card);
         self.desk_mark_item(thread, id);
         if let Some(id) = replaced_screen {
@@ -291,24 +324,24 @@ impl Runtime {
         Ok((id, written))
     }
 
-    /// A reply to thread `thread` while its agent asks answers the ask: the
+    /// A reply to thread `thread` answers its waiting question `item`: the
     /// bot line leaves, the card (when the body still holds it) keeps what
     /// was answered, and the reply, queued as `message`, goes to the agent
     /// as the returned words: the question and its session first, from the
     /// line's record, so the agent knows which ask it answers and whom to
-    /// pass it on to. None when no question waits.
+    /// pass it on to. None when that question waits no more.
     pub(super) fn desk_answer_ask(
         &mut self,
         thread: u64,
         text: &str,
         message: u64,
-        (answered_way, on_card): (Option<crate::model::DeskAnswerWay>, bool),
+        (item, answered_way, on_card): (u64, Option<crate::model::DeskAnswerWay>, bool),
         surface: Option<crate::product_analytics::ActiveSurface>,
         author: crate::model::DeskThreadOpener,
     ) -> Option<String> {
         let (line, body) = self.desk.threads.parts_mut(thread)?;
         // Written with the answer, before the index lets the question go.
-        let ask = line.take_ask(body)?;
+        let ask = line.take_ask(body, item)?;
         let bot = line.bot.clone();
         let card = body
             .conversation
@@ -482,7 +515,12 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
-        let Some(ask) = line.take_ask(body) else {
+        let Some(ask) = line
+            .ask
+            .as_ref()
+            .map(|ask| ask.item)
+            .and_then(|item| line.take_ask(body, item))
+        else {
             return;
         };
         if let Some(DeskItem::Ask { answer, .. }) = body
@@ -526,49 +564,37 @@ impl Runtime {
         // a reused process id none of an old one's; only a question asked
         // before `live` was read can go, so a host that registered after
         // keeps its own (review S7).
-        let waiting: Vec<u64> = self
-            .desk
-            .threads
-            .lines()
-            .filter(|line| {
-                line.ask.as_ref().is_some_and(|ask| {
-                    ask.screen.is_some()
-                        && ask.at_ms < before_ms
-                        && !ask
-                            .screen_host
-                            .as_ref()
-                            .is_some_and(|host| live.contains(host))
-                })
-            })
-            .map(|line| line.number)
-            .collect();
-        self.desk_withdraw_screen_lines(&waiting)
+        self.desk_withdraw_screens(|ask| {
+            ask.at_ms < before_ms
+                && !ask
+                    .screen_host
+                    .as_ref()
+                    .is_some_and(|host| live.contains(host))
+        })
     }
 
     /// Takes down screen request `id`'s question while it waits: the
     /// desktop host no longer holds that request (it ended it, or never
     /// heard of it), so an answer could run nothing (review S5, S6).
     pub(crate) fn desk_withdraw_screen_ask(&mut self, id: &str) -> usize {
-        let waiting: Vec<u64> = self
+        self.desk_withdraw_screens(|ask| ask.screen.as_deref() == Some(id))
+    }
+
+    /// Takes down each screen question that waits and `gone` names.
+    fn desk_withdraw_screens(&mut self, gone: impl Fn(&ThreadAsk) -> bool) -> usize {
+        let waiting: Vec<(u64, u64)> = self
             .desk
             .threads
             .lines()
-            .filter(|line| {
-                line.ask
-                    .as_ref()
-                    .is_some_and(|ask| ask.screen.as_deref() == Some(id))
+            .flat_map(|line| {
+                line.waiting_asks()
+                    .filter(|ask| ask.screen.is_some() && gone(ask))
+                    .map(|ask| (line.number, ask.item))
             })
-            .map(|line| line.number)
             .collect();
-        self.desk_withdraw_screen_lines(&waiting)
-    }
-
-    fn desk_withdraw_screen_lines(&mut self, waiting: &[u64]) -> usize {
-        for &thread in waiting {
-            if let Some(line) = self.desk.threads.line_mut(thread)
-                && let Some(ask) = line.ask.take()
-            {
-                line.unfold(ask.item);
+        for &(thread, item) in &waiting {
+            if let Some(line) = self.desk.threads.line_mut(thread) {
+                line.drop_ask(item);
             }
             self.desk.threads.changed(thread);
         }

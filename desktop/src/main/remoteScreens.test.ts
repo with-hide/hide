@@ -240,6 +240,22 @@ describe("a remote screen's socket", () => {
     }
   });
 
+  // Another machine's page comes with its own policy; dropped here, that page
+  // would run under none.
+  it("gives the page the security headers the daemon answered with", async () => {
+    const screens = screensOn(1, { event: vi.fn() }, undefined, undefined, undefined, { daemon: true, window: true });
+    const answered = { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'", "x-content-type-options": "nosniff" };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<p>", { headers: { ...answered, "x-other": "kept out" } })));
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      const response = await pageLoads.get(`hide-remote-${DEVICE}-${KEY}`)!({ url: pageAddress(DEVICE) });
+      expect(Object.fromEntries(response.headers)).toEqual(answered);
+    } finally {
+      vi.unstubAllGlobals();
+      screens.closeAll();
+    }
+  });
+
   it.each(["own", "other", "unpaired", "closed", "evicted"])("adds no failed report when the operator leaves the screen (%s)", async (leaving) => {
     const available = { daemon: true, window: true };
     const screens = screensOn(1, { event: vi.fn() }, undefined, undefined, undefined, available);
