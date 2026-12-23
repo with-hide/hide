@@ -202,6 +202,16 @@ enum CoreCall {
     Files(Value),
 }
 
+/// A send that names no key of its own goes under its request id, which the
+/// phone keeps for a press again: the core may have taken it and refused the
+/// answer for want of a disk (`desk_thread_unsaved`).
+fn keyed(mut call: Call, request_id: &str) -> Call {
+    if let Call::Send(send) = &mut call {
+        send.intent.get_or_insert_with(|| request_id.to_owned());
+    }
+    call
+}
+
 /// What a `bot_thread` asks, judged against the bots the phone was sent:
 /// the core's call, or why it goes no further.
 fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
@@ -341,7 +351,7 @@ pub(super) fn bot_thread(
         .cloned()
         .map(serde_json::from_value::<Call>)
     {
-        Some(Ok(call)) => call,
+        Some(Ok(call)) => keyed(call, &request_id),
         _ => return Some(result(&request_id, Err("invalid_request"))),
     };
     let press = call.press();
@@ -711,6 +721,28 @@ mod tests {
         assert!(sent(json!({"thread": 3, "text": "들려?", "spoken": true})));
         assert!(!sent(json!({"thread": 3, "text": "typed"})));
         assert!(call(json!({"send": {"thread": 3, "text": "x", "spoken": "yes"}})).is_err());
+    }
+
+    /// A reply pressed again under its request id is the one the core may
+    /// have taken, by a key the core knows it by.
+    #[test]
+    fn a_phone_s_send_reaches_the_core_under_a_key() {
+        let key = |send: Value| {
+            let call = keyed(call(json!({ "send": send })).unwrap(), "r7");
+            match core_call(&call, &bots(&["hide"])).unwrap() {
+                CoreCall::Call(call) => match *call {
+                    hide_core::DeskThreadCall::Send(send) => send.intent,
+                    _ => panic!("a send"),
+                },
+                CoreCall::Files(_) => panic!("no files"),
+            }
+        };
+        assert_eq!(
+            key(json!({"thread": 3, "text": "응"})).as_deref(),
+            Some("r7")
+        );
+        let own = json!({"thread": 3, "text": "응", "intent": "k1"});
+        assert_eq!(key(own).as_deref(), Some("k1"));
     }
 
     /// PRD bot-other-device 6: a phone's answer to an approval card reaches

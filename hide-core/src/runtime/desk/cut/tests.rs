@@ -14,7 +14,10 @@ use super::super::tests::{claude_options, opened_in, permission_with, send};
 use super::super::thread_call::tests::{call, started};
 use super::super::worker::Order;
 use crate::desk::AdapterId;
-use crate::model::{DeskApprovalState, DeskItem, DeskRunningWork, DeskThreadAsk, DeskThreadState};
+use crate::model::{
+    DeskAgentState, DeskApprovalState, DeskItem, DeskNotice, DeskRunningWork, DeskThreadAsk,
+    DeskThreadState,
+};
 use crate::runtime::Runtime;
 
 /// This machine's Hide over the files under `root`.
@@ -39,6 +42,19 @@ impl<'a> Hide<'a> {
         let root = self.root;
         drop((self.runtime, self.received));
         Self::start(root)
+    }
+
+    /// The Hide that starts over the files as they are at this moment, copied
+    /// to `to`: what a kill now would leave.
+    fn killed_now(&self, to: &'a Path) -> Self {
+        copy(&self.root.join("state"), &to.join("state"));
+        Self::start(to)
+    }
+
+    /// The look at the agents finds Claude's adapter `state`.
+    fn finds(&mut self, state: DeskAgentState) {
+        let look = vec![(AdapterId::CLAUDE, state, None)];
+        self.runtime.desk_report(Report::Availability(look));
     }
 
     fn says(&mut self, send: Value) -> Result<Value, String> {
@@ -132,6 +148,21 @@ impl<'a> Hide<'a> {
     fn state(&self, thread: u64) -> DeskThreadState {
         let line = self.runtime.desk.threads.line(thread).unwrap();
         super::super::threads::desk_thread_state(line, &self.runtime.desk_thread_facts_of(thread))
+    }
+}
+
+/// Copies folder `from` to `to`; a file its writer moves away meanwhile is
+/// not there to a start either.
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &to);
+        } else if let Err(error) = std::fs::copy(entry.path(), &to) {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+        }
     }
 }
 
@@ -648,4 +679,101 @@ fn a_bot_is_at_work_until_its_turn_and_what_it_left_running_end() {
     assert!(works(), "what it left running goes on");
     hide.report(1, running(json!([])));
     assert!(!works(), "its process rests in its seat");
+}
+
+/// Hide killed the moment it took a message, a new thread's or the main
+/// conversation's own, finds it at the next start: it goes, or the person is
+/// asked about its turn, and it never stands without either.
+#[test]
+fn a_message_hide_took_is_found_by_the_start_after_a_kill_at_that_moment() {
+    for place in [json!({"start": "new"}), json!({"source": "conversation"})] {
+        let (root, copied) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut hide = Hide::start(root.path());
+        let mut send = json!({"bot": "hide", "text": "빌드 돌려 줘", "intent": "one"});
+        send.as_object_mut()
+            .unwrap()
+            .extend(place.as_object().unwrap().clone());
+        let taken = hide.says(send).unwrap();
+        let next = hide.killed_now(copied.path());
+        let thread = taken["thread"].as_u64().unwrap();
+        assert!(
+            next.runtime.desk.threads.line(thread).is_some(),
+            "{place}: its thread"
+        );
+        assert_eq!(next.asks().len() + next.sent().len(), 1, "{place}");
+    }
+}
+
+/// Hide does not say it took a message it could not write. The same message
+/// sent again under its key is that one, saved then, and goes once.
+#[test]
+fn a_message_that_does_not_reach_the_disk_is_refused_and_is_the_same_one_sent_again() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.runtime.desk.threads.test_saved();
+    let state = root.path().join("state");
+    let index = hide_kit::layout::desk_threads_index(&hide_kit::layout::desk_threads_dir(&state));
+    if index.exists() {
+        std::fs::remove_file(&index).unwrap();
+    }
+    // A folder that holds something stands where the index goes.
+    std::fs::create_dir_all(index.join("kept")).unwrap();
+    let send = json!({"bot": "hide", "start": "new", "text": "빌드 돌려 줘", "intent": "one"});
+    let unsaved = Err("desk_thread_unsaved".to_owned());
+    assert_eq!(hide.says(send.clone()), unsaved);
+    assert_eq!(hide.says(send.clone()), unsaved, "asked again");
+
+    std::fs::remove_dir_all(&index).unwrap();
+    let taken = hide.says(send).unwrap();
+    assert_eq!(taken["thread"], 1);
+    assert!(hide.runtime.desk.threads.line(2).is_none(), "one thread");
+    assert_eq!(hide.sent().len(), 1);
+    drop(hide);
+    let hide = Hide::start(root.path());
+    assert!(hide.runtime.desk.threads.line(1).is_some(), "it was saved");
+}
+
+/// The first message fetches its agent's adapter, and a Hide that ends in the
+/// middle fetches it again at its next start: the thread says so in the one
+/// line it says it in without an end of Hide, and one after a fetch that
+/// failed is a line of its own.
+#[test]
+fn a_fetch_cut_with_hide_is_said_once_in_its_thread() {
+    let said = |hide: &mut Hide| {
+        let items = hide.items(1).into_iter();
+        items
+            .filter_map(|item| match item {
+                DeskItem::Notice { notice, .. } => Some(notice),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.finds(DeskAgentState::NotFetched);
+    hide.says(json!({"text": "하나"})).unwrap();
+    assert_eq!(said(&mut hide), [DeskNotice::Preparing]);
+    drop(hide);
+
+    let (mut runtime, received) = super::super::tests::runtime(root.path());
+    runtime.install_desk_store(crate::desk::restore(&root.path().join("state")));
+    let mut hide = Hide {
+        root: root.path(),
+        runtime,
+        received,
+    };
+    hide.finds(DeskAgentState::NotFetched);
+    let fetches = hide.received.try_iter();
+    let fetches = fetches.filter(|order| matches!(order, Order::Install { .. }));
+    assert_eq!(fetches.count(), 1, "it is fetched again");
+    assert_eq!(said(&mut hide), [DeskNotice::Preparing]);
+
+    hide.finds(DeskAgentState::InstallFailed);
+    hide.says(json!({"thread": 1, "text": "둘"})).unwrap();
+    let failed = [
+        DeskNotice::Preparing,
+        DeskNotice::InstallFailed,
+        DeskNotice::Preparing,
+    ];
+    assert_eq!(said(&mut hide), failed);
 }
