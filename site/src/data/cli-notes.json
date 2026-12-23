@@ -202,13 +202,13 @@
     "line": "Forgets a device, and takes Hide's helper off it only if the helper is connected at that moment and no other registered device reaches the same account there; otherwise the helper stays and the reason goes to Hide's diagnostics. Its panes and agents keep running there.",
     "example": "hide device remove mini"
   },
-  "device app show": {
-    "line": "Lists what a Hide app that once ran on a computer left on its account, its hide command and agent hooks, each with where it is, and whether that app's Hide still runs there. It changes nothing. Without a device it is the computer that runs Hide; a paired computer runs its own Hide, so run it there.",
-    "example": "hide device app show studio-pc"
+  "device leftover show": {
+    "line": "Lists what a Hide app that once ran on a computer left on its account, its hide command and agent hooks, each with where it is, whether that app's Hide still runs there and whether the app is still on the machine. It changes nothing. Without a device it is the computer that runs Hide; a paired computer runs its own Hide, so run it there.",
+    "example": "hide device leftover show studio-pc"
   },
-  "device app remove": {
-    "line": "Takes those off, with that app's part of Hide's install record. An entry someone changed by hand and the app's own files stay, and an app opened again puts its pieces back. It is refused while that app's Hide still runs.",
-    "example": "hide device app remove studio-pc"
+  "device leftover remove": {
+    "line": "Takes those off, with that app's part of Hide's install record. A Claude Code or Codex entry whose command someone changed and the app's own files stay, and an app opened again puts its pieces back. It is refused while that app's Hide still runs.",
+    "example": "hide device leftover remove studio-pc"
   },
   "device retry": {
     "line": "Starts a new attempt to connect a device, which may ask the operator; a device that is connected, connecting or waiting on the operator gets no new attempt, and only the machine that runs Hide may ask. With --wait it waits until the device connects, needs the operator, the attempt fails or five minutes pass.",

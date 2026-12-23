@@ -1135,10 +1135,10 @@ pub fn device_need(command: &crate::device_command::DeviceCommand) -> Need {
     match command {
         DeviceCommand::List
         | DeviceCommand::Retry { .. }
-        | DeviceCommand::App { remove: false, .. } => Need::Work,
+        | DeviceCommand::Leftover { remove: false, .. } => Need::Work,
         DeviceCommand::Add { .. }
         | DeviceCommand::Remove { .. }
-        | DeviceCommand::App { remove: true, .. }
+        | DeviceCommand::Leftover { remove: true, .. }
         | DeviceCommand::Rename { .. } => Need::Operator,
     }
 }

@@ -1993,48 +1993,6 @@
             ],
             "type": "object"
         },
-        "device_app": {
-            "properties": {
-                "device_id": {
-                    "type": "object"
-                },
-                "pieces": {
-                    "type": "object"
-                },
-                "running": {
-                    "type": "object"
-                }
-            },
-            "required": [
-                "device_id",
-                "running",
-                "pieces"
-            ],
-            "type": "object"
-        },
-        "device_app_removed": {
-            "properties": {
-                "device_id": {
-                    "type": "object"
-                },
-                "failed": {
-                    "type": "object"
-                },
-                "kept": {
-                    "type": "object"
-                },
-                "removed": {
-                    "type": "object"
-                }
-            },
-            "required": [
-                "device_id",
-                "removed",
-                "kept",
-                "failed"
-            ],
-            "type": "object"
-        },
         "device_changed": {
             "properties": {
                 "device_id": {
@@ -2062,6 +2020,52 @@
                 "host",
                 "name",
                 "phase"
+            ],
+            "type": "object"
+        },
+        "device_leftover": {
+            "properties": {
+                "app_present": {
+                    "type": "object"
+                },
+                "device_id": {
+                    "type": "object"
+                },
+                "pieces": {
+                    "type": "object"
+                },
+                "running": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "device_id",
+                "running",
+                "app_present",
+                "pieces"
+            ],
+            "type": "object"
+        },
+        "device_leftover_removed": {
+            "properties": {
+                "device_id": {
+                    "type": "object"
+                },
+                "failed": {
+                    "type": "object"
+                },
+                "kept": {
+                    "type": "object"
+                },
+                "removed": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "device_id",
+                "removed",
+                "kept",
+                "failed"
             ],
             "type": "object"
         },
@@ -8445,7 +8449,7 @@
         },
         {
             "answers": [
-                "device_app"
+                "device_leftover"
             ],
             "arguments": [
                 {
@@ -8456,7 +8460,7 @@
                     }
                 }
             ],
-            "command": "device app show",
+            "command": "device leftover show",
             "options": [
                 {
                     "name": "--json",
@@ -8477,7 +8481,7 @@
         },
         {
             "answers": [
-                "device_app_removed"
+                "device_leftover_removed"
             ],
             "arguments": [
                 {
@@ -8488,7 +8492,7 @@
                     }
                 }
             ],
-            "command": "device app remove",
+            "command": "device leftover remove",
             "options": [
                 {
                     "name": "--json",
@@ -15483,7 +15487,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:cf32ef7514afde77998694b610b4593b15849be009fc6d0155c000563e9d3d82",
+    "digest": "sha256:36fd27cc5c8f3269a8520f976359116ebe4cf3ea17564cc022db57c3ff18ca84",
     "envelopes": {
         "access": {
             "answer": "value",

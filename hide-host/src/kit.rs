@@ -771,14 +771,15 @@ pub fn remove_installation_hooks(root: &Path, home: &Path) -> Option<hide_kit::R
 /// still runs on this machine ([`runs`]) nothing is taken: its panes' agents
 /// report through those entries.
 fn app_beside(target: &hide_kit::KitTarget, remove: bool) -> HostResult<Value> {
-    let running = hide_kit::app_folders(&target.home)
-        .iter()
-        .any(|folder| runs(folder));
+    let folders = hide_kit::app_folders(&target.home);
+    let running = folders.iter().any(|folder| runs(folder));
+    let hided = format!("hided{}", std::env::consts::EXE_SUFFIX);
     to_value(if remove && !running {
         AppBeside::Removed(hide_kit::remove_app(target))
     } else {
         AppBeside::Left {
             running,
+            present: folders.iter().any(|folder| folder.join(&hided).is_file()),
             pieces: hide_kit::app_pieces(target),
         }
     })
@@ -1332,12 +1333,25 @@ mod tests {
         let kept = hooked();
         running.kill().unwrap();
         running.wait().unwrap();
-        let AppBeside::Left { running, pieces } = refused else {
+        let AppBeside::Left {
+            running,
+            present,
+            pieces,
+        } = refused
+        else {
             panic!("nothing is taken while it runs: {refused:?}");
         };
-        assert!(running && kept);
+        assert!(running && present && kept);
         assert_eq!(pieces.len(), 1, "{pieces:?}");
-        assert!(matches!(ask(false), AppBeside::Left { running: false, .. }));
+        std::fs::remove_file(program("hided")).unwrap();
+        assert!(matches!(
+            ask(false),
+            AppBeside::Left {
+                running: false,
+                present: false,
+                ..
+            }
+        ));
         assert!(hooked(), "reading takes nothing");
 
         assert!(matches!(ask(true), AppBeside::Removed(_)));

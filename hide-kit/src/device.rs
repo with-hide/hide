@@ -244,6 +244,23 @@ pub fn remove_app(target: &KitTarget) -> crate::RemoveReport {
             *outcome = command.clone();
         }
     }
-    crate::apply(target, &crate::Scope::reinstall([crate::ComponentId::Cli]));
+    let own = crate::apply(target, &crate::Scope::reinstall([crate::ComponentId::Cli]));
+    // The account has no `hide` while this installation's could not take the
+    // name the app's had, so the removal says it.
+    if command == crate::RemoveOutcome::Removed
+        && let Some(cli) = own.component(crate::ComponentId::Cli)
+        && cli.state != crate::ComponentState::Installed
+    {
+        let why = cli.reason.as_deref().unwrap_or("no reason was given");
+        for (id, outcome) in &mut report.components {
+            if *id == crate::ComponentId::Cli {
+                *outcome = crate::RemoveOutcome::Failed {
+                    reason: format!(
+                        "the app's hide command came off, but this installation's could not take its place: {why}"
+                    ),
+                };
+            }
+        }
+    }
     report
 }

@@ -1996,7 +1996,7 @@ pub const COMMANDS: &[Spec] = &[
     // Hide that runs without it, left on the account: its command and hooks
     // (with-hide/hide#3848).
     Spec {
-        words: &["device", "app", "show"],
+        words: &["device", "leftover", "show"],
         arguments: &[Arg {
             name: "device",
             value: Key,
@@ -2007,7 +2007,7 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[switch("--json")],
         rest: None,
-        answers: &["device_app"],
+        answers: &["device_leftover"],
         refusals: &[
             "machine_not_permitted",
             "device_unknown",
@@ -2017,7 +2017,7 @@ pub const COMMANDS: &[Spec] = &[
         ],
     },
     Spec {
-        words: &["device", "app", "remove"],
+        words: &["device", "leftover", "remove"],
         arguments: &[Arg {
             name: "device",
             value: Key,
@@ -2028,7 +2028,7 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[switch("--json")],
         rest: None,
-        answers: &["device_app_removed"],
+        answers: &["device_leftover_removed"],
         refusals: &[
             "machine_not_permitted",
             "device_unknown",
@@ -4497,7 +4497,7 @@ pub const COMMANDS: &[Spec] = &[
 ];
 
 /// A topic inside a topic: its next word is the command's verb.
-const SUBTOPICS: &[&[&str]] = &[&["agent", "profile"], &["device", "app"]];
+const SUBTOPICS: &[&[&str]] = &[&["agent", "profile"], &["device", "leftover"]];
 
 /// What each verb of the table means, one line each: a command's verb is
 /// the word after its topic (`SUBTOPICS`). A new verb adds its line here,
@@ -5340,11 +5340,11 @@ fn core_answers() -> Value {
     map.insert("device_added".into(), shape(&["device", "next_action"]));
     map.insert("device_removed".into(), shape(&["device_id"]));
     map.insert(
-        "device_app".into(),
-        shape(&["device_id", "running", "pieces"]),
+        "device_leftover".into(),
+        shape(&["device_id", "running", "app_present", "pieces"]),
     );
     map.insert(
-        "device_app_removed".into(),
+        "device_leftover_removed".into(),
         shape(&["device_id", "removed", "kept", "failed"]),
     );
     map.insert("device_shared".into(), shape(&["link", "expires_unix_ms"]));

@@ -2023,9 +2023,9 @@ impl Core {
         if !check_owner_thread(self, "device.command") {
             return Err("device_unavailable".into());
         }
-        if let crate::device_command::DeviceCommand::App { device_id, remove } = &command {
+        if let crate::device_command::DeviceCommand::Leftover { device_id, remove } = &command {
             return lock_recover(&self.runtime)
-                .device_app_ask(device, device_id.as_deref(), *remove)
+                .device_leftover_ask(device, device_id.as_deref(), *remove)
                 .map(DeviceAnswer::Asked);
         }
         let (answer, retired_syncs) = {

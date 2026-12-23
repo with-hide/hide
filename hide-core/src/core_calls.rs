@@ -403,20 +403,24 @@ pub enum Catalog {
 /// command names.
 pub enum DeviceAnswer {
     Answer(Value),
-    Asked(DeviceAppAsk),
+    Asked(DeviceLeftoverAsk),
 }
 
-/// `hide device app`, asked of the node of the machine it names:
+/// How long [`DeviceLeftoverAsk::run`] waits for the machine's kit; whoever
+/// asks the core waits longer, so its reason arrives.
+pub const DEVICE_LEFTOVER_WAIT: std::time::Duration = crate::kit::KIT_TIMEOUT;
+
+/// `hide device leftover`, asked of the node of the machine it names:
 /// [`Self::run`] asks it off the core's lock, and the node's own lock on the
 /// account's kit orders it with any pass under way there.
-pub struct DeviceAppAsk {
+pub struct DeviceLeftoverAsk {
     pub(crate) node: std::sync::Arc<dyn crate::node_access::NodeLink>,
     pub(crate) device: String,
     pub(crate) cli_dir: String,
     pub(crate) remove: bool,
 }
 
-impl DeviceAppAsk {
+impl DeviceLeftoverAsk {
     /// What the app left there, or what came off, what was left on purpose
     /// and what could not come off, by the kit's piece names; or the
     /// refusal's code.
@@ -432,15 +436,19 @@ impl DeviceAppAsk {
                 cli_dir: self.cli_dir,
                 retirement_projects: Vec::new(),
             },
-            crate::kit::KIT_TIMEOUT,
+            DEVICE_LEFTOVER_WAIT,
         );
         let report = match answer {
             Ok(AppBeside::Left { running, .. }) if self.remove && running => {
                 return Err("device_app_running".into());
             }
-            Ok(AppBeside::Left { running, pieces }) => {
+            Ok(AppBeside::Left {
+                running,
+                present,
+                pieces,
+            }) => {
                 return Ok(serde_json::json!({
-                    "device_id": self.device, "running": running, "pieces": pieces,
+                    "device_id": self.device, "running": running, "app_present": present, "pieces": pieces,
                 }));
             }
             Ok(AppBeside::Removed(report)) => report,

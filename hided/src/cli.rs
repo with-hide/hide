@@ -287,7 +287,7 @@ const ACCESS_GUIDE_POINTER: &str = "For examples and connection limits, see hide
 pub(crate) fn command_usage(topic: &str, verb: Option<&str>) -> Option<String> {
     match (topic, verb) {
         ("agent", Some("profile")) => Some(usage(crate::profile_cli::USAGE)),
-        ("device", Some("app")) => Some(usage(crate::device_cli::APP_USAGE)),
+        ("device", Some("leftover")) => Some(usage(crate::device_cli::LEFTOVER_USAGE)),
         // `workspace` stays the word of a hook's own commands only
         // (`hided/AGENTS.md`, One name per thing); a person who asks for its
         // help is shown the topic it became.

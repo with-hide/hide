@@ -25,9 +25,8 @@ use std::time::{Duration, Instant};
 /// Every verb a person types, which `hide --help` and the agent guide list.
 pub const USAGE: &str = "hide device list [--json]\nhide device share [--json]\nhide device add <link or ssh alias> [--name <name>] [--ssh] [--json]\nhide device allow [--json]\nhide device pause <device> [--outgoing|--incoming|--both] [--json]\nhide device resume <device> [--outgoing|--incoming|--both] [--json]\nhide device remove <device> [--outgoing|--incoming|--both] [--json]\nhide device request <device> [--json]\nhide device update <device> [--json]\nhide device address <device> <ip:port> [--json]\nhide device rename <device> <name> [--json]\nhide device retry <device> [--wait] [--json]\nhide device switch <device> [--install] [--json]";
 
-/// `hide device app …`, a topic inside `device`.
-pub const APP_USAGE: &str =
-    "hide device app show [<device>] [--json]\nhide device app remove [<device>] [--json]";
+/// `hide device leftover …`, a topic inside `device`.
+pub const LEFTOVER_USAGE: &str = "hide device leftover show [<device>] [--json]\nhide device leftover remove [<device>] [--json]";
 
 /// How long `retry --wait` waits for an attempt to connect, reach the
 /// operator's turn or fail: past ssh connecting and a first install of
@@ -304,15 +303,15 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<DeviceCli
                 address: address.clone(),
             }
         }
-        (Some("app"), [act, device @ ..])
+        (Some("leftover"), [act, device @ ..])
             if matches!(act.as_str(), "show" | "remove") && device.len() < 2 =>
         {
-            Verb::Core(DeviceCommand::App {
+            Verb::Core(DeviceCommand::Leftover {
                 device_id: device.first().map(named).transpose()?,
                 remove: act == "remove",
             })
         }
-        (Some("app"), _) => return Err(APP_USAGE.to_owned()),
+        (Some("leftover"), _) => return Err(LEFTOVER_USAGE.to_owned()),
         (Some("retry"), [device]) => Verb::Retry {
             device: named(device)?,
         },
@@ -1463,8 +1462,8 @@ fn draw(command: &DeviceCommand, value: &Value) -> String {
             format!("{device_id} is shown as {} on this machine.\n", name.trim())
         }
         DeviceCommand::Retry { .. } => retried_lines(value),
-        DeviceCommand::App { remove: false, .. } => app_left_lines(value),
-        DeviceCommand::App { remove: true, .. } => app_removed_lines(value),
+        DeviceCommand::Leftover { remove: false, .. } => app_left_lines(value),
+        DeviceCommand::Leftover { remove: true, .. } => app_removed_lines(value),
     }
 }
 
@@ -1489,7 +1488,7 @@ fn app_left_lines(value: &Value) -> String {
     if pieces.is_empty() {
         return NO_APP_LEFT.to_owned();
     }
-    let mut lines = "An older Hide app left these on that account:\n".to_owned();
+    let mut lines = "A Hide app put these on that account:\n".to_owned();
     for piece in pieces {
         lines += &format!(
             "  {}  {}\n",
@@ -1499,13 +1498,15 @@ fn app_left_lines(value: &Value) -> String {
     }
     lines += if value["running"] == true {
         "Its Hide still runs there: nothing is taken off until it stops.\n"
+    } else if value["app_present"] == true {
+        "That app is still on the machine and puts its hooks back when it opens; hide device leftover remove takes them off only for an app that is gone.\n"
     } else {
-        "hide device app remove takes them off; the app's own files stay.\n"
+        "hide device leftover remove takes them off.\n"
     };
     lines
 }
 
-const NO_APP_LEFT: &str = "Nothing of an older Hide app is left there.\n";
+const NO_APP_LEFT: &str = "Nothing of a Hide app is left there.\n";
 
 /// What came off, what stayed on purpose and what could not come off.
 fn app_removed_lines(value: &Value) -> String {
@@ -1801,14 +1802,14 @@ mod tests {
         parse(args.iter())
     }
 
-    /// `app show` and `app remove` name a device, or nothing for the machine
+    /// `leftover show` and `leftover remove` name a device, or nothing for the machine
     /// that runs Hide; the lines say what is there before anything goes,
     /// then what came off, what stayed and what could not.
     #[test]
-    fn device_app_shows_and_removes_on_one_device_or_this_machine() {
+    fn device_leftover_shows_and_removes_on_one_device_or_this_machine() {
         let app = |device_id: Option<&str>, remove| {
             Ok(DeviceCli {
-                verb: Verb::Core(DeviceCommand::App {
+                verb: Verb::Core(DeviceCommand::Leftover {
                     device_id: device_id.map(str::to_owned),
                     remove,
                 }),
@@ -1816,16 +1817,30 @@ mod tests {
                 wait: false,
             })
         };
-        assert_eq!(parse_words(&["app", "show"]), app(None, false));
-        assert_eq!(parse_words(&["app", "remove", "pc"]), app(Some("pc"), true));
-        for wrong in [&["app"][..], &["app", "pc"], &["app", "show", "pc", "mac"]] {
-            assert_eq!(parse_words(wrong), Err(APP_USAGE.to_owned()), "{wrong:?}");
+        assert_eq!(parse_words(&["leftover", "show"]), app(None, false));
+        assert_eq!(
+            parse_words(&["leftover", "remove", "pc"]),
+            app(Some("pc"), true)
+        );
+        for wrong in [
+            &["leftover"][..],
+            &["leftover", "pc"],
+            &["leftover", "show", "pc", "mac"],
+        ] {
+            assert_eq!(
+                parse_words(wrong),
+                Err(LEFTOVER_USAGE.to_owned()),
+                "{wrong:?}"
+            );
         }
-        let left = json!({"device_id": "pc", "running": false,
+        let left = json!({"device_id": "pc", "running": false, "app_present": false,
             "pieces": [{"piece": "claude_code_hook", "location": "/home/me/.claude/settings.json"}]});
         let lines = app_left_lines(&left);
         assert!(lines.contains("claude_code_hook  /home/me/.claude/settings.json"));
-        assert!(lines.contains("hide device app remove"), "{lines}");
+        assert!(lines.contains("hide device leftover remove"), "{lines}");
+        let mut present = left.clone();
+        present["app_present"] = json!(true);
+        assert!(app_left_lines(&present).contains("still on the machine"));
         let lines = app_removed_lines(&json!({
             "device_id": "pc", "removed": ["cli"],
             "kept": [{"piece": "claude_code_hook", "reason": "one was changed by hand"}],

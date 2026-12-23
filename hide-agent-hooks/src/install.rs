@@ -575,10 +575,13 @@ fn posix_command<'a>(
 ) -> String {
     let helper = helper.into();
     let quoted = Syntax::Posix.single_quoted(&helper.display().to_string());
-    format!(
-        "if [ -x {quoted} ]; then exec {quoted} {}; fi",
-        helper_arguments(helper, runtime, event)
-    )
+    posix_guard(&quoted, &helper_arguments(helper, runtime, event))
+}
+
+/// The guard a POSIX entry is: the helper at `quoted` runs with `arguments`
+/// while it is there. [`edited`] knows an entry of Hide's by the same words.
+fn posix_guard(quoted: &str, arguments: &str) -> String {
+    format!("if [ -x {quoted} ]; then exec {quoted} {arguments}; fi")
 }
 
 /// Windows: one PowerShell guard for both runtimes. Codex runs a command in
@@ -635,10 +638,14 @@ fn windows_guard<'a>(
 ) -> String {
     let helper = helper.into();
     let quoted = Syntax::PowerShell.single_quoted(&helper.display().to_string());
+    powershell_guard(&quoted, &helper_arguments(helper, runtime, event))
+}
+
+/// [`posix_guard`] as PowerShell says it.
+fn powershell_guard(quoted: &str, arguments: &str) -> String {
     format!(
-        "if ({}) {{ & {quoted} {} }}",
-        helper_exists(&quoted),
-        helper_arguments(helper, runtime, event)
+        "if ({}) {{ & {quoted} {arguments} }}",
+        helper_exists(quoted)
     )
 }
 
@@ -806,18 +813,17 @@ pub(crate) fn edited(hook: &Value) -> bool {
             return false;
         };
         let quoted = NATIVE.single_quoted(&helper);
-        let (start, end) = if cfg!(windows) {
-            (
-                format!("if ({}) {{ & {quoted} hook ", helper_exists(&quoted)),
-                " }",
-            )
+        // No path or argument holds a NUL, so it marks where the arguments go.
+        let guard = if cfg!(windows) {
+            powershell_guard(&quoted, "\0")
         } else {
-            (
-                format!("if [ -x {quoted} ]; then exec {quoted} hook "),
-                "; fi",
-            )
+            posix_guard(&quoted, "\0")
         };
-        text.strip_prefix(&start)
+        let Some((start, end)) = guard.split_once('\0') else {
+            return false;
+        };
+        text.strip_prefix(start)
+            .and_then(|rest| rest.strip_prefix("hook "))
             .and_then(|rest| rest.strip_suffix(end))
             .is_some_and(|arguments| {
                 arguments
@@ -1815,6 +1821,55 @@ mod tests {
             let removed = remove(runtime, fixture.home(), Some(&name)).unwrap();
             assert!(removed.removed_entries > 0, "{runtime:?}");
             assert_eq!(fixture.read(runtime), before, "{runtime:?}");
+        }
+    }
+
+    /// An installation that leaves an account takes out every entry it wrote
+    /// as this system's guard writes it, a helper whose path the shell quotes
+    /// included, and keeps one whose command someone changed, counted.
+    #[test]
+    fn an_installation_that_leaves_keeps_an_entry_someone_changed() {
+        for runtime in [AgentRuntime::ClaudeCode, AgentRuntime::Codex] {
+            let fixture = Fixture::new("leaves-changed");
+            let helper = fixture
+                .home()
+                .join("it's here")
+                .join(crate::HELPER_BINARY_NAME);
+            fs::create_dir_all(helper.parent().unwrap()).unwrap();
+            fs::write(&helper, "#!/bin/sh\n").unwrap();
+            let state = fixture.home().join("state");
+            let app = crate::route::APP_INSTALL;
+            let target = HookTarget::new(&helper, &state)
+                .unwrap()
+                .of_install(app)
+                .unwrap();
+            let leave = || remove_unedited(runtime, fixture.home(), Some(app), |_| Ok(())).unwrap();
+
+            install(runtime, fixture.home(), target).unwrap();
+            let untouched = leave();
+            assert!(untouched.removed_entries > 1, "{runtime:?}");
+            assert_eq!(untouched.edited_entries, 0, "{runtime:?}");
+
+            install(runtime, fixture.home(), target).unwrap();
+            let mut document = fixture.read(runtime);
+            let entry = &mut document["hooks"]["Stop"][0]["hooks"][0];
+            // Claude Code's entry on Windows names PowerShell and gives it
+            // the guard as an argument; every other is the guard itself.
+            let guard = if entry["args"].is_array() {
+                &mut entry["args"][3]
+            } else {
+                &mut entry["command"]
+            };
+            let changed = format!("echo stopping; {}", guard.as_str().unwrap());
+            *guard = Value::from(changed.clone());
+            fixture.write(runtime, &document.to_string());
+            for removed in [untouched.removed_entries - 1, 0] {
+                let left = leave();
+                assert_eq!(left.removed_entries, removed, "{runtime:?}");
+                assert_eq!(left.edited_entries, 1, "{runtime:?}");
+            }
+            let kept = strings_added(&Value::Null, &fixture.read(runtime));
+            assert!(kept.contains(&changed), "{runtime:?}: {kept:?}");
         }
     }
 

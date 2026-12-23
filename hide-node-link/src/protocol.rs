@@ -1801,10 +1801,12 @@ pub enum KitAction {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "app", rename_all = "snake_case")]
 pub enum AppBeside {
-    /// What it left, and whether its Hide still runs here, while which
-    /// nothing is taken off.
+    /// What it left, whether its Hide still runs here, while which nothing
+    /// is taken off, and whether its programs are still here (`present`): an
+    /// app that is only closed, which puts its hooks back when it opens.
     Left {
         running: bool,
+        present: bool,
         pieces: Vec<hide_kit::AppPiece>,
     },
     Removed(hide_kit::RemoveReport),

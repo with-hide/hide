@@ -37,7 +37,7 @@ pub enum DeviceCommand {
     /// What a desktop app that once ran on the machine left on its account,
     /// its `hide` command and hook entries, taken off with `remove`. `None`
     /// is the machine that runs Hide.
-    App {
+    Leftover {
         device_id: Option<String>,
         remove: bool,
     },
@@ -64,7 +64,7 @@ impl DeviceCommand {
                 ssh_alias, name, ..
             } => valid_value(ssh_alias) && name.as_deref().is_none_or(valid_value),
             Self::Remove { device_id } | Self::Retry { device_id } => valid_value(device_id),
-            Self::App { device_id, .. } => device_id.as_deref().is_none_or(valid_value),
+            Self::Leftover { device_id, .. } => device_id.as_deref().is_none_or(valid_value),
             Self::Rename { device_id, name } => {
                 valid_value(device_id) && device_name(name).is_some()
             }
@@ -150,7 +150,7 @@ pub fn next_action(code: &str) -> &'static str {
             "The Hide that runs there is that app's own; there is no other app to take off"
         }
         "device_keeps_its_own" => {
-            "That machine runs its own Hide: run hide device app show in a terminal there"
+            "That machine runs its own Hide: run hide device leftover show in a terminal there"
         }
         "machine_unavailable" => {
             "Run hide device retry <device> --wait, then run the command again"

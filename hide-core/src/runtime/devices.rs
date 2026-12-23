@@ -1103,16 +1103,16 @@ impl Runtime {
         Ok(true)
     }
 
-    /// Whom `hide device app` asks, for a caller on `caller_device`:
+    /// Whom `hide device leftover` asks, for a caller on `caller_device`:
     /// the node of the connected device `named`, or of the core's own
     /// machine. A paired machine runs its own Hide, whose kit there is its
     /// own to change.
-    pub(crate) fn device_app_ask(
+    pub(crate) fn device_leftover_ask(
         &self,
         caller_device: &str,
         named: Option<&str>,
         remove: bool,
-    ) -> Result<crate::core_calls::DeviceAppAsk, String> {
+    ) -> Result<crate::core_calls::DeviceLeftoverAsk, String> {
         if caller_device != self.node.as_str() {
             return Err("machine_not_permitted".into());
         }
@@ -1121,7 +1121,7 @@ impl Runtime {
             None => self.node.to_string(),
         };
         if device == self.node.as_str() {
-            return Ok(crate::core_calls::DeviceAppAsk {
+            return Ok(crate::core_calls::DeviceLeftoverAsk {
                 node: self.own_node(),
                 device,
                 cli_dir: crate::kit::LOCAL_CLI_DIR.to_owned(),
@@ -1136,7 +1136,7 @@ impl Runtime {
         let (_, node) = self
             .linked_node(&device)
             .map_err(|_| "machine_unavailable")?;
-        Ok(crate::core_calls::DeviceAppAsk {
+        Ok(crate::core_calls::DeviceLeftoverAsk {
             node,
             device,
             cli_dir,
@@ -1244,8 +1244,8 @@ impl Runtime {
                     changed,
                 ))
             }
-            // Asked of the machine off this lock (`Self::device_app_ask`).
-            DeviceCommand::App { .. } => Err("device_unavailable".into()),
+            // Asked of the machine off this lock (`Self::device_leftover_ask`).
+            DeviceCommand::Leftover { .. } => Err("device_unavailable".into()),
             DeviceCommand::Retry { device_id } => {
                 let device_id = self.machine_named(&device_id)?;
                 let registration = self
