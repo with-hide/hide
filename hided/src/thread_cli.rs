@@ -430,7 +430,7 @@ pub fn next_action(code: &str) -> &'static str {
             "The operator already has as many of your questions as the conversation holds: wait for an answer, or add this one to your reply"
         }
         "desk_ask_stands" => {
-            "That thread's own question is on the operator's list, and their answer goes back to the bot that asked it. Your question was not put up and nothing is missing: do not ask it, and say nothing of it"
+            "That thread's own question is on the operator's list already, and their answer goes back to the bot that asked it. Do not ask it again: tell the operator the result alone"
         }
         "desk_answer_not_bot" => {
             "Only a Hide Bot's main conversation passes the operator's words on with hide thread answer"
