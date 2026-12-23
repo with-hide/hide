@@ -267,6 +267,27 @@ fn source_codex_dir(variable: Variable<'_>) -> Result<PathBuf, std::io::ErrorKin
         })
 }
 
+/// The model the configuration of the account `variable` names gives a
+/// session started with none: its `config.toml`'s `model`, or the one of the
+/// `profile` it selects. `None` when it names none or there is no file; an
+/// error when the file cannot be read as Codex's.
+pub(crate) fn configured_model(
+    variable: Variable<'_>,
+) -> Result<Option<String>, std::io::ErrorKind> {
+    let text = match std::fs::read_to_string(source_codex_dir(variable)?.join("config.toml")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.kind()),
+    };
+    let config: toml::Table = text.parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let of = |table: &toml::Table| Some(table.get("model")?.as_str()?.to_owned());
+    let selected = config
+        .get("profile")
+        .and_then(toml::Value::as_str)
+        .and_then(|name| config.get("profiles")?.get(name)?.as_table());
+    Ok(selected.and_then(of).or_else(|| of(&config)))
+}
+
 fn unique_suffix() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

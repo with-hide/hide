@@ -275,7 +275,7 @@ fn grok_login_and_models_come_from_what_grok_models_prints() {
     assert_eq!(backend.availability(), Availability::Ready);
     assert_eq!(
         backend.models(),
-        ModelCatalog::plain(["grok-4.6", "grok-4.5"])
+        ModelCatalog::plain(["grok-4.6", "grok-4.5"]).with_default(Some("grok-4.6"))
     );
 
     let signed_out =
@@ -713,9 +713,8 @@ fn agy_is_ready_from_its_model_list_and_its_usage_is_the_whole_frame() {
     assert_eq!(
         backend.models(),
         ModelCatalog::Offered(vec![Model {
-            id: "gemini-3.8-flash-high".to_owned(),
             label: Some("Gemini 3.8 Flash (High)".to_owned()),
-            runs: None,
+            ..Model::plain("gemini-3.8-flash-high")
         }])
     );
     let text = backend.usage_text(&CancelToken::new()).unwrap();

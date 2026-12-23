@@ -1205,6 +1205,11 @@ it("draws no message for an operator line whose only picture was left out, and t
 });
 
 const operator = (text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
+/**
+ * `count` rows that only take room, for a test of where rows stand: an agent's message draws an editor of its own, several times
+ * what one of the operator's costs.
+ */
+const plain = (count: number, words = "question") => Array.from({ length: count }, (_, index) => ({ ...operator(`${words} ${index}`), messageId: `${words}-${index}` }));
 const shell = (toolCallId: string, command: string, status = "completed") => ({ sessionUpdate: "tool_call", toolCallId, kind: "execute", title: command, status, rawInput: { command } });
 const edit = (toolCallId: string, path: string, oldText: string | null, newText: string, status = "completed") => ({ sessionUpdate: "tool_call", toolCallId, kind: "edit", title: `Edit ${path}`, status, content: [{ type: "diff", path, oldText, newText }] });
 const heldMission = { id: "mission-3", title: "Desk 1차", status: "running", decision: null, conductor: { present: true }, nodes: [{ key: "a", depends_on: [], status: "done", attention: null }, { key: "b", depends_on: [], status: "working", attention: null }] };
@@ -1639,7 +1644,7 @@ it("draws only the rows near the viewport, one long turn's messages each a row o
 it("keeps a turn's unfolded work while its rows leave the viewport and come back", async () => {
   layOut({ viewport: 400, row: 100 });
   const { container } = await mount({ ...job, activity: "done" });
-  const later = Array.from({ length: 20 }, (_, index) => [operator(`later ${index}`), said(`later answer ${index}`)]).flat();
+  const later = plain(40, "later");
   await shown({ record: "r1", start: 0, updates: [operator("고쳐줘"), shell("r0", "rg -n first-turn"), said("고쳤어요"), ...later], parts: {}, sessions: {} });
   await scrollConversation(container, 0);
   await act(async () => container.querySelector<HTMLElement>("[data-conversation-run]")!.click());
@@ -1679,9 +1684,9 @@ it("starts a record replaced at the same path with fresh rows, none of the old r
 });
 
 it("reads a page in above without moving the row the operator reads", async () => {
-  layOut({ viewport: 400, row: 40 });
+  layOut({ viewport: 200, row: 40 });
   const { container } = await mount({ ...job, activity: "done" });
-  const pageOf = (from: number) => ({ record: "r1", start: from * 100, updates: Array.from({ length: 20 }, (_, index) => [operator(`question ${from + index}`), said(`answer ${from + index}`)]).flat(), parts: {}, sessions: {} });
+  const pageOf = (from: number) => ({ record: "r1", start: from * 100, updates: plain(40, `page ${from}:`), parts: {}, sessions: {} });
   await act(async () => useShellStore.setState({ sessionThread: section({ tail: pageOf(20), has_older: true }), sessionThreadHistory: { generation: 4, pages: [] } }));
   await scrollConversation(container, 600);
   const box = container.querySelector<HTMLElement>("[data-desk-thread-conversation]")!;
@@ -1698,9 +1703,9 @@ it("reads a page in above without moving the row the operator reads", async () =
 
 // Reading older past the pages kept lets the live page and the newest kept page go below while a page joins above.
 it("keeps the row the operator reads in place when a page joins above and the newest pages go below", async () => {
-  layOut({ viewport: 400, row: 40 });
+  layOut({ viewport: 200, row: 40 });
   const { container } = await mount({ ...job, activity: "done" });
-  const pageOf = (from: number) => ({ record: "r1", start: from * 100, updates: Array.from({ length: 20 }, (_, index) => [operator(`question ${from + index}`), said(`answer ${from + index}`)]).flat(), parts: {}, sessions: {} });
+  const pageOf = (from: number) => ({ record: "r1", start: from * 100, updates: plain(40, `page ${from}:`), parts: {}, sessions: {} });
   await act(async () => useShellStore.setState({ sessionThread: section({ tail: pageOf(60), has_older: true }), sessionThreadHistory: { generation: 4, pages: [pageOf(20), pageOf(40)] } }));
   await scrollConversation(container, 600);
   const box = container.querySelector<HTMLElement>("[data-desk-thread-conversation]")!;
@@ -1709,7 +1714,7 @@ it("keeps the row the operator reads in place when a page joins above and the ne
     return { key: row.dataset.threadRow, words: row.textContent, offset: Number.parseFloat(row.style.top) - box.scrollTop };
   };
   const before = reading();
-  expect(before.words).toContain("2");
+  expect(before.words).toContain("page 20:");
   await act(async () => useShellStore.setState({ sessionThread: section({ tail: null, has_older: true, detached: true }), sessionThreadHistory: { generation: 4, pages: [pageOf(0), pageOf(20)] } }));
   expect(container.querySelector("[data-desk-thread-lines]")?.getAttribute("data-desk-thread-lines")).toBe("80");
   expect(reading()).toEqual(before);
@@ -1718,11 +1723,11 @@ it("keeps the row the operator reads in place when a page joins above and the ne
 // The row the operator reads is a gray line whose run the page before extends at its start, so its key moves to that
 // call's; before, the reading place held on the old key was dropped and the conversation ran to its end.
 it("keeps a gray line being read in place when the page read in above extends its run", async () => {
-  layOut({ viewport: 400, row: 40 });
+  layOut({ viewport: 200, row: 40 });
   const { container } = await mount({ ...job, activity: "done" });
-  const later = Array.from({ length: 20 }, (_, index) => [operator(`question ${index}`), said(`answer ${index}`)]).flat();
+  const later = plain(40);
   const tail = { record: "r1", start: 100, updates: [shell("b", "pnpm test"), said("고쳤어요."), ...later], parts: {}, sessions: {} } as ThreadPage;
-  const older = { record: "r1", start: 0, updates: [...Array.from({ length: 10 }, (_, index) => [operator(`old ${index}`), said(`old answer ${index}`)]).flat(), operator("고쳐 줘"), shell("a", "rg old")], parts: {}, sessions: {} } as ThreadPage;
+  const older = { record: "r1", start: 0, updates: [...plain(20, "old"), operator("고쳐 줘"), shell("a", "rg old")], parts: {}, sessions: {} } as ThreadPage;
   await act(async () => useShellStore.setState({ sessionThread: section({ tail, has_older: true }), sessionThreadHistory: { generation: 4, pages: [] } }));
   const box = container.querySelector<HTMLElement>("[data-desk-thread-conversation]")!;
   await scrollConversation(container, 20);
@@ -1742,9 +1747,9 @@ it("keeps a gray line being read in place when the page read in above extends it
 
 it("keeps the row being read in place when a row above it grows, while the reader scrolls up", async () => {
   const heights = new Map<string, number>();
-  layOut({ viewport: 400, row: (row) => heights.get(row.dataset.threadRow!) ?? 40 });
+  layOut({ viewport: 200, row: (row) => heights.get(row.dataset.threadRow!) ?? 40 });
   const { container } = await mount({ ...job, activity: "done" });
-  await shown({ record: "r1", start: 0, updates: Array.from({ length: 30 }, (_, index) => [operator(`question ${index}`), said(`answer ${index}`)]).flat(), parts: {}, sessions: {} });
+  await shown({ record: "r1", start: 0, updates: plain(60), parts: {}, sessions: {} });
   await laidOut();
   const box = container.querySelector<HTMLElement>("[data-desk-thread-conversation]")!;
   const heightOf = (row: HTMLElement) => heights.get(row.dataset.threadRow!) ?? 40;
@@ -1793,9 +1798,9 @@ it("draws the message a question goes to wherever it stands, keeps it drawn whil
 it("keeps every row between a selection's ends drawn while it stands, so a copy holds all of it", async () => {
   layOut({ viewport: 400, row: 100 });
   const { container } = await mount({ ...job, activity: "done" });
-  await shown({ record: "r1", start: 0, updates: Array.from({ length: 30 }, (_, index) => [operator(`question ${index}`), said(`answer ${index}`)]).flat(), parts: {}, sessions: {} });
+  await shown({ record: "r1", start: 0, updates: plain(30), parts: {}, sessions: {} });
   await scrollConversation(container, 0);
-  const start = drawnRows(container).find((row) => row.textContent?.includes("answer 1"))!;
+  const start = drawnRows(container).find((row) => row.textContent?.includes("question 1"))!;
   const select = (to: Node | null) => act(async () => {
     const selection = document.getSelection()!;
     if (to) selection.setBaseAndExtent(start, 0, to, 0);
@@ -1808,8 +1813,8 @@ it("keeps every row between a selection's ends drawn while it stands, so a copy 
   const last = drawnRows(container).at(-1)!;
   await select(last);
   const words = drawnWords(container);
-  for (let index = 1; index < 30; index += 1) expect(words.some((one) => one.includes(`answer ${index}`)), `answer ${index}`).toBe(true);
-  expect(document.getSelection()!.toString()).toContain("answer 1");
+  for (let index = 1; index < 30; index += 1) expect(words.some((one) => one.includes(`question ${index}`)), `question ${index}`).toBe(true);
+  expect(document.getSelection()!.toString()).toContain("question 1");
   await select(null);
   expect(drawnRows(container).length).toBeLessThanOrEqual(4 + 2 * 6);
 });

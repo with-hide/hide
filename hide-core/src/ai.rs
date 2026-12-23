@@ -375,6 +375,7 @@ impl ItemReads {
                     models: listed.models,
                     model_labels: listed.labels,
                     model_runs: listed.runs,
+                    cli_default_model: listed.default,
                     models_fixed: catalog.is_fixed(),
                     models_unavailable_reason: catalog.unknown_reason().map(str::to_owned),
                     state: state.to_owned(),
@@ -444,6 +445,10 @@ fn listed(catalog: &ModelCatalog) -> Listed {
             .iter()
             .filter_map(|model| Some((model.id.clone(), model.runs.clone()?)))
             .collect(),
+        default: models
+            .iter()
+            .find(|model| model.default)
+            .map(|model| model.id.clone()),
     }
 }
 
@@ -451,6 +456,7 @@ struct Listed {
     models: Vec<String>,
     labels: BTreeMap<String, String>,
     runs: BTreeMap<String, String>,
+    default: Option<String>,
 }
 
 /// The cached router of one machine, rebuilt when the models or the agents
@@ -1116,6 +1122,7 @@ fn project(
             let listed = listed(catalog);
             (row.models, row.model_labels, row.model_runs) =
                 (listed.models, listed.labels, listed.runs);
+            row.cli_default_model = listed.default;
             row.models_fixed = catalog.is_fixed();
             row.models_unavailable_reason = catalog.unknown_reason().map(str::to_owned);
         }
@@ -1412,9 +1419,8 @@ mod tests {
                     let catalog = match profile.as_deref() {
                         None => ModelCatalog::plain(["sonnet"]),
                         Some("p-gw" | "p-slow") => ModelCatalog::Offered(vec![hide_ai::Model {
-                            id: "opus".to_owned(),
                             label: Some("glm-4.6".to_owned()),
-                            runs: None,
+                            ..hide_ai::Model::plain("opus")
                         }]),
                         Some(other) => unreachable!("{other} was refused above"),
                     };

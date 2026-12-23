@@ -323,18 +323,31 @@ pub(super) fn run(
         }
         return result;
     }
-    if result.is_err()
-        && !ticket.accepted()
-        && let Err(error) = cancel(holders, &ticket)
-    {
-        let error = EngineError::Unanswered(format!(
-            "the failed start's cancellation is unresolved: {error}"
-        ));
-        ticket.unresolve(&error);
-        return Err(error);
+    let Err(failed) = result else {
+        return retire(holders, &ticket, shared);
+    };
+    // No holder runs, whatever becomes of the record: a cancel that did not
+    // land (another program holds the record's file) or a retirement that did
+    // not answer is tried again as an unpublished creation's is
+    // ([`OwnEngine::resolve_unpublished`]), and the caller hears why the
+    // holder did not start rather than an unknown outcome.
+    let settled = if ticket.accepted() {
+        Ok(())
+    } else {
+        cancel(holders, &ticket)
+    };
+    match settled {
+        // One that does not answer is kept as unresolved by the call itself.
+        Ok(()) => drop(retire(holders, &ticket, shared)),
+        Err(error) => {
+            ticket.unresolve(&error);
+            ticket.state().drawn = false;
+            // The placement names a pane that never ran.
+            drop(ticket.withdraw());
+            ticket.log_unresolved();
+        }
     }
-    retire(holders, &ticket, shared)?;
-    result
+    Err(failed)
 }
 
 impl OwnEngine<'_> {
