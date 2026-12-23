@@ -2466,6 +2466,58 @@ fn a_daemon_that_dies_at_any_moment_of_a_sleep_starts_again_with_the_row() {
     }
 }
 
+/// A person who comes to an agent while its sleep is still being saved keeps
+/// it awake: it takes what they write, and is never asked to end.
+#[test]
+fn an_agent_a_person_comes_to_before_its_sleep_is_saved_stays_awake() {
+    for came_by in ["visit", "wake", "words"] {
+        let (mut runtime, checkout_id) = live_tab_order_runtime(CHECKOUT);
+        let gate = runtime.input_gate();
+        runtime.ingest_session(Ok(session(Some(4))));
+        let node = runtime.node.as_str().to_owned();
+        runtime.observe_delivery_laid(&node, &session(Some(4)), None, None);
+        let fake = FakeEngine::absent();
+        let shared = SharedRuntime::new(runtime);
+        // The save cannot be confirmed while this guard holds the runtime.
+        let mut guard = shared.lock().unwrap();
+        let mut live = fake.live();
+        live.runtime = shared.weak();
+        guard.live = Some(live);
+        guard.install_worker_context(shared.weak(), ChangeNotifier::noop());
+        guard.dispatch_json(&event(
+            "agent_sleep",
+            serde_json::json!({"pane_id": SLEEPER}),
+        ));
+        assert!(gate.admit(SLEEPER).is_ok(), "it takes input: {came_by}");
+        match came_by {
+            "visit" => {
+                guard.dispatch_json(&focus_tab_event(&checkout_id, "w-order:t2"));
+            }
+            "wake" => {
+                guard.dispatch_json(&event(
+                    "agent_wake",
+                    serde_json::json!({"pane_id": SLEEPER}),
+                ));
+            }
+            _ => {
+                let asked = &guard.snapshot.ui_state.agent_sleep.records[SLEEPER];
+                let after = asked.since_unix_ms + 1;
+                assert!(guard.delivery_observations.contains_key(SLEEPER));
+                guard.note_delivery_key_at(SLEEPER, after);
+            }
+        }
+        drop(guard);
+        wait_for("the save to be confirmed", || {
+            !shared.lock().unwrap().state_save_active
+        });
+        let guard = shared.lock().unwrap();
+        assert!(guard.snapshot.ui_state.agent_sleep.records.is_empty());
+        assert!(gate.admit(SLEEPER).is_ok(), "{came_by}");
+        // The end's first step reads the agent.
+        assert!(!fake.methods().contains(&"agent_state"), "{came_by}");
+    }
+}
+
 /// A record the disk refuses ends nothing: the agent is left awake and takes
 /// input again.
 #[test]

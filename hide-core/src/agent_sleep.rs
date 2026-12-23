@@ -643,9 +643,9 @@ impl AgentSleepStore {
     }
 
     /// Takes the ends that waited for the save of `saved`, each pane with
-    /// its agent's kind. An end asked for after `saved` was read waits for
-    /// the next save.
-    pub fn take_saved_ends(&mut self, saved: &Self) -> Vec<(String, String)> {
+    /// when its end was asked for. One asked for after `saved` was read
+    /// waits for the next save.
+    pub fn take_saved_ends(&mut self, saved: &Self) -> Vec<(String, u64)> {
         self.records
             .iter_mut()
             .filter(|(pane_id, record)| {
@@ -658,7 +658,7 @@ impl AgentSleepStore {
             })
             .map(|(pane_id, record)| {
                 record.end_waits_for_save = false;
-                (pane_id.clone(), record.kind.clone())
+                (pane_id.clone(), record.since_unix_ms)
             })
             .collect()
     }
@@ -1801,15 +1801,11 @@ mod tests {
         begin(&mut store, "w1:p1", 1);
         let first = store.clone();
         begin(&mut store, "w1:p2", 1);
-        let kind = agent("w1:p1").agent_kind;
-        assert_eq!(
-            store.take_saved_ends(&first),
-            [("w1:p1".to_owned(), kind.clone())]
-        );
+        assert_eq!(store.take_saved_ends(&first), [("w1:p1".to_owned(), 1)]);
         let second = store.clone();
         assert_eq!(
             store.take_saved_ends(&second),
-            [("w1:p2".to_owned(), kind)],
+            [("w1:p2".to_owned(), 1)],
             "the first is not started again"
         );
         // The pane's record was dropped and begun again since the save.
