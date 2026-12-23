@@ -12,7 +12,7 @@ use crate::agent_sleep::{
     Awake, PaneSessions, SLEEP_RETRY_BACKOFF_MS, Settled, SleepCause, SleepMachine, SleepPhase,
     SleepRecord, SleepScope, WakeMode, valid_after_hours,
 };
-use crate::agent_sleep_engine::{self, SleepTarget, WakeOutcome, WakeRequest};
+use crate::agent_sleep_engine::{self, EndError, SleepTarget, WakeOutcome, WakeRequest};
 use crate::minute::minute_ms;
 use crate::model::AgentActionRefusal;
 
@@ -670,11 +670,14 @@ impl Runtime {
     }
 
     /// The end worker's answer. A refusal or a timeout leaves the agent awake
-    /// and the pane alone for an hour (B8).
+    /// and the pane alone for an hour (B8). An end whose outcome could not be
+    /// read keeps the record, asleep, and the pane's next session says which
+    /// it was (with-hide/hide#3309): an agent that ended is listed nowhere
+    /// else, so a record dropped here took its row with it.
     pub(crate) fn ingest_agent_sleep_end(
         &mut self,
         pane_id: &str,
-        result: Result<u64, String>,
+        result: Result<u64, EndError>,
     ) -> bool {
         let now = unix_milliseconds();
         // A letter that came while the agent was ending may wake it now.
@@ -724,7 +727,24 @@ impl Runtime {
                 }
                 true
             }
-            Err(reason) => {
+            Err(EndError::Unread(reason)) => {
+                record.end_unknown();
+                record.since_unix_ms = now;
+                self.sync_terminal_intents();
+                self.mission_sleep_landed(pane_id);
+                crate::diagnostic!(serde_json::json!({
+                    "component": "agent_sleep",
+                    "kind": "agent_sleep.end_unread",
+                    "pane_id": pane_id,
+                    "provider": provider,
+                    "reason": reason,
+                }));
+                self.persist_ui_state();
+                self.refresh_sleep_rows_of(pane_id);
+                self.read_session_of(pane_id);
+                true
+            }
+            Err(EndError::Busy(reason) | EndError::Failed(reason)) => {
                 store.records.remove(pane_id);
                 // The agent is awake still, so its pane takes input again.
                 self.sync_terminal_intents();
@@ -899,7 +919,7 @@ impl Runtime {
         self.sync_terminal_intents();
         if let Err(message) = agent_sleep_engine::spawn_end(context, pane_id.to_owned(), kind) {
             return SleepStart::Begun {
-                changed: self.ingest_agent_sleep_end(pane_id, Err(message)),
+                changed: self.ingest_agent_sleep_end(pane_id, Err(EndError::Failed(message))),
             };
         }
         self.persist_ui_state();

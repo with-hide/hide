@@ -458,6 +458,17 @@ impl SleepRecord {
         })
     }
 
+    /// The end was asked and whether it landed cannot be read. The record
+    /// stays, asleep, since the engine forgets an agent that ended and
+    /// nothing else would draw its row; with no sequence named as the ended
+    /// agent's, the first session that still lists an agent in the pane says
+    /// it is awake.
+    pub fn end_unknown(&mut self) {
+        self.phase = SleepPhase::Sleeping;
+        self.ended_seq = None;
+        self.pending_wake = None;
+    }
+
     /// The digest of the sleeping agent's engine session, matching
     /// `Actor::session` for every agent kind. Older records on disk without
     /// `lineage_session` fall back to the digest of `session_id`.
@@ -590,17 +601,18 @@ pub enum Settled {
 }
 
 impl AgentSleepStore {
-    /// A store read back at launch. An end that was in flight when the
-    /// process stopped cannot be known to have happened, so its record goes
-    /// and the pane is read as the engine reports it; a wake in flight is asleep
-    /// until an agent shows up in the pane.
+    /// A store read back at launch. An end or a wake that was in flight when
+    /// the process stopped cannot be known to have happened, so its record
+    /// reads asleep until an agent shows up in the pane.
     pub fn after_load(&mut self) {
         for record in self.dormant.values_mut() {
             record.after_load();
         }
-        self.records
-            .retain(|_, record| record.phase != SleepPhase::Ending);
         for record in self.records.values_mut() {
+            if record.phase == SleepPhase::Ending {
+                record.end_unknown();
+                continue;
+            }
             if record.phase == SleepPhase::Waking {
                 record.phase = SleepPhase::Sleeping;
             }
@@ -1727,11 +1739,14 @@ mod tests {
     }
 
     #[test]
-    fn a_relaunch_forgets_an_end_in_flight_and_puts_a_wake_in_flight_back_to_sleep() {
+    fn a_relaunch_reads_an_end_or_a_wake_in_flight_as_asleep_until_an_agent_shows() {
         let mut store = AgentSleepStore::default();
+        let mut ending = agent("w1:p1");
+        ending.state_change_seq = Some(7);
+        ending.server_mark = Some("engine".into());
         store.records.insert(
             "w1:p1".into(),
-            SleepRecord::ending(&agent("w1:p1"), None, 1).unwrap(),
+            SleepRecord::ending(&ending, None, 1).unwrap(),
         );
         asleep(&mut store, &agent("w1:p2"));
         store.records.get_mut("w1:p2").unwrap().phase = SleepPhase::Waking;
@@ -1742,7 +1757,36 @@ mod tests {
                 .iter()
                 .map(|(pane, record)| (pane.as_str(), record.phase))
                 .collect::<Vec<_>>(),
-            [("w1:p2", SleepPhase::Sleeping)]
+            [
+                ("w1:p1", SleepPhase::Sleeping),
+                ("w1:p2", SleepPhase::Sleeping)
+            ]
+        );
+
+        // The end landed: no agent is listed, and the record draws the row.
+        let panes = ["w1:p1", "w1:p2"];
+        let mut none = payload(serde_json::json!([]), &panes);
+        assert!(
+            store
+                .settle_payload(&mut none, SleepScope::Core, None)
+                .is_empty()
+        );
+        assert_eq!(none.agents.len(), 2);
+
+        // It did not: the same agent, at the same turn on the same engine (a
+        // device's, which did not restart), is awake.
+        let mut alive = payload(
+            serde_json::json!([{"pane_id": "w1:p1", "agent": "claude",
+                "agent_status": "idle", "state_change_seq": 7,
+                "tokens": {"hide_server": "engine"}}]),
+            &panes,
+        );
+        assert_eq!(
+            store.settle_payload(&mut alive, SleepScope::Core, None),
+            [Settled::Woke {
+                pane_id: "w1:p1".into(),
+                phase: SleepPhase::Sleeping,
+            }]
         );
     }
 
