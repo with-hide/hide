@@ -1233,7 +1233,10 @@ fn the_result_after_an_answer_names_the_reply_that_stood_beside_the_question() {
     assert!(told.text.contains(&note), "{}", told.text);
     desk.end(&told, TurnOutcome::Done);
 
+    // Work the conversation asks of it later is a result with no note.
     let (more, _) = desk.turn(json!({"thread": thread, "text": "and buy it"}));
+    let line = desk.runtime.desk.threads.line_mut(thread).unwrap();
+    line.reporting = true;
     desk.end(&more, TurnOutcome::Done);
     let (told, _) = desk.told();
     assert!(!told.text.contains(&note), "{}", told.text);
