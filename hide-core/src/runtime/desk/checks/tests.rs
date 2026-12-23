@@ -423,7 +423,13 @@ fn a_cut_thread_stands_and_goes_again_by_one_rule() {
     const WAITS: &str = "then the notes";
     // How it was cut and whether a message waits; whether it stands, what
     // goes by itself, and what goes after a press, in order.
-    type Row = (Cut, bool, bool, &'static [&'static str], &'static [&'static str]);
+    type Row = (
+        Cut,
+        bool,
+        bool,
+        &'static [&'static str],
+        &'static [&'static str],
+    );
     let rows: [Row; 5] = [
         (Cut::Failed, false, true, &[], &[CUT]),
         (Cut::Failed, true, false, &[WAITS], &[]),
@@ -525,11 +531,7 @@ fn a_thread_whose_next_turn_runs_neither_stands_as_stopped_nor_goes_again() {
     };
     desk.report(&next, late);
     assert!(desk.checks().is_empty(), "{:?}", desk.checks());
-    call(
-        &mut desk.runtime,
-        json!({"retry": {"thread": thread}}),
-    )
-    .unwrap();
+    call(&mut desk.runtime, json!({"retry": {"thread": thread}})).unwrap();
     let said = desk.said(thread);
     let times = said.iter().filter(|text| *text == "then the notes").count();
     assert_eq!(times, 1, "{said:?}");
