@@ -4533,13 +4533,7 @@ impl Runtime {
             let relay = answered.then_some((id, questions));
             // Its question is the card it put up, which the operator may put
             // away; Hide AI's read of the words beside it asks nothing more.
-            let asked = body
-                .conversation
-                .items
-                .iter()
-                .rev()
-                .take_while(|item| !matches!(item, DeskItem::Reply { .. }))
-                .any(|item| matches!(item, DeskItem::Ask { .. }));
+            let asked = body.conversation.carded();
             let mentions = session_chips(&turn.answer);
             let missions = mission_mentions(&turn.answer);
             let automations = automation_mentions(&turn.answer);

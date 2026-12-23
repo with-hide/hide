@@ -1001,6 +1001,16 @@ impl Conversation {
         )
     }
 
+    /// Whether a question card stands after the last reply: the turn that
+    /// leaves its reply now put it up.
+    pub(crate) fn carded(&self) -> bool {
+        self.items
+            .iter()
+            .rev()
+            .take_while(|item| !matches!(item, DeskItem::Reply { .. }))
+            .any(|item| matches!(item, DeskItem::Ask { .. }))
+    }
+
     /// Whether the turn that left `reply` put up a question card and left
     /// nothing else to tell: no words, or its agent said so as it asked
     /// (`no_result`). A reply with a file or an automation of its turn on it

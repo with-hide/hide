@@ -438,12 +438,19 @@ impl Runtime {
         id: &str,
         said: AwaySaid,
     ) -> Result<(), &'static str> {
-        let seat = self
+        let line = self
             .desk
             .threads
             .line_mut(thread)
-            .and_then(|line| line.away_seat_mut(id))
             .ok_or("thread_not_found")?;
+        // As a turn of a bot of this machine that starts: what Hide AI read
+        // as a question in the thread's reply is over (D-11).
+        if line.lead.as_deref() == Some(id)
+            && let Some(verdict) = &mut line.verdict
+        {
+            verdict.question = false;
+        }
+        let seat = line.away_seat_mut(id).ok_or("thread_not_found")?;
         let again = said.lost.is_some();
         let name = seat.hand(said);
         crate::diagnostic!(json!({
@@ -782,8 +789,10 @@ impl Runtime {
         let heard = body.heard.iter().find(|heard| heard.said == name);
         let mut placed = heard.and_then(|heard| heard.item);
         let heard = heard.is_some();
+        let mut carded = false;
         if !heard && (!reply.text.trim().is_empty() || !done) {
             let id = body.conversation.next_id();
+            carded = body.conversation.carded();
             let (state, cut) = if done {
                 (DeskReplyState::Done, None)
             } else {
@@ -832,6 +841,9 @@ impl Runtime {
         self.desk.threads.changed(thread);
         if let Some(said) = &said {
             self.desk_away_turn_ended(thread, &bot, said, placed, done);
+        }
+        if let Some(reply) = placed.filter(|_| carded) {
+            self.desk_label_carded(thread, reply, true, crate::links::now_ms());
         }
         self.desk_label_turn(thread, false);
         self.desk_changed();

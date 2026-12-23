@@ -403,6 +403,64 @@ fn a_question_that_says_its_turn_finished_nothing_returns_no_result_here() {
     }
 }
 
+/// A bot at work there that finished something and asked by a card asks by it
+/// alone: what Hide AI reads as a question in its words, before the answer or
+/// after, stands no second time once the card is answered, and the result that
+/// comes after is told as answered. Read with no card, the question is over
+/// once the person writes back.
+#[test]
+fn what_hide_ai_reads_beside_a_card_there_is_over_with_its_answer() {
+    for carded in [true, false] {
+        let pair = Pair::start();
+        let (thread, turn, seat, caller) = pair.at_work("정리해 줘");
+        if carded {
+            pair.mini
+                .asks_person(&caller, "어느 폴더?", &["11월"], None)
+                .unwrap();
+        }
+        let words = "빌드는 고쳤어요. 어느 폴더를 지울까요?";
+        pair.mini.ends(seat, &turn, words, TurnOutcome::Done);
+        pair.carry();
+        let label = |runtime: &mut Runtime| {
+            let reply = runtime.desk.threads.line(thread).unwrap().last_reply;
+            let read = crate::labels::worker::ThreadLabel {
+                number: thread,
+                title: None,
+                working_line: None,
+                reply,
+                verdict: Some(("어느 폴더를 지울까요?".into(), true)),
+                relayed: Vec::new(),
+            };
+            runtime.desk_thread_labels(vec![read]);
+        };
+        let reads_a_question =
+            |side: &Side| side.with(|runtime| runtime.desk.threads.line(thread).unwrap().asks());
+        pair.mac.with(label);
+        assert_eq!(reads_a_question(&pair.mac), !carded);
+        let mut press = json!({"thread": thread, "text": "11월"});
+        if carded {
+            let (card, ..) = questions(&pair.mac.items(thread))[0].clone();
+            press["ask"] = json!(card);
+            press["way"] = json!("choice");
+        }
+        pair.mac.call(json!({ "send": press })).unwrap();
+        assert!(!reads_a_question(&pair.mac), "{carded}: answered");
+        if carded {
+            pair.mac.with(label);
+            assert!(!reads_a_question(&pair.mac), "read late");
+        }
+        pair.carry();
+        let next = pair.mini.sent();
+        pair.mini.ends(seat, &next, "지웠어요.", TurnOutcome::Done);
+        pair.carry();
+        let asked = pair.mac.with(|runtime| {
+            let line = runtime.desk.threads.line(thread).unwrap();
+            line.asks() || line.open_ask().is_some()
+        });
+        assert!(!asked, "{carded}: nothing waits");
+    }
+}
+
 /// A bot's next question takes the place of the one it asked before, on both
 /// sides; and one answered with `3번 더` waits there no more either.
 #[test]
