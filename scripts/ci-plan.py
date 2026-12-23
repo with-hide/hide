@@ -270,9 +270,11 @@ READERS = (
     # The contracts a test holds the code to; the code does not read them.
     # hide-core's memory_hook test reads the WebSocket schema, and hided's
     # desktop notices test holds a handed notice's codes and length to it.
-    # The web shell's types are generated from it by hand (`gen:types`) and
-    # committed, so no web lane reads it.
-    ("contracts/hided-ws.schema.json", {"rust"}, {"hide-core", "hided"}),
+    # The web shell's types are generated from it (`gen:types`) and committed,
+    # and web/scripts/gen-types.test.mjs holds them to it.
+    ("contracts/hided-ws.schema.json", {"rust", "checks"}, {"hide-core", "hided"}),
+    # hide-core's `schema` test, and web/scripts/gen-types.test.mjs.
+    ("contracts/snapshot-types.schema.json", {"rust", "checks"}, {"hide-core"}),
     # hide-core's `model::wire_enum_tests`, and web/src/userTurn.test.ts,
     # prMark.test.ts.
     ("contracts/snapshot-wire-enums.json", {"rust", "checks"}, {"hide-core"}),

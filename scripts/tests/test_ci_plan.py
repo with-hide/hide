@@ -1019,7 +1019,8 @@ class NamedPaths(unittest.TestCase):
 
     def test_a_contract_plans_the_tests_and_the_shell_that_read_it(self):
         expected = {
-            "contracts/hided-ws.schema.json": ({"policy", "rust"}, ["hide-core", "hided"]),
+            "contracts/hided-ws.schema.json": ({"policy", "rust", "checks"}, ["hide-core", "hided"]),
+            "contracts/snapshot-types.schema.json": ({"policy", "rust", "checks"}, ["hide-core"]),
             "contracts/snapshot-wire-enums.json": ({"policy", "rust", "checks"}, ["hide-core"]),
             "contracts/agent-adapters.json": ({"policy", "rust", "checks", "web-e2e", "desktop-e2e"}, ["hide-agent-adapter"]),
             "contracts/hide-cli.json": ({"policy", "rust", "docs"}, ["hided"]),
@@ -1045,6 +1046,9 @@ class NamedPaths(unittest.TestCase):
                     if crate:
                         read |= {"rust", f"crate:{crate}"}
                     elif source.startswith("web/src/") and re.search(r"\.test\.tsx?$", source):
+                        read.add("checks")
+                    elif source.startswith("web/scripts/"):
+                        # The generator of the screen's types, whose own unit test holds the committed ones to it.
                         read.add("checks")
                     elif source.startswith("web/src/"):
                         read |= {"checks", "web-e2e", "desktop-e2e"}
@@ -1111,7 +1115,7 @@ def code_sources():
     """Each Rust, web, desktop and user docs source's code with comment lines left out, by path, with its crate."""
     crate_of = {directory: crate["name"] for directory, crate in CRATES.items()}
     sources = {}
-    for folder in [*crate_of, "web/src", "web/e2e", "desktop/src", "desktop/e2e", "desktop/scripts", "scripts/docs"]:
+    for folder in [*crate_of, "web/src", "web/scripts", "web/e2e", "desktop/src", "desktop/e2e", "desktop/scripts", "scripts/docs"]:
         for source in (ROOT / folder).rglob("*"):
             if source.suffix not in (".rs", ".ts", ".tsx", ".mjs", ".js") or "node_modules" in source.parts:
                 continue
