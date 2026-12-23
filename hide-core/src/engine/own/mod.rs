@@ -34,7 +34,7 @@ use hide_node_link::holders::{
 };
 use hide_node_link::prompt::{PROMPT_SUBMIT_DELAY, prompt_text};
 
-use super::keys::PaneKey;
+use super::keys::{PaneKey, chord_bytes};
 use super::{
     AgentLaunch, AgentState, Answer, CreatedWorktree, DeliveryAgent, Engine, EngineError, Env,
     Gate, OpenedWorktree, PaneJoinResult, PanePlace, PaneProcessGroup, PaneProof, PaneSession,
@@ -1829,20 +1829,17 @@ pub(crate) fn types_keys(keys: &[&str]) -> bool {
     typed_keys(keys).is_ok()
 }
 
-/// The bytes of a single character, or the control byte of a Ctrl chord of
-/// a letter (`ctrl+o` or `ctrl-o`).
+/// The bytes of a single character, or of a key with modifiers
+/// ([`chord_bytes`]), a Ctrl chord of a letter also as `ctrl-o`.
 fn typed_bytes(key: &str) -> Option<Vec<u8>> {
     let mut chars = key.chars();
     if let (Some(single), None) = (chars.next(), chars.next()) {
         return Some(single.to_string().into_bytes());
     }
-    let lower = key.trim().to_ascii_lowercase();
-    let letter = lower
-        .strip_prefix("ctrl+")
-        .or_else(|| lower.strip_prefix("ctrl-"))?;
-    match letter.as_bytes() {
-        [letter @ b'a'..=b'z'] => Some(vec![letter & 0x1f]),
-        _ => None,
+    let lower = key.to_ascii_lowercase();
+    match lower.strip_prefix("ctrl-") {
+        Some(letter) => chord_bytes(&format!("ctrl+{letter}")),
+        None => chord_bytes(&lower),
     }
 }
 

@@ -79,6 +79,100 @@ test("the terminal's keys reach the program as those keys, and keys tapped ahead
   });
 });
 
+test("a held Ctrl or Alt goes with the next key, tapped or typed, and a key made on the phone stands on its rows", async ({ browser }) => {
+  await onTerminal(browser, async ({ phone, typed }) => {
+    const reply = phone.locator("[data-phone-reply]");
+    await key(phone, "Ctrl").tap();
+    await expect(phone.locator("[data-phone-held-key]")).toBeFocused();
+    await phone.keyboard.type("r");
+    await expect.poll(() => typed()).toBe("\x12");
+    await expect(reply).toHaveValue("");
+    await key(phone, "Alt").tap();
+    await screenshot(phone, "mobile-keys-held");
+    await key(phone, "Left arrow").tap();
+    await expect.poll(() => typed()).toBe("\x12\x1b[1;3D");
+
+    // A key held opens the choice of keys; one made there is pressed as the others are.
+    const box = (await key(phone, "Ctrl-C").boundingBox())!;
+    const input = await phone.context().newCDPSession(phone);
+    await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+    const chooser = phone.locator("[data-phone-key-chooser]");
+    await expect(chooser).toBeVisible();
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await input.detach();
+    await chooser.locator("[data-phone-make-key]").fill("o");
+    await screenshot(phone, "mobile-keys-choose");
+    // On a narrow phone with larger text no key's word is cut and none is off the page.
+    for (const scale of [1.25, 1.625, 2.5]) {
+      await phone.setViewportSize({ width: 320, height: 852 });
+      await phone.evaluate((to) => document.documentElement.style.setProperty("--interface-scale", String(to)), scale);
+      const cut = await chooser.locator("[data-phone-chosen-key], [data-phone-offered-key], [data-phone-make-held], [data-phone-make-add]").evaluateAll((all) => all.filter((one) => {
+        const box = one.getBoundingClientRect();
+        return one.scrollWidth > one.clientWidth || box.width < 40 || box.left < 0 || box.right > 320;
+      }).map((one) => one.textContent));
+      expect(cut, `keys cut, too narrow or off the page, text ${scale}`).toEqual([]);
+    }
+    await phone.setViewportSize({ width: 393, height: 852 });
+    await phone.evaluate(() => document.documentElement.style.removeProperty("--interface-scale"));
+    await chooser.locator("[data-phone-make-add]").tap();
+    await phone.keyboard.press("Escape");
+    await expect(chooser).toHaveCount(0);
+    await key(phone, "Ctrl+O").tap();
+    // Holding Ctrl-C pressed nothing.
+    await expect.poll(() => typed()).toBe("\x12\x1b[1;3D\x0f");
+  });
+});
+
+/** The phone's Korean keyboard: a letter joins the syllable it is composing, and starts anew once that composition ended or the field was left. */
+async function koreanKeyboard(phone: Page): Promise<(letter: string) => Promise<void>> {
+  const joins: Record<string, string> = { "아ㄱ": "악", "ㄱㅏ": "가" };
+  const ended = () => phone.evaluate(() => {
+    const page = window as Window & { compositionsEnded?: number };
+    if (page.compositionsEnded === undefined) {
+      page.compositionsEnded = 0;
+      for (const event of ["compositionend", "focusout"]) window.addEventListener(event, () => { page.compositionsEnded! += 1; }, true);
+    }
+    return page.compositionsEnded;
+  });
+  const input = await phone.context().newCDPSession(phone);
+  let composing = "";
+  let at = await ended();
+  return async (letter) => {
+    const now = await ended();
+    composing = now === at ? (joins[composing + letter] ?? composing + letter) : letter;
+    at = now;
+    await input.send("Input.imeSetComposition", { text: composing, selectionStart: composing.length, selectionEnd: composing.length });
+  };
+}
+
+test("a Korean letter typed with Ctrl held is the key alone, and joins neither the words before it nor the letter after it", async ({ browser }) => {
+  await onTerminal(browser, async ({ phone, typed }) => {
+    const reply = phone.locator("[data-phone-reply]");
+    const letter = await koreanKeyboard(phone);
+    await reply.tap();
+    // ㄱ is R, whose Ctrl the program reads as a byte; Ctrl-C would end it.
+    await letter("아");
+    await key(phone, "Ctrl").tap();
+    await letter("ㄱ");
+    await expect.poll(() => typed()).toBe("\x12");
+    await expect(reply).toHaveValue("아");
+    await expect(reply).toBeFocused();
+    await letter("ㅏ");
+    await expect(reply).toHaveValue("아ㅏ");
+    await reply.fill("");
+    await key(phone, "Ctrl").tap();
+    await letter("ㄱ");
+    await expect.poll(() => typed()).toBe("\x12\x12");
+    await letter("ㅏ");
+    await expect(reply).toHaveValue("ㅏ");
+    // Enter goes with it too, and the words stay.
+    await key(phone, "Alt").tap();
+    await phone.keyboard.press("Enter");
+    await expect.poll(() => typed()).toBe("\x12\x12\x1b\n");
+    await expect(reply).toHaveValue("ㅏ");
+  });
+});
+
 test("■ goes ahead of the keys that wait, once and to the program it was pressed for", async ({ browser }) => {
   await onTerminal(browser, async ({ daemon, phone, relay, pane, typed }) => {
     await setAgentState(daemon, pane, "working");
@@ -158,7 +252,7 @@ test("the arrow row gives and takes its own room, keeps its state for every term
           const box = one.getBoundingClientRect();
           return { name: one.getAttribute("aria-label"), width: box.width, height: box.height, left: box.left, right: box.right, top: box.top, cut: one.scrollWidth > one.clientWidth };
         }));
-        expect(keys.map((one) => one.name)).toEqual(["Left arrow", "Up arrow", "Down arrow", "Right arrow", "Escape", "Tab", "Shift+Tab", "Ctrl-C", "Arrow keys", "Enter"]);
+        expect(keys.map((one) => one.name)).toEqual(["Ctrl", "Alt", "Left arrow", "Up arrow", "Down arrow", "Right arrow", "Escape", "Tab", "Shift+Tab", "Ctrl-C", "Arrow keys", "Enter"]);
         const poor = keys.filter((one) => one.width < 44 || one.height < 44 || one.left < 0 || one.right > width || one.cut);
         expect(poor, `keys too small, off the page or cut at ${width} px, text ${scale}`).toEqual([]);
         if (scale === 1.25) {

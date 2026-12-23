@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { ChevronDownIcon, ChevronUpIcon, FolderIcon, HouseIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -5,7 +6,6 @@ import type { Actions } from "./actions";
 import { useInterfaceTranslation } from "./i18n/client";
 import { statusText } from "./agentStatus";
 import type { MessageKey } from "./i18n/catalogs";
-import type { TFunction } from "i18next";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
@@ -13,6 +13,7 @@ import { Toast, TOAST_INFO_MS } from "./components/ui/toast";
 import { Input } from "./components/ui/input";
 import { useShellStore } from "./store";
 import { editorTabFor, type SessionThreadFindSection } from "./snapshot";
+import { threadFindCount } from "./threadView";
 import { focusTerminal } from "./terminals";
 import { keyboardOwner } from "./viewFocus";
 import { useUiStore, type Cycle } from "./ui";
@@ -672,19 +673,5 @@ export function AgentCloseNotice({ actions }: { actions: Actions }) {
       {item.message}
     </Toast>
   );
-}
-
-/**
- * What a conversation's find bar counts for `term`: `찾는 중` while the core reads the record, why it stopped short, or
- * the hit shown of all it found (`+` when the record holds more than was searched); nothing before the term is searched,
- * nor while the find section is another conversation's (`ours`).
- */
-function threadFindCount(find: SessionThreadFindSection | null, ours: (find: SessionThreadFindSection) => boolean, term: string, t: TFunction): string {
-  if (!find || !ours(find) || find.term !== term || term.trim() === "") return "";
-  if (find.searching) return t("shell.findSearching");
-  const count = `${find.index}/${find.total}${find.truncated ? "+" : ""}`;
-  if (find.unavailable_reason === "record_changed") return t("shell.findRecordChanged");
-  if (find.unavailable_reason) return `${count} · ${t("shell.findUnavailable")}`;
-  return count;
 }
 

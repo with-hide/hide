@@ -652,13 +652,125 @@ struct Detail {
     shown: tokio::sync::watch::Receiver<Option<ask::Shown>>,
     /// The cursors of older conversation pages the phone pulled for.
     older: mpsc::Sender<u64>,
+    /// The find in its conversation, as the phone last asked it.
+    find: tokio::sync::watch::Sender<FindAsk>,
     task: tokio::task::JoinHandle<()>,
+}
+
+/// What a phone asks of the find in the open conversation, the last word
+/// alone: it asks for a hit only once it was told how many there are.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+enum FindAsk {
+    /// None: the conversation stays where a hit took it.
+    #[default]
+    Over,
+    /// The conversation's newest page again, after a hit took it elsewhere.
+    Latest,
+    Search(String),
+    /// The hit counted from the newest, 1 first, of the last search, whose
+    /// conversation takes the place of what the phone holds.
+    Show(usize),
+}
+
+impl FindAsk {
+    fn of(message: &Value) -> Option<Self> {
+        if message.get("latest") == Some(&Value::Bool(true)) {
+            return Some(Self::Latest);
+        }
+        match (message.get("term"), message.get("show")) {
+            (Some(term), None) => term.as_str().map(|term| match term.trim() {
+                "" => Self::Over,
+                _ => Self::Search(term.to_owned()),
+            }),
+            (None, Some(show)) => show
+                .as_u64()
+                .and_then(|at| usize::try_from(at).ok())
+                .filter(|at| *at > 0)
+                .map(Self::Show),
+            _ => None,
+        }
+    }
+}
+
+/// A search of the open conversation, which stops reading once dropped.
+struct Search {
+    term: String,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// None once it was answered with `hits`.
+    walk: Option<tokio::task::JoinHandle<Option<hide_core::FoundWords<hide_core::RecordHit>>>>,
+    hits: Vec<hide_core::RecordHit>,
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Search {
+    fn start(mobile: &Arc<Mobile>, key: &AgentKey, term: String) -> Self {
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let walk = tokio::task::spawn_blocking({
+            let (mobile, cancel) = (Arc::clone(mobile), Arc::clone(&cancel));
+            let (pane_id, term) = (key.engine_pane_id().to_owned(), term.clone());
+            move || {
+                let (source, account) = conversation_source(&mobile, &pane_id).ok()??;
+                Transcript::find(
+                    &mobile.session_accounts(),
+                    &account,
+                    &source,
+                    &term,
+                    &cancel,
+                )
+                .ok()
+            }
+        });
+        Self {
+            term,
+            cancel,
+            walk: Some(walk),
+            hits: Vec::new(),
+        }
+    }
+
+    /// Waits for the answer and tells it, how many hits there are and never
+    /// where; pends once it was told.
+    async fn told(&mut self, key: &AgentKey) -> Value {
+        let Some(walk) = self.walk.as_mut() else {
+            return std::future::pending().await;
+        };
+        let found = walk.await.ok().flatten();
+        self.walk = None;
+        let mut frame = json!({
+            "type": "found", "device_id": key.device_id, "pane_id": key.pane_id,
+            "term": self.term, "total": 0, "truncated": false,
+        });
+        match found {
+            Some(found) => {
+                frame["total"] = json!(found.hits.len());
+                frame["truncated"] = json!(found.truncated);
+                if let Some(reason) = found.unavailable {
+                    frame["unavailable"] = json!(reason);
+                }
+                self.hits = found.hits;
+            }
+            None => frame["unavailable"] = json!("unavailable"),
+        }
+        frame
+    }
 }
 
 impl Drop for Detail {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+/// What the phone asks of its open detail, at the ends [`Detail`] sends to.
+struct DetailAsks {
+    ask: tokio::sync::watch::Receiver<Ask>,
+    older: mpsc::Receiver<u64>,
+    find: tokio::sync::watch::Receiver<FindAsk>,
 }
 
 /// Serves the open detail once a second: the conversation while the phone
@@ -669,8 +781,11 @@ fn spawn_detail(
     key: AgentKey,
     (form, reads): (Form, looks::Reads),
     frames: mpsc::Sender<Value>,
-    mut asks: tokio::sync::watch::Receiver<Ask>,
-    mut older: mpsc::Receiver<u64>,
+    DetailAsks {
+        ask: mut asks,
+        mut older,
+        find: mut finds,
+    }: DetailAsks,
     shown: tokio::sync::watch::Sender<Option<ask::Shown>>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -688,6 +803,7 @@ fn spawn_detail(
         let mut told_queue: Option<Value> = None;
         // The words the pane's terminal input holds the phone was last told.
         let mut told_leftover: Option<Value> = None;
+        let mut search: Option<Search> = None;
         loop {
             let ask = *asks.borrow_and_update();
             let mut outgoing = Vec::new();
@@ -755,6 +871,37 @@ fn spawn_detail(
             tokio::select! {
                 _ = tokio::time::sleep(DETAIL_INTERVAL) => {}
                 changed = asks.changed() => if changed.is_err() { return },
+                frame = async { search.as_mut().unwrap().told(&key).await }, if search.is_some() => {
+                    if frames.send(frame).await.is_err() { return; }
+                }
+                changed = finds.changed() => {
+                    if changed.is_err() { return; }
+                    let asked = finds.borrow_and_update().clone();
+                    match asked {
+                        FindAsk::Over => search = None,
+                        // The next pass opens the newest page.
+                        FindAsk::Latest => transcript = transcript.filter(|open| !open.apart()),
+                        FindAsk::Search(term) => search = Some(Search::start(&mobile, &key, term)),
+                        FindAsk::Show(index) => {
+                            let hit = search.as_ref().and_then(|search| search.hits.get(index - 1));
+                            let Some(hit) = hit.cloned() else { continue };
+                            let Some((open, mut frame)) = show_hit(&mobile, &key, form, hit).await else {
+                                // The record changed under the search: the
+                                // phone is told, and searches it again.
+                                let term = search.take().map(|search| search.term.clone());
+                                let frame = json!({
+                                    "type": "found", "device_id": key.device_id, "pane_id": key.pane_id,
+                                    "term": term, "total": 0, "truncated": false, "unavailable": "record_changed",
+                                });
+                                if frames.send(frame).await.is_err() { return; }
+                                continue;
+                            };
+                            frame["found"]["index"] = json!(index);
+                            transcript = Some(open);
+                            if frames.send(frame).await.is_err() { return; }
+                        }
+                    }
+                }
                 Some(cursor) = older.recv() => {
                     let Some((pager, session)) = transcript.as_ref().map(|open| (open.pager(), open.source().session())) else { continue };
                     let reader = Arc::clone(&mobile);
@@ -780,6 +927,35 @@ fn spawn_detail(
             }
         }
     })
+}
+
+/// The conversation around one hit of a find, in place of what the phone
+/// holds: a `reset` of its own that says which update was found.
+async fn show_hit(
+    mobile: &Arc<Mobile>,
+    key: &AgentKey,
+    form: Form,
+    hit: hide_core::RecordHit,
+) -> Option<(Transcript, Value)> {
+    let (reader, pane_id) = (Arc::clone(mobile), key.engine_pane_id().to_owned());
+    let opened = tokio::task::spawn_blocking(move || {
+        let (source, account) = conversation_source(&reader, &pane_id).ok()??;
+        let session = source.session();
+        let (open, mut page, found) =
+            Transcript::open_at(&reader.session_accounts(), &account, source, form, &hit)
+                .map_err(|error| conversation_failed(&format!("find: {error}")))
+                .ok()?;
+        let sessions = sessions_of(&reader, &session, &mut page, form);
+        Some((open, page, sessions, found))
+    })
+    .await
+    .ok()
+    .flatten()?;
+    let (open, page, sessions, found) = opened;
+    let mut frame = conversation_frame(key, "reset", &page, form, sessions);
+    frame["before"] = json!(page.before);
+    frame["found"] = json!({"id": found});
+    Some((open, frame))
 }
 
 /// The Views the agent in the pane `key` names has open, asked of the core on
@@ -1101,11 +1277,8 @@ async fn conversation_step(
     let reader = Arc::clone(mobile);
     let pane_id = key.engine_pane_id().to_owned();
     let (transcript, calls, page) = tokio::task::spawn_blocking(move || {
-        let source = reader
-            .engine(reader.node().as_str())
-            .and_then(|engine| conversation::source(&engine, &pane_id));
-        let source = match source {
-            Ok(Some(source)) => source,
+        let (source, account) = match conversation_source(&reader, &pane_id) {
+            Ok(Some(found)) => found,
             Ok(None) | Err(PaneError::Gone) => return (None, None, None),
             Err(error) => {
                 if let PaneError::Unavailable(message) = &error {
@@ -1114,17 +1287,6 @@ async fn conversation_step(
                 return (transcript, calls, None);
             }
         };
-        // The core says which account the pane's agent runs in and where its
-        // conversation went on; until a row shows the agent, there is
-        // nothing to open yet.
-        let Some(hide_core::PaneConversation {
-            account,
-            continued_in,
-        }) = reader.core().pane_conversation(&pane_id)
-        else {
-            return (None, None, None);
-        };
-        let source = source.read_in(continued_in);
         let calls = follow_calls(&reader, &source, &account, calls, follow);
         let session = source.session();
         let held = transcript.filter(|open| open.source() == &source && open.form() == form);
@@ -1167,6 +1329,41 @@ async fn conversation_step(
         frame
     });
     (transcript, calls, frame)
+}
+
+/// The session pane `pane_id`'s conversation is read from and the account its
+/// agent runs in, as the core says them: `None` while the pane has no
+/// conversation to read.
+fn conversation_source(
+    mobile: &Mobile,
+    pane_id: &str,
+) -> Result<Option<(conversation::Source, hide_agent_adapter::AccountKey)>, PaneError> {
+    let source = mobile
+        .engine(mobile.node().as_str())
+        .and_then(|engine| conversation::source(&engine, pane_id))?;
+    // The core says which account the pane's agent runs in and where its
+    // conversation went on; until a row shows the agent, there is nothing
+    // to open yet.
+    Ok(source
+        .zip(mobile.core().pane_conversation(pane_id))
+        .map(|(source, of)| (source.read_in(of.continued_in), of.account)))
+}
+
+/// The picture a message of pane `pane_id`'s conversation was sent as `name`.
+pub(super) fn picture(mobile: &Mobile, pane_id: &str, name: &str) -> Option<Vec<u8>> {
+    let read = conversation_source(mobile, pane_id)
+        .map_err(|error| error.reason().to_owned())
+        .and_then(|found| {
+            let Some((source, account)) = found else {
+                return Ok(None);
+            };
+            Transcript::picture(&mobile.session_accounts(), &account, &source, name)
+                .map_err(|error| error.to_string())
+        });
+    read.unwrap_or_else(|reason| {
+        conversation_failed(&format!("picture: {reason}"));
+        None
+    })
 }
 
 /// Where the sessions a page names run, for a phone that reads the thread:
@@ -1305,6 +1502,18 @@ impl RowsReader {
             }
         }
     }
+}
+
+/// Keys the open detail's pane did not take, as the desktop's input-lost
+/// notice says them by their kind; none for another pane's. An older bundle
+/// passes the frame by.
+fn input_lost_frame(lost: &super::KeysLost, open: &Detail) -> Option<Value> {
+    (lost.pane_id == open.key.pane_id).then(|| {
+        json!({
+            "type": "input_lost", "device_id": open.key.device_id,
+            "pane_id": open.key.pane_id, "kind": lost.kind,
+        })
+    })
 }
 
 /// The `rows` frame of a read, within [`FRAME_LIMIT`]: what the text takes
@@ -1493,6 +1702,9 @@ async fn run(
     let mut prs = mobile.subscribe_prs();
     let mut automations = mobile.subscribe_automations();
     let mut bots = mobile.subscribe_bots();
+    let mut bot_turns = mobile.subscribe_bot_turns();
+    // One raised before this phone connected was about no screen of its.
+    let mut keys_lost = mobile.subscribe_keys_lost();
     let mut notices = mobile.subscribe_notices();
     let mut meta = mobile.subscribe_meta();
     let mut usage = mobile.subscribe_usage();
@@ -1583,6 +1795,15 @@ async fn run(
     // for a computer that says it takes them; an older bundle ignores the
     // field.
     hello["terminal_keys"] = json!(true);
+    // An addition: it takes a key with Ctrl, Alt or Shift, and Home, End and
+    // their like (`hide_core::engine::keys::chord_bytes`), so a bundle draws
+    // those keys and lets the person choose the row; to an older computer
+    // the phone shows the keys it takes.
+    hello["terminal_chords"] = json!(true);
+    // An addition: it finds words in the open detail's whole conversation
+    // (`find`) and in a Hide Bot thread's (`bot_thread` `find`); from an
+    // older computer the phone shows no way to a find.
+    hello["find"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // holds the automations tab's place for a computer that says it sends
     // the `automations` frame, before that frame comes; an older bundle
@@ -1641,6 +1862,7 @@ async fn run(
         // An addition: an older bundle passes an unknown frame by, and draws
         // no bot tab (PRD Hide Bot 2 B35).
         Some(super::bots::bots_frame(&bots.borrow_and_update())),
+        Some(super::bots::turns_frame(&bot_turns.borrow_and_update())),
         // After the lists it names, so the phone finds each item's words.
         Some(notices_frame(&notices.borrow_and_update())),
         usage_frame(&usage.borrow_and_update(), asked.usage),
@@ -1735,6 +1957,17 @@ async fn run(
                 if changed.is_err() { return; }
                 outbox.queue(&super::bots::bots_frame(&bots.borrow_and_update()), phone_id);
             }
+            changed = keys_lost.changed(), if idle => {
+                if changed.is_err() { return; }
+                let lost = keys_lost.borrow_and_update().clone();
+                if let Some(frame) = lost.and_then(|lost| input_lost_frame(&lost, open.detail.as_ref()?)) {
+                    outbox.queue(&frame, phone_id);
+                }
+            }
+            changed = bot_turns.changed(), if idle => {
+                if changed.is_err() { return; }
+                outbox.queue(&super::bots::turns_frame(&bot_turns.borrow_and_update()), phone_id);
+            }
             changed = notices.changed(), if idle => {
                 if changed.is_err() { return; }
                 outbox.queue(&notices_frame(&notices.borrow_and_update()), phone_id);
@@ -1827,6 +2060,7 @@ async fn handle(
             });
             let (older, older_asks) = mpsc::channel(1);
             let (told, shown) = tokio::sync::watch::channel(None);
+            let (find, finds) = tokio::sync::watch::channel(FindAsk::default());
             // Opening it is a look: the core reads it as the desktop's focus
             // would while it stays open, and wakes nothing.
             mobile.set_viewing(connection, Some(key.clone()));
@@ -1839,8 +2073,11 @@ async fn handle(
                 key.clone(),
                 (form, open.reads),
                 frames.clone(),
-                asks,
-                older_asks,
+                DetailAsks {
+                    ask: asks,
+                    older: older_asks,
+                    find: finds,
+                },
                 told,
             );
             open.detail = Some(Detail {
@@ -1848,6 +2085,7 @@ async fn handle(
                 ask,
                 shown,
                 older,
+                find,
                 task,
             });
             None
@@ -1885,6 +2123,16 @@ async fn handle(
                     let _ = detail.older.try_send(cursor);
                 }
                 (_, None) => refusal_logged("scope.refused", Some(phone_id), "older"),
+                (None, Some(_)) => {}
+            }
+            None
+        }
+        "find" => {
+            match (open.detail.as_ref(), FindAsk::of(message)) {
+                (Some(detail), Some(ask)) => {
+                    detail.find.send_replace(ask);
+                }
+                (_, None) => refusal_logged("scope.refused", Some(phone_id), "find"),
                 (None, Some(_)) => {}
             }
             None
@@ -2439,12 +2687,33 @@ fn still_open(
     open: &mut Open,
 ) -> Option<Value> {
     let sent = message.get("sent").is_some();
+    let named = ["sent", "picture"]
+        .into_iter()
+        .find(|field| message.get(field).is_some())
+        .unwrap_or("still");
     let refused = || {
         Some(json!({
             "type": "look_result", "request_id": message.get("request_id"),
-            "view_id": message.get(if sent { "sent" } else { "still" }), "state": "refused",
+            "view_id": message.get(named), "state": "refused",
         }))
     };
+    if named == "picture" {
+        // Only the open conversation's pane: a name says which message's
+        // picture it is and never whose.
+        let (Ok(request), Some(detail)) = (looks::picture_request(message), open.detail.as_ref())
+        else {
+            refusal_logged("scope.refused", Some(phone_id), "picture_request");
+            return refused();
+        };
+        if mobile.still_admitted(phone_id).is_err()
+            || detail.key.device_id != mobile.node().as_str()
+        {
+            return refused();
+        }
+        let look = looks::open_picture(mobile, &open.outlet, request, detail.key.engine_pane_id());
+        open.look = Some(look);
+        return None;
+    }
     if sent {
         // A picture the operator sent, read by the name Hide kept it under
         // from its folders of sent files alone (mission-135 phone-files).
@@ -3526,7 +3795,7 @@ async fn input(
     let device_id = key.device_id.clone();
     let writer = Arc::clone(mobile);
     let text = text.map(str::to_owned);
-    let engine_key = engine_key.and_then(pane::engine_key);
+    let engine_key = engine_key.and_then(pane::engine_key).map(str::to_owned);
     let choice = choice.map(str::to_owned);
     let asked_key = key.clone();
     let leftover = leftover.map(str::to_owned);
@@ -3579,7 +3848,7 @@ async fn input(
             let composer: String;
             let interrupting: Vec<String>;
             let interrupt_keys: Vec<&str>;
-            let typed = match (&text, engine_key, &chosen) {
+            let typed = match (&text, engine_key.as_deref(), &chosen) {
                 (None, None, None) if leftover.is_some() => {
                     composer = writer
                         .config
@@ -4482,6 +4751,7 @@ mod tests {
                 "prs",
                 "automations",
                 "bots",
+                "bot_turns",
                 "notices",
                 "meta"
             ],
@@ -6735,6 +7005,84 @@ mod tests {
         line.confirm(line.received).await;
         // The View still arrives whole.
         line.until(|frame| frame["type"] == "look_end").await;
+        mobile.shutdown().await;
+    }
+
+    #[test]
+    fn a_find_is_a_term_a_hit_by_its_place_or_its_end() {
+        let ask = |message: Value| FindAsk::of(&message);
+        assert_eq!(
+            ask(json!({"term": "expiry "})),
+            Some(FindAsk::Search("expiry ".to_owned()))
+        );
+        assert_eq!(ask(json!({"term": " "})), Some(FindAsk::Over));
+        assert_eq!(ask(json!({"show": 3})), Some(FindAsk::Show(3)));
+        assert_eq!(ask(json!({"latest": true})), Some(FindAsk::Latest));
+        for refused in [
+            json!({}),
+            json!({"show": 0}),
+            json!({"show": -1}),
+            json!({"term": 1}),
+            json!({"term": "a", "show": 1}),
+        ] {
+            assert_eq!(ask(refused.clone()), None, "{refused}");
+        }
+    }
+
+    /// Keys a pane did not take are told on the phone that has that pane
+    /// open, once, by the kinds of the desktop's input-lost notice; another
+    /// pane's, and another failure of the pane, are not.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keys_lost_are_told_on_the_phone_with_their_pane_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile(directory.path(), &gate);
+        let (credential, _) = with_sent_picture(&mobile, 64);
+        mobile
+            .projection
+            .send_replace(Arc::new(asking_projection("none", 1)));
+        let lost = |pane: &str, kind: &str, at: u64| {
+            mobile.publish_keys_lost(&json!({"status": {"last_error": {
+                "kind": kind, "message": "", "retryable": true, "occurred_at": at, "pane_id": pane,
+            }}}));
+        };
+        lost("w1:p1", "terminal.input_discarded", 1);
+        let mut line = Line::connect(&mobile, &credential, 1, Road::Relay, json!({}));
+        line.until(|frame| frame["type"] == "notices").await;
+        line.say(json!({"type": "open", "device_id": "test-node", "pane_id": "w1:p1", "view": "terminal"}))
+            .await;
+        line.until(|frame| frame["type"] == "ask").await;
+        let told = std::cell::RefCell::new(Vec::new());
+        let keep = |frame: &Value| {
+            if frame["type"] == "input_lost" {
+                told.borrow_mut().push(frame.clone());
+            }
+        };
+        for (at, pane, kind) in [
+            (2, "w1:p9", "terminal.input_discarded"),
+            (3, "w1:p1", "terminal.close_pending"),
+            (4, "w1:p1", "terminal.input_overflow"),
+        ] {
+            lost(pane, kind, at);
+            lost(pane, kind, at);
+            line.say(json!({"type": "ping", "id": at})).await;
+            line.until(|frame| {
+                keep(frame);
+                frame["type"] == "pong"
+            })
+            .await;
+        }
+        // The last of them may leave behind the answer to its ping.
+        while let Some(frame) = line.next().await {
+            keep(&frame);
+        }
+        assert_eq!(
+            told.into_inner(),
+            [json!({
+                "type": "input_lost", "device_id": "test-node", "pane_id": "w1:p1",
+                "kind": "terminal.input_overflow",
+            })]
+        );
         mobile.shutdown().await;
     }
 

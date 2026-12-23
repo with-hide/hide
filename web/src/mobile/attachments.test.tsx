@@ -249,6 +249,32 @@ it("reads a picture another screen sent by its stored name, and opens it large",
   }
 });
 
+// A picture pasted into the agent's own input is in the session's record alone, whose bytes a message leaves on the computer.
+it("reads a picture only the record holds by the name its message came with, and leaves one with no name its mark", async () => {
+  const { container, serve, of, unmount } = await openDetail({ attachments: true, sent_files: true });
+  const said = (id: number, content: Record<string, unknown>) => ({ id, update: { sessionUpdate: "user_message_chunk", messageId: `m${Math.floor(id)}`, content, _meta: { hide: { at_ms: Date.now() } } } });
+  const picture = "0123456789abcdef01234567";
+  try {
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, running: null, parts: {}, sessions: {}, updates: [
+      said(1, { type: "text", text: "An older computer's" }), said(1.5, { type: "image", mimeType: "image/png", data: "" }),
+      said(2, { type: "text", text: "이 화면 봐 줘" }), said(2.5, { type: "image", mimeType: "image/png", data: "", _meta: { hide: { picture } } }),
+    ] } as ServerFrame);
+    const [older, pasted] = [...container.querySelectorAll<HTMLElement>('[data-desk-thread-line="user"]')];
+    expect(of("still_open")).toEqual([{ type: "still_open", request_id: expect.any(String), picture }]);
+    const request = (of("still_open")[0] as { request_id: string }).request_id;
+    const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2];
+    await serve({ type: "look_head", request_id: request, view_id: picture, mode: "image", size: png.length, total: png.length, truncated: false, chunks: 1 });
+    await serve({ type: "look_chunk", request_id: request, seq: 0, data: btoa(String.fromCharCode(...png)) });
+    await serve({ type: "look_end", request_id: request, view_id: picture });
+    expect(older!.querySelector("img")).toBeNull();
+    expect(pasted!.querySelector("img")!.src).toMatch(/^blob:/);
+    await act(async () => pasted!.querySelector<HTMLElement>("[data-desk-thread-image-open]")!.click());
+    expect(document.querySelector<HTMLImageElement>("[data-image-preview] img")!.src).toMatch(/^blob:/);
+  } finally {
+    await unmount();
+  }
+});
+
 // mission-135 tray-phone: a file the operator sent that is not a picture opens in the full-screen viewer a View opens in, read by
 // the name Hide kept it under and nothing else; back returns to the conversation. A computer before it is asked for nothing.
 it("opens a sent file that is not a picture full screen by its stored name, and goes back to the conversation", async () => {
