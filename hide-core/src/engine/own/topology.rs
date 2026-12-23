@@ -76,6 +76,10 @@ pub(super) struct Topology {
     /// The panes the restore after a device's switch closed, once it ended
     /// (`ProjectionState::not_carried`); kept in memory only.
     not_carried: Option<Vec<NotCarried>>,
+    /// The restore has yet to take the saved agents it resumes, so what a
+    /// holder says of their panes waits ([`Topology::takes_facts`]); in memory
+    /// only.
+    unrestored: bool,
 }
 
 /// The shown tab's moves and the last of them, kept in memory only: a new
@@ -1282,6 +1286,7 @@ impl Topology {
             shown: Shown::default(),
             agent_seq: 0,
             not_carried: None,
+            unrestored: false,
         };
         for workspace in saved.workspaces {
             if ids::workspace_of(&workspace.id).is_none() || !seen.insert(workspace.id.clone()) {
@@ -1761,14 +1766,75 @@ fn target_matches(pane_id: &str, pane: &Pane, target: &str) -> bool {
 }
 
 impl Topology {
+    /// Holds back what the holder of a pane with a saved agent says until
+    /// [`Self::restore_placed`].
+    pub(super) fn await_restore(&mut self) {
+        self.unrestored = true;
+    }
+
+    /// The restore has read which panes still run and taken the agents it
+    /// resumes: from here on a holder's facts are laid on its pane.
+    pub(super) fn restore_placed(&mut self) {
+        self.unrestored = false;
+    }
+
+    /// Whether facts of `pane` can be laid on it. A saved pane whose shell
+    /// outlived the daemon before its resume was typed shows its shell alone,
+    /// which would end the saved agent as one that left; the restore reads it
+    /// as an agent to resume, so what is said of a pane whose saved agent has
+    /// not shown waits for it.
+    pub(super) fn takes_facts(&self, pane: &str) -> bool {
+        self.pane(pane).is_ok_and(|held| {
+            !self.unrestored || held.agent.as_ref().is_none_or(|agent| agent.live.shown)
+        })
+    }
+
+    /// Keeps `pane`, whose shell ended, when a restore still owed it its
+    /// agent: the resume was to be typed, or was typed and had not come up.
+    /// The agent stays the pane's saved one, with no holder running it, and is
+    /// answered as one that was not resumed. `None` leaves the pane to be
+    /// closed: no restore is under way in it, or a close is.
+    pub(super) fn cut_resume(&mut self, pane: &str, now: Instant) -> Option<NotResumed> {
+        let held = self.pane_mut(pane).ok().filter(|held| !held.closing)?;
+        let cut = match (&held.agent, &held.restored) {
+            (Some(agent), _) if agent.resume_missed(now, true) => agent,
+            (None, Some(Restored::Resume(agent))) => agent,
+            _ => return None,
+        };
+        let saved = PaneAgent {
+            kind: cut.kind.clone(),
+            name: cut.name.clone(),
+            session: cut.session.clone(),
+            ..PaneAgent::default()
+        };
+        let why = "the pane's shell ended before its conversation was resumed";
+        let left = NotResumed {
+            pane_id: pane.to_owned(),
+            agent: saved.kind.clone(),
+            session: saved.session.clone(),
+            why: why.to_owned(),
+        };
+        held.agent = Some(saved);
+        held.restored = Some(Restored::NotResumed(left.clone()));
+        held.live = PaneLive::default();
+        held.failed = Some(why.to_owned());
+        Some(left)
+    }
+
     /// Lays a pane's holder's `facts` on it ([`agents::apply`]); a pane the
-    /// engine does not hold is refused.
+    /// engine does not hold, or whose restore is still to come, is refused.
     pub(super) fn apply_facts(
         &mut self,
         pane: &str,
         facts: &PaneFacts,
         catalog: &Catalog,
     ) -> Result<agents::Applied, EngineError> {
+        if !self.takes_facts(pane) {
+            return Err(refused(
+                "pane_unrestored",
+                format!("pane {pane} is not laid out yet"),
+            ));
+        }
         let mut seq = self.agent_seq;
         let held = self.pane_mut(pane)?;
         // A hook's report that waited while the shell held the terminal is

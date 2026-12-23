@@ -23,7 +23,10 @@
 //! [`RETRY`] later, its first failure and its recovery logged. A file
 //! this build cannot read is never deleted or overwritten in place: it is
 //! moved to `hide_kit::layout::engine_backups`, the newest [`BACKUPS_KEPT`]
-//! kept, with the reason in the diagnostic log.
+//! kept, with the reason in the diagnostic log. One that only could not be
+//! opened, or could not be moved, stays where it is and the engine does not
+//! open, as a locked core state stops the daemon's start: an engine started
+//! without it would show no pane and save that over it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -33,6 +36,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::latest_file::{self, Capped};
 
 /// The format this build writes and reads.
 pub(super) const FORMAT: u32 = 1;
@@ -140,37 +145,33 @@ pub(super) struct SavedAgent {
     pub(super) session: Option<String>,
 }
 
-/// What reading the saved session found.
-#[derive(Debug)]
-pub(super) enum Read {
-    /// No session was saved yet.
-    Missing,
-    Saved(Saved),
-    /// The file could not be read as a session of this build. It has been
-    /// moved to the backups and why logged.
-    Unreadable,
-}
-
-/// Reads the saved session at `path`, moving a file it cannot read to
-/// `backups` (the newest [`BACKUPS_KEPT`] kept) and logging why.
-pub(super) fn read(path: &Path, backups: &Path) -> Read {
-    let why = match read_text(path) {
-        Ok(None) => return Read::Missing,
-        Ok(Some(text)) => match parse(&text) {
-            Ok(saved) => return Read::Saved(saved),
-            Err(why) => why,
-        },
-        Err(why) => why,
+/// The saved session at `path`, or `None` when there is none to restore: no
+/// session was saved yet, or the file is none of this build's and was moved
+/// to `backups` (the newest [`BACKUPS_KEPT`] kept) with why logged. Refused
+/// when the file is still in its place: one that could not be opened may be
+/// whole, and starting without it would save an empty session over it.
+pub(super) fn read(path: &Path, backups: &Path) -> Result<Option<Saved>, String> {
+    let bytes = match latest_file::read_within(path, READ_CAP) {
+        Capped::Missing => return Ok(None),
+        Capped::Failed { reason, .. } => return Err(format!("{} {reason}", path.display())),
+        Capped::Over(length) => Err(format!(
+            "the file is {length} bytes, past the {READ_CAP} byte cap"
+        )),
+        Capped::Bytes(bytes) => {
+            String::from_utf8(bytes).map_err(|_| "the file is not text".to_owned())
+        }
     };
-    set_aside_unusable(path, backups, &why);
-    Read::Unreadable
+    match bytes.and_then(|text| parse(&text)) {
+        Ok(saved) => Ok(Some(saved)),
+        Err(why) => set_aside_unusable(path, backups, &why).map(|()| None),
+    }
 }
 
 /// Moves the saved session at `path`, which cannot be used for `why`, to
 /// `backups` (the newest [`BACKUPS_KEPT`] kept) and logs why: a session
 /// that reads but does not hold together is set aside as one that does not
-/// read is.
-pub(super) fn set_aside_unusable(path: &Path, backups: &Path, why: &str) {
+/// read is. One that cannot be moved is refused, so it is not saved over.
+pub(super) fn set_aside_unusable(path: &Path, backups: &Path, why: &str) -> Result<(), String> {
     let kept = set_aside(path, backups);
     crate::diagnostic!(serde_json::json!({
         "component": "own_engine",
@@ -180,21 +181,8 @@ pub(super) fn set_aside_unusable(path: &Path, backups: &Path, why: &str) {
         "kept_as": kept.as_ref().ok().map(|kept| kept.display().to_string()),
         "keep_failed": kept.as_ref().err(),
     }));
-}
-
-fn read_text(path: &Path) -> Result<Option<String>, String> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("the file could not be opened: {error}")),
-    };
-    let mut text = String::new();
-    std::io::Read::read_to_string(&mut std::io::Read::take(file, READ_CAP + 1), &mut text)
-        .map_err(|error| format!("the file could not be read: {error}"))?;
-    if text.len() as u64 > READ_CAP {
-        return Err(format!("the file is larger than {READ_CAP} bytes"));
-    }
-    Ok(Some(text))
+    kept.map(drop)
+        .map_err(|error| format!("{} cannot be used ({why}): {error}", path.display()))
 }
 
 /// The session `text` holds, refused when it names a format this build does
@@ -583,14 +571,14 @@ mod tests {
         let path = dir.path().join("engine/session.json");
         let backups = dir.path().join("engine/backups");
         write(&path, &session()).unwrap();
-        assert!(matches!(read(&path, &backups), Read::Saved(saved) if saved.workspaces.len() == 1));
+        assert!(matches!(read(&path, &backups), Ok(Some(saved)) if saved.workspaces.len() == 1));
 
         let mut newer: Value = serde_json::to_value(session()).unwrap();
         newer["format"] = 2.into();
         std::fs::write(&path, newer.to_string()).unwrap();
         let why = parse(&newer.to_string()).expect_err("a newer format is refused");
         assert!(why.contains("format 2"), "{why}");
-        assert!(matches!(read(&path, &backups), Read::Unreadable));
+        assert!(matches!(read(&path, &backups), Ok(None)));
         assert!(!path.exists(), "the refused file is moved, not left");
         assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 1);
     }
@@ -602,7 +590,7 @@ mod tests {
         let backups = dir.path().join("backups");
         for turn in 0..5 {
             std::fs::write(&path, format!("not a session {turn}")).unwrap();
-            assert!(matches!(read(&path, &backups), Read::Unreadable));
+            assert!(matches!(read(&path, &backups), Ok(None)));
         }
         let mut kept: Vec<String> = std::fs::read_dir(&backups)
             .unwrap()
@@ -613,7 +601,7 @@ mod tests {
             kept,
             ["not a session 2", "not a session 3", "not a session 4"]
         );
-        assert!(matches!(read(&path, &backups), Read::Missing));
+        assert!(matches!(read(&path, &backups), Ok(None)));
     }
 
     #[test]

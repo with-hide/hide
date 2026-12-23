@@ -657,7 +657,7 @@ pub(crate) fn import(
 ) -> Result<Imported, String> {
     let path = hide_kit::layout::engine_session_in(engine_dir);
     let backups = hide_kit::layout::engine_backups_in(engine_dir);
-    let mut saved = super::restore::read(&path, &backups).to_saved();
+    let mut saved = super::restore::read(&path, &backups)?.to_saved();
     let held: BTreeSet<String> = saved
         .workspaces
         .iter()
@@ -717,7 +717,7 @@ pub(crate) fn give_back(
 ) -> Result<BTreeSet<String>, String> {
     let path = hide_kit::layout::engine_session_in(engine_dir);
     let backups = hide_kit::layout::engine_backups_in(engine_dir);
-    let mut saved = super::restore::read(&path, &backups).to_saved();
+    let mut saved = super::restore::read(&path, &backups)?.to_saved();
     let mut given = BTreeSet::new();
     for pane in saved
         .workspaces
@@ -954,6 +954,7 @@ mod tests {
             &hide_kit::layout::engine_session_in(dir.path()),
             &hide_kit::layout::engine_backups_in(dir.path()),
         )
+        .unwrap()
         .to_saved();
         let ids: Vec<&str> = opened
             .workspaces
@@ -1001,6 +1002,7 @@ mod tests {
             &hide_kit::layout::engine_session_in(dir.path()),
             &hide_kit::layout::engine_backups_in(dir.path()),
         )
+        .unwrap()
         .to_saved();
         assert!(
             opened
@@ -1034,6 +1036,7 @@ mod tests {
             &hide_kit::layout::engine_session_in(dir.path()),
             &hide_kit::layout::engine_backups_in(dir.path()),
         )
+        .unwrap()
         .to_saved();
         let agents: Vec<(&str, &str)> = opened
             .workspaces
