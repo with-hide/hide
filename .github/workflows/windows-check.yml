@@ -51,7 +51,7 @@ jobs:
   build:
     name: build ${{ matrix.part }} tests
     runs-on: windows-latest
-    # hide-core's took 9.7 minutes on a warm cache and the others' 7.0.
+    # Each took 7 to 10.6 minutes on a warm cache, by the runner's speed.
     timeout-minutes: 30
     strategy:
       # A compile error in one says nothing about the other.
@@ -101,17 +101,17 @@ jobs:
           overwrite: true
 
   tests:
-    name: rust tests ${{ matrix.shard }}/4
+    name: rust tests ${{ matrix.shard }}/5
     needs: build
     runs-on: windows-latest
-    # The setup takes about a minute and a half and a shard's fourth of the
-    # tests about five and a half; nextest's `ci` profile ends a hung test
-    # inside 260 s.
+    # The setup takes about a minute and a shard's fifth of the tests four to
+    # five; nextest's `ci` profile ends a hung test inside 260 s.
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        # Five, so the lane ends inside 18 minutes on a slow runner too.
+        shard: [1, 2, 3, 4, 5]
     env:
       # hide-core without the core's state driven by a stand-in engine, node
       # and clock (`runtime::tests`, `runtime::desk`): 3,544 tests that decide
@@ -153,11 +153,11 @@ jobs:
         timeout-minutes: 5
         run: rustc --version
       - name: Test this shard's slice of hide-core
-        run: bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/core.tar.zst" --partition 'slice:${{ matrix.shard }}/4' -E "$CORE_TESTS"
+        run: bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/core.tar.zst" --partition 'slice:${{ matrix.shard }}/5' -E "$CORE_TESTS"
       - name: Test this shard's slice of every other crate
         # It stands on its own, so it runs whatever hide-core's answered.
         if: ${{ !cancelled() && steps.fetch.outcome == 'success' }}
-        run: bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/other.tar.zst" --partition 'slice:${{ matrix.shard }}/4' -E "$OTHER_TESTS"
+        run: bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/other.tar.zst" --partition 'slice:${{ matrix.shard }}/5' -E "$OTHER_TESTS"
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
         # Flaky tests); the App's token reads this run and files them. A run

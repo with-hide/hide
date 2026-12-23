@@ -1542,11 +1542,11 @@ class Workflows(unittest.TestCase):
         # and the web unit suite left the other web checks, eleven more in all.
         # The repeat of changed specs gave its two builds back, since it runs
         # on the suite's, and may take two more shards (from 81 to 92).
-        # The Windows lane's one Rust job became two builds, four shards and the
+        # The Windows lane's one Rust job became two builds, five shards and the
         # tests that need a prepared holder, and its compile job went, since the
         # builds are the compile; its second web shard, there since issue #3458,
-        # is counted now (from 92 to 98).
-        self.assertLessEqual(most, 98, "a run starts more jobs than the suites and native SDK contracts need")
+        # is counted now (from 92 to 99).
+        self.assertLessEqual(most, 99, "a run starts more jobs than the suites and native SDK contracts need")
         testing = (ROOT / "docs/testing/lanes.md").read_text()
         self.assertIn(f"starts at most {most} jobs", testing)
 
@@ -1707,7 +1707,7 @@ class WindowsCheckLane(unittest.TestCase):
         for step in runs:
             self.assertIn("--partition 'slice:${{ matrix.shard }}/%d'" % len(shards), step["run"])
         # Beside the unit suites' two; the runners are every pull request's.
-        self.assertEqual(widest(self.jobs, matrix_runners(self.jobs)), 7)
+        self.assertEqual(widest(self.jobs, matrix_runners(self.jobs)), 8)
         # The second archive's tests run whatever the first's answered.
         self.assertEqual(runs[1]["if"], "${{ !cancelled() && steps.fetch.outcome == 'success' }}")
 

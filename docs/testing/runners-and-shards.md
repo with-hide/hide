@@ -79,11 +79,13 @@ The plan has no way for a pull request to ask for lanes by name, since every lan
 - `build core tests` and `build other tests` pack hide-core's tests and every other member's, side by side.
   hide-core's test crate alone takes most of the compile, so on one runner everything else waited for it: 14.0 minutes for one archive of the whole workspace against 9.7 and 7.0 for the two (run 51193920648).
   Between them they build every target of the workspace, which is the proof that it compiles for Windows.
-- `rust tests 1/4` to `rust tests 4/4` each run their slice of both archives.
+- `rust tests 1/5` to `rust tests 5/5` each run their slice of both archives.
 - `prepared tests` runs the ignored tests that start panes in the built pane holder with its pinned ConPTY runtime, and the one that asks the runner's own OpenSSH, one at a time, with the holder and `hide` the archive holds.
 - `web unit` runs the web and desktop unit suites in two shards.
 
 Until 2026-12-23 one job built the tests and then ran 48 `nextest` calls in a row, each naming the tests that may run, so a new test ran on Linux alone unless its author also named it there: 1,671 of about 12,600 tests ran on Windows, in 25 minutes.
+All 1,671 run in the new layout, among 7,876, and none failed (run 51207341036).
+With four shards that run took 18.0 minutes, a 10.6-minute build on a slow runner and a 7.4-minute shard, so there are five.
 The lane now names only what it leaves out:
 
 | Left out on Windows | Why |
