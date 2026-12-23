@@ -587,57 +587,100 @@ fn a_line_rung_before_a_restart_never_rings_again() {
     );
 }
 
-/// A Hide that starts has lines no Hide before it rang: one that waited for
-/// a place as the last one ended, and one that began to wait since. Both ring
-/// once, whatever the first list holds, and never after another start; what
-/// else stands is seeded, and so is every line where no one could be told.
+/// What a start lists that no Hide before it rang rings once, whether its
+/// first list holds it or a later one: a line that waited for a place as the
+/// last one ended, and one that began to wait since. One answered while Hide
+/// was down does not, no line rings after another start, and where no one
+/// could be told everything is seeded.
 #[test]
 fn a_start_rings_only_what_no_hide_before_it_could() {
     let at = Instant::now();
     let now = crate::mobile::now_ms();
-    let (waited, stood) = (now - 60_000, now - 90_000);
-    let old = now - 2 * VANISHED_TTL.as_millis() as u64;
-    let since_start = now + 60_000;
-    let first = |asked: bool| {
-        list(&[
-            agent("w1:p1", true, waited),
-            agent("w1:p2", true, stood),
-            agent("w1:p3", true, old),
-            agent("w1:p4", asked, since_start),
-        ])
-    };
+    let (waited, stood, since_start) = (now - 60_000, now - 90_000, now + 60_000);
+    let before = list(&[
+        agent("w1:p1", true, waited),
+        agent("w1:p2", true, stood),
+        agent("w1:p3", true, waited),
+    ]);
+    let after = list(&[
+        agent("w1:p1", true, waited),
+        agent("w1:p2", true, stood),
+        agent("w1:p3", false, waited),
+        agent("w1:p4", true, since_start),
+    ]);
     let rang = |notices: &mut Notifier| {
-        let rings = notices.observe(&first(true), at, MS).rings;
+        let rings = notices.observe(&after, at, now).rings;
         assert!(rings.is_empty(), "after its moment");
-        let pass = notices.observe(&first(true), at + SETTLE, MS);
-        let mut rows: Vec<String> = pass
-            .rings
-            .into_iter()
-            .flat_map(|ring| ring.rows)
-            .map(|row| row.pane_id)
-            .collect();
+        let rings = notices.observe(&after, at + SETTLE, now).rings;
+        let rows = rings.into_iter().flat_map(|ring| ring.rows);
+        let mut rows: Vec<String> = rows.map(|row| row.pane_id).collect();
         rows.sort();
         rows
     };
-    for told in [true, false] {
+    for (told, listed_late) in [(true, false), (true, true), (false, false)] {
         let directory = tempfile::tempdir().unwrap();
         let state = directory.path();
-        let mut before = Notifier::new(Rung::load(state));
-        before.observe(&list(&[agent("w1:p2", true, stood)]), at, MS);
-        before.reach(false, at);
-        before.observe(&first(false), at, MS);
+        let mut last = Notifier::new(Rung::load(state));
+        last.observe(&list(&[agent("w1:p2", true, stood)]), at, now);
+        last.reach(false, at);
+        last.observe(&before, at, now);
         if !told {
-            before.reset();
+            last.reset();
         }
-        before.save().expect("a write owed").run();
+        last.save().expect("a write owed").run();
 
         let mut notices = Notifier::new(Rung::load(state));
         assert_eq!(notices.told(), told);
+        if listed_late {
+            notices.observe(&list(&[]), at, now);
+        }
         let expected: &[&str] = if told { &["w1:p1", "w1:p4"] } else { &[] };
-        assert_eq!(rang(&mut notices), expected);
+        assert_eq!(rang(&mut notices), expected, "listed late: {listed_late}");
         notices.save().expect("a write owed").run();
         let mut again = Notifier::new(Rung::load(state));
         assert_eq!(rang(&mut again), Vec::<String>::new(), "never twice");
+    }
+}
+
+/// The time a line waits for a place is one time, whatever starts come in
+/// between: past it no place rings it, listed by the first pass or later.
+#[test]
+fn a_wait_for_a_place_goes_on_through_starts_and_does_not_begin_again() {
+    let at = Instant::now();
+    let now = crate::mobile::now_ms();
+    let ttl = VANISHED_TTL.as_millis() as u64;
+    let waiting = list(&[agent("w1:p1", true, now)]);
+    for (place_after, listed_late, rings) in [
+        (ttl - 60_000, false, 1),
+        (ttl - 60_000, true, 1),
+        (ttl + 60_000, false, 0),
+        (ttl + 60_000, true, 0),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path();
+        let mut notices = Notifier::new(Rung::load(state));
+        notices.observe(&list(&[]), at, now);
+        notices.reach(false, at);
+        notices.observe(&waiting, at, now);
+        // A start each three minutes, and none has a place.
+        for minutes in [3, 6, 9] {
+            notices.save().expect("a write owed").run();
+            notices = Notifier::new(Rung::load(state));
+            notices.reach(false, at);
+            notices.observe(&waiting, at, now + minutes * 60_000);
+        }
+        notices.save().expect("a write owed").run();
+
+        let mut last = Notifier::new(Rung::load(state));
+        let came = now + place_after;
+        if listed_late {
+            last.observe(&list(&[]), at, came);
+        }
+        last.observe(&waiting, at, came);
+        let pass = last.observe(&waiting, at + SETTLE, came);
+        assert_eq!(pass.rings.len(), rings, "{place_after}, late {listed_late}");
+        let pass = last.observe(&waiting, at + SETTLE * 3, came);
+        assert!(pass.rings.is_empty());
     }
 }
 

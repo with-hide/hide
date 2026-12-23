@@ -4291,11 +4291,19 @@ mod tests {
             rows: &Projection,
             at: std::time::Instant,
         ) -> Vec<(String, u64)> {
+            self.pass_list(phone, &turn_list(rows), at)
+        }
+
+        fn pass_list(
+            &mut self,
+            phone: Option<PushMode>,
+            list: &hide_core::agent_state::push::TurnList,
+            at: std::time::Instant,
+        ) -> Vec<(String, u64)> {
             use crate::notifier::SENT;
             SENT.with(|sent| sent.borrow_mut().clear());
-            let list = turn_list(rows);
             let (notices, desktop) = (&mut self.notices, &self.desktop);
-            notice_pass(notices, phone, desktop, &list, true, at, now_ms());
+            notice_pass(notices, phone, desktop, list, true, at, now_ms());
             SENT.with(|sent| std::mem::take(&mut *sent.borrow_mut()))
                 .into_iter()
                 .map(|record| {
@@ -4336,6 +4344,62 @@ mod tests {
             for later in [came + settle * 2, came + settle * 3] {
                 assert_eq!(told.pass(phone, &two, later), [], "{place}: once");
             }
+        }
+    }
+
+    /// A computer whose window shows no notices is no place, and neither is
+    /// one of an older build for a line it cannot read: the line waits on for
+    /// one that can take it.
+    #[test]
+    fn a_computer_that_cannot_show_a_line_is_no_place_for_it() {
+        use hide_core::agent_state::push::{OwnAsks, TurnList};
+        let mission = |since: Option<u64>| {
+            let asks = since.map(|since| json!({"kind": "decision", "since_unix_ms": since}));
+            let asks: Vec<Value> = asks.into_iter().collect();
+            let rest = json!({
+                "navigator": {"agents": [], "agent_scope": {
+                    "mission_asks": if asks.is_empty() { json!([]) } else { json!(["mission-1"]) },
+                }},
+                "missions": {"items": [{
+                    "id": "mission-1", "title": "Ship it", "device_id": "node", "status": "running",
+                    "decision": "Merge now?", "asks": asks, "nodes": [], "created_at_unix_ms": 1,
+                    "question": {"key": 4, "options": ["merge", "wait"], "recommend": 1, "asked_at_unix_ms": 1},
+                    "conductor": {"pane_id": "w1:p1", "name": "Conductor", "agent_kind": "claude",
+                        "present": true, "takes_answers": true},
+                }]},
+            });
+            TurnList::of(&rows(&[]), &Default::default(), &OwnAsks::read(&rest, None))
+        };
+        let silent = hide_core::notice_place::Seat {
+            shows: false,
+            ..in_use()
+        };
+        for (older, seat) in [(false, silent), (true, in_use())] {
+            let mut told = Told::new(notifier());
+            told.desktop = DesktopNotices::new();
+            let computer = Arc::new(Recording {
+                older,
+                ..Recording::default()
+            });
+            told.desktop.set_computers(computer.clone());
+            told.desktop.peer_seat("macbook", seat);
+            let at = std::time::Instant::now();
+            let settle = crate::notifier::SETTLE;
+            told.pass_list(None, &mission(None), at);
+            for pass in 0..5 {
+                let none = told.pass_list(None, &mission(Some(5)), at + settle * pass);
+                assert_eq!(none, [], "older {older}, pass {pass}");
+                told.desktop.peer_seat("macbook", seat);
+            }
+            assert_eq!(computer.notices(), []);
+
+            comes(&told.desktop, "window");
+            let came = at + settle * 6;
+            let mut rang = told.pass_list(None, &mission(Some(5)), came);
+            rang.extend(told.pass_list(None, &mission(Some(5)), came + settle));
+            assert_eq!(rang, [("desktop".to_owned(), 1)], "older {older}");
+            let after = told.pass_list(None, &mission(Some(5)), came + settle * 2);
+            assert_eq!(after, []);
         }
     }
 
