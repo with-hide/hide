@@ -125,7 +125,7 @@ test("a held Ctrl or Alt goes with the next key, tapped or typed, and a key made
 
 /** The phone's Korean keyboard: a letter joins the syllable it is composing, and starts anew once that composition ended or the field was left. */
 async function koreanKeyboard(phone: Page): Promise<(letter: string) => Promise<void>> {
-  const joins: Record<string, string> = { "아ㅊ": "앛", "ㅊㅏ": "차" };
+  const joins: Record<string, string> = { "아ㄱ": "악", "ㄱㅏ": "가" };
   const ended = () => phone.evaluate(() => {
     const page = window as Window & { compositionsEnded?: number };
     if (page.compositionsEnded === undefined) {
@@ -150,24 +150,25 @@ test("a Korean letter typed with Ctrl held is the key alone, and joins neither t
     const reply = phone.locator("[data-phone-reply]");
     const letter = await koreanKeyboard(phone);
     await reply.tap();
+    // ㄱ is R, whose Ctrl the program reads as a byte; Ctrl-C would end it.
     await letter("아");
     await key(phone, "Ctrl").tap();
-    await letter("ㅊ");
-    await expect.poll(() => typed()).toBe("\x03");
+    await letter("ㄱ");
+    await expect.poll(() => typed()).toBe("\x12");
     await expect(reply).toHaveValue("아");
     await expect(reply).toBeFocused();
     await letter("ㅏ");
     await expect(reply).toHaveValue("아ㅏ");
     await reply.fill("");
     await key(phone, "Ctrl").tap();
-    await letter("ㅊ");
-    await expect.poll(() => typed()).toBe("\x03\x03");
+    await letter("ㄱ");
+    await expect.poll(() => typed()).toBe("\x12\x12");
     await letter("ㅏ");
     await expect(reply).toHaveValue("ㅏ");
     // Enter goes with it too, and the words stay.
     await key(phone, "Alt").tap();
     await phone.keyboard.press("Enter");
-    await expect.poll(() => typed()).toBe("\x03\x03\x1b\n");
+    await expect.poll(() => typed()).toBe("\x12\x12\x1b\n");
     await expect(reply).toHaveValue("ㅏ");
   });
 });
