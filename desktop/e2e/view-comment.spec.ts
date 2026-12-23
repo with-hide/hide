@@ -95,7 +95,8 @@ test.afterEach(async () => {
   stack.stop();
 });
 
-test("Comment on a page: the operator picks an element in the page and its agent gets the page, the element and a screenshot", async () => {
+// @platform: the pointer reaches the page's overlay through the system's own window, the still is the system's capture, and the agent reads the picture by the system's path.
+test("Comment on a page: the operator picks an element in the page and its agent gets the page, the element and a screenshot", { tag: "@platform" }, async () => {
   const { fixture, run } = stack;
   const launched = await launchShell(run.env);
   app = launched.app;

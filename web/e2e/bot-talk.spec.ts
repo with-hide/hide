@@ -126,7 +126,7 @@ test("typing in the conversation keeps the keyboard, a syllable being composed, 
   }
 });
 
-test("a thread pressed on its line opens at the right with the conversation's box dimmed at its size, a message's 스레드 열기 starts one not sent yet, and a narrow window shows one side at a time (drawings 01, 03, 06, 07, 13) @platform", async ({ page }) => {
+test("a thread pressed on its line opens at the right with the conversation's box dimmed at its size, a message's 스레드 열기 starts one not sent yet, and a narrow window shows one side at a time (drawings 01, 03, 06, 07, 13)", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon } = await startTalk(page, "bot-talk-sides");
@@ -194,7 +194,7 @@ test("a thread pressed on its line opens at the right with the conversation's bo
 // post past the conversation, so the conversation scrolled sideways and a sideways swipe cut every line's start off. No
 // item of a conversation is wider than its column: a quoted post in the bot's conversation and in a thread leaves each
 // conversation with nothing to scroll sideways.
-test("a post that starts with a long quote stays inside the conversation's column, in the bot's conversation and in a thread @platform", async ({ page }) => {
+test("a post that starts with a long quote stays inside the conversation's column, in the bot's conversation and in a thread", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1200, height: 900 });
   const stack = await startTalk(page, "bot-talk-quote-width");
@@ -224,7 +224,7 @@ test("a post that starts with a long quote stays inside the conversation's colum
 // Doop 16 and 18 (mission-168): my words stand at the right as a bubble no wider than 72% of the conversation, a message
 // past seven lines shows six with 더 보기 and ends unfolded with 접기, measured in the window's own font, its tools float
 // over the bubble with 스레드 열기 first, and the line of a thread started from it hangs from the bubble's right.
-test("my message is a bubble at the right that folds past seven lines, its tools over it and its thread's line hanging from its right @platform", async ({ page }) => {
+test("my message is a bubble at the right that folds past seven lines, its tools over it and its thread's line hanging from its right", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1200, height: 900 });
   const stack = await startTalk(page, "bot-talk-bubbles");
@@ -292,7 +292,7 @@ test("my message is a bubble at the right that folds past seven lines, its tools
 // Operator report 2026-12-18: the send button's hint, its two ways to send on one line, was a bare 16 px bubble whose
 // words spilled out over the conversation's edge and the right side, since `max-w-none` is a cap of 0 here. The bubble
 // holds its words whole, so each way stands on the bubble's own background.
-test("the send button's hint holds both ways to send inside its bubble @platform", async ({ page }) => {
+test("the send button's hint holds both ways to send inside its bubble", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const stack = await startTalk(page, "bot-talk-send-hint");

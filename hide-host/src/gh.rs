@@ -76,7 +76,7 @@ pub fn run(cwd: Option<&Path>, repository: Option<&str>, arguments: &[&str]) -> 
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn run_gh(
     binary: &Path,
     cwd: Option<&Path>,
@@ -561,6 +561,14 @@ esac"#,
             let _ = std::fs::remove_dir_all(&self.root);
         }
     }
+}
+
+// The real `gh`, so these run on every system.
+#[cfg(test)]
+mod oldest_release {
+    use std::path::PathBuf;
+
+    use super::*;
 
     /// Every command line the node runs `gh` with, as the core builds it,
     /// against the oldest release Hide supports
@@ -568,8 +576,8 @@ esac"#,
     /// flags and `--json` fields before it asks GitHub anything, so each line
     /// must get as far as the network, which a proxy that refuses every
     /// connection stops there: no line reaches GitHub, and none needs a login.
-    /// Ignored by default because it needs that release: the rust lane
-    /// downloads it (`scripts/fetch-gh.sh`) and names it in
+    /// Ignored by default because it needs that release: the rust lane and
+    /// the Windows check download it (`scripts/fetch-gh.sh`) and name it in
     /// `HIDE_TEST_GH_BIN`. A new shape in `allowed` gets a line here.
     #[test]
     #[ignore = "needs the minimum gh release named in HIDE_TEST_GH_BIN"]
@@ -577,8 +585,9 @@ esac"#,
         use hide_node_link::change_request::PrMergeMethod;
         use hide_node_link::gh::{
             AUTH_STATUS, BranchPushRead, ChecksList, GhVersion, ISSUE_DETAIL_FIELDS,
-            MERGED_PROOF_FIELDS, MERGED_PROOF_LIMIT, MINIMUM_VERSION, OPEN_CHECK_FIELDS,
-            OUTSIDE_PR_FIELDS, PLAN_PR_FIELDS, PR_FEEDBACK_FIELDS, PULL_REQUEST_FIELDS,
+            ISSUE_LIST_FIELDS, ISSUE_LIST_LIMIT, ISSUE_LIST_SEARCH, MERGED_PROOF_FIELDS,
+            MERGED_PROOF_LIMIT, MINIMUM_VERSION, OPEN_CHECK_FIELDS, OUTSIDE_PR_FIELDS,
+            PLAN_PR_FIELDS, PR_FEEDBACK_FIELDS, PULL_REQUEST_FIELDS, PULL_REQUEST_LIMIT,
             REPOSITORY_FIELDS, REVIEW_ASKED_FIELDS, REVIEW_ASKED_SEARCH, SEARCH_ISSUE_FIELDS,
             SEARCH_LIMIT, SEARCH_PR_FIELDS, VERSION, VIEWER_LOGIN, WAIT_PR_FIELDS,
         };
