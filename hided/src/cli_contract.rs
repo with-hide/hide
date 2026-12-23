@@ -152,6 +152,10 @@ pub enum Input {
     Card,
     /// A Hide Bot thread: its number above 0, bare or as `#12`.
     Thread,
+    /// A question that waits on the operator, as Hide names it to the bot:
+    /// its thread and its item there, `#12:4`, and the message that brought
+    /// the name, `#12:4:57`.
+    Question,
     /// A span of whole minutes, hours or days, `30m`, `2h` or `3d`.
     Period,
     /// One word, which may start with `-`: a path or a branch name taken as
@@ -195,6 +199,7 @@ impl Input {
             Filled => "filled",
             Card => "card",
             Thread => "thread",
+            Question => "question",
             Period => "period",
             Word => "word",
             Words => "words",
@@ -542,8 +547,8 @@ const fn spec(
 
 use Input::{
     Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
-    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, RunSpan, Session,
-    Size, Span, Text, Thread, Unsigned, Unsigned32, Word, Words,
+    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Question, Ratio, Ref, RunSpan,
+    Session, Size, Span, Text, Thread, Unsigned, Unsigned32, Word, Words,
 };
 
 const ID: &[Arg] = &[Arg {
@@ -4226,8 +4231,42 @@ pub const COMMANDS: &[Spec] = &[
             "desk_ask_not_bot",
             "desk_pane_not_own",
             "desk_ask_unsaved",
+            "desk_ask_full",
             "desk_ask_other_device",
             "thread_not_found",
+        ],
+    },
+    // A bot's main conversation passes the operator's own words, those of
+    // the message it answers now, to a question over their message box, by
+    // the name that message gave it.
+    Spec {
+        words: &["thread", "answer"],
+        arguments: &[Arg {
+            name: "question",
+            value: Question,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_not_running",
+            "desk_answer_not_bot",
+            "desk_answer_no_words",
+            "desk_answer_on_card",
+            "desk_ask_not_waiting",
+            "desk_queued_full",
+            "desk_thread_unsaved",
+            "message_size",
+            "thread_not_found",
+            "no_agent",
+            "agent_not_ready",
+            "attachments",
+            "mentions",
         ],
     },
     // A bot wakes another bot by its id with a message (PRD
@@ -4430,6 +4469,7 @@ pub const VERBS: &[(&str, &str)] = &[
         "ask",
         "put a question to the operator and wait for their answer",
     ),
+    ("answer", "pass the operator's own words to a question"),
     ("add", "add a thing to the topic's list"),
     ("address", "set the address a device is reached at"),
     ("adopt", "take over an agent whose parent has ended"),
@@ -4989,6 +5029,7 @@ fn body() -> Value {
             "filled": "any one word but an empty one, line breaks included; one that starts with -- goes after the command's --",
             "card": "a Memory card: its number above 0, bare or as m12; show also takes a Hide Bot bot's own card as <bot>:m12, in that bot's threads",
             "thread": "a Hide Bot thread: its number above 0, bare or as #12",
+            "question": "a question that waits on the operator, as Hide names it: its thread and its item there, such as #12:4, and the operator's message that brought the name, such as #12:4:57",
             "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
             "word": "one word, taken as written even when it starts with -",
             "words": "free text: one or more words to the end of the line, joined by spaces, any of them starting with -- included",
@@ -5360,6 +5401,7 @@ mod tests {
             Filled => ("line one\nline two", ""),
             Card => ("m12", "x12"),
             Thread => ("#12", "x12"),
+            Question => ("#12:4:57", "#12"),
             Period => ("3d", "3w"),
             Word => return ("--a-word".to_owned(), None),
             Words => return ("--json and some words".to_owned(), None),
@@ -5619,6 +5661,7 @@ mod tests {
             "paste_text" => "line one\nline two\tend".to_owned(),
             "unsigned" | "unsigned32" => "1".to_owned(),
             "thread" => "#12".to_owned(),
+            "question" => "#12:4".to_owned(),
             "ref" => "@1".to_owned(),
             "number" => "-1.5".to_owned(),
             "size" => "1.5GB".to_owned(),

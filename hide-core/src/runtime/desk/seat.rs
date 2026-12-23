@@ -1501,6 +1501,14 @@ impl SeatWorker {
                     );
                 }
             }
+            // The connection closed under the call: its end comes right
+            // after (`rpc.rs`) and tells this turn's with the process's, so
+            // the message behind it waits for the operator rather than go
+            // before the thread is known to have stopped.
+            Incoming::Reply {
+                result: Err(CallError::Closed(_)),
+                ..
+            } => {}
             Incoming::Reply { tag, result } => {
                 let Some(running) = &mut self.running else {
                     return;
@@ -2343,6 +2351,14 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
         let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        // As `rpc.rs` tells a connection that closed: the open call first.
+        worker.incoming(
+            u64::MAX,
+            Incoming::Reply {
+                tag,
+                result: Err(CallError::Closed("the agent exited".into())),
+            },
+        );
         worker.incoming(
             u64::MAX,
             Incoming::Closed {

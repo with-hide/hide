@@ -246,53 +246,6 @@ export function rowWhen(automation: AutoFacts, words: Words): string {
 }
 
 /**
- * A question Hide places at the bottom of a bot's conversation, word for word (round-3 놓치지 않기, 정한 것 9, 35, 37): a run's
- * thread asking, the automation's own call, or an automation stopped for a person, with no words of an AI's.
- */
-export type BottomAsk =
-  | { kind: "ask"; id: string | null; automation: AutoFacts; thread: number; item: number | null; question: string; choices: readonly string[]; at: number }
-  | { kind: "call"; id: string | null; automation: AutoFacts; thread: number; item: number | null; question: string; choices: readonly string[]; at: number }
-  | { kind: "stop"; automation: AutoFacts; thread: number | null; question: string; at: number };
-
-/** When its newest run started, 0 for one that never ran. */
-const lastStarted = (automation: AutoFacts) => automation.records?.find((record) => record.kind === "run")?.started_at_unix_ms ?? 0;
-
-/**
- * The questions at the bottom of bot `bot`'s conversation, the oldest first. A thread holds one question however many
- * automations wake it, so it stands once, under the automation whose run started last.
- */
-export function bottomAsks(automations: readonly AutoFacts[], bot: string, t: Translate): BottomAsk[] {
-  const asks: BottomAsk[] = [];
-  const asker = new Map<number, AutoFacts>();
-  for (const automation of automations) {
-    if (!automation.thread?.ask || automation.thread.bot !== bot) continue;
-    const held = asker.get(automation.thread.number);
-    if (!held || lastStarted(automation) > lastStarted(held)) asker.set(automation.thread.number, automation);
-  }
-  for (const automation of automations) {
-    const thread = automation.thread;
-    if (thread && thread.bot === bot && thread.ask) {
-      if (asker.get(thread.number) !== automation) continue;
-      const ask = thread.ask;
-      asks.push({ kind: ask.call ? "call" : "ask", id: ask.id ?? null, automation, thread: thread.number, item: ask.item ?? null, question: ask.question, choices: ask.choices ?? [], at: ask.at_ms });
-    } else if (automation.paused && !quietPause(automation.paused.reason) && automation.paused.reason === "unchecked" && (thread?.bot ?? bot) === bot) {
-      const note = automation.outcomes?.last?.note;
-      asks.push({ kind: "stop", automation, thread: thread?.number ?? null, question: note ? t("autoCard.stop.because", { note }) : t("autoCard.stop.plain"), at: automation.paused.at_unix_ms });
-    }
-  }
-  return asks.sort((a, b) => a.at - b.at);
-}
-
-/** A bottom question's head: `<name> #n이 물어요 · 09:01`, `울림 · 09:00`, `<name>이 멈췄어요 · 09:01`. */
-export function bottomAskHead(ask: BottomAsk, words: Words): string {
-  const { t, language, zone, now } = words;
-  const time = whenText(ask.at, now, zone, language, t);
-  if (ask.kind === "call") return t("autoCard.bottom.call", { time });
-  if (ask.kind === "stop") return t("autoCard.bottom.stop", { name: withParticle(ask.automation.name, "subject", language), time });
-  return t("autoCard.bottom.ask", { name: ask.automation.name, thread: withParticle(`#${ask.thread}`, "subject", language), time });
-}
-
-/**
  * The cards a bot's reply holds (decision 13, 정한 것 1, 3, 19): each draft the bot put on it, drawn as the automation registered
  * from it once one is (its `origin` names this reply and that draft), then the automations made outright from this reply,
  * then those the bot changed in the turn that wrote it (`changed_automations`, a change the operator asked for in words, S3).

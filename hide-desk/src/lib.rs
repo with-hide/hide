@@ -959,7 +959,8 @@ mod tests {
             "stays in the message",
             "only the operator can do or decide",
             "a date that will pass",
-            "The thread holds one question",
+            "A work thread holds one question",
+            "In the lasting conversation each question stands until it is answered",
             "no `hide thread ask` goes beside it",
         ] {
             assert!(INSTRUCTIONS.contains(mark), "{mark}");
