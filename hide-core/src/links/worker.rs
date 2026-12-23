@@ -24,11 +24,11 @@ use super::{
     link_code, now_ms,
 };
 use crate::node_access::NodeLink;
+use crate::recover::{Resident, caught, lock};
 use hide_session::links::{self, Candidate, ReadRequest};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// How often the session folders are listed for changed files.
@@ -237,8 +237,8 @@ impl LinkClient {
         };
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         {
-            let (lock, wake) = &*self.0;
-            let mut mailbox = lock.lock().map_err(|_| "links_worker_closed")?;
+            let (mailbox, wake) = &*self.0;
+            let mut mailbox = lock(mailbox);
             if mailbox.stop {
                 return Err("links_worker_closed".into());
             }
@@ -261,8 +261,8 @@ impl LinkClient {
         (at != u64::MAX).then_some(at)
     }
     pub fn ledger(&self, update: LedgerUpdate) -> Result<(), String> {
-        let (lock, wake) = &*self.0;
-        let mut mailbox = lock.lock().map_err(|_| "links_worker_closed")?;
+        let (mailbox, wake) = &*self.0;
+        let mut mailbox = lock(mailbox);
         if mailbox.stop {
             return Err("links_worker_closed".to_owned());
         }
@@ -280,7 +280,7 @@ impl LinkClient {
 
     pub fn context(&self, session: &SessionIdentity) -> Option<LedgerContext> {
         {
-            let mut cache = self.1.lock().ok()?;
+            let mut cache = lock(&self.1);
             if let Some(context) = cache.values.get(session).cloned() {
                 cache.used.retain(|held| held != session);
                 cache.used.push_back(session.clone());
@@ -335,15 +335,13 @@ impl LinkClient {
         });
     }
     fn post(&self, put: impl FnOnce(&mut Mailbox)) {
-        let (lock, wake) = &*self.0;
-        if let Ok(mut mailbox) = lock.lock() {
-            put(&mut mailbox);
-            wake.notify_one();
-        }
+        let (mailbox, wake) = &*self.0;
+        put(&mut lock(mailbox));
+        wake.notify_one();
     }
 
     fn native_origin_before(&self, read_started: u64) -> Option<u64> {
-        let mailbox = self.0.0.lock().ok()?;
+        let mailbox = lock(&self.0.0);
         (!mailbox.stop && mailbox.projects.is_none()).then_some(read_started)
     }
 
@@ -385,8 +383,8 @@ impl LinkClient {
         &self,
         requests: Vec<(String, Vec<SessionIdentity>)>,
     ) -> Result<(), String> {
-        let (lock, wake) = &*self.0;
-        let mut mailbox = lock.lock().map_err(|_| "links_worker_closed")?;
+        let (mailbox, wake) = &*self.0;
+        let mut mailbox = lock(mailbox);
         if mailbox.stop {
             return Err("links_worker_closed".into());
         }
@@ -426,7 +424,7 @@ pub struct Paths {
 
 pub struct LinkWorker {
     client: LinkClient,
-    join: Option<thread::JoinHandle<()>>,
+    join: Option<Resident>,
 }
 
 impl Drop for LinkWorker {
@@ -447,10 +445,17 @@ impl LinkWorker {
             Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         );
         let mailbox = client.clone();
-        let join = thread::Builder::new()
-            .name("hide-links".into())
-            .spawn(move || run(&mailbox, &paths, own.as_ref(), &sink))
-            .map_err(|error| error.to_string())?;
+        // Kept over a panic: the facts it was handed come again only when
+        // they change.
+        let mut state = State::new();
+        let mut again = false;
+        let join = Resident::spawn("hide-links", move || {
+            if std::mem::replace(&mut again, true) {
+                state.changed_all();
+            }
+            run(&mailbox, &paths, own.as_ref(), &sink, &mut state);
+        })
+        .map_err(|error| error.to_string())?;
         Ok(Self {
             client,
             join: Some(join),
@@ -742,17 +747,28 @@ fn open_store(path: &Path) -> Result<LinkStore, String> {
     Ok(store)
 }
 
-fn run(client: &LinkClient, paths: &Paths, own: &dyn NodeLink, sink: &impl Sink) {
+fn run(
+    client: &LinkClient,
+    paths: &Paths,
+    own: &dyn NodeLink,
+    sink: &impl Sink,
+    state: &mut State,
+) {
     // A store that cannot open (busy, a newer schema, a full disk) is tried
     // again every listing period; until then a panel says why.
     let mut store = open_store(&paths.store);
     let mut opened_at = Instant::now();
-    let mut state = State::new();
+    {
+        // What a panic took with it no longer counts against the queues.
+        let mut mailbox = lock(&client.0.0);
+        mailbox.calls_pending = mailbox.calls.len();
+        mailbox.ledger_pending = mailbox.ledger.len() + state.ledger.len();
+    }
     loop {
-        let (lock, wake) = &*client.0;
-        let Ok(mut mailbox) = lock.lock() else { return };
+        let (mailbox, wake) = &*client.0;
+        let mut mailbox = lock(mailbox);
         let wait = if store.is_ok() {
-            next_wait(&state)
+            next_wait(state)
         } else {
             LIST_EVERY.saturating_sub(opened_at.elapsed())
         };
@@ -772,10 +788,10 @@ fn run(client: &LinkClient, paths: &Paths, own: &dyn NodeLink, sink: &impl Sink)
             && (store.is_err() || mailbox.contexts.is_empty())
             && wait > Duration::ZERO
         {
-            mailbox = match wake.wait_timeout(mailbox, wait) {
-                Ok((mailbox, _)) => mailbox,
-                Err(_) => return,
-            };
+            mailbox = wake
+                .wait_timeout(mailbox, wait)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
         if mailbox.stop {
             return;
@@ -858,9 +874,8 @@ fn run(client: &LinkClient, paths: &Paths, own: &dyn NodeLink, sink: &impl Sink)
                 }
                 for (_, answer) in calls {
                     let _ = answer.send(Err(code.clone()));
-                    if let Ok(mut mailbox) = client.0.0.lock() {
-                        mailbox.calls_pending = mailbox.calls_pending.saturating_sub(1);
-                    }
+                    let mut mailbox = lock(&client.0.0);
+                    mailbox.calls_pending = mailbox.calls_pending.saturating_sub(1);
                 }
                 if let Some((generation, _)) = state.record.as_ref() {
                     sink.record(*generation, Err(code.clone()));
@@ -903,9 +918,8 @@ fn run(client: &LinkClient, paths: &Paths, own: &dyn NodeLink, sink: &impl Sink)
                 state.changed_all();
             }
             let _ = answer.send(result);
-            if let Ok(mut mailbox) = client.0.0.lock() {
-                mailbox.calls_pending = mailbox.calls_pending.saturating_sub(1);
-            }
+            let mut mailbox = lock(&client.0.0);
+            mailbox.calls_pending = mailbox.calls_pending.saturating_sub(1);
         }
         if client.ledger_started_at().is_none() {
             let started = match store.meta("ledger_started_at") {
@@ -957,15 +971,17 @@ fn run(client: &LinkClient, paths: &Paths, own: &dyn NodeLink, sink: &impl Sink)
                     break;
                 };
                 let session = update.session().clone();
-                let result = store.apply_ledger_update(update);
+                // An update that panics is refused as one the store rejects,
+                // so it is not the first of the queue again.
+                let result = caught(|| store.apply_ledger_update(update))
+                    .unwrap_or_else(|_| Err("ledger_update_panicked".to_owned()));
                 if let Err(code) = &result
                     && !code.starts_with("links_store_")
                 {
                     log_write(code, "ledger_rejected");
                     state.ledger.pop_front();
-                    if let Ok(mut mailbox) = client.0.0.lock() {
-                        mailbox.ledger_pending = mailbox.ledger_pending.saturating_sub(1);
-                    }
+                    let mut mailbox = lock(&client.0.0);
+                    mailbox.ledger_pending = mailbox.ledger_pending.saturating_sub(1);
                     continue;
                 }
                 if !state.wrote(result, "ledger") {
@@ -974,7 +990,8 @@ fn run(client: &LinkClient, paths: &Paths, own: &dyn NodeLink, sink: &impl Sink)
                 }
                 state.ledger.pop_front();
                 state.ledger_retry_at = None;
-                if let Ok(mut mailbox) = client.0.0.lock() {
+                {
+                    let mut mailbox = lock(&client.0.0);
                     mailbox.ledger_pending = mailbox.ledger_pending.saturating_sub(1);
                 }
                 update_context(client, store, &session);
@@ -1035,10 +1052,10 @@ fn run(client: &LinkClient, paths: &Paths, own: &dyn NodeLink, sink: &impl Sink)
             update_context(client, store, &session);
         }
         if state.panel.is_some() && state.panel_answer.is_none() {
-            answer_panel(store, own, paths, &mut state, sink);
+            answer_panel(store, own, paths, state, sink);
         }
         if state.record.is_some() && state.record_answer.is_none() {
-            answer_record(store, &mut state, sink);
+            answer_record(store, state, sink);
         }
         if let Some(request) = state.search.take() {
             let answer = match &state.write_failure {
@@ -1058,16 +1075,16 @@ fn run(client: &LinkClient, paths: &Paths, own: &dyn NodeLink, sink: &impl Sink)
                 || (state.listing.is_none()
                     && state
                         .listed
-                        .is_none_or(|at| at.elapsed() >= list_every(&state)))
+                        .is_none_or(|at| at.elapsed() >= list_every(state)))
             {
-                list(store, own, paths, &mut state);
+                list(store, own, paths, state);
             }
         }
-        read_turn(store, own, paths, &mut state, client);
+        read_turn(store, own, paths, state, client);
         if state.queue.is_empty() {
-            finish_listing(store, &mut state);
+            finish_listing(store, state);
         }
-        device_turn(store, sink, &mut state, client);
+        device_turn(store, sink, state, client);
         // The spinner is the first fill's, never a later listing's (B24).
         let filling = (!state.filled && !state.queue.is_empty())
             || state
@@ -1087,18 +1104,18 @@ fn run(client: &LinkClient, paths: &Paths, own: &dyn NodeLink, sink: &impl Sink)
             state.pruned = Some(Instant::now());
             state.changed_all();
         }
-        took_evicted(store, &mut state);
+        took_evicted(store, state);
         if state
             .dirty_at
             .is_some_and(|at| at.elapsed() >= SUMMARY_AFTER)
         {
             state.dirty_at = None;
-            publish_summaries(store, &mut state, sink);
+            publish_summaries(store, state, sink);
             if state.panel.is_some() {
-                answer_panel(store, own, paths, &mut state, sink);
+                answer_panel(store, own, paths, state, sink);
             }
             if state.record.is_some() {
-                answer_record(store, &mut state, sink);
+                answer_record(store, state, sink);
             }
         }
     }
@@ -1789,7 +1806,8 @@ fn refresh_reader_context(
 fn update_context(client: &LinkClient, store: &LinkStore, session: &SessionIdentity) {
     match store.ledger_context(session) {
         Ok(context) => {
-            if let Ok(mut contexts) = client.1.lock() {
+            {
+                let mut contexts = lock(&client.1);
                 if !contexts.values.contains_key(session)
                     && contexts.values.len() >= LEDGER_QUEUE_LIMIT
                 {
@@ -2244,7 +2262,7 @@ mod tests {
         while !ready() {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             #[allow(clippy::disallowed_methods)] // a polling helper bounded by a deadline
-            thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 

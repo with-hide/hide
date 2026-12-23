@@ -33,9 +33,9 @@ const TONE_CLASS: Record<RecordTone, string> = {
   asking: "text-warning",
 };
 
-/** A record's mark: ✓, ✗, –, ● or ■ (B3, B16, B20, B22); `quiet` leaves it in the line's grey. */
-export function ToneMark({ tone, quiet = false }: { tone: RecordTone; quiet?: boolean }) {
-  const className = cn("size-(--size-icon-sm) shrink-0", !quiet && TONE_CLASS[tone]);
+/** A record's mark: ✓, ✗, –, ● or ■ (B3, B16, B20, B22); `quiet` leaves it in the line's grey, `size="phone"` draws it a step larger. */
+export function ToneMark({ tone, quiet = false, size }: { tone: RecordTone; quiet?: boolean; size?: "phone" }) {
+  const className = cn(size === "phone" ? "size-(--size-icon)" : "size-(--size-icon-sm)", "shrink-0", !quiet && TONE_CLASS[tone]);
   switch (tone) {
     case "ok":
       return <CheckIcon aria-hidden="true" className={className} />;

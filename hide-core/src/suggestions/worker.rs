@@ -27,6 +27,7 @@ use crate::global_instruction;
 use crate::model::ProjectSuggestionsSnapshot;
 use crate::node::NodeId;
 use crate::node_access::NodeLink;
+use crate::recover::Resident;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -270,7 +271,7 @@ impl Options {
 pub(crate) struct SuggestionWorker {
     client: SuggestionClient,
     stop: StopFlag,
-    join: Option<thread::JoinHandle<()>>,
+    join: Option<Resident>,
 }
 
 #[derive(Clone)]
@@ -338,10 +339,19 @@ impl SuggestionWorker {
         let stop = StopFlag::default();
         let worker_stop = stop.clone();
         let own = SuggestionClient(sender.clone());
-        let join = thread::Builder::new()
-            .name("hide-suggestions".into())
-            .spawn(move || Worker::new(options, own, worker_stop).run(&receiver, &sink))
-            .map_err(|error| error.to_string())?;
+        // Made on its thread, since it opens the store, and kept over a panic:
+        // a run in flight answers to it.
+        let mut parts = Some((options, own, worker_stop));
+        let mut worker = None;
+        let join = Resident::spawn("hide-suggestions", move || {
+            if let Some((options, own, stop)) = parts.take() {
+                worker = Some(Worker::new(options, own, stop));
+            }
+            if let Some(worker) = &mut worker {
+                worker.run(&receiver, &sink);
+            }
+        })
+        .map_err(|error| error.to_string())?;
         Ok(Self {
             client: SuggestionClient(sender),
             stop,
@@ -429,7 +439,7 @@ impl Worker {
         local_day(self.now(), &self.options.zone)
     }
 
-    fn run(mut self, receiver: &Receiver<Command>, sink: &impl Sink) {
+    fn run(&mut self, receiver: &Receiver<Command>, sink: &impl Sink) {
         self.publish_followed(sink);
         loop {
             if self.stop.is_set() {

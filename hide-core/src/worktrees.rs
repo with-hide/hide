@@ -22,6 +22,7 @@ use crate::model::{
     WorktreeSnapshot,
 };
 use crate::reader::BackgroundRead;
+use crate::recover::Resident;
 
 /// What to describe: one entry per project the navigator is showing.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -156,7 +157,7 @@ struct GitWatch {
 
 /// The forwarding threads of stopped watches, shared with each watch so the
 /// one being dropped hands its thread over.
-type Stopping = std::sync::Arc<std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>>;
+type Stopping = std::sync::Arc<std::sync::Mutex<Vec<Resident>>>;
 
 /// Told once by each forwarding thread as it ends, so the reader's end
 /// waits for its stopped watches without polling.
@@ -188,7 +189,7 @@ struct GitSubscription {
     mailbox: std::sync::Arc<std::sync::Mutex<Mailbox>>,
     /// The node has said it is watching; a change before that may be missed.
     watching: bool,
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: Option<Resident>,
     stopping: Stopping,
 }
 
@@ -205,36 +206,36 @@ impl GitSubscription {
         let stopped = std::sync::Arc::clone(&stop);
         let forwarded = std::sync::Arc::clone(&mailbox);
         let thread_ended = thread_ended.clone();
-        let started = std::thread::Builder::new()
-            .name("hide-git-watch".to_owned())
-            .spawn(move || {
-                let ended = crate::node_access::call_as_with_progress::<(), GitWatchReport>(
-                    node.as_ref(),
-                    Call::GitWatch { common_dirs },
-                    GIT_WATCH_TIMEOUT,
-                    |report| {
-                        if stopped.load(std::sync::atomic::Ordering::Relaxed) {
-                            return false;
+        let started = Resident::spawn("hide-git-watch", move || {
+            let ended = crate::node_access::call_as_with_progress::<(), GitWatchReport>(
+                node.as_ref(),
+                Call::GitWatch {
+                    common_dirs: common_dirs.clone(),
+                },
+                GIT_WATCH_TIMEOUT,
+                |report| {
+                    if stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                        return false;
+                    }
+                    // The heartbeat only lets a stopped watch end; the
+                    // coordinator has nothing to take from it.
+                    if !matches!(report, GitWatchReport::Quiet) {
+                        let mut mailbox = lock(&forwarded);
+                        if mailbox.reports.len() < GIT_WATCH_MAILBOX {
+                            mailbox.reports.push(report);
+                        } else {
+                            mailbox.overflowed = true;
                         }
-                        // The heartbeat only lets a stopped watch end; the
-                        // coordinator has nothing to take from it.
-                        if !matches!(report, GitWatchReport::Quiet) {
-                            let mut mailbox = lock(&forwarded);
-                            if mailbox.reports.len() < GIT_WATCH_MAILBOX {
-                                mailbox.reports.push(report);
-                            } else {
-                                mailbox.overflowed = true;
-                            }
-                        }
-                        true
-                    },
-                );
-                lock(&forwarded).ended = Some(match ended {
-                    Ok(()) => "the Git watch ended".to_owned(),
-                    Err(error) => error.to_string(),
-                });
-                let _ = thread_ended.send(());
+                    }
+                    true
+                },
+            );
+            lock(&forwarded).ended = Some(match ended {
+                Ok(()) => "the Git watch ended".to_owned(),
+                Err(error) => error.to_string(),
             });
+            let _ = thread_ended.send(());
+        });
         match started {
             Ok(thread) => Some(Self {
                 stop,
@@ -549,9 +550,8 @@ impl GitWatch {
             .stopping
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (ended, running): (Vec<_>, Vec<_>) = stopping
-            .drain(..)
-            .partition(std::thread::JoinHandle::is_finished);
+        let (ended, running): (Vec<_>, Vec<_>) =
+            stopping.drain(..).partition(Resident::is_finished);
         *stopping = running;
         drop(stopping);
         for thread in ended {

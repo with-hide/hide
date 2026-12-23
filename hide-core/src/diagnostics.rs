@@ -64,12 +64,14 @@ macro_rules! diagnostic {
 /// a node-role daemon's, which has no core to install it. The records of the
 /// code below the core (`hide_platform::diagnostic!`: the platform layer, the
 /// kit, the node host, the peer link) go to the same log, from the first
-/// install on, so no start path of the daemon has to say so again.
+/// install on, so no start path of the daemon has to say so again, and so
+/// does every panic of the process (`recover`).
 #[cfg(not(test))]
 pub fn install(state_path: &Path) -> io::Result<()> {
     static BELOW: std::sync::Once = std::sync::Once::new();
     BELOW.call_once(|| {
         hide_platform::diagnostic::install(emit);
+        crate::recover::record_panics();
     });
     let directory = state_path
         .parent()
