@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
 
 import { headWords, mentionBots, mentionBotWords, messageTags } from "./botTalk";
+import { checkWords } from "./checks";
 import { deskSendRefusal } from "./deskBox";
 import { cardWaitsFor, deviceBotFace, placedName, refusedWords, seatAway, withDeviceBots, workUnheard } from "./deviceBots";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { askBotLine, deskAskLine } from "./ownAsks";
-import type { DeskBot, DeskDeviceBot, DeskItem, DeskThreadAsk, DeskThreadRow } from "./snapshot";
+import type { DeskBot, DeskCheck, DeskDeviceBot, DeskItem, DeskThreadAsk, DeskThreadRow } from "./snapshot";
 import { lineWords } from "./talkLines";
 
 // A bot of another device (PRD bot-other-device 3, 5; Doop page `다른 기기 봇과 대화 (12-21)`), in the frames' words.
@@ -97,6 +98,9 @@ describe("another device's bot in a thread", () => {
     const card = ask({ kind: "approval", card: "command" });
     expect(say(row({ state: "asking" }), card)).toEqual({ tone: "ask", text: "맥미니에서 할 일을 허락해 주세요", turn: null });
     expect(say(row({ state: "asking" }), ask({ kind: "bot", line: "core words" }, { lost: { at_unix_ms: 1 } }))).toEqual({ tone: "ask", text: "하던 일이 멈췄어요 · 다시 시킬까요?", turn: null });
+    const check = { id: "desk:4:9", thread: 4, title: "빌드", since_unix_ms: 1, what: { kind: "question", question: "core words", choices: ["Go on", "Stop"], item: 9, writes: false }, lost: { at_unix_ms: 1 } } as unknown as DeskCheck;
+    expect(checkWords(check, t, "ko").line, "of this computer's own bot").toBe("하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?");
+    expect(checkWords({ ...check, device_bot: BUILD }, t, "ko").line).toBe("빌드가 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?");
     expect(say(row({ state: "asking" }), ask({ kind: "bot", line: "지워도 돼요?" })).text).toBe("맥미니의 빌드가 @나: 지워도 돼요?");
     const waits = { tone: "quiet", text: "맥미니와 다시 연결하는 중", turn: null };
     expect(say(DROPPED)).toEqual(waits);

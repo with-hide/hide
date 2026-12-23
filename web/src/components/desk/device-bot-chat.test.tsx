@@ -115,6 +115,24 @@ it("asks about the lost work in the frame's words with its two answers alone, an
   expect(onAsk).toHaveBeenCalledWith(9, "그만하기", "choice");
 });
 
+it("asks about work an end of this Hide cut in the same card, by a guest's name and by none for the thread's own bot", async () => {
+  await draw("hide-lost");
+  const card = () => q('[data-desk-ask-card="waiting"]')!;
+  expect(card().querySelector("[data-desk-ask-lost]")!.textContent).toMatch(/^Hide가 꺼졌다 켜졌어요·\d\d:\d\d$/u);
+  expect(card().querySelector("[data-desk-ask-question]")!.textContent).toBe("하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?");
+  expect([...card().querySelectorAll("button")].map((button) => button.textContent)).toEqual(["이어서 시키기", "그만하기"]);
+  await press('[data-desk-ask-choice="0"]');
+  expect(onAsk).toHaveBeenCalledWith(9, "이어서 시키기", "choice");
+
+  const held = deviceMoment("hide-lost", Date.UTC(2026, 11, 21, 7, 0));
+  const guest = { number: held.number, bot: "hide", ...held.row, participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: "b1", role: "guest", state: "asking" }] } as DeskThreadRow;
+  await act(async () => {
+    useShellStore.setState({ desk: { bots: [{ id: "hide", name: "Hide", default: true, look: null, photo: null }, { id: "b1", name: "마케팅", default: false, look: null, photo: null }] } as unknown as DeskSection });
+    root.render(<TooltipProvider><Thread row={guest} items={held.items.map((item) => (item.kind === "ask" ? { ...item, bot: "b1" } : item))} /></TooltipProvider>);
+  });
+  expect(card().querySelector("[data-desk-ask-question]")!.textContent).toBe("마케팅이 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?");
+});
+
 it("draws the answer to the question about lost work in this screen's words, whatever the core wrote it in", async () => {
   const held = deviceMoment("device-lost", Date.UTC(2026, 11, 21, 7, 0));
   const items = held.items.map((item) => (item.kind === "ask" ? { ...item, choices: ["Go on", "Stop here"], answer: { choice: 0, text: "Go on", at_ms: 1, message: 10 } } : item));

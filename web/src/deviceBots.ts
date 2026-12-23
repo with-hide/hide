@@ -91,6 +91,17 @@ export function cardWords(kind: "approval" | "lost", bot: { name: string; device
   return t(kind === "approval" ? "deviceBot.approval.title" : "deviceBot.lost.question", nameWords(bot, language));
 }
 
+/**
+ * What Hide's question about cut work says: what happened, to the bot's device or, with none, to this Hide, and what
+ * stopped, by the bot's name for one that is not the thread's own (`bot` null).
+ */
+export function lostWords(bot: { name: string; device?: string } | null, t: T, language: string): { head: string; question: string } {
+  return {
+    head: bot?.device ? deviceLine("lost", bot.device, t, language) : t("deviceBot.lost.here"),
+    question: bot ? cardWords("lost", { name: bot.name, device: bot.device ?? "" }, t, language) : t("deviceBot.lost.own"),
+  };
+}
+
 /** The device a card of bot `bot` waits for: no answer reaches it until the two are connected again (`reconnecting`). */
 export function cardWaitsFor(bot: string | undefined, bots: readonly TalkBotFace[], row: DeviceRow | null | undefined): string | null {
   const away = row?.reconnecting;

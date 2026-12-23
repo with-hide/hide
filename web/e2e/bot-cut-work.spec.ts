@@ -1,0 +1,105 @@
+import { expect, test, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+import type { DeskThreadPage } from "../src/snapshot";
+import { deskCall, look } from "./bot-calls";
+import { nextTurn, prepareBotSeat, tookTurn } from "./bot-seat";
+import { startFixture } from "./engine-fixture";
+import type { Stack } from "./hide-bot-stack";
+import { startHided } from "./hided-fixture";
+import { startLoopbackRelay } from "./loopback-relay";
+import { pairPhone } from "./phone-pair";
+import { screenshot } from "./wire";
+
+// A bot's turn cut by the end of Hide (with-hide/hide#4110), on an isolated engine and hided whose bot is the stand-in
+// seat: the daemon is killed under the turn and started again. Only a real daemon and a real agent process show what the
+// disk held at that moment and what reaches the agent after it.
+
+type Held = Stack & { seat: string };
+
+const CHECKS = '[data-desk-find-scope="room"] [data-desk-checks]';
+const QUESTION = "하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?";
+
+const read = async (held: Held, number: number) => (await deskCall(held, { read: { thread: number } })) as unknown as DeskThreadPage;
+const prompt = (held: Held) => fs.readFileSync(path.join(held.seat, "last-prompt.txt"), "utf8");
+
+/** A thread whose agent works with no end, and a message waiting behind that turn; its number. */
+async function works(held: Held, text: string, behind: string): Promise<number> {
+  nextTurn(held.seat, { goesOn: true });
+  const number = (await deskCall(held, { send: { text, mentions: [], start: "new", intent: text } })).thread as number;
+  await expect.poll(async () => (await read(held, number)).row.state).toBe("thinking");
+  await expect.poll(() => fs.existsSync(path.join(held.seat, "next-turn.json")), "the agent has it").toBe(false);
+  await deskCall(held, { send: { thread: number, text: behind, mentions: [] } });
+  return number;
+}
+
+/** Kills the daemon as a crash does, starts it again and opens the bot's room. */
+async function killed(held: Held, page: Page): Promise<void> {
+  process.kill(held.daemon.pid, "SIGKILL");
+  await expect.poll(() => fetch(`${held.daemon.origin}/health`).then(() => "up", () => "gone")).toBe("gone");
+  held.daemon = await held.daemon.restart();
+  await page.goto("about:blank");
+  await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
+  await page.locator('[data-sidebar-bot="hide"]').click();
+}
+
+test("work a killed Hide cut is one question in its thread, over the main box and on the phone, goes on once or is left", async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const relay = await startLoopbackRelay();
+  const engine = await startFixture({ agents: false });
+  const first = await startHided(engine, "bot-cut-work", undefined, relay.env, true);
+  const held = { page, engine, daemon: first, agent: null, seat: "" } as Held;
+  let context: Awaited<ReturnType<typeof pairPhone>>["context"] | null = null;
+  try {
+    Object.assign(held, await prepareBotSeat(engine, first));
+    await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
+    await look(page, "dark");
+    const fix = await works(held, "배포 스크립트 고쳐 줘", "끝나면 알려 줘");
+    await killed(held, page);
+
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText(QUESTION);
+    await screenshot(page, "cut-checks-desktop");
+    await page.locator(`${CHECKS} [data-desk-check-open]`).click();
+    const card = page.locator('[data-desk-ask-card="waiting"]');
+    await expect(card.locator("[data-desk-ask-lost]")).toContainText("Hide가 꺼졌다 켜졌어요");
+    await expect(card.locator("[data-desk-ask-question]")).toHaveText(QUESTION);
+    await screenshot(page, "cut-thread-desktop");
+    expect((await read(held, fix)).queued.map((one) => one.text), "it waits for the answer").toEqual(["끝나면 알려 줘"]);
+    expect(prompt(held), "nothing went by itself").toContain("배포 스크립트 고쳐 줘");
+
+    const paired = await pairPhone(browser, held.daemon, relay, { locale: "ko-KR", viewport: { width: 390, height: 844 } });
+    context = paired.context;
+    const { phone } = paired;
+    await phone.locator('[data-phone-bot="hide"] button').tap();
+    await expect(phone.locator("[data-desk-checks] [data-desk-check-question]")).toHaveText(QUESTION);
+    await screenshot(phone, "cut-checks-phone");
+    await phone.locator("[data-desk-checks] [data-desk-check-open]").tap();
+    const onPhone = phone.locator('[data-desk-ask-card="waiting"]');
+    await expect(onPhone.locator("[data-desk-ask-question]")).toHaveText(QUESTION);
+    await screenshot(phone, "cut-thread-phone");
+
+    // `이어서 시키기`, pressed on the phone: the agent is told what happened, once, then given what waited.
+    nextTurn(held.seat, { hide: [], says: "마저 고쳤어요." });
+    await onPhone.locator('[data-desk-ask-choice="0"]').tap();
+    await expect(page.locator(CHECKS)).toHaveCount(0);
+    await expect.poll(async () => (await read(held, fix)).items.flatMap((item) => (item.kind === "reply" && item.state === "done" ? [item.text] : []))).toEqual(["마저 고쳤어요.", "Done"]);
+    expect(tookTurn(held.seat)).toBe(true);
+    expect((await read(held, fix)).items.flatMap((item) => (item.kind === "user" ? [item.text] : []))).toEqual(["이어서 시키기", "끝나면 알려 줘"]);
+
+    // `그만하기` sends nothing of the cut work: the next thing the agent hears is what waited.
+    const search = await works(held, "로그 찾아 줘", "그럼 이것만 봐 줘");
+    await killed(held, page);
+    await page.locator(`${CHECKS} [data-desk-check-act="choice-1"]`).click();
+    await expect(page.locator(CHECKS)).toHaveCount(0);
+    await expect.poll(async () => (await read(held, search)).items.filter((item) => item.kind === "reply" && item.state === "done").length).toBe(1);
+    expect(prompt(held)).toContain("그럼 이것만 봐 줘");
+    expect(prompt(held)).not.toContain("Hide stopped in the middle");
+  } finally {
+    await context?.close();
+    held.daemon.stop();
+    engine.stop();
+    await relay.stop();
+  }
+});
