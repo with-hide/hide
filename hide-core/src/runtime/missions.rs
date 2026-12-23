@@ -4,6 +4,7 @@
 //! admitted against; the wake a mission's pull request change sends its
 //! Conductor; and the record going with its Conductor's archived session.
 
+use schemars::JsonSchema;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -35,7 +36,7 @@ pub(crate) const CONDUCTOR_ROLE: &str = "conductor";
 
 /// The missions the shell draws (D-14), each with what its map needs and
 /// nothing the shell would have to work out.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct MissionsSnapshot {
     pub items: Vec<MissionView>,
     /// The record could not be read at start; the map says so instead of
@@ -44,7 +45,8 @@ pub struct MissionsSnapshot {
     pub failed: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "Mission")]
 pub struct MissionView {
     pub id: String,
     /// The title shown: the one a person gave (`hide mission rename`, the
@@ -168,15 +170,17 @@ pub struct MissionView {
 /// waiting for the Conductor's turn, or typed without the engine confirming it
 /// arrived, kept until the operator sends it again. A typed answer takes
 /// its decision away, so it has no state of its own.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionAnswerState")]
 pub enum AnswerState {
     Sending,
     Waiting,
     Unconfirmed,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionAnswer")]
 pub struct AnswerView {
     pub key: u64,
     pub text: String,
@@ -197,8 +201,9 @@ pub struct AnswerView {
 /// quiet period after either, or a menu of its own waits; every other wait ends on its own and has no word.
 /// `Forced` is the press of `지금 보내기`, until the doorbell types it or
 /// finds text in the input and gives the earlier reason back.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionAnswerHold")]
 pub enum AnswerHold {
     Working,
     Typing,
@@ -210,7 +215,8 @@ pub enum AnswerHold {
     Forced,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionConductor")]
 pub struct ConductorView {
     pub pane_id: String,
     pub name: String,
@@ -231,7 +237,8 @@ pub struct ConductorView {
     pub thread: Option<crate::model::BotThreadRef>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionNode")]
 pub struct NodeView {
     pub key: String,
     /// The title shown, as `MissionView::title`.
@@ -351,7 +358,7 @@ pub struct NodeView {
     /// How its wait failed (D-17), the card's `· CI 실패`; absent while it
     /// waits and once it is met.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub wait_outcome: Option<&'static str>,
+    pub wait_outcome: Option<crate::waits::WaitFailure>,
     /// The checks a failed CI wait named, at most eight, the card's `CI 실패
     /// · build 외 1`; absent for any other outcome.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -443,8 +450,9 @@ pub struct NodeView {
 /// on (`mission_health::stopped_worker`), since when and why, or no worker
 /// stands for it (`mission_health::worker_gone`), since when a warning
 /// judgment first saw it, absent before one did.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
+#[schemars(rename = "MissionNodeWork")]
 pub enum NodeWork {
     Working,
     Waiting {
@@ -506,7 +514,8 @@ fn node_work(
 /// A node's review or verification rounds as its screens count them: the
 /// line, the distinct heads its checkers answered, and the rounds the
 /// mission's strength allows.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionReviewRounds")]
 pub struct ReviewRounds {
     pub line: String,
     pub rounds: u32,
@@ -700,7 +709,8 @@ fn newest_letters(
 }
 
 /// One of a node's pull requests as its card draws it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionNodePr")]
 pub struct NodePrView {
     pub number: u32,
     /// The key of the repository it is in (`MissionView::repos`): two
@@ -721,7 +731,8 @@ pub struct NodePrView {
 
 /// One repository of a mission (`Mission::repositories`) as every screen
 /// reads it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionRepo")]
 pub struct MissionRepoView {
     pub key: String,
     /// Its folder's name as it is written (`Web App`), which a screen
@@ -744,7 +755,8 @@ pub struct MissionRepoView {
 }
 
 /// One repository a node works in (`NodeView::repos`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionNodeRepo")]
 pub struct NodeRepoView {
     pub key: String,
     /// The branch its work there goes to, as `MissionRepoView::destination`.
@@ -759,7 +771,8 @@ pub struct NodeRepoView {
 }
 
 /// Where an outside node's work goes (`NodeView::outside`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionOutside")]
 pub struct OutsideView {
     /// An outside pull request's base as GitHub last answered, or the
     /// project's default branch an outside branch is judged against
@@ -779,7 +792,8 @@ pub struct OutsideView {
 }
 
 /// The mission's safety net as its card draws it (`MissionView::safety_net`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionSafetyNet")]
 pub struct SafetyNetView {
     /// A Conductor holds the mission: the card leads to its terminal;
     /// without one it offers 지휘 다시 열기.
@@ -810,7 +824,8 @@ pub struct SafetyNetView {
 
 /// One node the safety net holds: what its unresolved cell is (its raise's
 /// reason, or the standing cell's typed fact) and since when it stands.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionHeldNode")]
 pub struct HeldNodeView {
     pub key: String,
     pub title: String,
@@ -831,7 +846,8 @@ pub struct HeldNodeView {
 
 /// A line the Conductor skipped on its own (no decision of the
 /// operator's): the node, the line, why, who and when.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionSkip")]
 pub struct SkippedAloneView {
     pub node: String,
     pub title: String,
@@ -881,7 +897,8 @@ pub(crate) fn skipped_alone(mission: &Mission) -> Vec<SkippedAloneView> {
 }
 
 /// The `!` a node's card carries and the line its hover says.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionAttention")]
 pub struct AttentionView {
     pub reason: crate::missions::AttentionReason,
     pub pr: Option<u32>,
@@ -7270,7 +7287,7 @@ impl Runtime {
                     wait_outcome: node
                         .wait_outcome
                         .as_ref()
-                        .map(crate::waits::WaitOutcome::key),
+                        .and_then(crate::waits::WaitOutcome::failure),
                     wait_checks: match &node.wait_outcome {
                         Some(crate::waits::WaitOutcome::CiFailed { checks }) => checks.clone(),
                         _ => Vec::new(),

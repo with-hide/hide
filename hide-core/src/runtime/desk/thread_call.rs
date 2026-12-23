@@ -5007,7 +5007,10 @@ pub(super) mod tests {
         );
         let found = runtime.snapshot.session_thread_find.as_ref().unwrap();
         assert_eq!((found.total, found.item), (2, Some(ids[0])));
-        assert_eq!(found.unavailable_reason, Some("unavailable"));
+        assert_eq!(
+            found.unavailable_reason,
+            Some(crate::model::FindUnavailable::Unavailable)
+        );
     }
 
     /// The find a session's conversation has reads a Hide Bot thread's

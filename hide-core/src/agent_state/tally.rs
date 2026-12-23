@@ -1,16 +1,17 @@
 //! Scope totals, marks and representative ordering.
 mod cleanup;
 pub(crate) use cleanup::cleanup_facts;
-mod close;
+pub(crate) mod close;
 pub(crate) mod lineage;
 pub mod project_status;
-mod relations;
+pub(crate) mod relations;
 pub mod scope;
 pub mod tasks;
 use super::axes::*;
 use super::turn::*;
 use crate::model::SidebarAgentSnapshot;
 use crate::sidebar::sync_checkout_purposes;
+use schemars::JsonSchema;
 use serde::Serialize;
 
 /// The mark a row draws: whose move is next (docs/status-model.md, One
@@ -18,7 +19,7 @@ use serde::Serialize;
 /// for every count of marks, so a badge that stands for folded rows says what
 /// opening them would show. The shell draws the shape and its colour; no
 /// surface draws a mark of its own.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RowMark {
     /// The operator's move: a question, an approval or a block, drawn as a

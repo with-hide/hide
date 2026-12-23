@@ -5,6 +5,7 @@
 //! tools.
 
 use super::policy;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// A record's number inside its Project, never reused.
@@ -14,8 +15,11 @@ pub struct RecordId(pub u64);
 
 /// Where a record came from (D-04, D-19, D-23, D-30, D-45). Each is read
 /// from one of the two places ⚙ switches (B5, D-52).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SuggestionSignal")]
 pub enum Signal {
     /// A tool call or command still failed when its turn ended.
     FailedTool,
@@ -113,8 +117,11 @@ impl Signal {
 }
 
 /// What slowed an agent at an improvement point (D-55).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SuggestionImprovementKind")]
 pub enum ImprovementKind {
     /// A rule or procedure it needed was written nowhere.
     NoDoc,
@@ -138,8 +145,11 @@ impl ImprovementKind {
 /// Where ⚙ reads from (D-52): `세션 기록`, the agents' sessions, and
 /// `GitHub`, the pull requests; one switch turns every signal of one on or
 /// off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SuggestionSignalGroup")]
 pub enum SignalGroup {
     Session,
     Github,
@@ -224,8 +234,9 @@ pub struct Said {
 }
 
 /// How a memory reached the session that ignored it (B15).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SuggestionGiven")]
 pub enum Given {
     /// Its line in the session's start list.
     Index,

@@ -11,13 +11,14 @@
 //! row's name while the agent sleeps, and the sleeping row is drawn from it
 //! (B10). Nothing here clears or rewrites anything the engine keeps (B9).
 
+use schemars::JsonSchema;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
     AgentActionRefusal, AgentSleepActionSnapshot, AgentSleepSnapshot, AgentStatusCode,
-    SidebarAgentSnapshot,
+    SidebarAgentSnapshot, SleepState,
 };
 use crate::sidebar::{
     AgentLabel, SessionAgentPayload, SessionAgentSessionPayload, SessionSnapshotPayload,
@@ -159,9 +160,8 @@ impl<'a> FromIterator<(&'a str, Option<&'a str>)> for PaneSessions {
     }
 }
 
-/// Why an agent was put to sleep, kept only where its row says it
-/// (`contracts/snapshot-wire-enums.json`: `sleep_cause`).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// Why an agent was put to sleep, kept only where its row says it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SleepCause {
     /// Its machine reported memory pressure, and it had rested longest there.
@@ -495,12 +495,12 @@ impl SleepRecord {
     pub fn snapshot(&self) -> Option<AgentSleepSnapshot> {
         let state = match self.phase {
             SleepPhase::Ending => return None,
-            SleepPhase::Sleeping => "sleeping",
-            SleepPhase::Waking => "waking",
-            SleepPhase::Failed => "failed",
+            SleepPhase::Sleeping => SleepState::Sleeping,
+            SleepPhase::Waking => SleepState::Waking,
+            SleepPhase::Failed => SleepState::Failed,
         };
         Some(AgentSleepSnapshot {
-            state: state.to_owned(),
+            state,
             reason: (self.phase == SleepPhase::Failed)
                 .then(|| self.reason.clone())
                 .flatten(),
@@ -595,10 +595,10 @@ impl SleepRecord {
 
 /// The status a sleeping row carries in place of its own (B10).
 pub fn status_code(sleep: &AgentSleepSnapshot) -> AgentStatusCode {
-    match sleep.state.as_str() {
-        "waking" => AgentStatusCode::Waking,
-        "failed" => AgentStatusCode::SleepFailed,
-        _ => AgentStatusCode::Sleeping,
+    match sleep.state {
+        SleepState::Waking => AgentStatusCode::Waking,
+        SleepState::Failed => AgentStatusCode::SleepFailed,
+        SleepState::Sleeping => AgentStatusCode::Sleeping,
     }
 }
 
@@ -1627,8 +1627,8 @@ mod tests {
             )
         );
         assert_eq!(
-            row.sleep.as_ref().map(|sleep| sleep.state.as_str()),
-            Some("sleeping")
+            row.sleep.as_ref().map(|sleep| sleep.state),
+            Some(SleepState::Sleeping)
         );
     }
 

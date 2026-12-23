@@ -25,7 +25,9 @@
 //! session's, and the session's the bot conversation's.
 
 use super::*;
-use crate::model::{BotConversation, SessionThreadFindSnapshot, ThreadFindHit, ThreadPageSnapshot};
+use crate::model::{
+    BotConversation, FindUnavailable, SessionThreadFindSnapshot, ThreadFindHit, ThreadPageSnapshot,
+};
 use crate::node_access::NodeLink;
 use crate::runtime::desk::{DeskFindRecord, RoomPost};
 use std::path::Path;
@@ -52,7 +54,7 @@ pub(in crate::runtime) struct ThreadFind<H = Hit> {
     hits: Vec<H>,
     at: Option<usize>,
     truncated: bool,
-    unavailable: Option<&'static str>,
+    unavailable: Option<FindUnavailable>,
 }
 
 impl<H> Drop for ThreadFind<H> {
@@ -161,7 +163,7 @@ impl<H> ThreadFind<H> {
         self.hits.clear();
         self.at = None;
         self.truncated = false;
-        self.unavailable = Some("record_changed");
+        self.unavailable = Some(FindUnavailable::RecordChanged);
     }
 }
 
@@ -193,7 +195,7 @@ pub(in crate::runtime) struct BotFind {
 pub(super) struct Walked<H = Hit> {
     pub(super) hits: Vec<H>,
     pub(super) truncated: bool,
-    pub(super) unavailable: Option<&'static str>,
+    pub(super) unavailable: Option<FindUnavailable>,
 }
 
 impl<H> Default for Walked<H> {
@@ -247,7 +249,7 @@ fn walk_room_posts(
                     Ok(Some(body)) if body.head.text.to_lowercase().contains(needle) => number,
                     Ok(Some(_)) => continue,
                     Ok(None) | Err(_) => {
-                        walked.unavailable = Some("unavailable");
+                        walked.unavailable = Some(FindUnavailable::Unavailable);
                         break;
                     }
                 }
@@ -266,7 +268,7 @@ fn walk_room_posts(
 /// where a file has to be read.
 fn walk_bot(record: DeskFindRecord, needle: &str, cancel: &AtomicBool) -> Walked<u64> {
     let unread = || Walked {
-        unavailable: Some("unavailable"),
+        unavailable: Some(FindUnavailable::Unavailable),
         ..Walked::default()
     };
     match record {
@@ -283,7 +285,7 @@ fn walk_bot(record: DeskFindRecord, needle: &str, cancel: &AtomicBool) -> Walked
             let (hits, incomplete) =
                 crate::runtime::desk::desk_body_hits(&body, &dir, needle, MAX_HITS + 1, cancel);
             Walked {
-                unavailable: incomplete.then_some("unavailable"),
+                unavailable: incomplete.then_some(FindUnavailable::Unavailable),
                 ..Walked::capped(hits)
             }
         }
@@ -301,7 +303,7 @@ pub struct FoundWords<H> {
     pub hits: Vec<H>,
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub unavailable: Option<&'static str>,
+    pub unavailable: Option<FindUnavailable>,
 }
 
 /// Where a hit stands in a session's record: the read that brings its page
@@ -426,7 +428,7 @@ impl Runtime {
             if find.searching {
                 return false;
             }
-            if !find.hits.is_empty() && find.unavailable != Some("record_changed") {
+            if !find.hits.is_empty() && find.unavailable != Some(FindUnavailable::RecordChanged) {
                 if reading {
                     return false;
                 }
@@ -457,7 +459,7 @@ impl Runtime {
                 scope,
             ),
             Err(_) => Walked {
-                unavailable: Some("unavailable"),
+                unavailable: Some(FindUnavailable::Unavailable),
                 ..Walked::default()
             },
         };
@@ -487,7 +489,7 @@ impl Runtime {
                     generation,
                     &failed,
                     Walked {
-                        unavailable: Some("unavailable"),
+                        unavailable: Some(FindUnavailable::Unavailable),
                         ..Walked::default()
                     },
                 ) || changed;
@@ -715,7 +717,7 @@ impl Runtime {
             return self.ingest_bot_find(
                 &cancel,
                 Walked {
-                    unavailable: Some("unavailable"),
+                    unavailable: Some(FindUnavailable::Unavailable),
                     ..Walked::default()
                 },
             ) || changed;
@@ -832,13 +834,13 @@ fn walk(
             }
             Err(ReadFailure::Stale) => {
                 *walked = Walked {
-                    unavailable: Some("record_changed"),
+                    unavailable: Some(FindUnavailable::RecordChanged),
                     ..Walked::default()
                 };
                 None
             }
             Err(_) => {
-                walked.unavailable = Some("unavailable");
+                walked.unavailable = Some(FindUnavailable::Unavailable);
                 None
             }
         }

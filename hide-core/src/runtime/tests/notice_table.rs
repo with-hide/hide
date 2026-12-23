@@ -244,7 +244,7 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                         .chain(&raised.more)
                         .any(|row| row.pane_id == *pane)
                 })
-                .and_then(|raised| group(&raised.group));
+                .and_then(|raised| place(raised.group));
             cells.insert(Surface::Sidebar, raised);
             let card = runtime
                 .snapshot
@@ -1392,7 +1392,7 @@ fn each_tile_counts_its_device_as_the_rail_says() {
     mini.peer_key = Some(key.clone());
     // This computer's work that runs on the paired machine.
     mini.agent_scope.raised = vec![Raised {
-        group: "needs_you".into(),
+        group: AgentGroup::NeedsYou,
         shown: vec![RowRef {
             pane_id: "remote:mini:pane:1".into(),
             occurrence: 0,

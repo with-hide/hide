@@ -2952,7 +2952,7 @@ mod tests {
         let shown = found(&runtime);
         assert_eq!(
             (shown.total, shown.unavailable_reason, shown.current),
-            (0, Some("record_changed"), None)
+            (0, Some(crate::model::FindUnavailable::RecordChanged), None)
         );
 
         // The same pass again reads nothing; a thread opened now starts
@@ -3516,7 +3516,7 @@ mod tests {
         let shown = found(&runtime);
         assert_eq!(
             (shown.total, shown.unavailable_reason, shown.current),
-            (0, Some("record_changed"), None)
+            (0, Some(crate::model::FindUnavailable::RecordChanged), None)
         );
         node.asked();
         node.answer(Ok(page(0, 900, false, vec![said("port")])));

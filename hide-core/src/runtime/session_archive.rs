@@ -276,9 +276,9 @@ impl Runtime {
             }
         }
         if !confirmed
-            && tree
-                .iter()
-                .any(|(agent, _, _)| agent.state.subtree == "working")
+            && tree.iter().any(|(agent, _, _)| {
+                agent.state.subtree == crate::agent_state::turn::SubtreeState::Working
+            })
         {
             return Err((
                 "archive.confirmation_required",

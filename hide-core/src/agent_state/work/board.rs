@@ -12,18 +12,19 @@ use crate::model::{
     ExtraQuery, MergeQueuePlace, MergeState, PullRequestBadge, PullRequestChecks,
     PullRequestSnapshot, ReviewAsk, ReviewDecision, SidebarAgentSnapshot, WorkspaceSnapshot,
 };
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
 /// The groups in the order they are drawn (D-08, B7).
-pub const GROUPS: [&str; 7] = [
-    "needs_you",
-    "working",
-    "blocked",
-    "waiting",
-    "drafts",
-    "bots",
-    "merged",
+pub const GROUPS: [PrGroupId; 7] = [
+    PrGroupId::NeedsYou,
+    PrGroupId::Working,
+    PrGroupId::Blocked,
+    PrGroupId::Waiting,
+    PrGroupId::Drafts,
+    PrGroupId::Bots,
+    PrGroupId::Merged,
 ];
 
 /// A pull request nobody has touched for this long folds into its group's
@@ -32,7 +33,55 @@ pub const OLD_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 const LINE_LIMIT: usize = 160;
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+/// The group of the PR list a pull request stands in, as the list reads.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrGroupId {
+    NeedsYou,
+    Working,
+    Blocked,
+    Waiting,
+    Drafts,
+    Bots,
+    Merged,
+}
+
+/// Why a row is drawn as a folded line inside its group, never counted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrFold {
+    Team,
+    Old,
+}
+
+/// Why a pull request stands where it does.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrReasonKind {
+    Merge,
+    Update,
+    AssignReviewer,
+    AssignReviewerOptional,
+    Review,
+    TeamReview,
+    Reply,
+    Check,
+    Working,
+    Conflict,
+    Failed,
+    Changes,
+    Ci,
+    WaitingReview,
+    Draft,
+    Queued,
+    Merged,
+    #[default]
+    Checking,
+    Unjudged,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PrBoard")]
 pub struct Board {
     pub rows: Vec<Row>,
     pub groups: Vec<Group>,
@@ -41,19 +90,21 @@ pub struct Board {
     pub needs_you: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PrBoardGroup")]
 pub struct Group {
-    pub group: &'static str,
+    pub group: PrGroupId,
     pub numbers: Vec<u32>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PrBoardRow")]
 pub struct Row {
     pub number: u32,
-    pub group: &'static str,
+    pub group: PrGroupId,
     /// `team` (a review asked of a team) or `old` (D-11, D-15): drawn as a
     /// folded line inside the group and not counted.
-    pub fold: Option<&'static str>,
+    pub fold: Option<PrFold>,
     pub reason: Reason,
     /// The pull request's live agents, most urgent first (B21).
     pub agents: Vec<RowRef>,
@@ -75,9 +126,10 @@ pub struct Row {
 /// The second line's start (D-16), as a kind the web words and the values it
 /// words it with. Times are instants, never durations, so time passing
 /// republishes nothing.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PrReason")]
 pub struct Reason {
-    pub kind: &'static str,
+    pub kind: PrReasonKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,7 +143,7 @@ pub struct Reason {
 }
 
 impl Reason {
-    fn of(kind: &'static str) -> Self {
+    fn of(kind: PrReasonKind) -> Self {
         Self {
             kind,
             ..Self::default()
@@ -119,7 +171,8 @@ impl Reason {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PrBoardIssue")]
 pub struct Issue {
     pub key: String,
     pub label: String,
@@ -205,12 +258,12 @@ pub(crate) fn listed(pr: &PullRequestSnapshot) -> bool {
 }
 
 struct Placed {
-    group: &'static str,
+    group: PrGroupId,
     reason: Reason,
-    fold: Option<&'static str>,
+    fold: Option<PrFold>,
 }
 
-fn place(group: &'static str, reason: Reason) -> Placed {
+fn place(group: PrGroupId, reason: Reason) -> Placed {
     Placed {
         group,
         reason,
@@ -230,7 +283,7 @@ fn blocking_failure(pr: &PullRequestSnapshot) -> bool {
 
 fn failed_reason(pr: &PullRequestSnapshot) -> Reason {
     let failed = &pr.work.failed_checks;
-    let reason = Reason::of("failed").count(failed.len().max(1) as u32);
+    let reason = Reason::of(PrReasonKind::Failed).count(failed.len().max(1) as u32);
     match failed.first().and_then(|check| check.name.clone()) {
         Some(name) => reason.name(name),
         None => reason,
@@ -255,18 +308,18 @@ fn standing(pr: &PullRequestSnapshot) -> Option<Placed> {
         }
     };
     if owned && blocking_failure(pr) {
-        return Some(place("blocked", failed_reason(pr)));
+        return Some(place(PrGroupId::Blocked, failed_reason(pr)));
     }
     if owned && pr.review == Some(ReviewDecision::ChangesRequested) {
         return Some(place(
-            "blocked",
-            Reason::of("changes").since(pr.updated_at_unix_ms),
+            PrGroupId::Blocked,
+            Reason::of(PrReasonKind::Changes).since(pr.updated_at_unix_ms),
         ));
     }
     if owned && work.merge_state == MergeState::Dirty {
         return Some(place(
-            "blocked",
-            Reason::of("conflict").base(&pr.base_branch),
+            PrGroupId::Blocked,
+            Reason::of(PrReasonKind::Conflict).base(&pr.base_branch),
         ));
     }
     // A bot's pull request is nobody's but its own, so the account tells
@@ -289,10 +342,10 @@ fn standing(pr: &PullRequestSnapshot) -> Option<Placed> {
         }
         match work.merge_state {
             MergeState::Clean | MergeState::HasHooks => {
-                return Some(place("needs_you", Reason::of("merge")));
+                return Some(place(PrGroupId::NeedsYou, Reason::of(PrReasonKind::Merge)));
             }
             MergeState::Unstable => {
-                let reason = Reason::of("merge");
+                let reason = Reason::of(PrReasonKind::Merge);
                 let reason = match work
                     .failed_checks
                     .first()
@@ -301,33 +354,33 @@ fn standing(pr: &PullRequestSnapshot) -> Option<Placed> {
                     Some(name) => reason.text(name),
                     None => reason,
                 };
-                return Some(place("needs_you", reason));
+                return Some(place(PrGroupId::NeedsYou, reason));
             }
             MergeState::Behind => {
                 return Some(place(
-                    "needs_you",
-                    Reason::of("update").base(&pr.base_branch),
+                    PrGroupId::NeedsYou,
+                    Reason::of(PrReasonKind::Update).base(&pr.base_branch),
                 ));
             }
             MergeState::Blocked => {
                 if pr.checks == PullRequestChecks::Pending || work.pending_checks > 0 {
                     return Some(place(
-                        "waiting",
-                        Reason::of("ci").count(work.pending_checks.max(1)),
+                        PrGroupId::Waiting,
+                        Reason::of(PrReasonKind::Ci).count(work.pending_checks.max(1)),
                     ));
                 }
                 if !work.review_requests.is_empty() {
-                    return Some(place("waiting", waiting_review(pr)));
+                    return Some(place(PrGroupId::Waiting, waiting_review(pr)));
                 }
                 // Unless GitHub says review is still required its block is
                 // not review's, so the row does not say nobody was asked
                 // (PRD pr-review-status B4).
                 let kind = if pr.review == Some(ReviewDecision::ReviewRequired) {
-                    "assign_reviewer"
+                    PrReasonKind::AssignReviewer
                 } else {
-                    "assign_reviewer_optional"
+                    PrReasonKind::AssignReviewerOptional
                 };
-                return Some(place("needs_you", Reason::of(kind)));
+                return Some(place(PrGroupId::NeedsYou, Reason::of(kind)));
             }
             MergeState::Dirty | MergeState::Draft | MergeState::Unknown => return None,
         }
@@ -338,8 +391,8 @@ fn standing(pr: &PullRequestSnapshot) -> Option<Placed> {
         ReviewAsk::Unknown => return Some(unjudged(ExtraQuery::ReviewRequests)),
         ReviewAsk::Direct => {
             return Some(place(
-                "needs_you",
-                Reason::of("review")
+                PrGroupId::NeedsYou,
+                Reason::of(PrReasonKind::Review)
                     .name(work.author.clone().unwrap_or_default())
                     .since(work.review_requested_at_unix_ms.or(pr.created_at_unix_ms)),
             ));
@@ -350,26 +403,26 @@ fn standing(pr: &PullRequestSnapshot) -> Option<Placed> {
                 .iter()
                 .find(|request| request.kind == crate::model::ReviewRequestKind::Team)
                 .map(|request| request.name.clone());
-            let mut reason = Reason::of("team_review")
+            let mut reason = Reason::of(PrReasonKind::TeamReview)
                 .since(work.review_requested_at_unix_ms.or(pr.created_at_unix_ms));
             if let Some(team) = team {
                 reason = reason.name(team);
             }
             return Some(Placed {
-                group: "needs_you",
+                group: PrGroupId::NeedsYou,
                 reason,
-                fold: Some("team"),
+                fold: Some(PrFold::Team),
             });
         }
         ReviewAsk::None => {}
     }
     if pr.checks == PullRequestChecks::Pending || work.pending_checks > 0 {
         return Some(place(
-            "waiting",
-            Reason::of("ci").count(work.pending_checks.max(1)),
+            PrGroupId::Waiting,
+            Reason::of(PrReasonKind::Ci).count(work.pending_checks.max(1)),
         ));
     }
-    Some(place("waiting", waiting_review(pr)))
+    Some(place(PrGroupId::Waiting, waiting_review(pr)))
 }
 
 /// A pull request a judgment it needs could not be made for: it waits in the
@@ -383,7 +436,10 @@ fn unjudged(query: ExtraQuery) -> Placed {
         ExtraQuery::MergeQueue => "merge_queue",
         ExtraQuery::Reviews => "reviews",
     };
-    place("waiting", Reason::of("unjudged").text(slug))
+    place(
+        PrGroupId::Waiting,
+        Reason::of(PrReasonKind::Unjudged).text(slug),
+    )
 }
 
 fn waiting_review(pr: &PullRequestSnapshot) -> Reason {
@@ -394,7 +450,7 @@ fn waiting_review(pr: &PullRequestSnapshot) -> Reason {
         .map(|request| request.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let reason = Reason::of("waiting_review").since(
+    let reason = Reason::of(PrReasonKind::WaitingReview).since(
         pr.work
             .review_requested_at_unix_ms
             .or(pr.updated_at_unix_ms),
@@ -446,7 +502,7 @@ fn checkout_ids(
 pub(crate) fn project(
     workspace: &WorkspaceSnapshot,
     agents: &[&SidebarAgentSnapshot],
-    previous: &HashMap<u32, &'static str>,
+    previous: &HashMap<u32, PrGroupId>,
     now: u64,
 ) -> Board {
     let tasks: HashMap<_, _> = workspace
@@ -486,60 +542,73 @@ pub(crate) fn project(
         let lead_stand = lead.and_then(|agent| stand(agent, now));
         let placed = if !is_open(pr) {
             if pr.badge == PullRequestBadge::Merged {
-                place("merged", Reason::of("merged").since(pr.merged_at_unix_ms))
+                place(
+                    PrGroupId::Merged,
+                    Reason::of(PrReasonKind::Merged).since(pr.merged_at_unix_ms),
+                )
             } else {
                 continue;
             }
         } else if pr.work.author_is_bot {
-            let inner = standing(pr).map_or_else(|| Reason::of("checking"), |p| p.reason);
-            place("bots", inner)
+            let inner =
+                standing(pr).map_or_else(|| Reason::of(PrReasonKind::Checking), |p| p.reason);
+            place(PrGroupId::Bots, inner)
         } else if let (Some(agent), Some(Stand::Asking)) = (lead, lead_stand) {
             // The agent's own row already stands in the operator's Needs
             // You, so its pull request is work in progress here, with what
             // the agent asks as its reason, never a second line to answer
             // (operator decision 2026-12-03).
             place(
-                "working",
-                Reason::of("reply")
+                PrGroupId::Working,
+                Reason::of(PrReasonKind::Reply)
                     .name(agent.identity_label.clone())
                     .text(question(agent)),
             )
         } else if let (Some(agent), Some(Stand::Stalled)) = (lead, lead_stand) {
             place(
-                "needs_you",
-                Reason::of("check")
+                PrGroupId::NeedsYou,
+                Reason::of(PrReasonKind::Check)
                     .name(agent.identity_label.clone())
                     .since(agent.changed_at_unix_ms),
             )
         } else if let (Some(agent), Some(Stand::Working)) = (lead, lead_stand) {
             place(
-                "working",
-                Reason::of("working")
+                PrGroupId::Working,
+                Reason::of(PrReasonKind::Working)
                     .name(agent.identity_label.clone())
                     .since(agent.changed_at_unix_ms),
             )
         } else if let MergeQueuePlace::At(position) = pr.work.queue {
-            place("merged", Reason::of("queued").count(position))
+            place(
+                PrGroupId::Merged,
+                Reason::of(PrReasonKind::Queued).count(position),
+            )
         } else if pr.is_draft {
-            place("drafts", Reason::of("draft").since(pr.created_at_unix_ms))
+            place(
+                PrGroupId::Drafts,
+                Reason::of(PrReasonKind::Draft).since(pr.created_at_unix_ms),
+            )
         } else {
             match standing(pr) {
                 Some(placed) => placed,
                 // GitHub has not computed the merge state: the pull request
                 // keeps where it stood, or waits if it is new (B12).
                 None => place(
-                    previous.get(&pr.number).copied().unwrap_or("waiting"),
-                    Reason::of("checking"),
+                    previous
+                        .get(&pr.number)
+                        .copied()
+                        .unwrap_or(PrGroupId::Waiting),
+                    Reason::of(PrReasonKind::Checking),
                 ),
             }
         };
         let old = is_open(pr)
             && placed.fold.is_none()
-            && !matches!(placed.group, "merged")
+            && !matches!(placed.group, PrGroupId::Merged)
             && pr
                 .updated_at_unix_ms
                 .is_some_and(|at| now.saturating_sub(at) >= OLD_MS);
-        let fold = placed.fold.or(old.then_some("old"));
+        let fold = placed.fold.or(old.then_some(PrFold::Old));
         let checkout = workspace.checkouts.iter().find(|checkout| {
             (checkout.is_worktree || checkout.exists)
                 && checkout
@@ -581,9 +650,12 @@ pub(crate) fn project(
                     }
                 })
             });
-        let agent_pane = matches!(placed.reason.kind, "reply" | "check")
-            .then(|| lead.map(|agent| agent.pane_id.clone()))
-            .flatten();
+        let agent_pane = matches!(
+            placed.reason.kind,
+            PrReasonKind::Reply | PrReasonKind::Check
+        )
+        .then(|| lead.map(|agent| agent.pane_id.clone()))
+        .flatten();
         board.rows.push(Row {
             number: pr.number,
             group: placed.group,
@@ -603,7 +675,7 @@ pub(crate) fn project(
     board.needs_you = board
         .rows
         .iter()
-        .filter(|row| row.group == "needs_you" && row.fold.is_none())
+        .filter(|row| row.group == PrGroupId::NeedsYou && row.fold.is_none())
         .count();
     for group in GROUPS {
         let mut rows: Vec<(&Row, &PullRequestSnapshot)> = board
@@ -622,7 +694,7 @@ pub(crate) fn project(
             (
                 rank(row),
                 std::cmp::Reverse(
-                    if group == "merged" {
+                    if group == PrGroupId::Merged {
                         pr.merged_at_unix_ms
                     } else {
                         pr.updated_at_unix_ms
@@ -646,13 +718,13 @@ pub(crate) fn project(
 /// merge queue tops Merging · merged (D-14).
 fn rank(row: &Row) -> u8 {
     match row.reason.kind {
-        "reply" => 0,
-        "check" => 1,
-        "review" => 2,
-        "merge" => 3,
-        "update" => 4,
-        "assign_reviewer" | "assign_reviewer_optional" => 5,
-        "queued" => 0,
+        PrReasonKind::Reply => 0,
+        PrReasonKind::Check => 1,
+        PrReasonKind::Review => 2,
+        PrReasonKind::Merge => 3,
+        PrReasonKind::Update => 4,
+        PrReasonKind::AssignReviewer | PrReasonKind::AssignReviewerOptional => 5,
+        PrReasonKind::Queued => 0,
         _ => 6,
     }
 }
@@ -724,7 +796,7 @@ mod tests {
     fn board_after(
         prs: Vec<PullRequestSnapshot>,
         agents: &[SidebarAgentSnapshot],
-        previous: &HashMap<u32, &'static str>,
+        previous: &HashMap<u32, PrGroupId>,
     ) -> Board {
         let mut workspace = crate::workspace::inspect_temporary(
             "/fixture/app",
@@ -745,7 +817,7 @@ mod tests {
         let board = board(vec![pr(1)], &[]);
         assert_eq!(
             (row(&board, 1).group, row(&board, 1).reason.kind),
-            ("needs_you", "merge")
+            (PrGroupId::NeedsYou, PrReasonKind::Merge)
         );
         assert_eq!(board.needs_you, 1);
     }
@@ -783,14 +855,23 @@ mod tests {
             &[],
         );
         let place = |n| (row(&board, n).group, row(&board, n).reason.kind);
-        assert_eq!(place(1), ("blocked", "conflict"));
-        assert_eq!(place(2), ("needs_you", "update"));
-        assert_eq!(place(3), ("waiting", "ci"));
+        assert_eq!(place(1), (PrGroupId::Blocked, PrReasonKind::Conflict));
+        assert_eq!(place(2), (PrGroupId::NeedsYou, PrReasonKind::Update));
+        assert_eq!(place(3), (PrGroupId::Waiting, PrReasonKind::Ci));
         assert_eq!(row(&board, 3).reason.count, Some(4));
-        assert_eq!(place(4), ("needs_you", "assign_reviewer"));
-        assert_eq!(place(5), ("waiting", "waiting_review"));
-        assert_eq!(place(6), ("needs_you", "assign_reviewer_optional"));
-        assert_eq!(place(7), ("needs_you", "assign_reviewer_optional"));
+        assert_eq!(
+            place(4),
+            (PrGroupId::NeedsYou, PrReasonKind::AssignReviewer)
+        );
+        assert_eq!(place(5), (PrGroupId::Waiting, PrReasonKind::WaitingReview));
+        assert_eq!(
+            place(6),
+            (PrGroupId::NeedsYou, PrReasonKind::AssignReviewerOptional)
+        );
+        assert_eq!(
+            place(7),
+            (PrGroupId::NeedsYou, PrReasonKind::AssignReviewerOptional)
+        );
     }
 
     #[test]
@@ -814,12 +895,12 @@ mod tests {
         );
         assert_eq!(
             (row(&board, 1).group, row(&board, 1).reason.kind),
-            ("blocked", "failed")
+            (PrGroupId::Blocked, PrReasonKind::Failed)
         );
         assert_eq!(row(&board, 1).reason.name.as_deref(), Some("unit"));
         assert_eq!(
             (row(&board, 2).group, row(&board, 2).reason.kind),
-            ("needs_you", "merge")
+            (PrGroupId::NeedsYou, PrReasonKind::Merge)
         );
         assert_eq!(row(&board, 2).reason.text.as_deref(), Some("unit"));
     }
@@ -842,17 +923,23 @@ mod tests {
         let board = board(vec![blocked, other, third], &agents);
         assert_eq!(
             (row(&board, 1).group, row(&board, 1).reason.kind),
-            ("working", "working")
+            (PrGroupId::Working, PrReasonKind::Working)
         );
         // The asking agent's own row is in the operator's Needs You, so its
         // clean pull request is work in progress, not a merge to do
         // (operator decision 2026-12-03).
         let reply = row(&board, 2);
-        assert_eq!((reply.group, reply.reason.kind), ("working", "reply"));
+        assert_eq!(
+            (reply.group, reply.reason.kind),
+            (PrGroupId::Working, PrReasonKind::Reply)
+        );
         assert_eq!(reply.reason.text.as_deref(), Some("Which branch?"));
         assert_eq!(reply.agent_pane.as_deref(), Some("p2"));
         let check = row(&board, 3);
-        assert_eq!((check.group, check.reason.kind), ("needs_you", "check"));
+        assert_eq!(
+            (check.group, check.reason.kind),
+            (PrGroupId::NeedsYou, PrReasonKind::Check)
+        );
         assert_eq!(check.reason.since_unix_ms, Some(NOW - INACTIVITY_MS - 1));
         assert_eq!(board.needs_you, 1, "only the stalled agent's pull request");
     }
@@ -864,7 +951,7 @@ mod tests {
         let finished = agent("p1", "s1", false, false, NOW);
         let elsewhere = agent("p9", "s9", true, false, NOW);
         let board = board(vec![pr1], &[finished, elsewhere]);
-        assert_eq!(row(&board, 1).group, "needs_you");
+        assert_eq!(row(&board, 1).group, PrGroupId::NeedsYou);
         assert!(row(&board, 1).agents.is_empty());
     }
 
@@ -912,8 +999,8 @@ mod tests {
         worked.is_draft = true;
         worked.work.sessions = vec!["s2".into()];
         let board = board(vec![draft, worked], &[agent("p2", "s2", true, false, NOW)]);
-        assert_eq!(row(&board, 1).group, "drafts");
-        assert_eq!(row(&board, 2).group, "working");
+        assert_eq!(row(&board, 1).group, PrGroupId::Drafts);
+        assert_eq!(row(&board, 2).group, PrGroupId::Working);
     }
 
     #[test]
@@ -931,12 +1018,12 @@ mod tests {
         let mut stranger = pr(4);
         stranger.work.mine = Some(false);
         let board = board(vec![bot, direct, team, stranger], &[]);
-        assert_eq!(row(&board, 1).group, "bots");
+        assert_eq!(row(&board, 1).group, PrGroupId::Bots);
         assert_eq!(
             (row(&board, 2).group, row(&board, 2).reason.kind),
-            ("needs_you", "review")
+            (PrGroupId::NeedsYou, PrReasonKind::Review)
         );
-        assert_eq!(row(&board, 3).fold, Some("team"));
+        assert_eq!(row(&board, 3).fold, Some(PrFold::Team));
         assert!(board.rows.iter().all(|row| row.number != 4));
         assert_eq!(board.needs_you, 1, "the team line is not counted (D-26)");
     }
@@ -952,7 +1039,7 @@ mod tests {
         let board = board(vec![theirs], &[]);
         assert_eq!(
             (row(&board, 1).group, row(&board, 1).reason.kind),
-            ("needs_you", "review")
+            (PrGroupId::NeedsYou, PrReasonKind::Review)
         );
     }
 
@@ -964,9 +1051,13 @@ mod tests {
         merged.badge = PullRequestBadge::Merged;
         merged.merged_at_unix_ms = Some(NOW - 10);
         let board = board(vec![merged, queued], &[]);
-        let group = board.groups.iter().find(|g| g.group == "merged").unwrap();
+        let group = board
+            .groups
+            .iter()
+            .find(|g| g.group == PrGroupId::Merged)
+            .unwrap();
         assert_eq!(group.numbers, vec![1, 2]);
-        assert_eq!(row(&board, 1).reason.kind, "queued");
+        assert_eq!(row(&board, 1).reason.kind, PrReasonKind::Queued);
     }
 
     #[test]
@@ -974,7 +1065,7 @@ mod tests {
         let mut old = pr(1);
         old.updated_at_unix_ms = Some(NOW - OLD_MS);
         let board = board(vec![old], &[]);
-        assert_eq!(row(&board, 1).fold, Some("old"));
+        assert_eq!(row(&board, 1).fold, Some(PrFold::Old));
         assert_eq!(board.needs_you, 0);
     }
 
@@ -984,15 +1075,15 @@ mod tests {
         unknown.work.merge_state = MergeState::Unknown;
         let mut fresh = pr(2);
         fresh.work.merge_state = MergeState::Unknown;
-        let previous = HashMap::from([(1, "needs_you")]);
+        let previous = HashMap::from([(1, PrGroupId::NeedsYou)]);
         let board = board_after(vec![unknown, fresh], &[], &previous);
         assert_eq!(
             (row(&board, 1).group, row(&board, 1).reason.kind),
-            ("needs_you", "checking")
+            (PrGroupId::NeedsYou, PrReasonKind::Checking)
         );
         assert_eq!(
             (row(&board, 2).group, row(&board, 2).reason.kind),
-            ("waiting", "checking")
+            (PrGroupId::Waiting, PrReasonKind::Checking)
         );
     }
 
@@ -1003,7 +1094,7 @@ mod tests {
         theirs.work.sessions = vec!["s1".into()];
         theirs.work.merge_state = MergeState::Blocked;
         let board = board(vec![theirs], &[]);
-        assert_eq!(row(&board, 1).group, "waiting");
+        assert_eq!(row(&board, 1).group, PrGroupId::Waiting);
     }
 
     /// A pull request read with every extra question unanswered: only the
@@ -1016,7 +1107,7 @@ mod tests {
         pr
     }
 
-    fn placed(board: &Board, number: u32) -> (&'static str, &'static str, Option<&str>) {
+    fn placed(board: &Board, number: u32) -> (PrGroupId, PrReasonKind, Option<&str>) {
         let row = row(board, number);
         (row.group, row.reason.kind, row.reason.text.as_deref())
     }
@@ -1024,7 +1115,10 @@ mod tests {
     #[test]
     fn a_pull_request_whose_author_is_unknown_is_listed_in_waiting_and_judged_by_nothing() {
         let board = board(vec![unread(1)], &[]);
-        assert_eq!(placed(&board, 1), ("waiting", "unjudged", Some("account")));
+        assert_eq!(
+            placed(&board, 1),
+            (PrGroupId::Waiting, PrReasonKind::Unjudged, Some("account"))
+        );
         assert_eq!(
             board.needs_you, 0,
             "an unjudged pull request asks nothing of the operator"
@@ -1048,16 +1142,23 @@ mod tests {
         let mut worked_clean = unread(5);
         worked_clean.work.sessions = vec!["s5".into()];
         let board = board(vec![draft, bot, merged, worked_failing, worked_clean], &[]);
-        assert_eq!(row(&board, 1).group, "drafts");
-        assert_eq!(row(&board, 2).group, "bots");
+        assert_eq!(row(&board, 1).group, PrGroupId::Drafts);
+        assert_eq!(row(&board, 2).group, PrGroupId::Bots);
         assert_ne!(
             row(&board, 2).reason.kind,
-            "unjudged",
+            PrReasonKind::Unjudged,
             "a bot is not the operator"
         );
-        assert_eq!(placed(&board, 3).0, "merged");
-        assert_eq!(placed(&board, 4).0, "blocked", "their own session owns it");
-        assert_eq!(placed(&board, 5), ("waiting", "unjudged", Some("account")));
+        assert_eq!(placed(&board, 3).0, PrGroupId::Merged);
+        assert_eq!(
+            placed(&board, 4).0,
+            PrGroupId::Blocked,
+            "their own session owns it"
+        );
+        assert_eq!(
+            placed(&board, 5),
+            (PrGroupId::Waiting, PrReasonKind::Unjudged, Some("account"))
+        );
     }
 
     #[test]
@@ -1074,9 +1175,13 @@ mod tests {
         let board = board(vec![unasked, direct, none], &[]);
         assert_eq!(
             placed(&board, 1),
-            ("waiting", "unjudged", Some("review_requests"))
+            (
+                PrGroupId::Waiting,
+                PrReasonKind::Unjudged,
+                Some("review_requests")
+            )
         );
-        assert_eq!(placed(&board, 2).1, "review");
+        assert_eq!(placed(&board, 2).1, PrReasonKind::Review);
         assert!(
             board.rows.iter().all(|row| row.number != 3),
             "judged to be nobody's stays unlisted"
@@ -1106,22 +1211,30 @@ mod tests {
         );
         assert_eq!(
             placed(&board, 1),
-            ("waiting", "unjudged", Some("merge_queue"))
+            (
+                PrGroupId::Waiting,
+                PrReasonKind::Unjudged,
+                Some("merge_queue")
+            )
         );
         assert_eq!(
             placed(&board, 2),
-            ("waiting", "unjudged", Some("merge_queue"))
+            (
+                PrGroupId::Waiting,
+                PrReasonKind::Unjudged,
+                Some("merge_queue")
+            )
         );
         assert_eq!(
             placed(&board, 3).0,
-            "blocked",
+            PrGroupId::Blocked,
             "a conflicted pull request leaves the queue"
         );
-        assert_eq!(placed(&board, 4).1, "checking");
-        assert_eq!(placed(&board, 5).1, "queued");
+        assert_eq!(placed(&board, 4).1, PrReasonKind::Checking);
+        assert_eq!(placed(&board, 5).1, PrReasonKind::Queued);
         assert_eq!(
             placed(&board, 6).1,
-            "merge",
+            PrReasonKind::Merge,
             "a queue that answered not queued is judged"
         );
         assert_eq!(board.needs_you, 1);

@@ -41,7 +41,7 @@ fn disk_layers() -> DiskLayers {
     }
 }
 
-fn disk_usage_snapshot() -> DiskUsageSnapshot {
+pub(super) fn disk_usage_snapshot() -> DiskUsageSnapshot {
     DiskUsageSnapshot {
         measured_at_unix_ms: Some(1),
         path: Some(text("path")),
@@ -66,7 +66,7 @@ fn project_disk_layers_snapshot() -> ProjectDiskLayersSnapshot {
     }
 }
 
-fn project_disk_snapshot() -> ProjectDiskSnapshot {
+pub(super) fn project_disk_snapshot() -> ProjectDiskSnapshot {
     ProjectDiskSnapshot {
         total_bytes: Some(1),
         unavailable_reason: Some(text("unavailable_reason")),
@@ -122,7 +122,7 @@ fn cell_result() -> CellResult {
     }
 }
 
-fn cleanup_snapshot() -> CleanupSnapshot {
+pub(super) fn cleanup_snapshot() -> CleanupSnapshot {
     CleanupSnapshot {
         id: 1,
         workspace_id: text("workspace_id"),

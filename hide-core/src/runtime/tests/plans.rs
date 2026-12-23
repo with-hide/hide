@@ -299,8 +299,12 @@ fn a_plan_put_up_for_review_waits_on_the_operator_until_the_agent_approves_it() 
             .band
             .unwrap();
     assert_eq!(
-        (band.kind.as_str(), band.reason, band.subject),
-        ("answer", None, Some(AskSubject::PlanReview { steps: 3 }))
+        (band.kind, band.reason, band.subject),
+        (
+            crate::agent_state::header::BandKind::Answer,
+            None,
+            Some(AskSubject::PlanReview { steps: 3 })
+        )
     );
     // A working agent asks nothing yet.
     let mut working = vec![resting_row()];

@@ -14,3 +14,7 @@ contracts/desk-adapters/*/package-lock.json text eol=lf
 # contracts/hide-cli.json is generated: merge it command by command (scripts/merge-hide-cli-contract.py, docs/BUILD.md).
 # A clone that has not run `python3 scripts/merge-hide-cli-contract.py --register` merges it as text.
 contracts/hide-cli.json text eol=lf merge=hide-cli-contract
+
+# The screen's types and their contract are generated (contracts/README.md, Snapshot types): a review folds them.
+contracts/snapshot-types.schema.json linguist-generated=true
+web/src/generated/*.ts linguist-generated=true

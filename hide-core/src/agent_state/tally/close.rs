@@ -1,6 +1,8 @@
 //! Published consequences for each existing pane, tab, checkout and project.
 //! No close action is taken here; the runtime keeps its existing enforcement.
+use crate::agent_state::turn::SubtreeState;
 use crate::model::{PaneSnapshot, SidebarAgentSnapshot, WorkspaceSnapshot};
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -23,33 +25,48 @@ impl From<&PaneSnapshot> for PaneInput {
         }
     }
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case")]
+#[schemars(rename = "CloseDecision")]
 pub enum Decision {
     StatusUnknown { label: String },
     Confirm,
     Close,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "CloseScope")]
 pub struct Consequence {
     pub decision: Decision,
     pub stop_work: StopWork,
     pub subtree: Option<Subtree>,
     pub subtree_all: Option<Subtree>,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "CloseStopWork")]
 pub struct StopWork {
     pub rows: Vec<StopRow>,
     pub unknown: Option<usize>,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// Whether closing a pane stops work.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(rename = "CloseStopState")]
+pub enum StopState {
+    Active,
+    Unknown,
+    Quiet,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "CloseStopRow")]
 pub struct StopRow {
     pub pane_id: String,
     pub agent: bool,
     pub label: String,
-    pub state: &'static str,
+    pub state: StopState,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "CloseSubtree")]
 pub struct Subtree {
     pub ids: Vec<String>,
     pub rows: Vec<Row>,
@@ -57,14 +74,16 @@ pub struct Subtree {
     pub unknown: bool,
     pub target_unknown: bool,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "CloseSubtreeRow")]
 pub struct Row {
     pub pane_id: String,
     pub depth: usize,
     pub target: bool,
-    pub state: &'static str,
+    pub state: SubtreeState,
 }
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "CloseSubtreeCounts")]
 pub struct Counts {
     pub working: usize,
     pub waiting: usize,
@@ -172,15 +191,16 @@ fn subtree(
     let mut counts = Counts::default();
     for row in rows.iter().filter(|r| !r.target) {
         match row.state {
-            "working" => counts.working += 1,
-            "waiting" => counts.waiting += 1,
-            "unread" => counts.unread += 1,
-            "unknown" => counts.unknown += 1,
-            "quiet" => {}
-            other => unreachable!("unknown subtree state {other}"),
+            SubtreeState::Working => counts.working += 1,
+            SubtreeState::Waiting => counts.waiting += 1,
+            SubtreeState::Unread => counts.unread += 1,
+            SubtreeState::Unknown => counts.unknown += 1,
+            SubtreeState::Quiet => {}
         }
     }
-    let target_unknown = rows.iter().any(|r| r.target && r.state == "unknown");
+    let target_unknown = rows
+        .iter()
+        .any(|r| r.target && r.state == SubtreeState::Unknown);
     Some(Subtree {
         ids,
         rows,
@@ -219,15 +239,15 @@ fn consequence(
                 .or_else(|| pane.identity_label.clone())
                 .unwrap_or_else(|| label.into()),
             state: if unknown {
-                "unknown"
+                StopState::Unknown
             } else if confirmation {
-                "active"
+                StopState::Active
             } else {
-                "quiet"
+                StopState::Quiet
             },
         });
     }
-    let unknown = rows.iter().position(|r| r.state == "unknown");
+    let unknown = rows.iter().position(|r| r.state == StopState::Unknown);
     Consequence {
         decision,
         stop_work: StopWork { rows, unknown },

@@ -326,7 +326,7 @@ fn a_persons_turn_holds_a_working_or_asking_row_and_leaves_its_own_question_alon
         .band
         .expect("the pane's head asks it");
         assert!(
-            band.kind == "answer"
+            band.kind == crate::agent_state::header::BandKind::Answer
                 && matches!(band.subject, Some(AskSubject::HumanTurn { ref place, .. }) if place == "github.com/login"),
             "{activity} blocked={blocked}: {band:?}"
         );

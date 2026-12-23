@@ -8,6 +8,7 @@
 //! resends the conversation.
 
 use hide_desk::AdapterId;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -891,8 +892,9 @@ pub struct DeskJobMission {
 /// What of an open mission waits on the operator, as every mission chip
 /// marks it (`web/src/missions.ts` `missionTurn`): its decision, else a node
 /// raised to the operator.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionTurn")]
 pub enum DeskMissionTurn {
     Decision,
     Attention,

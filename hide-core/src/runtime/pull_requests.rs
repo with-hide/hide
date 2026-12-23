@@ -1112,7 +1112,7 @@ impl Runtime {
             Ok((machine, workspace, pull_request)) => (machine, workspace, pull_request),
             Err(message) => {
                 self.set_error(
-                    format!("pr_{}.unknown_pull_request", action.code()),
+                    format!("pr_{}.unknown_pull_request", crate::schema::word(action)),
                     message,
                     false,
                 );
@@ -1122,7 +1122,11 @@ impl Runtime {
         let place = match self.github_place(machine.as_deref(), &project.path) {
             Ok(place) => place,
             Err(message) => {
-                self.set_error(format!("pr_{}.unplaced", action.code()), message, false);
+                self.set_error(
+                    format!("pr_{}.unplaced", crate::schema::word(action)),
+                    message,
+                    false,
+                );
                 return true;
             }
         };

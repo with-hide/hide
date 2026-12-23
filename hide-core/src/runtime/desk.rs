@@ -186,14 +186,14 @@ pub(in crate::runtime) enum Untested {
 }
 
 impl Untested {
-    /// The code a screen reads: `bot_off`, `program_missing`, `switched_off`
-    /// or `no_acp`.
-    pub(in crate::runtime) fn code(&self) -> &'static str {
+    /// What a screen reads.
+    pub(in crate::runtime) fn cause(&self) -> crate::model::UntestedCause {
+        use crate::model::UntestedCause;
         match self {
-            Self::BotOff => "bot_off",
-            Self::Missing(_) => "program_missing",
-            Self::SwitchedOff => "switched_off",
-            Self::NoAcp => "no_acp",
+            Self::BotOff => UntestedCause::BotOff,
+            Self::Missing(_) => UntestedCause::ProgramMissing,
+            Self::SwitchedOff => UntestedCause::SwitchedOff,
+            Self::NoAcp => UntestedCause::NoAcp,
         }
     }
 
@@ -362,8 +362,8 @@ struct DeskCleared {
     messages: Vec<DeskQueuedMessage>,
     /// Until when `되돌리기` brings them back.
     until: u64,
-    /// Why the last `되돌리기` could not (`queue_full`).
-    refused: Option<&'static str>,
+    /// Why the last `되돌리기` could not.
+    refused: Option<crate::input_queue::QueueRefusal>,
 }
 
 /// One of Desk's agents as Hide's catalog says it on the core's own
@@ -2968,7 +2968,7 @@ impl Runtime {
             return false;
         };
         if cleared.messages.len() + body.queued.len() > DESK_QUEUED_MAX {
-            cleared.refused = Some(crate::input_queue::FULL);
+            cleared.refused = Some(crate::input_queue::QueueRefusal::QueueFull);
             return true;
         }
         let Some(cleared) = self.desk.cleared.remove(&thread) else {
@@ -7361,10 +7361,11 @@ mod tests {
             why: crate::model::DeskCommandsUnread::NoList,
             detail: None,
         });
+        use crate::model::{TalkTest, UntestedCause};
         let shown = |runtime: &Runtime| runtime.snapshot.status.agent_definitions.clone().unwrap();
         let folder = hide_kit::layout::agent_definitions(root.path());
         let definitions = shown(runtime);
-        let rows: Vec<(&str, Option<&str>, Option<&str>, bool)> = definitions
+        let rows: Vec<(&str, Option<&str>, Option<TalkTest>, bool)> = definitions
             .added
             .iter()
             .map(|row| {
@@ -7380,7 +7381,7 @@ mod tests {
         assert_eq!(
             rows,
             [
-                ("echo", Some("echo.toml"), Some("passed"), true),
+                ("echo", Some("echo.toml"), Some(TalkTest::Passed), true),
                 ("claw", Some("claw.toml"), None, true)
             ]
         );
@@ -7403,13 +7404,13 @@ mod tests {
         let failed = shown(runtime).added[0].talk.clone().unwrap();
         assert_eq!(
             (failed.test, failed.reason.as_deref()),
-            ("failed", Some("it did not answer initialize"))
+            (TalkTest::Failed, Some("it did not answer initialize"))
         );
         while received.try_recv().is_ok() {}
         assert!(runtime.request_added_agent_test("echo"));
         assert_eq!(
             shown(runtime).added[0].talk.as_ref().unwrap().test,
-            "pending"
+            TalkTest::Pending
         );
         assert!(
             received
@@ -7432,7 +7433,11 @@ mod tests {
         let missing = shown(runtime).added[0].talk.clone().unwrap();
         assert_eq!(
             (missing.test, missing.cause, missing.reason.as_deref()),
-            ("untested", Some("program_missing"), Some("echo-agent"))
+            (
+                TalkTest::Untested,
+                Some(UntestedCause::ProgramMissing),
+                Some("echo-agent")
+            )
         );
         runtime.desk_report(Report::Availability(vec![(
             echo,
@@ -7448,7 +7453,7 @@ mod tests {
         runtime.set_kit_state(&node, kit);
         let row = shown(runtime).added[0].clone();
         assert!(!row.on);
-        assert_eq!(row.talk.unwrap().cause, Some("switched_off"));
+        assert_eq!(row.talk.unwrap().cause, Some(UntestedCause::SwitchedOff));
         let bar = runtime.snapshot.desk.as_ref().unwrap();
         assert!(bar.agents.iter().all(|agent| agent.id != echo));
         // Its switch on again goes through the kit, as a built-in agent's.
@@ -7507,7 +7512,10 @@ mod tests {
                 detail: None,
             });
             let shown = runtime.snapshot.status.agent_definitions.clone().unwrap();
-            assert_eq!(shown.added[0].talk.as_ref().unwrap().test, "passed");
+            assert_eq!(
+                shown.added[0].talk.as_ref().unwrap().test,
+                crate::model::TalkTest::Passed
+            );
             // Asked once; a passed agent is not asked again.
             assert!(!runtime.ask_untested_added());
             drop(guard);
@@ -10323,7 +10331,10 @@ mod tests {
         let refused = cleared(&runtime).unwrap();
         assert_eq!(
             (refused.count, refused.refused),
-            (DESK_QUEUED_MAX, Some(crate::input_queue::FULL))
+            (
+                DESK_QUEUED_MAX,
+                Some(crate::input_queue::QueueRefusal::QueueFull)
+            )
         );
         assert_eq!(queued(&runtime).len(), 1);
         let new = queued(&runtime)[0].0;
