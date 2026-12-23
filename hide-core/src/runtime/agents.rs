@@ -3519,6 +3519,7 @@ impl Runtime {
                     .collect(),
             );
             self.acknowledge_session_save(&state, result.is_ok());
+            self.ingest_sleep_saved(&state.agent_sleep, result.is_ok());
             self.ingest_dormant_saved(&state.agent_sleep, result.is_ok());
             self.ingest_archive_saved(&state.session_archive, result.is_ok());
             self.acknowledge_project_settings_save(&state, result.is_ok());
@@ -3569,6 +3570,8 @@ impl Runtime {
                             state.revisit_sessions.get(pane) == pending.as_ref()
                         });
                     let resolved_changed = guard.acknowledge_session_save(&state, result.is_ok());
+                    let sleep_changed =
+                        guard.ingest_sleep_saved(&state.agent_sleep, result.is_ok());
                     let archive_changed =
                         guard.ingest_archive_saved(&state.session_archive, result.is_ok());
                     let dormant_changed = guard
@@ -3601,6 +3604,7 @@ impl Runtime {
                         }
                     }
                     resolved_changed
+                        || sleep_changed
                         || dormant_changed
                         || settings_changed
                         || naming_changed

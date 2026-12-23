@@ -1602,8 +1602,10 @@ impl Runtime {
             .ui_state
             .agent_sleep
             .records
-            .keys()
-            .cloned()
+            .iter()
+            // An agent whose end has not begun still takes input.
+            .filter(|(_, record)| !record.end_waits_for_save)
+            .map(|(pane_id, _)| pane_id.clone())
             .collect()
     }
 

@@ -2386,6 +2386,170 @@ fn an_end_nobody_could_read_keeps_the_row_and_the_next_session_says_which() {
     }
 }
 
+/// with-hide/hide#4431: the daemon dies at any moment of a sleep. Every call
+/// the end makes to the engine, the key that ends the agent among them, finds
+/// the pane's record on disk already, so a start from what the disk held then
+/// draws the row whether or not the engine saved the agent as gone.
+#[test]
+fn a_daemon_that_dies_at_any_moment_of_a_sleep_starts_again_with_the_row() {
+    let (mut runtime, _) = live_tab_order_runtime(CHECKOUT);
+    runtime.ingest_session(Ok(session(Some(4))));
+    let path = runtime.state_path.clone();
+    let read = path.clone();
+    let (tell, moments) = std::sync::mpsc::channel();
+    let mut ended = false;
+    let fake = FakeEngine::start(move |method, _| {
+        tell.send((method, std::fs::read(&read).ok())).unwrap();
+        match method {
+            "agent_state" => reply(fake::agent_state(&serde_json::json!({
+                "agent": "claude", "agent_status": "idle", "state_change_seq": 4
+            }))),
+            "pane_processes" => reply(fake::processes(&serde_json::json!({
+                "shell_pid": 42, "foreground_process_group_id": if ended { 42 } else { 4242 }
+            }))),
+            "read_screen" => reply(crate::engine::PaneText {
+                text: String::new(),
+                truncated: false,
+            }),
+            "send_keys" => {
+                ended = true;
+                reply(())
+            }
+            other => panic!("unexpected {other}"),
+        }
+    });
+    let shared = SharedRuntime::new(runtime);
+    {
+        let mut guard = shared.lock().unwrap();
+        let mut live = fake.live();
+        live.runtime = shared.weak();
+        guard.live = Some(live);
+        guard.install_worker_context(shared.weak(), ChangeNotifier::noop());
+        guard.dispatch_json(&event(
+            "agent_sleep",
+            serde_json::json!({"pane_id": SLEEPER}),
+        ));
+    }
+    wait_for("the end to land", || {
+        shared
+            .lock()
+            .unwrap()
+            .snapshot
+            .ui_state
+            .agent_sleep
+            .records
+            .get(SLEEPER)
+            .is_some_and(|record| record.phase == SleepPhase::Sleeping)
+    });
+    let mut moments = moments.try_iter().collect::<Vec<_>>();
+    assert!(moments.iter().any(|(method, _)| *method == "send_keys"));
+    moments.push(("the end landed", std::fs::read(&path).ok()));
+
+    for (moment, disk) in moments {
+        for listed in [None, Some(4)] {
+            let place = tempfile::tempdir().unwrap();
+            let state = place.path().join(path.file_name().unwrap());
+            std::fs::write(&state, disk.as_deref().expect("a saved state")).unwrap();
+            let mut restarted = restarted_on(&state);
+            restarted.begin_read_connection(None);
+            restarted.ingest_session(Ok(session(listed)));
+            assert!(
+                restarted
+                    .snapshot()
+                    .navigator
+                    .agents
+                    .iter()
+                    .any(|agent| agent.pane_id == SLEEPER),
+                "no row after a daemon that died at {moment}, the engine listing {listed:?}"
+            );
+        }
+    }
+}
+
+/// A person who comes to an agent while its sleep is still being saved keeps
+/// it awake: it takes what they write, and is never asked to end.
+#[test]
+fn an_agent_a_person_comes_to_before_its_sleep_is_saved_stays_awake() {
+    for came_by in ["visit", "wake", "words"] {
+        let (mut runtime, checkout_id) = live_tab_order_runtime(CHECKOUT);
+        let gate = runtime.input_gate();
+        runtime.ingest_session(Ok(session(Some(4))));
+        let node = runtime.node.as_str().to_owned();
+        runtime.observe_delivery_laid(&node, &session(Some(4)), None, None);
+        let fake = FakeEngine::absent();
+        let shared = SharedRuntime::new(runtime);
+        // The save cannot be confirmed while this guard holds the runtime.
+        let mut guard = shared.lock().unwrap();
+        let mut live = fake.live();
+        live.runtime = shared.weak();
+        guard.live = Some(live);
+        guard.install_worker_context(shared.weak(), ChangeNotifier::noop());
+        guard.dispatch_json(&event(
+            "agent_sleep",
+            serde_json::json!({"pane_id": SLEEPER}),
+        ));
+        assert!(gate.admit(SLEEPER).is_ok(), "it takes input: {came_by}");
+        match came_by {
+            "visit" => {
+                guard.dispatch_json(&focus_tab_event(&checkout_id, "w-order:t2"));
+            }
+            "wake" => {
+                guard.dispatch_json(&event(
+                    "agent_wake",
+                    serde_json::json!({"pane_id": SLEEPER}),
+                ));
+            }
+            _ => {
+                let asked = &guard.snapshot.ui_state.agent_sleep.records[SLEEPER];
+                let after = asked.since_unix_ms + 1;
+                assert!(guard.delivery_observations.contains_key(SLEEPER));
+                guard.note_delivery_key_at(SLEEPER, after);
+            }
+        }
+        drop(guard);
+        wait_for("the save to be confirmed", || {
+            !shared.lock().unwrap().state_save_active
+        });
+        let guard = shared.lock().unwrap();
+        assert!(guard.snapshot.ui_state.agent_sleep.records.is_empty());
+        assert!(gate.admit(SLEEPER).is_ok(), "{came_by}");
+        // The end's first step reads the agent.
+        assert!(!fake.methods().contains(&"agent_state"), "{came_by}");
+    }
+}
+
+/// A record the disk refuses ends nothing: the agent is left awake and takes
+/// input again.
+#[test]
+fn an_agent_whose_sleep_cannot_be_saved_is_not_ended() {
+    let (mut runtime, _) = live_tab_order_runtime(CHECKOUT);
+    let gate = runtime.input_gate();
+    runtime.ingest_session(Ok(session(Some(4))));
+    let fake = FakeEngine::start(|method, _| panic!("nothing is asked of the engine: {method}"));
+    runtime.live = Some(fake.live());
+    // A file stands where the state's folder has to be.
+    let place = tempfile::tempdir().unwrap();
+    let blocked = place.path().join("not-a-folder");
+    std::fs::write(&blocked, b"").unwrap();
+    runtime.state_path = blocked.join("core-state.json");
+    runtime.dispatch_json(&event(
+        "agent_sleep",
+        serde_json::json!({"pane_id": SLEEPER}),
+    ));
+    assert!(runtime.snapshot().ui_state.agent_sleep.records.is_empty());
+    assert!(gate.admit(SLEEPER).is_ok(), "it takes input");
+    assert!(fake.methods().is_empty());
+    assert_eq!(
+        runtime
+            .snapshot()
+            .status
+            .last_error
+            .as_ref()
+            .map(|error| error.kind.as_str()),
+        Some("ui_state.save_failed")
+    );
+}
+
 /// An end nobody could read rests the agent as a failed one does: found
 /// running on, it is not asked to quit again each minute, but in an hour.
 #[test]
