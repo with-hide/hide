@@ -3953,6 +3953,7 @@ mod tests {
             verdict: None,
             relayed: None,
             beside: None,
+            put_away_at: None,
             ai_title: None,
             line_since_ms: None,
             queued: 0,
