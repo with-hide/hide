@@ -31,6 +31,7 @@ export function FindBar({ count, onStep, onClose }: { count: (term: string) => s
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
     field.current?.focus();
+    useFindWriting.setState(document.activeElement === field.current, true);
     // Closed while it is written in, the field goes without a word of its blur.
     return () => useFindWriting.setState(false, true);
   }, []);
