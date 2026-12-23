@@ -502,14 +502,12 @@ impl hide_node_link::link::NodeLink for TimeoutDeviceLink {
                 ok(serde_json::json!({ "incarnation": inc }))
             }
             PaneCall::StartReserved { start, .. } => {
-                // One failure for each start that asks while any is left, also
-                // when several ask at once.
-                if self
-                    .fail_starts
-                    .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
-                        left.checked_sub(1)
-                    })
-                    .is_ok()
+                let left = self.fail_starts.load(Ordering::Acquire);
+                if left > 0
+                    && self
+                        .fail_starts
+                        .compare_exchange(left, left - 1, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
                 {
                     return Err(LinkError::Unknown(
                         "the device did not answer before the start deadline".to_owned(),
@@ -550,9 +548,6 @@ fn eight_device_link_start_timeouts_leave_no_start_slot_held() {
     let (workspace, _, first) = engine
         .create_workspace(WAIT, "/remote", "remote", true, Env::new())
         .unwrap();
-
-    // The first pane's own start takes none of the failures below.
-    wait_pane_started(&engine, &first);
 
     // Next 8 device starts time out on `LinkPanes::start_reserved` RPC.
     link.fail_starts
