@@ -672,9 +672,9 @@ pub(crate) struct ThreadAsk {
     /// the thread's agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost: Option<crate::model::DeskLostWork>,
-    /// The automation whose run the thread worked for as its agent asked
-    /// ([`ThreadLine::hold_ask`]); none for a question no run asked. An older
-    /// Hide reads past it.
+    /// The automation whose run the thread worked for ([`ThreadRun`]) as its
+    /// agent asked ([`ThreadLine::hold_ask`]); none before any run, and for a
+    /// question of Hide's own. An older Hide reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation: Option<String>,
 }
