@@ -529,7 +529,7 @@ fn draw_search(page: &Value, zone: &jiff::tz::TimeZone) -> String {
         }
     }
     text.push_str(
-        "For past decisions, read only earlier matches. Do not list threads or sessions. Report missing evidence and gaps.\n",
+        "For what was decided or said before, read only earlier matches. Do not list threads or sessions. Report missing evidence and gaps. For any other question no match is no answer: read the project's files.\n",
     );
     if let Some(next) = page["next"].as_str() {
         let _ = writeln!(text, "Continue the same search with --cursor {next}");
@@ -859,6 +859,13 @@ mod tests {
             let text = draw_search(&page, &jiff::tz::TimeZone::UTC);
             assert!(text.contains("Do not list threads or sessions"), "{text}");
             assert!(text.contains("earlier matches"), "{text}");
+            // mission-181: a question about anything else is not over here.
+            assert!(
+                text.contains(
+                    "For any other question no match is no answer: read the project's files."
+                ),
+                "{text}"
+            );
         }
         let missing = next_action("thread_not_found");
         assert!(!missing.contains("list"), "{missing}");
