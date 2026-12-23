@@ -1740,10 +1740,15 @@ class WindowsCheckLane(unittest.TestCase):
 
     def test_the_prepared_tests_run_one_at_a_time_from_the_archives_and_compile_nothing(self):
         runs = [step["run"] for step in self.jobs["prepared"]["steps"] if "verify-cargo.sh" in step.get("run", "")]
-        self.assertEqual(len(runs), 2)
+        self.assertEqual(len(runs), 3)
         for run in runs:
+            self.assertRegex(run, r"--archive-file .*--run-ignored only ")
+        *panes, code_hosts = runs
+        # The code hosts' own programs start no pane, so they need neither the holder nor a turn each.
+        self.assertRegex(code_hosts, r"fetch-gh\.sh[\s\S]*fetch-glab\.sh[\s\S]*gh\|glab")
+        for run in panes:
             self.assertIn(". scripts/prepare-ignored-tests.sh", run)
-            self.assertRegex(run, r"--archive-file .*--run-ignored only .*--test-threads 1")
+            self.assertIn("--test-threads 1", run)
             # The script builds what its caller does not name.
             for name in ("HIDE_TEST_HOLDER_BIN", "HIDE_TEST_HIDE_BIN"):
                 self.assertLess(run.index(name), run.index(". scripts/prepare-ignored-tests.sh"))

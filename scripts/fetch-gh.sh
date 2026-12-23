@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Downloads the oldest gh release Hide supports into OUT_DIR, checks it
-# against its pinned digest, and prints the path of its `gh`. The rust lane
-# runs every command line the node sends with it
+# against its pinned digest, and prints the path of its `gh`. The rust lane and the
+# Windows check run every command line the node sends with it
 # (`hide-host/src/gh.rs`, `every_command_line_parses_on_the_oldest_gh_hide_supports`).
 # The version is `MINIMUM_VERSION` in `hide-node-link/src/gh.rs`; that test
 # refuses a download of any other release, so the two move together.
@@ -16,6 +16,7 @@ case "$(uname -s)/$(uname -m)" in
     Linux/aarch64|Linux/arm64) asset=linux_arm64.tar.gz digest=30d3b41200b7a195c340d0f121bd214450a10770e4e5164fbf76540a8a68e384 ;;
     Darwin/arm64) asset=macOS_arm64.zip digest=adf08dc15504ef74fbd37bc1a9abf2ef2b19d5e0db332a39877532b350b1f1d7 ;;
     Darwin/x86_64) asset=macOS_amd64.zip digest=46a85db5ad8141dade7476c0d44ed0b1c7ac86efb5f9fe8a7ad2002a03a2853f ;;
+    MINGW*/x86_64|MSYS*/x86_64) asset=windows_amd64.zip digest=a6cb46faf1af42130aa36d7210043d9ae0a7f3ca66c3cf4d0a1d656275cedaa9 ;;
     *) printf 'no pinned gh %s for %s/%s\n' "$version" "$(uname -s)" "$(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -35,4 +36,8 @@ case "$asset" in
 esac
 rm "$archive"
 folder=${name%.tar.gz}
-printf '%s\n' "$out/${folder%.zip}/bin/gh"
+case "$asset" in
+    # The Windows archive holds `bin` with no folder above it.
+    windows_*) printf '%s\n' "$out/bin/gh.exe" ;;
+    *) printf '%s\n' "$out/${folder%.zip}/bin/gh" ;;
+esac
