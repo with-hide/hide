@@ -162,7 +162,7 @@ fn merge_with(
     merge(node, &place(), 21, method, head, &budget)
 }
 
-fn reason(result: Result<(), WriteFailure>) -> &'static str {
+fn reason(result: Result<(), WriteFailure>) -> PrWriteFailure {
     result.expect_err("the merge was refused").reason
 }
 

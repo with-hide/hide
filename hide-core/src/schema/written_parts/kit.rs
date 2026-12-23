@@ -14,11 +14,11 @@ use crate::model::{
 };
 use hide_agent_adapter::Feature;
 use hide_agent_hooks::state_folder::StateVariable;
-use hide_kit::agent_update::AgentUpdate;
+use hide_kit::AgentUpdate;
+use hide_kit::RefusalCause;
 use hide_kit::agents::Availability;
-use hide_kit::refusal::RefusalCause;
-use hide_kit::why::{PartCause, PartWhy};
 use hide_kit::{CodexDaemonOffFailure, ComponentId, ComponentState};
+use hide_kit::{PartCause, PartWhy};
 use hide_node_link::profiles::{ProfileField, ProfileLogin, ProfileReason};
 
 #[test]

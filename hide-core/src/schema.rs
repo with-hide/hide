@@ -74,6 +74,7 @@ fn snapshot_parts(generator: &mut SchemaGenerator) {
     generator.subschema_for::<crate::model::IssueWorkSnapshot>();
     generator.subschema_for::<crate::model::IssueSettingsSnapshot>();
     generator.subschema_for::<crate::issues::ProjectIssuesSnapshot>();
+    generator.subschema_for::<crate::issues::IssueLinkSnapshot>();
     generator.subschema_for::<crate::tasks::ProjectTasksSnapshot>();
     generator.subschema_for::<crate::model::TaskView>();
     generator.subschema_for::<crate::agent_state::work::family::SessionPulls>();

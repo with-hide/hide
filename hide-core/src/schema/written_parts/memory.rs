@@ -12,7 +12,7 @@ use crate::model::{
     MemorySourceSnapshot, MemoryStartFailure, MemoryStartFailureCode, MemoryUnavailableSnapshot,
     MemoryUndoBlocked, ProjectMemorySnapshot,
 };
-use hide_memory::reconcile::{DocumentAuthority, DocumentComparison};
+use hide_memory::{DocumentAuthority, DocumentComparison};
 use hide_node_link::gh::GithubFailureCategory;
 
 #[test]

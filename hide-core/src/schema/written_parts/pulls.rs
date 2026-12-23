@@ -5,7 +5,8 @@ use crate::agent_state::work::family::{PrGroup, SessionPull, SessionPulls};
 use crate::code_host::{ChangeRequestRef, HostAccess, HostDeclaration, Operation, RepositoryRef};
 use crate::github::SearchKind;
 use crate::issues::{
-    IssueReference, IssueSnapshot, ProjectIssuesSnapshot, SubIssueSnapshot, SubIssuesSnapshot,
+    IssueLinkSnapshot, IssueReference, IssueSnapshot, ProjectIssuesSnapshot, SubIssueSnapshot,
+    SubIssuesSnapshot,
 };
 use crate::links::ledger::{
     BacklogMissedKey, MissedSource, PrSettlement, SessionIdentity, SettledState, ThreadSource,
@@ -51,6 +52,13 @@ pub(super) fn written() -> Vec<Written> {
         ("ProjectIssues", value(ProjectIssuesSnapshot::default())),
         ("ProjectTasks", value(project_tasks_snapshot())),
         ("ProjectTasks", value(ProjectTasksSnapshot::default())),
+        (
+            "IssueLink",
+            value(IssueLinkSnapshot {
+                issue: issue_snapshot(),
+                source: text("source"),
+            }),
+        ),
         ("TaskView", value(TaskView::Status)),
         ("SessionPulls", value(session_pulls())),
         ("PrGroup", value(pr_group())),
