@@ -363,7 +363,17 @@ impl Runtime {
             .of(line.number)
             .and_then(|seat| self.desk.seats.get(seat));
         let writes = seat.is_some_and(|seat| seat.turn.is_some() && seat.host.open);
+        let no_result = |item: u64| {
+            let body = self.desk.threads.body(line.number);
+            body.is_some_and(|body| {
+                let mut items = body.conversation.items.iter();
+                items.any(
+                    |one| matches!(one, DeskItem::Ask { id, no_result: true, .. } if *id == item),
+                )
+            })
+        };
         let question = line.ask.as_ref().map(|ask| bots::Question {
+            no_result: no_result(ask.item),
             id: ask_id(ask.item, ask.at_ms),
             text: bots::words(&ask.question, bots::MAX_CARD_TEXT_BYTES),
             choices: ask

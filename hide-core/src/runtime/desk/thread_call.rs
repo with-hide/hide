@@ -2550,6 +2550,7 @@ pub(super) mod tests {
             screen: None,
             bot: None,
             lost: None,
+            no_result: false,
         });
         assert_eq!(
             call(&mut runtime, json!({"stop": {"thread": 1}})),

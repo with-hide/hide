@@ -106,7 +106,7 @@ impl Desk {
         // thread's words may be on disk alone.
         let target = runtime.desk_talk_target(&node, &caller, of);
         let loaded = target.and_then(|thread| runtime.load_for_call(Some(thread)));
-        let asked = runtime.desk_thread_ask_in(&node, &caller, (name, &[]), None, of);
+        let asked = runtime.desk_thread_ask_in(&node, &caller, (name, &[]), None, of, false);
         if target.is_some() {
             runtime.desk_thread_end_call(loaded);
         }
@@ -1180,6 +1180,7 @@ fn a_named_card_leaves_a_session_question_and_takes_no_choices() {
         (&name, &["Tuesday".to_owned()]),
         None,
         Some(one),
+        false,
     );
     assert_eq!(refused.map(|_| ()), Err("invalid_request".to_owned()));
     assert_eq!(desk.stands_for(grant, &name, Some(one)), Ok(card));
@@ -1409,8 +1410,18 @@ fn a_reply_read_as_a_question_after_it_went_back_owes_the_next_result() {
 fn a_thread_that_only_asked_returns_nothing_until_its_answer() {
     let mut desk = Desk::new();
     let (job, grant) = desk.thread("ask me the day");
+    // The command it asked with stays as what its turn did.
+    let ran = json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute",
+        "rawInput": {"command": "hide thread ask"}});
+    let ran = SeatReport::Call {
+        tag: job.tag,
+        call: crate::desk::kept_call(&ran, 1),
+    };
+    desk.report(&job, ran);
     let card = desk.ask(grant, "Which day?", &["Tuesday", "Friday"]);
     desk.end_silent(&job);
+    let line = desk.runtime.desk.threads.line(job.thread).unwrap();
+    assert!(line.last_reply.is_some(), "a reply of its lines alone");
     let id = format!("desk:{}:{card}", job.thread);
     assert_eq!(desk.ids(), [id.as_str()]);
     assert!(desk.quiet(), "the card is all there is");
@@ -1437,6 +1448,40 @@ fn a_thread_that_only_asked_returns_nothing_until_its_answer() {
     let (told, _) = desk.told();
     assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
     assert_eq!(desk.held(), (1, 0));
+}
+
+/// Its agent says as it asks that the turn finished nothing: the words it
+/// writes beside the card are no result, put away or not. The next reply is
+/// one, whatever it says; and a main conversation has no result to say it of.
+#[test]
+fn a_reply_beside_a_card_that_says_nothing_was_finished_is_no_result() {
+    let mut desk = Desk::new();
+    let (job, grant) = desk.thread("ask me the day");
+    let node = desk.runtime.node.as_str().to_owned();
+    let ask = |desk: &mut Desk, grant: u64| {
+        let caller = desk_caller_id(grant);
+        let asked =
+            desk.runtime
+                .desk_thread_ask_in(&node, &caller, ("Which day?", &[]), None, None, true);
+        asked.map(|(asked, _)| asked["item"].as_u64().unwrap())
+    };
+    let card = ask(&mut desk, grant).unwrap();
+    desk.end(&job, TurnOutcome::Done);
+    let id = format!("desk:{}:{card}", job.thread);
+    assert!(desk.quiet(), "it finished nothing");
+    desk.fold(&id, "dismissed");
+    assert!(desk.quiet(), "put away");
+    desk.fold(&id, "open");
+    let press = json!({"thread": job.thread, "text": "Friday", "ask": card, "way": "direct"});
+    let (on, _) = desk.turn(press);
+    desk.end(&on, TurnOutcome::Done);
+    let (told, _) = desk.told();
+    assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
+    desk.end(&told, TurnOutcome::Done);
+
+    let (_, grant) = desk.say("plan the launch");
+    assert_eq!(ask(&mut desk, grant), Err("invalid_request".into()));
+    assert!(desk.ids().is_empty(), "no card stands");
 }
 
 /// A reply an older Hide held back beside a question goes at the first start

@@ -14651,6 +14651,12 @@
                     }
                 },
                 {
+                    "name": "--no-result",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--json",
                     "required": false,
                     "requires": [],
@@ -15488,7 +15494,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:ddb17d13d4c28c145efb8a4263bd04243c291a999e841bc923a2f52015fb8c71",
+    "digest": "sha256:9df8edfe99b39a9f120c3a706dc96de5468548b7c3716fd3dddb69a4f7c1a05d",
     "envelopes": {
         "access": {
             "answer": "value",

@@ -697,6 +697,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
         screen: None,
         bot: None,
         lost: None,
+        no_result: false,
     };
     let line_asking = |asked: Option<u64>| {
         let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
@@ -849,6 +850,7 @@ fn each_of_several_questions_settles_by_its_own_card() {
         screen: None,
         bot: None,
         lost: None,
+        no_result: false,
     };
     let asking = |items: &[u64]| {
         let mut line = ThreadLine::new(1, None, "talk", &[]);
@@ -1634,6 +1636,7 @@ fn an_open_question_stays_answerable_in_place_across_parts_and_a_restart() {
         screen: None,
         bot: None,
         lost: None,
+        no_result: false,
     });
     for id in 3..=599 {
         body.conversation.push(user(id, "next", id));
@@ -1907,6 +1910,7 @@ fn a_stale_index_cannot_restore_a_replaced_question_already_in_a_part() {
         screen: None,
         bot: None,
         lost: None,
+        no_result: false,
     };
     line.ask = ThreadAsk::of(&card);
     body.conversation.keep(card);

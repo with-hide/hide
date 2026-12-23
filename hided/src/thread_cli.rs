@@ -20,7 +20,7 @@ pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
      hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
      hide thread open --brief <text> --intent <key> [--json]\n\
      hide thread stop <n> [--json]\n\
-     hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--json]\n\
+     hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--no-result] [--json]\n\
      hide thread ask <#thread:item> --thread <n> [--json]\n\
      hide thread answer <#thread:item> [--json]\n\
      hide thread call <bot> [--device <device id>] --body <text> --intent <key> [--thread <n>] [--expect <line>] [--json]";
@@ -34,12 +34,14 @@ pub struct Cli {
 pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, String> {
     let verb = args.next().map(String::as_str).ok_or(USAGE)?;
     let mut json = false;
+    let mut no_result = false;
     let mut words = Vec::new();
     let mut options: Vec<(&str, &str)> = Vec::new();
     let mut offered = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if !json => json = true,
+            "--no-result" if verb == "ask" && !no_result => no_result = true,
             "--option" if offered.len() < hide_core::DESK_ASK_OPTIONS_MAX => {
                 let value = args.next().filter(|value| text(value)).ok_or(USAGE)?;
                 offered.push(value.clone());
@@ -113,6 +115,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 thread: option("--thread")
                     .map(|value| thread_number(value).ok_or(USAGE))
                     .transpose()?,
+                no_result,
             }
         }
         ("answer", [question]) if allowed(&[]) => {
@@ -280,9 +283,15 @@ pub(crate) fn draw(
             value["call"],
             value["total"]
         ),
-        DeskThreadCommand::Ask { .. } => format!(
-            "asked the operator in thread #{0} (its name: #{0}:{1}); end your turn, their answer comes as your next message\n",
-            value["thread"], value["item"]
+        DeskThreadCommand::Ask { no_result, .. } => format!(
+            "asked the operator in thread #{0} (its name: #{0}:{1}); {2}end your turn, their answer comes as your next message\n",
+            value["thread"],
+            value["item"],
+            match no_result {
+                true =>
+                    "with --no-result nothing you write in this turn is told to anyone, so if you did or do any other work in it, ask again without --no-result; else ",
+                false => "",
+            }
         ),
         DeskThreadCommand::Answer { .. } => {
             let asked_for: Vec<String> = value["asked_for"]
@@ -358,7 +367,7 @@ fn draw_bots(value: &Value) -> String {
 pub fn next_action(code: &str) -> &'static str {
     match code {
         "invalid_request" => {
-            "Check hide thread arguments: --limit 1-100, a thread number above 0, a question of at most 2 KiB with at most 6 options of 200 bytes; a waiting question named in place of a new one is on a card of your own conversation, put up with no --thread, and takes --thread <n> of a thread whose result you were told, and no other option"
+            "Check hide thread arguments: --limit 1-100, a thread number above 0, a question of at most 2 KiB with at most 6 options of 200 bytes; a waiting question named in place of a new one is on a card of your own conversation, put up with no --thread, and takes --thread <n> of a thread whose result you were told, and no other option; --no-result is a work thread's"
         }
         "desk_search_bot" => {
             "Name one bot with --bot from hide bot list. In a bot seat, omit --bot to search your own bot"
@@ -1065,9 +1074,20 @@ mod tests {
                 .command,
             DeskThreadCommand::Ask {
                 thread: Some(7),
+                no_result: false,
                 ..
             }
         ));
+        assert!(matches!(
+            parse(args(&["ask", "어느 쪽이에요?", "--no-result"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Ask {
+                no_result: true,
+                ..
+            }
+        ));
+        assert!(parse(args(&["list", "--no-result"]).iter()).is_err());
         // A bot of another device, by the device's id (PRD bot-other-device).
         let there = parse(
             args(&[
@@ -1191,6 +1211,7 @@ mod tests {
                 options: vec!["네".into(), "아니요".into()],
                 pane: Some("w1:p4".into()),
                 thread: None,
+                no_result: false,
             }
         );
         assert_eq!(
@@ -1401,6 +1422,13 @@ mod tests {
         let ask = parse(["ask", "Which day?"].map(str::to_owned).iter()).unwrap();
         let asked = print(&ask.command, json!({"thread": 9, "item": 4}));
         assert!(asked.contains("#9:4"), "{asked}");
+        assert!(!asked.contains("--no-result"), "{asked}");
+        let ask = ["ask", "Which day?", "--no-result"].map(str::to_owned);
+        let asked = print(
+            &parse(ask.iter()).unwrap().command,
+            json!({"thread": 9, "item": 4}),
+        );
+        assert!(asked.contains("ask again without --no-result"), "{asked}");
         let answer = parse(["answer", "#9:4"].map(str::to_owned).iter()).unwrap();
         let passed = print(&answer.command, json!({"thread": 9, "item": 4}));
         assert_eq!(passed, "passed the operator's own words to #9:4\n");

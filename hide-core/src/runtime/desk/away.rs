@@ -1006,6 +1006,7 @@ impl Runtime {
                 None,
                 super::ask::AskOf {
                     by: Some(bot.to_owned()),
+                    no_result: question.no_result,
                     ..Default::default()
                 },
             )

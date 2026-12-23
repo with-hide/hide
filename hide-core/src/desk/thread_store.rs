@@ -740,6 +740,8 @@ impl ThreadAsk {
             screen: self.screen.clone(),
             bot: self.by.clone(),
             lost: self.lost,
+            // The words of its turn went with the card this one replaces.
+            no_result: false,
         }
     }
 }

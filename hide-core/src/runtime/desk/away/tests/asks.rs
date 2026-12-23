@@ -357,6 +357,52 @@ fn what_a_bot_writes_after_its_question_crossed_goes_before_the_answer() {
     assert_eq!(questions(&items).len(), 1, "still asked");
 }
 
+/// A bot at work there says as it asks that its turn finished nothing: here
+/// too that turn's words return to no conversation, and what it finishes once
+/// answered does.
+#[test]
+fn a_question_that_says_its_turn_finished_nothing_returns_no_result_here() {
+    for no_result in [true, false] {
+        let pair = Pair::start();
+        pair.mac
+            .call(json!({"send": {"text": "빌드 알아봐 줘", "source": "conversation"}}))
+            .unwrap();
+        let room = pair.mac.sent();
+        let (room_seat, caller) = pair.mac.opened(&room);
+        let called = calling(Some(MINI), "b1", "정리해 줘", "run");
+        let thread = pair.mac.runs(&caller, &called).unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        pair.mac.ends(room_seat, &room, "", TurnOutcome::Done);
+        pair.carry();
+        let turn = pair.mini.sent();
+        let (seat, caller) = pair.mini.opened(&turn);
+        pair.mini
+            .asks_person_with(&caller, "어느 폴더?", &["11월"], None, no_result)
+            .unwrap();
+        pair.mini
+            .ends(seat, &turn, "여쭤봤어요.", TurnOutcome::Done);
+        pair.carry();
+        pair.mac.with(|runtime| runtime.tick_desk_results(u64::MAX));
+        if !no_result {
+            let told = pair.mac.sent();
+            assert!(told.text.contains("여쭤봤어요."), "{}", told.text);
+            continue;
+        }
+        assert_eq!(pair.mac.turns(), 0, "nothing goes to the room's bot");
+        let (card, ..) = questions(&pair.mac.items(thread))[0].clone();
+        let press = json!({"thread": thread, "text": "11월", "ask": card, "way": "choice"});
+        pair.mac.call(json!({ "send": press })).unwrap();
+        pair.carry();
+        let next = pair.mini.sent();
+        pair.mini.ends(seat, &next, "지웠어요.", TurnOutcome::Done);
+        pair.carry();
+        pair.mac.with(|runtime| runtime.tick_desk_results(u64::MAX));
+        let told = pair.mac.sent();
+        assert!(told.text.contains("지웠어요."), "{}", told.text);
+    }
+}
+
 /// A bot's next question takes the place of the one it asked before, on both
 /// sides; and one answered with `3번 더` waits there no more either.
 #[test]

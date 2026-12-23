@@ -1711,6 +1711,10 @@ pub enum DeskItem {
         /// before it draws a plain question with the same two.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lost: Option<DeskLostWork>,
+        /// Its agent said, as it asked, that the turn finished nothing
+        /// (`hide thread ask --no-result`): that turn's reply is no result.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_result: bool,
     },
     /// Desk started a job; its card is `jobs`' entry `job_id`.
     Job { id: u64, job_id: String },
@@ -4572,6 +4576,9 @@ pub enum DeskThreadCommand {
         /// out, where the question stands (PRD bot-to-bot-talk 4).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<u64>,
+        /// The turn that asks finished nothing (`DeskItem::Ask::no_result`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_result: bool,
     },
     /// The caller's main conversation passes the operator's words of the
     /// message it answers now to question `item` of thread `thread`, which
@@ -4671,6 +4678,7 @@ impl DeskThreadCommand {
                 options,
                 pane,
                 thread,
+                ..
             } => {
                 thread.is_none_or(|thread| thread > 0)
                     && !question.trim().is_empty()
