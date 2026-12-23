@@ -1,7 +1,7 @@
 # Snapshot types
 
 `snapshot-types.schema.json` is the JSON Schema of the parts of the shell snapshot whose screen types are generated, as serde writes them: a field that is always written is required, `null` included, and one that can be left out is optional and never `null`.
-`hide_core::schema` is the writer, and its `snapshot_parts` lists the parts: skills and MCP servers now.
+`hide_core::schema` is the writer, and its `snapshot_parts` lists the parts.
 `web/scripts/gen-types.mjs` writes `web/src/generated/snapshot.ts` from it, and `web/src/snapshot.ts` exports those names beside the parts still typed by hand.
 Never edit either file; after a change to a Rust type they reach, write both again, and commit them with it:
 
@@ -18,10 +18,14 @@ To move a part:
 1. Derive `JsonSchema` on the Rust types the part serializes, with `#[schemars(rename = "...")]` where the name the screen imports is another; two types of one name are refused.
    A derive describes a derived `Serialize` only: a type that writes itself (`impl Serialize`) or a field with `serialize_with` needs its schema by hand, its own `JsonSchema` or `#[schemars(with = "...")]`.
    An `Option` that can be left out uses `skip_serializing_if = "Option::is_none"` and no other rule, since the contract says it is never `null`.
-2. Name the part's outermost types in `snapshot_parts`, give a filled value of each in `hide-core/src/schema/written_parts.rs`, and write both files again.
-   `the_contract_describes_what_serde_writes` holds the contract to those values: a field that is written and not described, or described and not written, fails, and so does a type no value holds.
+   A field whose words the core decides is an enum, so the contract names them; a `String` is one the core passes on as it read it, from a store, a program or the screen, and the screen reads it as any text.
+2. Name the part's outermost types in `snapshot_parts`, give a filled value of each in the part's file under `hide-core/src/schema/written_parts/`, and write both files again.
+   `every_value_is_what_the_contract_describes` in each file holds the contract to those values: a field that is written and not described, or described and not written, fails.
+   `a_value_of_these_files_holds_every_type_of_the_contract` fails for a type no value holds.
+   Every file has that test of its own, since CI repeats every test of the crate for a changed test file without one (`scripts/ci-repeat.py`, `rust_plan`).
 3. Replace the hand types in `web/src/snapshot.ts` with an export of the generated names, and read every field the two disagree on: the generated one is what is written.
-4. Take the part's enums out of `snapshot-wire-enums.json` and `wire_enum_tests`, but for one `hide-cli.json` names.
+   What the shell sends (an event's payload) is no part of the snapshot: its type stands beside the code that sends it, in `web/src/actions.ts`.
+4. Take the part's enums out of `snapshot-wire-enums.json` and `wire_enum_tests`, but for one `hide-cli.json` names; a web test that walks an enum's words reads them with `wireWords` (`web/test/wireWords.ts`).
 
 # Snapshot wire enums
 

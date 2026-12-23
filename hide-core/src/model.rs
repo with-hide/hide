@@ -1384,8 +1384,7 @@ pub enum DeviceSwitchStep {
     Projects,
 }
 
-/// Why the kit does not run on a machine at all, as a code the web words
-/// (`contracts/snapshot-wire-enums.json`: `kit_unavailable`); what went wrong
+/// Why the kit does not run on a machine at all, as a code the web words; what went wrong
 /// in the operator's terms goes to the `kit.unavailable` diagnostic.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1542,8 +1541,7 @@ pub struct ProfilesSnapshot {
     pub defaults: BTreeMap<String, String>,
 }
 
-/// Whether the machine's profiles could be read
-/// (`contracts/snapshot-wire-enums.json`: `profiles_state`).
+/// Whether the machine's profiles could be read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(rename = "AgentProfilesState")]
@@ -1612,8 +1610,7 @@ pub struct ProfileSnapshot {
     pub program_words: bool,
 }
 
-/// Where a profile's pieces are (`contracts/snapshot-wire-enums.json`:
-/// `profile_install`).
+/// Where a profile's pieces are.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(rename = "AgentProfileInstall")]
@@ -9635,7 +9632,7 @@ pub struct MachineProfileSnapshot {
     pub device_id: Option<String>,
     pub connect_state: String,
     /// Why Hide itself declined to connect the profile, as a code the web
-    /// words (`contracts/snapshot-wire-enums.json`: `profile_refusal`).
+    /// words.
     /// A connection that was tried and failed has none: its row reads the
     /// device's connection state.
     pub connect_refusal: Option<MachineProfileRefusal>,
@@ -11988,6 +11985,7 @@ mod wire_enum_tests {
                 .collect();
             assert_wire(&contract, "mission_node_work", &states);
             checked.insert("mission_node_work");
+        }
 
         let freshness = [
             crate::observed::Freshness::Fresh,

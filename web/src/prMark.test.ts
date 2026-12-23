@@ -1,11 +1,10 @@
-import fs from "node:fs";
-import path from "node:path";
 import { GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon } from "lucide-react";
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { badgeWord, checksWord, PR_LOOK, prCountsSummary, prMarkParts, pullsStaleness, reviewWord, rowPulls, staleLabel, staleness } from "./prMark";
 import type { AgentRow, PullRequest, SessionPull } from "./snapshot";
 import { sessionPull } from "../test/sessionPull";
+import { wireWords } from "../test/wireWords";
 
 // The one PR mark (docs/status-model.md, Pull request visual states): the
 // palette the operator approved on 2026-10-10, one token per state.
@@ -15,8 +14,7 @@ const ko = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 
 describe("the PR look", () => {
   it("has a look for every state the core sends, in the core's order", () => {
-    const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8"));
-    expect(Object.keys(PR_LOOK)).toEqual(contract.pr_state);
+    expect(Object.keys(PR_LOOK)).toEqual(wireWords("PrState"));
   });
 
   it("draws failed red, pending amber, mergeable green, merged purple, draft grey and closed dim, each in its own token", () => {

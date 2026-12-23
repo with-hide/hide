@@ -346,7 +346,7 @@ export type AgentRequest = {
   verb_since_unix_ms: number;
   /** The label's line for the turn (B18, B47); absent with summaries off or no analysis. */
   line?: string;
-  /** How the label read the turn's end (`contracts/snapshot-wire-enums.json`: `label_end`). */
+  /** How the label read the turn's end. */
   end?: LabelEnd;
   /** The operator's last request, else the last one another agent sent. */
   request: { text: string; cut: boolean; images: number; at_unix_ms: number; sender: RequestSender } | null;
@@ -2041,7 +2041,7 @@ export type MissionBrief<N extends MissionNodeBrief = MissionNodeBrief> = Pick<M
 /** The missions the core keeps; `failed` when the record could not be read (B21). */
 export type MissionsSnapshot = { items: Mission[]; failed?: string };
 
-/** A plan step's state (`contracts/snapshot-wire-enums.json`: `plan_step_status`, PRD hide-plan D-03). */
+/** A plan step's state (PRD hide-plan D-03). */
 export type PlanStepStatus = "planned" | "working" | "done" | "dropped";
 /** Whether the plan waits for the operator's review (`plan_review`, D-04). */
 export type PlanReview = "approved" | "proposed";
@@ -2228,9 +2228,9 @@ export type OpenedView = {
  */
 export type LookAt = { group: string; count: number; view_id: string; label: string; workspace_id: string | null; checkout_id: string | null };
 
-/** Where a Send stands (`contracts/snapshot-wire-enums.json`: `view_feedback_send_state`). */
+/** Where a Send stands. */
 export type ViewFeedbackSendState = "sending" | "sent" | "waiting" | "reopening" | "failed";
-/** Why a Send did not go (`contracts/snapshot-wire-enums.json`: `view_feedback_send_reason`). */
+/** Why a Send did not go. */
 export type ViewFeedbackSendReason = "attachments_full" | "letter_unsaved" | "letters_full" | "shot_copy" | "reopen_failed" | "closed";
 
 export type ViewFeedbackSend = {
@@ -2397,16 +2397,16 @@ export type DeviceSignIn = { question: number; key_command: string | null } & (
 export type SignInReply = { reply: "text"; text: string } | { reply: "accept" } | { reply: "cancel" };
 
 
-/** One part of the install kit (`contracts/snapshot-wire-enums.json`: `kit_component_id`). */
+/** One part of the install kit. */
 export type KitComponentId = "cli" | "claude_code_hook" | "codex_hook" | "coordination_retirement";
 
-/** What a part is on its machine (`contracts/snapshot-wire-enums.json`: `kit_component_state`). */
+/** What a part is on its machine. */
 export type KitComponentState = "installed" | "outdated" | "not_installed" | "removed" | "failed" | "absent" | "off";
 
-/** Whether an agent can be switched on where a machine runs (`contracts/snapshot-wire-enums.json`: `kit_agent_availability`). */
+/** Whether an agent can be switched on where a machine runs. */
 export type KitAgentAvailability = "available" | "not_installed" | "unsupported_system";
 
-/** The first-run wizard's steps (`contracts/snapshot-wire-enums.json`: `first_run_step`). */
+/** The first-run wizard's steps. */
 export type FirstRunStep = "agents" | "devices" | "notifications" | "project" | "done";
 
 export type FirstRun = { version: number; step: FirstRunStep };
@@ -2435,7 +2435,7 @@ export type MachineProfiles = { state: "idle" | "loading" | "ready" | "failed"; 
 /** The flow version this build draws; the core keeps the same number (`FIRST_RUN_VERSION`). */
 export const FIRST_RUN_VERSION = 1;
 
-/** The screens introduced once (`contracts/snapshot-wire-enums.json`: `screen_intro`). */
+/** The screens introduced once. */
 export type ScreenIntro = "factory";
 
 /** One piece of an agent (its skill or its hook) on its machine. */
@@ -2516,7 +2516,7 @@ export type KitProblem = {
   why?: KitWhy | null;
 };
 
-/** Why a machine's kit does not run at all (`contracts/snapshot-wire-enums.json`: `kit_unavailable`). */
+/** Why a machine's kit does not run at all. */
 export type KitUnavailable = "standalone" | "no_consent" | "consent_outdated" | "unsupported_platform" | "installer_unavailable" | "unreadable";
 
 /**
@@ -2525,7 +2525,7 @@ export type KitUnavailable = "standalone" | "no_consent" | "consent_outdated" | 
  * `offers_reinstall` is true only while `problems`, what Reinstall repairs, is not empty; `shares_account_with`
  * names another registered device that reaches the same account there.
  */
-/** What stopped a machine's kit pass before it changed anything (`contracts/snapshot-wire-enums.json`: `kit_refusal_cause`). */
+/** What stopped a machine's kit pass before it changed anything. */
 export type KitRefusalCause = "unsafe" | "record" | "busy" | "projects" | "other";
 
 /** The variable that chose Hide's state folder (`kit_state_variable`), named so the operator knows what to change or unset. */
@@ -2570,7 +2570,7 @@ export type Kit = {
   store_new_session?: { item: string; column: string }[];
 };
 
-/** Whether a machine's profiles could be read (`contracts/snapshot-wire-enums.json`: `profiles_state`). */
+/** Whether a machine's profiles could be read. */
 export type AgentProfilesState = "listed" | "unsupported" | "unreadable";
 /** Where a profile's pieces are (`profile_install`): the agent's own account, one of its own, or a state of removal. */
 export type AgentProfileInstall = "default" | "own" | "refused" | "removing" | "remove_failed";
@@ -2599,7 +2599,7 @@ export type AgentProfileWire = {
   startable: boolean;
 };
 
-/** What a node found of a profile account's sign-in (`contracts/snapshot-wire-enums.json`: `profile_login`). */
+/** What a node found of a profile account's sign-in. */
 export type AgentProfileLogin = "signed_in" | "signed_out" | "unknown";
 
 export type MachineAgentProfiles = {
@@ -3014,7 +3014,7 @@ export type RemovalNotice = {
   reason?: string | null;
 };
 
-/** A card's kind (`contracts/snapshot-wire-enums.json`: `memory_card_kind`). */
+/** A card's kind. */
 export type MemoryCardKind = "rule" | "decision" | "lesson" | "fact" | "preference";
 
 /** Where a card's promotion into the repository stands (`memory_promotion_state`). */

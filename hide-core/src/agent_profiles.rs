@@ -379,8 +379,7 @@ fn is_none_counted(count: &usize) -> bool {
     *count == 0
 }
 
-/// Whether the request is still running (`contracts/snapshot-wire-enums.json`:
-/// `profile_answer_state`).
+/// Whether the request is still running.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(rename = "AgentProfileAnswerState")]

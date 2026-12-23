@@ -176,8 +176,7 @@ pub struct ProfileRefusal {
     pub limit: Option<u64>,
 }
 
-/// Why a node refused a profile change (`contracts/snapshot-wire-enums.json`:
-/// `profile_reason`).
+/// Why a node refused a profile change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileReason {
