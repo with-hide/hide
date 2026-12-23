@@ -749,7 +749,7 @@ impl ThreadAsk {
 }
 
 /// A post's own words after the quote a window put ahead of them, the
-/// whole text for a post that starts with none: `인용해 답글` and
+/// whole text for a post that starts with none: `답하기` and
 /// `인용해 말하기` send `> [<head>](#item-<id>)` (or
 /// `#thread-<n>-item-<id>`), `> <line>` and an empty line before the words,
 /// as `quotedText` in `web/src/deskQuote.ts` writes them.
