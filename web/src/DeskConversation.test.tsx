@@ -1039,6 +1039,32 @@ describe("a bot's lasting conversation", () => {
     expect(find("[data-desk-check-act='mission']")).not.toBeNull();
   });
 
+  // Past its agent's limit a retry stops there again, so another agent comes first while one can start.
+  it("says when a thread's agent has usage again and goes on with another agent before a retry", async () => {
+    rows = [row(9, "검사")];
+    await open();
+    const stopped = (opens: number, extra: Partial<DeskCheck> = {}): DeskCheck => ({ id: "desk:9:26", thread: 9, title: "검사", since_unix_ms: 26, folds: true, what: { kind: "stopped", limit: { agent: "codex", opens_at_unix_ms: opens } }, ...extra });
+    const acts = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-check] [data-desk-talk-continue], [data-desk-check] [data-desk-check-act]")].map((one) => one.textContent);
+    const agents = [{ id: "claude", label: "Claude Code", state: "ready", signed_in: true }, { id: "codex", label: "Codex", state: "ready", signed_in: true }] as unknown as typeof DESK.agents;
+    await act(async () => useShellStore.setState({ desk: { ...DESK, agents } }));
+    await waits(stopped(Date.now() + 3 * 86_400_000));
+    expect(find("[data-desk-check-question]")?.textContent).toMatch(/^Codex 사용 한도를 다 썼어요 · .+에 풀려요$/);
+    expect(acts()).toEqual(["다른 에이전트로 이어 가기", "다시 시도"]);
+    const trigger = find("[data-desk-check] [data-desk-talk-continue]")!;
+    await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    await settle();
+    expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-talk-continue-with]")].map((one) => one.dataset.deskTalkContinueWith), "never the one that stopped").toEqual(["claude"]);
+    await press("[data-desk-talk-continue-with='claude']");
+    expect(sends()).toEqual([{ thread: 9, text: "", mentions: [], intent: "limit:26:claude", continue_with: "claude" }]);
+
+    // An automation runs on its bot's own agent; with nobody else to go on, and once the time passed, the retry is what is left.
+    await waits(stopped(Date.now() + 3 * 86_400_000, { automation: true }));
+    expect(acts()).toEqual(["다시 시도"]);
+    await waits(stopped(Date.now() - 60_000));
+    expect(acts()).toEqual(["다시 시도"]);
+    expect(find("[data-desk-check-question]")?.textContent).toBe("Codex 사용 한도가 풀릴 때가 지났어요. 다시 시도할까요?");
+  });
+
   it("keeps the keyboard in the part when the button it was on is gone", async () => {
     rows = [row(7, "모바일"), row(8, "릴리스")];
     await open();

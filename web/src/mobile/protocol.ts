@@ -18,7 +18,7 @@ import type { DeskAskWords } from "../ownAsks";
 import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { AgentUsage, LimitCell, UsagePreferences, DeskOutsidePlace, DeskThreadHeadFlags, DeskThreadHit, DeskThreadOpener, DeskThreadSpot, DeskThreadStart } from "../generated/hided-ws";
-import type { DeskStepKind, DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskCheck, DeskDeviceBot, DeskLostWork, DeskMention, DeskMissionMention, DeskNotice, DeskOption, DeskOptionKind, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
+import type { DeskStepKind, DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskCheck, DeskDeviceBot, DeskLostWork, DeskMention, DeskMissionMention, DeskLimit, DeskNotice, DeskOption, DeskOptionKind, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {

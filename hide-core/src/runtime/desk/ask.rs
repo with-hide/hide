@@ -231,6 +231,7 @@ impl Runtime {
         if relays {
             self.desk_relay_results(thread, id);
             written = self.desk.threads.changed_written(thread);
+            self.desk_changed();
         }
         self.desk_talk_asked(grant, thread);
         // A hidden seat's thread is the calling device's, by its number there.

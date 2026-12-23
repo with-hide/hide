@@ -38,6 +38,8 @@ import { useThreadTray } from "./components/desk/thread-tray";
 import { outputTrayViews, type TrayViews } from "./components/desk/output-shelf";
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
 import { Button } from "./components/ui/button";
+import { useMinuteClock } from "./components/elapsed";
+import { limitStands, limitWords } from "./deskLimit";
 import { threadTurnLine, type DeskItem, type DeskJob, type DeskMention, type DeskOutput, type DeskQueuedMessage, type DeskRecord } from "./desk";
 import { keptScroll } from "./conversationScroll";
 import { deskBoxSends } from "./deskBox";
@@ -447,18 +449,21 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
         if (which) actions.deskInstall(which);
         return;
       }
-      case "retry": {
-        // 다시 시도 sends the last message before it again, with its files (B34). In a thread the core picks it
-        // (`Runtime::desk_thread_retry`); in the main conversation it is the newest the operator wrote here, or the first
-        // one, which the page keeps as its head rather than among the items. One that went straight into a thread of its
-        // own is not this conversation's to send.
-        if (!centre) return send.again(null);
-        const at = items.findIndex((item) => item.id === notice.id);
-        const last = items.slice(0, at < 0 ? undefined : at).reverse().find((item) => item.kind === "user" && item.author?.kind !== "automation" && !ownThread(page.threads, item));
-        if (last?.kind === "user") return send.again(last);
-        return send.again({ id: page.head.item, text: page.head.text, mentions: page.head.mentions });
-      }
+      case "retry":
+        return retryBefore(notice.id);
     }
+  };
+  // 다시 시도 sends the last message before it again, with its files (B34). In a thread the core picks it
+  // (`Runtime::desk_thread_retry`); in the main conversation it is the newest the operator wrote here before notice
+  // `before`, or the first one, which the page keeps as its head rather than among the items. One that went straight into
+  // a thread of its own is not this conversation's to send.
+  const retryBefore = (before: number | null) => {
+    if (!page) return;
+    if (!centre) return send.again(null);
+    const at = items.findIndex((item) => item.id === before);
+    const last = items.slice(0, at < 0 ? undefined : at).reverse().find((item) => item.kind === "user" && item.author?.kind !== "automation" && !ownThread(page.threads, item));
+    if (last?.kind === "user") return send.again(last);
+    return send.again({ id: page.head.item, text: page.head.text, mentions: page.head.mentions });
   };
   const chatActions: DeskChatActions = {
     onOpen: (job) => room.pane(job.pane_id),
@@ -678,7 +683,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               ) : limit ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
                   <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={limit.agent} onPick={(id) => { send.goOn(id, true); enter(); }} />
-                  <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-retry="true" onClick={retryLast}>{t("desk.action.retry")}</Button>
+                  <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-retry="true" onClick={() => retryBefore(null)}>{t("desk.action.retry")}</Button>
                 </span>
               ) : !row ? bar : lead?.device && desk ? (
                 // Its agent is its bot's, set on that device: the bar shows what it runs on and changes nothing.
