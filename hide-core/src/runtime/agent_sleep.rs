@@ -923,15 +923,9 @@ impl Runtime {
                 Err(refusal) => SleepStart::Refused(refusal),
             };
         }
-        let cwd = self.agent_sleep_pane_cwd(pane_id);
-        let Some(mut record) = SleepRecord::ending(agent, cwd, now_unix_ms) else {
+        let Some(mut record) = self.sleep_record_of(agent, now_unix_ms) else {
             return SleepStart::Skipped("no_session");
         };
-        record.server_mark = record.server_mark.or_else(|| {
-            self.read_mark(crate::address::pane_device(pane_id).unwrap_or(self.node.as_str()))
-        });
-        record.launch = self.launch_choice_of(agent);
-        record.profile = self.launch_profile_of(agent);
         record.cause = cause;
         crate::diagnostic!(serde_json::json!({
             "component": "agent_sleep",
@@ -945,40 +939,108 @@ impl Runtime {
             .agent_sleep
             .records
             .insert(pane_id.to_owned(), record);
-        // The end starts once this record is on disk (`ingest_sleep_saved`);
-        // until then the agent takes input, and a person who comes to it
-        // keeps it awake.
-        self.persist_ui_state();
+        // Until this record is on disk the agent takes input, and a person
+        // who comes to it keeps it awake.
+        let pane = pane_id.to_owned();
+        self.after_saved(move |runtime, saved| runtime.end_saved_sleep(&pane, now_unix_ms, saved));
         // The pane is still awake and drawn so until the end lands (B8).
         SleepStart::Begun { changed: false }
     }
 
-    /// The save of `saved` finished: the agents whose records it holds may
-    /// end now. The engine forgets an ended agent and saves its session
-    /// without it, in a file and on a thread of its own, so an agent ended
-    /// before its record was on disk was in neither file when the daemon died
-    /// in between, and its row was gone for good (with-hide/hide#4431). A
-    /// record the disk refused ends nothing, nor does one whose agent was
-    /// written to while the save ran: the agent is left awake.
-    pub(super) fn ingest_sleep_saved(
+    /// What a sleep keeps of `agent`; none for one with no conversation to
+    /// come back to.
+    fn sleep_record_of(
+        &self,
+        agent: &SidebarAgentSnapshot,
+        now_unix_ms: u64,
+    ) -> Option<SleepRecord> {
+        let pane_id = agent.pane_id.as_str();
+        let cwd = self.agent_sleep_pane_cwd(pane_id);
+        let mut record = SleepRecord::ending(agent, cwd, now_unix_ms)?;
+        record.server_mark = record.server_mark.or_else(|| {
+            self.read_mark(crate::address::pane_device(pane_id).unwrap_or(self.node.as_str()))
+        });
+        record.launch = self.launch_choice_of(agent);
+        record.profile = self.launch_profile_of(agent);
+        Some(record)
+    }
+
+    /// Puts down, before a Reopen ends `pane_id`'s agent, what a sleep keeps
+    /// of it, and answers its save: until the agent is started again no
+    /// other file names it, so a daemon that dies in between draws its row
+    /// asleep. The pane takes no keys from here, as when a sleep's end
+    /// begins. The Reopen's end hands its result back as a sleep's does
+    /// (`ingest_agent_sleep_end`), and [`Self::reopened`] takes the record
+    /// back.
+    pub(crate) fn note_reopen(
         &mut self,
-        saved: &crate::agent_sleep::AgentSleepStore,
-        succeeded: bool,
-    ) -> bool {
-        let ends = self.snapshot.ui_state.agent_sleep.take_saved_ends(saved);
-        if ends.is_empty() {
-            return false;
+        pane_id: &str,
+    ) -> Result<std::sync::mpsc::Receiver<bool>, &'static str> {
+        if self
+            .snapshot
+            .ui_state
+            .agent_sleep
+            .records
+            .contains_key(pane_id)
+        {
+            return Err("the agent is asleep");
         }
-        // Closed before a worker starts: from here no writer's input can
+        let mut record = self
+            .machine_agents(crate::address::pane_device(pane_id).unwrap_or(self.node.as_str()))
+            .iter()
+            .find(|agent| agent.pane_id == pane_id)
+            .and_then(|agent| self.sleep_record_of(agent, unix_milliseconds()))
+            .ok_or("the pane no longer shows the agent's conversation")?;
+        record.end_waits_for_save = false;
+        self.snapshot
+            .ui_state
+            .agent_sleep
+            .records
+            .insert(pane_id.to_owned(), record);
+        self.sync_terminal_intents();
+        Ok(self.state_saved())
+    }
+
+    /// A Reopen started `pane_id`'s agent again, which the engine saved
+    /// before it typed the start: its record goes and its pane takes keys.
+    pub(super) fn reopened(&mut self, pane_id: &str) {
+        if self
+            .snapshot
+            .ui_state
+            .agent_sleep
+            .records
+            .remove(pane_id)
+            .is_none()
+        {
+            return;
+        }
+        self.letter_wakes.touch();
+        self.sync_terminal_intents();
+        self.persist_ui_state();
+    }
+
+    /// The save of the sleep asked for at `asked_at_unix_ms` answered: the
+    /// agent may end now. A record the disk refused ends nothing, nor does
+    /// one whose agent was written to while the save ran: the agent is left
+    /// awake. A sleep given up since has nothing to end.
+    fn end_saved_sleep(&mut self, pane_id: &str, asked_at_unix_ms: u64, saved: bool) {
+        let Some(record) = self
+            .snapshot
+            .ui_state
+            .agent_sleep
+            .records
+            .get_mut(pane_id)
+            .filter(|record| record.end_waits_for_save && record.since_unix_ms == asked_at_unix_ms)
+        else {
+            return;
+        };
+        record.end_waits_for_save = false;
+        // Closed before the worker starts: from here no writer's input can
         // land behind the end, and the worker waits for those already writing.
         self.sync_terminal_intents();
-        let mut changed = false;
-        for (pane_id, asked_at_unix_ms) in ends {
-            if let Err(error) = self.start_saved_end(&pane_id, asked_at_unix_ms, succeeded) {
-                changed |= self.ingest_agent_sleep_end(&pane_id, Err(error));
-            }
+        if let Err(error) = self.start_saved_end(pane_id, asked_at_unix_ms, saved) {
+            self.ingest_agent_sleep_end(pane_id, Err(error));
         }
-        changed
     }
 
     fn start_saved_end(

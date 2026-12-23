@@ -1290,6 +1290,10 @@ pub(crate) fn hide_notice(actor: &crate::delivery::Actor) -> bool {
         .any(|role| actor.pane_id.strip_prefix(crate::delivery::HIDE_PREFIX) == Some(role))
 }
 
+/// Work that waits for the state as it is now to be on disk, told whether it
+/// is (`Runtime::after_saved`).
+type AfterStateSave = Box<dyn FnOnce(&mut Runtime, bool) + Send>;
+
 pub struct Runtime {
     snapshot: Snapshot,
     delivery_ledger: Result<Arc<crate::delivery::ledger::Ledger>, String>,
@@ -1426,6 +1430,8 @@ pub struct Runtime {
     state_save_pending: bool,
     state_save_active: bool,
     state_save_worker: Option<crate::recover::Resident>,
+    /// What runs once the next save of the state answers (`after_saved`).
+    after_state_save: Vec<AfterStateSave>,
     project_settings_pending: BTreeMap<String, project_settings::Pending>,
     guardrails: guardrails::GuardrailsWork,
     /// This machine's primary language as an interface language, read once
@@ -2906,6 +2912,7 @@ impl Runtime {
             state_save_pending: false,
             state_save_active: false,
             state_save_worker: None,
+            after_state_save: Vec::new(),
             project_settings_pending: BTreeMap::new(),
             guardrails: guardrails::GuardrailsWork::default(),
             system_language: None,
