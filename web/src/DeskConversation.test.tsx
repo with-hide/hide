@@ -1276,6 +1276,7 @@ describe("a bot's lasting conversation", () => {
     await type(SIDE, "다시");
     await enter(SIDE);
     expect(find(`${SIDE} [data-desk-composer-notice]`)?.textContent).toBe("메시지를 저장하지 못했어요. 다시 보내 주세요");
+    expect(input(SIDE).textContent, "the words stay in the box").toBe("다시");
     await enter(SIDE);
     expect(sends()).toHaveLength(2);
     expect(sends()[1], "the same message, which the core may hold").toEqual(sends()[0]);
