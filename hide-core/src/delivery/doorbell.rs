@@ -16,6 +16,7 @@ use serde_json::json;
 use crate::agent_state::agent_turn::{self, KeysRefused, ScreenUnsettled};
 use crate::engine::{Engine, EngineError, Readiness, Wait};
 use crate::model::TurnPhase;
+use crate::recover::lock;
 use crate::runtime::Runtime;
 use crate::runtime::delivery::{Observation, ProjectedTurn};
 use crate::runtime::mission_events::SendFailure;
@@ -275,29 +276,22 @@ impl Patience {
 /// pane whose stopped turn rests is read off the lock, at most `budget` of
 /// them this pass. Returns the engine calls made.
 pub(crate) fn leftovers(owner: &Mutex<Runtime>, stop: &AtomicBool, budget: usize) -> usize {
-    let Some(due) = owner.lock().ok().map(|mut guard| {
+    let due = {
+        let mut guard = lock(owner);
         guard.follow_leftovers();
         guard.leftover_reads_due()
-    }) else {
-        return 0;
     };
     let mut count = 0;
     for read in due.iter().take(budget) {
         if stop.load(Ordering::Acquire) {
             break;
         }
-        let Some(engine) = owner
-            .lock()
-            .ok()
-            .and_then(|guard| guard.delivery_engine(&read.device_id))
-        else {
+        let Some(engine) = lock(owner).delivery_engine(&read.device_id) else {
             continue;
         };
         let words = super::composer::left(engine.as_ref(), &read.raw_pane_id, &read.kind);
         count += 1;
-        if let Ok(mut guard) = owner.lock() {
-            guard.note_leftover_read(read, words);
-        }
+        lock(owner).note_leftover_read(read, words);
     }
     count
 }
@@ -927,11 +921,7 @@ impl Doorbell {
         {
             return PreRingOwed::Wait;
         }
-        let Some((observed, link)) = owner
-            .lock()
-            .ok()
-            .and_then(|guard| guard.delivery_owed_source(recipient))
-        else {
+        let Some((observed, link)) = lock(owner).delivery_owed_source(recipient) else {
             return PreRingOwed::Clear;
         };
         *count += 1;
@@ -1049,11 +1039,7 @@ impl Doorbell {
             }
             let has_pending = letters.iter().any(|letter| letter.state == State::Pending);
             if has_pending {
-                let Some((observed, link)) = owner
-                    .lock()
-                    .ok()
-                    .and_then(|guard| guard.delivery_owed_source(recipient))
-                else {
+                let Some((observed, link)) = lock(owner).delivery_owed_source(recipient) else {
                     continue;
                 };
                 if !observed.projected_turn().is_some_and(|projected| {
@@ -1117,10 +1103,7 @@ impl Doorbell {
                 if due.is_empty() {
                     continue;
                 }
-                let Some((raw_pane_id, link)) = owner
-                    .lock()
-                    .ok()
-                    .and_then(|guard| guard.delivery_owed_link_for_ended(recipient))
+                let Some((raw_pane_id, link)) = lock(owner).delivery_owed_link_for_ended(recipient)
                 else {
                     continue;
                 };
@@ -1158,11 +1141,7 @@ impl Doorbell {
         // The strips over the conversation boxes owe nothing to the letters:
         // read before a pass that ends early on its ledger.
         let strips = leftovers(owner, stop, WORK_PER_PASS);
-        let Some(ledger) = owner
-            .lock()
-            .ok()
-            .and_then(|guard| guard.delivery_state().ok())
-        else {
+        let Some(ledger) = lock(owner).delivery_state().ok() else {
             return;
         };
         // A letter its pane's node owes a confirmation of is taken in before
@@ -1194,23 +1173,14 @@ impl Doorbell {
                 &letter.recipient.pane_id == pane && letter.recipient.same_identity(actor)
             })
         });
-        let answers = owner
-            .lock()
-            .map(|mut guard| guard.mission_answers_due())
-            .unwrap_or_default();
+        let answers = lock(owner).mission_answers_due();
         // Hide's own notices due a bell: read here so a receiver held on a
         // possible draft keeps its composer read, as a letter's does.
-        let rings = owner
-            .lock()
-            .map(|mut guard| guard.status_rings_due())
-            .unwrap_or_default();
+        let rings = lock(owner).status_rings_due();
         // The operator's own waiting words go first at a rest, before any
         // letter is judged (PRD desk-queue D-13): a pane whose line waits
         // holds its letters (`Hold::Queued`).
-        let line_drafts = owner
-            .lock()
-            .map(|mut guard| guard.send_queued_lines(now))
-            .unwrap_or_default();
+        let line_drafts = lock(owner).send_queued_lines(now);
         // A Conductor's pane keeps its composer read as a recipient's does,
         // so a draft that did not read empty is not read again every pass;
         // so does a pane whose waiting line a draft holds, and a status
@@ -1249,10 +1219,7 @@ impl Doorbell {
             let pane = &letter.recipient.pane_id;
             // A letter that rings for none is counted among the letters
             // another bell names, never rung (`Hold::Rides`).
-            let verdict = owner
-                .lock()
-                .map(|guard| guard.delivery_letter_verdict(letter, now))
-                .unwrap_or(Err(Hold::Absent));
+            let verdict = lock(owner).delivery_letter_verdict(letter, now);
             let (observed, answers) = match verdict {
                 Ok(judged) => judged,
                 Err(reason) => {
@@ -1312,7 +1279,8 @@ impl Doorbell {
             }
             // The bell is worded in the operator's language, read with the
             // engine from what the runtime already holds.
-            let Some((engine, language, size)) = owner.lock().ok().and_then(|guard| {
+            let Some((engine, language, size)) = ({
+                let guard = lock(owner);
                 guard
                     .delivery_engine(&letter.recipient.device_id)
                     .map(|engine| {
@@ -1500,7 +1468,7 @@ impl Doorbell {
                 .collect();
             moved.notices = Some(self.published.notices.clone());
         }
-        let mut guard = owner.lock().unwrap_or_else(|error| error.into_inner());
+        let mut guard = lock(owner);
         guard.publish_delivery_holds(moved, now);
     }
 
@@ -1548,10 +1516,7 @@ impl Doorbell {
             if stop.load(Ordering::Acquire) || *count >= WORK_PER_PASS {
                 break;
             }
-            let verdict = owner
-                .lock()
-                .map(|guard| guard.delivery_bell_verdict(&work.conductor, work.patience(), now))
-                .unwrap_or(Err(Hold::Absent));
+            let verdict = lock(owner).delivery_bell_verdict(&work.conductor, work.patience(), now);
             let observed = match verdict {
                 Ok(observed) => observed,
                 Err(reason) => {
@@ -1564,7 +1529,8 @@ impl Doorbell {
                     continue;
                 }
             };
-            let Some((engine, size)) = owner.lock().ok().and_then(|guard| {
+            let Some((engine, size)) = ({
+                let guard = lock(owner);
                 guard
                     .delivery_engine(&work.conductor.device_id)
                     .map(|engine| (engine, guard.delivery_pane_size(&work.conductor.pane_id)))
@@ -1583,16 +1549,13 @@ impl Doorbell {
                 Ok(Outcome::Rung(_)) => {
                     self.answer_tried.remove(&work.mission);
                     self.answer_held.remove(&work.mission);
-                    if let Ok(mut guard) = owner.lock() {
-                        guard.mission_answer_sent(&work.mission, work.key, Ok(()));
-                    }
+                    lock(owner).mission_answer_sent(&work.mission, work.key, Ok(()));
                 }
                 Ok(Outcome::Held(reason)) => {
                     if work.forced
                         && matches!(reason, Hold::ComposerUnread | Hold::ComposerUnreadable)
-                        && let Ok(mut guard) = owner.lock()
                     {
-                        guard.mission_answer_unforced(&work.mission);
+                        lock(owner).mission_answer_unforced(&work.mission);
                     }
                     self.answer_hold(owner, &work, reason);
                     self.answer_tried.insert(
@@ -1612,9 +1575,7 @@ impl Doorbell {
                     // Nothing types it again on its own: a failure before the
                     // prompt goes back to the operator, one after it may
                     // already be in the conversation (B26, B28).
-                    if let Ok(mut guard) = owner.lock() {
-                        guard.mission_answer_sent(&work.mission, work.key, Err(failure));
-                    }
+                    lock(owner).mission_answer_sent(&work.mission, work.key, Err(failure));
                 }
             }
         }
@@ -1656,10 +1617,7 @@ impl Doorbell {
             if stop.load(Ordering::Acquire) || *count >= WORK_PER_PASS {
                 break;
             }
-            let verdict = owner
-                .lock()
-                .map(|guard| guard.delivery_bell_verdict(&ring.actor, rest, now))
-                .unwrap_or(Err(Hold::Absent));
+            let verdict = lock(owner).delivery_bell_verdict(&ring.actor, rest, now);
             let observed = match verdict {
                 Ok(observed) => observed,
                 Err(reason) => {
@@ -1672,7 +1630,8 @@ impl Doorbell {
                     continue;
                 }
             };
-            let Some((engine, language, size)) = owner.lock().ok().and_then(|guard| {
+            let Some((engine, language, size)) = ({
+                let guard = lock(owner);
                 guard.delivery_engine(&ring.actor.device_id).map(|engine| {
                     (
                         engine,
@@ -1699,9 +1658,7 @@ impl Doorbell {
                 .is_some_and(|rung| rung.episode == episode)
             {
                 self.status_held.remove(&ring.recipient);
-                if let Ok(mut guard) = owner.lock() {
-                    guard.status_rung(&ring);
-                }
+                lock(owner).status_rung(&ring);
                 continue;
             }
             *count += 1;
@@ -1724,9 +1681,7 @@ impl Doorbell {
                 Ok(Outcome::Rung(_)) => {
                     self.status_tried.remove(&ring.recipient);
                     self.status_held.remove(&ring.recipient);
-                    if let Ok(mut guard) = owner.lock() {
-                        guard.status_rung(&ring);
-                    }
+                    lock(owner).status_rung(&ring);
                 }
                 Ok(Outcome::Held(reason)) => {
                     self.status_hold(&ring, reason, now);
@@ -1753,9 +1708,7 @@ impl Doorbell {
                         "code":code,"maybe_typed":typed}));
                     // A line that may have been typed is not typed again.
                     if typed {
-                        if let Ok(mut guard) = owner.lock() {
-                            guard.status_rung(&ring);
-                        }
+                        lock(owner).status_rung(&ring);
                         continue;
                     }
                     self.status_tried.insert(
@@ -1783,10 +1736,7 @@ impl Doorbell {
     /// a second copy.
     fn inputs(&mut self, owner: &Mutex<Runtime>, stop: &AtomicBool, now: u64, count: &mut usize) {
         use crate::runtime::typed_input::InputKey;
-        let work = owner
-            .lock()
-            .map(|mut guard| guard.typed_input_work(now))
-            .unwrap_or_default();
+        let work = lock(owner).typed_input_work(now);
         let keys: HashSet<String> = work
             .iter()
             .map(|item| match &item.key {
@@ -1882,9 +1832,7 @@ impl Doorbell {
             crate::diagnostic!(json!({"component":"missions","kind":"mission.answer_held",
                 "mission":work.mission,"pane_id":work.conductor.pane_id,"reason":reason.code()}));
         }
-        if let Ok(mut guard) = owner.lock() {
-            guard.mission_answer_held(&work.mission, reason.answer_hold());
-        }
+        lock(owner).mission_answer_held(&work.mission, reason.answer_hold());
     }
 
     /// Drops what the doorbell kept for letters that left the pass.
@@ -2010,9 +1958,7 @@ fn send_input_notice(
         InputKey::Letter(id) => crate::runtime::status_subject_letter(id),
     };
     let (client, authority, actor) = {
-        let mut guard = owner
-            .lock()
-            .map_err(|_| "delivery_unavailable".to_owned())?;
+        let mut guard = lock(owner);
         // A cell refused for room is not recorded as sent: the notice is
         // tried again after its wait, as a failed send is.
         // News, recorded as sent once posted: the moment it was found is the
@@ -2050,22 +1996,20 @@ fn send_input_notice(
 
 /// Tells the store that spawn `id`'s brief is in its agent's session file.
 fn record_brief(owner: &Mutex<Runtime>, id: &str, by: &str) {
-    let result = owner
-        .lock()
-        .map_err(|_| "delivery_unavailable".to_owned())
-        .and_then(|guard| guard.hide_delivery(super::typed::INPUT_ROLE))
-        .and_then(|(client, authority, actor)| {
-            client.submit(
-                Effect::Agents {
-                    authority,
-                    actor,
-                    mutation: Box::new(crate::coordination::Mutation::BriefConfirmed {
-                        id: id.to_owned(),
-                    }),
-                },
-                PROMPT_TIMEOUT,
-            )
-        });
+    // Its own statement, so the lock is let go before the submission.
+    let delivery = lock(owner).hide_delivery(super::typed::INPUT_ROLE);
+    let result = delivery.and_then(|(client, authority, actor)| {
+        client.submit(
+            Effect::Agents {
+                authority,
+                actor,
+                mutation: Box::new(crate::coordination::Mutation::BriefConfirmed {
+                    id: id.to_owned(),
+                }),
+            },
+            PROMPT_TIMEOUT,
+        )
+    });
     crate::diagnostic!(
         json!({"component":"delivery","kind":"input.confirmed","spawn":id,
         "by":by,"code":result.err()})
@@ -2102,16 +2046,13 @@ fn resubmit_brief(
     observed: &Observation,
     resubmit: &crate::runtime::typed_input::Resubmit,
 ) -> Result<Resubmitted, &'static str> {
-    let (engine, delivery) = owner
-        .lock()
-        .ok()
-        .and_then(|guard| {
-            Some((
-                guard.delivery_engine(&observed.actor.device_id)?,
-                guard.hide_delivery(super::typed::INPUT_ROLE).ok()?,
-            ))
-        })
-        .ok_or("pane_unavailable")?;
+    let (engine, delivery) = {
+        let guard = lock(owner);
+        guard
+            .delivery_engine(&observed.actor.device_id)
+            .zip(guard.hide_delivery(super::typed::INPUT_ROLE).ok())
+            .ok_or("pane_unavailable")?
+    };
     let agent = engine
         .delivery_agent(Wait::Small(RPC_TIMEOUT), &observed.raw_pane_id)
         .map_err(|_| "agent_unread")?;
@@ -2127,13 +2068,11 @@ fn resubmit_brief(
         &observed.actor.kind,
         &resubmit.brief,
     )?;
-    if let Ok(mut guard) = owner.lock() {
-        guard.note_input_held(
-            id,
-            resubmit.attempts,
-            shows == super::composer::Shows::Typed,
-        );
-    }
+    lock(owner).note_input_held(
+        id,
+        resubmit.attempts,
+        shows == super::composer::Shows::Typed,
+    );
     let action = match shows {
         super::composer::Shows::Typed => Resubmitted::Entered,
         super::composer::Shows::Empty if resubmit.retype => Resubmitted::Retyped,
@@ -2148,10 +2087,7 @@ fn resubmit_brief(
     let route = match action {
         Resubmitted::Entered => None,
         Resubmitted::Retyped => {
-            let target = owner
-                .lock()
-                .map_err(|_| "pane_unavailable")?
-                .input_target(observed);
+            let target = lock(owner).input_target(observed);
             Some(target)
         }
     };
@@ -2173,10 +2109,7 @@ fn resubmit_brief(
             "brief_attempts_spent" => "attempts_spent",
             _ => "reservation_failed",
         })?;
-    owner
-        .lock()
-        .map_err(|_| "pane_unavailable")?
-        .note_hide_typing(&observed.actor.pane_id);
+    lock(owner).note_hide_typing(&observed.actor.pane_id);
     // The reservation saved the route as `lost`; the outcome corrects it. A
     // correction that is not saved leaves it `lost`, so nothing is sent
     // again on a failed save (engineering principle 11).
@@ -2204,20 +2137,18 @@ fn resubmit_brief(
         },
         None => crate::coordination::Mutation::BriefUnsent { id: id.to_owned() },
     };
-    let saved = owner
-        .lock()
-        .map_err(|_| "runtime_unavailable".to_owned())
-        .and_then(|guard| guard.hide_delivery(super::typed::INPUT_ROLE))
-        .and_then(|(client, authority, actor)| {
-            client.submit(
-                Effect::Agents {
-                    authority,
-                    actor,
-                    mutation: Box::new(mutation),
-                },
-                PROMPT_TIMEOUT,
-            )
-        });
+    // Its own statement, so the lock is let go before the submission.
+    let delivery = lock(owner).hide_delivery(super::typed::INPUT_ROLE);
+    let saved = delivery.and_then(|(client, authority, actor)| {
+        client.submit(
+            Effect::Agents {
+                authority,
+                actor,
+                mutation: Box::new(mutation),
+            },
+            PROMPT_TIMEOUT,
+        )
+    });
     if let Err(code) = saved {
         crate::diagnostic!(json!({"component":"delivery",
             "kind":"input.route_unsaved","spawn":id,"code":code}));
@@ -2275,12 +2206,7 @@ fn bell_sender(owner: &Mutex<Runtime>, ledger: &Ledger, letter: &Letter) -> Stri
         .find(|record| record.actor.same_identity(about));
     registered
         .and_then(|record| record.screen_name().map(str::to_owned))
-        .or_else(|| {
-            owner
-                .lock()
-                .ok()
-                .and_then(|guard| guard.delivery_title(about))
-        })
+        .or_else(|| lock(owner).delivery_title(about))
         .filter(|name| crate::display_text::one_line(name, 1).is_some())
         .and_then(|name| {
             if !about.code_owned() && super::is_hide_name(&name) {
@@ -2460,9 +2386,7 @@ fn clear_to_type(
     }
     let read = super::composer::clear(engine, &observed.raw_pane_id, &observed.actor.kind);
     let read = super::composer::unless_agents_own(read, &observed.actor, || {
-        owner
-            .lock()
-            .is_ok_and(|guard| guard.untouched_since_submission(&observed.actor))
+        lock(owner).untouched_since_submission(&observed.actor)
     });
     Ok(read.map_err(NotClear::Composer))
 }
@@ -2499,10 +2423,7 @@ fn deliver(
         return Ok(Outcome::Held(unclear.hold()));
     }
     // The ladder's route is decided before a bell is spent.
-    let target = owner
-        .lock()
-        .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?
-        .input_target(observed);
+    let target = lock(owner).input_target(observed);
     if let Some(held) = reserve(owner, client, engine, letter, observed, line, stop)? {
         return Ok(held);
     }
@@ -2516,9 +2437,7 @@ fn deliver(
     // label reads it as a letter from `writer` by this record, as it reads
     // an operator's message by a submit.
     {
-        let mut guard = owner
-            .lock()
-            .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?;
+        let mut guard = lock(owner);
         guard.record_bell(&observed.actor.pane_id, line, sender, writer);
         guard.note_hide_typing(&observed.actor.pane_id);
     }
@@ -2590,10 +2509,7 @@ fn reserve(
     }
     // Own the verdict before recording it: the writer also takes Runtime's
     // lock, including when the reservation became stale while it was saved.
-    let current = owner
-        .lock()
-        .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?
-        .delivery_bell_current(id, observed, Some(attempt));
+    let current = lock(owner).delivery_bell_current(id, observed, Some(attempt));
     if let Err(reason) = current {
         return held(reason);
     }
@@ -2703,17 +2619,11 @@ fn after_lost(
         Err(_) => return Ok(Some(Outcome::Held(Hold::ComposerUnread))),
         Ok(super::composer::Shows::Typed) => {}
     }
-    let target = owner
-        .lock()
-        .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?
-        .input_target(observed);
+    let target = lock(owner).input_target(observed);
     if let Some(held) = reserve(owner, client, engine, letter, observed, held, stop)? {
         return Ok(Some(held));
     }
-    owner
-        .lock()
-        .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?
-        .note_hide_typing(&observed.actor.pane_id);
+    lock(owner).note_hide_typing(&observed.actor.pane_id);
     crate::diagnostic!(json!({"component":"delivery","kind":"doorbell.entered",
         "letter_id":letter.id,"pane_id":observed.actor.pane_id}));
     sent(super::ladder::press_enter(engine, &target)).map(Some)
@@ -2762,9 +2672,7 @@ fn ring_status(
         return Ok(Outcome::Held(unclear.hold()));
     }
     let target = {
-        let mut guard = owner
-            .lock()
-            .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?;
+        let mut guard = lock(owner);
         if let Err(reason) = guard.status_ring_current(ring, observed, patience, now) {
             return Ok(Outcome::Held(reason));
         }
@@ -2802,9 +2710,7 @@ fn type_answer(
         return Ok(Outcome::Held(unclear.hold()));
     }
     {
-        let mut guard = owner
-            .lock()
-            .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?;
+        let mut guard = lock(owner);
         if let Err(reason) = guard.mission_answer_current(work, observed) {
             return Ok(Outcome::Held(reason));
         }
@@ -2814,10 +2720,7 @@ fn type_answer(
     }
     // The operator's own words: typed, as the operator types them, down the
     // same rung every other typed input takes.
-    let target = owner
-        .lock()
-        .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?
-        .input_target(observed);
+    let target = lock(owner).input_target(observed);
     sent(super::ladder::deliver(engine, &target, &work.line))
 }
 

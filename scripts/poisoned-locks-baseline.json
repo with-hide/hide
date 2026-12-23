@@ -8,7 +8,6 @@
   "hide-core/src/coordination/executor.rs": 19,
   "hide-core/src/coordination/identity_wait.rs": 1,
   "hide-core/src/delivery/composer.rs": 5,
-  "hide-core/src/delivery/doorbell.rs": 41,
   "hide-core/src/find/pane.rs": 1,
   "hide-core/src/fork/worker.rs": 2,
   "hide-core/src/labels/input.rs": 4,
