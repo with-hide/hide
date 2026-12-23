@@ -23,10 +23,7 @@ use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 /// Every verb a person types, which `hide --help` and the agent guide list.
-pub const USAGE: &str = "hide device list [--json]\nhide device share [--json]\nhide device add <link or ssh alias> [--name <name>] [--ssh] [--json]\nhide device allow [--json]\nhide device pause <device> [--outgoing|--incoming|--both] [--json]\nhide device resume <device> [--outgoing|--incoming|--both] [--json]\nhide device remove <device> [--outgoing|--incoming|--both] [--json]\nhide device request <device> [--json]\nhide device update <device> [--json]\nhide device address <device> <ip:port> [--json]\nhide device rename <device> <name> [--json]\nhide device retry <device> [--wait] [--json]\nhide device switch <device> [--install] [--json]";
-
-/// `hide device leftover …`, a topic inside `device`.
-pub const LEFTOVER_USAGE: &str = "hide device leftover show [<device>] [--json]\nhide device leftover remove [<device>] [--json]";
+pub const USAGE: &str = "hide device list [--json]\nhide device share [--json]\nhide device add <link or ssh alias> [--name <name>] [--ssh] [--json]\nhide device allow [--json]\nhide device pause <device> [--outgoing|--incoming|--both] [--json]\nhide device resume <device> [--outgoing|--incoming|--both] [--json]\nhide device remove <device> [--outgoing|--incoming|--both] [--json]\nhide device request <device> [--json]\nhide device update <device> [--json]\nhide device address <device> <ip:port> [--json]\nhide device rename <device> <name> [--json]\nhide device retry <device> [--wait] [--json]\nhide device switch <device> [--install] [--json]\nhide device leftover show [<device>] [--json]\nhide device leftover remove [<device>] [--json]";
 
 /// How long `retry --wait` waits for an attempt to connect, reach the
 /// operator's turn or fail: past ssh connecting and a first install of
@@ -311,7 +308,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<DeviceCli
                 remove: act == "remove",
             })
         }
-        (Some("leftover"), _) => return Err(LEFTOVER_USAGE.to_owned()),
+        (Some("leftover"), _) => return Err(USAGE.to_owned()),
         (Some("retry"), [device]) => Verb::Retry {
             device: named(device)?,
         },
@@ -1827,11 +1824,7 @@ mod tests {
             &["leftover", "pc"],
             &["leftover", "show", "pc", "mac"],
         ] {
-            assert_eq!(
-                parse_words(wrong),
-                Err(LEFTOVER_USAGE.to_owned()),
-                "{wrong:?}"
-            );
+            assert_eq!(parse_words(wrong), Err(USAGE.to_owned()), "{wrong:?}");
         }
         let left = json!({"device_id": "pc", "running": false, "app_present": false,
             "pieces": [{"piece": "claude_code_hook", "location": "/home/me/.claude/settings.json"}]});
