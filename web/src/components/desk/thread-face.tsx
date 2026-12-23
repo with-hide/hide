@@ -12,6 +12,7 @@ import { whenText } from "../../automationWords";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskLiveTurn, DeskThreadAsk, DeskThreadRow } from "../../snapshot";
+import { useMinuteClock } from "../elapsed";
 import { useShellStore } from "../../store";
 import { lineAt, lineRetries, type LineAsk, type LineTone, type LineWords } from "../../talkLines";
 import { Button } from "../ui/button";
@@ -203,6 +204,7 @@ export function useThreadFacts(thread: number): ThreadFacts {
 export function useFaceAction(row: DeskThreadRow, presses: { onCancel?: (thread: number) => void; onRetry?: (thread: number) => void }): FaceAction | null {
   const { t } = useInterfaceTranslation();
   const { onCancel, onRetry } = presses;
+  const now = useMinuteClock();
   if (row.state === "waiting" && row.blocked === null && !deviceAtWork(row)) return onCancel ? { name: "cancel", label: t("desk.list.cancel"), onPress: () => onCancel(row.number) } : null;
-  return lineRetries(row) && onRetry ? { name: "retry", label: t("desk.action.retry"), onPress: () => onRetry(row.number) } : null;
+  return lineRetries(row, now) && onRetry ? { name: "retry", label: t("desk.action.retry"), onPress: () => onRetry(row.number) } : null;
 }

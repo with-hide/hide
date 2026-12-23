@@ -9,15 +9,16 @@ import { AnsweredHereMessages } from "../components/desk/answered-here";
 import { useChecksTray, type CheckAnswer, type CheckPresses } from "../components/desk/checks-tray";
 import { deskAskItem } from "../ownAsks";
 import { useInterfaceTranslation } from "../i18n/translator";
-import type { DeskCheck } from "../snapshot";
+import type { DeskAgent, DeskCheck } from "../snapshot";
 import { botRefusalText, focusBotBox } from "./BotBox";
-import { answerBot, boxKey, foldAsk, retryFromPhone, talkMoreFromPhone } from "./botThreads";
+import { answerBot, boxKey, continueFromPhone, foldAsk, retryFromPhone, talkMoreFromPhone } from "./botThreads";
 import { pressAutomation } from "./connection";
 import { keptFold } from "./keptFold";
 import type { PhoneAutomation, PhoneBot } from "./protocol";
 import { openMission, openThread, patch, setBotDraft, usePhone } from "./store";
 
 const NO_AUTOMATIONS: readonly PhoneAutomation[] = [];
+const NO_AGENTS: readonly DeskAgent[] = [];
 
 /** What a computer that sends no `checks` holds for bot `bot`: its automations' questions, each thread's once, and those that stopped. */
 export function checksOfOlder(automations: readonly PhoneAutomation[], bot: string): DeskCheck[] {
@@ -60,6 +61,8 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
   const key = boxKey({ kind: "talk", bot: bot.id });
   const answering = usePhone((s) => s.botDrafts[key]?.quote?.asks ?? null);
   const askFolds = usePhone((s) => s.askFolds);
+  // A computer that takes no pick from the phone sends none.
+  const agents = usePhone((s) => s.bots?.agents) ?? NO_AGENTS;
   const sent = usePhone((s) => s.answeredHere);
   const last = usePhone((s) => s.botTalk?.page?.items.at(-1)?.id ?? null);
   const answered = useMemo(() => answeredIn(sent, key, last), [sent, key, last]);
@@ -87,6 +90,11 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
       const answer = await retryFromPhone(check.thread, check.since_unix_ms);
       return answer.ok ? answer : refused(answer.code);
     },
+    onContinue: async (check, agent) => {
+      if (check.thread === undefined) throw new Error(`check ${check.id} has no thread to go on`);
+      const answer = await continueFromPhone(check.thread, check.since_unix_ms, agent);
+      return answer.ok ? answer : refused(answer.code);
+    },
     onResume: (id) => pressAutomation(id, "resume"),
     onMore: async (thread) => {
       const answer = await talkMoreFromPhone(thread);
@@ -98,6 +106,6 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
       foldAsk(id, status);
     } : undefined,
   };
-  const tray = useChecksTray({ checks, more: bot.checks_more, conversation, folded: !open, onToggle: toggle, answering, presses, size: "phone" });
+  const tray = useChecksTray({ checks, more: bot.checks_more, conversation, folded: !open, onToggle: toggle, answering, agents, presses, size: "phone" });
   return { tray, own, answered: answered.length > 0 ? <div className="flex min-w-0 flex-col gap-sm px-lg pt-md pb-sm"><AnsweredHereMessages answered={answered} onThread={(thread) => openThread(bot.id, thread)} /></div> : null };
 }

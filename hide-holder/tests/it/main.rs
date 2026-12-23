@@ -16,6 +16,7 @@ mod node;
 mod queues;
 mod records;
 mod role;
+mod rooms;
 mod screen;
 mod support;
 mod watch;

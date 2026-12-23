@@ -5,6 +5,7 @@
 import { askedParts } from "./components/desk/bot-ask-card";
 import { pauseReasonText } from "./automationWords";
 import { cardWords } from "./deviceBots";
+import { limitWords } from "./deskLimit";
 import { deskAskLine } from "./ownAsks";
 import type { DeskQuote } from "./deskQuote";
 import { questionQuote } from "./deskQuote";
@@ -14,7 +15,7 @@ import type { TFunction } from "i18next";
 type T = TFunction<"translation">;
 
 /** What a check asks, in its parts: the line a folded row says too, what could not be shown, and the words that go with a step hard to undo. */
-export function checkWords(check: DeskCheck, t: T, language: string): { line: string; note: string; words: string } {
+export function checkWords(check: DeskCheck, t: T, language: string, now = Date.now()): { line: string; note: string; words: string } {
   const plain = (line: string) => ({ line, note: "", words: "" });
   const { what, device_bot, lost } = check;
   if (lost && device_bot) return plain(cardWords("lost", device_bot, t, language));
@@ -26,7 +27,7 @@ export function checkWords(check: DeskCheck, t: T, language: string): { line: st
     case "blocked":
       return plain(what.line);
     case "stopped":
-      return plain(t("desk.checks.stopped"));
+      return plain(what.limit ? limitWords(what.limit, now, t, language) : t("desk.checks.stopped"));
     case "automation_stopped":
       if (what.reason !== "unchecked") return plain(pauseReasonText(what.reason, t));
       return plain(what.note ? t("autoCard.stop.because", { note: what.note }) : t("autoCard.stop.plain"));

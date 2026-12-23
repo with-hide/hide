@@ -7,6 +7,7 @@ import { ANSWER_LOOP_MS, ANSWER_STILL_MS, AnswerScene } from "./answer";
 import { ATTACHMENTS_LOOP_MS, ATTACHMENTS_STILL_MS, AttachmentsScene } from "./attachments";
 import { AUTOMATION_LOOP_MS, AutomationScene } from "./automation";
 import { BOT_AUTOMATION_LOOP_MS, BOT_AUTOMATION_STILL_MS, BotAutomationScene } from "./bot-automation";
+import { BOT_CALL_LOOP_MS, BOT_CALL_STILL_MS, BotCallScene } from "./bot-call";
 import { BOT_MISSION_LOOP_MS, BOT_MISSION_STILL_MS, BotMissionScene } from "./bot-mission";
 import { BotsScene } from "./bots";
 import { CONNECT_LOOP_MS, CONNECT_STILL_MS, ConnectScene } from "./connect";
@@ -29,6 +30,7 @@ export const SCENES = {
   attachments: { Draw: AttachmentsScene, loopMs: ATTACHMENTS_LOOP_MS, stillAt: ATTACHMENTS_STILL_MS },
   automation: { Draw: AutomationScene, loopMs: AUTOMATION_LOOP_MS, stillAt: 9_000 },
   "bot-automation": { Draw: BotAutomationScene, loopMs: BOT_AUTOMATION_LOOP_MS, stillAt: BOT_AUTOMATION_STILL_MS },
+  "bot-call": { Draw: BotCallScene, loopMs: BOT_CALL_LOOP_MS, stillAt: BOT_CALL_STILL_MS },
   "bot-mission": { Draw: BotMissionScene, loopMs: BOT_MISSION_LOOP_MS, stillAt: BOT_MISSION_STILL_MS },
   bots: { Draw: BotsScene, loopMs: CONNECTIONS_LOOP_MS, stillAt: CONNECTIONS_STILL_MS },
   connect: { Draw: ConnectScene, loopMs: CONNECT_LOOP_MS, stillAt: CONNECT_STILL_MS },

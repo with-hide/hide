@@ -26,6 +26,7 @@ import { cn } from "../lib/utils";
 import { agentGroupTitle } from "../navigation";
 import { deskAskLine } from "../ownAsks";
 import type { DeskThreadHit } from "../snapshot";
+import { useLimitWords } from "../deskLimit";
 import { lineWords, overWork } from "../talkLines";
 import { deskRowOf } from "./botDesk";
 import { keptList, matches, useBotThreadPages, type BotThreadPages } from "./botThreadPages";
@@ -296,7 +297,8 @@ function ThreadItem({ row, found = null, onOpen }: { row: PhoneThreadRow; found?
   const desk = useMemo(() => deskRowOf(row), [row]);
   const names = useTalkNames(row, true);
   // Bots talking to bots read on its line as on the desktop's, another bot leading it wearing its face (PRD bot-to-bot-talk 3).
-  const said = lineWords(desk, { live, ask, resting, agent: agentProductName(row.agent) ?? "", jobs: NO_JOBS, talk: { names, language: i18n.language } }, t);
+  const limit = useLimitWords(desk.limit);
+  const said = lineWords(desk, { limit, live, ask, resting, agent: agentProductName(row.agent) ?? "", jobs: NO_JOBS, talk: { names, language: i18n.language } }, t);
   const lead = lineFaceBot(desk);
   const words = overWork(said, mission);
   return (

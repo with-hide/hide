@@ -457,6 +457,29 @@ impl AdapterId {
         }
     }
 
+    /// How the adapter refuses a prompt its agent's account has no usage left
+    /// for, for one that says so: Claude Code's and Codex's name the refusal
+    /// in the error's `data` (claude-agent-acp 0.99.1, codex-acp 2.5.0) and
+    /// Grok by its own error code (1.0.116). Pi's and omp's connectors answer
+    /// such a turn as an ordinary end, and Antigravity's refusal over ACP was
+    /// not seen.
+    pub fn usage_refusal(self) -> Option<UsageRefusal> {
+        match self.key()? {
+            AgentId::ClaudeCode => Some(UsageRefusal::Data {
+                field: "errorKind",
+                // A spent credit balance too, which the connector itself
+                // files under the same exhausted quota.
+                values: &["rate_limit", "billing_error"],
+            }),
+            AgentId::Codex => Some(UsageRefusal::Data {
+                field: "codexErrorInfo",
+                values: &["usageLimitExceeded"],
+            }),
+            AgentId::Grok => Some(UsageRefusal::Code(-32003)),
+            _ => None,
+        }
+    }
+
     /// How the adapter says that a turn its agent started on its own has
     /// ended: the agent woke itself with no prompt of Desk's open, as Claude
     /// Code and Grok do when a background command or subagent they did not
@@ -551,6 +574,32 @@ pub struct FailedTurnMark {
 impl FailedTurnMark {
     pub fn marks(self, update: &Value) -> bool {
         update.pointer(self.pointer).and_then(Value::as_str) == Some(self.value)
+    }
+}
+
+/// How a refused prompt says that the account has no usage left
+/// ([`AdapterId::usage_refusal`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UsageRefusal {
+    /// The error's `data` has one of the strings `values` at `field`.
+    Data {
+        field: &'static str,
+        values: &'static [&'static str],
+    },
+    /// The error's code.
+    Code(i64),
+}
+
+impl UsageRefusal {
+    pub fn is(self, error: &crate::rpc::RpcError) -> bool {
+        match self {
+            Self::Data { field, values } => error
+                .data
+                .as_ref()
+                .and_then(|data| data[field].as_str())
+                .is_some_and(|said| values.contains(&said)),
+            Self::Code(code) => error.code == code,
+        }
     }
 }
 

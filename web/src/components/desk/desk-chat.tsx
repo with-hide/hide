@@ -35,6 +35,9 @@ import { Input } from "../ui/input";
 import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { agentProductName } from "../../agentAdapters";
+import { limitStands, limitWords } from "../../deskLimit";
+import { markdownPlainText } from "../../markdownPlain";
+import { useMinuteClock } from "../elapsed";
 import { StartTrail, type DeskJobCardActions } from "./desk-job-card";
 import { SessionChip, sessionTarget, useSessionChipBridge, useSessionFacts } from "./session-chip";
 import { SentAttachments } from "./desk-composer";
@@ -689,10 +692,13 @@ export function DeskNotice({ item, place = null, reason = failureReason(item.det
   // The failed colour is the failed turn's alone, as Doop's DeskNotice draws it; a stopped host is neutral words, as its `stopped`.
   const tone = turn ? "text-destructive" : item.notice === "install_failed" ? "text-warning" : item.notice === "preparing" ? cn("text-muted-foreground", !settled && "animate-pulse") : "text-subtle-foreground";
   const failed = turn || item.notice === "install_failed";
+  const now = useMinuteClock();
+  // While its agent's limit stands the box goes on with another agent and offers the retry after it (`LimitFix`).
+  const limited = !settled && limitStands(item.limit, now);
   // The notice that stopped a held line always offers the restart that frees it, whatever its kind.
-  const action = settled || !onAction ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
+  const action = settled || !onAction || limited ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
   const key = turn && reason ? "desk.notice.turn_failed_why" : NOTICE[item.notice];
-  const words = item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
+  const words = item.limit ? limitWords(item.limit, now, t, i18n.language, true) : item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption" role={failed ? "alert" : "status"} data-desk-item="notice" data-desk-notice={item.notice}>
       <span className={cn("min-w-0 break-keep", tone)}>{words}</span>
@@ -996,12 +1002,18 @@ function jobOf(jobs: Readonly<Record<string, DeskJob>>, id: string): DeskJob {
 
 /** A letter Desk sent, as its band draws it wherever it stands: its first line, the whole letter open. */
 function sentLetter(item: Extract<DeskItem, { kind: "handed" }>): Letter {
-  return { key: `h${item.id}`, direction: "sent", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: item.line, text: item.body || item.line, command: null };
+  return { key: `h${item.id}`, direction: "sent", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: letterLine(item), text: item.body || item.line, command: null };
 }
 
 /** A letter a session the thread started sent it (B16), as its band draws it: its first line, the whole letter open. */
 function receivedLetter(item: Extract<DeskItem, { kind: "letter" }>): Letter {
-  return { key: `l${item.id}`, direction: "received", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: item.line, text: item.body || item.line, command: null };
+  return { key: `l${item.id}`, direction: "received", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: letterLine(item), text: item.body || item.line, command: null };
+}
+
+/** A letter's first line as one line of words, its Markdown marks dropped: a bot writes its result as it writes a reply. */
+function letterLine({ line, body }: { line: string; body?: string }): string {
+  const first = (body ?? "").split("\n").find((one) => one.trim()) ?? line;
+  return markdownPlainText(first) || line;
 }
 
 /**

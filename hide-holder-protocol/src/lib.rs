@@ -71,6 +71,7 @@ use std::io::{self, Read, Write};
 use std::time::Duration;
 
 pub mod record;
+pub mod room;
 pub mod styled;
 
 /// The version of this protocol this build speaks as a holder.
@@ -758,6 +759,55 @@ impl Closed {
             detail,
         }
     }
+
+    fn payload(&self) -> Vec<u8> {
+        let mut payload = self.reason.code().to_le_bytes().to_vec();
+        payload.extend_from_slice(&self.version.to_le_bytes());
+        match self.exit_code {
+            Some(code) => {
+                payload.push(1);
+                payload.extend_from_slice(&code.to_le_bytes());
+            }
+            None => payload.push(0),
+        }
+        let left = &self.left[..self.left.len().min(MAX_LEFT)];
+        payload.extend_from_slice(&(left.len() as u16).to_le_bytes());
+        for pid in left {
+            payload.extend_from_slice(&pid.to_le_bytes());
+        }
+        let mut detail = self.detail.clone();
+        truncate(&mut detail, MAX_DETAIL);
+        put_text(&mut payload, &detail);
+        payload
+    }
+
+    fn read(payload: &mut Payload<'_>) -> Result<Self, FrameError> {
+        let code = payload.u16()?;
+        let reason = CloseReason::from_code(code)
+            .ok_or_else(|| FrameError::Malformed(format!("an unknown close code {code}")))?;
+        let version = payload.u16()?;
+        let exit_code = match payload.u8()? {
+            0 => None,
+            _ => Some(payload.u32()? as i32),
+        };
+        let count = payload.u16()? as usize;
+        if count > MAX_LEFT {
+            return Err(FrameError::Malformed(format!(
+                "{count} pids are past the bound"
+            )));
+        }
+        let left = (0..count)
+            .map(|_| payload.u32())
+            .collect::<Result<_, _>>()?;
+        let detail = payload.text(MAX_DETAIL)?;
+        Ok(Self {
+            reason,
+            version,
+            exit_code,
+            left,
+            detail,
+        })
+    }
 }
 
 /// A color as red, green and blue.
@@ -1310,8 +1360,18 @@ fn write_frame(writer: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<
 /// frame: a fragment's screen bytes go in after its header without first
 /// being gathered into a payload of their own.
 fn write_frame_parts(writer: &mut impl Write, kind: u8, parts: &[&[u8]]) -> io::Result<()> {
+    write_frame_within(writer, kind, parts, MAX_FRAME)
+}
+
+/// [`write_frame_parts`] for a protocol whose frames are kept to `bound`.
+fn write_frame_within(
+    writer: &mut impl Write,
+    kind: u8,
+    parts: &[&[u8]],
+    bound: usize,
+) -> io::Result<()> {
     let length = parts.iter().map(|part| part.len()).sum::<usize>() + 1;
-    if length > MAX_FRAME {
+    if length > bound {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("a frame of {length} bytes is past the bound"),
@@ -1941,26 +2001,7 @@ pub fn write_holder(writer: &mut impl Write, message: &HolderMessage) -> io::Res
             facts.put(&mut payload);
             write_frame(writer, kind::FACTS, &payload)
         }
-        HolderMessage::Closed(closed) => {
-            let mut payload = closed.reason.code().to_le_bytes().to_vec();
-            payload.extend_from_slice(&closed.version.to_le_bytes());
-            match closed.exit_code {
-                Some(code) => {
-                    payload.push(1);
-                    payload.extend_from_slice(&code.to_le_bytes());
-                }
-                None => payload.push(0),
-            }
-            let left = &closed.left[..closed.left.len().min(MAX_LEFT)];
-            payload.extend_from_slice(&(left.len() as u16).to_le_bytes());
-            for pid in left {
-                payload.extend_from_slice(&pid.to_le_bytes());
-            }
-            let mut detail = closed.detail.clone();
-            truncate(&mut detail, MAX_DETAIL);
-            put_text(&mut payload, &detail);
-            write_frame(writer, kind::CLOSED, &payload)
-        }
+        HolderMessage::Closed(closed) => write_frame(writer, kind::CLOSED, &closed.payload()),
     }
 }
 
@@ -2105,33 +2146,7 @@ fn read_holder_agreed(
             })
         }
         kind::FACTS => HolderMessage::Facts(Facts::take(&mut payload, agreed)?),
-        kind::CLOSED => {
-            let code = payload.u16()?;
-            let reason = CloseReason::from_code(code)
-                .ok_or_else(|| FrameError::Malformed(format!("an unknown close code {code}")))?;
-            let version = payload.u16()?;
-            let exit_code = match payload.u8()? {
-                0 => None,
-                _ => Some(payload.u32()? as i32),
-            };
-            let count = payload.u16()? as usize;
-            if count > MAX_LEFT {
-                return Err(FrameError::Malformed(format!(
-                    "{count} pids are past the bound"
-                )));
-            }
-            let left = (0..count)
-                .map(|_| payload.u32())
-                .collect::<Result<_, _>>()?;
-            let detail = payload.text(MAX_DETAIL)?;
-            HolderMessage::Closed(Closed {
-                reason,
-                version,
-                exit_code,
-                left,
-                detail,
-            })
-        }
+        kind::CLOSED => HolderMessage::Closed(Closed::read(&mut payload)?),
         other => {
             return Err(FrameError::Malformed(format!(
                 "a message of kind {other:#04x} a holder may not send"

@@ -773,7 +773,7 @@ mod tests {
             foreground_unread: true,
             alternate_screen: false,
             program_status: false,
-            log: Log::open(None, "p").unwrap(),
+            log: Log::open(None, ("pane", "p")).unwrap(),
         };
         let (mut node, stream) = LocalStream::pair().unwrap();
         node.set_read_timeout(Some(Duration::from_secs(10)))

@@ -8,6 +8,7 @@ import { useWordsIn } from "../../automationMarks";
 import { whenText } from "../../automationWords";
 import { agentProductName } from "../../agentAdapters";
 import type { LineFailure } from "../../useThreadPresses";
+import { useLimitWords } from "../../deskLimit";
 import { rowWords, type LineAsk, type LineWords } from "../../talkLines";
 import { lineFaceBot } from "../../botTalk";
 import { TalkFace, useTalkNames } from "./bot-talk";
@@ -126,7 +127,8 @@ function HeldRow({ row, ask, live, resting, mission, jobs, numbered, found, proj
   const auto = reads.useAuto(thread);
   const clock = useWordsIn(reads.useZone());
   const rests = auto?.kind === "repeat" && auto.next !== null && row.state === "done" ? t("autoCard.threadResting", { when: whenText(auto.next, clock.now, clock.zone, clock.language, clock.t) }) : null;
-  const words = openedWords(row, rowWords(row, { live, ask, resting, mission, agent: agentProductName(row.agent) ?? "", jobs, talk: { names, language: i18n.language } }, t), t, rests, auto !== null);
+  const limit = useLimitWords(row.limit);
+  const words = openedWords(row, rowWords(row, { limit, live, ask, resting, mission, agent: agentProductName(row.agent) ?? "", jobs, talk: { names, language: i18n.language } }, t), t, rests, auto !== null);
   return (
     <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(picked) => presses.onMenu(row, picked)} data-desk-thread-menu={String(thread)}>
       <ThreadRowView

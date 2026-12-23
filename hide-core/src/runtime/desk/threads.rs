@@ -2229,6 +2229,7 @@ impl Runtime {
             // Off, Hide Bot calls no one: what a thread asks is drawn read.
             mark_read: mark == crate::agent_state::RowMark::Turn && (read || !calls),
             blocked: self.desk_thread_blocked(line),
+            limit: self.desk_line_limit(line),
             made: self
                 .desk
                 .threads
@@ -2470,6 +2471,13 @@ impl Runtime {
         // Arm a deadline only on the transition to a finished row. A
         // child's work may last much longer than its parent's last words.
         let now = crate::links::now_ms();
+        let waits: BTreeSet<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| line.reporting && self.desk_result_waits(line))
+            .map(|line| line.number)
+            .collect();
         let threads = &mut self.desk.threads;
         for &(number, state) in &states {
             if matches!(state, DeskThreadState::Done | DeskThreadState::Working)
@@ -2479,6 +2487,7 @@ impl Runtime {
                         && !line.last_reply_cut
                         && result_returns(line, facts.get(&number).unwrap_or(&none))
                 })
+                && !waits.contains(&number)
             {
                 threads
                     .results_due
@@ -3942,12 +3951,16 @@ mod tests {
             run_read: 0,
             run: None,
             verdict: None,
+            relayed: None,
+            beside: None,
+            put_away_at: None,
             ai_title: None,
             line_since_ms: None,
             queued: 0,
             once: 0,
             paused: false,
             stopped: None,
+            limit: None,
             ask: None,
             earlier_asks: Vec::new(),
             folded: Vec::new(),

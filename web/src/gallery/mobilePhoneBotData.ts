@@ -66,7 +66,7 @@ export function phoneBotTalk(blocked = false) {
     checks: [
       { id: `desk:${ASKING}:4`, thread: ASKING, title: asking.title, since_unix_ms: at(10), folds: true, what: { kind: "question", question: "처음 10초를 어떻게 시작할까요?", choices: ["실제 사례로 시작", "기능 소개로 시작"], item: 4, writes: true } },
       { id: "desk:125:7", thread: 125, title: "경쟁 채널 구독자 변화", since_unix_ms: at(6), folds: true, automation: true, what: { kind: "question", question: "구독자 통계 사이트의 로그인이 풀려서 이번 주 숫자를 못 봤어요. 다시 로그인해 주실래요?", choices: ["로그인했어요", "이번 주는 건너뛰기"], item: 7, writes: true } },
-      { id: `desk:126:${at(4)}`, thread: 126, title: "12월 영상 일정 짜기", since_unix_ms: at(4), folds: true, what: { kind: "stopped" } },
+      { id: `desk:126:${at(4)}`, thread: 126, title: "12월 영상 일정 짜기", since_unix_ms: at(4), folds: true, what: { kind: "stopped", limit: { agent: "grok", rolling_hours: 24 } } },
     ],
     outside: [{ place: "hotkey", threads: 1, last_at_unix_ms: at(12) }, { place: "connection", id: "hermes", name: "Hermes", threads: 4, last_at_unix_ms: at(60) }],
   };

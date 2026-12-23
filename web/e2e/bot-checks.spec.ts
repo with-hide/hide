@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DeskItem, DeskThreadPage } from "../src/snapshot";
 import { deskCall, look } from "./bot-calls";
-import { die, nextTurn, prepareBotSeat, type SeatTurn } from "./bot-seat";
+import { addCodexSeat, die, nextTurn, prepareBotSeat, type SeatTurn } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
 import type { Stack } from "./hide-bot-stack";
 import { startHided } from "./hided-fixture";
@@ -285,5 +285,97 @@ test("the phone shows the same questions on two lines, answers one in the thread
     held?.daemon.stop();
     held?.engine.stop();
     await relay.stop();
+  }
+});
+
+/** The read Hide AI makes of the last reply of each of `threads` as a question, which this home has no Hide AI to make. */
+function readAsQuestion(stateDir: string, threads: readonly number[], line: string): void {
+  const file = path.join(stateDir, "desk", "threads", "index.json");
+  const index = JSON.parse(fs.readFileSync(file, "utf8")) as { lines: { number: number; last_reply?: number; verdict?: unknown }[] };
+  for (const one of index.lines.filter((one) => threads.includes(one.number))) {
+    if (one.last_reply === undefined) throw new Error(`thread ${one.number} has no reply to read`);
+    one.verdict = { reply: one.last_reply, line, question: true };
+  }
+  fs.writeFileSync(file, JSON.stringify(index));
+}
+
+test("what a told result asks stands once, on the bot's card, and a question put away makes the bot say nothing", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const held = await start(page, "bot-checks-once");
+  try {
+    // Put away while its thread's reply is on its way back: the reply is no result.
+    const away = await thread(held, "모임 장소 물어봐 줘", { ask: "어디로 할까요?", choices: ["국밥집", "파스타집"] });
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+    await page.locator(`${CHECKS} [data-desk-check-dismiss]`).click();
+    await expect(page.locator(`${CHECKS} [data-desk-check-undo]`)).toBeVisible();
+
+    // The next thread's result is told, and with it the bot asks what both ask.
+    const list = await thread(held, "목록 그려 줘", { hide: [], says: "**목록을 그렸어요.** 그림을 올리려면 로그인해 주세요." });
+    await expect.poll(() => fs.existsSync(path.join(held.seat, "next-turn.json")), "its turn was taken").toBe(false);
+    nextTurn(held.seat, { ask: "그림을 올리는 곳에 로그인해 주시겠어요?", choices: ["로그인했어요", "나중에"] });
+    await told(page, list);
+    await expect(page.locator(`[data-desk-find-scope="room"] [data-desk-result-thread="${away}"]`), "put away, it told nothing").toHaveCount(0);
+    const note = page.locator('[data-desk-find-scope="room"] [data-letter-note]').first();
+    await expect(note).toHaveText("목록을 그렸어요. 그림을 올리려면 로그인해 주세요.");
+    await expect(page.locator(`${CHECKS} [data-desk-check]`)).toHaveCount(1);
+
+    held.daemon = await held.daemon.restart((stateDir) => readAsQuestion(stateDir, [list], "그림을 올리게 로그인해 주세요"));
+    await page.goto("about:blank");
+    await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await expect(page.locator(CHECKS), "the card alone, not the thread's reply beside it").toHaveAttribute("data-desk-checks", "1");
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("그림을 올리는 곳에 로그인해 주시겠어요?");
+    await screenshot(page, "checks-one-asking");
+    await page.locator(`${CHECKS} [data-desk-check-act="choice-0"]`).click();
+    await expect(page.locator(CHECKS)).toHaveCount(0);
+    expect(fs.readFileSync(path.join(held.seat, "last-prompt.txt"), "utf8"), "the bot hears whom it asked for").toContain(`#${list}`);
+  } finally {
+    held.daemon.stop();
+    held.engine.stop();
+  }
+});
+
+test("a thread at its agent's limit says so and goes on with another agent, and a turn that ends with nothing says it did not finish", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const held = await start(page, "bot-checks-limit");
+  try {
+    const { daemon, seat: codex } = await addCodexSeat(held.engine, held.daemon);
+    held.daemon = daemon;
+    await page.goto("about:blank");
+    await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    const refusal = "Internal error: You've hit your session limit \u00b7 resets 6:42pm (Asia/Seoul)";
+    const words = "Claude Code 사용 한도를 다 썼어요 · You've hit your session limit \u00b7 resets 6:42pm (Asia/Seoul)";
+    const limited = await thread(held, "PR 정리해 줘", { fails: refusal, data: { errorKind: "rate_limit" } });
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText(words);
+    await screenshot(page, "checks-limit");
+    await page.locator(`${CHECKS} [data-desk-check-open="${limited}"]`).click();
+    const notice = page.locator('[data-desk-find-scope="side"] [data-desk-notice="turn_failed"]');
+    await expect(notice).toHaveText(words);
+    await expect(page.locator("[data-desk-talk-retry]")).toBeVisible();
+    await screenshot(page, "thread-limit");
+    // Another agent comes before the retry, and goes on with the very message the turn was cut in.
+    const acts = page.locator(`${CHECKS} [data-desk-check] :is([data-desk-talk-continue], [data-desk-check-act])`);
+    await expect(acts).toHaveText(["다른 에이전트로 이어 가기", "다시 시도"]);
+    await acts.first().click();
+    await page.locator('[data-desk-talk-continue-with="codex"]').click();
+    await expect(checkOf(page, limited)).toHaveCount(0);
+    await expect(page.locator('[data-desk-find-scope="side"] [data-desk-agent-from="codex"]')).toBeVisible();
+    expect(fs.readFileSync(path.join(codex, "last-prompt.txt"), "utf8")).toContain("PR 정리해 줘");
+    expect(await said(held, limited), "sent on once").toEqual(["PR 정리해 줘"]);
+
+    nextTurn(held.seat, { nothing: true });
+    await type(page, "급한 거 있어?");
+    const silent = page.locator('[data-desk-find-scope="room"] [data-desk-notice="turn_failed"]');
+    await expect(silent).toContainText("답을 끝내지 못했어요");
+    await screenshot(page, "conversation-nothing");
+    await silent.locator('[data-desk-notice-action="retry"]').click();
+    await expect(page.locator('[data-desk-find-scope="room"] [data-desk-item="reply"]').getByText("Done").last()).toBeVisible();
+    await expect(silent.locator("[data-desk-notice-action]")).toHaveCount(0);
+  } finally {
+    held.daemon.stop();
+    held.engine.stop();
   }
 });

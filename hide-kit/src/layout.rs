@@ -1171,6 +1171,32 @@ pub fn pane_incarnations(state_dir: &Path) -> PathBuf {
     pane_records(state_dir).join("next")
 }
 
+/// The folder a state folder's bot rooms listen, log and keep their lines
+/// in, beside the record each is found by (`crate::panes::rooms`). It is
+/// apart from [`holder_panes`], where every record is a pane's to every
+/// build, so a build from before rooms neither counts nor shows one.
+pub fn bot_rooms(state_dir: &Path) -> PathBuf {
+    state_dir.join("bot-rooms")
+}
+
+pub fn bot_room_record(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.json"))
+}
+
+pub fn bot_room_socket(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.sock"))
+}
+
+pub fn bot_room_log(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.log"))
+}
+
+/// What the room's program and hided said in the turn under way: the
+/// operator's words, readable by this account alone.
+pub fn bot_room_lines(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.lines"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
