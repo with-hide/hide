@@ -36,7 +36,7 @@ function running(daemon: Daemon): { pid: number; origin: string; token: string }
   }
 }
 
-test.describe.configure({ timeout: 150_000 });
+test.describe.configure({ timeout: 150_000 }); // wait-ok: a daemon starts, ends itself and is replaced, then an agent starts again
 
 test("a pane holder killed while Hide runs restarts the daemon once, which starts that pane's agent again and leaves every other program running", { tag: "@platform" }, async () => {
   const fixture = await startFixture();
@@ -51,10 +51,10 @@ test("a pane holder killed while Hide runs restarts the daemon once, which start
     if (process.platform === "win32") endWindowsProcesses([{ id: before.lost.holder.pid, created: before.lost.holder.started }]);
     else process.kill(before.lost.holder.pid, "SIGKILL");
 
-    await expect.poll(() => running(first)?.pid ?? first.pid, { timeout: 60_000, message: "the daemon that replaced the first one" }).not.toBe(first.pid);
+    await expect.poll(() => running(first)?.pid ?? first.pid, { timeout: 60_000, message: "the daemon that replaced the first one" }).not.toBe(first.pid); // wait-ok: the state file names the next daemon, after the old one's own bound to stop
     const next = running(first)!;
     // The agent runs again, on the conversation it had.
-    await expect.poll(() => paneArguments(fixture.root, lost).slice(starts), { timeout: 30_000 }).toEqual([expect.arrayContaining(["--resume", "fixture-one"])]);
+    await expect.poll(() => paneArguments(fixture.root, lost).slice(starts), { timeout: 30_000 }).toEqual([expect.arrayContaining(["--resume", "fixture-one"])]); // wait-ok: the agent's own start writes its arguments
     await withControl(next, async (control) => {
       for (const pane of [lost, kept]) await control.until((rest) => agentIn(rest, pane), `the agent in ${pane}`, 30_000);
     });
@@ -63,7 +63,7 @@ test("a pane holder killed while Hide runs restarts the daemon once, which start
     expect(running(first)?.pid).toBe(next.pid);
   } finally {
     // The daemon that runs now is no child of this test, so it is stopped by name.
-    if (daemon) spawnSync(path.resolve("..", "target", "debug", fixtureExecutable("hide")), ["stop"], { env: { ...process.env, ...fixtureHomeEnv(daemon.home), HIDE_STATE_DIR: daemon.stateDir }, timeout: 20_000 });
+    if (daemon) spawnSync(path.resolve("..", "target", "debug", fixtureExecutable("hide")), ["stop"], { env: { ...process.env, ...fixtureHomeEnv(daemon.home), HIDE_STATE_DIR: daemon.stateDir }, timeout: 20_000 }); // wait-ok: `hide stop` returns once the daemon ended
     daemon?.stop();
     fixture.stop();
   }
