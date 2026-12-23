@@ -340,7 +340,7 @@ export function landingWorkspace(nowMs: number, width: number, expanded: string[
   const pulls: PullRequest[] = listed.map(({ pull, state }) => ({
     number: pull.number, title: pull.title, url: pull.url, badge: pull.badge, review: pull.review ?? null, is_draft: false, checks: pull.checks,
     head_branch: pull.head_branch, base_branch: "main", closing_issues: [], state, created_at_unix_ms: nowMs - 40 * 60_000, updated_at_unix_ms: nowMs - 2 * 60_000,
-    work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "not_queued" }, review_requested_at_unix_ms: null, reviewers: [], reviewers_more: 0, required_approvals: null }, reference: null, ...(state === "merged" ? { merged_at_unix_ms: nowMs - 9 * 60_000 } : {}),
+    work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "not_queued" }, review_requested_at_unix_ms: null, reviewers: [], reviewers_more: 0, required_approvals: null }, reference: null, merged_at_unix_ms: state === "merged" ? nowMs - 9 * 60_000 : null,
   }));
   const groups = (["needs_you", "working", "merged"] as const).map((group) => ({ group, numbers: listed.filter((item) => item.group === group).map((item) => item.pull.number) }));
   const prs: PrBoard = {

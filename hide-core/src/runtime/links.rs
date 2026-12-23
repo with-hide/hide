@@ -9,7 +9,7 @@
 use super::*;
 use crate::links::ledger::{
     LedgerUpdate, MissedStatus, SessionIdentity, SessionRecord, SessionRecordSnapshot,
-    SessionSearchOptions, SessionSearchPage, SessionSearchPresence, SessionSearchSnapshot,
+    SessionSearchOptions, SessionSearchPage, SessionSearchPresence, SessionSearchSnapshot, SessionSearchStatus,
 };
 use crate::links::worker::{
     LinkClient, LinkWorker, PanelAnswer, PanelRequest, PanelTarget, Paths, Sink,
@@ -354,7 +354,7 @@ impl Runtime {
     fn session_search_presence(&self) -> Vec<SessionSearchPresence> {
         let mut states = BTreeMap::new();
         for (session, _) in self.archived_sessions() {
-            states.insert(session, "archived".to_owned());
+            states.insert(session, SessionSearchStatus::Archived);
         }
         let sources = std::iter::once((self.node.as_str(), &self.snapshot.navigator.agents)).chain(
             self.snapshot
@@ -379,13 +379,13 @@ impl Runtime {
                 };
                 let device = owner;
                 let status = if agent.state.needs_you {
-                    "needs_you"
+                    SessionSearchStatus::NeedsYou
                 } else if agent.state.working {
-                    "working"
+                    SessionSearchStatus::Working
                 } else if agent.status_code == AgentStatusCode::Done {
-                    "done"
+                    SessionSearchStatus::Done
                 } else {
-                    "current"
+                    SessionSearchStatus::Current
                 };
                 states.insert(
                     SessionIdentity {
@@ -393,7 +393,7 @@ impl Runtime {
                         agent: kind.into(),
                         session_id: session_id.clone(),
                     },
-                    status.into(),
+                    status,
                 );
                 if states.len() > crate::links::SUMMARY_SESSION_LIMIT {
                     break 'sources;

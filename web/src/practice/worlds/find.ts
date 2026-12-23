@@ -118,8 +118,8 @@ function sessionSearch(query: string, nowMs: number): SessionWorkSearch {
     failure: null,
     results: matched ? [{
       session: LOGIN_SESSION, title: LOGIN_TITLE, matched, at_unix_ms: nowMs - 22 * HOUR_MS, cwd: `/work/${PLACE.project}`, project_root: `/work/${PLACE.project}`,
-      status: "done", match_count: 1, request_count: LOGIN_REQUESTS.length,
-    }] : [],
+      status: "done", match_count: 1, request_count: LOGIN_REQUESTS.length, matches: [],
+    }] : [], options: { request_id: null, device_id: null, project_root: null, agent: null, since_unix_ms: null, until_unix_ms: null, status: null, include_titles: false, include_flows: false, cursor: null }, next_cursor: null,
   };
 }
 
@@ -178,7 +178,7 @@ function linkPanel(nowMs: number): LinkPanel {
     workspace_id: PLACE.project, target: { kind: "pr", number: PR_NUMBER }, loading: false, failure: null,
     pr: {
       number: PR_NUMBER, branch: "fix/session-expiry", title: PR_TITLE, url: PR_URL, created_at_unix_ms: nowMs - 23 * HOUR_MS, closed_at_unix_ms: null, merged_at_unix_ms: null,
-      state: "pending", issues: [], worktrees: [],
+      state: "pending", issues: [], worktrees: [], reference: null,
     },
     prs: [],
     sessions: [{
@@ -262,7 +262,7 @@ function snapshot(model: FindModel, nowMs: number) {
     usage: null,
     frames: {
       sessionWorkSearch: model.query === null ? null : sessionSearch(model.query, nowMs),
-      sessionRecord: top?.kind === "record" ? { session: top.session, loading: false, failure: null, record: loginRecord(nowMs) } : null,
+      sessionRecord: top?.kind === "record" ? { session: top.session, loading: false, failure: null, record: loginRecord(nowMs), views_omitted: 0 } : null,
       linkPanel: top?.kind === "pull_request" ? linkPanel(nowMs) : null,
     },
   };

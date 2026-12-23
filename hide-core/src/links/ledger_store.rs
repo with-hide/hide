@@ -2773,11 +2773,13 @@ impl LinkStore {
                             at_unix_ms: r.get(7)?,
                             cwd: r.get(4)?,
                             project_root: r.get(5)?,
-                            status: r.get(6)?,
+                            // Decoded below, beside the matches.
+                            status: SessionSearchStatus::Retained,
                             matches: Vec::new(),
                             match_count: r.get(8)?,
                             request_count: r.get(9)?,
                         },
+                        r.get::<_, String>(6)?,
                         r.get::<_, String>(15)?,
                     ))
                 },
@@ -2787,9 +2789,10 @@ impl LinkStore {
             .map_err(failed)?;
         let mut results = rows
             .into_iter()
-            .map(|(mut hit, matches)| {
-                hit.matches = serde_json::from_str(&matches)
-                    .map_err(|_| "ledger_search_result_invalid".to_owned())?;
+            .map(|(mut hit, status, matches)| {
+                let invalid = |_| "ledger_search_result_invalid".to_owned();
+                hit.status = serde_json::from_value(status.into()).map_err(invalid)?;
+                hit.matches = serde_json::from_str(&matches).map_err(invalid)?;
                 hit.matched = hit
                     .matches
                     .first()

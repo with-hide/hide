@@ -988,15 +988,24 @@ pub struct SessionSearchHit {
     pub cwd: Option<String>,
     pub project_root: Option<String>,
     /// Current core/archival evidence, never the last recorded native state.
-    pub status: String,
+    pub status: SessionSearchStatus,
     pub matches: Vec<SessionSearchMatch>,
     pub match_count: usize,
     pub request_count: usize,
 }
 
+/// What of a session a search matched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionSearchKind {
+    Request,
+    Title,
+    Flow,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionSearchMatch {
-    pub kind: String,
+    pub kind: SessionSearchKind,
     pub text: String,
     pub at_unix_ms: u64,
     pub request_offset: Option<u64>,
@@ -1059,7 +1068,7 @@ pub enum SessionSearchStatus {
 #[derive(Clone, Debug, Serialize)]
 pub struct SessionSearchPresence {
     pub session: SessionIdentity,
-    pub status: String,
+    pub status: SessionSearchStatus,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

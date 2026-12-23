@@ -638,9 +638,9 @@ fn history_searches_retained_operator_excerpts_and_opt_in_titles_and_flow_names(
             .collect::<Vec<_>>(),
         [Some(13), Some(11)]
     );
-    assert!(hit.matches.iter().all(|m| m.kind == "request"));
+    assert!(hit.matches.iter().all(|m| m.kind == SessionSearchKind::Request));
     assert_eq!(
-        hit.status, "retained",
+        hit.status, SessionSearchStatus::Retained,
         "a historical title state is not current activity"
     );
     assert!(
@@ -673,7 +673,7 @@ fn history_searches_retained_operator_excerpts_and_opt_in_titles_and_flow_names(
             .results[0]
             .matches[0]
             .kind,
-        "title"
+        SessionSearchKind::Title
     );
     assert_eq!(
         store
@@ -682,7 +682,7 @@ fn history_searches_retained_operator_excerpts_and_opt_in_titles_and_flow_names(
             .results[0]
             .matches[0]
             .kind,
-        "flow"
+        SessionSearchKind::Flow
     );
     assert!(
         store
@@ -748,7 +748,7 @@ fn history_filters_device_original_project_agent_time_and_status_before_the_page
     }
     let presence = [SessionSearchPresence {
         session: target.clone(),
-        status: "working".into(),
+        status: SessionSearchStatus::Working,
     }];
     for options in [
         SessionSearchOptions {
@@ -798,7 +798,7 @@ fn history_filters_device_original_project_agent_time_and_status_before_the_page
     );
     let archived = [SessionSearchPresence {
         session: target.clone(),
-        status: "archived".into(),
+        status: SessionSearchStatus::Archived,
     }];
     let options = SessionSearchOptions {
         status: Some(SessionSearchStatus::Archived),
@@ -898,11 +898,11 @@ fn history_current_state_uses_the_native_readers_name_on_the_same_device_and_pro
                 session_id: path.into(),
                 ..identity.clone()
             },
-            status: "working".into(),
+            status: SessionSearchStatus::Working,
         },
         SessionSearchPresence {
             session: identity.clone(),
-            status: "archived".into(),
+            status: SessionSearchStatus::Archived,
         },
         SessionSearchPresence {
             session: SessionIdentity {
@@ -910,7 +910,7 @@ fn history_current_state_uses_the_native_readers_name_on_the_same_device_and_pro
                 session_id: path.into(),
                 ..identity.clone()
             },
-            status: "needs_you".into(),
+            status: SessionSearchStatus::NeedsYou,
         },
     ];
     let options = SessionSearchOptions {
@@ -922,7 +922,7 @@ fn history_current_state_uses_the_native_readers_name_on_the_same_device_and_pro
         .unwrap();
     assert_eq!(found.results.len(), 1);
     assert_eq!(found.results[0].session, identity);
-    assert_eq!(found.results[0].status, "working");
+    assert_eq!(found.results[0].status, SessionSearchStatus::Working);
     let other = SessionSearchOptions {
         status: Some(SessionSearchStatus::NeedsYou),
         ..Default::default()

@@ -278,7 +278,7 @@ export function overviewWorld(now: number): OverviewWorld {
   const request = (offset: number, text: string, ago: number, summary: string | null = null) => ({ offset, text, at_unix_ms: now - ago, author: "operator" as const, images: 0, summary, answers: null, letter_from: null, count: 1, goal_command: false });
   const blank = { asks: [], folded_asks: [], omitted_requests: 0, outputs: [], pr_groups: [], children: [] };
   const child = (pane: string, title: string): SessionRecord => ({
-    ...blank,
+    project: null, repository: null, ...blank,
     session: { device_id: "local", agent: pane === "h-a1c1" ? "codex" : "claude", session_id: `session-${pane}` }, title, fallback_title: "Agent", native_title: title, manual_title: null, state: pane === "h-a1c1" ? "working" : "idle",
     status: pane === "h-a1c1" ? null : { end: "done", line: `${title} 끝`, at_unix_ms: now - 10 * MINUTE, limited: null, settled: null },
     cwd: "/work/hide.worktrees/feat/sidebar-readable", path: null, started_at_unix_ms: now - 40 * MINUTE, ended_at_unix_ms: null,
@@ -286,7 +286,7 @@ export function overviewWorld(now: number): OverviewWorld {
   });
   const output = { kind: "pr" as const, repository: "example/hide", number: 140, title: "Sidebar readable at narrow widths", url: "https://example.invalid/example/hide/pull/140", state: "review", stale: false, last_read_at_unix_ms: now - MINUTE, created_at_unix_ms: now - 10 * MINUTE, source: recordSession, source_name: "사이드바 가독성 개선" };
   const record: SessionRecord = {
-    ...blank,
+    project: null, repository: null, ...blank,
     session: recordSession, title: "사이드바 가독성 개선", fallback_title: "Claude", native_title: "사이드바 가독성 개선", manual_title: null, state: "working",
     cwd: "/work/hide.worktrees/feat/sidebar-readable", path: null, started_at_unix_ms: now - 70 * MINUTE, ended_at_unix_ms: null,
     status: { end: "working", line: "한글 가독성 확인 중", at_unix_ms: now - 4 * MINUTE, limited: null, settled: null },

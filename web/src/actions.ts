@@ -4722,7 +4722,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (top?.kind === "record" && workKey(top.session) === workKey(session) && viewUp("documents")) return setWorkspaceView({ documents: false });
       this.openSessionRecord(session, { pane: paneId }, false);
     },
-    searchSessionWork(query: string, options?: import("./snapshot").SessionSearchOptions) {
+    searchSessionWork(query: string, options?: Partial<import("./snapshot").SessionSearchOptions>) {
       dispatch({ schema_version: 2, kind: "session_work_search", payload: { query, ...(options ? { options } : {}) } });
     },
     setMissedStatus(session: import("./snapshot").WorkSession, id: string, status: "open" | "dismissed") {

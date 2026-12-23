@@ -40,7 +40,7 @@ const archived = (id: string, over: Partial<ArchivedSession> = {}): ArchivedSess
   archived_at_unix_ms: 1,
   reason: null,
   members: [member(`${id}-root`)],
-  ...over,
+  starred: false, ...over,
 });
 
 describe("where 세션 보관 is offered", () => {

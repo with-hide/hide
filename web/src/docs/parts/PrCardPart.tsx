@@ -55,7 +55,7 @@ export default function PrCardPart() {
       rest, agents: [], connection: "live",
       linkPanel: {
         workspace_id: project.id, target: { kind: "pr", number: NUMBER }, loading: false, failure: null,
-        pr: { number: NUMBER, branch: pr.head_branch!, title: pr.title, url: pr.url, created_at_unix_ms: pr.created_at_unix_ms!, closed_at_unix_ms: null, merged_at_unix_ms: null, state: pr.state, issues: [], worktrees: [] },
+        pr: { number: NUMBER, branch: pr.head_branch!, title: pr.title, url: pr.url, created_at_unix_ms: pr.created_at_unix_ms!, closed_at_unix_ms: null, merged_at_unix_ms: null, state: pr.state, issues: [], worktrees: [], reference: null },
         prs: [], sessions, total: sessions.length,
       },
     });

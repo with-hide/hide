@@ -8,32 +8,37 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 
 import type { AgentLogoMode, DeskMentionThread, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadsPage as WireThreadsPage, DeskThreadsRead, DeskOutsidePlace, LinkOpen, PaneTurnRowMode, UsagePreferences } from "./generated/hided-ws";
 import type {
-  ChangeRequestRef, CodedFailure, DiskCleanup, GithubStatus, Issue, IssueReference, IssueSettings, IssueWork,
-  OverviewGraphChoices, OverviewGraphMetadata, PrGroup, PrSettlement, PrState, PrWork, ProjectAddReceipt,
-  ProjectDisk, ProjectIssues, ProjectTasks, PullRequest, RepoPr, RepositoryClone, SessionPull, SessionPulls,
-  StoreAnswer, StoreAsk, StoreReport, TaskOperation, TaskView, ThreadSource, WorktreeDisk,
+  ArchivedSession, ChangeRequestRef, CodedFailure, DiskCleanup, GithubStatus, Issue, IssueReference, IssueSettings,
+  IssueWork, OverviewGraphChoices, OverviewGraphMetadata, PlanView, PlansSnapshot, PrState, PrWork,
+  ProjectAddReceipt, ProjectDisk, ProjectIssues, ProjectTasks, PullRequest, RepoPr, RepositoryClone, SessionPull,
+  SessionPulls, StoreAnswer, StoreAsk, StoreReport, TaskOperation, TaskView, ThreadSource, WorkSession, WorktreeDisk,
 } from "./generated/snapshot";
 
 export type { DeskOutsidePlace, DeskThreadHit, DeskThreadSpot, DeskThreadsRead, DeskThreadsSearch, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadStart } from "./generated/hided-ws";
 
 // Generated from the core's own types (contracts/README.md, Snapshot types).
 export type {
-  BacklogFailure, BacklogItem, BacklogOrigin, BacklogUndo, BranchDiff, CacheLayer, ChangeRequestRef,
-  CleanupCellResult, CleanupCellSkip, CleanupInUse, CleanupResultCode, CleanupRow, CodedFailure, DiskCell,
-  DiskCleanup, DiskCleanupPhase, DiskLayers, ExtraQuery, GithubFailureCategory, GithubSearch, GithubSearchResult,
-  GithubStatus, GraphProjectKey, GraphScope, GraphSessionKey, Issue, IssueComment, IssueDetail, IssueLabel,
-  IssueReference, IssueSettings, IssueWork, McpPastedServer, McpPreview, McpReach, McpServer, MemoryAction,
-  MemoryCard, MemoryCardKind, MemoryChange, MemoryDocument, MemoryDocumentComparison, MemoryPromotionState,
-  MemoryQuestion, MemoryRow, MemorySection, MemoryStartFailure, MemoryUndoBlocked, MergeState, OverviewGraphChoices,
-  OverviewGraphFocus, OverviewGraphLetter, OverviewGraphMetadata, OverviewGraphParty, PrCard, PrFeedback, PrGroup,
-  PrLink, PrMergeMethod, PrReviewer, PrReviewerState, PrSettlement, PrState, PrWork, PrWrite, ProjectAddReceipt,
-  ProjectDisk, ProjectDiskLayers, ProjectIssues, ProjectMemory, ProjectTasks, PullRequest, PullRequestWork, RepoPr,
-  RepositoryClone, RepositoryRef, SessionPull, SessionPulls, StoreAdoptConfirmation, StoreAnswer, StoreAsk,
-  StoreCell, StoreCellFailure, StoreCellState, StoreChange, StoreChangeOutcome, StoreColumn, StoreFile,
-  StoreFoundCopy, StoreFoundSkill, StoreItem, StoreItemKind, StorePassRefusal, StorePreview, StoreRefusalCause,
-  StoreReport, StoreSource, StoreSourceSpec, StoreTrash, StoreTrashCause, StoreUnmanaged, StoreUpdateDiff,
-  StoreVersion, Task, TaskOperation, TaskRef, TaskSource, TaskSubIssue, TaskSubIssues, TaskView, ThreadSource,
-  WorktreeDisk,
+  ArchivedMember, ArchivedSession, BacklogFailure, BacklogItem, BacklogOrigin, BacklogUndo, BranchDiff, CacheLayer,
+  ChangeRequestRef, CleanupCellResult, CleanupCellSkip, CleanupInUse, CleanupResultCode, CleanupRow, CodedFailure,
+  DiskCell, DiskCleanup, DiskCleanupPhase, DiskLayers, ExtraQuery, FlowResult, GithubFailureCategory, GithubSearch,
+  GithubSearchResult, GithubStatus, GraphProjectKey, GraphScope, GraphSessionKey, Issue, IssueComment, IssueDetail,
+  IssueLabel, IssueReference, IssueSettings, IssueWork, LabelEnd as WorkEnd, LinkFileState, LinkIssueSource,
+  LinkPanel, LinkSessionRole, LinkSummaries, LinkTarget, LinkedSession, McpPastedServer, McpPreview, McpReach,
+  McpServer, MemoryAction, MemoryCard, MemoryCardKind, MemoryChange, MemoryDocument, MemoryDocumentComparison,
+  MemoryPromotionState, MemoryQuestion, MemoryRow, MemorySection, MemoryStartFailure, MemoryUndoBlocked, MergeState,
+  MissedWork, OverviewGraphChoices, OverviewGraphFocus, OverviewGraphLetter, OverviewGraphMetadata,
+  OverviewGraphParty, PlanDelegation, PlanDelegationState, PlanEvidence, PlanOutput, PlanProgress, PlanReview,
+  PlanStep, PlanStepStatus, PlanView, PlansSnapshot, PrCard, PrFeedback, PrGroup, PrLink, PrMergeMethod, PrReviewer,
+  PrReviewerState, PrSettlement, PrState, PrWork, PrWrite, ProjectAddReceipt, ProjectDisk, ProjectDiskLayers,
+  ProjectIssues, ProjectMemory, ProjectTasks, PullRequest, PullRequestWork, RecordStatus, RecordView, RepoPr,
+  RepositoryClone, RepositoryRef, SessionPull, SessionPulls, SessionRecord, SessionRecordSection,
+  SessionSearchCursor, SessionSearchHit, SessionSearchMatch, SessionSearchOptions, SessionSearchStatus,
+  SessionWorkSearch, SessionWorkSummary, StoreAdoptConfirmation, StoreAnswer, StoreAsk, StoreCell, StoreCellFailure,
+  StoreCellState, StoreChange, StoreChangeOutcome, StoreColumn, StoreFile, StoreFoundCopy, StoreFoundSkill,
+  StoreItem, StoreItemKind, StorePassRefusal, StorePreview, StoreRefusalCause, StoreReport, StoreSource,
+  StoreSourceSpec, StoreTrash, StoreTrashCause, StoreUnmanaged, StoreUpdateDiff, StoreVersion, Task, TaskOperation,
+  TaskRef, TaskSource, TaskSubIssue, TaskSubIssues, TaskView, ThreadSource, TurnOutcome, WorkFlow, WorkOutput,
+  WorkRequest, WorkSession, WorktreeDisk,
 } from "./generated/snapshot";
 
 /** The status codes the core sends in `status_code`; the catalogs name one word for each (agents.status.*). */
@@ -1676,64 +1681,6 @@ export type MissionBrief<N extends MissionNodeBrief = MissionNodeBrief> = Pick<M
 /** The missions the core keeps; `failed` when the record could not be read (B21). */
 export type MissionsSnapshot = { items: Mission[]; failed?: string };
 
-/** A plan step's state (PRD hide-plan D-03). */
-export type PlanStepStatus = "planned" | "working" | "done" | "dropped";
-/** Whether the plan waits for the operator's review (`plan_review`, D-04). */
-export type PlanReview = "approved" | "proposed";
-/** What a step leaves behind, the tail of its card (`plan_output`, D-02). */
-export type PlanOutput = "pr" | "file" | "none";
-/** Where a handed step's current attempt stands (`plan_delegation_state`, PRD hide-plan-delegate D-07, D-22): working, its report came (보고 옴), it sent a block (막힘), or its pane closed for good without a report (닫힘). */
-export type PlanDelegationState = "working" | "reported" | "blocked" | "closed";
-/** What a finished step left, checked when its done was recorded (`plan_evidence_kind`, D-13, D-19): a pull request by repository and number, or a file by its path below the session's checkout. A step done before evidence existed carries none. */
-export type PlanEvidence = { kind: "pr"; repo: string; number: number } | { kind: "file"; path: string };
-/** The child a step is handed to, or was when it finished (B20): its pane while shown and its session, by which the child's own plan is found in `PlansSnapshot.items`. `agent_id` is null while the child is still being started. */
-export type PlanDelegation = {
-  state: PlanDelegationState;
-  attempt: number;
-  agent_id: string | null;
-  name: string;
-  agent: string;
-  pane_id: string | null;
-  session: WorkSession | null;
-};
-
-/** One step as the map draws it (`StepView`). */
-export type PlanStep = {
-  key: string;
-  title: string;
-  depends_on: string[];
-  status: PlanStepStatus;
-  line: string | null;
-  output: PlanOutput | null;
-  /** The last `set` changed this step (B6), with `change` saying why when the agent did. */
-  changed: boolean;
-  change: string | null;
-  /** A step it waits on is neither done nor dropped: the card is dashed (B7). */
-  waiting: boolean;
-  /** 맡길 예정: the agent means to hand the step to another agent (PRD hide-plan-delegate B3). */
-  delegate: boolean;
-  evidence: PlanEvidence | null;
-  /** Null for a step the main does itself or took back. */
-  delegation: PlanDelegation | null;
-};
-
-/** The current and next step and the count, as the core reads them (D-03, D-25). */
-export type PlanProgress = { current: string | null; next: string | null; done: number; total: number; finished: boolean };
-
-/** A session's own plan, on the pane that runs it (`PlanView`, PRD hide-plan). */
-export type PlanView = {
-  pane_id: string;
-  session: WorkSession;
-  steps: PlanStep[];
-  review: PlanReview;
-  ask: string | null;
-  progress: PlanProgress;
-  created_at_unix_ms: number;
-  updated_at_unix_ms: number;
-};
-
-/** The plans the core keeps for the panes on screen, and the plans of the children their steps are handed to, whether or not those panes are shown (`pane_id` empty then). */
-export type PlansSnapshot = { items: PlanView[] };
 
 /** Settings › Mission (D-31): the cap, the default scope, a new mission's verification strength, and the agent list Settings › Models by purpose edits. */
 /** A candidate's `profile` is a profile's id on this machine, absent for the agent's built-in default (PRD agent-profiles-phase2 D-08, B14). */
@@ -3823,141 +3770,7 @@ export type SuggestionSignalGroup = "session" | "github";
 /** One ⚙ change (`suggestion_settings`); the fields left out stay as they are. */
 export type SuggestionSettingsPatch = { suggestions_enabled?: boolean; quantity?: SuggestionQuantity; apply_mode?: SuggestionApplyMode; signal_group?: { group: SuggestionSignalGroup; enabled: boolean } };
 
-/** Where a pull request's issue link comes from: GitHub's closing reference or Hide's branch link. */
-export type LinkIssueSource = "closes" | "hide";
-/** `created`: the session printed the pull request's address when GitHub made it; `reviewed`: a pre-check of the pull request started it. */
-export type LinkSessionRole = "created" | "worked" | "reviewed";
-/** Whether the session's own file is still there; `unknown` for a device's file. */
-export type LinkFileState = "present" | "missing" | "unknown";
-export type LinkTarget = { kind: "pr"; number: number } | { kind: "issue"; key: string };
 
-/** One session line of a link panel: a session, or several joined by continuation (`ids`, oldest first). */
-export type LinkedSession = {
-  agent: string;
-  id: string;
-  ids: string[];
-  device_id: string;
-  role: LinkSessionRole;
-  /** The pull request the line belongs to. */
-  pr: number;
-  request: string | null;
-  started_at_unix_ms: number | null;
-  ended_at_unix_ms: number | null;
-  path: string | null;
-  cwd: string | null;
-  file: LinkFileState;
-  parent: { name: string; agent: string; session_id: string; available: boolean } | null;
-};
-
-/**
- * The link record for the one pull request or issue a panel shows (PRD
- * link-graph D-45), on its own section of the wire. Failures are codes the
- * shell words.
- */
-export type LinkPanel = {
-  workspace_id: string;
-  target: LinkTarget;
-  loading: boolean;
-  failure: string | null;
-  pr: {
-    number: number;
-    branch: string;
-    title: string;
-    url: string;
-    created_at_unix_ms: number | null;
-    closed_at_unix_ms: number | null;
-    merged_at_unix_ms: number | null;
-    /** The one state the record can say (`PrState::of`): merged, closed, or open and pending. */
-    state: PrState;
-    issues: { key: string; source: LinkIssueSource }[];
-    /** Recorded worktree paths for the branch, newest first. */
-    worktrees: string[];
-  } | null;
-  /** The pull requests an issue target is linked to, newest first. */
-  prs: number[];
-  sessions: LinkedSession[];
-  /** Every line the record holds for the target; `sessions` carries at most 200. */
-  total: number;
-};
-
-/** Each Project's link counts and session chips by workspace id. */
-export type LinkSummaries = {
-  projects: Record<string, {
-    prs?: Record<string, number>;
-    issues?: Record<string, number>;
-    sessions?: Record<string, { number: number; created: boolean }[]>;
-    work?: SessionWorkSummary[];
-    creators?: { source: WorkSession; kind: string; repository: string; number: number }[];
-  }>;
-  /** Session files are still being read for the first time. */
-  filling: boolean;
-};
-
-/** Native identity retained by the link record, including ended sessions. */
-export type WorkSession = { device_id: string; agent: string; session_id: string };
-/**
- * One message the session was sent (PRD session-record-goal-flow D-18): its
- * words with attachment paths counted in `images` and a `/goal` command's
- * name in `goal_command`; a letter names its sender and is not counted as a
- * request; `count` is the same words sent again within a minute.
- */
-export type WorkRequest = { offset: number; at_unix_ms: number; text: string; author: "operator" | "parent"; images: number; summary: string | null; answers: string | null; letter_from: string | null; count: number; repeats?: number[]; goal_command: boolean };
-export type WorkEnd = "working" | "question" | "blocked" | "done" | "waiting" | "unfinished" | "limited";
-export type MissedWork = { id: string; kind: "leftover" | "problem" | "follow_up" | "ask"; text: string; status: "open" | "resolved" | "issue" | "dismissed" | "backlog" | "folded"; at_unix_ms: number; turn_offset: number; issue_repository: string | null; issue_number: number | null; backlog_key: string | null; creating: boolean; /** Why Hide AI folded it; only on a folded question. */ reason?: string };
-export type WorkOutput = { kind: "pr" | "issue"; repository: string; number: number; title: string; url: string; state: string; stale: boolean; last_read_at_unix_ms: number | null; created_at_unix_ms: number; source: WorkSession; source_name: string };
-export type TurnOutcome = { end: WorkEnd; line: string; at_unix_ms: number };
-/**
- * The last turn not stopped by a usage limit, and that limit's line when the newest turn was one (D-10);
- * `settled` stands for the line once the current flow's pull requests all settled after it (fact-status B2).
- */
-export type RecordStatus = TurnOutcome & { limited: string | null; settled: PrSettlement | null };
-/**
- * A flow's result (fact-status D-01, D-02, D-04): its last turn, the line the label that closed it gave,
- * a question or wait it moved on from, or its pull requests once all settled after its line.
- */
-export type FlowResult =
-  | ({ kind: "turn" } & TurnOutcome)
-  | { kind: "closing"; line: string; at_unix_ms: number }
-  | { kind: "moved_on"; line: string; at_unix_ms: number }
-  | ({ kind: "settled" } & PrSettlement);
-/** One goal flow, oldest first in the record; the last is the current one (D-03, D-05, D-11). */
-export type WorkFlow = { id: string; name: string; at_unix_ms: number; requests: WorkRequest[]; request_count: number; result: FlowResult | null };
-export type SessionRecord = {
-  session: WorkSession; title: string; fallback_title: string; native_title: string | null; manual_title: string | null; state: string | null;
-  cwd: string | null; project?: string | null; repository?: string | null; path: string | null; started_at_unix_ms: number | null; ended_at_unix_ms: number | null;
-  status: RecordStatus | null; asks: MissedWork[]; /** The current flow's questions Hide AI folded (status-model.md, A question still waiting). */ folded_asks: MissedWork[]; flows: WorkFlow[]; omitted_requests: number;
-  outputs: WorkOutput[]; pr_groups: PrGroup[]; pr_omitted?: number; children: SessionRecord[];
-  /** The session's own plan, kept after it ends (PRD hide-plan B9, B21); its `pane_id` is empty. */
-  plan?: PlanView;
-};
-/**
- * One conversation's open work in a project. A Hide Bot thread's conversation (`session.agent` `"hide-bot"`, `session_id` its number) carries `thread`,
- * whose chip names its lines in place of a session's; each line's `turn_offset` is then the thread item the turn answered (PRD bot-thread-analysis D-08, D-09, B9, B10).
- */
-export type SessionWorkSummary = { session: WorkSession; title: string; fallback_title: string; native_title: string | null; manual_title: string | null; cwd: string | null; ended_at_unix_ms: number | null; open_missed: number; subtree_open_missed: number; missed: MissedWork[]; thread?: ThreadSource };
-/** A View a record's session or a descendant opened: one tile of its 결과물 gallery (`RecordViewSnapshot`, PRD session-docs-and-assistant D-40). */
-export type RecordView = {
-  device_id: string;
-  /** The checkout whose View list holds it. */
-  checkout_path: string;
-  display_id: string;
-  kind: ViewDisplaySnapshot["kind"];
-  label: string;
-  path: string;
-  url?: string;
-  /** The kind of the file its editor tab holds; absent while none does. */
-  document_kind?: DocumentKind;
-  /** The first lines of the text document its editor tab holds. */
-  lines?: string[];
-  session: WorkSession;
-};
-export type SessionRecordSection = {
-  session: WorkSession | null; loading: boolean; failure: string | null; record: SessionRecord | null;
-  /** The Views the record's session tree opened, the one looked at last first; absent while there are none. */
-  views?: RecordView[];
-  /** The Views past the core's cap, counted. */
-  views_omitted?: number;
-};
 /**
  * A session thread (PRD session-docs-and-assistant B25-B29): the record of one
  * agent pane's session read as ACP session updates, `sessionUpdate` naming the
@@ -4068,12 +3881,6 @@ export type BotConversation = { thread: number } | { room: string };
  * A bot conversation's hit is `item`: a thread's item id (its first post's too), or a room's thread number.
  */
 export type SessionThreadFindSection = { generation: number; term: string; index: number; total: number; truncated: boolean; searching: boolean; unavailable_reason?: "unavailable" | "record_changed"; current?: ThreadFindHit; bot?: BotConversation; item?: number };
-export type SessionSearchStatus = "current" | "working" | "done" | "needs_you" | "archived" | "retained";
-export type SessionSearchCursor = { at_unix_ms: number; device_id: string; agent: string; session_id: string };
-export type SessionSearchOptions = { request_id?: string | null; device_id?: string | null; project_root?: string | null; agent?: string | null; since_unix_ms?: number | null; until_unix_ms?: number | null; status?: SessionSearchStatus | null; include_titles?: boolean; include_flows?: boolean; cursor?: SessionSearchCursor | null };
-export type SessionSearchMatch = { kind: "request" | "title" | "flow"; text: string; at_unix_ms: number; request_offset: number | null };
-export type SessionSearchHit = { session: WorkSession; title: string; matched: string; at_unix_ms: number; cwd: string | null; project_root?: string | null; status?: SessionSearchStatus; matches?: SessionSearchMatch[]; match_count?: number; request_count?: number };
-export type SessionWorkSearch = { query: string; options?: SessionSearchOptions; loading: boolean; failure: string | null; results: SessionSearchHit[]; next_cursor?: SessionSearchCursor | null };
 
 /** A durable conversation intent, never a current pane or delivery target. */
 export type SleepingSession = {
@@ -4096,34 +3903,6 @@ export type SleepingSession = {
   wait?: SleepWait | null;
 };
 
-/** One archived root and the descendants archived with it (`ArchivedSessionSnapshot`, PRD session-archive). */
-export type ArchivedSession = {
-  id: string;
-  device_id: string;
-  project_root: string;
-  project_label: string;
-  checkout_path: string;
-  phase: "archiving" | "close_failed" | "unknown" | "archived" | "deleting";
-  /** Whether the row stands in `보관됨`; otherwise its root is live and the members show in its record (B24). */
-  listed: boolean;
-  archived_at_unix_ms: number;
-  reason: string | null;
-  /** The root carries the operator's ★ (PRD revisit-group B15). */
-  starred?: boolean;
-  /** The root first. */
-  members: ArchivedMember[];
-};
-export type ArchivedMember = {
-  session: WorkSession;
-  agent_kind: string;
-  title: string;
-  depth: number;
-  parent_session_id: string | null;
-  last_line: string | null;
-  pulls: { url: string; number: number; title: string; state: PrState }[];
-  resume: "archived" | "queued" | "starting" | "failed" | "unknown" | "resumed";
-  reason: string | null;
-};
 
 
 /**

@@ -63,7 +63,7 @@ export function PrCardScene({ params }: { params: URLSearchParams }) {
   }, [params, state]);
   const actions = useMemo(() => createActions(() => true), []);
   useLayoutEffect(() => {
-    useShellStore.setState({ rest: fixture.base.rest, agents: [], connection: "live", linkPanel: { workspace_id: fixture.project.id, target: { kind: "pr", number: 1372 }, loading: false, failure: null, pr: { number: 1372, branch: fixture.pr.head_branch!, title: fixture.pr.title, url: fixture.pr.url, created_at_unix_ms: AT, closed_at_unix_ms: null, merged_at_unix_ms: null, state: fixture.pr.state, issues: [], worktrees: [] }, prs: [], sessions: fixture.sessions, total: fixture.sessions.length } });
+    useShellStore.setState({ rest: fixture.base.rest, agents: [], connection: "live", linkPanel: { workspace_id: fixture.project.id, target: { kind: "pr", number: 1372 }, loading: false, failure: null, pr: { number: 1372, branch: fixture.pr.head_branch!, title: fixture.pr.title, url: fixture.pr.url, created_at_unix_ms: AT, closed_at_unix_ms: null, merged_at_unix_ms: null, state: fixture.pr.state, issues: [], worktrees: [], reference: null }, prs: [], sessions: fixture.sessions, total: fixture.sessions.length } });
     useUiStore.setState({ screen: { kind: "workspace" } });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
