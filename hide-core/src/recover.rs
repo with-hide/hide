@@ -6,7 +6,7 @@
 //! ([`Resident`]).
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::VecDeque;
 use std::io;
 use std::panic::{self, AssertUnwindSafe, PanicHookInfo, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -137,19 +137,14 @@ pub(crate) fn record_panics() {
 /// again and again is recorded at its 1st, 2nd, 4th, 8th... panic there, so
 /// it cannot push the rest of the log out.
 fn record(info: &PanicHookInfo<'_>) {
-    static SEEN: Mutex<BTreeMap<(String, String), u64>> = Mutex::new(BTreeMap::new());
+    static SEEN: Mutex<VecDeque<Panicked>> = Mutex::new(VecDeque::new());
     let current = thread::current();
     let name = current.name().unwrap_or_default();
     let at = info
         .location()
         .map(|place| format!("{}:{}", place.file(), place.line()))
         .unwrap_or_default();
-    let times = {
-        let mut seen = lock(&SEEN);
-        let times = seen.entry((name.to_owned(), at.clone())).or_default();
-        *times += 1;
-        *times
-    };
+    let times = count(&mut lock(&SEEN), name, &at);
     if times.is_power_of_two() {
         crate::diagnostic!(serde_json::json!({
             "component": "core",
@@ -159,6 +154,39 @@ fn record(info: &PanicHookInfo<'_>) {
             "times": times,
         }));
     }
+}
+
+/// The panics counted at once: a thread named after its pane or device makes
+/// a count of its own, so they grow with use.
+const MOST_COUNTED: usize = 256;
+
+/// How often one thread panicked at one place.
+struct Panicked {
+    thread: String,
+    at: String,
+    times: u64,
+}
+
+/// Counts one more panic of `thread` at `at`. Past [`MOST_COUNTED`] the count
+/// whose last panic is the oldest goes, and starts over if it panics again.
+fn count(seen: &mut VecDeque<Panicked>, thread: &str, at: &str) -> u64 {
+    let known = seen
+        .iter()
+        .position(|one| one.thread == thread && one.at == at);
+    let mut one = known
+        .and_then(|index| seen.remove(index))
+        .unwrap_or_else(|| Panicked {
+            thread: thread.to_owned(),
+            at: at.to_owned(),
+            times: 0,
+        });
+    one.times += 1;
+    let times = one.times;
+    if seen.len() >= MOST_COUNTED {
+        seen.pop_front();
+    }
+    seen.push_back(one);
+    times
 }
 
 #[cfg(test)]
@@ -213,6 +241,19 @@ pub(crate) mod tests {
         assert!(!before.is_empty());
         assert!(!runtime.is_poisoned());
         assert!(runtime.lock().is_ok(), "a plain lock works again as well");
+    }
+
+    #[test]
+    fn past_the_cap_the_count_that_panicked_longest_ago_goes() {
+        let mut seen = VecDeque::new();
+        for index in 0..MOST_COUNTED {
+            assert_eq!(count(&mut seen, &format!("pane-{index}"), "a.rs:1"), 1);
+        }
+        assert_eq!(count(&mut seen, "pane-0", "a.rs:1"), 2);
+        assert_eq!(count(&mut seen, "one more", "a.rs:1"), 1);
+        assert_eq!(seen.len(), MOST_COUNTED);
+        assert_eq!(count(&mut seen, "pane-0", "a.rs:1"), 3, "it panicked since");
+        assert_eq!(count(&mut seen, "pane-1", "a.rs:1"), 1, "it was the oldest");
     }
 
     #[test]
