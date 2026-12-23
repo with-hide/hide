@@ -660,7 +660,7 @@ fn a_request_made_with_no_hide_there_is_asked_now() {
     let hide = if cfg!(windows) { "hide.exe" } else { "hide" };
     let first = First::works("build it");
     let own = first.folder.path().join("state").join(hide);
-    let line = format!("{} thread list", own.display());
+    let line = format!("'{}' thread list", own.display());
     first.room.say(Side::Program, &asks(9, &line));
     let next = first.again().read();
     assert_eq!(next.room.wait_heard(None, 1), [answers(9, "allow-once")]);
