@@ -177,6 +177,8 @@ When the behavior depends on the order of two events, the test fixes that order;
   Fence the page's effects with two animation frames before asserting that something did not move; a check that passes on the first poll proves nothing about an effect that has not run yet.
 - A rule the core decides is gated one layer lower, in `hide-core/src/runtime/tests/control_order.rs`: `FakeEngine` records every call the core made of its engine, and the test hands the runtime each answer itself (`complete_lane_tab`, `complete_lane_pane_focus`), so late, replaced, refused and lost answers arrive in the order the test chooses.
   Put an order rule there; an e2e spec keeps one representative journey that shows the pieces are connected.
+  Where many events interleave and no one order is the rule, drive the state in seeded random orders and assert what holds in every one, as `runs_that_share_a_thread_keep_apart_in_any_order` in `hide-core/src/runtime/desk/automation_runs.rs` does: fixed seeds and steps, so a run costs the same everywhere and a failure names the seed that repeats it, and what is expected kept by the test from what it did, never read back from the record under test.
+  An order it finds gets a named test of its own.
   The subtree-close journey checks the existing `pane.close.requested` and `recent_closed.topology_confirmed` diagnostic lines in file order, correlated by exact pane id and the close key in `pane_op.timing`.
   Both are emitted under the same Runtime lock to one FIFO writer; completed timing lines can wait for a snapshot and cannot stand in for that order, nor can sums of rounded wall-clock and elapsed times.
   A missing or duplicated witness fails the check; the journey also requires every closed pane to leave the published layouts.

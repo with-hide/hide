@@ -147,6 +147,20 @@ fn byte_copy(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Puts the shipped build in `programs` in its version folder under `root`, a
+/// device's install root, with the product's own writer, so the device holds
+/// every file of it before its core first connects. Its helper is started
+/// once there (docs/TESTING.md, Writing a Rust test, rule 8), so the link's
+/// own start of it pays no first check of the file.
+pub fn hold(programs: &Path, root: &Path) -> Result<()> {
+    use hide_node::ssh::host::HelperPackages;
+    let helper = HelperPackages::new(Some(programs.to_path_buf()), hided::cli::RELEASE)
+        .install_here(root)
+        .map_err(anyhow::Error::msg)?;
+    crate::stand_ins::ready_with_args(&helper, &["node", "--version"]);
+    Ok(())
+}
+
 /// Puts the shipped build in `programs` under the install root `root`, as a
 /// host does once every file of a build matched (its marker listing every
 /// file, `guest_build::mark`), and answers the build's name. A journey
