@@ -429,7 +429,7 @@ fn a_cut_thread_stands_and_goes_again_by_one_rule() {
         (Cut::Failed, true, false, &[WAITS], &[]),
         (Cut::Died, false, true, &[], &[CUT]),
         (Cut::Died, true, true, &[], &[CUT, WAITS]),
-        (Cut::DiedAnswered, false, true, &[], &[]),
+        (Cut::DiedAnswered, false, false, &[], &[]),
     ];
     for (cut, waits, stands, alone, pressed) in rows {
         let row = format!("{cut:?}, a message waits: {waits}");

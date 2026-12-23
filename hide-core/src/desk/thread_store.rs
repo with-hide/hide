@@ -1178,16 +1178,23 @@ impl ThreadLine {
     }
 
     /// Since when its work stands stopped with `다시 시도` left to the
-    /// operator, the name of that stop in its `확인할 것`: its turn failed or
-    /// its process ended. A sign-in is said by what it holds up, and the
-    /// main conversation's own stop stands in it with the same press.
+    /// operator, the name of that stop in its `확인할 것`: its turn failed, or
+    /// its process ended with a message not answered or one waiting behind
+    /// it. A process that ended once everything was answered holds nothing
+    /// up, since the next message opens another. A sign-in is said by what
+    /// it holds up, and the main conversation's own stop stands in it with
+    /// the same press.
     pub(crate) fn stop_since(&self) -> Option<u64> {
-        (!self.is_conversation()
-            && matches!(
-                self.stopped,
-                Some(ThreadStopped::Failed | ThreadStopped::Process)
-            ))
-        .then_some(self.last_at_ms)
+        let stands = match self.stopped {
+            Some(ThreadStopped::Failed) => true,
+            Some(ThreadStopped::Process) => {
+                self.queued > 0
+                    || self.last_reply_cut
+                    || self.last_reply_at_ms.is_none_or(|at| at < self.last_at_ms)
+            }
+            Some(ThreadStopped::SignIn) | None => false,
+        };
+        (!self.is_conversation() && stands).then_some(self.last_at_ms)
     }
 
     /// Whether its waiting messages are held until the operator acts: its

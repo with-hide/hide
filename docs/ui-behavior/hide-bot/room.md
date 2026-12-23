@@ -65,7 +65,7 @@ The core alone decides what is on it and in what order (`desk_threads.bots[].che
 | A mission's question | The mission's own card with its choices, as over its thread's box, or one line and `미션으로` while the window has nothing of it to answer; the phone opens the mission's page |
 | A session a thread started, once the thread left it to the operator | `세션으로 가기`; the phone, which opens no session of a thread's, opens the thread |
 | An approval, an agent signed out, off or not installed | One line and `스레드로`, since what it approves is read there |
-| A thread whose turn failed or whose process ended | `다시 시도`: its last message goes again once with its files, as whoever wrote it and with the question it answered, an automation's run runs again, and a thread whose process ended sends the message it was cut in first, then what waited (`Runtime::desk_thread_retry`, which the thread's line and its notice press too) |
+| A thread whose turn failed, or whose process ended with a message not answered or one waiting behind it | `다시 시도`: the message it was cut in goes again once with its files, as whoever wrote it and with the question it answered, then what waited behind it, once each; an automation's run runs again (`Runtime::desk_thread_retry`, which the thread's line and its notice press too) |
 | An automation stopped for a person | `다시 켜기` |
 
 They stand oldest first, read or not, until answered or put away; the oldest is open with its buttons and the rest are a line each, one line of words on the desktop and two on the phone, which a press opens in its place.
@@ -78,6 +78,7 @@ No `볼 것` of a thread's Views stands here (operator, 2026-12-23): the bot's m
 The bot's own question is one line in the conversation where it was asked while it stands here, so its buttons stand once.
 The main conversation holds up to 16 questions of the bot's at once, and a new one replaces none (operator, 2026-12-22): past that one the operator put away gives its place, the oldest first, and while none is the bot's next question is refused (`desk_ask_full`).
 A thread that asked by a card asks by it alone, whatever Hide AI reads in the words beside it, and a mission's question stands once, on its card.
+A stopped thread leaves the list as its next turn starts, by the press or by itself: behind a turn that failed what waits goes on, and behind a process that ended it waits for the press, in the thread too once `×` put the stop away.
 N can be more than the amber count of the pill in the room's head: the pill counts threads in 내 차례, while a thread stopped by an error rests in 읽을 것 and an automation stopped before it had a thread has none to count, though each still waits here for one press.
 
 Words just typed in the main box count too, and only as far as the bot says they answer something, since they may be about anything: with one question of its own standing too, a message about something else leaves it standing.
