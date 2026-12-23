@@ -1808,7 +1808,7 @@ impl Topology {
             session: cut.session.clone(),
             ..PaneAgent::default()
         };
-        let why = "the pane's shell ended before its restored conversation came to rest";
+        let why = "The pane's shell ended. Its conversation is kept; Retry continues it.";
         let left = NotResumed {
             pane_id: pane.to_owned(),
             agent: saved.kind.clone(),
