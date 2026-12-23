@@ -1604,7 +1604,6 @@
                 }
             },
             "required": [
-                "state",
                 "id",
                 "name",
                 "device_id",
@@ -1620,7 +1619,8 @@
                 "runtime",
                 "connection",
                 "registered",
-                "watch"
+                "watch",
+                "state"
             ],
             "title": "AgentShow",
             "type": "object"
@@ -15376,7 +15376,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:1bbf8078054fc2c9df50acd8367caf92c0b51b99a3842877d35ed9b0e9aa2ab4",
+    "digest": "sha256:f4a488d1ac469820e415b7766cea82963bdcf6d58b5c0a76a9bd5bc4160e56b0",
     "envelopes": {
         "access": {
             "answer": "value",

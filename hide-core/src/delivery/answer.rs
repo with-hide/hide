@@ -57,8 +57,6 @@ pub struct AgentView {
 pub struct AgentEnd {
     #[serde(flatten)]
     pub agent: AgentView,
-    /// The contract says the agent's own `pane` here (#4392).
-    #[schemars(skip)]
     pub pane: PaneEnd,
     pub conversation: ConversationEnd,
 }
@@ -468,6 +466,9 @@ pub fn answer_schemas() -> Value {
         "stopped": answer_schema::<Stopped>(),
         "ask_human": answer_schema::<crate::coordination::human_turn::AskHumanAnswer>(),
     });
+    // `end` answers what became of the pane, and the contract describes the
+    // agent's own `pane` there (#4392).
+    schemas["agent_end"]["properties"]["pane"] = schemas["agent"]["properties"]["pane"].clone();
     present(&mut schemas);
     schemas
 }
