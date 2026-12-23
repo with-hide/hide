@@ -1720,12 +1720,13 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "ask":
         // A talk that used its count up asks in its starting bot's name, `3번 더` on its newest question (PRD bot-to-bot-talk 4).
       {
+        // Standing alone between messages, it takes the messages' inset.
+        const alone = item.id === lastAsk || standsAlone(item);
         if (asked.has(item.id) && !item.answer && !item.replaced && !questionFolded(item, actions.questionFold)) {
-          return <div className="py-xs"><BotAskOver question={item.lost ? lostWords(placeOf(item.bot), t, i18n.language).question : item.screen === undefined ? item.question : askedParts(item.question).line} size={size === "phone" ? "touch" : "compact"} /></div>;
+          return <div className={cn("py-xs", alone && "px-lg")}><BotAskOver question={item.lost ? lostWords(placeOf(item.bot), t, i18n.language).question : item.screen === undefined ? item.question : askedParts(item.question).line} size={size === "phone" ? "touch" : "compact"} /></div>;
         }
         const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={askedBy(item) || bot?.name || posts?.bot || undefined} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
-        // Standing alone between messages, it takes the messages' inset.
-        return item.id === lastAsk || standsAlone(item) ? <div className="px-lg py-sm">{card}</div> : card;
+        return alone ? <div className="px-lg py-sm">{card}</div> : card;
       }
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} link={link} />;
