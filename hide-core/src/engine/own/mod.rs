@@ -3452,6 +3452,11 @@ mod tests {
             let mut reserved = self.reserved.lock().unwrap();
             let incarnation =
                 if let Some(at) = reserved.iter().position(|held| held.pane == start.pane) {
+                    // A start over an ended record may be another one: its
+                    // shell opens at home once its folder is gone.
+                    if previous.is_some() {
+                        reserved[at] = start.clone();
+                    }
                     at + 1
                 } else {
                     reserved.push(start.clone());
