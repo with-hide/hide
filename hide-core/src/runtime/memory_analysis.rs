@@ -979,15 +979,9 @@ pub(crate) fn report_memory_change(
     let Some(runtime) = context.runtime.upgrade() else {
         return;
     };
-    let applied = {
-        let mut guard = lock(&runtime);
-        guard.note_memory_change(project_id, change);
-        true
-    };
+    lock(&runtime).note_memory_change(project_id, change);
     drop(runtime);
-    if applied {
-        context.notifier.notify();
-    }
+    context.notifier.notify();
 }
 
 /// What one pass needs, taken under the lock when it starts.

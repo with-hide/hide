@@ -709,10 +709,8 @@ impl Runtime {
                     let Some(runtime) = close_context.runtime.upgrade() else {
                         return;
                     };
-                    let changed = {
-let mut guard = lock(&runtime);
-guard.ingest_host_closed(&close_device, generation, reason)
-};
+                    let changed =
+                        lock(&runtime).ingest_host_closed(&close_device, generation, reason);
                     drop(runtime);
                     if changed {
                         close_context.notifier.notify();
