@@ -162,6 +162,8 @@ export function Detail({ onBack }: { onBack: () => void }) {
       setText={setText}
       answers={answers}
       onAnswers={answerQuestion}
+      // The computer took the reply: nobody pressed anything, so the cursor stays where it is.
+      onAnswered={() => setQuestion(null)}
       ended={gone || sleep !== null}
       about={viewing ? { name: viewing.row.name, kind: viewing.row.kind } : null}
       offline={offline}
@@ -624,7 +626,7 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
+function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about, offline, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; onAnswered: () => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const disabled = ended || offline;
   const [composing, setComposingHere] = useState(false);
@@ -638,8 +640,6 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const error = usePhone((s) => s.inputError);
   // A computer that takes files offers the `+`; its files go up as soon as they are picked (Doop 08).
   const takesFiles = usePhone((s) => s.takesFiles);
-  const clearAnswers = useRef(() => onAnswers(null));
-  clearAnswers.current = () => onAnswers(null);
   const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
   const filesReady = files.every((file) => file.state === "ready");
   // A computer that answers from the phone takes a reply of several lines, as long as one phone message holds.
@@ -655,7 +655,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
       onReplyResult((ok) => {
         if (!ok) return;
         setText("");
-        clearAnswers.current();
+        onAnswered();
       }),
     [],
   );

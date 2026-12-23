@@ -386,6 +386,8 @@ it("keeps a modifier held when its key cannot go yet, and lets it go when anothe
   await write(container, "r");
   expect([pressed(), held()]).toEqual([["w1:p1 undefined"], "true"]);
   await serve({ type: "input_result", request_id: String(FakeSocket.instances.at(-1)!.sent.findLast((message) => message.type === "input")!.request_id), ok: true, reason: null });
+  // The reply that was taken moves no cursor, on the next frame either: the held key's character would go into the words.
+  await act(async () => { await new Promise(requestAnimationFrame); });
   await write(container, "r");
   expect([pressed().slice(1), held()]).toEqual([["w1:p1 ctrl+r"], "false"]);
   await tap("ctrl");
