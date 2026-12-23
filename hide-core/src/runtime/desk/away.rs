@@ -522,6 +522,7 @@ impl Runtime {
     ) -> Result<u64, &'static str> {
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         let (to, answers) = self.desk_away_led_to(line, answering.ask)?;
+        let asked = line.ask.as_ref().map(|ask| ask.item).filter(|_| answers);
         if let Some(code) = Self::desk_message_refusal(text, &files, &mentions) {
             return Err(code);
         }
@@ -542,12 +543,12 @@ impl Runtime {
             spoken: answering.spoken,
             call: None,
         });
-        if answers {
+        if let Some(card) = asked {
             self.desk_answer_ask(
                 thread,
                 text,
                 id,
-                (answering.way, answering.ask.is_some()),
+                (card, answering.way, answering.ask.is_some()),
                 answering.surface,
                 answering.author,
             );
@@ -1872,7 +1873,7 @@ fn reply_of(
         automations: Vec::new(),
         files: Vec::new(),
         automation_drafts: Vec::new(),
-        automation_threads: Vec::new(),
+        told_threads: Vec::new(),
         changed_automations: Vec::new(),
     }
 }

@@ -281,7 +281,7 @@ fn open(engine_dir: &Path, _turn: &Changing) -> Result<Record, String> {
     // An import that ended while it wrote the engine's session: what the
     // engine holds of it moved, the rest did not (principle #11).
     if !record.moving.is_empty() {
-        let held = crate::engine::own::saved_workspaces(engine_dir);
+        let held = crate::engine::own::saved_workspaces(engine_dir)?;
         let moving = std::mem::take(&mut record.moving);
         record.moved.extend(
             moving
@@ -542,7 +542,7 @@ pub fn look(engine_dir: &Path, save: &Fetched) -> Result<Look, String> {
                 workspaces,
                 stamp: stamp(save),
             };
-            let held = crate::engine::own::saved_workspaces(engine_dir);
+            let held = crate::engine::own::saved_workspaces(engine_dir)?;
             let converted = herdr_session::convert(&session, &record.moved, &held, String::new);
             let offer = Offer {
                 workspaces: converted.moved.len(),
@@ -916,7 +916,7 @@ mod tests {
             "{again:?}"
         );
         assert_eq!(
-            crate::engine::own::saved_workspaces(&engine),
+            crate::engine::own::saved_workspaces(&engine).unwrap(),
             BTreeSet::from(["w1".to_owned(), "w2".to_owned()])
         );
     }

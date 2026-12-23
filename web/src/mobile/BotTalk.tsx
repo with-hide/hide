@@ -116,7 +116,7 @@ const NO_WORDS_YET: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: []
  * `row` its row as the computer's frames carry it, whose state moves without a page read. `lasting`: the bot's one conversation,
  * whose days are named, and whose messages start threads (`onStart`, contract B6).
  */
-export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = true, scrollKey, lead = null, empty = null, lines, foot = null, placeholder, label, onStart }: {
+export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = true, scrollKey, lead = null, empty = null, lines, foot = null, main = false, checks = null, asked, placeholder, label, onStart }: {
   bot: PhoneBot;
   thread: number | null;
   row: PhoneThreadRow | null;
@@ -130,8 +130,13 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   lead?: ReactNode;
   empty?: ReactNode;
   lines?: MessageLines;
-  /** What Hide places after every message: the bot's automations' questions (round-3). */
+  /** What Hide places after every message: the answers written here for another thread. */
   foot?: ReactNode;
+  /** A bot's main box, over which `checks` (`확인할 것`) stands for its own questions too. */
+  main?: boolean;
+  checks?: ReactNode;
+  /** The conversation's own question cards that stand in `checks`, each a line where it was asked. */
+  asked?: ReadonlySet<number>;
   placeholder: string;
   label: string;
   onStart?: (item: number) => void;
@@ -172,7 +177,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
     if (asked && asked.pane_id && asked.ask.kind === "session") return { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } };
     return asked && { ...asked, ...askedOnDevice(deskAskItem(asked.id), desk.items, row) };
   }, [held?.question, desk.items, row]);
-  const tray = useThreadTray({ question, folds: held?.question_folds ?? false, held: held?.held_question ?? null, head: trayHead, items: desk.items, more: olderMore, earlier, work, onSessionAsk: (pane) => openFoldedSession(pane, question?.device_id, question?.ask.kind === "session" ? question.ask.name : ""), onMission: openMission, onOpen: nothing, face: ROW_FACE });
+  const tray = useThreadTray({ question: main ? null : question, folds: held?.question_folds ?? false, held: main ? null : (held?.held_question ?? null), head: trayHead, items: desk.items, more: olderMore, earlier, work, onSessionAsk: (pane) => openFoldedSession(pane, question?.device_id, question?.ask.kind === "session" ? question.ask.name : ""), onMission: openMission, onOpen: nothing, face: ROW_FACE });
   // `답하기` quotes the question in the box, whose next message answers it; one put away is answered no more.
   const askFolds = usePhone((s) => s.askFolds);
   const answered = usePhone((s) => s.botDrafts[key]?.quote?.asks ?? null);
@@ -204,6 +209,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
     if (!underReply?.size || thread === null) return lines;
     const drawn = [...underReply.values()].flat().map((row) => row.id);
     return {
+      ...(lines?.over ? { over: lines.over } : {}),
       under: (item) => {
         const own = lines?.under(item) ?? null;
         const opened = underReply.get(item);
@@ -257,7 +263,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
           <div data-phone-bot-page="ok">
             {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
             {lead}
-            <Messages bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={withLooks} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} />
+            <Messages bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={withLooks} asked={asked} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} />
             {foot}
             {voiceKey ? <TalkSpeakingTurn box={voiceKey} /> : null}
           </div>
@@ -265,7 +271,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       </div>
       {thread !== null ? <AskRefusal thread={thread} /> : null}
       <BotBoxComposer
-        tray={<ThreadAsks tucked={false} asks={tray.asks} onGo={tray.onGo} onSet={askFolds ? foldQuestion : undefined} onAnswer={lasting ? undefined : answerQuestion} answering={answered} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
+        tray={<ThreadAsks over={checks} tucked={false} asks={tray.asks} onGo={tray.onGo} onSet={askFolds ? foldQuestion : undefined} onAnswer={main ? undefined : answerQuestion} answering={answered} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
         box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
         context={contextShown(held?.context ?? null, lasting)} blocked={blocked} agents={agents} waiting={(held?.queued.length ?? 0) > 0} busy={answering}
         onStop={stops && turns && thread !== null ? () => stopBot(thread) : undefined} stopping={thread !== null && stopping}
@@ -310,7 +316,7 @@ function openMention(mention: DeskMention): void {
 }
 
 /** The messages, the desktop's `DeskChat` over the page the phone holds, the waiting ones under them. */
-function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, hold, goTo, onGoEnd }: { bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; lines?: MessageLines; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
+function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, asked, hold, goTo, onGoEnd }: { bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; lines?: MessageLines; asked?: ReadonlySet<number>; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
   const { t } = useInterfaceTranslation();
   const away = usePhone(outOfReach);
   const missions = usePhone((s) => s.missions);
@@ -387,7 +393,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   return (
     <>
       <ReplyChips.Provider value={PHONE_REPLY_CHIPS}>
-        <DeskChat size="phone" items={items} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} row={row} botWords={botWords} days={lasting} lines={lines} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
+        <DeskChat size="phone" items={items} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} row={row} botWords={botWords} days={lasting} lines={lines} asked={asked} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
       </ReplyChips.Provider>
       {missions?.filter((one) => one.status === "merge_wait" && one.conductor.thread?.thread === thread).map((one) => (
         <div key={one.id} className="px-lg pb-sm">
