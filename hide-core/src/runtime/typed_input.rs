@@ -1129,6 +1129,7 @@ pub(crate) mod tests {
                     task: None,
                     brief: Some(brief.into()),
                     beside: false,
+                    group: None,
                     mission: None,
                     plan_node: None,
                     plan: None,

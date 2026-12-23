@@ -2535,3 +2535,149 @@ fn a_created_tab_the_session_listed_before_its_answer_is_the_visible_tab_at_the_
         assert_eq!(layout(&runtime).active(), Some("w-order:t2"), "{which}");
     }
 }
+
+/// A spawn that names a group (`hide agent spawn --group`, with-hide/hide#4265)
+/// puts the tab it opened in the operator's group of that name, made when
+/// missing, whether the tab is listed before or after the spawn names it;
+/// the group in front stays, and a later move of the operator's stands.
+#[test]
+fn a_spawned_tab_goes_in_the_group_it_names_and_the_front_group_stays() {
+    let (runtime, _) = tab_order_runtime("/agent-groups");
+    let checkout = "/agent-groups";
+    let mut runtime = with_new_views(runtime, "agent-groups");
+    ingest(&mut runtime, &["w-order:t1"]);
+    let node = crate::node::TEST_NODE;
+    let group_of = |runtime: &Runtime, tab: &str| {
+        let view = runtime
+            .workspace_views
+            .as_ref()
+            .unwrap()
+            .views
+            .get(node, checkout)
+            .unwrap();
+        let id = view.agent_tab_group(tab).expect("the tab is placed")?;
+        view.agent_groups
+            .items
+            .iter()
+            .find(|group| group.id == id)
+            .map(|group| group.name.clone())
+    };
+    let front = |runtime: &Runtime| {
+        runtime
+            .workspace_views
+            .as_ref()
+            .unwrap()
+            .views
+            .get(node, checkout)
+            .unwrap()
+            .agent_groups
+            .selected
+            .clone()
+    };
+    let before = front(&runtime);
+
+    // Named before the engine lists the tab: it lands in the group, made now.
+    runtime
+        .place_spawned_tab_in_group(node, checkout, "w-order:t2", "commander")
+        .unwrap();
+    ingest(&mut runtime, &["w-order:t1", "w-order:t2"]);
+    assert_eq!(group_of(&runtime, "w-order:t2"), Some("commander".into()));
+    assert_eq!(group_of(&runtime, "w-order:t1"), None);
+    assert_eq!(front(&runtime), before, "the group in front stays");
+
+    // Listed already: it moves at once, into the same group, not a second one.
+    ingest(&mut runtime, &["w-order:t1", "w-order:t2", "w-order:t3"]);
+    assert_eq!(group_of(&runtime, "w-order:t3"), None);
+    runtime
+        .place_spawned_tab_in_group(node, checkout, "w-order:t3", " commander ")
+        .unwrap();
+    assert_eq!(group_of(&runtime, "w-order:t3"), Some("commander".into()));
+    let view = runtime
+        .workspace_views
+        .as_ref()
+        .unwrap()
+        .views
+        .get(node, checkout)
+        .unwrap();
+    assert_eq!(view.agent_groups.items.len(), 1);
+    assert_eq!(front(&runtime), before);
+
+    // The operator moves it out; the next listing leaves it where they put it.
+    runtime
+        .workspace_views
+        .as_mut()
+        .unwrap()
+        .views
+        .entry(node, checkout)
+        .move_agent_to_group("w-order:t2", None, 1)
+        .unwrap();
+    ingest(&mut runtime, &["w-order:t1", "w-order:t2", "w-order:t3"]);
+    assert_eq!(group_of(&runtime, "w-order:t2"), None);
+
+    // A name no group can take is refused, and nothing is made.
+    assert!(
+        runtime
+            .place_spawned_tab_in_group(node, checkout, "w-order:t1", "two\nlines")
+            .is_err()
+    );
+    assert_eq!(group_of(&runtime, "w-order:t1"), None);
+}
+
+/// With the named group on screen, a spawned tab joins it behind the tab
+/// the group shows, whether it was listed before the spawn named the group
+/// or after: nobody asked to see it (with-hide/hide#4265).
+#[test]
+fn a_spawned_tab_joins_its_group_behind_the_tab_the_group_shows() {
+    let (runtime, _) = tab_order_runtime("/agent-groups");
+    let mut runtime = with_new_views(runtime, "agent-groups");
+    let checkout = "/agent-groups";
+    let node = crate::node::TEST_NODE;
+    ingest(&mut runtime, &["w-order:t1", "w-order:t2"]);
+    let view = runtime
+        .workspace_views
+        .as_mut()
+        .unwrap()
+        .views
+        .entry(node, checkout);
+    let group = view.create_agent_group("commander").unwrap();
+    view.move_agent_to_group("w-order:t1", Some(&group), 1)
+        .unwrap();
+    let shown = |runtime: &Runtime| {
+        let view = runtime
+            .workspace_views
+            .as_ref()
+            .unwrap()
+            .views
+            .get(node, checkout)
+            .unwrap();
+        let layout = view.group_layout(Some(&group)).unwrap();
+        (
+            view.agent_groups.selected.clone(),
+            layout.active().map(str::to_owned),
+            layout.tree.displays().count(),
+        )
+    };
+    assert_eq!(
+        shown(&runtime),
+        (Some(group.clone()), Some("w-order:t1".into()), 1)
+    );
+
+    // Listed already.
+    runtime
+        .place_spawned_tab_in_group(node, checkout, "w-order:t2", "commander")
+        .unwrap();
+    assert_eq!(
+        shown(&runtime),
+        (Some(group.clone()), Some("w-order:t1".into()), 2)
+    );
+
+    // Listed after.
+    runtime
+        .place_spawned_tab_in_group(node, checkout, "w-order:t3", "commander")
+        .unwrap();
+    ingest(&mut runtime, &["w-order:t1", "w-order:t2", "w-order:t3"]);
+    assert_eq!(
+        shown(&runtime),
+        (Some(group.clone()), Some("w-order:t1".into()), 3)
+    );
+}

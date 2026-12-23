@@ -604,6 +604,7 @@ impl Spawner {
                 task: None,
                 brief: None,
                 beside: false,
+                group: None,
                 profile: None,
             },
         )
@@ -633,6 +634,7 @@ impl Spawner {
                 task: None,
                 brief: Some(brief.into()),
                 beside: false,
+                group: None,
                 profile: None,
             },
         )
@@ -745,6 +747,7 @@ fn desk_command(machine: &str, intent: &str) -> crate::delivery::Command {
             task: None,
             brief: None,
             beside: false,
+            group: None,
             profile: None,
         },
     }
@@ -1722,6 +1725,7 @@ fn a_spawn_whose_agent_never_takes_input_answers_within_its_answer_time() {
             task: None,
             brief: Some("fix it".into()),
             beside: false,
+            group: None,
             profile: None,
         },
     );
@@ -2203,6 +2207,7 @@ fn a_spawn_by_a_device_caller_is_refused_before_anything_is_made() {
                 task: None,
                 brief: None,
                 beside: false,
+                group: None,
                 profile: None,
             },
         )
@@ -3405,6 +3410,7 @@ impl DeviceCaller {
                 task: None,
                 brief: Some(brief.into()),
                 beside: false,
+                group: None,
                 profile: None,
             },
         )

@@ -83,6 +83,7 @@ impl Placement {
                     task: None,
                     brief: None,
                     beside: false,
+                    group: None,
                     profile: None,
                 },
             },

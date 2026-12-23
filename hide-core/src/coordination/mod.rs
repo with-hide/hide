@@ -339,6 +339,13 @@ pub enum Command {
         /// on the caller's own device. Part of the intent like `brief`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         beside: bool,
+        /// The operator's sidebar group, by its name, the child's tab is put
+        /// in when the spawn opens it (`hide agent spawn --group`,
+        /// with-hide/hide#4265): the group of that name in the child's
+        /// checkout, made when missing, without changing the group in front.
+        /// Only a tab of its own takes it, so never with `beside`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
         /// The mission this spawn starts a worker of, and its cap (PRD
         /// software-factory-conductor D-45). Only the core sets it, from the
         /// caller's mission; no command names it.
@@ -4542,6 +4549,7 @@ mod tests {
             task: None,
             brief: None,
             beside: false,
+            group: None,
             profile: None,
         }
     }

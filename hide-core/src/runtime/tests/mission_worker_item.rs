@@ -147,6 +147,7 @@ fn reviewer(profile: Option<&str>) -> Command {
             plan_node: None,
             plan: None,
             beside: true,
+            group: None,
             profile: profile.map(str::to_owned),
         },
     }
@@ -1048,6 +1049,7 @@ fn a_node_worker_starts_at_its_local_only_destination_in_any_spelling_of_the_pro
             plan_node: None,
             plan: None,
             beside: false,
+            group: None,
             profile: None,
         },
     };

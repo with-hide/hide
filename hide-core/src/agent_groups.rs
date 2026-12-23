@@ -71,6 +71,22 @@ pub fn ungrouped_snapshot(tabs: Vec<String>) -> crate::model::AgentGroupSnapshot
     }
 }
 
+/// `name` as a group is named: trimmed, 1 to 80 characters, with no line
+/// break or control character.
+pub(crate) fn group_name_text(name: &str) -> Result<String, GroupError> {
+    if name
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(GroupError::InvalidName);
+    }
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err(GroupError::InvalidName);
+    }
+    Ok(name.to_owned())
+}
+
 /// What a reserved group is kept for.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -309,16 +325,7 @@ impl WorkspaceView {
     /// A valid name, unique among the operator's own groups: a bot's group
     /// never clashes with theirs, nor with another bot's of the same name.
     fn group_name(&self, name: &str, excluding: Option<&str>) -> Result<String, GroupError> {
-        if name
-            .chars()
-            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-        {
-            return Err(GroupError::InvalidName);
-        }
-        let name = name.trim();
-        if name.is_empty() || name.chars().count() > 80 {
-            return Err(GroupError::InvalidName);
-        }
+        let name = group_name_text(name)?;
         if self
             .agent_groups
             .items
@@ -327,12 +334,32 @@ impl WorkspaceView {
         {
             return Err(GroupError::DuplicateName);
         }
-        Ok(name.to_owned())
+        Ok(name)
     }
 
     pub fn create_agent_group(&mut self, name: &str) -> Result<String, GroupError> {
         let name = self.group_name(name, None)?;
         self.push_agent_group(name, None, None)
+    }
+
+    /// The operator's own group named `name`, made when missing, without
+    /// changing the group in front: where a spawn that names a group puts
+    /// its tab (`hide agent spawn --group`). A bot's group is never matched,
+    /// whatever it is named.
+    pub fn ensure_own_group(&mut self, name: &str) -> Result<String, GroupError> {
+        let name = group_name_text(name)?;
+        if let Some(group) = self
+            .agent_groups
+            .items
+            .iter()
+            .find(|g| g.role.is_none() && g.name == name)
+        {
+            return Ok(group.id.clone());
+        }
+        let selected = self.agent_groups.selected.clone();
+        let id = self.push_agent_group(name, None, None)?;
+        self.agent_groups.selected = selected;
+        Ok(id)
     }
 
     /// Bot `bot`'s group, by the bot's id whatever it is named now.

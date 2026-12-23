@@ -65,7 +65,7 @@ hide agent end <id> [--actor <id>] [--keep-pane]
 ```
 
 - Delegate work you will supervise with `hide agent spawn --parent here …`: it records that you answer for the child and starts an automatic watch on it. Hand independent work the operator will handle to `hide agent spawn …` without `--parent`: it becomes an operator-owned root with no automatic watch. Both record you as origin and leave the operator's screen and keyboard focus unchanged.
-- Without `--beside`, `hide agent spawn` opens the agent in a tab of its own. `hide agent spawn --beside …` starts it in a pane beside yours, in your own checkout only; it is the operator's to watch, so it takes no `--parent`.
+- Without `--beside`, `hide agent spawn` opens the agent in a tab of its own. `hide agent spawn --beside …` starts it in a pane beside yours, in your own checkout only; it is the operator's to watch, so it takes no `--parent`. `hide agent spawn --group <name> …` puts its tab in the sidebar group of that name, made when missing.
 - Never start an agent with `hide pane open` or by typing its program into a pane: that agent has no parent, letters or watch.
 - From the machine that runs Hide, start the agent on a connected device by adding `--device <device id>` (the `device_id` `hide checkout show` shows, and `hide agent list` shows for agents there); `--repo` and `--path` are then that device's paths. An agent on a device cannot use `--device`: it is refused with `device_not_permitted`.
 - Give `--repo <path>` alone for an existing plain folder on the target computer, or omit it for your own plain folder.

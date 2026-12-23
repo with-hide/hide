@@ -1481,6 +1481,11 @@ pub const COMMANDS: &[Spec] = &[
             optional("--parent", Text),
             optional("--device", Text),
             switch("--beside"),
+            // A group holds the operator's own tabs; a spawn beside its
+            // caller opens in the caller's tab (`group_with_beside`), and a
+            // supervised child's is drawn under its parent's
+            // (`group_with_parent`).
+            cleared("--group", Text, &["--beside", "--parent"]),
             required("--name", Text),
             // One of the two: a plan step's intent is the core's to make.
             cleared("--intent", Text, &["--plan-node"]),
@@ -1565,6 +1570,9 @@ pub const COMMANDS: &[Spec] = &[
             "beside_tab_busy",
             "beside_with_parent",
             "beside_pane_unavailable",
+            "group_with_beside",
+            "group_with_parent",
+            "invalid_group_name",
             "plan_missing",
             "plan_node_unknown",
             "plan_node_finished",

@@ -2028,6 +2028,7 @@ impl Runtime {
                 target: Some(automation.id.clone()),
             }),
             beside: false,
+            group: None,
             profile: agent.profile.clone(),
         };
         let worktree = folder.worktree.then_some(branch).flatten();
@@ -2945,6 +2946,7 @@ impl Runtime {
                 target: Some(automation.id.clone()),
             }),
             beside: false,
+            group: None,
             profile: agent.profile.clone(),
         })
     }
