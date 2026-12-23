@@ -83,7 +83,7 @@ The plan has no way for a pull request to ask for lanes by name, since every lan
 - `prepared tests` runs the ignored tests that start panes in the built pane holder with its pinned ConPTY runtime, and the one that asks the runner's own OpenSSH, one at a time, with the holder and `hide` the archive holds.
 - `web unit` runs the web and desktop unit suites in two shards.
 
-Until 2026-12-23 one job built the tests and then ran 48 `nextest` calls in a row, each naming the tests that may run, so a new test ran on Linux alone unless its author also named it there: 1,671 of about 12,600 tests ran on Windows, in 25 minutes.
+Until 2026-12-23 one job built the tests and then ran 49 `nextest` calls in a row, each naming the tests that may run, so a new test ran on Linux alone unless its author also named it there: 1,671 of about 12,600 tests ran on Windows, in 25 minutes.
 All 1,671 run in the new layout, among 7,876, and none failed (run 51207341036).
 With four shards that run took 18.0 minutes, a 10.6-minute build on a slow runner and a 7.4-minute shard, so there are five.
 The lane now names only what it leaves out:
