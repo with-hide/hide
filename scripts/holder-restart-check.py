@@ -28,6 +28,12 @@ answered by the agent journey's fake model with no key. For each agent:
    Codex 0.174 and later read such an Enter as a line break of a paste
    (with-hide/hide#3899).
 
+A Hide Bot works beside each pane, a stand-in agent in a room of the same
+holder program (docs/adr/0073), which says a number every moment: the node
+that starts next takes it over, the same processes, reads every number it
+said while no node was there, and at the end its reply is whole, once, for
+the one prompt it was given.
+
 Nothing waits a fixed time: each step waits for the fake model's log, the
 holder's read or a frame. A cell that cannot run fails; the report names each
 agent's system, CLI version, pin, result and reason, and the lane fails
@@ -132,6 +138,93 @@ ECHO = "Reply"
 
 class Failed(Exception):
     pass
+
+
+# The bot's agent: ACP over its standard streams. Given a prompt it says the
+# next number every 20 ms until the lane's file lets it end, and notes each
+# prompt beside itself.
+BOT = """\
+import json, sys, time
+from pathlib import Path
+here = Path(__file__).parent
+sys.stdout.reconfigure(encoding="utf-8", newline="\\n")
+def send(message):
+    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+def says(text):
+    send({"method": "session/update", "params": {"sessionId": "s1", "update": {
+        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+for line in sys.stdin:
+    message = json.loads(line)
+    result = {}
+    if message.get("method") == "initialize":
+        result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
+    elif message.get("method") == "session/new":
+        result = {"sessionId": "s1"}
+    elif message.get("method") == "session/prompt":
+        with open(here / "prompts", "a") as prompts:
+            prompts.write("one\\n")
+        count = 0
+        while not (here / "finish").exists():
+            says(f"{count} ")
+            count += 1
+            time.sleep(0.02)
+        says("end")
+        result = {"stopReason": "end_turn"}
+    if "id" in message:
+        send({"id": message["id"], "result": result})
+"""
+
+
+class Bot:
+    """A Hide Bot at work, which the cell's nodes hold one after another."""
+
+    def __init__(self, root, node, owned):
+        self.folder = root / "bot"
+        self.folder.mkdir()
+        agent = self.folder / "agent.py"
+        agent.write_text(BOT, encoding="utf-8")
+        told = node.ask("bot_start", program=[sys.executable, str(agent)], cwd=str(self.folder))
+        self.runs = {part: told[part] for part in ("holder", "program")}
+        for part in self.runs.values():
+            owned.adopt(part["pid"], part["started"])
+        self.heard = 0
+
+    def over(self, node):
+        """The next node takes the bot over: how many numbers it had said."""
+        told = node.ask("bot_over")
+        runs = {part: told[part] for part in ("holder", "program")}
+        if runs != self.runs:
+            raise Failed(f"the bot's room moved: {self.runs} -> {runs}")
+        for part in runs.values():
+            if not holder_owned.runs(part["pid"], part["started"]):
+                raise Failed(f"the bot's process {part['pid']} ended across the restart")
+        heard = self.numbers(told["said"].split())
+        if heard <= self.heard:
+            raise Failed(f"the bot said {heard} numbers, and {self.heard} before the restart")
+        self.heard = heard
+        return heard
+
+    def end(self, node):
+        """Lets the turn end: its whole reply came once, for one prompt, and the room ends with it."""
+        (self.folder / "finish").touch()
+        told = node.ask("bot_reply", timeout_ms=30_000)
+        *numbers, last = told["said"].split()
+        count = self.numbers(numbers)
+        given = (self.folder / "prompts").read_text().split()
+        if last != "end" or count < self.heard or told["prompts"] != 1 or len(given) != 1:
+            raise Failed(f"the bot's reply is not whole: {count} numbers of {self.heard} and then {last!r}, "
+                         f"{told['prompts']} prompts in the room and {len(given)} at the agent")
+        if node.ask("bot_end")["rooms"]:
+            raise Failed("the bot's room is still there after its end")
+        return count
+
+    @staticmethod
+    def numbers(said):
+        """How many numbers `said` counts up, none missing and none twice."""
+        if said != [str(number) for number in range(len(said))]:
+            wrong = next(at for at, number in enumerate(said) if number != str(at))
+            raise Failed(f"the bot's reply lost or repeated a part: {said[max(0, wrong - 2):wrong + 3]} at {wrong}")
+        return len(said)
 
 
 class Node:
@@ -441,6 +534,7 @@ def cell(row, binaries, run):
         wait_turn(log, first, FIRST_TURN, node, pane)
         node.ask("wait_text", pane=pane, text=first, absent=ECHO, lines=ROWS, timeout_ms=TURN * 1000)
         record["first_turn_seconds"] = round(time.monotonic() - started, 1)
+        bot = Bot(root, node, owned)
         for attempt in range(1, SCREEN_TRIES + 1):
             record.setdefault("quiet_before_kill", []).append(
                 node.ask("wait_quiet", pane=pane, quiet_ms=QUIET_MS, timeout_ms=30_000)["quiet"])
@@ -449,6 +543,7 @@ def cell(row, binaries, run):
             killed = time.monotonic()
             node = Node(binaries / exe("holder_node"), runtime.home, runtime.state,
                         run / f"node-{row['id']}.log", owned)
+            record.setdefault("bot_heard", []).append(bot.over(node))
             # A node finds its holders running and attaches a pane only when
             # its screen is asked for, as the core asks for the panes it shows.
             node.ask("attach", pane=pane, rows=ROWS, cols=COLS)
@@ -489,8 +584,10 @@ def cell(row, binaries, run):
         node.ask("wait_text", pane=pane, text=second, absent=ECHO, lines=ROWS, timeout_ms=TURN * 1000)
         record["second_turn_seconds"] = round(time.monotonic() - typed, 1)
         record["states"] = node.ask("states", pane=pane)["states"]
+        record["bot_said"] = bot.end(node)
         record["result"] = PASS
-        record["reason"] = "the CLI kept its processes, the screen and its second turn across a node restart"
+        record["reason"] = ("the CLI kept its processes, the screen and its second turn across a node restart, "
+                            "and the bot beside it its turn")
     except (Failed, OSError, subprocess.SubprocessError, ValueError) as error:
         record["reason"] = str(error)
     finally:

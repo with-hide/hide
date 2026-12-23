@@ -24,13 +24,16 @@
 //! measurements: on a raw terminal it writes each byte it reads to `<log>`
 //! and draws it on the first row (`echo.rs`). `rules` gives a pane an agent
 //! definition's built-in screen rules and `facts` and `wait_screen` read
-//! what its holder reported (`facts.rs`).
+//! what its holder reported (`facts.rs`). `bot_start`, `bot_over`,
+//! `bot_reply` and `bot_end` keep a Hide Bot at work beside the panes
+//! (`bot.rs`).
 
 #![allow(
     clippy::disallowed_macros,
     reason = "an example's job is printing to a terminal"
 )]
 
+mod bot;
 mod echo;
 mod facts;
 mod perf;
@@ -118,6 +121,7 @@ pub struct Node {
     pub facts: Arc<facts::Facts>,
     pub state: PathBuf,
     owner: hide_kit::panes::Owner,
+    bots: bot::Bots,
 }
 
 impl Node {
@@ -165,6 +169,7 @@ fn node(options: &Options) -> Result<(), String> {
         facts,
         state: options.state.clone(),
         owner,
+        bots: bot::Bots::open(options)?,
     };
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -356,6 +361,7 @@ fn answer(node: &Node, request: &Value) -> Result<Option<Value>, String> {
                 .map_err(|why| format!("{why:?}"))?;
             json!({"record": ended})
         }
+        bot if bot.starts_with("bot_") => node.bots.answer(bot, request)?,
         _ => perf::answer(node, &op, request)?,
     };
     Ok(Some(value))
