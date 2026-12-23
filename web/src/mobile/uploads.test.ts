@@ -226,6 +226,11 @@ it("reads the quoted paths in front of an operator's message as its files and th
     paths: ["C:\\Users\\me\\화면 1.png", "C:\\a\\it's $5.png", "C:/a/b.png"],
     words: "봐 줘",
   });
+  // A share's path in either separator, and one a record from before holds doubled.
+  expect(attachedOf(`"\\\\server\\share\\a b.png" '\\\\server\\c$\\a.png' '//wsl$/Ubuntu/a.png' "\\\\\\\\server\\\\share\\\\a.png" 봐 줘`)).toEqual({
+    paths: ["\\\\server\\share\\a b.png", "\\\\server\\c$\\a.png", "//wsl$/Ubuntu/a.png", "\\\\server\\share\\a.png"],
+    words: "봐 줘",
+  });
   expect(attachedOf("'quoted' 그대로")).toEqual({ paths: [], words: "'quoted' 그대로" });
   expect(attachedOf('"not a path" 그대로')).toEqual({ paths: [], words: '"not a path" 그대로' });
 });
