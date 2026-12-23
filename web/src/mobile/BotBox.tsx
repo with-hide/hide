@@ -55,6 +55,8 @@ export function botRefusalText(code: string, agent: string | null, t: T): string
       return t("mobile.input.stopUnsent");
     case "files_changed":
       return t("mobile.bots.refusal.filesChanged");
+    case "attachment_lost":
+      return t("mobile.input.attachmentLost");
     case "gone":
     case "thread_not_found":
     case "desk_bot_unknown":
