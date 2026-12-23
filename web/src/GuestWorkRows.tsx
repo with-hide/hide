@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties } from "react";
+import { Fragment, useMemo, type CSSProperties } from "react";
 import type { Actions } from "./actions";
 import { DeviceChip } from "./components/device-chip";
 import { FoldRow } from "./components/fold-row";
@@ -9,7 +9,7 @@ import { QUIET_LINE_TONE, TOLD_LINE_TONE, detailLine, lineText, taskLineTone, tu
 import { lineKindWord } from "./agentNotices";
 import type { AgentStatusCode, PeerWorkRow, RowMark } from "./snapshot";
 import { Elapsed } from "./components/elapsed";
-import { RowPlace, SessionRowBody } from "./components/session-row";
+import { RowDevice, RowPlace, SessionRowBody } from "./components/session-row";
 import { GuestMark, useGuestPanes } from "./GuestPaneScreen";
 import { AutomationMark } from "./components/automation-mark";
 import { KindIcon } from "./components/kind-mark";
@@ -18,7 +18,7 @@ import { MissionAskLine } from "./components/sidebar-mission-row";
 import { AskLine } from "./components/agent-tree";
 import { missionAskMore, missionAskText } from "./missionList";
 import { missionAsks } from "./missions";
-import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerEntries, peerReasonKey, withoutToldShapes, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerEntry, type PeerLine, type PeerRow } from "./guestWork";
+import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerMachines, peerOrder, peerReasonKey, withoutToldShapes, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerEntry, type PeerLine, type PeerMachine, type PeerRow } from "./guestWork";
 import { OWN_LINE_KINDS, type OwnLine } from "./remoteView";
 import { previewText } from "./deskThreads";
 import { LookLine } from "./automationMarks";
@@ -187,23 +187,24 @@ export function GuestMachineGroups({ actions, projects, columns }: { actions: Ac
  * screen shows this computer's work and nobody else's.
  */
 export function usePeerRows(group: "needs_you" | "done"): PeerRow[] {
-  const entries = usePeerEntries(group);
-  return useMemo(() => entries.filter((entry): entry is PeerRow => "row" in entry), [entries]);
+  const machines = usePeerMachines(group);
+  return useMemo(() => machines.flatMap(({ rows }) => rows), [machines]);
 }
 
 /**
- * A connected machine's own rows and lines in `group` (`peerEntries`), on this
- * computer's own window only: what a list draws, and so what its head counts.
+ * Each connected machine's own rows and lines in `group` with how many it
+ * counts there (`peerMachines`), on this computer's own window only: what a
+ * list draws, and what its head counts (`peerCount`).
  */
-export function usePeerEntries(group: "needs_you" | "done"): PeerEntry[] {
+export function usePeerMachines(group: "needs_you" | "done"): PeerMachine[] {
   const own = useShellStore((s) => ownWindow(s.pairing));
   const work = useShellStore((s) => s.rest?.navigator?.peer_work);
   const peers = useShellStore((s) => s.rest?.navigator?.peers);
   const notices = useShellStore((s) => s.rest?.navigator?.notices);
-  return useMemo(() => (own ? peerEntries(useShellStore.getState().rest, group) : NO_PEER_ENTRIES), [own, work, peers, notices, group]);
+  return useMemo(() => (own ? peerMachines(useShellStore.getState().rest, group) : NO_PEERS), [own, work, peers, notices, group]);
 }
 
-const NO_PEER_ENTRIES: PeerEntry[] = [];
+const NO_PEERS: PeerMachine[] = [];
 
 /**
  * The line another machine told, when it has the words and the mode a line has here; a line of a shape this build does not
@@ -301,7 +302,7 @@ function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions:
           foot={<>
             {line.place ? <RowPlace data-peer-place={line.place}>{line.place}</RowPlace> : null}
             {line.run ? <span aria-hidden="true" className="flex min-w-0 shrink"><LookLine run={line.run} /></span> : null}
-            <span aria-hidden="true" className="flex min-w-0 max-w-2/5 shrink-0"><DeviceChip label={machine} className="max-w-full" /></span>
+            <RowDevice label={machine} aria-hidden="true" />
           </>}
         />
       </RowButton>
@@ -311,8 +312,9 @@ function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions:
 
 /**
  * Another machine's own Needs You or Done rows (D-50, B49), after this
- * computer's, one machine's rows together in the order the machines told
- * them. Each row is drawn as this computer's own are: the status mark and the
+ * computer's, one machine's rows together in the order its own list of that
+ * name stands them (`peerOrder`), then `More N` for the ones it counts past
+ * those it told, whose press opens that machine's screen. Each row is drawn as this computer's own are: the status mark and the
  * agent's logo as the logo view mode says, the title and the time since it
  * changed, then why it waits on its second line, and where it runs and the
  * machine's chip, the one another device's row in 내 차례 wears (operator
@@ -330,9 +332,11 @@ export function PeerWorkRows({ group, list, actions, treeIndent = false }: {
   /** Leave the tree chevron's room, so the rows line up under a list whose rows have one. */
   treeIndent?: boolean;
 }) {
-  const entries = usePeerEntries(group);
-  return (
-    <>
+  const { t } = useInterfaceTranslation();
+  const machines = usePeerMachines(group);
+  const stood = useMemo(() => machines.map((machine) => ({ ...machine, entries: peerOrder(machine, group, list) })), [machines, group, list]);
+  return stood.map(({ deviceId, machine, entries, count }) => (
+    <Fragment key={deviceId}>
       {entries.map((entry) => {
         const key = "row" in entry ? `${entry.deviceId}:${entry.row.id}` : `${entry.deviceId}:${entry.line.kind}:${entry.line.id}`;
         const draw = (one: PeerEntry) => ("row" in one
@@ -342,8 +346,21 @@ export function PeerWorkRows({ group, list, actions, treeIndent = false }: {
         // build cannot draw is recorded once and the entry is drawn as from a build that told none (`withoutToldShapes`).
         return <RenderBoundary key={key} region="peer_row" fallback={draw(withoutToldShapes(entry))}>{draw(entry)}</RenderBoundary>;
       })}
-    </>
-  );
+      {count > entries.length ? (
+        <li data-peer-machine={deviceId}>
+          <FoldRow
+            label={t("sidebar.raisedMore")}
+            count={count - entries.length}
+            expanded={null}
+            badge={<DeviceChip label={machine} />}
+            inset={treeIndent ? "calc(var(--size-lineage-chevron) + var(--spacing-xs))" : undefined}
+            onToggle={() => actions.focusDevice(deviceId)}
+            data-peer-more={deviceId}
+          />
+        </li>
+      ) : null}
+    </Fragment>
+  ));
 }
 
 /** One of another machine's agent rows, as `PeerWorkRows` draws it. */
@@ -382,7 +399,7 @@ function PeerAgentRow({ entry, group, list, actions, treeIndent }: { entry: Peer
                   : reason ? <span aria-hidden="true" className={cn("min-w-0 truncate", tone)} data-peer-reason="true" data-peer-line-mode={said?.mode}>{reason}</span> : null}
                 foot={<>
                   {row.place ? <RowPlace>{row.place}</RowPlace> : null}
-                  <span aria-hidden="true" className="flex min-w-0 max-w-2/5 shrink-0"><DeviceChip label={machine} className="max-w-full" /></span>
+                  <RowDevice label={machine} aria-hidden="true" />
                 </>}
               />
             </RowButton>

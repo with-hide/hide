@@ -11,6 +11,8 @@ export const PROJECT_COLUMN = "var(--spacing-sm)";
  * of another machine's work): its label and count, the marks of what it
  * holds, and its chevron in the fold slot at the row's end. It is `current`
  * while it hides what the center shows, and carries the selection for it.
+ * `expanded` null is a count of rows another screen has, whose press goes there
+ * (`More N` of another computer's list).
  */
 export function FoldRow({
   label,
@@ -25,7 +27,7 @@ export function FoldRow({
 }: {
   label: string;
   count: number;
-  expanded: boolean;
+  expanded: boolean | null;
   current?: boolean;
   /** The marks of what the fold holds (a `StatusBadge`), so a demand inside a fold is seen without opening it. */
   badge?: ReactNode;
@@ -38,7 +40,7 @@ export function FoldRow({
   const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   return (
     <RowButton
-      aria-expanded={expanded}
+      aria-expanded={expanded ?? undefined}
       aria-current={current ? "true" : undefined}
       className={cn("min-h-(--size-control-lg) gap-sm rounded-sm py-0 text-caption hover:text-foreground", current ? "bg-secondary text-foreground hover:bg-secondary" : "text-muted-foreground")}
       style={{ paddingLeft: inset }}

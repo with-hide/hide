@@ -607,9 +607,10 @@ it("counts a connected machine's Needs You rows in the group's head and says why
     { id: "w1:p2", group: "needs_you", title: "Ship docs", agent_kind: "codex", mark: "turn", status_code: "question", changed_at_unix_ms: 1 },
     { id: "w1:p3", group: "done", title: "Old work", agent_kind: "claude", mark: "unread", status_code: "done", changed_at_unix_ms: 1 },
   ];
-  const rest = { ...base, navigator: { ...base.navigator, peers: [{ key: KEY, device_id: "mini", name: "Mac-mini", connected: true }], peer_work: [{ device_id: "mini", key: KEY, needs_you: 2, done: 1, rows: told }] } } as unknown as SnapshotRest;
+  const rest = { ...base, navigator: { ...base.navigator, peers: [{ key: KEY, device_id: "mini", name: "Mac-mini", connected: true }], peer_work: [{ device_id: "mini", key: KEY, needs_you: 9, done: 1, rows: told }] } } as unknown as SnapshotRest;
   const { container } = await render(rest, agents);
-  expect(container.querySelector('[data-task-group-head="needs_you"]')?.textContent).toBe("내 차례3");
+  // The number is the one that machine counted, past the rows it told.
+  expect(container.querySelector('[data-task-group-head="needs_you"]')?.textContent).toBe("내 차례10");
   expect(container.querySelector("[data-peer-row='mini:w1:p1'] [data-peer-elapsed]")).not.toBeNull();
   expect(container.querySelector("[data-peer-row='mini:w1:p1']")?.textContent).toContain("권한 요청에서 멈춤");
   expect(container.querySelector("[data-peer-row='mini:w1:p2']")?.textContent).toContain("답을 기다림");

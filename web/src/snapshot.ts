@@ -3374,6 +3374,10 @@ export type PeerWorkRow = {
   detail?: string | null;
   read?: boolean;
   changed_at_unix_ms?: number | null;
+  /** When its ask began, which its machine's own lists stand its own lines by; absent from a build before it. */
+  request_since_unix_ms?: number;
+  /** Where its task stands in that machine's 태스크 list, as one key that sorts as text (`tasks::Standing::key`); absent from a build before it. */
+  standing?: string;
   /**
    * Its second line as that machine's phones receive it, and what else the shared row rules read to word it (`detailLine`,
    * `lineText`); absent from a build before them, which is worded by `detail` and its status as before (mission-135 peer).

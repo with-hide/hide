@@ -3,7 +3,8 @@
 // core would publish beside them, from the scene's own sections. A mission
 // stands in 내 차례 while something of it waits on the operator as the map
 // draws it (`turnItems`), and a Hide Bot thread's lines are the core's
-// (`thread_items` and the scope's `desk_asks`), none while Hide Bot is off.
+// (`thread_items` and the scope's `desk_asks`), none while Hide Bot is off;
+// a paired machine's lines stand in the group it told each in.
 // Dev-only, as the gallery is.
 
 import { awaitsOperator, missionOpen, turnItems } from "../missions";
@@ -19,14 +20,19 @@ export function galleryNotices(state: Seeded): Notice[] {
     if (!turnItems(mission, () => null).some(awaitsOperator)) return [];
     return [noticeItem(missionOpen(mission) ? "mission_ask" : "finished_mission_ask", { kind: "mission", device: mission.device_id, id: mission.id }, "needs_you")];
   });
+  const told = (state.rest?.navigator?.peer_work ?? []).flatMap((work) => [
+    ...(work.lines ?? []).map((line) => noticeItem("peer_own_line", { kind: "peer_line", device: work.device_id, line: line.kind, id: line.id }, "needs_you")),
+    ...(work.done_lines ?? []).map((line) => noticeItem("peer_done_line", { kind: "peer_line", device: work.device_id, line: line.kind, id: line.id }, "done")),
+  ]);
   const section = state.deskThreads;
-  if (!section || state.desk?.settings.enabled !== true) return missions;
+  if (!section || state.desk?.settings.enabled !== true) return [...missions, ...told];
   const device = state.rest?.navigator?.devices?.find((one) => one.kind === "local")?.id ?? "local";
   const rows = [...section.rows, ...section.live_rows];
   const botOf = (thread: number) => rows.find((row) => row.number === thread)?.bot;
   const place = (thread: number, bot?: string) => ({ kind: "bot" as const, device, bot: bot ?? botOf(thread), thread });
   return [
     ...missions,
+    ...told,
     ...section.asks.map((ask) => noticeItem(ask.screen ? "bot_thread_screen_asks" : "bot_thread_asks", place(ask.thread, ask.bot), "needs_you")),
     ...(section.reads ?? []).map((thread) => noticeItem("bot_thread_unread_reply", place(thread), "done")),
     ...(section.resting ?? []).map((ask) => noticeItem("bot_thread_read_question", place(ask.thread, ask.bot), "seen")),

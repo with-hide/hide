@@ -15,8 +15,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The most agent rows, and the most lines of a group, one machine tells; the counts
-/// say how many there are.
+/// The most agent rows, and the most lines of a group, one machine tells, the
+/// ones on top of its own lists; the counts say how many there are.
 pub const MAX_ROWS: usize = 64;
 
 const MAX_ID_BYTES: usize = 256;
@@ -38,7 +38,7 @@ pub const MAX_LINE_REPLY_BYTES: usize = 4 * 1024;
 /// The most bytes the missions of one list take together, which a sender
 /// keeps to so the list stays well within one message
 /// ([`crate::frame::MAX_MESSAGE`]); a line past it goes without its mission.
-pub const LINE_MISSIONS_BUDGET: usize = 256 * 1024;
+pub const LINE_MISSIONS_BUDGET: usize = 192 * 1024;
 
 /// The groups a machine tells of: the ones a person acts on.
 pub const GROUPS: [&str; 2] = ["needs_you", "done"];
@@ -72,6 +72,15 @@ pub struct WorkRow {
     pub read: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at_unix_ms: Option<u64>,
+    /// When its ask began, else when it last changed: the time its machine's
+    /// own lists stand its own lines among its rows by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_since_unix_ms: Option<u64>,
+    /// Where its task stands in its machine's 태스크 list, as one key that
+    /// sorts as text (`tasks::Standing::key`), as its phones receive it. Both
+    /// are absent from a build before them, whose rows keep the told order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<String>,
     /// The row's second line as its machine's phones receive it (the
     /// phone's row `line`: its text, mode, tone, pull request and subject),
     /// and with it the rest of what the shared row rules read to word it
@@ -170,7 +179,9 @@ pub struct WorkLine {
 
 /// What one machine tells: how many of its own top agent rows stand in
 /// Needs You and in Done and the first [`MAX_ROWS`] of them, and how many of
-/// its own lines stand in each and the first [`MAX_ROWS`] of those.
+/// its own lines stand in each and the newest [`MAX_ROWS`] of those, all in
+/// the order its own lists stand them. The reader stands the lines among the
+/// rows by the rule of those lists, which its own lists follow too.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Told {
     pub needs_you: u32,
@@ -229,6 +240,7 @@ pub fn valid(told: &Told) -> bool {
                     .as_ref()
                     .is_none_or(|ask| small_object(ask, MAX_ROW_LINE_BYTES))
                 && row.wait.as_deref().is_none_or(name)
+                && row.standing.as_deref().is_none_or(name)
         });
     let lines = |lines: &[WorkLine], count: u32| {
         let mut told = std::collections::HashSet::new();
@@ -485,7 +497,9 @@ mod tests {
 
     /// Every row and line a list may hold, each as long as Korean words make
     /// it, with the missions' whole budget, is one message: a longer one
-    /// would be refused with everything in it.
+    /// would be refused with everything in it. The lines to read are replies,
+    /// the longest a line tells: its words after its summary (`reply` in
+    /// `hide_core::peer_work`).
     #[test]
     fn the_fullest_list_is_one_message() {
         let name = "가".repeat(MAX_NAME_CHARS);
@@ -499,25 +513,38 @@ mod tests {
                 line: Some(shape.clone()),
                 turn: Some(shape.clone()),
                 ask: Some(shape.clone()),
+                changed_at_unix_ms: Some(u64::MAX),
+                request_since_unix_ms: Some(u64::MAX),
+                standing: Some("9".repeat(MAX_NAME_CHARS)),
                 ..row(&format!("w1:p{at}"), "needs_you")
             })
             .collect();
-        let lines = |kind: &str| -> Vec<WorkLine> {
+        let lines = |said: WorkLine| -> Vec<WorkLine> {
             (0..MAX_ROWS)
                 .map(|at| WorkLine {
+                    id: format!("{at:0>MAX_ID_BYTES$}"),
                     title: name.clone(),
-                    detail: Some(detail.clone()),
                     place: Some(name.clone()),
-                    mark: Some("unread".into()),
-                    run: Some(json!({"reason": "x".repeat(MAX_ROW_LINE_BYTES / 4)})),
-                    ..line(kind, &format!("{at:0>MAX_ID_BYTES$}"))
+                    ..said.clone()
                 })
                 .collect()
         };
+        let asks = lines(WorkLine {
+            detail: Some(detail.clone()),
+            ..line("bot", "")
+        });
+        let replies = lines(WorkLine {
+            mark: Some("unread".into()),
+            reply: Some(json!({
+                "summary": detail,
+                "preview": {"kind": "handed", "name": name, "line": detail},
+            })),
+            ..line("bot", "")
+        });
         let full = Told {
             lines_done: MAX_ROWS as u32,
-            done_lines: lines("bot"),
-            ..told(rows, lines("bot"))
+            done_lines: replies,
+            ..told(rows, asks)
         };
         assert!(valid(&full));
         let bytes = serde_json::to_vec(&full).unwrap().len();

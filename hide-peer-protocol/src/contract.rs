@@ -508,6 +508,8 @@ fn sample_told() -> crate::told::Told {
             detail: Some(text()),
             read: true,
             changed_at_unix_ms: Some(0),
+            request_since_unix_ms: Some(0),
+            standing: Some(text()),
             line: Some(serde_json::json!({})),
             turn: Some(serde_json::json!({})),
             ask: Some(serde_json::json!({})),

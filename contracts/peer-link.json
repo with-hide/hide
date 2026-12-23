@@ -413,7 +413,7 @@
         "automation",
         "bot"
       ],
-      "line_missions_budget": 262144,
+      "line_missions_budget": 196608,
       "max_detail_chars": 400,
       "max_line_mission_bytes": 16384,
       "max_line_reply_bytes": 4096,
@@ -434,6 +434,8 @@
         "mark",
         "place",
         "read",
+        "request_since_unix_ms",
+        "standing",
         "status_code",
         "subagents_left",
         "title",

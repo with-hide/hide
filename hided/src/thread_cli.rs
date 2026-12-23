@@ -432,6 +432,9 @@ pub fn next_action(code: &str) -> &'static str {
         "desk_ask_stands" => {
             "That thread's own question is on the operator's list already, and their answer goes back to the bot that asked it. Do not ask it again: tell the operator the result alone"
         }
+        "desk_ask_put_away" => {
+            "The operator put that thread's own question away without answering it, so it is not on their list. Do not ask it again or send them to it: tell the operator the result alone"
+        }
         "desk_answer_not_bot" => {
             "Only a Hide Bot's main conversation passes the operator's words on with hide thread answer"
         }
@@ -1017,6 +1020,7 @@ mod tests {
             crate::server::delivery_next_action("desk_conversation_only").contains("--kind report")
         );
         assert!(next_action("desk_bot_posts_full").contains("four bot threads"));
+        assert!(next_action("desk_ask_put_away").contains("put that thread's own question away"));
         assert!(next_action("intent_conflict").contains("new --intent"));
         assert!(next_action("desk_conversation_only").contains("operator next writes"));
         assert!(crate::desk_talk::next_action("desk_posts_full").contains("eight threads"));
