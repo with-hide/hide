@@ -153,6 +153,11 @@ export function submitThreadLeftover(generation: number, paneId: string, text: s
 
 /** The one-line text a refusal reason becomes. */
 export function refusalText(reason: string, t: TFunction<"translation">): string {
+  return fileRefusal(reason, t) ?? t("panes.attachment.refused");
+}
+
+/** Why a file was refused, or null for a reason that is no file's. */
+export function fileRefusal(reason: string, t: TFunction<"translation">): string | null {
   const mib = (bytes: number) => bytes / (1024 * 1024);
   switch (reason) {
     case "too_large":
@@ -186,7 +191,7 @@ export function refusalText(reason: string, t: TFunction<"translation">): string
     case "source_device":
       return t("panes.attachment.sourceDevice");
     default:
-      return t("panes.attachment.refused");
+      return null;
   }
 }
 
