@@ -161,7 +161,7 @@ function sceneCase(state: SceneState, now: number): Case {
         checks: [
           waits(121, 3, "광고 예산 점검", at(9), "메타 광고 관리자 로그인이 풀려서 오늘 예산을 못 봤어요. 다시 로그인해 주실래요?", ["로그인했어요", "오늘은 건너뛰기"]),
           waits(TALK, 4, "크리에이터", at(4), "다음 영상은 언제 올릴까요?", ["목요일", "다음 주"], { automation: false }),
-          { id: `desk:176:${at(2)}`, thread: 176, title: "2부 공개 준비", since_unix_ms: at(2), folds: true, what: { kind: "stopped" } },
+          { id: `desk:176:${at(2)}`, thread: 176, title: "2부 공개 준비", since_unix_ms: at(2), folds: true, what: { kind: "stopped", limit: { agent: "codex", opens_at_unix_ms: now + 27 * 24 * 60 * MINUTE } } },
         ],
       };
     }

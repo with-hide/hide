@@ -299,7 +299,7 @@ function readAsQuestion(stateDir: string, threads: readonly number[], line: stri
   fs.writeFileSync(file, JSON.stringify(index));
 }
 
-test("one asking read in two threads stands once on the bot's card, and a question put away makes the bot say nothing", async ({ page }) => {
+test("what a told result asks stands once, on the bot's card, and a question put away makes the bot say nothing", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const held = await start(page, "bot-checks-once");
@@ -321,6 +321,7 @@ test("one asking read in two threads stands once on the bot's card, and a questi
     await expect(page.locator(`${CHECKS} [data-desk-check]`)).toHaveCount(1);
 
     held.daemon = await held.daemon.restart((stateDir) => readAsQuestion(stateDir, [list], "그림을 올리게 로그인해 주세요"));
+    await page.goto("about:blank");
     await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
     await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(page.locator(CHECKS), "the card alone, not the thread's reply beside it").toHaveAttribute("data-desk-checks", "1");
@@ -345,7 +346,7 @@ test("a thread at its agent's limit says when it opens, and a turn that ends wit
     await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("Claude Code 사용 한도를 다 썼어요");
     await screenshot(page, "checks-limit");
     await page.locator(`${CHECKS} [data-desk-check-open="${limited}"]`).click();
-    const notice = page.locator('[data-desk-find-scope="thread"] [data-desk-notice="turn_failed"]');
+    const notice = page.locator('[data-desk-find-scope="side"] [data-desk-notice="turn_failed"]');
     await expect(notice).toHaveText("Claude Code 사용 한도를 다 썼어요 · You've hit your session limit \u00b7 resets 6:42pm (Asia/Seoul)");
     // Another agent that can start is needed for the way on; with none the retry is what is left.
     await expect(page.locator("[data-desk-talk-retry]")).toBeVisible();

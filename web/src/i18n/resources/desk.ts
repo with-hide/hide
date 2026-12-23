@@ -979,7 +979,7 @@ const ko: Catalog<typeof deskEnglish> = {
   "desk.checks.write": "직접 쓰기",
   "desk.checks.mission": "미션으로",
   "desk.limit.until": "{{agent}} 사용 한도를 다 썼어요 · {{time}}에 풀려요",
-  "desk.limit.rolling": "{{agent}} 사용 한도를 다 썼어요 · 최근 {{hours}}시간에 쓴 만큼씩 조금씩 풀려요",
+  "desk.limit.rolling": "{{agent}} 사용 한도를 다 썼어요 · 최근 {{hours}}시간에 쓴 만큼 조금씩 풀려요",
   "desk.limit.plain": "{{agent}} 사용 한도를 다 썼어요",
   "desk.limit.over": "{{agent}} 사용 한도가 풀릴 때가 지났어요. 다시 시도할까요?",
   "desk.checks.stopped": "오류로 멈췄어요. 다시 시도할까요?",
