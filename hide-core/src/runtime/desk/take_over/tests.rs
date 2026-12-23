@@ -1212,8 +1212,7 @@ fn a_start_closes_the_rooms_of_bots_at_rest() {
     crate::runtime::tests::wait_for("the bot at work to be read", || {
         let runtime = runtime.lock().unwrap();
         let mut seats = runtime.desk.seats.iter();
-        let read = seats.all(|(_, seat)| seat.taking_over.is_none());
-        read
+        seats.all(|(_, seat)| seat.taking_over.is_none())
     });
     assert!(!first.room.ended(), "the bot at work goes on");
     // The Hide's own end leaves it to the next.

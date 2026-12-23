@@ -165,10 +165,6 @@ impl TestRoom {
         lock(&self.talk).foreign = true;
     }
 
-    pub(super) fn taken(&self) -> u64 {
-        lock(&self.talk).taken
-    }
-
     /// Whether hided asked it to end.
     pub(super) fn ended(&self) -> bool {
         lock(&self.talk).ended

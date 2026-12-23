@@ -606,7 +606,7 @@ fn a_letter_no_agent_got_goes_again_with_no_word_of_work_done() {
     let mut bot = Bot::stored(root.path());
     bot.letter("request", "merge now?");
     assert_eq!(bot.sends().len(), 1);
-    let mut bot = bot.restart(root.path());
+    let bot = bot.restart(root.path());
     let sends = bot.sends();
     assert_eq!(sends.len(), 1, "{sends:?}");
     assert!(sends[0].1.contains("merge now?"), "{}", sends[0].1);
