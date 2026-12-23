@@ -68,7 +68,8 @@ async function onPhone(phone: Page, name: string, check: () => Promise<void>): P
   await expect(phone.locator("[data-phone-look]").first()).toBeVisible();
 }
 
-test("a file outside every project that the agent opened reads on the phone after the Hide window closed", async ({ browser }) => {
+// @platform: an agent's open of a file, and the daemon's read of it, go by the system's own paths.
+test("a file outside every project that the agent opened reads on the phone after the Hide window closed", { tag: "@platform" }, async ({ browser }) => {
   const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hide-phone-outside-")));
   const put = (name: string, text: string) => {
     const file = path.join(scratch, name);

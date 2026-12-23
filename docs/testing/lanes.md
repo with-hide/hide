@@ -127,16 +127,16 @@ A passing fixture does not prove paid-service authentication or standalone suppo
 
 `hide-host/src/gh.rs`'s `every_command_line_parses_on_the_oldest_gh_hide_supports` runs every command line the node may run `gh` with, built by the core's own builders and constants, against `hide_node_link::gh::MINIMUM_VERSION`, which `scripts/fetch-gh.sh` downloads against its pinned digest.
 `gh` checks a command's flags and `--json` fields before it asks GitHub anything, so each line must get as far as the network, where a proxy that refuses every connection stops it: no line reaches GitHub, and none needs a login.
-It is ignored only because it needs that release; the rust lane's `Every gh command line on the oldest gh Hide supports` step runs it whenever `hide-host` is planned, which a change to `hide-node-link` also plans.
+It is ignored only because it needs that release; the rust lane's `Every gh command line on the oldest gh Hide supports` step runs it whenever `hide-host` is planned, which a change to `hide-node-link` also plans, and the Windows check's prepared tests run it with the Windows release.
 A new shape in `hide_node_link::gh::allowed` gets a line there, and a field or flag only a newer `gh` knows fails it until the minimum, the script's version and digest move together.
-Run it locally with `HIDE_TEST_GH_BIN=$(bash scripts/fetch-gh.sh <folder>) bash scripts/verify-cargo.sh nextest -p hide-host --lib -E 'test(=gh::tests::every_command_line_parses_on_the_oldest_gh_hide_supports)' --run-ignored only`.
+Run it locally with `HIDE_TEST_GH_BIN=$(bash scripts/fetch-gh.sh <folder>) bash scripts/verify-cargo.sh nextest -p hide-host --lib -E 'test(=gh::oldest_release::every_command_line_parses_on_the_oldest_gh_hide_supports)' --run-ignored only`.
 
 ### The oldest glab Hide supports
 
 `hide-host/src/glab.rs`'s `every_command_line_parses_on_the_oldest_glab_hide_supports` does for `glab` what the gh test above does: every line the node may run `glab` with, built by the same builders, runs against `hide_node_link::glab::MINIMUM_VERSION`, which `scripts/fetch-glab.sh` downloads against its pinned digests, and stops at a proxy that refuses every connection.
-It is ignored only because it needs that release; the rust lane's `Every glab command line on the oldest glab Hide supports` step runs it whenever `hide-host` is planned.
+It is ignored only because it needs that release; the rust lane's `Every glab command line on the oldest glab Hide supports` step runs it whenever `hide-host` is planned, and the Windows check's prepared tests run it with the Windows release.
 A new shape in `hide_node_link::glab::allowed` gets a line there, and a flag only a newer `glab` knows fails it until the minimum, the script's version and digests move together.
-Run it locally with `HIDE_TEST_GLAB_BIN=$(bash scripts/fetch-glab.sh <folder>) bash scripts/verify-cargo.sh nextest -p hide-host --lib -E 'test(=glab::tests::every_command_line_parses_on_the_oldest_glab_hide_supports)' --run-ignored only`.
+Run it locally with `HIDE_TEST_GLAB_BIN=$(bash scripts/fetch-glab.sh <folder>) bash scripts/verify-cargo.sh nextest -p hide-host --lib -E 'test(=glab::oldest_release::every_command_line_parses_on_the_oldest_glab_hide_supports)' --run-ignored only`.
 
 ### The user docs
 
