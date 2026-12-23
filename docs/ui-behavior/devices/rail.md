@@ -155,7 +155,7 @@ Splitting, a new tab, renaming and starting an agent are drawn dimmed in its men
 `닫기…`, ⌘W and the pane-close shortcut ask first (`이 터미널을 닫을까요?`, with what ends and that the machine is told); confirming sends `guest_pane_close`, from this computer's window or from the screen another computer shows of it, since either already types into the pane (D-74), and the page leaves at once, before the pane's node said it ended.
 The machine that started the work loses its tab of it with the pane: at once while it is connected, else when it connects again or its Hide starts anew, and never with a new shell in its place.
 The page then shows what stands in its place: the next tab of that work, else the one before it, else the project row it stood under, else this computer's Workspace, never the Overview (`afterGuestClose`).
-A close that did not go, or that the node confirmed neither way in six seconds, brings the page back, unless another screen was opened meanwhile, and says why in one corner line: `닫지 못했어요. 이 터미널은 이제 여기 없어요`, `닫지 못했어요. 연결이 끊겼어요. 다시 해 보세요`, `닫지 못했어요. 이 컴퓨터의 Hide는 여기서 닫을 수 없어요` (an older build of that computer), or `이 터미널을 닫지 못했어요. 다시 해 보세요`.
+A close that did not go, or whose end the node had not said six seconds after it was sent (sending it to a node that reads nothing can take five more), moves nothing, since the pane is still in its list to open again, and says why in one corner line: `닫지 못했어요. 이 터미널은 이제 여기 없어요`, `닫지 못했어요. 연결이 끊겼어요. 다시 해 보세요`, `닫지 못했어요. 이 컴퓨터의 Hide는 여기서 닫을 수 없어요` (an older build of that computer), or `이 터미널을 닫지 못했어요. 다시 해 보세요`.
 A pane that left the list while its page is open says `이 터미널은 끝났어요`.
 A program's mouse reports are not sent to another machine's pane.
 

@@ -627,7 +627,7 @@ impl GuestTap {
     /// Refused `node_unavailable` when the connection ended or the wait ran
     /// out first, since the pane may still run; asked again, the node ends
     /// a pane that is still there and nothing else. Blocks up to
-    /// [`CLOSE_WITHIN`].
+    /// [`CLOSE_WITHIN`] after the write, itself bounded by [`WRITE_WITHIN`].
     pub fn terminate(&self, pane: &str) -> Result<(), &'static str> {
         let connection = lock(&self.state).connection;
         let told = self.send(&ToNode::Terminate {

@@ -4323,8 +4323,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * The operator confirmed: a page that showed the pane shows what stands
      * in its place at once (`afterGuestClose`), while the pane's node ends it
      * and tells the machine that asked for the work, which can take seconds.
-     * A close that did not go says why in one line and brings the page back,
-     * unless the operator went elsewhere meanwhile.
+     * A close that did not go says why in one line and moves nothing: the
+     * pane is still in its list, and the operator may be typing by then.
      */
     async closeGuestPane() {
       const paneId = ui().guestClose;
@@ -4334,18 +4334,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const pane = panes.find((row) => row.id === paneId);
       const after = pane ? afterGuestClose(panes, pane) : ({ kind: "workspace" } as const);
       const closing = callGuestClose(paneId);
-      const page = ui().screen;
-      const left = page?.kind === "guest" && page.paneId === paneId;
-      const place: import("./ui").Screen = after.kind === "pane" ? { kind: "guest", paneId: after.paneId } : { kind: "workspace" };
-      if (left) {
+      const screen = ui().screen;
+      if (screen?.kind === "guest" && screen.paneId === paneId) {
         // Its project's row, or this computer's Workspace as it stands: the page leaves at once, so the open never waits on a core that need not move.
         if (after.kind === "checkout") this.openWorkspace(localDeviceId(rest()), after.projectId, after.checkoutId);
-        ui().setScreen(place);
+        ui().setScreen(after.kind === "pane" ? { kind: "guest", paneId: after.paneId } : { kind: "workspace" });
       }
       const answer = await closing;
-      if (answer.ok) return;
-      ui().showNotice({ level: "important", text: translate(guestCloseFailure(answer.code)), refreshable: false, key: "guest_pane_close" });
-      if (left && ui().screen === place) ui().setScreen(page);
+      if (!answer.ok) ui().showNotice({ level: "important", text: translate(guestCloseFailure(answer.code)), refreshable: false, key: "guest_pane_close" });
     },
 
     cancelGuestPaneClose() {
