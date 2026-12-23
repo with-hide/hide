@@ -1140,7 +1140,14 @@ mod tests {
         let (_dir, service) = attachments();
         let long = format!("{}{}.png", "가".repeat(20), "?".repeat(32));
         assert_eq!(long.len(), 96);
-        let names = ["a:b.txt", "a：b.txt", "a:b.txt", "NUL", "end.", long.as_str()];
+        let names = [
+            "a:b.txt",
+            "a：b.txt",
+            "a:b.txt",
+            "NUL",
+            "end.",
+            long.as_str(),
+        ];
         let stages: Vec<String> = (0..names.len())
             .map(|index| format!("0b7a3c52-9a1e-4f7d-8c2b-1a2b3c4d5e6f-{index}"))
             .collect();
@@ -1336,7 +1343,10 @@ mod tests {
         service.begin(0, "ok-id", "shot.png", 1, false).unwrap();
         assert_eq!(service.write("ok-id", &[1], true), Ok(true));
         let path = service.commit(&["ok-id".to_owned()], false).unwrap();
-        assert!(path[0].contains("/attachments/ok-id-shot.png"), "{path:?}");
+        assert!(
+            Path::new(&path[0]).ends_with("attachments/ok-id-shot.png"),
+            "{path:?}"
+        );
     }
 
     #[test]
