@@ -395,7 +395,14 @@ fn a_hided_killed_while_the_bot_talks_leaves_the_next_every_line_once_and_in_ord
     });
     client.kill_tree().unwrap();
     client.wait().unwrap();
-    // The bot talks until it is told here, so it was talking at the kill.
+    // The bot talks until it is told to stop, which it is only once it has
+    // said more with nobody there.
+    let lines = layout::bot_room_lines(&house.state, &record.room);
+    let kept = || std::fs::metadata(&lines).unwrap().len();
+    let at_the_kill = kept();
+    wait_until("the bot to say more after the kill", || {
+        kept() > at_the_kill
+    });
     std::fs::write(house.go(), b"go").unwrap();
     let before = taken_in();
     let last = before.last().unwrap().0;
