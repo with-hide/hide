@@ -20,6 +20,7 @@ use hide_node_link::profiles::{
     ListedProfile, ProfileApplied, ProfileField, ProfileList, ProfileOp,
 };
 use hide_node_link::protocol::Call;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -379,8 +380,9 @@ fn is_none_counted(count: &usize) -> bool {
 
 /// Whether the request is still running (`contracts/snapshot-wire-enums.json`:
 /// `profile_answer_state`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "AgentProfileAnswerState")]
 pub enum AnswerState {
     Pending,
     Done,

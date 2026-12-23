@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::ledger::Letter;
 use super::watch::Watch;
+use crate::schema::written;
 
 /// One registered agent, as `hide agent show`, `register`, `end` and `spawn`
 /// answer it.
@@ -443,62 +444,26 @@ pub struct Stopped {
 
 /// The JSON Schema of every answer, by the name the CLI contract gives it.
 ///
-/// An answer is written, never read back, so every field it serializes is
-/// present, a `None` as `null`; the schemas say so (`present`), where
-/// schemars, describing what deserializing would accept, would leave an
-/// optional or defaulted field out of `required`.
+/// An answer is written, never read back, so its schema is of what it writes
+/// ([`written`]): every field it always writes is required.
 pub fn answer_schemas() -> Value {
-    let mut schemas = json!({
-        "agent": schemars::schema_for!(AgentView),
-        "agent_show": schemars::schema_for!(AgentShow),
-        "agent_end": schemars::schema_for!(AgentEnd),
-        "spawn_end": schemars::schema_for!(SpawnEnd),
-        "spawn_show": schemars::schema_for!(SpawnShow),
-        "agent_list": schemars::schema_for!(AgentList),
-        "agent_register_check": schemars::schema_for!(RegisterCheck),
-        "ps": schemars::schema_for!(Ps),
-        "letter": schemars::schema_for!(Letter),
-        "inbox": schemars::schema_for!(Inbox),
-        "acknowledged": schemars::schema_for!(Acknowledged),
-        "watch": schemars::schema_for!(Watch),
-        "watch_list": schemars::schema_for!(Vec<Watch>),
-        "stopped": schemars::schema_for!(Stopped),
-        "ask_human": schemars::schema_for!(crate::coordination::human_turn::AskHumanAnswer),
-    });
-    present(&mut schemas);
-    schemas
-}
-
-/// The fields an answer leaves out when they have no value
-/// (`skip_serializing_if`).
-const OMITTED: &[&str] = &[
-    "ack_command",
-    "bell_failure",
-    "last_write_mark",
-    "names",
-    "resting_since_unix_ms",
-    "return_acknowledged_at_unix_ms",
-    "sent_to",
-];
-
-/// Marks every property of every object schema in `schema` required, but
-/// those in `OMITTED`.
-fn present(schema: &mut Value) {
-    match schema {
-        Value::Object(map) => {
-            if let Some(Value::Object(properties)) = map.get("properties") {
-                let required: Vec<Value> = properties
-                    .keys()
-                    .filter(|key| !OMITTED.contains(&key.as_str()))
-                    .map(|key| Value::String(key.clone()))
-                    .collect();
-                map.insert("required".to_owned(), Value::Array(required));
-            }
-            map.values_mut().for_each(present);
-        }
-        Value::Array(items) => items.iter_mut().for_each(present),
-        _ => {}
-    }
+    json!({
+        "agent": written::<AgentView>(),
+        "agent_show": written::<AgentShow>(),
+        "agent_end": written::<AgentEnd>(),
+        "spawn_end": written::<SpawnEnd>(),
+        "spawn_show": written::<SpawnShow>(),
+        "agent_list": written::<AgentList>(),
+        "agent_register_check": written::<RegisterCheck>(),
+        "ps": written::<Ps>(),
+        "letter": written::<Letter>(),
+        "inbox": written::<Inbox>(),
+        "acknowledged": written::<Acknowledged>(),
+        "watch": written::<Watch>(),
+        "watch_list": written::<Vec<Watch>>(),
+        "stopped": written::<Stopped>(),
+        "ask_human": written::<crate::coordination::human_turn::AskHumanAnswer>(),
+    })
 }
 
 #[cfg(test)]

@@ -26,6 +26,8 @@ hide-session = { path = "../hide-session" }
 hide-shell = { path = "../hide-shell" }
 # Gitignore-style matching of the guardrails' protected paths.
 ignore = "=0.4.33"
+# The MCP server types the screen draws write their own schema (contracts/README.md).
+schemars = { version = "=1.2.3", features = ["preserve_order"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 # Keep key order and borrow exact source spans while editing owned entries.
 serde_json = { version = "=1.0.157", features = ["preserve_order", "raw_value"] }

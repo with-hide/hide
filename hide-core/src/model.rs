@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const SCHEMA_VERSION: u32 = 2;
@@ -1506,7 +1507,7 @@ pub struct StoreCellRef {
 /// the machine's store ran them. `refused` with no outcomes is a request that
 /// never reached the store; `refused` retains its cause and log sentence. A request from the screen
 /// and one from `hide skill` / `hide mcp` each find their own by id.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct StoreAnswer {
     pub request_id: String,
     pub device_id: String,
@@ -13891,103 +13892,6 @@ mod wire_enum_tests {
             }
             assert_wire(&contract, "peer_takes", &takes);
             checked.insert("peer_takes");
-        }
-
-        {
-            use hide_kit::store::{
-                CellFailure, CellState, ItemKind, StorePassRefusal, StoreRefusalCause,
-            };
-            let kinds = [ItemKind::Skill, ItemKind::Mcp];
-            for variant in kinds {
-                match variant {
-                    ItemKind::Skill | ItemKind::Mcp => {}
-                }
-            }
-            assert_wire(&contract, "store_item_kind", &kinds);
-            checked.insert("store_item_kind");
-
-            let cells = [
-                CellState::On,
-                CellState::Off,
-                CellState::Waiting,
-                CellState::HandWritten,
-                CellState::Failed,
-                CellState::Unsupported,
-                CellState::AgentOff,
-            ];
-            for variant in cells {
-                match variant {
-                    CellState::On
-                    | CellState::Off
-                    | CellState::Waiting
-                    | CellState::HandWritten
-                    | CellState::Failed
-                    | CellState::Unsupported
-                    | CellState::AgentOff => {}
-                }
-            }
-            assert_wire(&contract, "store_cell_state", &cells);
-            checked.insert("store_cell_state");
-
-            let causes = [
-                StoreRefusalCause::NotFound,
-                StoreRefusalCause::NoSkills,
-                StoreRefusalCause::NoAccess,
-                StoreRefusalCause::Unreachable,
-                StoreRefusalCause::NoGit,
-                StoreRefusalCause::TooLarge,
-                StoreRefusalCause::NameTaken,
-                StoreRefusalCause::Differs,
-                StoreRefusalCause::TooMany,
-                StoreRefusalCause::Unsupported,
-                StoreRefusalCause::Failed,
-            ];
-            for variant in causes {
-                match variant {
-                    StoreRefusalCause::NotFound
-                    | StoreRefusalCause::NoSkills
-                    | StoreRefusalCause::NoAccess
-                    | StoreRefusalCause::Unreachable
-                    | StoreRefusalCause::NoGit
-                    | StoreRefusalCause::TooLarge
-                    | StoreRefusalCause::NameTaken
-                    | StoreRefusalCause::Differs
-                    | StoreRefusalCause::TooMany
-                    | StoreRefusalCause::Unsupported
-                    | StoreRefusalCause::Failed => {}
-                }
-            }
-            assert_wire(&contract, "store_refusal_cause", &causes);
-            checked.insert("store_refusal_cause");
-
-            let refusals = [
-                StorePassRefusal::KeysSecretGone,
-                StorePassRefusal::Unreadable,
-            ];
-            for variant in refusals {
-                match variant {
-                    StorePassRefusal::KeysSecretGone | StorePassRefusal::Unreadable => {}
-                }
-            }
-            assert_wire(&contract, "store_pass_refusal", &refusals);
-            checked.insert("store_pass_refusal");
-
-            let failures = [
-                CellFailure::Unreadable,
-                CellFailure::Unwritable,
-                CellFailure::Keys,
-                CellFailure::Pending,
-            ];
-            for variant in failures {
-                match variant {
-                    CellFailure::Unreadable
-                    | CellFailure::Unwritable
-                    | CellFailure::Keys
-                    | CellFailure::Pending => {}
-                }
-            }
-            assert_wire(&contract, "store_cell_failure", &failures);
-            checked.insert("store_cell_failure");
         }
 
         let unchecked = contract
