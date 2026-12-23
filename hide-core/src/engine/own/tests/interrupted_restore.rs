@@ -324,6 +324,21 @@ fn retry_on_a_kept_pane_keeps_the_agents_parent_its_letters_and_its_watch() {
     assert_eq!(family.watched(), (true, true));
 }
 
+/// The operator closes the kept pane instead of pressing Retry: nothing can
+/// bring its agent back there, so its registration ends with the letter that
+/// waited for it.
+#[test]
+fn closing_a_kept_pane_ends_the_registration_and_returns_its_letters() {
+    let rebooted = Rebooted::claude_and_codex();
+    let family = Family::of(&rebooted);
+    let (_holders, next) = kept_claude(&rebooted);
+    family.reads(&next);
+    next.close_pane(WAIT, &rebooted.panes[0]).unwrap();
+    family.reads(&next);
+    assert_eq!(family.child(), (Vec::new(), false));
+    assert_eq!(family.watched(), (false, false));
+}
+
 /// The same pane, but Retry cannot go on with the conversation, since its
 /// folder is gone: its agent is not the pane's any more, and its registration
 /// ends with the letter that waited for it.
