@@ -340,9 +340,10 @@ impl Runtime {
                 true,
                 now,
             );
-            // Handed to its store before the book says the report is settled:
-            // a stop between the two tries the report again.
-            self.save_owed_notices(now);
+            // Queued to its store before the book says the report is settled,
+            // not written by then: a kill before the store writes it loses
+            // the notice, and the mission keeps the reason.
+            self.save_owed_notices();
         }
         self.save_missions();
     }

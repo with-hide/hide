@@ -35,7 +35,7 @@
 //! of the episode before, with no pass between the two needed.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -181,14 +181,11 @@ pub(in crate::runtime) struct StatusCells {
     /// Whether the ledger's owed notices were taken up: once, from the first
     /// ledger read. What it holds later is this memory's own copy.
     owed_read: bool,
-    /// The owed notices last handed to the store, the ledger published then,
-    /// and when, so a write still on its way is not asked for again.
-    owed_asked: Option<(Weak<Ledger>, OwedNotices, u64)>,
+    /// Whether what is owed may differ from what the ledger holds: a posted
+    /// cell moved, or a ledger was published since the two were compared
+    /// ([`Runtime::save_owed_notices`]).
+    owed_moved: bool,
 }
-
-/// How long a write of the owed notices the store did not make is left
-/// before it is asked for again, when no ledger was published since.
-const OWED_REASK_MS: u64 = 30_000;
 
 #[derive(Clone, Debug)]
 struct Posted {
@@ -352,6 +349,7 @@ impl Runtime {
             let ledger = self.delivery_ledger.clone().ok();
             let observations = &self.delivery_observations;
             let cells = &mut self.status_cells;
+            cells.owed_moved = true;
             cells
                 .posted
                 .retain(|(to, _), _| receiver_live(ledger.as_deref(), observations, to));
@@ -364,6 +362,7 @@ impl Runtime {
             }
         }
         let cells = &mut self.status_cells;
+        cells.owed_moved = true;
         cells.posted.insert(
             (key, subject.clone()),
             Posted {
@@ -428,6 +427,7 @@ impl Runtime {
         let before = posted.len();
         posted.retain(|(to, about), cell| keep(to, about, cell));
         if posted.len() != before {
+            self.status_cells.owed_moved = true;
             self.desk_mission_inputs_changed();
         }
     }
@@ -870,6 +870,7 @@ impl Runtime {
         if news.is_empty() {
             return;
         }
+        self.status_cells.owed_moved = true;
         self.status_cells.posted.retain(|(to, subject), posted| {
             !(to == recipient
                 && news
@@ -1174,6 +1175,8 @@ impl Runtime {
         if std::mem::replace(&mut self.status_cells.owed_read, true) {
             return;
         }
+        // What is not taken up, since its receiver ended, leaves the ledger.
+        self.status_cells.owed_moved = true;
         self.heal_letters.take_up(&ledger.owed_notices);
         for (to, cells) in &ledger.owed_notices.news {
             let Some(actor) = registered_actor(Some(&ledger), to) else {
@@ -1198,44 +1201,37 @@ impl Runtime {
         }
     }
 
+    /// A ledger was published: what it keeps as owed, and the registrations
+    /// anything can be owed to, may differ from the last one's.
+    pub(in crate::runtime) fn owed_ledger_published(&mut self) {
+        self.status_cells.owed_moved = true;
+    }
+
     /// Writes what Hide owes behind to the ledger when the ledger holds
     /// something else: compared with the ledger itself, so one read again
-    /// from its file is written over by what is owed now.
-    pub(in crate::runtime) fn save_owed_notices(&mut self, now_unix_ms: u64) {
+    /// from its file is written over by what is owed now. They are compared
+    /// only once either moved. A write the store could not make is asked for
+    /// again when it next publishes a ledger.
+    pub(in crate::runtime) fn save_owed_notices(&mut self) {
         let (Ok(ledger), Some(client)) =
             (self.delivery_ledger.clone(), self.delivery_client.clone())
         else {
             return;
         };
-        if ledger.owed_notices.is_empty()
-            && self.status_cells.posted.is_empty()
-            && self.heal_letters.owes_nothing()
-        {
+        let moved = self.heal_letters.take_moved();
+        if !std::mem::take(&mut self.status_cells.owed_moved) && !moved {
             return;
         }
+        self.drop_ended_counts();
         let owed = self.owed_notices(&ledger);
         if owed == ledger.owed_notices {
             return;
         }
-        if self
-            .status_cells
-            .owed_asked
-            .as_ref()
-            .is_some_and(|(on, asked, at)| {
-                std::ptr::eq(on.as_ptr(), Arc::as_ptr(&ledger))
-                    && *asked == owed
-                    && now_unix_ms.saturating_sub(*at) < OWED_REASK_MS
-            })
-        {
-            return;
-        }
-        match client.post(crate::delivery::worker::Effect::NoticesOwed(owed.clone())) {
-            Ok(()) => {
-                self.status_cells.owed_asked = Some((Arc::downgrade(&ledger), owed, now_unix_ms));
-            }
-            Err(code) => crate::diagnostic!(json!({
+        if let Err(code) = client.post(crate::delivery::worker::Effect::NoticesOwed(owed)) {
+            self.status_cells.owed_moved = true;
+            crate::diagnostic!(json!({
                 "component": "status", "kind": "status.owed_unsaved", "code": code,
-            })),
+            }));
         }
     }
 

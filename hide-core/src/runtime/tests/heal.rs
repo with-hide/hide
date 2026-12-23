@@ -1123,7 +1123,7 @@ impl Core {
     fn tick(&self, now: u64) {
         let mut runtime = self.now();
         runtime.drive_heal_letters(now);
-        runtime.save_owed_notices(now);
+        runtime.save_owed_notices();
     }
 
     /// What `recipient` is given at its next turn.
@@ -1235,6 +1235,38 @@ fn a_parents_count_outlives_a_second_restart() {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("Resumed: 1 · agent-2"), "{lines:?}");
     assert!(lines[0].contains("Could not wake agent-1"), "{lines:?}");
+}
+
+/// A parent that ends while its count waits on a machine that does not
+/// connect again leaves no count behind: nobody is left to hear it.
+#[test]
+fn a_count_goes_with_the_parent_that_ended() {
+    let root = tempfile::tempdir().unwrap();
+    let state = state_folder(root.path());
+    let core = Core::start(&state);
+    heal(
+        &mut core.now(),
+        crate::node::TEST_NODE,
+        &["w1:p1".to_owned()],
+        1_000,
+    );
+    core.tick(1_500);
+    core.stop();
+    change_ledger(&state, |ledger| {
+        assert!(ledger.owed_notices.counts.contains_key("agent-9"));
+        let parent = ledger
+            .agents
+            .iter_mut()
+            .find(|record| record.id == "agent-9");
+        parent.expect("the parent").ended = true;
+    });
+
+    let core = Core::start(&state);
+    core.tick(2_000);
+    core.stop();
+    change_ledger(&state, |ledger| {
+        assert!(ledger.owed_notices.counts.is_empty());
+    });
 }
 
 /// News Hide posted once for a fact it does not judge again, such as a

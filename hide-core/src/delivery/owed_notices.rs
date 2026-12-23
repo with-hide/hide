@@ -21,7 +21,10 @@
 //!   (`Ledger::size`), and a ledger at its limit makes room from its finished
 //!   records (`coordination::room::for_size`), never from what is owed.
 //! - An entry goes with its receiver: at every save, and when a core reads
-//!   the file back, only what a live registration is owed stays. A build
+//!   the file back, only what a live registration is owed stays, a count
+//!   whose children's machine never connects again too.
+//! - Saved when it moved (`Runtime::save_owed_notices`): a write the store
+//!   could not make is asked for again when it next publishes a ledger. A build
 //!   before this one keeps the entry unread until it next writes the ledger's
 //!   row, so what is read back can be older than the last run.
 

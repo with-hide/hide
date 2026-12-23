@@ -36,12 +36,12 @@
 //! to (the moment it was owed), so a second cut of the same conversation is
 //! a new line. What is owed is one entry of each kind per
 //! registration (a line to go on, a parent's count, a child said not woken
-//! or not told), so it is bounded by the registrations, and an entry whose
-//! recipient ended is dropped. It is kept in the ledger until it goes
-//! (`delivery::owed_notices`), so a second restart loses none of it. A resume whose registration is still owed
-//! the line of an earlier heal stays taken and unsettled, its cut unspent,
-//! until that line is admitted; so does one met while the ledger cannot be
-//! read.
+//! or not told), so it is bounded by the registrations, and an entry or a
+//! count whose recipient ended is dropped. It is kept in the ledger until it
+//! goes (`delivery::owed_notices`), so a second restart loses none of it. A
+//! resume whose registration is still owed the line of an earlier heal stays
+//! taken and unsettled, its cut unspent, until that line is admitted; so does
+//! one met while the ledger cannot be read.
 
 use std::collections::BTreeMap;
 
@@ -75,6 +75,10 @@ pub(in crate::runtime) struct HealLetters {
     /// The children each parent's count waits on, by the parent's
     /// registration id.
     resumed: BTreeMap<String, Resumed>,
+    /// Whether `owed` or `resumed` may have moved since the ledger was last
+    /// compared with them (`Runtime::save_owed_notices`). Every change goes
+    /// through [`Self::owed_mut`] or [`Self::resumed_mut`], which set it.
+    moved: bool,
     /// The last batch a parent's lost children were named in: each batch is
     /// a new letter, later than every one before, even after a restart.
     last_batch: u64,
@@ -209,15 +213,25 @@ impl Body {
 }
 
 impl HealLetters {
+    fn owed_mut(&mut self) -> &mut BTreeMap<String, Owed> {
+        self.moved = true;
+        &mut self.owed
+    }
+
+    fn resumed_mut(&mut self) -> &mut BTreeMap<String, Resumed> {
+        self.moved = true;
+        &mut self.resumed
+    }
+
+    /// Whether what is owed may have moved since this was last asked.
+    pub(in crate::runtime) fn take_moved(&mut self) -> bool {
+        std::mem::take(&mut self.moved)
+    }
+
     /// What is owed, for the ledger to keep.
     pub(in crate::runtime) fn keep(&self, owed: &mut OwedNotices) {
         owed.lines = self.owed.clone();
         owed.counts = self.resumed.clone();
-    }
-
-    /// Whether nothing is owed.
-    pub(in crate::runtime) fn owes_nothing(&self) -> bool {
-        self.owed.is_empty() && self.resumed.is_empty()
     }
 
     /// Takes up what a core before this one owed. An entry whose recipient
@@ -227,10 +241,16 @@ impl HealLetters {
             if let Body::Children { batch, .. } = &line.body {
                 self.last_batch = self.last_batch.max(*batch);
             }
-            self.owed.entry(key.clone()).or_insert_with(|| line.clone());
+            self.owed_mut()
+                .entry(key.clone())
+                .or_insert_with(|| line.clone());
         }
         for (parent, count) in &owed.counts {
-            let children = &mut self.resumed.entry(parent.clone()).or_default().children;
+            let children = &mut self
+                .resumed_mut()
+                .entry(parent.clone())
+                .or_default()
+                .children;
             for (id, child) in &count.children {
                 let outcome = match child.outcome {
                     Outcome::Said | Outcome::Named => Outcome::Carried,
@@ -365,7 +385,7 @@ impl Runtime {
         }));
         if let Some(parent) = &record.parent {
             self.heal_letters
-                .resumed
+                .resumed_mut()
                 .entry(parent.clone())
                 .or_default()
                 .children
@@ -393,7 +413,7 @@ impl Runtime {
                     name: agent_name(record),
                 },
             };
-            self.heal_letters.owed.insert(key, owed);
+            self.heal_letters.owed_mut().insert(key, owed);
         }
         true
     }
@@ -412,7 +432,7 @@ impl Runtime {
             }));
             for child in self
                 .heal_letters
-                .resumed
+                .resumed_mut()
                 .values_mut()
                 .flat_map(|resumed| resumed.children.values_mut())
             {
@@ -452,7 +472,7 @@ impl Runtime {
                 continue;
             };
             let letters = &mut self.heal_letters;
-            letters.owed.remove(&format!("go-on:{id}"));
+            letters.owed_mut().remove(&format!("go-on:{id}"));
             let Some(parent) = &record.parent else {
                 continue;
             };
@@ -463,7 +483,7 @@ impl Runtime {
             });
             // A child in its parent's count is said with the count.
             if let Some(child) = letters
-                .resumed
+                .resumed_mut()
                 .get_mut(parent)
                 .and_then(|resumed| resumed.children.get_mut(id))
             {
@@ -490,7 +510,7 @@ impl Runtime {
             letters.last_batch = crate::links::now_ms().max(letters.last_batch + 1);
         }
         let batch = letters.last_batch;
-        let owed = letters.owed.entry(key).or_insert_with(|| Owed {
+        let owed = letters.owed_mut().entry(key).or_insert_with(|| Owed {
             letter: String::new(),
             to: parent.to_owned(),
             body: Body::Children {
@@ -533,7 +553,7 @@ impl Runtime {
             .collect();
         for child in self
             .heal_letters
-            .resumed
+            .resumed_mut()
             .values_mut()
             .flat_map(|resumed| resumed.children.values_mut())
             .filter(|child| child.machine == device)
@@ -622,7 +642,7 @@ impl Runtime {
     /// Settles the lines the ledger admitted, by their letters. A parent's
     /// lost children named since its letter left stay owed.
     pub(in crate::runtime) fn heal_lines_admitted(&mut self, admitted: &[String]) {
-        self.heal_letters.owed.retain(|key, owed| {
+        self.heal_letters.owed_mut().retain(|key, owed| {
             if admitted.contains(&owed.letter) {
                 return false;
             }
@@ -656,6 +676,21 @@ impl Runtime {
         });
     }
 
+    /// Drops each count whose parent ended: nobody is left to hear it, and
+    /// one of its children may be on a machine that never connects again.
+    pub(in crate::runtime) fn drop_ended_counts(&mut self) {
+        let ended: Vec<String> = self
+            .heal_letters
+            .resumed
+            .keys()
+            .filter(|parent| self.registration(parent).is_none())
+            .cloned()
+            .collect();
+        for parent in ended {
+            self.heal_letters.resumed_mut().remove(&parent);
+        }
+    }
+
     /// The notes to send now. The pending resumes are settled first, as
     /// their earlier lines allow; each parent's count is owed once each of
     /// its children was seen in its pane, could not be woken or is healing
@@ -681,7 +716,7 @@ impl Runtime {
             .map(|(parent, _)| parent.clone())
             .collect();
         for parent in settled {
-            let Some(resumed) = self.heal_letters.resumed.remove(&parent) else {
+            let Some(resumed) = self.heal_letters.resumed_mut().remove(&parent) else {
                 continue;
             };
             for (id, child) in resumed.children {
@@ -708,7 +743,7 @@ impl Runtime {
             .map(|(key, _)| key.clone())
             .collect();
         for key in unreachable {
-            let Some(owed) = self.heal_letters.owed.remove(&key) else {
+            let Some(owed) = self.heal_letters.owed_mut().remove(&key) else {
                 continue;
             };
             let ended = self.registration(&owed.to).is_none();

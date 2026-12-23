@@ -3504,6 +3504,7 @@ impl Runtime {
         self.note_reports(previous.as_deref(), &ledger);
         self.note_core_outbox(&ledger);
         self.delivery_ledger = Ok(Arc::clone(&ledger));
+        self.owed_ledger_published();
         // A pass without a ledger could not tell which cells were unread.
         // Include them even if a letter starts the turn before the next tick.
         if previous.is_none() {

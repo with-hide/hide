@@ -521,7 +521,7 @@ impl Runtime {
         self.drive_heal_letters(now_unix_ms);
         self.drive_mission_reports(now_unix_ms);
         // After every pass that posts news or owes a heal's line.
-        self.save_owed_notices(now_unix_ms);
+        self.save_owed_notices();
         // A mission view coming due is announced, not rebuilt, here: the
         // snapshot read rebuilds it.
         let missions_due = self.tick_mission_views(now_unix_ms);
