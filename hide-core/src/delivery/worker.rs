@@ -3057,6 +3057,43 @@ mod tests {
         assert_eq!(intents(&store::load(&path).unwrap()), ["pending", "new"]);
     }
 
+    /// The pass that panics has kept its letter already, so only the file
+    /// knows of it: the store reads it before it takes the next letter.
+    #[test]
+    fn a_store_pass_that_panics_after_its_write_loses_no_letter_and_the_store_goes_on() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, actor, target, path) = fixture(root.path());
+        let mut panicked = false;
+        let (_worker, client) = Worker::store_writing(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+            move |file, changes| {
+                let kept = file.apply(changes);
+                assert!(
+                    !keeps_a_letter(changes) || std::mem::replace(&mut panicked, true),
+                    "planted"
+                );
+                kept
+            },
+        )
+        .unwrap();
+        assert!(submit_send(&client, &actor, &target, "first", "private").is_err());
+        submit_send(&client, &actor, &target, "second", "private").unwrap();
+        let intents = |ledger: &Ledger| {
+            let mut intents: Vec<_> = ledger
+                .letters
+                .iter()
+                .map(|letter| letter.intent.clone())
+                .collect();
+            intents.sort();
+            intents
+        };
+        let published = lock(&runtime).delivery_state().unwrap();
+        assert_eq!(intents(&published), ["first", "second"]);
+        assert_eq!(intents(&store::load(&path).unwrap()), ["first", "second"]);
+    }
+
     #[test]
     fn stale_new_recipient_is_refused_while_retained_intent_replays_after_exit() {
         for replacement in [false, true] {

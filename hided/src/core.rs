@@ -3298,6 +3298,19 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_command_that_panics_is_given_up_alone_and_the_core_answers_the_next() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = CoreHandle::bare(directory.path());
+        for _ in 0..2 {
+            let answer = core.on_owner(|_| -> () { panic!("planted") });
+            assert!(answer.is_err(), "its caller hears that no reply came");
+        }
+        assert_eq!(core.registered_paths("nowhere"), Ok(Vec::new()));
+        core.dispatch(br#"{"schema_version":1,"kind":"unknown"}"#.to_vec())
+            .unwrap();
+    }
+
     /// A core stopped in its process, as a Herdr move stops it before the
     /// core role starts again, gives up this machine's panes: the next core
     /// takes their ownership at once, or its engine never lays the panes out

@@ -955,6 +955,31 @@ mod tests {
     }
 
     #[test]
+    fn a_write_that_panics_fails_and_the_next_save_reaches_the_disk() {
+        fn encode_or_panic(value: &String) -> Result<Vec<u8>, String> {
+            assert_ne!(value, "planted");
+            encode(value)
+        }
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("value.txt");
+        let wait = Duration::from_secs(10);
+        let file = LatestFile::new(path.clone(), "test-save", "test", "test", encode_or_panic);
+        assert_eq!(
+            file.save_written("planted".to_owned()).wait(wait),
+            Err("save_failed")
+        );
+        assert_eq!(file.save_written("next".to_owned()).wait(wait), Ok(()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "next");
+
+        let files = LatestFiles::new("test-save", "test", "test", encode_or_panic);
+        files.save(path.clone(), "planted".to_owned(), Tier::Leaf);
+        assert_eq!(files.written(path.clone()).wait(wait), Err("save_failed"));
+        files.save(path.clone(), "last".to_owned(), Tier::Leaf);
+        assert_eq!(files.written(path.clone()).wait(wait), Ok(()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "last");
+    }
+
+    #[test]
     fn many_files_reach_the_disk_newest_value_each_and_a_removal_after_what_came_before() {
         let root = tempfile::tempdir().unwrap();
         let (body, index) = (root.path().join("1.json"), root.path().join("index.json"));

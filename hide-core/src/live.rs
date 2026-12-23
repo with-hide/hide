@@ -1505,6 +1505,43 @@ mod tests {
     use super::*;
     use crate::engine::fake::{FakeEngine, refused, reply};
 
+    /// with-hide/hide#3414: the log named every refusal the same, so what
+    /// refused a wake was lost.
+    #[test]
+    fn a_refused_route_is_logged_by_the_readers_own_code() {
+        use hide_node_link::{ErrorCode, HostError, LinkError};
+        let refused = |code, message: &str| LinkError::Refused(HostError::new(code, message));
+        for (error, reason) in [
+            (
+                refused(ErrorCode::Io, "session_route_owner_changed"),
+                "session_route_owner_changed",
+            ),
+            (
+                refused(
+                    ErrorCode::Io,
+                    "session_checkpoint_invalid:cursor_launch_root_changed",
+                ),
+                "cursor_launch_root_changed",
+            ),
+            // The system's words can hold a path of the person's.
+            (
+                refused(ErrorCode::Io, "session_open: /Users/someone/a file: denied"),
+                "io",
+            ),
+            (
+                refused(ErrorCode::Busy, "anything"),
+                "session_route_in_motion",
+            ),
+            (LinkError::NotConnected("gone".into()), "node_not_connected"),
+            (
+                LinkError::Unknown("no answer".into()),
+                "node_answer_unknown",
+            ),
+        ] {
+            assert_eq!(route_refusal(&error), reason);
+        }
+    }
+
     #[test]
     fn tab_rename_uses_the_selected_host_and_reports_refusal() {
         let host = FakeEngine::start(|method, params| {

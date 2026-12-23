@@ -14,9 +14,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// Takes `mutex`, whether or not a panic poisoned it.
+/// Takes `mutex`, whether or not a panic poisoned it, and clears the poison,
+/// so the places that still read it as a failure
+/// (`scripts/check-poisoned-locks.py`) work again too.
 pub fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    mutex.lock().unwrap_or_else(|poisoned: PoisonError<_>| {
+        mutex.clear_poison();
+        poisoned.into_inner()
+    })
 }
 
 /// How long a worker rests after its first panic; each panic that follows
@@ -145,6 +150,77 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
+    use crate::diagnostics::capture;
+    use crate::handle::ChangeNotifier;
+    use crate::runtime::Runtime;
+
+    /// A panic while the caller holds `runtime`'s lock.
+    fn panic_under(runtime: &Mutex<Runtime>) {
+        let unwound = caught(|| {
+            let _held = lock(runtime);
+            panic!("the words a person wrote");
+        });
+        assert!(unwound.is_err() && runtime.is_poisoned());
+    }
+
+    /// Waits until some thread took the poisoned lock back.
+    fn wait_for_recovery(runtime: &Mutex<Runtime>, who: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while runtime.is_poisoned() {
+            assert!(Instant::now() < deadline, "{who} gave up on the lock");
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_panic_under_the_core_lock_is_recorded_and_the_core_answers_the_next_event() {
+        record_panics();
+        let runtime = Arc::new(Mutex::new(crate::runtime::tests::runtime()));
+        let (core, _) = crate::Core::for_runtime_fixture(Arc::clone(&runtime));
+        let ((), records) = capture(|| panic_under(&runtime));
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(records[0]["kind"], "core.panicked");
+        assert_eq!(records[0]["times"], 1);
+        let at = records[0]["at"].as_str().unwrap();
+        assert!(at.contains("recover.rs:"), "{at}");
+        assert_eq!(records[0]["thread"], thread::current().name().unwrap());
+        assert!(!records[0].to_string().contains("a person wrote"));
+
+        let before = core.snapshot_delta(0);
+        assert!(!before.is_empty());
+        assert!(!runtime.is_poisoned());
+        assert!(runtime.lock().is_ok(), "a plain lock works again as well");
+    }
+
+    #[test]
+    fn a_place_that_panics_again_and_again_is_recorded_ever_more_rarely() {
+        record_panics();
+        let ((), records) = capture(|| {
+            for _ in 0..9 {
+                let _ = caught(|| panic!("planted"));
+            }
+        });
+        let times: Vec<_> = records.iter().map(|record| &record["times"]).collect();
+        assert_eq!(times, [1, 2, 4, 8]);
+    }
+
+    #[test]
+    fn the_pumps_go_on_after_a_panic_elsewhere_poisoned_the_core_lock() {
+        let runtime = Arc::new(Mutex::new(crate::runtime::tests::runtime()));
+        let weak = Arc::downgrade(&runtime);
+        let changes = crate::changes::ChangesPump::spawn(weak.clone(), ChangeNotifier::noop());
+        for _ in 0..2 {
+            panic_under(&runtime);
+            wait_for_recovery(&runtime, "the changes pump");
+        }
+        drop(changes);
+        let fetch = crate::fetch::FetchPump::spawn(weak, ChangeNotifier::noop());
+        for _ in 0..2 {
+            panic_under(&runtime);
+            wait_for_recovery(&runtime, "the fetch pump");
+        }
+        drop(fetch);
+    }
 
     #[test]
     fn a_worker_that_panics_goes_on_with_what_it_kept() {

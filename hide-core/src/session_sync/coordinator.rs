@@ -2073,6 +2073,46 @@ mod worktree_observer_tests {
     }
 
     #[test]
+    fn a_session_read_that_panics_is_made_again_and_reaches_the_screen() {
+        use crate::engine::fake::{self, FakeEngine, reply, unanswered};
+        let fixture = ObserverFixture::new();
+        let mut planted = true;
+        let engine = FakeEngine::start(move |method, _| match method {
+            "session" if std::mem::take(&mut planted) => panic!("planted"),
+            "session" => reply(fake::session(json!({
+                "workspaces": [{"workspace_id": "w7", "number": 1, "label": "after", "focused": true, "active_tab_id": "w7:t1"}],
+                "tabs": [{"workspace_id": "w7", "tab_id": "w7:t1", "number": 1, "label": "after", "focused": true}],
+                "panes": [{
+                    "pane_id": "w7:p1", "workspace_id": "w7", "tab_id": "w7:t1",
+                    "terminal_id": "terminal-w7:p1", "agent_status": "idle",
+                    "cwd": fixture_cwd(),
+                }],
+                "agents": [],
+            }))),
+            _ => unanswered("no other session work"),
+        });
+        let context = SessionSyncContext {
+            engine: engine.engine(),
+            ..fixture.context.clone()
+        };
+        let coordinator = spawn(context, None).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !fixture.snapshot().to_string().contains("w7:p1") {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                fixture.observations.recv_timeout(left).is_ok(),
+                "the session after the panic never reached the screen: {:?}",
+                engine.methods()
+            );
+        }
+        drop(coordinator);
+    }
+
+    fn fixture_cwd() -> String {
+        std::env::temp_dir().to_string_lossy().into_owned()
+    }
+
+    #[test]
     fn changed_worktree_facts_wake_the_observer_and_coalesce_until_its_snapshot() {
         let fixture = ObserverFixture::new();
         let mut catalog = fixture.catalog();
