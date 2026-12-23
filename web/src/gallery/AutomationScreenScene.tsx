@@ -3,7 +3,7 @@
 // and the screen in each state it carries. `table` is three automations, one
 // running, one paused and one whose last run failed; `empty` has none;
 // `unreadable` is the table under the line for a book set aside; `detail` is
-// one automation's facts and runs; `detail-long` is the same detail with a task taller than the window; `detail-runs` is the same detail with fifty runs, more than the window holds; `form` makes a new one, its schedule read
+// one automation's facts and runs; `detail-long` is the same detail with a task taller than the window; `detail-runs` is the same detail with fifty runs, more than the window holds; `bot-runs` is a bot's automation whose runs share one thread and ended each its own way, `bot-runs-asking` with the newest one asking the operator; `form` makes a new one, its schedule read
 // back by a stand-in core; `run` is a finished run whose terminal is closed, its summary with the agent's last answer and the results its agent opened (shown, not pressable: the run has no tab);
 // `loading` is the section not yet sent; `once` is the table with its done once automations unfolded (mission-104 S-1). The
 // table also holds a once automation a week ahead, one paused three days ahead (its date stays) and one done. No daemon is used.
@@ -17,10 +17,11 @@ import type { Automation, AutomationsSection } from "../snapshot";
 import { useShellStore } from "../store";
 import { TitleRow } from "../TitleRow";
 import { AUTOMATION_ENTRY, useUiStore, type AutomationPlace } from "../ui";
+import { automation, DESK, oneThreadRuns } from "./BotAutomationScene";
 import { REFERENCE_FOLDS, sidebarScene } from "./sceneData";
 import { sceneParams, type SceneParams } from "./SidebarScene";
 
-const STATES = ["table", "once", "empty", "unreadable", "detail", "detail-long", "detail-runs", "form", "run", "loading"] as const;
+const STATES = ["table", "once", "empty", "unreadable", "detail", "detail-long", "detail-runs", "bot-runs", "bot-runs-asking", "form", "run", "loading"] as const;
 type AutomationScreenState = (typeof STATES)[number];
 
 type AutomationScreenParams = SceneParams & { state: AutomationScreenState };
@@ -127,7 +128,7 @@ export function AutomationScreenScene({ theme, scale, content, state }: Automati
     const now = Date.now();
     const scene = sidebarScene(content, REFERENCE_FOLDS, now, "one");
     const hide = scene.rest.navigator!.workspaces!.find((project) => project.id === "hide")!;
-    const made = state === "empty" ? [] : automations(hide.checkouts[0]!.path, now);
+    const made = state === "empty" ? [] : state.startsWith("bot-runs") ? [automation("inflearn", "인프런 질문 확인", { next_run_at_unix_ms: now + 15 * HOUR, running: state === "bot-runs-asking", records: oneThreadRuns(now, undefined, state === "bot-runs-asking") })] : automations(hide.checkouts[0]!.path, now);
     const items = made.map((item) => {
       if (item.id !== "a-issues") return item;
       if (state === "detail-long") return { ...item, task: LONG_TASK };
@@ -143,7 +144,7 @@ export function AutomationScreenScene({ theme, scale, content, state }: Automati
     };
     const place: AutomationPlace = {
       ...AUTOMATION_ENTRY,
-      selected: state === "detail" || state === "detail-long" || state === "detail-runs" || state === "run" ? "a-issues" : null,
+      selected: state === "detail" || state === "detail-long" || state === "detail-runs" || state === "run" ? "a-issues" : state.startsWith("bot-runs") ? "inflearn" : null,
       run: state === "run" ? 4 : null,
       form: state === "form" ? "new" : null,
       doneOpen: state === "once",
@@ -153,12 +154,12 @@ export function AutomationScreenScene({ theme, scale, content, state }: Automati
   const actions = useMemo(() => createActions(() => true), []);
   useLayoutEffect(() => {
     standInCore(fixture.now);
-    useShellStore.setState({ rest: fixture.scene.rest, agents: fixture.scene.agents, automations: fixture.section, connection: "live" });
+    useShellStore.setState({ rest: fixture.scene.rest, agents: fixture.scene.agents, automations: fixture.section, connection: "live", ...(state.startsWith("bot-runs") ? { desk: DESK } : {}) });
     useUiStore.setState({ screen: { kind: "automations" }, automations: fixture.place });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
     document.documentElement.style.setProperty("--interface-scale", String(scale));
-  }, [fixture, theme, scale]);
+  }, [fixture, theme, scale, state]);
   return (
     <TooltipProvider>
       <div className="flex h-full min-w-0 flex-col bg-background text-foreground" data-gallery-scene="automation-screen" data-automation-screen-scene={state}>
