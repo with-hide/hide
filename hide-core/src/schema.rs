@@ -67,6 +67,26 @@ fn snapshot_parts(generator: &mut SchemaGenerator) {
     // The Overview map (`overview_graph`, `ui_state.overview_graph`).
     generator.subschema_for::<crate::model::OverviewGraphSnapshot>();
     generator.subschema_for::<crate::model::OverviewGraphChoices>();
+    // Pull requests, issues and the backlog.
+    generator.subschema_for::<crate::model::PullRequestSnapshot>();
+    generator.subschema_for::<crate::model::GithubStatusSnapshot>();
+    generator.subschema_for::<crate::model::PrWorkSnapshot>();
+    generator.subschema_for::<crate::model::IssueWorkSnapshot>();
+    generator.subschema_for::<crate::model::IssueSettingsSnapshot>();
+    generator.subschema_for::<crate::issues::ProjectIssuesSnapshot>();
+    generator.subschema_for::<crate::tasks::ProjectTasksSnapshot>();
+    generator.subschema_for::<crate::model::TaskView>();
+    generator.subschema_for::<crate::agent_state::work::family::SessionPulls>();
+    generator.subschema_for::<crate::agent_state::work::family::PrGroup>();
+    generator.subschema_for::<crate::mission_repos::RepoPr>();
+    generator.subschema_for::<crate::links::ledger::PrSettlement>();
+    // Adding a project, and the operations its screens follow.
+    generator.subschema_for::<crate::model::ProjectAddReceiptSnapshot>();
+    generator.subschema_for::<crate::model::TaskOperationSnapshot>();
+    generator.subschema_for::<crate::model::RepositoryCloneSnapshot>();
+    // A project's Memory, and what the operator does with a card.
+    generator.subschema_for::<crate::model::MemorySnapshot>();
+    generator.subschema_for::<crate::model::MemoryAction>();
 }
 
 /// The name two of `types` asked for: schemars calls the second `<name>2`.

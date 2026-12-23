@@ -6,6 +6,7 @@
 //! file's name can never become a command line. The writes are conditioned on
 //! the head commit the card showed; GitHub refuses them when it has moved.
 
+use crate::model::{PrCardPart, PrWriteFailure};
 use hide_node_link::change_request::PrMergeMethod;
 use hide_node_link::gh::{pr_card_query, pr_merge_arguments, pr_update_branch_arguments};
 use serde_json::Value;
@@ -58,7 +59,7 @@ pub(crate) fn parse(output: &str) -> Result<CardRead, String> {
     };
     match pull_request["body"].as_str() {
         Some(body) => read.body = Some(capped_body(body)),
-        None => read.failed.push("body"),
+        None => read.failed.push(PrCardPart::Body),
     }
     let attributes = repository["attributes"]["text"]
         .as_str()
@@ -84,7 +85,7 @@ pub(crate) fn parse(output: &str) -> Result<CardRead, String> {
                 .as_u64()
                 .unwrap_or(nodes.len() as u64) as u32;
         }
-        None => read.failed.push("files"),
+        None => read.failed.push(PrCardPart::Files),
     }
     match pull_request["reviewThreads"]["nodes"].as_array() {
         Some(nodes) => {
@@ -104,7 +105,7 @@ pub(crate) fn parse(output: &str) -> Result<CardRead, String> {
                     .collect(),
             );
         }
-        None => read.failed.push("threads"),
+        None => read.failed.push(PrCardPart::Threads),
     }
     let allowed = |field: &str| repository[field].as_bool().unwrap_or(false);
     let default_branch = repository["defaultBranchRef"]["name"].as_str();
@@ -299,7 +300,7 @@ pub(crate) fn run_write(
     write: &Write,
 ) -> Result<(), WriteFailure> {
     let refused = |detail: &str| WriteFailure {
-        reason: "failed",
+        reason: PrWriteFailure::Failed,
         detail: detail.to_owned(),
         read_again: false,
     };
@@ -320,71 +321,72 @@ pub(crate) fn run_write(
     match gh_at(node, place, &arguments) {
         Ok(_) => Ok(()),
         Err(failure) => match classify(&failure) {
-            "already_merged" if matches!(write, Write::Merge { .. }) => Ok(()),
+            None if matches!(write, Write::Merge { .. }) => Ok(()),
             reason => Err(WriteFailure {
-                reason: if reason == "already_merged" {
-                    "failed"
-                } else {
-                    reason
-                },
+                reason: reason.unwrap_or(PrWriteFailure::Failed),
                 detail: failure.reason,
                 // A moved head means the card shows an old pull request,
                 // and a branch update that conflicted has made the row a
                 // conflict: the core reads it again, as it always has.
-                read_again: reason == "head_moved"
-                    || (matches!(write, Write::UpdateBranch { .. }) && reason == "conflict"),
+                read_again: reason == Some(PrWriteFailure::HeadMoved)
+                    || (matches!(write, Write::UpdateBranch { .. })
+                        && reason == Some(PrWriteFailure::Conflict)),
             }),
         },
     }
 }
 
-/// What a `gh` failure means to the operator, from the text it gave. The
-/// text is `gh`'s only channel for it, so this is the one place it is read.
-fn classify(failure: &GhFailure) -> &'static str {
+/// What a `gh` failure means to the operator, from the text it gave; `None`
+/// when it says the pull request is already merged. The text is `gh`'s only
+/// channel for it, so this is the one place it is read.
+fn classify(failure: &GhFailure) -> Option<PrWriteFailure> {
     let text = failure.reason.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
     if has(&["already merged"]) {
-        "already_merged"
-    } else if has(&[
-        "head branch was modified",
-        "head sha",
-        "expected_head_sha",
-        "does not match",
-        "match-head-commit",
-        "head commit",
-    ]) {
-        "head_moved"
-    } else if has(&["merge conflict", "conflict"]) {
-        "conflict"
-    } else if has(&[
-        "not mergeable",
-        "required status check",
-        "review required",
-        "base branch policy",
-        "branch protection",
-        "merge queue",
-    ]) {
-        "not_mergeable"
-    } else if has(&[
-        "resource not accessible",
-        "403",
-        "forbidden",
-        "permission",
-        "must have admin",
-        "not authorized",
-    ]) {
-        "denied"
-    } else if has(&[
-        "timed out",
-        "could not resolve",
-        "connection",
-        "network",
-        "dial tcp",
-    ]) {
-        "unreachable"
-    } else {
-        "failed"
+        return None;
     }
+    Some(
+        if has(&[
+            "head branch was modified",
+            "head sha",
+            "expected_head_sha",
+            "does not match",
+            "match-head-commit",
+            "head commit",
+        ]) {
+            PrWriteFailure::HeadMoved
+        } else if has(&["merge conflict", "conflict"]) {
+            PrWriteFailure::Conflict
+        } else if has(&[
+            "not mergeable",
+            "required status check",
+            "review required",
+            "base branch policy",
+            "branch protection",
+            "merge queue",
+        ]) {
+            PrWriteFailure::NotMergeable
+        } else if has(&[
+            "resource not accessible",
+            "403",
+            "forbidden",
+            "permission",
+            "must have admin",
+            "not authorized",
+        ]) {
+            PrWriteFailure::Denied
+        } else if has(&[
+            "timed out",
+            "could not resolve",
+            "connection",
+            "network",
+            "dial tcp",
+        ]) {
+            PrWriteFailure::Unreachable
+        } else {
+            PrWriteFailure::Failed
+        },
+    )
 }
 
 #[cfg(test)]
@@ -476,7 +478,7 @@ mod tests {
             "pullRequest":{"headRefOid":"abc","baseRefName":"dev","body":null,"files":null,"reviewThreads":{"nodes":[]}}}}}"#,
         )
         .unwrap();
-        assert_eq!(read.failed, vec!["body", "files"]);
+        assert_eq!(read.failed, vec![PrCardPart::Body, PrCardPart::Files]);
         assert_eq!(read.threads, Some(Vec::new()));
         // An answer without the times leaves them absent and names the parts
         // for the log; the card stands (B21).
@@ -529,29 +531,32 @@ mod tests {
             reason: reason.to_owned(),
         };
         for (text, kind) in [
-            ("X Pull request is already merged", "already_merged"),
+            ("X Pull request is already merged", None),
             (
                 "GraphQL: Head branch was modified. Review and try the merge again.",
-                "head_moved",
+                Some(PrWriteFailure::HeadMoved),
             ),
             (
                 "gh: Pull request Head sha didn't match expected_head_sha (HTTP 409)",
-                "head_moved",
+                Some(PrWriteFailure::HeadMoved),
             ),
             (
                 "Pull request is not mergeable: the base branch policy prohibits the merge",
-                "not_mergeable",
+                Some(PrWriteFailure::NotMergeable),
             ),
             (
                 "merge conflict between base and head (HTTP 422)",
-                "conflict",
+                Some(PrWriteFailure::Conflict),
             ),
             (
                 "Resource not accessible by personal access token (HTTP 403)",
-                "denied",
+                Some(PrWriteFailure::Denied),
             ),
-            ("gh timed out after 15000 ms", "unreachable"),
-            ("something else", "failed"),
+            (
+                "gh timed out after 15000 ms",
+                Some(PrWriteFailure::Unreachable),
+            ),
+            ("something else", Some(PrWriteFailure::Failed)),
         ] {
             assert_eq!(classify(&failure(text)), kind, "{text}");
         }

@@ -3,13 +3,14 @@
 //! line ([`allowed`]); the fields and caps below are the only ones a command
 //! may name, and the core builds its commands from them.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::change_request::PrMergeMethod;
 
 /// Why a GitHub read failed, as a code the screen words (the reason stays
 /// `gh`'s own stderr, which is data).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubFailureCategory {
     NotInstalled,

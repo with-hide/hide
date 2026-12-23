@@ -1,8 +1,9 @@
 //! Revision-bound authority decisions for a card and one repository document.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DocumentAuthority {
     Outdated,
@@ -10,7 +11,8 @@ pub enum DocumentAuthority {
     Ask,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "MemoryDocumentComparison")]
 pub struct DocumentComparison {
     pub authority: DocumentAuthority,
     pub document: String,

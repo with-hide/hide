@@ -11,6 +11,7 @@
 //! d1): its path is read on that machine when a plan names it, and its main
 //! worktree (`root`) is its identity from then on (D-22).
 
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -84,7 +85,9 @@ pub struct Repository {
 
 /// A pull request with the repository it is in (D-7): two repositories of
 /// one mission may each have a `#12`.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
+)]
 pub struct RepoPr {
     pub repo: String,
     pub number: u32,

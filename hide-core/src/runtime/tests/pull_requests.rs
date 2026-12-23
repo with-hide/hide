@@ -1,5 +1,8 @@
 use super::*;
 use crate::issues::{IssueReference, IssueSnapshot, ProjectIssuesSnapshot};
+use crate::model::{
+    PrCardPart, PrLinkStep, PrWriteAction, PrWriteFailure, ReadPhase, RequestPhase, WritePhase,
+};
 use crate::model::{PullRequestBadge, PullRequestChecks, PullRequestSnapshot};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -162,23 +165,19 @@ fn a_github_issue_links_the_branch_and_its_body_write_settles_the_request() {
     );
     let failed = link(&runtime);
     assert_eq!(
-        (
-            failed.step.as_str(),
-            failed.phase.as_str(),
-            failed.issue_id.as_deref()
-        ),
-        ("body", "failed", Some("#3"))
+        (failed.step, failed.phase, failed.issue_id.as_deref()),
+        (PrLinkStep::Body, RequestPhase::Failed, Some("#3"))
     );
     assert_eq!(failed.failure.unwrap().code, "pr_link.worker_unavailable");
 
     // The retry's worker answers: the body now closes #3.
     runtime.snapshot.pr_work.link = Some(crate::model::PrLinkSnapshot {
-        phase: "working".into(),
+        phase: RequestPhase::Working,
         failure: None,
         ..link(&runtime)
     });
     assert!(runtime.finish_pr_body("r1", &reference(3), Ok(false)));
-    assert_eq!(link(&runtime).phase, "ready");
+    assert_eq!(link(&runtime).phase, RequestPhase::Ready);
     let workspace = &runtime.snapshot().navigator.workspaces[0];
     assert_eq!(
         workspace.pull_requests[0].closing_issues,
@@ -211,12 +210,12 @@ fn a_new_github_issue_stays_when_the_body_write_fails() {
         serde_json::json!({"request_id": "r2", "workspace_id": "w", "pr_number": 8, "new_issue": {"title": "Bump the parser", "body": "why"}}),
     )));
     assert_eq!(
-        (link(&runtime).step.as_str(), link(&runtime).phase.as_str()),
-        ("create", "failed")
+        (link(&runtime).step, link(&runtime).phase),
+        (PrLinkStep::Create, RequestPhase::Failed)
     );
     // The worker's answer: the issue was made, the body write was refused.
     runtime.snapshot.pr_work.link = Some(crate::model::PrLinkSnapshot {
-        phase: "working".into(),
+        phase: RequestPhase::Working,
         failure: None,
         ..link(&runtime)
     });
@@ -228,12 +227,17 @@ fn a_new_github_issue_stays_when_the_body_write_fails() {
     let failed = link(&runtime);
     assert_eq!(
         (
-            failed.step.as_str(),
-            failed.phase.as_str(),
+            failed.step,
+            failed.phase,
             failed.created,
             failed.issue_key.as_deref()
         ),
-        ("body", "failed", true, Some("github:acme/project#9"))
+        (
+            PrLinkStep::Body,
+            RequestPhase::Failed,
+            true,
+            Some("github:acme/project#9")
+        )
     );
     assert!(
         runtime.snapshot().navigator.workspaces[0]
@@ -267,12 +271,12 @@ fn a_local_issue_is_linked_in_hide_only() {
     let failed = link(&runtime);
     assert_eq!(
         (
-            failed.step.as_str(),
-            failed.phase.as_str(),
+            failed.step,
+            failed.phase,
             failed.issue_id.as_deref(),
             failed.created
         ),
-        ("link", "failed", Some("L-1"), true)
+        (PrLinkStep::Link, RequestPhase::Failed, Some("L-1"), true)
     );
     assert_eq!(
         runtime.snapshot().navigator.workspaces[0].tasks.tasks[0]
@@ -287,7 +291,7 @@ fn a_local_issue_is_linked_in_hide_only() {
         serde_json::json!({"request_id": "r4", "workspace_id": "w", "pr_number": 7, "issue_key": "local:/repo#1"}),
     )));
     runtime.snapshot.pr_work.link = Some(crate::model::PrLinkSnapshot {
-        phase: "working".into(),
+        phase: RequestPhase::Working,
         failure: None,
         ..link(&runtime)
     });
@@ -307,11 +311,8 @@ fn a_local_issue_is_linked_in_hide_only() {
     };
     runtime.ingest_issue_operation_result(&request, Ok(None));
     assert_eq!(
-        (
-            link(&runtime).request_id.as_str(),
-            link(&runtime).phase.as_str()
-        ),
-        ("r4", "ready")
+        (link(&runtime).request_id.as_str(), link(&runtime).phase),
+        ("r4", RequestPhase::Ready)
     );
 }
 
@@ -327,9 +328,9 @@ fn a_settled_pull_request_or_a_second_link_is_refused() {
         "pr_link_issue",
         serde_json::json!({"request_id": "r5", "workspace_id": "w", "pr_number": 1, "issue_key": "github:acme/project#2"}),
     )));
-    assert_eq!(link(&runtime).phase, "failed");
+    assert_eq!(link(&runtime).phase, RequestPhase::Failed);
     runtime.snapshot.pr_work.link = Some(crate::model::PrLinkSnapshot {
-        phase: "working".into(),
+        phase: RequestPhase::Working,
         ..link(&runtime)
     });
     assert!(runtime.dispatch_json(&event(
@@ -503,12 +504,8 @@ fn the_phone_reads_the_pull_requests_the_core_published_with_their_card_and_writ
         .and_then(|card| card.write.as_ref())
         .expect("the card's write");
     assert_eq!(
-        (
-            write.action.as_str(),
-            write.phase.as_str(),
-            write.head.as_str()
-        ),
-        ("merge", "failed", HEAD)
+        (write.action, write.phase, write.head.as_str()),
+        (PrWriteAction::Merge, WritePhase::Failed, HEAD)
     );
     assert_eq!(
         phone.find("w#4").map(|pr| pr.reason.kind.as_str()),
@@ -545,7 +542,7 @@ fn a_pre_check_starts_like_any_delegation_and_is_followed_to_its_session() {
     // The start answers with its pane, and the window acknowledges the slot
     // before the agent names its session.
     let slot = runtime.snapshot.task_operation.as_mut().unwrap();
-    slot.phase = "done".into();
+    slot.phase = RequestPhase::Done;
     slot.agent_phase = Some("started".into());
     slot.pane_id = Some("w1:p1".into());
     let id = slot.id;
@@ -585,8 +582,8 @@ fn a_feedback_read_that_cannot_run_says_why_in_its_slot() {
     )));
     let feedback = runtime.snapshot().pr_work.feedback.clone().unwrap();
     assert_eq!(
-        (feedback.request_id.as_str(), feedback.phase.as_str()),
-        ("f1", "failed")
+        (feedback.request_id.as_str(), feedback.phase),
+        ("f1", ReadPhase::Failed)
     );
     assert_eq!(feedback.failure.as_deref(), Some("pr_feedback.read_failed"));
 }
@@ -620,7 +617,10 @@ fn a_card_read_keeps_the_parts_an_earlier_read_found_when_one_part_fails() {
     )));
     let failed = card(&runtime, 2);
     assert!(!failed.reading, "no worker: the read ends at once");
-    assert_eq!(failed.failed, vec!["body", "files", "threads"]);
+    assert_eq!(
+        failed.failed,
+        vec![PrCardPart::Body, PrCardPart::Files, PrCardPart::Threads]
+    );
 
     runtime.ingest_pr_card(
         "w",
@@ -638,13 +638,13 @@ fn a_card_read_keeps_the_parts_an_earlier_read_found_when_one_part_fails() {
         2,
         Ok(crate::code_host::CardRead {
             head: Some(HEAD.into()),
-            failed: vec!["body"],
+            failed: vec![PrCardPart::Body],
             ..Default::default()
         }),
     );
     let kept = card(&runtime, 2);
     assert_eq!(kept.body.as_deref(), Some("Plan"));
-    assert_eq!(kept.failed, vec!["body"]);
+    assert_eq!(kept.failed, vec![PrCardPart::Body]);
     assert_eq!(kept.head.as_deref(), Some(HEAD));
 }
 
@@ -689,12 +689,21 @@ fn a_merge_is_one_write_and_its_failure_is_a_code_on_the_card() {
     let write = card(&runtime, 2).write.unwrap();
     assert_eq!(
         (write.action, write.phase, write.reason),
-        ("merge", "failed", Some("failed"))
+        (
+            PrWriteAction::Merge,
+            WritePhase::Failed,
+            Some(PrWriteFailure::Failed)
+        )
     );
     assert_eq!(write.head, HEAD);
 
     // A write in flight is not started twice.
-    runtime.pr_card_slot("w", 2).write.as_mut().unwrap().phase = "working";
+    runtime
+        .pr_card_slot(WritePhase::W, 2)
+        .write
+        .as_mut()
+        .unwrap()
+        .phase = WritePhase::Working;
     assert!(!runtime.dispatch_json(&ask));
 
     runtime.ingest_pr_write(
@@ -703,17 +712,25 @@ fn a_merge_is_one_write_and_its_failure_is_a_code_on_the_card() {
         None,
         "/repo",
         Err(crate::code_host::WriteFailure {
-            reason: "head_moved",
+            reason: PrWriteFailure::HeadMoved,
             detail: "Head branch was modified".into(),
             read_again: true,
         }),
     );
     let write = card(&runtime, 2).write.unwrap();
-    assert_eq!((write.phase, write.reason), ("failed", Some("head_moved")));
+    assert_eq!(
+        (write.phase, write.reason),
+        (WritePhase::Failed, Some(PrWriteFailure::HeadMoved))
+    );
 
-    runtime.pr_card_slot("w", 2).write.as_mut().unwrap().phase = "working";
+    runtime
+        .pr_card_slot(WritePhase::W, 2)
+        .write
+        .as_mut()
+        .unwrap()
+        .phase = WritePhase::Working;
     runtime.ingest_pr_write("w", 2, None, "/repo", Ok(()));
-    assert_eq!(card(&runtime, 2).write.unwrap().phase, "done");
+    assert_eq!(card(&runtime, 2).write.unwrap().phase, WritePhase::Done);
 }
 
 /// A merge GitHub accepted reads as merged at once, and keeps reading so
@@ -732,7 +749,12 @@ fn a_merge_that_went_through_reads_as_merged_before_the_list_says_so() {
         "pr_merge",
         serde_json::json!({"workspace_id": "w", "pr_number": 2, "head": HEAD, "method": "squash"}),
     ));
-    runtime.pr_card_slot("w", 2).write.as_mut().unwrap().phase = "working";
+    runtime
+        .pr_card_slot(WritePhase::W, 2)
+        .write
+        .as_mut()
+        .unwrap()
+        .phase = WritePhase::Working;
     runtime.ingest_pr_write("w", 2, None, "/repo", Ok(()));
     assert_eq!(badge(&runtime), PullRequestBadge::Merged);
 
@@ -811,7 +833,7 @@ fn a_write_on_a_head_other_than_the_lists_is_refused_before_anything_runs() {
         let write = card(&runtime, 2).write.unwrap();
         assert_eq!(
             (write.phase, write.reason),
-            ("failed", Some("head_moved")),
+            (WritePhase::Failed, Some(PrWriteFailure::HeadMoved)),
             "{kind}"
         );
         let rows = runtime.github_generations.get("/repo").copied();
@@ -890,15 +912,15 @@ fn looking_again_dismisses_a_failed_write_and_the_automatic_read_does_not() {
         action: "update_branch",
         head: HEAD.into(),
         method: None,
-        phase: "failed",
-        reason: Some("head_moved"),
+        phase: WritePhase::Failed,
+        reason: Some(PrWriteFailure::HeadMoved),
     });
     runtime.read_pr_card(crate::runtime::events::PrCardReadPayload {
         workspace_id: "w".into(),
         pr_number: 2,
         look_again: false,
     });
-    assert_eq!(card(&runtime, 2).write.unwrap().phase, "failed");
+    assert_eq!(card(&runtime, 2).write.unwrap().phase, WritePhase::Failed);
 
     // The web's automatic read (a moved pull request, the card opening) is
     // the plain event and keeps the notice.
@@ -907,7 +929,7 @@ fn looking_again_dismisses_a_failed_write_and_the_automatic_read_does_not() {
         "pr_card_read",
         serde_json::json!({"workspace_id": "w", "pr_number": 2}),
     )));
-    assert_eq!(card(&runtime, 2).write.unwrap().phase, "failed");
+    assert_eq!(card(&runtime, 2).write.unwrap().phase, WritePhase::Failed);
 
     runtime.pr_card_slot("w", 2).reading = false;
     let look = event(
@@ -933,7 +955,7 @@ fn a_merge_with_a_head_that_is_not_a_commit_is_refused_on_the_card() {
         serde_json::json!({"workspace_id": "w", "pr_number": 2, "head": "--force"}),
     ));
     let write = card(&runtime, 2).write.unwrap();
-    assert_eq!(write.phase, "failed");
+    assert_eq!(write.phase, WritePhase::Failed);
 }
 
 /// The worktree `/repo/task` on `4-task` at `head`, as the worktree reader
@@ -1205,7 +1227,7 @@ fn an_operation_gitlab_com_does_not_offer_is_refused_at_its_event() {
         .unwrap_or_else(|| panic!("{kind}: {:?}", runtime.snapshot().status.last_error));
     assert_eq!(
         (write.phase, write.reason),
-        ("failed", Some("unsupported")),
+        (WritePhase::Failed, Some(PrWriteFailure::Unsupported)),
         "{kind}"
     );
 
@@ -1240,7 +1262,10 @@ fn githubs_operations_pass_the_declaration() {
         "pr_merge",
         serde_json::json!({"workspace_id": "w", "pr_number": 2, "head": HEAD, "method": "squash"}),
     )));
-    assert_ne!(card(&runtime, 2).write.unwrap().reason, Some("unsupported"));
+    assert_ne!(
+        card(&runtime, 2).write.unwrap().reason,
+        Some(PrWriteFailure::Unsupported)
+    );
 }
 
 /// A gitlab.com card whose description gitlab.com refused beside the rest
@@ -1264,7 +1289,7 @@ fn a_gitlab_com_card_keeps_its_last_body_when_the_description_is_refused() {
     runtime.ingest_pr_card("w", 2, read);
     let card = card(&runtime, 2);
     assert_eq!(card.body.as_deref(), Some("The earlier body"));
-    assert_eq!(card.failed, ["body"]);
+    assert_eq!(card.failed, [PrCardPart::Body]);
 }
 
 /// A node answering each `glab` line from its queue, counting the merge
@@ -1378,10 +1403,10 @@ fn a_write_answer_that_asks_to_read_again_reads_the_list_and_the_card() {
         let slot = runtime.pr_card_slot("w", 2);
         slot.failed = Vec::new();
         slot.write = Some(crate::model::PrWriteSnapshot {
-            action: "merge",
+            action: PrWriteAction::Merge,
             head: head.clone(),
             method: Some(hide_node_link::change_request::PrMergeMethod::Merge),
-            phase: "working",
+            phase: WritePhase::Working,
             reason: None,
         });
         let before = generation(&runtime);
@@ -1391,10 +1416,23 @@ fn a_write_answer_that_asks_to_read_again_reads_the_list_and_the_card() {
         let read_again = generation(&runtime) != before || !card(&runtime, 2).failed.is_empty();
         (write.phase, write.reason, read_again)
     };
-    assert_eq!(ingest(merge()), ("failed", Some("unreachable"), true));
-    assert_eq!(ingest(merge()), ("done", None, true));
-    assert_eq!(ingest(merge()), ("failed", Some("auto_merge"), true));
-    assert_eq!(ingest(merge()), ("failed", Some("not_mergeable"), false));
+    assert_eq!(
+        ingest(merge()),
+        (WritePhase::Failed, Some(PrWriteFailure::Unreachable), true)
+    );
+    assert_eq!(ingest(merge()), (WritePhase::Done, None, true));
+    assert_eq!(
+        ingest(merge()),
+        (WritePhase::Failed, Some(PrWriteFailure::AutoMerge), true)
+    );
+    assert_eq!(
+        ingest(merge()),
+        (
+            WritePhase::Failed,
+            Some(PrWriteFailure::NotMergeable),
+            false
+        )
+    );
     assert_eq!(
         link.merges.load(std::sync::atomic::Ordering::SeqCst),
         2,

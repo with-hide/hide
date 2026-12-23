@@ -2,6 +2,7 @@
 //! exclusively owned by `hide-links`.
 
 use crate::labels::analysis::LabelEnd;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const REQUEST_LIMIT: usize = 2_000;
@@ -43,7 +44,7 @@ pub const PENDING_BACKLOG_LIMIT: usize = 32;
 /// Descendant edges below a root; traversal also includes the root itself.
 pub const LEDGER_DEPTH_LIMIT: usize = 32;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MissedSource {
     pub session: SessionIdentity,
@@ -264,7 +265,7 @@ pub enum FoldAsk {
 pub const BACKLOG_KEYS_LIMIT: usize = 1024;
 
 /// A Local backlog flag belongs to a device; a GitHub flag is shared by repository/number.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct BacklogMissedKey {
     pub task_key: String,
     pub device_id: Option<String>,
@@ -288,8 +289,11 @@ pub enum LedgerAnswer {
     SessionNames(Vec<(SessionIdentity, crate::session_names::HideName)>),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "WorkSession")]
 pub struct SessionIdentity {
     pub device_id: String,
     pub agent: String,
@@ -353,7 +357,7 @@ impl SessionIdentity {
 /// The Hide Bot thread a record line came from (PRD bot-thread-analysis
 /// D-09, D-10, D-14): what its chip draws (the bot's face, `지킬 #75`) and
 /// where a press goes. `contracts/hided-ws.schema.json`, `threadSource`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadSource {
     /// The bot's id, whose face the chip draws.
     pub bot: String,
@@ -501,7 +505,7 @@ pub struct RecordStatus {
 
 /// Every pull request a flow made, merged or closed, from the stored PR
 /// facts and never from a label (PRD session-record-fact-status D-01).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct PrSettlement {
     pub state: SettledState,
     /// The merged ones when any merged, else the closed ones.
@@ -510,7 +514,7 @@ pub struct PrSettlement {
     pub at_unix_ms: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SettledState {
     Merged,

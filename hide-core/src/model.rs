@@ -5048,7 +5048,8 @@ pub struct SessionRowSnapshot {
 
 /// Project Memory on the wire: the Project a shell opened Memory for in its
 /// lane's Memory tool.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MemorySection")]
 pub struct MemorySnapshot {
     pub project: Option<ProjectMemorySnapshot>,
 }
@@ -5056,7 +5057,8 @@ pub struct MemorySnapshot {
 /// One Project's Memory as a shell opened it with `memory_open` (PRD
 /// project-memory-v2 B20-B24): the switch, the cards, what analysis needs
 /// from the operator, and the card just forgotten with its Undo.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ProjectMemory")]
 pub struct ProjectMemorySnapshot {
     /// The catalog Project the shell named.
     pub workspace_id: String,
@@ -5078,6 +5080,7 @@ pub struct ProjectMemorySnapshot {
     pub evicted_through_unix_ms: Option<u64>,
     /// Live cards, the most recently changed first.
     #[serde(serialize_with = "serialize_memory_rows")]
+    #[schemars(with = "Vec<MemoryRowSnapshot>")]
     pub rows: Arc<Vec<MemoryRowSnapshot>>,
     /// What the operator is asked about (B28): cards suggested for a
     /// repository file, then promotions that ended without a pull request.
@@ -5104,7 +5107,7 @@ pub struct ProjectMemorySnapshot {
 }
 
 /// One archived card of the Memory tab's archive list.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct MemoryArchivedSnapshot {
     pub number: u64,
     pub title: String,
@@ -5112,7 +5115,7 @@ pub struct MemoryArchivedSnapshot {
 }
 
 /// Why a Project's Memory cannot be read.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum MemoryUnavailableSnapshot {
     /// The Project left the catalog.
@@ -5122,7 +5125,8 @@ pub enum MemoryUnavailableSnapshot {
 }
 
 /// One card of a Project's Memory list (B21).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MemoryRow")]
 pub struct MemoryRowSnapshot {
     /// `m<number>` names it to agents (`hide memory show`) and to every
     /// Memory event.
@@ -5152,7 +5156,7 @@ pub struct MemoryRowSnapshot {
     pub document_comparison: Option<MemoryDocumentSnapshot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct MemoryPromotionSnapshot {
     pub state: MemoryPromotionState,
     /// The durable attempt's start, never the time the shell first saw it.
@@ -5179,7 +5183,7 @@ pub struct MemoryPromotionSnapshot {
     pub failure: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryPromotionState {
     Running,
@@ -5203,7 +5207,7 @@ pub enum MemoryPromotionState {
     Ready,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct MemoryPromotionAgentSnapshot {
     pub name: String,
     /// The pane the agent runs in now, which the name jumps to; absent once
@@ -5215,7 +5219,8 @@ pub struct MemoryPromotionAgentSnapshot {
     pub agent_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MemoryDocument")]
 pub struct MemoryDocumentSnapshot {
     pub authority: hide_memory::DocumentAuthority,
     pub document: String,
@@ -5256,8 +5261,9 @@ impl From<&hide_memory::DocumentComparison> for MemoryDocumentSnapshot {
 }
 
 /// One thing the Memory tab asks the operator (B28-B32).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "MemoryQuestion")]
 pub enum MemoryQuestionSnapshot {
     DocsDisagree {
         number: u64,
@@ -5301,7 +5307,7 @@ impl MemoryQuestionSnapshot {
 }
 
 /// Why a failed promotion's agent never started, as its spawn answered.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct MemoryStartFailure {
     pub code: MemoryStartFailureCode,
     /// The last line the new pane's shell showed for `shell_starting`, at
@@ -5311,7 +5317,7 @@ pub struct MemoryStartFailure {
     pub detail: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryStartFailureCode {
     /// The new pane's shell stopped in its startup files (a question).
@@ -5361,7 +5367,7 @@ impl MemoryStartFailure {
 
 /// What a card is; the same words the extraction and `hide memory show`
 /// use.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryCardKind {
     Rule,
@@ -5372,7 +5378,8 @@ pub enum MemoryCardKind {
 }
 
 /// One card in full, as a row expanded in place shows it (B19, B21).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MemoryCard")]
 pub struct MemoryCardSnapshot {
     pub number: u64,
     pub body: String,
@@ -5390,7 +5397,8 @@ pub struct MemoryCardSnapshot {
 }
 
 /// One row of a card's change history (B21, B34).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MemoryChange")]
 pub struct MemoryChangeSnapshot {
     /// What `memory_action` `undo_change` names.
     pub id: u64,
@@ -5404,8 +5412,9 @@ pub struct MemoryChangeSnapshot {
 }
 
 /// What one change did (`memory_change_kind`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "MemoryChangeKind")]
 pub enum MemoryChange {
     Stale,
     Archive,
@@ -5441,7 +5450,7 @@ impl MemoryChange {
 }
 
 /// Why a change cannot be taken back (`memory_undo_blocked`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryUndoBlocked {
     /// A later aging move replaced it; that one is taken back instead.
@@ -5466,7 +5475,7 @@ impl MemoryUndoBlocked {
 }
 
 /// Where a card came from: one event of one session.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct MemorySourceSnapshot {
     /// The runtime's name as the screens write it (`Claude Code`).
     pub provider_label: String,
@@ -5476,7 +5485,7 @@ pub struct MemorySourceSnapshot {
     pub human: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct MemoryPreviousSnapshot {
     pub body: String,
     /// When the current text replaced it.
@@ -5484,7 +5493,7 @@ pub struct MemoryPreviousSnapshot {
 }
 
 /// The cards a `memory_search` matched, best first.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct MemorySearchSnapshot {
     pub query: String,
     pub numbers: Vec<u64>,
@@ -5492,7 +5501,7 @@ pub struct MemorySearchSnapshot {
 
 /// What a Project's Memory analysis shows the operator (B23, D-27). A
 /// failure the operator cannot act on is logged and never shown.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryAnalysisState {
     #[default]
@@ -5506,7 +5515,7 @@ pub enum MemoryAnalysisState {
 }
 
 /// One operator action on a Project's Memory (`memory_action`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryAction {
     Enable,
@@ -5861,7 +5870,7 @@ impl SidebarLens {
 
 /// How the 태스크 list groups (PRD sidebar-task-lens D-11): by state across
 /// every project, or one group per project.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskView {
     #[default]
@@ -6619,7 +6628,8 @@ pub(crate) fn default_pane_text_scale() -> f32 {
 }
 
 /// How starting work from an issue behaves, chosen in Settings › Issues.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "IssueSettings")]
 pub struct IssueSettingsSnapshot {
     /// Ask the background AI for the new worktree's name; the deterministic
     /// name from the issue's number and title stands until it answers.
@@ -6679,7 +6689,8 @@ impl AgentStartChoice {
 /// The Overview's issue work in flight. Each is one slot a newer request
 /// replaces, like `task_operation`: the web matches a slot to its own request
 /// by id and ignores one it did not ask for.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "IssueWork")]
 pub struct IssueWorkSnapshot {
     pub detail: Option<IssueDetailSnapshot>,
     pub name: Option<WorktreeNameSnapshot>,
@@ -6711,7 +6722,8 @@ pub struct IssueWorkSnapshot {
 
 /// One backlog item made from the backlog's input, the quick add or a
 /// missed line, named by the shell's intent key.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "BacklogItem")]
 pub struct BacklogItemSnapshot {
     pub intent: String,
     pub workspace_id: String,
@@ -6730,7 +6742,7 @@ pub struct BacklogItemSnapshot {
     pub at_unix_ms: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BacklogPhase {
     Waiting,
@@ -6743,7 +6755,7 @@ pub enum BacklogPhase {
 /// past its bound, an answer Hide could not confirm, a repository the item
 /// may no longer go to, Hide's own record that could not be read just now
 /// (worth trying again), and a refusal (final).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BacklogFailure {
     NotInstalled,
@@ -6775,23 +6787,50 @@ impl From<hide_node_link::gh::GithubFailureCategory> for BacklogFailure {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// Where one read of a page's stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadPhase {
+    Reading,
+    Ready,
+    Failed,
+}
+
+/// Where a request that answers with something stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestPhase {
+    Working,
+    Ready,
+    Failed,
+}
+
+/// Where a request that only changes something stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WritePhase {
+    Working,
+    Done,
+    Failed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "BacklogUndo")]
 pub struct BacklogUndoSnapshot {
     pub workspace_id: String,
     pub device_id: String,
     pub task_key: String,
-    /// `working`, `done` or `failed`.
-    pub phase: String,
+    pub phase: WritePhase,
     pub failure: Option<BacklogFailure>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "BacklogOrigin")]
 pub struct BacklogOriginSnapshot {
     pub workspace_id: String,
     pub device_id: String,
     pub task_key: String,
-    /// `reading`, `ready` or `failed`.
-    pub phase: String,
+    pub phase: ReadPhase,
     /// Absent once read when no missed line made the item.
     pub session: Option<crate::links::ledger::SessionIdentity>,
     pub session_title: Option<String>,
@@ -6821,22 +6860,21 @@ impl BacklogOriginSnapshot {
 /// request id. `query` is the trimmed text the search ran, or was refused
 /// with. `results` is empty until `ready`; `message` says why a search
 /// `failed`, or that a `ready` one did not cover every repository.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "GithubSearch")]
 pub struct GithubSearchSnapshot {
     pub request_id: String,
     pub query: String,
-    /// `working`, `ready` or `failed`.
-    pub phase: String,
+    pub phase: RequestPhase,
     pub results: Vec<GithubSearchResult>,
     pub message: Option<String>,
 }
 
 /// One pull request or issue a search found: at most 20 of each, pull
 /// requests first, in the order the repositories are searched.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct GithubSearchResult {
-    /// `pr` or `issue`.
-    pub kind: String,
+    pub kind: crate::github::SearchKind,
     /// `owner/name`.
     pub repository: String,
     pub number: u32,
@@ -6854,7 +6892,7 @@ impl GithubSearchSnapshot {
         Self {
             request_id,
             query,
-            phase: "working".into(),
+            phase: RequestPhase::Working,
             results: Vec::new(),
             message: None,
         }
@@ -6862,7 +6900,7 @@ impl GithubSearchSnapshot {
 
     pub fn failed(request_id: String, query: String, message: impl Into<String>) -> Self {
         Self {
-            phase: "failed".into(),
+            phase: RequestPhase::Failed,
             message: Some(message.into()),
             ..Self::working(request_id, query)
         }
@@ -6873,13 +6911,13 @@ impl GithubSearchSnapshot {
 /// overview-lenses-issues D-40): the body and, for a GitHub issue, its labels,
 /// author, assignees and latest comments. The fields past `message` are
 /// empty until `ready`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "IssueDetail")]
 pub struct IssueDetailSnapshot {
     pub workspace_id: String,
     pub device_id: String,
     pub task_key: String,
-    /// `reading`, `ready` or `failed`.
-    pub phase: String,
+    pub phase: ReadPhase,
     pub body: Option<String>,
     /// Why the read failed, as a code the page words: a `local_issue.*`
     /// code, or `issue_detail.read_failed` with `gh`'s words in the
@@ -6899,7 +6937,7 @@ pub struct IssueDetailSnapshot {
 
 impl IssueDetailSnapshot {
     pub fn reading(workspace_id: String, device_id: String, task_key: String) -> Self {
-        Self::settled(workspace_id, device_id, task_key, "reading", None)
+        Self::settled(workspace_id, device_id, task_key, ReadPhase::Reading, None)
     }
 
     /// The answer to a read: `ready` with what it read, or `failed` with the
@@ -6911,10 +6949,16 @@ impl IssueDetailSnapshot {
         answer: Result<crate::tasks::TaskDetail, String>,
     ) -> Self {
         match answer {
-            Ok(detail) => Self::settled(workspace_id, device_id, task_key, "ready", Some(detail)),
+            Ok(detail) => Self::settled(
+                workspace_id,
+                device_id,
+                task_key,
+                ReadPhase::Ready,
+                Some(detail),
+            ),
             Err(failure) => Self {
                 failure: Some(failure),
-                ..Self::settled(workspace_id, device_id, task_key, "failed", None)
+                ..Self::settled(workspace_id, device_id, task_key, ReadPhase::Failed, None)
             },
         }
     }
@@ -6929,7 +6973,7 @@ impl IssueDetailSnapshot {
         workspace_id: String,
         device_id: String,
         task_key: String,
-        phase: &str,
+        phase: ReadPhase,
         detail: Option<crate::tasks::TaskDetail>,
     ) -> Self {
         let read = detail.is_some();
@@ -6938,7 +6982,7 @@ impl IssueDetailSnapshot {
             workspace_id,
             device_id,
             task_key,
-            phase: phase.into(),
+            phase,
             body: read.then_some(detail.body),
             failure: None,
             labels: detail.labels,
@@ -6957,19 +7001,18 @@ impl IssueDetailSnapshot {
 
 /// The answer to a Local issue's title and body edit (`local_issue_update`),
 /// matched by the web's own request id.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct IssueUpdateSnapshot {
     pub request_id: String,
     pub task_key: String,
-    /// `ready` or `failed`.
-    pub phase: String,
+    pub phase: RequestPhase,
     pub failure: Option<CodedFailure>,
 }
 
 /// Why an operation failed, as a code the web words (`local_issue.*`,
 /// `pr_link.*`, `explorer.*`, `host.*`, `link.*`) with the one limit its
 /// sentence names; the core's own words go to that operation's diagnostic.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct CodedFailure {
     pub code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -6998,7 +7041,8 @@ impl From<crate::local_issues::LocalIssueError> for CodedFailure {
 /// a pull request linked to an issue, and the checks and reviews read for
 /// an agent's first prompt. Each is one slot a newer request replaces; the
 /// web matches a slot to its own request by `request_id`.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PrWork")]
 pub struct PrWorkSnapshot {
     pub link: Option<PrLinkSnapshot>,
     pub feedback: Option<PrFeedbackSnapshot>,
@@ -7016,7 +7060,8 @@ pub struct PrWorkSnapshot {
 
 /// One file's committed diff on a Hide AI branch against its base, read on
 /// the machine that holds the Project and never from the checkout in front.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "BranchDiff")]
 pub struct BranchDiffSnapshot {
     pub workspace_id: String,
     /// The 제안 row (`s12`, `m72`) whose branch it is.
@@ -7042,7 +7087,8 @@ pub const PR_CARD_LIMIT: usize = 8;
 /// unresolved review threads and what a merge may be, per head commit. A part
 /// that could not be read is named in `failed` and drawn as
 /// `읽지 못함 · 다시 시도` (B52); the others stand.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PrCard")]
 pub struct PrCardSnapshot {
     pub workspace_id: String,
     pub number: u32,
@@ -7062,8 +7108,8 @@ pub struct PrCardSnapshot {
     pub files_total: u32,
     pub threads: Option<Vec<PrCardThread>>,
     pub merge: Option<PrCardMerge>,
-    /// `body`, `files` or `threads`, whichever the last read could not get.
-    pub failed: Vec<&'static str>,
+    /// The parts the last read could not get.
+    pub failed: Vec<PrCardPart>,
     /// When the head commit's checks last completed, for the card's
     /// timeline (PRD pr-card-and-session-record-redesign D-15); absent while
     /// unread, none completed or the read lacked it.
@@ -7077,7 +7123,7 @@ pub struct PrCardSnapshot {
     pub write: Option<PrWriteSnapshot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct PrCardFile {
     pub path: String,
     pub additions: u32,
@@ -7087,7 +7133,7 @@ pub struct PrCardFile {
     pub generated: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct PrCardThread {
     pub reviewer: Option<String>,
     pub path: String,
@@ -7096,7 +7142,7 @@ pub struct PrCardThread {
 }
 
 /// What the repository lets a merge be (D-21).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct PrCardMerge {
     /// The methods the repository allows, in the order Merge offers them.
     pub methods: Vec<hide_node_link::change_request::PrMergeMethod>,
@@ -7111,41 +7157,87 @@ pub struct PrCardMerge {
     pub host_sets_method: bool,
 }
 
+/// A part of a pull request's card that is read on its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrCardPart {
+    Body,
+    Files,
+    Threads,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrWriteAction {
+    Merge,
+    UpdateBranch,
+}
+
+impl PrWriteAction {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::UpdateBranch => "update_branch",
+        }
+    }
+}
+
+/// Why a write from a card failed, which the card words with what to do.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrWriteFailure {
+    HeadMoved,
+    Denied,
+    Conflict,
+    NotMergeable,
+    /// On gitlab.com it can follow a merge that landed, whose answer was
+    /// lost; asking again then succeeds without a second write.
+    Unreachable,
+    /// The host or the node does not offer it.
+    Unsupported,
+    /// gitlab.com set auto-merge and merged nothing.
+    AutoMerge,
+    /// Hide's share of the account's gitlab.com requests this minute is
+    /// spent, and nothing was sent.
+    BudgetSpent,
+    Failed,
+}
+
 /// One GitHub write asked for from a card (D-22, B31-B34).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PrWrite")]
 pub struct PrWriteSnapshot {
-    /// `merge` or `update_branch`.
-    pub action: &'static str,
+    pub action: PrWriteAction,
     /// The head commit the operator was shown.
     pub head: String,
     pub method: Option<hide_node_link::change_request::PrMergeMethod>,
-    /// `working`, `done` or `failed`.
-    pub phase: &'static str,
-    /// Why it failed, as a code the card words with what to do:
-    /// `head_moved`, `denied`, `conflict`, `not_mergeable`, `unreachable`,
-    /// `unsupported` (the host or the node does not offer it), `auto_merge`
-    /// (gitlab.com set auto-merge and merged nothing), `budget_spent`
-    /// (Hide's share of the account's gitlab.com requests this minute is
-    /// spent, and nothing was sent) or `failed`. On gitlab.com
-    /// `unreachable` can follow a merge that landed, whose answer was lost;
-    /// asking again then succeeds without a second write. The host's own
-    /// text goes to the diagnostic log.
-    pub reason: Option<&'static str>,
+    pub phase: WritePhase,
+    /// Why it failed; the host's own text goes to the diagnostic log.
+    pub reason: Option<PrWriteFailure>,
+}
+
+/// A step of `pr_link_issue`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrLinkStep {
+    Create,
+    Link,
+    Body,
 }
 
 /// `pr_link_issue`'s progress: the issue made (a new one), the link Hide
 /// keeps, then `Closes #N` in the pull request's body. A failed body write
 /// keeps what came before it (D-31, D-53); `issue_key` names the issue the
 /// pull request is linked to, the new one included, so a retry sends it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PrLink")]
 pub struct PrLinkSnapshot {
     pub request_id: String,
     pub workspace_id: String,
     pub pr_number: u32,
-    /// `create`, `link` or `body`: the step working now, or the one that failed.
-    pub step: String,
-    /// `working`, `ready` or `failed`.
-    pub phase: String,
+    /// The step working now, or the one that failed.
+    pub step: PrLinkStep,
+    pub phase: RequestPhase,
     pub issue_key: Option<String>,
     /// The id the source shows for `issue_key` (`#12`, `L-3`).
     pub issue_id: Option<String>,
@@ -7157,14 +7249,14 @@ pub struct PrLinkSnapshot {
 /// One failed check of a pull request, by the name GitHub shows and the page
 /// that says why. A check GitHub gives no name has none, and the page words
 /// it.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct PrFailedCheck {
     pub name: Option<String>,
     pub url: Option<String>,
 }
 
 /// A review that asked for changes, as its author wrote it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct PrChangeRequest {
     pub author: Option<String>,
     pub body: String,
@@ -7173,14 +7265,14 @@ pub struct PrChangeRequest {
 /// What a pull request says for the work handed on from it: its body, for
 /// a new issue made from it (B12), and its failed checks and change
 /// requests, for the first prompt of an agent it is handed to (D-46).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PrFeedback")]
 pub struct PrFeedbackSnapshot {
     pub request_id: String,
     pub device_id: String,
     pub root: String,
     pub pr_number: u32,
-    /// `reading`, `ready` or `failed`.
-    pub phase: String,
+    pub phase: ReadPhase,
     /// The body once read.
     pub body: Option<String>,
     pub failed_checks: Vec<PrFailedCheck>,
@@ -7192,12 +7284,11 @@ pub struct PrFeedbackSnapshot {
 }
 
 /// The background AI's name for a worktree started from an issue.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct WorktreeNameSnapshot {
     /// The web's own id for the request it made.
     pub request_id: String,
-    /// `working`, `ready` or `failed`.
-    pub phase: String,
+    pub phase: RequestPhase,
     pub name: Option<String>,
     pub message: Option<String>,
 }
@@ -7907,7 +7998,7 @@ pub struct ViewDiffSnapshot {
 /// and the card show. The mapping from `gh`'s `state`/`reviewDecision`/
 /// `isDraft` triple lives in [`crate::github`]; nothing downstream re-derives
 /// it, so the badge cannot drift between the row and the card.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestBadge {
     Merged,
@@ -7936,7 +8027,7 @@ impl PullRequestBadge {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewDecision {
     ReviewRequired,
@@ -7945,7 +8036,7 @@ pub enum ReviewDecision {
 }
 
 /// CI rollup. Unknown and absent checks must never look like a pass.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestChecks {
     #[default]
@@ -7959,7 +8050,9 @@ pub enum PullRequestChecks {
 /// The one state every PR mark draws (docs/status-model.md, Pull request
 /// visual states), worst first: a checkout's pull request and an agent row's
 /// own pull requests take it from [`PrState::of`] and nothing else decides it.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PrState {
     /// Checks failed, or a reviewer asked for changes.
@@ -8054,7 +8147,7 @@ pub struct PullRequestSnapshot {
 /// How a pull request stands against its base, GitHub's `mergeStateStatus`
 /// (PRD work-tab-pr-lens D-20). A value this build does not know reads as
 /// `Unknown`, which keeps the pull request where it was.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MergeState {
     #[default]
@@ -8084,7 +8177,7 @@ impl MergeState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewRequestKind {
     User,
@@ -8092,14 +8185,14 @@ pub enum ReviewRequestKind {
 }
 
 /// One person or team a review was asked of.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct ReviewRequest {
     pub kind: ReviewRequestKind,
     pub name: String,
 }
 
 /// Whether a review was asked of the signed-in account.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewAsk {
     /// The question that tells was not answered, so the pull request may or
@@ -8118,7 +8211,9 @@ pub enum ReviewAsk {
 /// Where one reviewer of an open pull request stands (PRD pr-review-status
 /// B2, B6): their latest submitted review, or `Requested` while a review is
 /// still asked of them, which wins over an earlier review (D-13).
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PrReviewerState {
     ChangesRequested,
@@ -8131,7 +8226,7 @@ pub enum PrReviewerState {
 }
 
 /// One person or team a pull request's review involves.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct PrReviewer {
     /// A login, or a team's slug when `team`.
     pub login: String,
@@ -8149,7 +8244,7 @@ pub const PR_REVIEWER_LIMIT: usize = 20;
 
 /// A pull request's place in its base branch's merge queue, as far as GitHub
 /// has said.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "state", content = "position")]
 pub enum MergeQueuePlace {
     /// The queue question was not answered. A pull request starts here.
@@ -8167,7 +8262,9 @@ pub enum MergeQueuePlace {
 /// The questions a project's pull request read asks beside the list itself
 /// (issue #1189). The list alone decides whether the read succeeds; one of
 /// these failing leaves the judgments derived from it unknown.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtraQuery {
     /// The signed-in account (`gh api user`): which pull requests are mine.
@@ -8185,7 +8282,7 @@ pub enum ExtraQuery {
 
 /// The GitHub values the PRs tool's list and the card read beyond the
 /// badge, checks and review: see [`PullRequestSnapshot::work`].
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct PullRequestWork {
     pub author: Option<String>,
     pub author_is_bot: bool,
@@ -8248,7 +8345,7 @@ pub struct PullRequestWork {
 }
 
 /// Disjoint counts from one GitHub status-check rollup, never inferred from its summary.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct PrCheckCounts {
     pub total: u32,
     pub passed: u32,
@@ -8332,30 +8429,63 @@ pub(crate) enum CiEnd {
     Ended(crate::missions::CiResult),
 }
 
+/// What a pull request is on the wire. The head commit, the repository and
+/// the closed time stay off it: only the core compares them.
+#[derive(Serialize, JsonSchema)]
+#[schemars(rename = "PullRequest")]
+struct PullRequestWire<'a> {
+    closing_issues: &'a [crate::issues::IssueReference],
+    title: &'a str,
+    checks: PullRequestChecks,
+    number: u32,
+    head_branch: &'a str,
+    base_branch: &'a str,
+    url: &'a str,
+    badge: PullRequestBadge,
+    /// Present only for a `review` badge, and only to pick its colour.
+    review: Option<ReviewDecision>,
+    is_draft: bool,
+    merged_at_unix_ms: Option<u64>,
+    /// The card's `PR 열림` milestone (PRD
+    /// pr-card-and-session-record-redesign B5).
+    created_at_unix_ms: Option<u64>,
+    updated_at_unix_ms: Option<u64>,
+    state: PrState,
+    work: &'a PullRequestWork,
+    reference: Option<&'a crate::code_host::ChangeRequestRef>,
+}
+
 impl Serialize for PullRequestSnapshot {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        // The head commit, the repository and the closed time stay off the
-        // wire: only the core compares them. The created time is the card's
-        // `PR 열림` milestone (PRD pr-card-and-session-record-redesign B5).
-        let mut out = serializer.serialize_struct("PullRequestSnapshot", 16)?;
-        out.serialize_field("closing_issues", &self.closing_issues)?;
-        out.serialize_field("title", &self.title)?;
-        out.serialize_field("checks", &self.checks)?;
-        out.serialize_field("number", &self.number)?;
-        out.serialize_field("head_branch", &self.head_branch)?;
-        out.serialize_field("base_branch", &self.base_branch)?;
-        out.serialize_field("url", &self.url)?;
-        out.serialize_field("badge", &self.badge)?;
-        out.serialize_field("review", &self.review)?;
-        out.serialize_field("is_draft", &self.is_draft)?;
-        out.serialize_field("merged_at_unix_ms", &self.merged_at_unix_ms)?;
-        out.serialize_field("created_at_unix_ms", &self.created_at_unix_ms)?;
-        out.serialize_field("updated_at_unix_ms", &self.updated_at_unix_ms)?;
-        out.serialize_field("state", &self.state())?;
-        out.serialize_field("work", &self.work)?;
-        out.serialize_field("reference", &self.reference)?;
-        out.end()
+        PullRequestWire {
+            closing_issues: &self.closing_issues,
+            title: &self.title,
+            checks: self.checks,
+            number: self.number,
+            head_branch: &self.head_branch,
+            base_branch: &self.base_branch,
+            url: &self.url,
+            badge: self.badge,
+            review: self.review,
+            is_draft: self.is_draft,
+            merged_at_unix_ms: self.merged_at_unix_ms,
+            created_at_unix_ms: self.created_at_unix_ms,
+            updated_at_unix_ms: self.updated_at_unix_ms,
+            state: self.state(),
+            work: &self.work,
+            reference: self.reference.as_ref(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl JsonSchema for PullRequestSnapshot {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        PullRequestWire::schema_name()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        PullRequestWire::json_schema(generator)
     }
 }
 
@@ -8367,7 +8497,8 @@ pub use hide_node_link::gh::GithubFailureCategory;
 /// answers and the card must not show one as the other, so availability,
 /// staleness, and the reason travel beside the results rather than being
 /// inferred from an empty list.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[schemars(rename = "GithubStatus")]
 pub struct GithubStatusSnapshot {
     pub failure_category: Option<GithubFailureCategory>,
     /// `gh` is installed and logged in.
@@ -8406,7 +8537,7 @@ pub struct GithubStatusSnapshot {
 }
 
 /// A repository as the screen names and opens it ([`GithubStatusSnapshot::repository`]).
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct RepositoryOnScreen {
     /// The name its host stores it by (`OWNER/NAME`, `gitlab.com/GROUP/PROJECT`).
     pub name: String,
@@ -8957,7 +9088,8 @@ pub struct RunningProgram {
 /// The shell observes this receipt to keep a sheet locked, focus a created
 /// pane, or show the exact failed step. A single slot also makes a repeated
 /// submission idempotent while an operation is in flight.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "TaskOperation")]
 pub struct TaskOperationSnapshot {
     pub id: u64,
     /// The device the task runs on; `None` is this machine. Its paths and
@@ -9006,7 +9138,8 @@ pub struct TaskOperationSnapshot {
 /// shell shows. `phase` is `cloning`, `cancelling`, then `finished` (the
 /// folder is registered through `create_workspace`), `failed` with the
 /// `failure` code the shell words, or `cancelled`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "RepositoryClone")]
 pub struct RepositoryCloneSnapshot {
     pub id: u64,
     /// The machine the clone runs on and its project is registered on.
@@ -9491,7 +9624,8 @@ pub struct StrayHandOffSnapshot {
 }
 
 /// One add's receipt: the folder it named on its machine and where it stands.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ProjectAddReceipt")]
 pub struct ProjectAddReceiptSnapshot {
     pub request_id: String,
     pub device_id: String,
@@ -9501,7 +9635,7 @@ pub struct ProjectAddReceiptSnapshot {
 }
 
 /// Where one add stands.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ProjectAddOutcome {
     Pending,
@@ -10647,76 +10781,6 @@ mod wire_enum_tests {
         assert_wire(&contract, "device_switch_step", &switch_steps);
         checked.insert("device_switch_step");
 
-        let badges = [
-            PullRequestBadge::Merged,
-            PullRequestBadge::Closed,
-            PullRequestBadge::Review,
-            PullRequestBadge::Open,
-        ];
-        for variant in badges {
-            match variant {
-                PullRequestBadge::Merged
-                | PullRequestBadge::Closed
-                | PullRequestBadge::Review
-                | PullRequestBadge::Open => {}
-            }
-        }
-        assert_wire(&contract, "pull_request_badge", &badges);
-        checked.insert("pull_request_badge");
-
-        let decisions = [
-            ReviewDecision::ReviewRequired,
-            ReviewDecision::ChangesRequested,
-            ReviewDecision::Approved,
-        ];
-        for variant in decisions {
-            match variant {
-                ReviewDecision::ReviewRequired
-                | ReviewDecision::ChangesRequested
-                | ReviewDecision::Approved => {}
-            }
-        }
-        assert_wire(&contract, "review_decision", &decisions);
-        checked.insert("review_decision");
-
-        let reviewer_states = [
-            PrReviewerState::ChangesRequested,
-            PrReviewerState::Approved,
-            PrReviewerState::Requested,
-            PrReviewerState::Commented,
-            PrReviewerState::Dismissed,
-        ];
-        for variant in reviewer_states {
-            match variant {
-                PrReviewerState::ChangesRequested
-                | PrReviewerState::Approved
-                | PrReviewerState::Requested
-                | PrReviewerState::Commented
-                | PrReviewerState::Dismissed => {}
-            }
-        }
-        assert_wire(&contract, "pr_reviewer_state", &reviewer_states);
-        checked.insert("pr_reviewer_state");
-
-        let checks = [
-            PullRequestChecks::Unknown,
-            PullRequestChecks::None,
-            PullRequestChecks::Pending,
-            PullRequestChecks::Failed,
-            PullRequestChecks::Passing,
-        ];
-        for variant in checks {
-            match variant {
-                PullRequestChecks::Unknown
-                | PullRequestChecks::None
-                | PullRequestChecks::Pending
-                | PullRequestChecks::Failed
-                | PullRequestChecks::Passing => {}
-            }
-        }
-        assert_wire(&contract, "pull_request_checks", &checks);
-        checked.insert("pull_request_checks");
-
         use crate::agent_state::RequestVerb;
         let verbs = [
             RequestVerb::Answer,
@@ -11050,15 +11114,6 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "sidebar_section", &sidebar_sections);
         checked.insert("sidebar_section");
-
-        let views = [TaskView::Status, TaskView::Project];
-        for variant in views {
-            match variant {
-                TaskView::Status | TaskView::Project => {}
-            }
-        }
-        assert_wire(&contract, "task_view", &views);
-        checked.insert("task_view");
         let verbs = [Verb::Approval, Verb::Answer, Verb::Confirm, Verb::Draft];
         for verb in verbs {
             match verb {
@@ -11067,26 +11122,6 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "raise_verb", &verbs);
         checked.insert("raise_verb");
-        let pr_states = [
-            PrState::Failed,
-            PrState::Pending,
-            PrState::Mergeable,
-            PrState::Draft,
-            PrState::Merged,
-            PrState::Closed,
-        ];
-        for state in pr_states {
-            match state {
-                PrState::Failed
-                | PrState::Pending
-                | PrState::Mergeable
-                | PrState::Draft
-                | PrState::Merged
-                | PrState::Closed => {}
-            }
-        }
-        assert_wire(&contract, "pr_state", &pr_states);
-        checked.insert("pr_state");
         let marks = [MarkKind::Raised, MarkKind::Working];
         for mark in marks {
             match mark {
@@ -11112,175 +11147,6 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "strip_tab_kind", &strip_kinds);
         checked.insert("strip_tab_kind");
-
-        let card_kinds = [
-            MemoryCardKind::Rule,
-            MemoryCardKind::Decision,
-            MemoryCardKind::Lesson,
-            MemoryCardKind::Fact,
-            MemoryCardKind::Preference,
-        ];
-        for variant in card_kinds {
-            match variant {
-                MemoryCardKind::Rule
-                | MemoryCardKind::Decision
-                | MemoryCardKind::Lesson
-                | MemoryCardKind::Fact
-                | MemoryCardKind::Preference => {}
-            }
-        }
-        assert_wire(&contract, "memory_card_kind", &card_kinds);
-        checked.insert("memory_card_kind");
-
-        let analysis_states = [
-            MemoryAnalysisState::Idle,
-            MemoryAnalysisState::Analyzing,
-            MemoryAnalysisState::AiNotReady,
-            MemoryAnalysisState::Checking,
-            MemoryAnalysisState::CheckBudgetExhausted,
-        ];
-        for variant in analysis_states {
-            match variant {
-                MemoryAnalysisState::Idle
-                | MemoryAnalysisState::Analyzing
-                | MemoryAnalysisState::AiNotReady
-                | MemoryAnalysisState::Checking
-                | MemoryAnalysisState::CheckBudgetExhausted => {}
-            }
-        }
-        assert_wire(&contract, "memory_analysis_state", &analysis_states);
-        checked.insert("memory_analysis_state");
-
-        let promotion_states = [
-            MemoryPromotionState::Running,
-            MemoryPromotionState::PrOpen,
-            MemoryPromotionState::Merged,
-            MemoryPromotionState::Failed,
-            MemoryPromotionState::Unconfirmed,
-            MemoryPromotionState::Building,
-            MemoryPromotionState::Unbuilt,
-            MemoryPromotionState::Ready,
-        ];
-        for variant in promotion_states {
-            match variant {
-                MemoryPromotionState::Running
-                | MemoryPromotionState::PrOpen
-                | MemoryPromotionState::Merged
-                | MemoryPromotionState::Failed
-                | MemoryPromotionState::Unconfirmed
-                | MemoryPromotionState::Building
-                | MemoryPromotionState::Unbuilt
-                | MemoryPromotionState::Ready => {}
-            }
-        }
-        assert_wire(&contract, "memory_promotion_state", &promotion_states);
-        checked.insert("memory_promotion_state");
-
-        let start_failures = [
-            MemoryStartFailureCode::ShellStarting,
-            MemoryStartFailureCode::AgentNotStarted,
-            MemoryStartFailureCode::AgentHookNotReady,
-            MemoryStartFailureCode::CardNotProcessed,
-            MemoryStartFailureCode::Other,
-        ];
-        for variant in start_failures {
-            match variant {
-                MemoryStartFailureCode::ShellStarting
-                | MemoryStartFailureCode::CardNotProcessed
-                | MemoryStartFailureCode::AgentNotStarted
-                | MemoryStartFailureCode::AgentHookNotReady
-                | MemoryStartFailureCode::Other => {}
-            }
-        }
-        assert_wire(&contract, "memory_start_failure_code", &start_failures);
-        checked.insert("memory_start_failure_code");
-
-        let actions = [
-            MemoryAction::Enable,
-            MemoryAction::Disable,
-            MemoryAction::Delete,
-            MemoryAction::Forget,
-            MemoryAction::Undo,
-            MemoryAction::Promote,
-            MemoryAction::Dismiss,
-            MemoryAction::CardRight,
-            MemoryAction::DocRight,
-            MemoryAction::Revive,
-            MemoryAction::Recheck,
-            MemoryAction::UndoChange,
-        ];
-        for variant in actions {
-            match variant {
-                MemoryAction::Enable
-                | MemoryAction::Disable
-                | MemoryAction::Delete
-                | MemoryAction::Forget
-                | MemoryAction::Undo
-                | MemoryAction::Promote
-                | MemoryAction::Dismiss
-                | MemoryAction::CardRight
-                | MemoryAction::DocRight
-                | MemoryAction::Revive
-                | MemoryAction::Recheck
-                | MemoryAction::UndoChange => {}
-            }
-            assert_eq!(serde_json::to_value(variant).unwrap(), variant.as_str());
-        }
-        assert_wire(&contract, "memory_action", &actions);
-        checked.insert("memory_action");
-
-        let changes = [
-            MemoryChange::Stale,
-            MemoryChange::Archive,
-            MemoryChange::Revive,
-            MemoryChange::Alias {
-                aliases: Vec::new(),
-            },
-            MemoryChange::Merge { cards: Vec::new() },
-            MemoryChange::Recheck {
-                by_agent: false,
-                letters: None,
-                unreadable: None,
-            },
-        ];
-        for change in &changes {
-            match change {
-                MemoryChange::Stale
-                | MemoryChange::Archive
-                | MemoryChange::Revive
-                | MemoryChange::Alias { .. }
-                | MemoryChange::Merge { .. }
-                | MemoryChange::Recheck { .. } => {}
-            }
-            assert_eq!(
-                serde_json::to_value(change).unwrap()["kind"],
-                change.kind_str()
-            );
-        }
-        let kinds = changes
-            .iter()
-            .map(MemoryChange::kind_str)
-            .collect::<Vec<_>>();
-        assert_eq!(contract["memory_change_kind"], serde_json::json!(kinds));
-        checked.insert("memory_change_kind");
-
-        let blocked = [
-            MemoryUndoBlocked::LaterChange,
-            MemoryUndoBlocked::MergedCardChanged,
-            MemoryUndoBlocked::MergedCardGone,
-            MemoryUndoBlocked::RecheckFinished,
-        ];
-        for variant in blocked {
-            match variant {
-                MemoryUndoBlocked::LaterChange
-                | MemoryUndoBlocked::MergedCardChanged
-                | MemoryUndoBlocked::MergedCardGone
-                | MemoryUndoBlocked::RecheckFinished => {}
-            }
-            assert_eq!(serde_json::to_value(variant).unwrap(), variant.as_str());
-        }
-        assert_wire(&contract, "memory_undo_blocked", &blocked);
-        checked.insert("memory_undo_blocked");
 
         let send_states = [
             ViewFeedbackSendState::Sending,
@@ -12033,52 +11899,6 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "task_group", &task_groups);
         checked.insert("task_group");
-
-        use crate::model::{BacklogFailure, BacklogPhase};
-        let backlog_phases = [
-            BacklogPhase::Waiting,
-            BacklogPhase::Creating,
-            BacklogPhase::Created,
-            BacklogPhase::Failed,
-        ];
-        for variant in backlog_phases {
-            match variant {
-                BacklogPhase::Waiting
-                | BacklogPhase::Creating
-                | BacklogPhase::Created
-                | BacklogPhase::Failed => {}
-            }
-        }
-        assert_wire(&contract, "backlog_phase", &backlog_phases);
-        checked.insert("backlog_phase");
-        let backlog_failures = [
-            BacklogFailure::NotInstalled,
-            BacklogFailure::Outdated,
-            BacklogFailure::NotLoggedIn,
-            BacklogFailure::NoGithubRemote,
-            BacklogFailure::NetworkOrRateLimit,
-            BacklogFailure::QueueFull,
-            BacklogFailure::Unconfirmed,
-            BacklogFailure::RepositoryChanged,
-            BacklogFailure::Unavailable,
-            BacklogFailure::Refused,
-        ];
-        for variant in backlog_failures {
-            match variant {
-                BacklogFailure::NotInstalled
-                | BacklogFailure::Outdated
-                | BacklogFailure::NotLoggedIn
-                | BacklogFailure::NoGithubRemote
-                | BacklogFailure::NetworkOrRateLimit
-                | BacklogFailure::QueueFull
-                | BacklogFailure::Unconfirmed
-                | BacklogFailure::RepositoryChanged
-                | BacklogFailure::Unavailable
-                | BacklogFailure::Refused => {}
-            }
-        }
-        assert_wire(&contract, "backlog_failure", &backlog_failures);
-        checked.insert("backlog_failure");
 
         let color_themes = [ColorTheme::Hide, ColorTheme::Neutral];
         for variant in color_themes {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::{ReadPhase, RequestPhase};
 
 #[derive(Default)]
 pub(super) struct IssueDetailWork {
@@ -1070,7 +1071,7 @@ impl Runtime {
                 .as_ref()
                 .is_some_and(|slot| {
                     slot.matches(&workspace.id, &workspace.device_id, key)
-                        && slot.phase == "reading"
+                        && slot.phase == ReadPhase::Reading
                 })
         {
             return false;
@@ -1083,7 +1084,7 @@ impl Runtime {
                 .as_ref()
                 .is_some_and(|slot| {
                     slot.matches(&workspace.id, &workspace.device_id, key)
-                        && slot.phase == "ready"
+                        && slot.phase == ReadPhase::Ready
                         && !slot.comments_loading
                         && slot.comments_has_more
                         && slot.comments_cursor.as_ref() == Some(after)
@@ -1235,11 +1236,11 @@ impl Runtime {
             slot.matches(workspace_id, device_id, key)
                 && match after {
                     Some(cursor) => {
-                        slot.phase == "ready"
+                        slot.phase == ReadPhase::Ready
                             && slot.comments_loading
                             && slot.comments_cursor.as_deref() == Some(cursor)
                     }
-                    None => slot.phase == "reading",
+                    None => slot.phase == ReadPhase::Reading,
                 }
         }) else {
             return false;
@@ -1458,7 +1459,7 @@ impl Runtime {
         }
         if targets.is_empty() {
             self.snapshot.issue_work.search = Some(crate::model::GithubSearchSnapshot {
-                phase: "ready".into(),
+                phase: RequestPhase::Ready,
                 ..crate::model::GithubSearchSnapshot::working(request.request_id, request.query)
             });
             return;
@@ -1534,11 +1535,11 @@ impl Runtime {
         if let Some(slot) = self.snapshot.issue_work.search.as_mut().filter(|slot| {
             !finished.invalidated
                 && slot.request_id == finished.request.request_id
-                && slot.phase == "working"
+                && slot.phase == RequestPhase::Working
         }) {
             let answered = match result {
                 Ok(results) => crate::model::GithubSearchSnapshot {
-                    phase: "ready".into(),
+                    phase: RequestPhase::Ready,
                     results,
                     message: finished.note,
                     ..crate::model::GithubSearchSnapshot::working(
@@ -1574,7 +1575,7 @@ impl Runtime {
         let request_id = payload.request_id.clone();
         self.snapshot.issue_work.name = Some(crate::model::WorktreeNameSnapshot {
             request_id: request_id.clone(),
-            phase: "working".into(),
+            phase: RequestPhase::Working,
             name: None,
             message: None,
         });
@@ -1598,7 +1599,7 @@ impl Runtime {
         ) {
             self.snapshot.issue_work.name = Some(crate::model::WorktreeNameSnapshot {
                 request_id: payload.request_id,
-                phase: "failed".into(),
+                phase: RequestPhase::Failed,
                 name: None,
                 message: Some(message),
             });
@@ -1626,11 +1627,11 @@ impl Runtime {
         }));
         match result {
             Ok(name) => {
-                slot.phase = "ready".into();
+                slot.phase = RequestPhase::Ready;
                 slot.name = Some(name);
             }
             Err(message) => {
-                slot.phase = "failed".into();
+                slot.phase = RequestPhase::Failed;
                 slot.message = Some(message);
             }
         }
@@ -1739,7 +1740,11 @@ impl Runtime {
         self.snapshot.issue_work.update = Some(crate::model::IssueUpdateSnapshot {
             request_id: payload.request_id,
             task_key: payload.task_key,
-            phase: if updated.is_ok() { "ready" } else { "failed" }.into(),
+            phase: if updated.is_ok() {
+                RequestPhase::Ready
+            } else {
+                RequestPhase::Failed
+            },
             failure: updated.err().map(|(failure, _)| failure),
         });
         true

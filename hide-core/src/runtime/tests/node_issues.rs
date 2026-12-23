@@ -12,6 +12,7 @@ use super::device_catalog::{engine_workspace, session};
 use super::device_worktrees::git;
 use super::documents::FakeDevice;
 use super::*;
+use crate::model::{ReadPhase, RequestPhase, WritePhase};
 use crate::node_access::{LinkAnswer, LinkError, NodeLink};
 use crate::worktree_cleanup::{CleanupOutcome, CleanupResultCode, DiskCleanupPhase};
 use hide_node_link::protocol::Call;
@@ -415,7 +416,7 @@ fn a_local_issue_key_is_applied_only_to_the_project_the_request_names() {
     );
     let runtime = shared.lock().unwrap();
     let update = runtime.snapshot.issue_work.update.clone().unwrap();
-    assert_eq!(update.phase, "failed");
+    assert_eq!(update.phase, RequestPhase::Failed);
     let store = runtime.local_issues.as_ref().unwrap();
     assert_eq!(
         store.issue(None, "/elsewhere", 3).unwrap().title,
@@ -430,7 +431,7 @@ fn a_local_issue_key_is_applied_only_to_the_project_the_request_names() {
     let runtime = shared.lock().unwrap();
     assert_eq!(
         runtime.snapshot.issue_work.update.as_ref().unwrap().phase,
-        "ready"
+        RequestPhase::Ready
     );
     let store = runtime.local_issues.as_ref().unwrap();
     assert_eq!(
@@ -494,7 +495,7 @@ fn same_path_memo_details_stay_with_the_requested_device() {
         let runtime = shared.lock().unwrap();
         let detail = runtime.snapshot.issue_work.detail.as_ref().unwrap();
         assert!(detail.matches(workspace_id, device_id, &key));
-        assert_eq!(detail.phase, "ready");
+        assert_eq!(detail.phase, ReadPhase::Ready);
         assert_eq!(detail.body.as_deref(), Some(body));
     }
 
@@ -518,7 +519,7 @@ fn same_path_memo_details_stay_with_the_requested_device() {
     ));
     let detail = runtime.snapshot.issue_work.detail.as_ref().unwrap();
     assert!(detail.matches(&node_workspace, NODE, &key));
-    assert_eq!(detail.phase, "reading");
+    assert_eq!(detail.phase, ReadPhase::Reading);
     assert_eq!(detail.body, None);
     assert!(runtime.ingest_issue_detail(
         &node_workspace,
@@ -756,7 +757,7 @@ fn same_path_memo_origins_and_undo_stay_with_the_admitted_device() {
                 .issue_work
                 .origins
                 .iter()
-                .any(|origin| origin.matches(owner) && origin.phase == "ready")
+                .any(|origin| origin.matches(owner) && origin.phase == ReadPhase::Ready)
         });
     }
     let assert_origins = |runtime: &Runtime| {
@@ -811,7 +812,7 @@ fn same_path_memo_origins_and_undo_stay_with_the_admitted_device() {
                 .issue_work
                 .origins
                 .iter()
-                .any(|origin| origin.matches(&a) && origin.phase == "ready")
+                .any(|origin| origin.matches(&a) && origin.phase == ReadPhase::Ready)
         },
     );
     {
@@ -849,9 +850,9 @@ fn same_path_memo_origins_and_undo_stay_with_the_admitted_device() {
                 &undo.workspace_id,
                 &undo.device_id,
                 &undo.task_key,
-                undo.phase.as_str()
+                undo.phase
             ),
-            (&b.workspace_id, &b.device_id, &key, "done")
+            (&b.workspace_id, &b.device_id, &key, WritePhase::Done)
         );
         assert_eq!(runtime.snapshot.issue_work.origins.len(), 1);
         let origin = &runtime.snapshot.issue_work.origins[0];
@@ -2292,7 +2293,7 @@ fn pr_link(shared: &SharedRuntime) -> crate::model::PrLinkSnapshot {
             .pr_work
             .link
             .as_ref()
-            .is_some_and(|link| link.phase != "working")
+            .is_some_and(|link| link.phase != RequestPhase::Working)
     });
     shared
         .lock()
@@ -2334,7 +2335,7 @@ fn a_node_pull_request_links_its_github_issue_on_the_node_and_closes_it_by_name(
             "issue_key": "github:acme/app#12"}),
     );
     let link = pr_link(&shared);
-    assert_eq!(link.phase, "ready", "{:?}", link.failure);
+    assert_eq!(link.phase, RequestPhase::Ready, "{:?}", link.failure);
     let calls = own.gh_calls();
     assert!(
         calls
@@ -2399,8 +2400,8 @@ fn a_node_pull_request_s_new_local_issue_is_made_under_the_node() {
     );
     let link = pr_link(&shared);
     assert_eq!(
-        (link.phase.as_str(), link.issue_id.as_deref(), link.created),
-        ("ready", Some("L-5"), true),
+        (link.phase, link.issue_id.as_deref(), link.created),
+        (RequestPhase::Ready, Some("L-5"), true),
         "{:?}",
         link.failure
     );
@@ -2464,12 +2465,12 @@ fn a_node_pull_request_is_handed_to_an_agent_on_the_node() {
             .pr_work
             .feedback
             .as_ref()
-            .is_some_and(|feedback| feedback.phase != "reading")
+            .is_some_and(|feedback| feedback.phase != ReadPhase::Reading)
     });
     let feedback = shared.lock().unwrap().snapshot.pr_work.feedback.clone();
     assert_eq!(
-        feedback.as_ref().map(|feedback| feedback.phase.as_str()),
-        Some("ready"),
+        feedback.as_ref().map(|feedback| feedback.phase),
+        Some(ReadPhase::Ready),
         "{feedback:?}"
     );
     let (cwd, repository, args) = own.gh_calls().remove(0);
@@ -2869,7 +2870,7 @@ fn a_cleanup_on_another_project_takes_a_node_project_s_review_off_its_rows() {
             && runtime
                 .cleanup
                 .as_ref()
-                .is_some_and(|review| review.phase != "loading")
+                .is_some_and(|review| review.phase != DiskCleanupPhase::Loading)
     });
     let mut runtime = shared.lock().unwrap();
     assert!(node_project(&runtime).unwrap().cleanup.is_some());
@@ -2945,7 +2946,7 @@ fn a_node_cleanup_says_why_github_cannot_prove_a_merge() {
         runtime
             .cleanup
             .as_ref()
-            .is_some_and(|review| review.phase != "loading")
+            .is_some_and(|review| review.phase != DiskCleanupPhase::Loading)
     });
     let review = shared.lock().unwrap().cleanup.clone().unwrap();
     let row = review
