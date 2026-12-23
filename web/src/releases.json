@@ -228,10 +228,19 @@
         {
           "kind": "fix",
           "text": {
-            "en": "A restart that is cut short, such as a computer shutting down, no longer takes your terminals and their conversations away.",
-            "ko": "컴퓨터가 꺼지는 등으로 다시 시작이 중간에 끊겨도 터미널과 그 안의 대화가 사라지지 않아요.",
-            "zh-CN": "重新启动中途被打断（例如电脑关机）时，终端和其中的对话不会再消失。",
-            "ja": "コンピュータの終了などで再起動が途中で切れても、ターミナルとその会話が消えなくなりました。"
+            "en": "When your computer or Hide stops suddenly, your terminals and conversations stay, even for an agent that was just going to sleep or being ended.",
+            "ko": "컴퓨터나 Hide가 갑자기 꺼져도 터미널과 대화가 사라지지 않아요. 막 잠들거나 끝나던 에이전트의 대화도 남아요.",
+            "zh-CN": "电脑或 Hide 突然关闭时，终端和对话不会消失。正要休眠或正在结束的智能体的对话也会保留。",
+            "ja": "コンピュータや Hide が突然終了しても、ターミナルと会話は消えません。ちょうど休止や終了に入ったエージェントの会話も残ります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "If Hide stops while a bot works, the bot asks whether to go on with the cut work instead of looking finished. With every window closed, it also keeps working until it is done.",
+            "ko": "봇이 일하는 중에 Hide가 꺼졌다 켜지면, 끝난 척하지 않고 끊긴 일을 이어서 할지 물어봐요. 창을 모두 닫아도 하던 일을 마칠 때까지 계속해요.",
+            "zh-CN": "机器人工作时 Hide 被关闭再打开，它会问是否继续被打断的工作，不再显示为已完成。关闭所有窗口后，它也会一直做到完成。",
+            "ja": "ボットの作業中に Hide が終了して再び開くと、終わったように見せず、途切れた作業を続けるか尋ねます。ウィンドウをすべて閉じても、作業が終わるまで続けます。"
           }
         },
         {
