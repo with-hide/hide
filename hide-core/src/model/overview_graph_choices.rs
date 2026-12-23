@@ -14,8 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub const OVERVIEW_GRAPH_LIST_LIMIT: usize = 512;
 
-/// Which sessions the map lights (`contracts/snapshot-wire-enums.json`:
-/// `overview_graph_focus`).
+/// Which sessions the map lights.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OverviewGraphFocus {
@@ -72,6 +71,7 @@ pub struct GraphTeamFold {
 /// (D-08).
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "GraphPlaceOf{K}")]
 pub struct GraphPlace<K> {
     pub scope: GraphScope,
     pub key: K,

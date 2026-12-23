@@ -11059,23 +11059,6 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "task_view", &views);
         checked.insert("task_view");
-        use overview_graph_choices::OverviewGraphFocus;
-        let focuses = [
-            OverviewGraphFocus::All,
-            OverviewGraphFocus::Turn,
-            OverviewGraphFocus::Working,
-            OverviewGraphFocus::Results,
-        ];
-        for variant in focuses {
-            match variant {
-                OverviewGraphFocus::All
-                | OverviewGraphFocus::Turn
-                | OverviewGraphFocus::Working
-                | OverviewGraphFocus::Results => {}
-            }
-        }
-        assert_wire(&contract, "overview_graph_focus", &focuses);
-        checked.insert("overview_graph_focus");
         let verbs = [Verb::Approval, Verb::Answer, Verb::Confirm, Verb::Draft];
         for verb in verbs {
             match verb {
