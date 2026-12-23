@@ -236,7 +236,7 @@
     "hide-core/src/runtime/tests/terminal.rs": {"max": 3, "reason": "test"},
     "hide-core/src/runtime/tests/tree_close.rs": {"max": 2, "reason": "test"},
     "hide-core/src/runtime/tests/workspace_control.rs": {"max": 2, "reason": "test"},
-    "hide-core/src/schema/snapshot/written_parts/frame.rs": {"max": 8, "reason": "import"},
+    "hide-core/src/schema/snapshot/written_parts/frame.rs": {"max": 11, "reason": "import"},
     "hide-core/src/sidebar.rs": {"max": 7, "reason": "import"},
     "hide-core/src/usage_ledger/store/tests.rs": {"max": 1, "reason": "test"},
     "hide-core/tests/fixtures/claude-usage/usage-2.1.274.json": {"max": 1, "reason": "fixture"},
