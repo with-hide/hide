@@ -989,6 +989,7 @@ POLICY_ONLY = (
     "scripts/check-iroh-stays-behind-the-seam.py",
     "scripts/check-code-host-seam.py",
     "scripts/check-timed-waits.py", "scripts/timed-waits-baseline.json",
+    "scripts/check-poisoned-locks.py", "scripts/poisoned-locks-baseline.json",
     "scripts/check-ai-prompt-language.py", "scripts/check-pr-screenshots.py",
     "scripts/check-agent-screen-rules.py", "scripts/check-device-kits-single-source.py",
     "scripts/check-agent-folders.sh", "scripts/check-docs.py",
