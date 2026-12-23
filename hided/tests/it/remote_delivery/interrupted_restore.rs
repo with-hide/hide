@@ -14,7 +14,7 @@ use anyhow::{Context, Result, ensure};
 use hide_platform::process::OwnedChild;
 use serde_json::{Value, json};
 
-use super::fixture::{self, Environment, read, successful, wait_within};
+use super::fixture::{self, Daemon, Environment, pane_on_session, read, successful, wait_within};
 use crate::support::run::{Run, finish};
 
 /// More panes than start at once, so a kill finds starts under way, starts
@@ -24,6 +24,10 @@ const PANES: usize = 12;
 /// How long one start may take to bring back what a stage waits for. A guard
 /// against a hang on a loaded runner, never a measure.
 const STAGE: Duration = Duration::from_secs(180);
+
+/// How long a start may take to draw every agent's row, past the shells'
+/// starts, which are done by then.
+const ROWS: Duration = Duration::from_secs(40);
 
 /// What a start has brought back when its daemon is killed.
 #[derive(Clone, Copy, Debug)]
@@ -153,6 +157,50 @@ impl Machine {
             })?;
         }
         Ok(())
+    }
+
+    /// Stops the daemon as `hide stop` does: it saves and closes first.
+    fn stop_daemon(&mut self) -> Result<()> {
+        if let Some(mut daemon) = self.daemon.take() {
+            hide_platform::process::terminate(daemon.id())?;
+            wait_within("the daemon's stop", STAGE, || {
+                Ok(daemon.try_wait()?.map(|_| ()))
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The running daemon's screen connection.
+    fn screen(&self) -> Result<Daemon> {
+        let pid = self.daemon.as_ref().context("a running daemon")?.id();
+        wait_within("the daemon's own record", STAGE, || {
+            let path = self.state.join("hided.json");
+            let record: Value = match fs::read(&path) {
+                Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+                Err(_) => return Ok(None),
+            };
+            let port = record["port"]
+                .as_u64()
+                .and_then(|port| port.try_into().ok());
+            Ok(match (port, record["token"].as_str()) {
+                (Some(port), Some(token)) if record["pid"] == pid => Some(Daemon {
+                    port,
+                    token: token.to_owned(),
+                }),
+                _ => None,
+            })
+        })
+    }
+
+    /// The panes whose conversation the daemon draws no row for.
+    fn without_a_row(&self, screen: &Daemon) -> Result<Vec<&String>> {
+        let snapshot = screen.snapshot()?;
+        Ok(self
+            .sessions
+            .iter()
+            .filter(|(_, session)| pane_on_session(&snapshot, session).is_none())
+            .map(|(pane, _)| pane)
+            .collect())
     }
 
     /// Each pane's record, by the pane's id as its holder is named.
@@ -342,4 +390,46 @@ fn a_daemon_killed_during_its_restores_brings_every_pane_and_conversation_back_o
         machine.whole().context("after the shells ended")
     })();
     finish(&mut machine, journey)
+}
+
+/// The daemon goes while it puts its agents to sleep (with-hide/hide#3309):
+/// some have ended and it has not heard so yet. Killed outright or stopped,
+/// the next start draws every agent, asleep or awake; one that ended unheard
+/// used to have no row, and its conversation nowhere to go on from.
+#[test]
+#[ignore = "external lane requires this worktree's CLI binaries (scripts/verify-cargo.sh cli)"]
+fn an_agent_falling_asleep_as_its_daemon_goes_keeps_its_row() -> Result<()> {
+    for killed in [true, false] {
+        let mut machine = Machine::new()?;
+        let journey = (|| {
+            machine.start()?;
+            machine.whole()?;
+            let screen = machine.screen()?;
+            wait_within("a row for every agent", STAGE, || {
+                Ok(machine.without_a_row(&screen)?.is_empty().then_some(()))
+            })?;
+            for pane in machine.sessions.keys() {
+                screen.event("agent_sleep", json!({"pane_id": pane}))?;
+            }
+            wait_within("an agent to end", STAGE, || {
+                Ok((machine.conversations()?.len() < PANES).then_some(()))
+            })?;
+            if killed {
+                machine.kill()?;
+            } else {
+                machine.stop_daemon()?;
+            }
+            machine.start()?;
+            let screen = machine.screen()?;
+            wait_within("every agent's row after the restart", ROWS, || {
+                Ok(machine.without_a_row(&screen)?.is_empty().then_some(()))
+            })
+            .with_context(|| {
+                let left = machine.without_a_row(&screen);
+                format!("killed: {killed}, no row: {left:?}")
+            })
+        })();
+        finish(&mut machine, journey)?;
+    }
+    Ok(())
 }
