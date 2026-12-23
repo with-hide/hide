@@ -285,9 +285,9 @@ pub(crate) struct AskedSeat {
     /// stops nothing that came after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<String>,
-    /// Work of the last message goes on after its turn ended: its agent left
-    /// some running, or began a turn by itself. A start of this machine that
-    /// finds it set tells that it went.
+    /// Work its agent left running after the last message's turn goes on. A
+    /// start of this machine that finds it set tells that it went, as it
+    /// does of a turn the agent had begun by itself (`ThreadLine::turn`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
 }
@@ -506,9 +506,12 @@ impl super::ThreadLine {
             return false;
         };
         let before = asked.clone();
-        // What went on after the last turn had ended went too; a question of
-        // the seat that still waits goes on with it by its answer.
-        if item.is_none() && std::mem::take(&mut asked.behind) && !asks {
+        // What went on after the last turn had ended went too, a turn its
+        // agent had begun by itself with it; a question of the seat that
+        // still waits goes on with it by its answer.
+        let ran = item.is_none() && self.turn.take().is_some();
+        let own = ran && asked.said.iter().all(|said| said.end.is_some());
+        if item.is_none() && std::mem::take(&mut asked.behind) | own && !asks {
             let at = crate::links::now_ms();
             asked.after_end(0, |said| AskedEnd::Lost {
                 id: format!("{said}/behind/{at}"),
@@ -523,7 +526,7 @@ impl super::ThreadLine {
         for item in cut {
             asked.settle(body, item, asks);
         }
-        *asked != before
+        ran || *asked != before
     }
 }
 

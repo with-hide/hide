@@ -58,20 +58,22 @@ impl Window {
     /// A screen connection of `kind`; only a `web` or `desktop` one is a
     /// window, and one that names no kind draws nothing.
     async fn open_as(running: &hided::RunningDaemon, kind: Option<&str>) -> Self {
-        let mut request = format!("ws://127.0.0.1:{}/ws", running.port)
+        Self::at(running.port, &running.token, kind).await
+    }
+
+    /// The same of the daemon that listens on `port`, in this process or not.
+    pub(crate) async fn at(port: u16, token: &str, kind: Option<&str>) -> Self {
+        let mut request = format!("ws://127.0.0.1:{port}/ws")
             .into_client_request()
             .unwrap();
-        request.headers_mut().insert(
-            ORIGIN,
-            format!("http://127.0.0.1:{}", running.port)
-                .parse()
-                .unwrap(),
-        );
+        request
+            .headers_mut()
+            .insert(ORIGIN, format!("http://127.0.0.1:{port}").parse().unwrap());
         let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
         socket
             .send(Message::Text(
                 {
-                    let mut hello = json!({"token": running.token, "schema_version": 2});
+                    let mut hello = json!({"token": token, "schema_version": 2});
                     if let Some(kind) = kind {
                         hello["client_kind"] = json!(kind);
                     }
@@ -135,6 +137,25 @@ impl Window {
             let value: Value = serde_json::from_str(&text).unwrap();
             if value["type"] == "mobile" && accept(&value["payload"]) {
                 return;
+            }
+        }
+    }
+
+    /// Reads this window's frames until `found` finds what it looks for in
+    /// one, a whole section riding the frame that carries it.
+    pub(crate) async fn until<T>(&mut self, what: &str, found: impl Fn(&Value) -> Option<T>) -> T {
+        use futures_util::StreamExt;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let frame = tokio::time::timeout(left, self.0.next())
+                .await
+                .unwrap_or_else(|_| panic!("never seen: {what}"))
+                .expect("the connection closed")
+                .unwrap();
+            let Message::Text(text) = frame else { continue };
+            if let Some(found) = found(&serde_json::from_str(&text).unwrap()) {
+                return found;
             }
         }
     }

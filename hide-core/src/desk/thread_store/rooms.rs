@@ -207,7 +207,7 @@ pub(in crate::desk) fn restore(
                     line.at_ms = body.head.at_ms;
                     line.summarize(&body);
                 }
-                if line.settle_ask(&mut body) {
+                if line.settle_start(&mut body) {
                     restored.rebuilt.push(n);
                 }
                 // A line kept before the time was: its body still says it.
@@ -219,7 +219,9 @@ pub(in crate::desk) fn restore(
             }
             Ok(None) => {
                 restored.rebuilt.push(n);
-                bodies.insert(n, ThreadBody::lost(&mut line));
+                let mut body = ThreadBody::lost(&mut line);
+                line.settle_start(&mut body);
+                bodies.insert(n, body);
             }
             Err(reason) => unreadable(n, &reason),
         }

@@ -2493,3 +2493,78 @@ fn a_bot_of_another_device_over_a_released_state_folder_is_the_same_at_the_next_
         assert_eq!(read.heard, body.heard, "{tag}");
     }
 }
+
+/// The files of a turn under way, both ways: one an older Hide left names no
+/// mark and asks nothing, whatever it cut; and an older Hide reads past the
+/// mark, of a turn that runs, of one that was cut and of a field a later
+/// Hide adds to it, with the thread, its session and what waits in it.
+#[test]
+fn a_turn_s_mark_is_kept_and_an_older_file_and_an_older_hide_read_without_it() {
+    use super::turn::ThreadTurn;
+    let root = tempfile::tempdir().unwrap();
+    let dir = hide_kit::layout::desk_threads_dir(root.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "일", &[]);
+    line.number = 1;
+    line.session = Some("s1".into());
+    let mut body = ThreadBody::lost(&mut line);
+    body.conversation.items = serde_json::from_value(serde_json::json!([
+        {"kind": "user", "id": 1, "text": "일", "at_ms": 1, "mentions": []}
+    ]))
+    .unwrap();
+    let save = |line: &ThreadLine, body: &ThreadBody| {
+        let index = ThreadIndex {
+            next_number: 2,
+            migrated: None,
+            bots: true,
+            lines: vec![line.clone()],
+        };
+        write(
+            &hide_kit::layout::desk_threads_index(&dir),
+            &ThreadFile::index(index),
+        )
+        .unwrap();
+        write(
+            &hide_kit::layout::desk_thread_file(&dir, 1),
+            &ThreadFile::Body(Box::new(body.clone())),
+        )
+        .unwrap();
+    };
+    let start = || {
+        let restored = crate::desk::restore(root.path()).threads_restored;
+        assert_eq!(restored.unreadable, None);
+        let mut lines = restored.index.lines.into_iter();
+        lines.find(|line| line.number == 1).expect("the thread")
+    };
+    save(&line, &body);
+    assert_eq!(start().turn, None, "an older file asks nothing");
+
+    line.turn = Some(ThreadTurn {
+        message: Some(1),
+        from: 2,
+        ..ThreadTurn::default()
+    });
+    assert_eq!(written(line.clone()), line);
+    save(&line, &body);
+    let cut = start();
+    assert!(cut.cut_turn().is_some());
+
+    /// The fields a Hide from before the mark reads a line by.
+    #[derive(serde::Deserialize)]
+    struct Earlier {
+        number: u64,
+        session: Option<String>,
+        queued: u32,
+    }
+    for line in [&line, &cut] {
+        let mut value = serde_json::to_value(line).unwrap();
+        let read: Earlier = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(
+            (read.number, read.session.as_deref(), read.queued),
+            (1, Some("s1"), 0)
+        );
+        value["turn"]["files"] = serde_json::json!(["later"]);
+        let read: ThreadLine = serde_json::from_value(value).unwrap();
+        assert_eq!(read.turn, line.turn);
+    }
+}

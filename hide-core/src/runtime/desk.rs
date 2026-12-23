@@ -28,6 +28,7 @@ mod checks;
 mod conducting;
 mod connections;
 mod conversation;
+mod cut;
 mod delegate;
 mod deliver;
 mod give_back;
@@ -66,6 +67,7 @@ use serde_json::{Value, json};
 
 use super::Runtime;
 use crate::desk::bots::DEFAULT_BOT;
+use crate::desk::thread_store::turn::ThreadTurn;
 use crate::desk::thread_store::{ReplyCard, ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
 use crate::desk::{
     AdapterId, Conversation, DeskPlatform, DeskStore, KnownChoices, MAX_MENTIONS,
@@ -267,6 +269,9 @@ pub(super) struct Desk {
     /// a seat's runner for a turn its agent starts on its own (`seat.rs`),
     /// so no two turns share one; never stored.
     tags: Arc<std::sync::atomic::AtomicU64>,
+    /// Whether a bot is at work ([`Runtime::desk_at_work`]), as the threads
+    /// were last composed: hided reads it for its idle exit.
+    at_work: Arc<std::sync::atomic::AtomicBool>,
     /// Watch asks for Desk's sessions that have no watch yet, by intent;
     /// only sessions the ledger still holds are kept.
     watch_asks: HashMap<String, jobs::WatchAsk>,
@@ -2278,6 +2283,14 @@ impl Runtime {
         } else {
             hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
         };
+        // A new topic asked for in a turn an end of Hide cut begins with the
+        // operator's next words, which are none in that turn's place.
+        if ask.is_none() && prompt.is_none() && author.is_operator() {
+            let line = self.desk.threads.line(thread);
+            if line.is_some_and(|line| line.cut_turn().is_some()) {
+                self.desk_place_due_topic(thread);
+            }
+        }
         // A reply pressed on the question card is its answer whatever its
         // words, folded or not; one from the box answers the waiting
         // question only when it is words, so an agent's command still runs
@@ -2285,16 +2298,30 @@ impl Runtime {
         // away rather than answer: that message goes as it is.
         // Words typed in a main box may be about anything the bot does, so
         // only its bot can tell whether they answer what stands over the
-        // box, and which (`desk_with_checks`).
+        // box, and which (`desk_with_checks`). While Hide asks about a turn
+        // it cut the bot reads nothing, so the operator's next words go in
+        // that turn's place, in a main box and over a folded card alike.
+        let of_cut = |line: &ThreadLine| {
+            let mut asks = line.waiting_asks();
+            let cut = asks.find(|ask| cut::asks_of_cut(ask) && self.desk_still_cut(line, ask))?;
+            author.is_operator().then_some(cut.item)
+        };
         let answered = match ask {
             _ if prompt.is_some() => None,
             Some(card) => Some(card),
             None if kind != hide_desk::commands::Kind::Message => None,
-            None => match self.desk.threads.line(thread) {
-                Some(line) if !line.is_conversation() => line.open_ask().map(|own| own.item),
-                _ => None,
-            },
+            None => self.desk.threads.line(thread).and_then(|line| {
+                let own = line.open_ask().filter(|_| !line.is_conversation());
+                own.map(|own| own.item).or_else(|| of_cut(line))
+            }),
         };
+        // Hide's own question about lost work, whose answer is no message of
+        // the line: a full one never refuses it.
+        let lost = answered.is_some_and(|card| {
+            let line = self.desk.threads.line(thread);
+            line.and_then(|line| line.waiting_ask(card))
+                .is_some_and(|ask| ask.lost.is_some())
+        });
         let left_out = answered.is_none() && kind == hide_desk::commands::Kind::LeftOut;
         // In the room, a command its agent listed that starts the session
         // over never goes: the room starts over with `새 주제로 시작`, which
@@ -2307,7 +2334,7 @@ impl Runtime {
         // A reply to a stopped line goes ahead of it, alone, and the rest
         // stay stopped (PRD desk-queue B16).
         let once = line.paused;
-        if !left_out && !restart && !body.reply_room(line) {
+        if !left_out && !restart && !lost && !body.reply_room(line) {
             return Err("desk_queued_full");
         }
         // A follow-up in the thread can arrive before the room's
@@ -2403,6 +2430,11 @@ impl Runtime {
                     .by
                     .clone()
             })
+            // Hide's own about a turn it cut is of the thread's own bot.
+            .or_else(|| {
+                let line = self.desk.threads.line(thread).filter(|_| lost)?;
+                Some(self.desk.bots.owner(line.seat_bot()).to_owned())
+            })
             .filter(|by| {
                 self.desk.bots.live(Some(by)).is_ok()
                     || crate::desk::thread_store::away::is_away(by)
@@ -2453,6 +2485,15 @@ impl Runtime {
             });
             self.desk.threads.changed(thread);
             self.desk_talk_answered(thread, &asker, id)?;
+            // Where the words that go in a cut turn's place were asked.
+            if let Some(context) = context.filter(|_| lost)
+                && let Some(body) = self.desk.threads.body_mut(thread)
+                && let Some(next) = body.queued.iter_mut().find(|one| one.id == id)
+            {
+                let words = next.to_agent.as_deref().unwrap_or(text);
+                next.to_agent = Some(with_context(words, &context));
+                self.desk.threads.changed(thread);
+            }
             return Ok(id);
         }
         // A call or a handover reaches its agent as the core words it.
@@ -2779,7 +2820,7 @@ impl Runtime {
             };
             // The agent never took it, so the turn it began was never a run's.
             if began == Some(message) {
-                line.run_turn_untaken(message);
+                line.turn_untaken(message);
             }
             // It goes back with its number, as it came.
             body.conversation.remove(message);
@@ -3098,6 +3139,7 @@ impl Runtime {
             sent
         };
         let sent = if kind == hide_desk::commands::Kind::Message {
+            let sent = self.desk_with_unheard(thread, sent, session.is_some(), message.as_ref());
             self.desk_with_taken_back(thread, sent, session.as_deref())
         } else {
             sent
@@ -3105,6 +3147,7 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
+        let from = body.conversation.next_id + 1;
         let to_agent = message
             .as_ref()
             .and_then(|message| message.to_agent.clone());
@@ -3156,7 +3199,14 @@ impl Runtime {
         if line.stopped == Some(ThreadStopped::Failed) {
             line.stopped = None;
         }
-        line.run_turn_starts();
+        // One that tells of a refusal goes on with what the turn before did.
+        line.turn = Some(ThreadTurn {
+            message,
+            woken: message.is_none() && !read.is_empty(),
+            from,
+            at_ms: now,
+            ..ThreadTurn::default()
+        });
         let (resume, retell) = (opening.resume, opening.retell);
         let (model, effort) = match switching {
             Some(switch) => (switch.model, switch.effort),
@@ -3172,7 +3222,6 @@ impl Runtime {
         // A message came: what was opened ahead of it is its thread's
         // ordinary seat from now (mission-132).
         held.preload = None;
-        let reporting = !read.results.is_empty();
         held.turn = Some(Turn {
             anchor: None,
             tag,
@@ -3211,12 +3260,13 @@ impl Runtime {
         });
         held.host.detail = None;
         // Keep the prompt in seat order, including a stop sent right
-        // behind it. Only the seat waits for the room's receipt on disk.
-        let saved = self.desk.threads.changed_written(thread);
+        // behind it. Only the seat waits for the turn's mark, and the
+        // room's receipt with it, on disk.
+        let receipt = self.desk.threads.changed_written(thread);
         self.order(Order::Seat(
             seat,
             SeatOrder::Send(Box::new(seat::Send {
-                receipt: if reporting { saved } else { None },
+                receipt,
                 tag,
                 thread,
                 adapter: agent,
@@ -3272,7 +3322,7 @@ impl Runtime {
                 return false;
             }
         };
-        let Some(line) = self.desk.threads.line_mut(thread) else {
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return false;
         };
         // As a message's turn: the reply's summary stays while it runs and
@@ -3284,8 +3334,13 @@ impl Runtime {
         if line.stopped == Some(ThreadStopped::Failed) {
             line.stopped = None;
         }
-        line.run_turn_starts();
         let now = crate::links::now_ms();
+        line.turn = Some(ThreadTurn {
+            from: body.conversation.next_id + 1,
+            at_ms: now,
+            prompted: true,
+            ..ThreadTurn::default()
+        });
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return false;
         };
@@ -3392,6 +3447,9 @@ impl Runtime {
         }
         self.order(Order::Seat(seat, SeatOrder::Cancel));
         if let Some((line, body)) = self.desk.threads.parts_mut(thread) {
+            if let Some(turn) = &mut line.turn {
+                turn.stopped = true;
+            }
             // Only an explicit stop withdraws a request. A refused login
             // also ends a turn as Cancelled, but the work still waits.
             line.reporting = false;
@@ -4373,7 +4431,6 @@ impl Runtime {
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
         let session = held.session.as_ref().map(|(_, id)| id.clone());
-        self.desk_run_turn_ended(thread, state, cut);
         let leaves_nothing = self.desk_given_back_ended(&turn, session.as_deref());
         if !leaves_nothing
             && !turn.own
@@ -4462,6 +4519,8 @@ impl Runtime {
                 }
             }
             let Some(body) = self.desk.threads.body_mut(thread) else {
+                self.desk_turn_over(thread, state, cut);
+                self.desk.threads.line_changed(thread);
                 return;
             };
             let id = if let Some(anchor) = turn.anchor {
@@ -4526,6 +4585,9 @@ impl Runtime {
             }
             self.desk_label_carded(thread, id, asked.is_some(), turn.started_at_ms);
             self.desk_given_back_reply(thread, turn.tag, id);
+            // Its mark goes in the save that holds what it left, never in an
+            // earlier one: an end of Hide between them would find neither.
+            self.desk_turn_over(thread, state, cut);
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its
             // turn's end (PRD bot-thread-analysis D-12).
@@ -4536,7 +4598,11 @@ impl Runtime {
             self.compose_desk_jobs();
         } else if leaves_nothing || !turn.read.results.is_empty() {
             // Even a silent Done must commit its receipts.
+            self.desk_turn_over(thread, state, cut);
             self.desk.threads.changed(thread);
+        } else {
+            self.desk_turn_over(thread, state, cut);
+            self.desk.threads.line_changed(thread);
         }
         // A guest's reply joins the thread it takes part in, and a turn of a
         // talk that called nobody ends that talk (PRD bot-to-bot-talk).
@@ -5092,8 +5158,18 @@ impl Runtime {
                 }
             }
             SeatReport::Prompted { tag } => {
-                if let Some(turn) = self.desk_turn_mut(seat, tag) {
-                    turn.prompted = true;
+                let Some(turn) = self.desk_turn_mut(seat, tag) else {
+                    return false;
+                };
+                turn.prompted = true;
+                let (thread, read) = (turn.thread, !turn.read.is_empty());
+                if let Some(line) = self.desk.threads.line_mut(thread)
+                    && let Some(mark) = line.turn.as_mut()
+                {
+                    mark.prompted = true;
+                    line.unheard = None;
+                    line.given_again &= !read;
+                    self.desk.threads.save_line();
                 }
                 return false;
             }

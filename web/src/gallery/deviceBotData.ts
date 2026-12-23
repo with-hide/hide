@@ -9,8 +9,8 @@ export const BUILD_BOT = `core:${MINI}:bot:b2`;
 export const BUILD: DeskDeviceBot = { id: BUILD_BOT, device_id: MINI, device: "맥미니", name: "빌드", look: { animal: "penguin", color: "teal" }, role: "밤마다 빌드하고 원인을 찾아요" };
 export const BUILD_AWAY: DeskDeviceBot = { ...BUILD, unreachable: "not_connected" };
 
-/** The five moments, in the frames' order; `device-guest` is 빌드 brought into a thread Hide leads, its card there, and `device-question` its question there, read and not answered. */
-export const DEVICE_BOT_MOMENTS = ["device-call", "device-answer", "device-approval", "device-approval-away", "device-drop", "device-lost", "device-refused", "device-guest", "device-question"] as const;
+/** The five moments, in the frames' order; `hide-lost` is `device-lost` of this computer's own bot, `device-guest` is 빌드 brought into a thread Hide leads, its card there, and `device-question` its question there, read and not answered. */
+export const DEVICE_BOT_MOMENTS = ["device-call", "device-answer", "device-approval", "device-approval-away", "device-drop", "device-lost", "hide-lost", "device-refused", "device-guest", "device-question"] as const;
 export type DeviceBotMoment = (typeof DEVICE_BOT_MOMENTS)[number];
 
 const MINUTE = 60_000;
@@ -48,6 +48,14 @@ export function deviceMoment(moment: Exclude<DeviceBotMoment, "device-call">, no
         ...again, at: at(33), ask: { ...ask(9, { kind: "bot", line: "빌드: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?" }, 1), lost: { at_unix_ms: at(1) } }, row: { ...led("asking"), mark: "turn", replies: 1 },
         items: [says(2, 32, "시작했어요. 20분쯤 걸려요."), { kind: "ask", id: 9, question: "빌드: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?", choices: ["이어서 시키기", "그만하기"], session: null, at_ms: at(1), answer: null, bot: BUILD_BOT, lost: { at_unix_ms: at(1) } }],
       };
+    case "hide-lost": {
+      const question = "Hide: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?";
+      const lost = { at_unix_ms: at(1) };
+      return {
+        number: 155, title: "배포 스크립트 고치기", said: "배포 스크립트 고쳐 줘.", at: at(33), ask: { id: "desk:0:9", since_unix_ms: at(1), ask: { kind: "bot", line: question }, lost }, row: { state: "asking", mark: "turn", replies: 0 },
+        items: [{ kind: "ask", id: 9, question, choices: ["이어서 시키기", "그만하기"], session: null, at_ms: at(1), answer: null, lost }],
+      };
+    }
     case "device-refused":
       return { ...again, at: at(3), ask: null, row: { ...led("done", { ...BUILD, unreachable: "update_needed" }), mark: "quiet", replies: 1, summary: "시작했어요" }, items: [says(2, 2, "시작했어요. 20분쯤 걸려요."), mine(3, 1, "끝나면 크기도 알려 줘"), { kind: "notice", id: 4, notice: "bot_refused", agent: null, detail: "update_needed", bot: BUILD_BOT }] };
     case "device-guest":

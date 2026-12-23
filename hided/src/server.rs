@@ -7451,9 +7451,15 @@ pub fn mount(seat: &crate::seat::SeatParts, state: AppState) -> tokio::task::Joi
         },
         // Mobile on with a phone paired: the phone may come back at any
         // time and push has to keep going (PRD D-10), and an automation on
-        // has to run at its time (PRD automations D-19). The idle clock
-        // starts over when both end.
-        move || mobile.keep_alive() || core.automations_on(),
+        // has to run at its time (PRD automations D-19). A bot at work is not
+        // to be cut for want of a window (ADR 0007). The idle clock starts
+        // over when they end.
+        move || {
+            mobile
+                .keep_alive()
+                .then_some("mobile")
+                .or_else(|| core.holds_idle())
+        },
     );
     seat.mount(router(state));
     idle_task
@@ -7488,13 +7494,13 @@ pub(crate) struct Idle {
     pub live_work: Arc<dyn Fn() -> Result<usize, String> + Send + Sync>,
 }
 
-/// Ends the daemon once it had no screen for `idle_secs` while `held` was
-/// false and no pane of this machine's holders could still run; never with
+/// Ends the daemon once it had no screen for `idle_secs` while `held` named
+/// nothing that keeps it and no pane of this machine's holders could still run; never with
 /// `keep_alive`. Aborted by its
 /// owner when the daemon stops another way.
 pub(crate) fn watch_idle(
     idle: Idle,
-    held: impl Fn() -> bool + Send + 'static,
+    held: impl Fn() -> Option<&'static str> + Send + 'static,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         if idle.keep_alive {
@@ -7502,12 +7508,23 @@ pub(crate) fn watch_idle(
         }
         let mut panes_probed: Option<Instant> = None;
         let mut panes_live = false;
+        let mut holds = None;
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             if idle.clients.load(Ordering::SeqCst) != 0 {
                 continue;
             }
-            if held() {
+            // Said as it changes, so a daemon that stays for hours says why.
+            let holder = held();
+            if holder != holds {
+                holds = holder;
+                hide_core::diagnostic!(json!({
+                    "component": "hided",
+                    "kind": "idle.held",
+                    "by": holder,
+                }));
+            }
+            if holder.is_some() {
                 *lock(&idle.last_client_gone) = Instant::now();
                 continue;
             }
@@ -8004,7 +8021,7 @@ mod tests {
                 shutdown: shutdown.clone(),
                 live_work: Arc::new(move || live.clone()),
             },
-            || false,
+            || None,
         );
         shutdown
     }

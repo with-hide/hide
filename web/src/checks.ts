@@ -4,7 +4,7 @@
 
 import { askedParts } from "./components/desk/bot-ask-card";
 import { pauseReasonText } from "./automationWords";
-import { cardWords } from "./deviceBots";
+import { lostWords } from "./deviceBots";
 import { limitWords } from "./deskLimit";
 import { deskAskLine } from "./ownAsks";
 import type { DeskQuote } from "./deskQuote";
@@ -18,7 +18,7 @@ type T = TFunction<"translation">;
 export function checkWords(check: DeskCheck, t: T, language: string, now = Date.now()): { line: string; note: string; words: string } {
   const plain = (line: string) => ({ line, note: "", words: "" });
   const { what, device_bot, lost } = check;
-  if (lost && device_bot) return plain(cardWords("lost", device_bot, t, language));
+  if (lost) return plain(lostWords(device_bot ?? null, t, language).question);
   switch (what.kind) {
     case "question":
       if (what.cut) return { line: `${what.question} …`, note: t("desk.checks.cut"), words: "" };

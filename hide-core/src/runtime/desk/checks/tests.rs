@@ -722,6 +722,8 @@ fn the_main_conversations_questions_all_stand_and_each_is_answered_on_its_own() 
         "it was answered"
     );
 
+    let (answer, _) = desk.next();
+    desk.end(&answer, TurnOutcome::Done);
     let Desk {
         runtime,
         received,
