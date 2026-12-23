@@ -70,24 +70,25 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   const { lines, isAway, putAway, bringBack } = useAwayAsks(named, presses.onFold ?? (() => undefined));
   const [picked, setPicked] = useState<string | null>(null);
   const keyboard = useKeptKeyboard();
-  if (lines.length === 0) return null;
+  if (lines.length === 0 && more === 0) return null;
   const open = lines.filter((line) => !isAway(line.id));
   const shown = open.find((line) => line.id === (answering ?? picked)) ?? open[0];
   const phone = size === "phone";
+  const count = open.length + more;
   return (
-    <section {...keyboard} className={cn("flex min-w-0 flex-col", open.length > 0 && "bg-warning/10")} aria-label={t("desk.ask.question")} data-desk-checks={open.length + more} data-desk-checks-folded={folded || undefined}>
-      {open.length > 0 ? (
+    <section {...keyboard} className={cn("flex min-w-0 flex-col", count > 0 && "bg-warning/10")} aria-label={t("desk.ask.question")} data-desk-checks={count} data-desk-checks-folded={folded || undefined}>
+      {count > 0 ? (
         <TrayHead
           open={!folded}
           onPress={onToggle}
           mark={<StatusMark mark="turn" />}
-          lead={<span className="text-warning">{t("desk.asks.count", { count: open.length + more })}</span>}
-          words={folded ? open[0]!.text : null}
+          lead={<span className="text-warning">{t("desk.asks.count", { count })}</span>}
+          words={folded ? (open[0]?.text ?? null) : null}
           className={phone ? TOUCH : undefined}
           data-desk-checks-head="true"
         />
       ) : null}
-      {folded && open.length > 0 ? null : (
+      {folded && count > 0 ? null : (
         <ol className={cn("min-w-0 overflow-y-auto overscroll-contain", MOST)} data-desk-checks-list="true">
           {lines.map((line) => {
             const check = checks.find((one) => one.id === line.id);

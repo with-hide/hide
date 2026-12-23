@@ -2600,6 +2600,9 @@ it("says when a question came cut and how many more wait on the computer", async
     expect(q("[data-desk-check-act='write']"), "it is answered where it can be read").toBeNull();
     expect(q("[data-desk-check-act='thread']")).not.toBeNull();
     expect(q("[data-desk-checks-more]")?.textContent).toBe("3 more wait. See them on the computer.");
+    await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks: [], checks_more: 2 })], asks: [] } as ServerFrame);
+    expect(q("[data-desk-checks-head]")?.textContent, "none of a bot's fit, and it still says they wait").toContain("To check 2");
+    expect(q("[data-desk-checks-more]")?.textContent).toBe("2 more wait. See them on the computer.");
   } finally {
     await unmount();
   }
