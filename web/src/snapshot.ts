@@ -2273,7 +2273,7 @@ export type DeskItem =
    * is about when it named one; `answer` once the operator answered, `choice` the one pressed by its place, null for
    * their own words.
    */
-  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean; /** Hide's own question for using the screen: the desktop host's request its mini binds to (mission-156 takeover); absent for the agent's own. */ screen?: string; /** The bot that asks when it is not the thread's lead, or whose work Hide asks about: this machine's by its id, another device's by its `DeskDeviceBot.id`; absent for the lead's own, and from an older core for any of this machine's. */ bot?: string; /** Hide's own question about work that went when that bot's device stopped: `choices` holds the two answers (go on, stop), answered as any question's (`send` with `ask`, `way` `choice`). */ lost?: DeskLostWork }
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean; /** Hide's own question for using the screen: the desktop host's request its mini binds to (mission-156 takeover); absent for the agent's own. */ screen?: string; /** The bot that asks when it is not the thread's lead, or whose work Hide asks about: this machine's by its id, another device's by its `DeskDeviceBot.id`; absent for the lead's own, and from an older core for any of this machine's. */ bot?: string; /** Hide's own question about work that went when that bot's device stopped: `choices` holds the two answers (go on, stop), answered as any question's (`send` with `ask`, `way` `choice`). */ lost?: DeskLostWork; /** Its bot said that the turn that asked finished nothing, so what it wrote beside the card went to no conversation as a result. */ no_result?: boolean }
   /**
    * The operator answered a question of a mission the thread records (mission-149), written by the core where it was
    * given: `question` the decision's own words (cut at 512 bytes), `answer` as the mission took it, `option` the one
@@ -3392,8 +3392,8 @@ export type PeerWorkRow = {
 };
 
 /**
- * One of another machine's own mission, automation or Hide Bot lines in its 내 차례, as that machine told it
- * (hide-peer-protocol `told::WorkLine`, mission-135 peer): `kind` and `id` name it there, never a line of this core's.
+ * One of another machine's own mission, automation or Hide Bot lines in its 내 차례 or 읽을 것, as that machine told it
+ * (hide-peer-protocol `told::WorkLine`, mission-135 peer, mission-181): `kind` and `id` name it there, never a line of this core's.
  */
 export type PeerWorkLine = {
   kind: string;
@@ -3401,15 +3401,21 @@ export type PeerWorkLine = {
   title: string;
   detail?: string | null;
   changed_at_unix_ms?: number | null;
-  /** The project it works in, as its row there names it; absent when none, and from a build before it. */
+  /** The project it works in, as its row there names it, or the bot a reply is from; absent when none, and from a build before it. */
   place?: string | null;
   /** A mission line's mission as that machine's phones receive it, which the shared mission rules word here; absent past its bytes and from a build before it. */
   mission?: MissionBrief | null;
+  /** The mark a thread's reply to read wears there, finished or cut; absent when its group says it. */
+  mark?: string | null;
+  /** A thread's last reply as its own row there reads it, worded here as this computer's own row is (`previewText`). */
+  reply?: Pick<DeskThreadRow, "summary" | "preview"> | null;
+  /** An automation's ended run as that machine's phones receive it, which says how it ended as this computer's own row does (`LookLine`). */
+  run?: Pick<AutomationRun, "state" | "attempt" | "reason" | "started_at_unix_ms" | "ended_at_unix_ms" | "thread"> | null;
 };
 
 /**
  * What one connected machine this one opens told of its own work (hide-core `peer_work::PeerWork`): its agent rows'
- * counts and first rows, and its own lines' count and first lines, absent from a build before them.
+ * counts and first rows, and its own lines' count and first lines in 내 차례 and in 읽을 것, each absent from a build before them.
  */
 export type PeerWork = {
   device_id: string;
@@ -3419,6 +3425,8 @@ export type PeerWork = {
   rows?: PeerWorkRow[];
   lines_needs_you?: number;
   lines?: PeerWorkLine[];
+  lines_done?: number;
+  done_lines?: PeerWorkLine[];
 };
 
 export type SnapshotRest = {

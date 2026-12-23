@@ -5,7 +5,7 @@ import { FoldRow } from "./components/fold-row";
 import { StatusMark } from "./components/status-mark";
 import { RowButton } from "./components/ui/row-button";
 import { AgentRowMark } from "./AgentRowMark";
-import { TOLD_LINE_TONE, detailLine, lineText, taskLineTone, turnWorks } from "./agentRow";
+import { QUIET_LINE_TONE, TOLD_LINE_TONE, detailLine, lineText, taskLineTone, turnWorks } from "./agentRow";
 import { lineKindWord } from "./agentNotices";
 import type { AgentStatusCode, PeerWorkRow, RowMark } from "./snapshot";
 import { Elapsed } from "./components/elapsed";
@@ -20,6 +20,9 @@ import { missionAskMore, missionAskText } from "./missionList";
 import { missionAsks } from "./missions";
 import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerEntries, peerReasonKey, withoutToldShapes, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerEntry, type PeerLine, type PeerRow } from "./guestWork";
 import { OWN_LINE_KINDS, type OwnLine } from "./remoteView";
+import { previewText } from "./deskThreads";
+import { LookLine } from "./automationMarks";
+import { quotedAnswer } from "./ownAsks";
 import { ownWindow } from "./pairing";
 import { RenderBoundary } from "./RenderBoundary";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -236,28 +239,48 @@ function ownLine(line: PeerLine["line"]): OwnLine | null {
   return kind ? { kind, id: line.id } : null;
 }
 
+const NO_JOBS: Readonly<Record<string, never>> = {};
+
 /**
- * Another machine's own mission, automation or Hide Bot line in 내 차례
- * (mission-135 peer), drawn as this computer's own lines are: the turn mark
- * and the kind's mark, the title and the time since it asked, why it asks
- * (a mission's in the words this computer's own mission rows use, read from
- * the mission it carried, `MissionAskLine`), then the project and that
- * machine's chip. It opens on that machine's screen as its notice does
- * (`openComputerLine`), or that machine's tile.
+ * The second line of a line to read, in the words and the tone this computer's own row of it has: a run's answer quoted
+ * and muted (`AutomationLookAnswer`), a thread's last reply bright (`previewText`); a session it started came named, so it
+ * needs none of that machine's jobs.
+ */
+function doneLine(line: PeerLine["line"], t: ReturnType<typeof useInterfaceTranslation>["t"]): { text: string; tone: string } | null {
+  if (line.reply) {
+    const reply = previewText(line.reply, NO_JOBS, t);
+    return reply && { text: reply.text, tone: "text-foreground" };
+  }
+  return line.detail ? { text: line.kind === "automation" ? quotedAnswer(line.detail) : line.detail, tone: QUIET_LINE_TONE } : null;
+}
+
+/**
+ * Another machine's own mission, automation or Hide Bot line in 내 차례 or
+ * 읽을 것 (mission-135 peer, mission-181), drawn as this computer's own lines
+ * of that group are: the turn mark, or the mark to read its machine draws, and
+ * the kind's mark, the title and the time since it asked or its result came,
+ * why it asks (a mission's in the words this computer's own mission rows use,
+ * read from the mission it carried, `MissionAskLine`) or what it said
+ * (`doneLine`), then the project, the bot or how the run ended (`LookLine`), and
+ * that machine's chip. It opens on that
+ * machine's screen as its notice does (`openComputerLine`), or that machine's
+ * tile.
  */
 function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions: Actions; treeIndent: boolean }) {
   const { t } = useInterfaceTranslation();
-  const { line, deviceId, machine } = entry;
+  const { line, group, deviceId, machine } = entry;
   const kindWord = lineKindWord(t, line.kind);
   const [ask] = useMemo(() => (line.kind === "mission" && line.mission ? missionAsks([line.mission], [line.id]) : []), [line.kind, line.mission, line.id]);
-  const reason = ask ? [missionAskText(ask, t), missionAskMore(ask, t)].filter(Boolean).join(" · ") : (line.detail ?? kindWord);
+  const done = group === "done" ? doneLine(line, t) : null;
+  const reason = ask ? [missionAskText(ask, t), missionAskMore(ask, t)].filter(Boolean).join(" · ") : (done ? done.text : group === "done" && line.run ? null : (line.detail ?? kindWord));
+  const tone = group === "done" ? (done?.tone ?? QUIET_LINE_TONE) : "text-warning";
   const open = ownLine(line);
   return (
     <li data-peer-machine={deviceId}>
       <RowButton
         aria-label={[t("pairing.work.peerRowAria", { title: line.title, name: machine }), reason, line.place].filter(Boolean).join(", ")}
         data-peer-line={`${deviceId}:${line.kind}:${line.id}`}
-        data-peer-group="needs_you"
+        data-peer-group={group}
         data-task-focus="row"
         className={cn("items-start py-0 text-caption text-subtle-foreground hover:text-foreground", treeIndent ? "rounded-xs pr-xs pl-none" : "rounded-sm px-sm")}
         onClick={() => (open ? actions.openComputerLine(deviceId, open) : actions.focusDevice(deviceId))}
@@ -265,7 +288,7 @@ function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions:
         {treeIndent ? <span aria-hidden="true" className="w-(--size-lineage-chevron) shrink-0" /> : null}
         <SessionRowBody
           mark={<>
-            <StatusMark mark="turn" />
+            <StatusMark mark={group === "done" ? (markOf(line.mark) ?? "done") : "turn"} />
             <PeerLineMark kind={line.kind} />
           </>}
           head={<>
@@ -274,9 +297,10 @@ function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions:
           </>}
           detail={ask
             ? <span aria-hidden="true" className="flex min-w-0 flex-1" data-peer-reason="true"><MissionAskLine ask={ask} className="min-w-0 flex-1" /></span>
-            : reason ? <span aria-hidden="true" className="min-w-0 truncate text-warning" data-peer-reason="true">{reason}</span> : null}
+            : reason ? <span aria-hidden="true" className={cn("min-w-0 truncate", tone)} data-peer-reason="true">{reason}</span> : null}
           foot={<>
             {line.place ? <RowPlace data-peer-place={line.place}>{line.place}</RowPlace> : null}
+            {line.run ? <span aria-hidden="true" className="flex min-w-0 shrink"><LookLine run={line.run} /></span> : null}
             <span aria-hidden="true" className="flex min-w-0 max-w-2/5 shrink-0"><DeviceChip label={machine} className="max-w-full" /></span>
           </>}
         />

@@ -49,6 +49,10 @@
       "says": "The machine's tile on the device rail: its number or done dot"
     },
     {
+      "surface": "other_machine",
+      "says": "The 내 차례 and 읽을 것, and this machine's tile, of a computer that may open this one: what this machine tells it of its own work"
+    },
+    {
       "surface": "screen_mini",
       "says": "The desktop's screen mini over other apps: only Hide's own question for using the screen, stepping aside while Hide & Peek's small window shows that question's conversation"
     },
@@ -78,6 +82,7 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
+        "other_machine": "needs_you",
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -99,6 +104,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": "done",
+        "other_machine": "done",
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -120,10 +126,12 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
-      }
+      },
+      "kept_here": "this core's work on another machine, which whose_work keeps here"
     },
     {
       "kind": "agent_working",
@@ -141,6 +149,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -162,6 +171,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -183,6 +193,7 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
+        "other_machine": "needs_you",
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -204,6 +215,7 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
+        "other_machine": "needs_you",
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -225,6 +237,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -246,6 +259,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -267,6 +281,7 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
+        "other_machine": "needs_you",
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -288,6 +303,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -309,6 +325,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": "done",
+        "other_machine": "done",
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -330,6 +347,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -351,6 +369,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -372,6 +391,7 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
+        "other_machine": "needs_you",
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -393,6 +413,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -414,6 +435,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": "done",
+        "other_machine": "done",
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -435,6 +457,7 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
+        "other_machine": "needs_you",
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -456,6 +479,7 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
+        "other_machine": "needs_you",
         "screen_mini": null,
         "desk_hide": "needs_you",
         "peek_tray": "needs_you"
@@ -477,6 +501,7 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
+        "other_machine": "needs_you",
         "screen_mini": "needs_you",
         "desk_hide": "needs_you",
         "peek_tray": "needs_you"
@@ -498,6 +523,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": "done",
+        "other_machine": "done",
         "screen_mini": null,
         "desk_hide": "done",
         "peek_tray": "done"
@@ -519,6 +545,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -540,6 +567,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": "working",
         "peek_tray": "working"
@@ -561,6 +589,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -582,6 +611,7 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
@@ -603,10 +633,12 @@
         "push": "counted",
         "app_badge": null,
         "device_tile": "needs_you",
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
-      }
+      },
+      "kept_here": "another machine's own work: nothing told is told on"
     },
     {
       "kind": "peer_own_line",
@@ -624,10 +656,35 @@
         "push": "counted",
         "app_badge": null,
         "device_tile": "needs_you",
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
-      }
+      },
+      "kept_here": "another machine's own work: nothing told is told on"
+    },
+    {
+      "kind": "peer_done_line",
+      "says": "A paired machine's Hide Bot reply or ended automation run in its 읽을 것",
+      "shows": {
+        "sidebar": "done",
+        "tasks": "done",
+        "row_mark": null,
+        "bot_tile": null,
+        "automation_count": null,
+        "missions": null,
+        "phone_missions": null,
+        "phone": null,
+        "phone_tab": null,
+        "push": null,
+        "app_badge": null,
+        "device_tile": "done",
+        "other_machine": null,
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
+      },
+      "kept_here": "another machine's own work: nothing told is told on"
     },
     {
       "kind": "peer_update_failed",
@@ -645,10 +702,12 @@
         "push": null,
         "app_badge": "counted",
         "device_tile": "needs_you",
+        "other_machine": null,
         "screen_mini": null,
         "desk_hide": null,
         "peek_tray": null
-      }
+      },
+      "kept_here": "only the computer that asked for the update asks again, from its own Help"
     }
   ],
   "known_gaps": []

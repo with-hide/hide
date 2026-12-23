@@ -137,11 +137,24 @@
         "hide-core/src/coordination/executor.rs",
         "hide-core/src/coordination/end.rs",
         "hide-core/src/runtime/agent_show.rs",
-        "hide-core/src/runtime/closed_registrations.rs",
         "hide-kit/src/panes/reservation.rs"
       ],
       "sections": [
         "Agent registration and spawning"
+      ]
+    },
+    {
+      "name": "registration-end",
+      "title": "When a registration ends, and what continues it",
+      "code": [
+        "hide-core/src/coordination/mod.rs",
+        "hide-core/src/coordination/room.rs",
+        "hide-core/src/runtime/closed_registrations.rs",
+        "hide-core/src/runtime/delivery.rs",
+        "hide-core/src/session_sync/projection.rs"
+      ],
+      "sections": [
+        "The end of a registration"
       ]
     },
     {

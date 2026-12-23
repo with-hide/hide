@@ -43,21 +43,26 @@ export function ownNoticeTarget(tag: string): OwnLine | null {
 
 /**
  * Opens what a line no agent row carries opens, on this window's own screen:
- * several at once open 내 차례, a mission or an automation its page, a Hide
- * Bot question its thread to reply in. The same for this machine's notice and
- * for one another computer's screen is handed (`RemoteWork` `open`).
+ * several at once open 내 차례, a mission or an automation its page, on the
+ * ended run when the line names one (`<automation>:<run>`), as its own line to
+ * read does (`pressOwnAsk`), and a Hide Bot question or reply its thread.
+ * The same for this machine's notice and for a line another computer's screen
+ * is handed (`RemoteWork` `open`).
  */
 export function openOwnLine(actions: Pick<Actions, "showScreen" | "setSidebarProject" | "openMission" | "openAutomation" | "openDeskThread">, line: OwnLine): void {
   if (line.kind === "list") actions.showScreen(null, () => actions.setSidebarProject(null, "tasks"));
   else if (line.kind === "mission") actions.showScreen(null, () => actions.openMission(line.id));
-  else if (line.kind === "automation") actions.showScreen(null, () => actions.openAutomation(line.id, null));
+  else if (line.kind === "automation") {
+    const [id, run] = line.id.split(":");
+    actions.showScreen(null, () => actions.openAutomation(id!, run ? Number(run) : null));
+  }
   else {
     const thread = deskThread(line.id);
     if (thread !== null) actions.showScreen(null, () => actions.openDeskThread(thread));
   }
 }
 
-/** The Hide Bot thread a question's ask id (`desk:<thread>:<item>`) is in. */
+/** The Hide Bot thread a question's ask id (`desk:<thread>:<item>`) or a reply's (`desk:<thread>`) names. */
 function deskThread(askId: string): number | null {
   const thread = Number(askId.split(":")[1]);
   return Number.isInteger(thread) ? thread : null;

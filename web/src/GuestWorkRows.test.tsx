@@ -116,6 +116,64 @@ it("opens another computer's own line on that computer's screen as its notice do
   }
 });
 
+// mission-181: what another computer's bot answered and its once automation's ended run are lines to read, with the marks and
+// tones this computer's own rows of them have, and open the thread or the automation on that computer's screen.
+it("draws another computer's lines to read as its own and opens them there", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const saved = useShellStore.getState();
+  const go = vi.fn();
+  window.hideHost = { kind: "electron", platform: "darwin", remoteScreens: { show: vi.fn(), go, onState: () => () => {}, onWorkResult: () => () => {} } } as never;
+  const key = "ab".repeat(32);
+  const lines = [
+    { kind: "bot", id: "desk:7", title: "#7 Fix the login", place: "Release", reply: { summary: null, preview: { kind: "text", text: "**Fixed** the login.\nMore." } }, mark: "done", changed_at_unix_ms: 1 },
+    { kind: "bot", id: "desk:8", title: "#8 Review", reply: { summary: null, preview: { kind: "handed", name: "Reviewer", line: "Read the diff." } }, mark: "unread" },
+    { kind: "automation", id: "migrate:1", title: "Migrate", detail: "All 12 files moved.", run: { state: "succeeded", attempt: 1, started_at_unix_ms: 1, ended_at_unix_ms: 60_001 } },
+    { kind: "automation", id: "broken:2", title: "Broken", run: { state: "failed", attempt: 1, started_at_unix_ms: 1, ended_at_unix_ms: 2, reason: "automation_login_expired" } },
+  ];
+  const root = createRoot(document.body.appendChild(document.createElement("ul")));
+  try {
+    await act(async () => {
+      useShellStore.setState({
+        connection: "live",
+        pairing: NOTHING_UNDER_WAY,
+        rest: { navigator: {
+          devices: [{ id: "mini", kind: "remote", label: "Mac mini", state: "ready", peer_key: key, agent_scope: { raised: [] } }],
+          peers: [{ key, device_id: "mini", name: "Mac mini", connected: true, opens: "active" }],
+          peer_work: [{ device_id: "mini", key, needs_you: 0, done: 0, lines_done: 4, done_lines: lines }],
+          notices: { items: lines.map(({ kind, id }) => ({ kind: "peer_done_line", place: { kind: "peer_line", device: "mini", line: kind, id }, group: "done", alerts: { dot: false, count: true, push: false } })), tiles: [] },
+        } },
+      } as never);
+      root.render(<TooltipProvider><PeerWorkRows group="done" list="sidebar" actions={createActions(() => true)} /></TooltipProvider>);
+    });
+    const row = (name: string) => document.querySelector(`[data-peer-line="mini:${name}"]`) as HTMLButtonElement;
+    const line = (name: string) => row(name).querySelector("[data-peer-reason]")!;
+    const mark = (name: string) => row(name).querySelector("[data-mark]")?.getAttribute("data-mark");
+    expect(row("bot:desk:7").textContent).toContain("#7 Fix the login");
+    expect(row("bot:desk:7").dataset.peerGroup).toBe("done");
+    expect([mark("bot:desk:7"), mark("bot:desk:8"), mark("automation:migrate:1")]).toEqual(["done", "unread", "done"]);
+    expect(line("bot:desk:7").textContent).toBe("Fixed the login.");
+    expect(line("bot:desk:7").className).toContain("text-foreground");
+    expect(row("bot:desk:7").querySelector("[data-peer-place]")?.textContent).toBe("Release");
+    expect(line("bot:desk:8").textContent).toBe("Handed to Reviewer: Read the diff.");
+    expect(line("automation:migrate:1").textContent).toBe('"All 12 files moved."');
+    expect(line("automation:migrate:1").className).toContain("text-muted-foreground");
+    // How each run ended is said as this computer's own row says it, a failure with no answer included.
+    const ended = (name: string) => row(name).querySelector("[data-automation-look-line]")!.getAttribute("data-automation-look-line");
+    expect([ended("automation:migrate:1"), ended("automation:broken:2")]).toEqual(["ok", "failed"]);
+    expect(row("automation:broken:2").textContent).toMatch(/failed/i);
+    expect(row("automation:broken:2").querySelector("[data-peer-reason]")).toBeNull();
+    await act(async () => row("bot:desk:7").click());
+    await act(async () => row("automation:migrate:1").click());
+    expect(go.mock.calls.map(([call]) => call.work)).toEqual([
+      { op: "open", line: { kind: "bot", id: "desk:7" } },
+      { op: "open", line: { kind: "automation", id: "migrate:1" } },
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    useShellStore.setState(saved, true);
+  }
+});
+
 // A paired machine's row takes the line colour of the list it stands in, as this computer's own rows there do: a Done row's
 // news line is quiet in the task list (`taskLineTone`) and bright in the sidebar (`TOLD_LINE_TONE`, the rule `lineTone` draws).
 it("colours another computer's line by the rule of the list it stands in", async () => {

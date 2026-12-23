@@ -1022,6 +1022,90 @@ fn decode_items(values: Vec<serde_json::Value>) -> Vec<DeskItem> {
 }
 
 impl Conversation {
+    /// Whether it says that letter `id` went from it.
+    pub(crate) fn handed(&self, id: &str) -> bool {
+        self.items.iter().any(
+            |item| matches!(item, DeskItem::Handed { letter_id: Some(sent), .. } if sent == id),
+        )
+    }
+
+    /// Whether a question card stands after the last reply: the turn that
+    /// leaves its reply now put it up.
+    pub(crate) fn carded(&self) -> bool {
+        self.items
+            .iter()
+            .rev()
+            .take_while(|item| !matches!(item, DeskItem::Reply { .. }))
+            .any(|item| matches!(item, DeskItem::Ask { .. }))
+    }
+
+    /// Whether the turn that left `reply` put up a question card and left
+    /// nothing else to tell: no words, or its agent said so as it asked
+    /// (`no_result`). A reply with a file or an automation of its turn on it
+    /// always tells something.
+    pub(crate) fn only_asked(&self, reply: u64) -> bool {
+        let mut turn = self
+            .items
+            .iter()
+            .rev()
+            .skip_while(|item| item.id() != reply);
+        let Some(DeskItem::Reply {
+            text,
+            files,
+            automation_drafts,
+            changed_automations,
+            ..
+        }) = turn.next()
+        else {
+            return false;
+        };
+        if !(files.is_empty() && automation_drafts.is_empty() && changed_automations.is_empty()) {
+            return false;
+        }
+        let silent = text.trim().is_empty();
+        // The turn's last card says it: one asked again without the word takes
+        // back what the first said.
+        turn.take_while(|item| !matches!(item, DeskItem::Reply { .. } | DeskItem::User { .. }))
+            .find_map(|item| match item {
+                DeskItem::Ask { no_result, .. } => Some(silent || *no_result),
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+
+    /// Whether the operator's answer to a question card began the turn that
+    /// left `reply`.
+    pub(crate) fn follows_answer(&self, reply: u64) -> bool {
+        let turn = self
+            .items
+            .iter()
+            .rev()
+            .skip_while(|item| item.id() != reply)
+            .skip(1)
+            .take_while(|item| !matches!(item, DeskItem::Reply { .. }));
+        let messages: Vec<u64> = turn
+            .filter(|item| matches!(item, DeskItem::User { .. }))
+            .map(DeskItem::id)
+            .collect();
+        self.items.iter().any(|item| {
+            matches!(item, DeskItem::Ask { answer: Some(answer), .. }
+                if messages.contains(&answer.message))
+        })
+    }
+
+    /// A card after the last reply is of a turn that left none, silent or cut
+    /// by an end of Hide: what it said of that reply (`no_result`) says
+    /// nothing of the next one's.
+    pub(crate) fn spend_no_result(&mut self) {
+        for item in self.items.iter_mut().rev() {
+            match item {
+                DeskItem::Reply { .. } => break,
+                DeskItem::Ask { no_result, .. } => *no_result = false,
+                _ => {}
+            }
+        }
+    }
+
     /// The files the operator's message `item` carried, which `다시 시도`
     /// sends again; none for any other item.
     pub(crate) fn attachments_of(&self, item: u64) -> Vec<crate::model::DeskAttachment> {

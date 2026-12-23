@@ -94,7 +94,7 @@ export async function addCodexSeat(engine: AgentFixture, running: Daemon): Promi
 export const asksFirst = async (daemon: Daemon) => useControl(await connectControl({ ...daemon, clientKind: "web" }), async (control) => control.send("agent_permission_set", { device_id: daemon.node, agent: "claude", mode: "ask" }));
 
 /** What a seat's next message has it do in place of a plain reply: ask leave to run a command, ask the operator and write on a moment later, say half of a reply and the rest once [`goOn`] says so, work on with no end, run `hide` commands and say something, fail, end with nothing, or have its process end once [`die`] says so. */
-export type SeatTurn = { run: string; options: { optionId: string; name: string; kind: string }[] } | { ask: string; choices: string[] } | { half: string; rest: string } | { goesOn: true } | { hide: string[][]; says: string } | { fails: string; /** What the agent adds to its refusal, such as which one it is. */ data?: Record<string, unknown> } | { nothing: true } | { dies: true };
+export type SeatTurn = { run: string; options: { optionId: string; name: string; kind: string }[] } | { ask: string; choices: string[]; /** Its card is all there is: the turn ends without a word, as a bot is told to. */ only?: true } | { half: string; rest: string } | { goesOn: true } | { hide: string[][]; says: string } | { fails: string; /** What the agent adds to its refusal, such as which one it is. */ data?: Record<string, unknown> } | { nothing: true } | { dies: true };
 
 /** Has the stand-in at `seat` do `turn` for the next message it is handed, once (`bot-mission-seat.cjs`). */
 export function nextTurn(seat: string, turn: SeatTurn): void {

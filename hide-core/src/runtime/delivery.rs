@@ -1099,10 +1099,11 @@ impl Runtime {
                     shells: HashMap::new(),
                 });
         read.host_scope = host_scope.map(str::to_owned);
-        read.shells = shells
+        let shells = shells
             .into_iter()
             .map(|(pane, why)| (pane.to_owned(), why.clone()))
             .collect();
+        let shells_before = std::mem::replace(&mut read.shells, shells);
         let previous = read
             .panes
             .replace(panes.into_iter().map(str::to_owned).collect());
@@ -1115,6 +1116,19 @@ impl Runtime {
             previous.as_ref(),
             |record| seen.saw_leave(record),
         );
+        // An agent its pane still holds keeps its registration, and its parent
+        // hears once that it did not come back, as of one that ended.
+        let kept: Vec<String> = ledger
+            .agents
+            .iter()
+            .filter(|record| record.actor.device_id == device && read.keeps(record))
+            .filter(|record| {
+                shells_before
+                    .get(&record.pane)
+                    .is_none_or(|before| before.kept().is_none())
+            })
+            .map(|record| record.id.clone())
+            .collect();
         // The rows are still the ones before this read, so a pane that left
         // mid-turn says so, one Reopen closed carries included: its program
         // ended while it worked (`runtime::child_ends`). So does an agent
@@ -1139,6 +1153,47 @@ impl Runtime {
                 *reason == crate::coordination::PaneGone::NotResumed || !held.contains(id)
             }));
         self.heal_not_woken(&unresumed);
+        self.tell_not_woken(&kept);
+    }
+
+    /// Whether the pane of live registration `record` still holds its agent
+    /// with no shell running, for a Retry or the next restore
+    /// (`session_sync::NoAgent::Kept`).
+    pub(super) fn pane_keeps(&self, record: &crate::coordination::AgentRecord) -> bool {
+        self.delivery_panes
+            .get(&record.actor.device_id)
+            .is_some_and(|read| read.keeps(record))
+    }
+
+    /// The live registrations whose pane still holds their agent
+    /// ([`Self::pane_keeps`]). With no such pane, no registration is looked at.
+    pub(super) fn kept_registrations(
+        &self,
+    ) -> impl Iterator<Item = &crate::coordination::AgentRecord> {
+        let any = self
+            .delivery_panes
+            .values()
+            .any(|read| read.shells.values().any(|shell| shell.kept().is_some()));
+        self.delivery_ledger
+            .as_ref()
+            .ok()
+            .filter(|_| any)
+            .into_iter()
+            .flat_map(|ledger| &ledger.agents)
+            .filter(|record| self.pane_keeps(record))
+    }
+
+    /// Whether a restore or a Retry is still to bring back the agent `actor`
+    /// names, which no read lists meanwhile: its pane holds it, or its engine
+    /// names the pane healing. A watch on it waits for it as it was.
+    fn restore_holds_actor(&self, ledger: &Ledger, actor: &Actor) -> bool {
+        !self.delivery_observations.contains_key(&actor.pane_id)
+            && ledger.agents.iter().any(|record| {
+                !record.ended
+                    && record.actor.same_identity(actor)
+                    && (self.pane_keeps(record)
+                        || self.still_healing(&record.machine, &record.pane))
+            })
     }
 
     /// The registrations Hide carries over to a pane of their own agent's,
@@ -3950,13 +4005,17 @@ impl Runtime {
         let Ok(ledger) = self.delivery_state() else {
             return Vec::new();
         };
-        // A target closed for Reopen closed is neither read nor warned about
-        // while it is away: its parent's watch waits for it as it was
-        // (`closed_registrations.rs`).
+        // A target closed for Reopen closed (`closed_registrations.rs`), or
+        // one a restore or a Retry is still to bring back, is neither read nor
+        // warned about while it is away: its parent's watch waits for it as it
+        // was.
         let away = ledger
             .watches
             .iter()
-            .filter(|watch| self.reopen_holds_actor(&watch.target))
+            .filter(|watch| {
+                self.reopen_holds_actor(&watch.target)
+                    || self.restore_holds_actor(&ledger, &watch.target)
+            })
             .map(|watch| watch.id.clone())
             .collect::<HashSet<_>>();
         ledger
@@ -7725,6 +7784,24 @@ pub(crate) mod tests {
             gone_reasons(&guard),
             [("agent-2".to_owned(), "agent_exited")]
         );
+
+        // Nor does a pane that holds another conversation for a Retry keep it;
+        // one that holds its own does.
+        for (session, ends) in [("another", true), ("child-native", false)] {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, _, _, _) = fixture(root.path());
+            let mut guard = runtime.lock().unwrap();
+            registered_pair(&mut guard);
+            let mut held = left(session);
+            for pane in &mut held.panes {
+                pane.no_agent = pane
+                    .no_agent
+                    .take()
+                    .map(|_| crate::session_sync::NoAgent::Kept(not_resumed("child", session)));
+            }
+            guard.observe_delivery_laid(crate::node::TEST_NODE, &held, Some("scope"), None);
+            assert_eq!(!gone_reasons(&guard).is_empty(), ends, "{session}");
+        }
 
         let root = tempfile::tempdir().unwrap();
         let (runtime, _, _, _) = fixture(root.path());

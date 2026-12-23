@@ -1711,6 +1711,10 @@ pub enum DeskItem {
         /// before it draws a plain question with the same two.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lost: Option<DeskLostWork>,
+        /// Its agent said, as it asked, that the turn finished nothing
+        /// (`hide thread ask --no-result`): that turn's reply is no result.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_result: bool,
     },
     /// Desk started a job; its card is `jobs`' entry `job_id`.
     Job { id: u64, job_id: String },
@@ -2937,6 +2941,16 @@ pub struct DeskThreadRow {
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
     pub rev: u64,
+}
+
+impl DeskThreadRow {
+    /// When its line to read stands by: its last reply, or the end of a
+    /// mission it has to read when that is later (mission-147).
+    pub(crate) fn read_since_unix_ms(&self) -> u64 {
+        self.last_reply_at_unix_ms
+            .unwrap_or(self.last_at_unix_ms)
+            .max(self.ended_at_unix_ms.unwrap_or_default())
+    }
 }
 
 /// The device a thread waits for ([`DeskThreadRow::reconnecting`]).
@@ -4572,6 +4586,9 @@ pub enum DeskThreadCommand {
         /// out, where the question stands (PRD bot-to-bot-talk 4).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<u64>,
+        /// The turn that asks finished nothing (`DeskItem::Ask::no_result`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_result: bool,
     },
     /// The caller's main conversation passes the operator's words of the
     /// message it answers now to question `item` of thread `thread`, which
@@ -4671,6 +4688,7 @@ impl DeskThreadCommand {
                 options,
                 pane,
                 thread,
+                ..
             } => {
                 thread.is_none_or(|thread| thread > 0)
                     && !question.trim().is_empty()

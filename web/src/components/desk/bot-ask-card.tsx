@@ -13,6 +13,7 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { composingKey } from "../../keys";
 import type { AskWay } from "../../deskThreadCall";
 import { deskAskItem } from "../../ownAsks";
+import { firstLine } from "../conversation/rows";
 import { AuthorName } from "./post-author";
 import type { TalkMoreAnswer } from "./bot-talk";
 import { deskSendRefusal } from "../../deskBox";
@@ -52,7 +53,7 @@ export function BotAskFold({ answered, over = false, question, size, by = null, 
           </span>
           <ThreadClock at={by.at_ms} />
         </>
-      ) : <span className="min-w-0 truncate">{question}</span>}
+      ) : <span className="min-w-0 truncate">{firstLine(question)}</span>}
     </p>
   );
 }
@@ -65,7 +66,7 @@ export function BotAskOver({ question, size }: { question: string; size: "compac
       <MessageCircleQuestionIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-warning" />
       <span className="shrink-0 text-warning">{t("desk.ask.question")}</span>
       <span aria-hidden="true">·</span>
-      <span className="min-w-0 truncate">{question}</span>
+      <span className="min-w-0 truncate">{firstLine(question)}</span>
     </p>
   );
 }

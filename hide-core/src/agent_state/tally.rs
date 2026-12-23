@@ -308,6 +308,7 @@ pub mod phone {
     mod tree;
     mod usage;
 
+    pub(crate) use automations::phone_run;
     pub use automations::{
         MAX_AUTOMATIONS, MAX_RECORDS, PhoneAutomation, PhoneAutomations, PhoneRecord, PhoneRun,
     };
@@ -435,12 +436,6 @@ pub mod phone {
 
     #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
     pub struct PhoneAgent {
-        /// Whose the work is between machines (`whose_work::judge`): what
-        /// reads this list (the phone bridge, the notices, the sender to
-        /// other machines) takes each row's reach from it and decides
-        /// nothing of its own (PRD device-connect-iroh D-78).
-        #[serde(skip)]
-        pub whose: crate::whose_work::Whose,
         pub device_id: String,
         /// The core's pane id: an engine pane id on this Mac, `remote:<device>:pane:<id>` on a device.
         pub pane_id: String,
@@ -1256,7 +1251,6 @@ pub mod phone {
             let put_away = agent.get("resolved").is_some_and(|value| !value.is_null());
             let key = AgentKey::for_pane(device_id, pane_id);
             out.push(PhoneAgent {
-                whose,
                 device_id: key.device_id,
                 pane_id: key.pane_id,
                 root_pane_id: roots

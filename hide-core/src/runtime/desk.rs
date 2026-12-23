@@ -71,7 +71,7 @@ use serde_json::{Value, json};
 use super::Runtime;
 use crate::desk::bots::DEFAULT_BOT;
 use crate::desk::thread_store::turn::{ThreadTurn, TurnCard, TurnItem, TurnKept};
-use crate::desk::thread_store::{ReplyCard, ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
+use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
 use crate::desk::{
     AdapterId, Conversation, DeskPlatform, DeskStore, KnownChoices, MAX_MENTIONS,
     MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, Stored,
@@ -1613,17 +1613,10 @@ impl Runtime {
             .copied()
             .filter(|folded| self.desk_thread_question_stands(line, *folded))
             .collect();
-        let sessions = !open && self.desk_session_ask_stands(thread, item);
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return refused("thread_not_found");
         };
         line.fold(item, open, |folded| standing.contains(&folded));
-        if sessions {
-            line.put_away_at = line.last_reply;
-            if self.desk_turn_keep(thread, |kept| kept.put_away = true) {
-                self.desk.threads.save_body(thread);
-            }
-        }
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true
@@ -2345,12 +2338,24 @@ impl Runtime {
         // A follow-up in the thread can arrive before the room's
         // settling interval ends, or while a bot run's result waits for its
         // time's others. Preserve the answer to the first ask.
+        let mut own = false;
         if line.reporting {
             self.desk_collect_results(results::Collect::Thread(thread), crate::links::now_ms());
+            // Words that answer nothing it asks, to a thread at rest whose
+            // reply went back, begin work of its own, which stays there.
+            let facts = self.desk_thread_facts_of(thread);
+            own = answered.is_none()
+                && !facts.asks
+                && self.desk.threads.line(thread).is_some_and(|line| {
+                    self.desk.threads.returned(line) && threads::result_returns(line, &facts)
+                });
         }
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
+        if own {
+            line.reporting = false;
+        }
         if author.is_plain_operator() {
             line.operator_at_ms = Some(crate::links::now_ms());
         }
@@ -3154,6 +3159,7 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
+        body.conversation.spend_no_result();
         let from = body.conversation.next_id + 1;
         // A message put back in line starts the turn it started before.
         let mut left_line = message.clone();
@@ -3343,6 +3349,7 @@ impl Runtime {
             line.stopped = None;
         }
         let now = crate::links::now_ms();
+        body.conversation.spend_no_result();
         line.turn = Some(ThreadTurn {
             from: body.conversation.next_id + 1,
             at_ms: now,
@@ -4550,14 +4557,7 @@ impl Runtime {
             let relay = answered.then_some((id, questions));
             // Its question is the card it put up, which the operator may put
             // away; Hide AI's read of the words beside it asks nothing more.
-            let asked = body
-                .conversation
-                .items
-                .iter()
-                .rev()
-                .take_while(|item| !matches!(item, DeskItem::Reply { .. }))
-                .find(|item| matches!(item, DeskItem::Ask { .. }))
-                .map(DeskItem::id);
+            let asked = body.conversation.carded();
             let mentions = session_chips(&turn.answer);
             let missions = mission_mentions(&turn.answer);
             let automations = automation_mentions(&turn.answer);
@@ -4593,13 +4593,7 @@ impl Runtime {
                 changed_automations,
                 bot: None,
             });
-            if let Some(line) = self.desk.threads.line_mut(thread) {
-                line.beside = asked.map(|card| ReplyCard { reply: id, card });
-                if kept.put_away {
-                    line.put_away_at = Some(id);
-                }
-            }
-            self.desk_label_carded(thread, id, asked.is_some(), turn.started_at_ms);
+            self.desk_label_carded(thread, id, asked, turn.started_at_ms);
             self.desk_given_back_reply(thread, turn.tag, id);
             // Its mark goes in the save that holds what it left, never in an
             // earlier one: an end of Hide between them would find neither.

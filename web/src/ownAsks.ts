@@ -278,6 +278,11 @@ export function lookRunSince(run: Pick<AutomationRun, "started_at_unix_ms" | "en
   return run ? (run.ended_at_unix_ms ?? run.started_at_unix_ms) : 0;
 }
 
+/** A run's answer as the line to read quotes it, on this computer's row and another computer's alike. */
+export function quotedAnswer(answer: string): string {
+  return `"${answer}"`;
+}
+
 /**
  * The once automations `ids` names (a scope's `automation_looks`) on
  * `deviceId`, in its order, from this core's automations, each with the run

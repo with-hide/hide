@@ -291,7 +291,7 @@ describe("a bot's lasting conversation", () => {
   });
 
   // Doop 16 and 18 (mission-168): my words stand at the right as a bubble with no face or name, their tools over the
-  // bubble with 스레드 열기 first, and a thread opened from them hangs at the bubble's right; the bot's answers in a row
+  // bubble with 답하기 first, and a thread opened from them hangs at the bubble's right; the bot's answers in a row
   // stand under one head, the later one's time left for the hover.
   it("draws my messages as bubbles at the right, their tools over them and their threads' lines at their right, and the bot's answers in a row under one head", async () => {
     const now = Date.now();
@@ -305,7 +305,10 @@ describe("a bot's lasting conversation", () => {
       expect(one.querySelector<HTMLElement>("[data-desk-user-words]")?.dataset.deskUserWords).toBe("mine");
     }
     expect(mine[1]!.querySelector<HTMLElement>("[data-desk-post-tools]")?.dataset.deskPostTools).toBe("bubble");
-    expect(mine[1]!.querySelector<HTMLElement>("[data-desk-post-tool]")?.dataset.deskPostTool).toBe("start");
+    // A short word stays in the conversation (operator 2026-12-24): 답하기 leads with its word, 스레드 열기 comes after the copy.
+    const tools = [...mine[1]!.querySelectorAll<HTMLElement>("[data-desk-post-tool]")];
+    expect(tools.map((one) => one.dataset.deskPostTool)).toEqual(["quote", "copy", "start", "more"]);
+    expect(tools.map((one) => one.textContent)).toEqual(["답하기", "", "", ""]);
     const line = find("[data-desk-line='9']")!;
     expect(line.closest("[data-desk-message-mine]")).toBe(mine[1]);
     expect(line.dataset.deskLineSide).toBe("right");
@@ -1153,12 +1156,17 @@ describe("a bot's lasting conversation", () => {
 
   it("stands its own questions there too, each a line where it was asked, and names the one its box answers", async () => {
     const ask = (id: number, words: string): DeskItem => ({ kind: "ask", id, question: words, choices: [], session: null, at_ms: id, answer: null });
-    talk.push(ask(3, "어느 요일이 좋아요?"), ask(4, "누가 쓸까요?"));
+    // A card's request stands alone on its first line, which is all a line of one row says; opened, it keeps its lines.
+    const who = "누가 쓸까요?\n\n제가 쓰면 오늘 끝나요.";
+    talk.push(ask(3, "어느 요일이 좋아요?"), ask(4, who));
     await open();
-    await waits(question(TALK, 3, "어느 요일이 좋아요?"), question(TALK, 4, "누가 쓸까요?"));
+    await waits(question(TALK, 3, "어느 요일이 좋아요?"), question(TALK, 4, who));
+    expect(find(`[data-desk-check-row='desk:${TALK}:4']`)?.textContent).toBe("누가 쓸까요?");
+    expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-ask-card='over']")][1]!.textContent).toMatch(/누가 쓸까요\?$/u);
     expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-ask-card]")].map((card) => card.dataset.deskAskCard)).toEqual(["over", "over"]);
     expect(find("[data-desk-checks]")?.textContent, "the conversation's number is Hide's own").not.toContain(`#${TALK}`);
     await press(`[data-desk-check-row='desk:${TALK}:4']`);
+    expect(find("[data-desk-check-question]")?.textContent).toBe(who);
     await press("[data-desk-check-act='write']");
     await type(CENTRE, "내가 쓸게");
     await enter(CENTRE);

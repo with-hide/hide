@@ -98,6 +98,17 @@ impl NoticePlace {
             | Self::PeerUpdate { device, .. } => device,
         }
     }
+
+    /// Whose the item's work is, seen from the core on `here`: a paired
+    /// machine's line is that machine's own, and everything else this core
+    /// lists is its own, on the device it stands on.
+    pub fn whose(&self, here: &str) -> crate::whose_work::Whose {
+        let owner = match self {
+            Self::PeerLine { device, .. } => device.as_str(),
+            _ => here,
+        };
+        crate::whose_work::judge(here, owner, self.device())
+    }
 }
 
 /// How an item alerts, as its kind's row of the notice table says: a dot or
@@ -334,18 +345,23 @@ impl Memo {
                 };
                 item(NoticeKind::PeerUpdateFailed, place, groups.peer_updates)
             }));
-            // A paired machine's own lines in its 내 차례, as it told them
-            // (mission-135 peer): its agent rows stand in its told rows,
-            // which the sidebar draws beside these.
+            // A paired machine's own lines, as it told them (mission-135
+            // peer), each in the group it told it in: its agent rows stand in
+            // its told rows, which the sidebar draws beside these.
             if let Some(told) = told_of(snapshot, device) {
-                items.extend(told.lines.iter().map(|line| {
-                    let place = NoticePlace::PeerLine {
-                        device: id.clone(),
-                        line: line.kind.clone(),
-                        id: line.id.clone(),
-                    };
-                    item(NoticeKind::PeerOwnLine, place, AgentGroup::NeedsYou)
-                }));
+                for (kind, group, lines) in [
+                    (NoticeKind::PeerOwnLine, AgentGroup::NeedsYou, &told.lines),
+                    (NoticeKind::PeerDoneLine, AgentGroup::Done, &told.done_lines),
+                ] {
+                    items.extend(lines.iter().map(|line| {
+                        let place = NoticePlace::PeerLine {
+                            device: id.clone(),
+                            line: line.kind.clone(),
+                            id: line.id.clone(),
+                        };
+                        item(kind, place, group)
+                    }));
+                }
             }
             if Some(id) == here.as_ref() {
                 items.extend_from_slice(self.rests.of(snapshot.automations.as_ref(), |section| {
@@ -381,7 +397,7 @@ impl Memo {
 
 /// Every row of the section a notice can stand for: the threads, and each
 /// bot's lasting conversation, the bot's own work (operator 2026-12-18).
-fn thread_rows(section: &DeskThreadsSection) -> impl Iterator<Item = &DeskThreadRow> {
+pub(crate) fn thread_rows(section: &DeskThreadsSection) -> impl Iterator<Item = &DeskThreadRow> {
     section
         .rows
         .iter()
@@ -519,7 +535,7 @@ fn tile(snapshot: &Snapshot, items: &[Notice], device: &str, here: Option<&str>)
             needs_you: told.map_or(0, |told| {
                 told.needs_you as usize + told.lines_needs_you as usize
             }),
-            done: told.map_or(0, |told| told.done as usize),
+            done: told.map_or(0, |told| told.done as usize + told.lines_done as usize),
         };
     }
     let connected = |id: &str| {
@@ -546,7 +562,7 @@ fn tile(snapshot: &Snapshot, items: &[Notice], device: &str, here: Option<&str>)
         // A paired machine's own line is that machine's tile's, never this
         // computer's work there.
         if !notice.alerts.count
-            || notice.kind == NoticeKind::PeerOwnLine
+            || matches!(notice.place, NoticePlace::PeerLine { .. })
             || !counted(notice.place.device())
         {
             continue;

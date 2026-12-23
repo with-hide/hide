@@ -94,10 +94,6 @@ pub(crate) struct TurnKept {
     /// each with what reached the agent in place of its words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delivered: Vec<(u64, Option<String>)>,
-    /// The operator put a question of its thread's sessions away while it
-    /// ran, so its reply goes with that one (`ThreadLine::put_away_at`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub put_away: bool,
     /// The conversation's items that came while it ran, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<TurnItem>,
@@ -153,6 +149,9 @@ impl TurnKept {
 pub(crate) struct TurnRead {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub results: Vec<u64>,
+    /// It was told that the thread of one of those results asks something.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub results_asking: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub letters: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

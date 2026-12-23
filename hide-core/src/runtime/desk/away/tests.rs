@@ -225,11 +225,30 @@ impl Side {
         choices: &[&str],
         thread: Option<u64>,
     ) -> Result<Value, String> {
+        self.asks_person_with(caller, question, choices, thread, false)
+    }
+
+    /// [`Self::asks_person`], with `--no-result` or not.
+    fn asks_person_with(
+        &self,
+        caller: &str,
+        question: &str,
+        choices: &[&str],
+        thread: Option<u64>,
+        no_result: bool,
+    ) -> Result<Value, String> {
         let choices: Vec<String> = choices.iter().map(|one| (*one).to_owned()).collect();
         self.with(|runtime| {
             let device = runtime.node.as_str().to_owned();
             runtime
-                .desk_thread_ask_in(&device, caller, (question, &choices), None, thread)
+                .desk_thread_ask_in(
+                    &device,
+                    caller,
+                    (question, &choices),
+                    None,
+                    thread,
+                    no_result,
+                )
                 .map(|(asked, _)| asked)
         })
     }
@@ -1235,6 +1254,7 @@ fn a_held_call_reaches_the_bot_of_another_device_again_once_three_more_are_added
             call: None,
             by: Some(build()),
             lost: None,
+            automation: None,
         });
     });
     pair.mac
@@ -1536,6 +1556,7 @@ fn a_card_an_agent_asks_fits_the_wire() {
             id: "2.1".into(),
             text: "\"".repeat(bots::MAX_CARD_TEXT_BYTES),
             choices: vec!["가".repeat(bots::MAX_NAME_CHARS); bots::MAX_OPTIONS],
+            no_result: true,
         }),
     };
     assert!(now.valid());

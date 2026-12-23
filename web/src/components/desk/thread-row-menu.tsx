@@ -148,7 +148,7 @@ async function repeatInRoom(actions: Actions, row: ThreadMenuRow, text: string):
 
 /**
  * `인용해 말하기` (mission-135): the thread's last reply, its first post when it has none, quoted over its bot's
- * conversation's box as `인용해 답글` quotes a post over a thread's box, replacing a quote the box held; that room comes forward.
+ * conversation's box as `답하기` quotes a post over a thread's box, replacing a quote the box held; that room comes forward.
  */
 async function quoteInRoom(actions: Actions, row: ThreadMenuRow): Promise<void> {
   const page = await callDeskThreads({ read: { thread: row.number } });

@@ -1,4 +1,4 @@
-// `인용해 답글` (PRD Hide Bot 2 D-29, B14): a post of a thread quoted over its reply box, sent as a Markdown quote ahead
+// `답하기` (PRD Hide Bot 2 D-29, B14): a post of a thread quoted over its reply box, sent as a Markdown quote ahead
 // of the reply's words, and read back from a sent reply's words as the quote block over it. `인용해 말하기` (mission-135)
 // quotes a thread the same way over its bot room's new-post box: the new post starts a thread that carries the quote.
 

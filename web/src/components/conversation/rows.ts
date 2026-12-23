@@ -183,7 +183,8 @@ function noticeOf(line: UserLine, open: ReadonlySet<string>): Notice {
   return { key: line.id, kind: line.letterKind, first: line.summary ?? firstLine(text), text, at: line.atMs, open: open.has(line.id) };
 }
 
-const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
+/** The first line of `text` that is not empty, for a place one line tall. */
+export const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
 
 const isLetter = (line: ThreadLine): line is HideLine & { part: Extract<ThreadHidePart, { kind: "letter" }> } => line.kind === "hide" && line.part.kind === "letter";
 const isView = (line: ThreadLine): line is ViewLine => line.kind === "hide" && line.part.kind === "view";

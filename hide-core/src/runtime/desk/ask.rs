@@ -83,13 +83,14 @@ impl Runtime {
         choices: &[String],
         session: Option<&str>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
-        self.desk_thread_ask_in(device, caller, (question, choices), session, None)
+        self.desk_thread_ask_in(device, caller, (question, choices), session, None, false)
     }
 
     /// `hide thread ask` with the thread it stands in (PRD bot-to-bot-talk
     /// 4): a guest's question stands in the thread it takes part in, and the
     /// room's bot, on a talk's last turn, asks in the thread it opened
-    /// (`thread`); the answer goes back to the bot that asked.
+    /// (`thread`); the answer goes back to the bot that asked. `no_result`
+    /// says that the turn that asks finished nothing.
     pub(crate) fn desk_thread_ask_in(
         &mut self,
         device: &str,
@@ -97,10 +98,12 @@ impl Runtime {
         (question, choices): (&str, &[String]),
         session: Option<&str>,
         thread: Option<u64>,
+        no_result: bool,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let place = AskPlace {
             thread,
             screen: None,
+            no_result,
         };
         self.desk_thread_ask_with(device, caller, question.trim(), choices, session, place)
     }
@@ -152,6 +155,7 @@ impl Runtime {
             let place = AskPlace {
                 thread: None,
                 screen: Some((id, host)),
+                no_result: false,
             };
             return self.desk_thread_ask_with(device, caller, &question, &choices, None, place);
         }
@@ -164,6 +168,7 @@ impl Runtime {
         let place = AskPlace {
             thread: None,
             screen: Some((id, host)),
+            no_result: false,
         };
         self.desk_thread_ask_with(device, caller, &question, &choices, None, place)
     }
@@ -178,6 +183,7 @@ impl Runtime {
         AskPlace {
             thread: named,
             screen,
+            no_result,
         }: AskPlace<'_>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let Caller::Desk { grant } = Caller::parse(caller) else {
@@ -189,12 +195,26 @@ impl Runtime {
         let seat_thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
         if let Some(name) = named_question(question) {
             // The card named has its own choices and session.
-            if !choices.is_empty() || session.is_some() || screen.is_some() {
+            if !choices.is_empty() || session.is_some() || screen.is_some() || no_result {
                 return Err("invalid_request".into());
             }
-            return self.desk_ask_stands_for(seat_thread, name, named);
+            let of = named.ok_or("invalid_request")?;
+            return self.desk_ask_stands_for(seat_thread, name, of);
+        }
+        // A main conversation returns no result to say it of.
+        if no_result && self.desk.threads.exempt(seat_thread) {
+            return Err("invalid_request".into());
         }
         let (thread, asker) = self.desk_ask_place(seat_thread, named, screen.is_some())?;
+        // Told a thread's result while the thread asks, the room's bot takes
+        // no place of that question: its answer goes back to who asked it.
+        if self.desk.threads.exempt(seat_thread)
+            && let Some(line) = self.desk.threads.line(thread)
+            && !line.is_conversation()
+            && line.ask.as_ref().is_some_and(|ask| ask.by != asker)
+        {
+            return Err("desk_ask_stands".into());
+        }
         if self.desk.threads.retry_full_history(thread) {
             return Err("desk_ask_unsaved".into());
         }
@@ -219,6 +239,7 @@ impl Runtime {
         };
         let of = AskOf {
             by: asker,
+            no_result,
             ..AskOf::default()
         };
         // A card put up while telling one thread's result asks what it asks;
@@ -248,14 +269,18 @@ impl Runtime {
 
     /// Whether conversation `room`'s turn only tells its threads' results, so
     /// a card it puts up is about them: a message of the operator's that it
-    /// answers too may be what the card is about.
+    /// answers too may be what the card is about. Told that the thread asks
+    /// already, it asks something else, and the thread's question stands.
     fn desk_tells_results(&self, room: u64) -> bool {
         self.desk
             .seats
             .of(room)
             .and_then(|seat| self.desk.seats.get(seat)?.turn.as_ref())
             .is_some_and(|turn| {
-                turn.thread == room && turn.message.is_none() && turn.delivered.is_empty()
+                turn.thread == room
+                    && turn.message.is_none()
+                    && turn.delivered.is_empty()
+                    && !turn.read.results_asking
             })
     }
 
@@ -279,15 +304,14 @@ impl Runtime {
     }
 
     /// The bot says that its question `name`, which waits already, asks what
-    /// the result of thread `of` asks, one it was told now or before, or with
-    /// no thread the only one this turn tells. No second card stands, and the
-    /// answer is for both, so one this bot put up in thread `of` itself gives
-    /// its place to it.
+    /// the result of thread `of` asks, one it was told now or before. No
+    /// second card stands, and the answer is for both, so one this bot put up
+    /// in thread `of` itself gives its place to it.
     fn desk_ask_stands_for(
         &mut self,
         room: u64,
         (named, item): (u64, u64),
-        of: Option<u64>,
+        of: u64,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let line = self.desk.threads.line(room).ok_or("desk_not_running")?;
         if named != room || !line.is_conversation() {
@@ -297,25 +321,19 @@ impl Runtime {
             return Err("desk_ask_not_waiting".into());
         }
         let bot = self.desk.bots.owner(line.seat_bot()).to_owned();
-        let told: Vec<(u64, u64)> = match of {
-            None => self.desk_told_results(room),
-            Some(of) => self
-                .desk
-                .threads
-                .body(room)
-                .into_iter()
-                .flat_map(|body| &body.conversation.results)
-                .filter(|receipt| receipt.thread == of && !receipt.call && receipt.attempted)
-                .map(|receipt| (of, receipt.reply))
-                .max()
-                .into_iter()
-                .collect(),
-        };
-        if told.len() != 1 {
-            return Err("invalid_request".into());
-        }
-        if let Some((line, body)) = self.desk.threads.parts_mut(told[0].0)
-            && let Some(put) = line.ask.as_ref()
+        let reply = self
+            .desk
+            .threads
+            .body(room)
+            .into_iter()
+            .flat_map(|body| &body.conversation.results)
+            .filter(|receipt| receipt.thread == of && !receipt.call && receipt.attempted)
+            .map(|receipt| receipt.reply)
+            .max()
+            .ok_or("invalid_request")?;
+        // Its words are read in before the command (`Core::desk_thread_ask`).
+        let (line, body) = self.desk.threads.parts_mut(of).ok_or("thread_not_found")?;
+        if let Some(put) = line.ask.as_ref()
             && put.by.as_ref() == Some(&bot)
             // One about a session or for the screen asks what no result does.
             && put.session.is_none()
@@ -324,9 +342,9 @@ impl Runtime {
             && let Some(put) = line.drop_ask(item)
         {
             mark_replaced(body, put.item);
-            self.desk_away_ask_left(told[0].0, &put, None);
+            self.desk_away_ask_left(of, &put, None);
         }
-        self.desk_relay_results(&told, item);
+        self.desk_relay_results(&[(of, reply)], item);
         let written = self.desk.threads.changed_written(room);
         self.desk_changed();
         Ok((json!({"thread": room, "item": item}), written))
@@ -373,7 +391,12 @@ impl Runtime {
         choices: &[String],
         session: Option<DeskAskSession>,
         screen: Option<(&str, &str)>,
-        AskOf { call, by, lost }: AskOf,
+        AskOf {
+            call,
+            by,
+            lost,
+            no_result,
+        }: AskOf,
     ) -> Result<(u64, Option<crate::latest_file::Written>), String> {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found".into());
@@ -430,6 +453,7 @@ impl Runtime {
             screen: screen.map(|(id, _)| id.to_owned()),
             bot: by.clone(),
             lost,
+            no_result,
         };
         if let Some(ask) = ThreadAsk::of(&card) {
             line.hold_ask(ThreadAsk {
@@ -614,14 +638,18 @@ pub(super) struct AskOf {
     pub(super) by: Option<String>,
     /// Hide asks it about work of `by` that went ([`ThreadAsk::lost`]).
     pub(super) lost: Option<crate::model::DeskLostWork>,
+    /// The turn that asks finished nothing (`DeskItem::Ask::no_result`).
+    pub(super) no_result: bool,
 }
 
 /// Where `hide thread ask` puts its question besides the caller's own
-/// thread: a talk's thread named from a room (PRD bot-to-bot-talk 4), and
-/// Hide's own screen request it is about (mission-156).
+/// thread: a talk's thread named from a room (PRD bot-to-bot-talk 4), Hide's
+/// own screen request it is about (mission-156), and that its turn finished
+/// nothing.
 struct AskPlace<'a> {
     thread: Option<u64>,
     screen: Option<(&'a str, &'a str)>,
+    no_result: bool,
 }
 
 impl Runtime {

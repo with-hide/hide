@@ -1223,7 +1223,7 @@ impl Runtime {
     /// for the first time joins the conversation as its sender's line. None
     /// when it owes nothing.
     pub(super) fn desk_fold(&mut self, number: u64) -> Option<Fold> {
-        let (results, reporting) = self.desk_take_results(number);
+        let results = self.desk_take_results(number);
         let parent = &self.desk.parent;
         let letters_open = parent.letters.contains_key(&number);
         let asks: Vec<SessionAsk> = parent
@@ -1246,7 +1246,7 @@ impl Runtime {
         } else {
             Vec::new()
         };
-        if results.is_empty()
+        if results.text.is_empty()
             && !letters_open
             && asks.is_empty()
             && ends.is_empty()
@@ -1254,7 +1254,7 @@ impl Runtime {
         {
             return None;
         }
-        let mut text = results;
+        let mut text = results.text;
         let mut letters = Vec::new();
         if letters_open && let Ok(ledger) = self.delivery_state() {
             let thread = Actor::desk_thread(number, self.node.as_str());
@@ -1326,7 +1326,8 @@ impl Runtime {
         Some(Fold {
             text,
             read: Read {
-                results: reporting,
+                results: results.receipts,
+                results_asking: results.asking,
                 letters,
                 ends: ends
                     .into_iter()

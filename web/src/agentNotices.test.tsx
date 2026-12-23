@@ -428,7 +428,9 @@ it("opens another computer's agent from its notice on that computer's screen wit
     await act(async () => open?.(`agent:peer:${key}|phone|Pixel`));
     expect(go).toHaveBeenCalledTimes(1);
     expect(events.filter((event) => event.kind === "focus_device")).toEqual([{ schema_version: 2, kind: "focus_device", payload: { device_id: "mini" } }]);
-    // Its mission, automation, Hide Bot question and several lines at once open on that computer's screen as there.
+    // Its mission, automation, Hide Bot question and several lines at once open on that computer's screen as there, by the
+    // notice alone: that computer told no line of them here (`peer_work`), as it tells none of its work on a third machine.
+    expect((useShellStore.getState().rest as { navigator?: { peer_work?: unknown } }).navigator?.peer_work).toBeUndefined();
     go.mockClear();
     for (const [tag, line] of [
       ["hide:mission|mission-7", { kind: "mission", id: "mission-7" }],

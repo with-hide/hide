@@ -2568,6 +2568,7 @@ mod tests {
                 ),
                 None,
                 Some(thread),
+                false,
             )
             .unwrap();
         said(runtime, room_seat, last.tag, "");
@@ -3116,6 +3117,7 @@ mod tests {
                 ("어느 쪽으로 낼까요?", &["①".into(), "②".into()]),
                 None,
                 Some(thread),
+                false,
             )
             .unwrap();
         let line = runtime.desk.threads.line(thread).unwrap();
@@ -3245,6 +3247,7 @@ mod tests {
                 ("어느 쪽으로 낼까요?", &["①".into(), "②".into()]),
                 None,
                 Some(thread),
+                false,
             )
             .unwrap();
         said(&mut runtime, room_seat, asked.tag, "");
@@ -3323,6 +3326,7 @@ mod tests {
                 ("어느 쪽으로 낼까요?", &["①".into(), "②".into()]),
                 None,
                 Some(thread),
+                false,
             )
             .unwrap();
         call(&mut runtime, json!({"talk_more": {"thread": thread}})).unwrap();
@@ -3381,6 +3385,7 @@ mod tests {
                 ("①과 ② 중 어느 쪽?", &[] as &[String]),
                 None,
                 None,
+                false,
             )
             .unwrap();
         let out = talk(&runtime, thread);
@@ -3447,6 +3452,7 @@ mod tests {
                 ("어느 문구로 낼까요?", &["①".into(), "②".into()]),
                 None,
                 None,
+                false,
             )
             .unwrap();
         let items = runtime.test_thread_items(thread).unwrap();
@@ -3741,6 +3747,7 @@ mod tests {
                 ("이번에 같이 낼까요?", &["네".into(), "다음 주".into()]),
                 None,
                 None,
+                false,
             )
             .unwrap();
         said(&mut runtime, seat, last.tag, "");

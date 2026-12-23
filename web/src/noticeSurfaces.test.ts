@@ -41,7 +41,7 @@ type World = {
   desk?: Partial<DeskThreadsSection>;
   /** Hide Bot's group of thread tabs in the checkout, by thread. */
   threadTabs?: number[];
-  peer?: { needs_you: number; done: number; rows: { id: string; group: "needs_you" | "done"; mark: string }[]; lines_needs_you?: number; lines?: { kind: string; id: string; title: string }[] };
+  peer?: { needs_you: number; done: number; rows: { id: string; group: "needs_you" | "done"; mark: string }[]; lines_needs_you?: number; lines?: { kind: string; id: string; title: string }[]; lines_done?: number; done_lines?: { kind: string; id: string; title: string }[] };
   /** The phone's frames that carry the words of its own lines: its missions, whether its automations frame holds the automation, and Hide Bot's lines. */
   phone?: { missions?: Mission[]; automations?: boolean; bots?: { asks: PhoneBotAsk[]; resting: PhoneBotAsk[] } };
   /** The core's one notice list: each item as `listed` makes it; the tiles are counted from it as the core counts them. */
@@ -182,6 +182,14 @@ const FIXTURES: Record<string, () => Fixture> = {
       notices: [listed("peer_own_line", { kind: "peer_line", device: PEER, line: "mission", id: "m1" }, "needs_you")],
     },
   }),
+  // Its bot's reply to read, told in its own list (mission-181).
+  peer_done_line: () => ({
+    family: "peer",
+    world: {
+      peer: { needs_you: 0, done: 0, rows: [], lines_done: 1, done_lines: [{ kind: "bot", id: "desk:7", title: "#7 Ship it" }] },
+      notices: [listed("peer_done_line", { kind: "peer_line", device: PEER, line: "bot", id: "desk:7" }, "done")],
+    },
+  }),
 };
 
 function restOf(world: World): SnapshotRest {
@@ -192,7 +200,7 @@ function restOf(world: World): SnapshotRest {
   // The tiles as the core counts them: this Mac's its counted items, a paired machine's what it told.
   const items = world.notices ?? [];
   const count = (group: string) => items.filter((item) => item.alerts.count && item.place.device === LOCAL && item.group === group).length;
-  const tiles = [{ device: LOCAL, needs_you: count("needs_you"), done: count("done") }, ...(world.peer ? [{ device: PEER, needs_you: world.peer.needs_you + (world.peer.lines_needs_you ?? 0), done: world.peer.done }] : [])];
+  const tiles = [{ device: LOCAL, needs_you: count("needs_you"), done: count("done") }, ...(world.peer ? [{ device: PEER, needs_you: world.peer.needs_you + (world.peer.lines_needs_you ?? 0), done: world.peer.done + (world.peer.lines_done ?? 0) }] : [])];
   return { navigator: { focused_device_id: LOCAL, devices, peer_work, notices: { items, tiles } }, missions: { items: world.missions ?? [] } } as unknown as SnapshotRest;
 }
 

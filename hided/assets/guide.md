@@ -328,7 +328,7 @@ hide thread search <words> [--bot <id|name>] [--device <device id>] [--cursor <c
 hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]
 hide thread open --brief <text> --intent <key> [--json]
 hide thread stop <n> [--json]
-hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--json]
+hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--no-result] [--json]
 hide thread ask <#thread:item> --thread <n> [--json]
 hide thread answer <#thread:item> [--json]
 hide thread call <bot> [--device <device id>] --body <text> --intent <key> [--thread <n>] [--expect <line>] [--json]

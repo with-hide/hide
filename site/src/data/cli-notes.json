@@ -598,7 +598,7 @@
     "example": "hide thread stop 12"
   },
   "thread ask": {
-    "line": "Run by Hide Bot's agent only: asks the operator in its own thread, with up to 6 options and the pane of one of its sessions the question is about; the card and one line in Needs You stay until the operator answers, and the answer comes as the thread's next message.",
+    "line": "Run by Hide Bot's agent only: asks the operator in its own thread, with up to 6 options and the pane of one of its sessions the question is about; the card and one line in Needs You stay until the operator answers, and the answer comes as the thread's next message. --no-result says that the turn that asks finished nothing, so its words are not told as a result.",
     "example": "hide thread ask \"Merge the fix?\" --option \"Merge\" --option \"Not yet\" --pane w1:p4"
   },
   "thread answer": {

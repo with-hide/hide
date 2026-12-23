@@ -625,6 +625,7 @@ mod tests {
                     screen: None,
                     bot: None,
                     lost: None,
+                    no_result: false,
                 });
             }
             let moved = line.settle_asked(&body, None);

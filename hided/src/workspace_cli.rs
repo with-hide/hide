@@ -2041,6 +2041,7 @@ mod tests {
                 options: vec![],
                 pane: None,
                 thread: None,
+                no_result: false,
             },
             hide_core::DeskThreadCommand::Open {
                 brief: "x".into(),

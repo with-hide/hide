@@ -1521,6 +1521,7 @@ impl Core {
             options,
             pane,
             thread,
+            no_result,
         } = command
         else {
             return Err("invalid_request".into());
@@ -1540,6 +1541,7 @@ impl Core {
             (question, options),
             pane.as_deref(),
             *thread,
+            *no_result,
         );
         if target.is_some() {
             lock_recover(&self.runtime).desk_thread_end_call(loaded.flatten());

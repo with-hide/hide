@@ -455,6 +455,7 @@ fn sample_question() -> bots::Question {
         id: String::new(),
         text: String::new(),
         choices: vec![String::new()],
+        no_result: true,
     }
 }
 
@@ -527,7 +528,12 @@ fn sample_told() -> crate::told::Told {
             changed_at_unix_ms: Some(0),
             place: Some(text()),
             mission: Some(serde_json::json!({})),
+            mark: Some(text()),
+            reply: Some(serde_json::json!({})),
+            run: Some(serde_json::json!({})),
         }],
+        lines_done: 1,
+        done_lines: vec![crate::told::WorkLine::default()],
     }
 }
 
@@ -836,6 +842,7 @@ pub fn shape() -> Value {
                 "max_detail_chars": crate::told::MAX_DETAIL_CHARS,
                 "max_row_line_bytes": crate::told::MAX_ROW_LINE_BYTES,
                 "max_line_mission_bytes": crate::told::MAX_LINE_MISSION_BYTES,
+                "max_line_reply_bytes": crate::told::MAX_LINE_REPLY_BYTES,
                 "line_missions_budget": crate::told::LINE_MISSIONS_BUDGET,
             },
             "items": names!(Item: Agent, Pane),

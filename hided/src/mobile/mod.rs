@@ -694,6 +694,10 @@ pub struct Mobile {
     /// This machine's missions and automations in 내 차례, read in full for
     /// the notifier, past the caps of the phone's frames.
     own_asks: watch::Sender<Arc<hide_core::agent_state::push::OwnAsks>>,
+    /// The core's one notice list and what words its items, as one pass of
+    /// the follower laid them, for what this machine tells the machines that
+    /// open it (`hide_core::peer_work::told`).
+    own_work: watch::Sender<hide_core::peer_work::OwnWork>,
     /// What the start sheet lists, republished when it changes.
     catalog: watch::Sender<Arc<start::Catalog>>,
     /// The core's answers to start requests, for the requests waiting on them.
@@ -843,6 +847,7 @@ impl Mobile {
             usage: watch::channel(Arc::new(PhoneUsage::default())).0,
             look_budget: Arc::new(look_budget),
             own_asks: watch::channel(Arc::default()).0,
+            own_work: watch::channel(hide_core::peer_work::OwnWork::default()).0,
             catalog: watch::channel(Arc::new(start::Catalog::default())).0,
             answers: watch::channel(Arc::new(Vec::new())).0,
             starts,
@@ -1358,12 +1363,9 @@ impl Mobile {
         Arc::clone(&self.bots.borrow())
     }
 
-    /// This machine's own missions' and automations' asks as the notifier
-    /// reads them, for what it tells the machines that open it.
-    pub fn subscribe_own_asks(
-        &self,
-    ) -> watch::Receiver<Arc<hide_core::agent_state::push::OwnAsks>> {
-        self.own_asks.subscribe()
+    /// This machine's own work, for what it tells the machines that open it.
+    pub fn subscribe_own_work(&self) -> watch::Receiver<hide_core::peer_work::OwnWork> {
+        self.own_work.subscribe()
     }
 
     pub fn subscribe_notices(&self) -> watch::Receiver<Arc<PhoneNotices>> {
@@ -3041,6 +3043,9 @@ impl Mobile {
         // only when either moves.
         let mut desk = None;
         let mut desk_threads = None;
+        // The sessions Hide Bot started, by whose title a reply another
+        // machine is told may read.
+        let mut desk_jobs = None;
         // The core's usage section as last sent: projected again only when
         // it, the pins or a machine's profiles move.
         let mut usage = None;
@@ -3057,6 +3062,7 @@ impl Mobile {
                 notices = Arc::default();
                 desk = None;
                 desk_threads = None;
+                desk_jobs = None;
                 usage = None;
                 self.withdraw_waiting();
                 self.catalog
@@ -3113,6 +3119,7 @@ impl Mobile {
                 self.publish_bot_turns(PhoneBotTurns::default());
                 self.publish_usage(PhoneUsage::default());
                 self.own_asks.send_replace(Arc::default());
+                self.own_work.send_replace(Default::default());
                 tokio::select! {
                     _ = self.wake.notified() => continue,
                     _ = self.config.desktop.judge_wanted() => continue,
@@ -3157,6 +3164,9 @@ impl Mobile {
                     }
                     moved
                 });
+            }
+            if let Some(section) = &payload.desk_jobs {
+                desk_jobs = Some(Arc::clone(section));
             }
             let desk_moved = payload.desk.is_some() || payload.desk_threads.is_some();
             if let Some(section) = &payload.desk {
@@ -3296,6 +3306,26 @@ impl Mobile {
                     true
                 });
             }
+            // Told again only when a part the list or its words read was laid
+            // anew: nothing else in a snapshot tells a machine anything.
+            let own = hide_core::peer_work::OwnWork {
+                here: self.node().as_str().to_owned(),
+                notices: Arc::clone(&notices),
+                agents: Arc::clone(&current),
+                bots: self.bots(),
+                threads: desk_threads.clone(),
+                jobs: desk_jobs.clone(),
+                automations: automations.clone(),
+                asks: Arc::clone(&self.own_asks.borrow()),
+                missions: self.missions(),
+            };
+            self.own_work.send_if_modified(|current| {
+                let moved = !own.same(current);
+                if moved {
+                    *current = own;
+                }
+                moved
+            });
             self.notice_pass(&current, cursor != 0);
             // A phone notice waiting out its moment, or a notice another
             // computer was handed and has not answered, wakes the follower

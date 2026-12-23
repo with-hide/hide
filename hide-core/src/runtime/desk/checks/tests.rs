@@ -106,7 +106,7 @@ impl Desk {
         // thread's words may be on disk alone.
         let target = runtime.desk_talk_target(&node, &caller, of);
         let loaded = target.and_then(|thread| runtime.load_for_call(Some(thread)));
-        let asked = runtime.desk_thread_ask_in(&node, &caller, (name, &[]), None, of);
+        let asked = runtime.desk_thread_ask_in(&node, &caller, (name, &[]), None, of, false);
         if target.is_some() {
             runtime.desk_thread_end_call(loaded);
         }
@@ -222,7 +222,12 @@ impl Desk {
             own: true,
         });
         self.runtime.snapshot.navigator.agents = vec![row];
+        // A resting thread's words leave memory once they are saved, and the
+        // read that brings them back to wake it runs on a core's own thread
+        // (`Runtime::desk_load_owed_bodies`), which none is here.
+        let loaded = self.runtime.load_for_call(Some(thread));
         self.runtime.desk_note_session_asks();
+        self.runtime.desk_thread_end_call(loaded);
         format!("desk:{thread}:{at}")
     }
 
@@ -1057,11 +1062,6 @@ fn a_card_asked_while_telling_several_results_stands_only_for_the_threads_the_bo
     assert!(stands(&desk, &[&read, &other, &line]), "{:?}", desk.ids());
 
     let name = format!("#{ROOM}:{card}");
-    assert_eq!(
-        desk.stands_for(grant, &name, None),
-        Err("invalid_request".into()),
-        "which of the two is not said"
-    );
     assert_eq!(desk.stands_for(grant, &name, Some(one)), Ok(card));
     assert!(stands(&desk, &[&other, &line]), "{:?}", desk.ids());
     desk.end(&told, TurnOutcome::Done);
@@ -1185,6 +1185,7 @@ fn a_named_card_leaves_a_session_question_and_takes_no_choices() {
         (&name, &["Tuesday".to_owned()]),
         None,
         Some(one),
+        false,
     );
     assert_eq!(refused.map(|_| ()), Err("invalid_request".to_owned()));
     assert_eq!(desk.stands_for(grant, &name, Some(one)), Ok(card));
@@ -1211,121 +1212,487 @@ fn a_card_put_up_while_answering_the_operator_hides_no_threads_question() {
     assert!(ids.contains(&format!("desk:{ROOM}:{card}").as_str()));
 }
 
-/// `×` returns nothing to the bot, put away after the asking turn or while it
-/// runs, and whatever the operator writes there next; the question comes back
-/// with `되돌리기`, and what the thread does later is a result.
-#[test]
-fn putting_a_question_away_tells_the_bot_nothing_and_a_later_result_does() {
-    for during in [false, true] {
-        let mut desk = Desk::new();
-        let (job, grant) = desk.thread("plan the party");
-        let card = desk.ask(grant, "Which place?", &["Soup", "Pasta"]);
-        let id = format!("desk:{}:{card}", job.thread);
-        if during {
-            desk.fold(&id, "dismissed");
-            desk.end(&job, TurnOutcome::Done);
-        } else {
-            desk.end(&job, TurnOutcome::Done);
-            assert!(desk.quiet(), "it waits for its answer");
-            desk.fold(&id, "dismissed");
+/// What a thread asks the operator, as each test of its results takes it.
+#[derive(Clone, Copy, Debug)]
+enum Asks {
+    /// By its own card.
+    Card,
+    /// In its reply, as Hide AI reads it before the result goes.
+    Reply,
+    /// By a session of its work.
+    Session,
+}
+
+const ASKS: [Asks; 3] = [Asks::Card, Asks::Reply, Asks::Session];
+
+impl Desk {
+    /// A thread that finished its work and asks something; the thread and the
+    /// question's id.
+    fn worked_and_asks(&mut self, asks: Asks) -> (u64, String) {
+        let (job, grant) = self.thread("fix the list");
+        let id = match asks {
+            Asks::Card => format!("desk:{}:{}", job.thread, self.ask(grant, "Which day?", &[])),
+            Asks::Session => self.session_asks(job.thread, 7, true),
+            Asks::Reply => String::new(),
+        };
+        self.end(&job, TurnOutcome::Done);
+        let id = match asks {
+            Asks::Reply => self.read_as_question(job.thread, "Which day?"),
+            _ => id,
+        };
+        assert_eq!(self.ids(), [id.as_str()], "{asks:?}");
+        (job.thread, id)
+    }
+
+    /// `hide thread ask --no-result` from the process `grant`; its card.
+    fn ask_no_result(&mut self, grant: u64) -> Result<u64, String> {
+        let node = self.runtime.node.as_str().to_owned();
+        let caller = desk_caller_id(grant);
+        let question = ("Which day?", &[][..]);
+        let asked = self
+            .runtime
+            .desk_thread_ask_in(&node, &caller, question, None, None, true);
+        asked.map(|(asked, _)| asked["item"].as_u64().unwrap())
+    }
+
+    /// Hide ended and started again on what it had saved.
+    fn restarted(self) -> Self {
+        let Desk {
+            runtime,
+            received,
+            root,
+        } = self;
+        drop((runtime, received));
+        let (runtime, received) = started(root.path());
+        Desk {
+            runtime,
+            received,
+            root,
         }
-        assert!(desk.quiet(), "put away: the bot says nothing");
-        desk.fold(&id, "open");
-        assert_eq!(desk.ids(), [id.as_str()]);
-        assert!(desk.quiet());
-        desk.fold(&id, "dismissed");
+    }
 
-        // The bot is told of it only as something to leave alone, with the
-        // operator's next message.
-        let (turn, _) = desk.say("anything else?");
-        assert!(!turn.text.contains("[Result #"), "{}", turn.text);
-        desk.end(&turn, TurnOutcome::Done);
+    /// Its agent ends turn `job` with no word.
+    fn end_silent(&mut self, job: &Send) {
+        let ended = SeatReport::TurnEnded {
+            tag: job.tag,
+            outcome: TurnOutcome::Done,
+        };
+        self.report(job, ended);
+    }
 
-        let (more, _) = desk.turn(json!({"thread": job.thread, "text": "Just book any place"}));
-        assert!(desk.quiet(), "the reply beside the question is no result");
-        desk.end(&more, TurnOutcome::Done);
-        let (told, _) = desk.told();
-        assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
+    /// The results the main conversation holds and what its bot said there.
+    fn held(&self) -> (usize, usize) {
+        let body = self.runtime.desk.threads.body(ROOM).unwrap();
+        let count = |wanted: fn(&DeskItem) -> bool| {
+            let items = body.conversation.items.iter();
+            items.filter(|item| wanted(item)).count()
+        };
+        (
+            count(|item| matches!(item, DeskItem::Letter { .. })),
+            count(|item| matches!(item, DeskItem::Reply { .. })),
+        )
     }
 }
 
-/// What a thread found in the turn it asked in returned as no result, so the
-/// result after it says where that is, once.
+/// A finished reply goes to the bot as it settles, once, whatever the thread
+/// asks: the bot hears that the question waits already, and may end without a
+/// word. Putting the question away says nothing more, and what the thread
+/// finishes after the answer is a result too.
 #[test]
-fn the_result_after_an_answer_names_the_reply_that_stood_beside_the_question() {
-    let mut desk = Desk::new();
-    let (thread, card) = desk.asking("Which snack?", &["Tangerine", "Chestnut"]);
-    let note = format!("read it with `hide thread read {thread}`");
-    let press = json!({"thread": thread, "text": "Tangerine", "ask": card, "way": "choice"});
-    let (answered, _) = desk.turn(press);
-    desk.end(&answered, TurnOutcome::Done);
-    let (told, _) = desk.told();
-    assert!(told.text.contains(&note), "{}", told.text);
-    desk.end(&told, TurnOutcome::Done);
+fn a_finished_reply_reaches_the_bot_once_while_its_thread_asks() {
+    for asks in ASKS {
+        let mut desk = Desk::new();
+        let (thread, id) = desk.worked_and_asks(asks);
+        let (told, _) = desk.told();
+        let result = format!("[Result #{thread}] Done with that.");
+        assert!(told.text.contains(&result), "{asks:?}: {}", told.text);
+        let waits = format!("a question of thread #{thread} is on the operator's list");
+        assert!(told.text.contains(&waits), "{asks:?}: {}", told.text);
+        assert!(!told.text.contains("stands for what this result asks too"));
+        desk.end_silent(&told);
+        assert_eq!(desk.held(), (1, 0), "{asks:?}: told once, nothing said");
+        assert_eq!(desk.ids(), [id.as_str()], "{asks:?}: it still waits");
+        let section = desk.runtime.snapshot.desk_threads.as_deref().unwrap();
+        let calls: Vec<&str> = section.asks.iter().map(|ask| ask.id.as_str()).collect();
+        assert_eq!(calls, [id.as_str()], "{asks:?}: and calls the operator");
 
-    // Work the conversation asks of it later is a result with no note.
-    let (more, _) = desk.turn(json!({"thread": thread, "text": "and buy it"}));
-    let line = desk.runtime.desk.threads.line_mut(thread).unwrap();
-    line.reporting = true;
-    desk.end(&more, TurnOutcome::Done);
-    let (told, _) = desk.told();
-    assert!(!told.text.contains(&note), "{}", told.text);
+        desk.fold(&id, "dismissed");
+        assert!(desk.quiet(), "{asks:?}: put away");
+        desk.fold(&id, "open");
+        assert!(desk.quiet(), "{asks:?}: brought back");
+        assert_eq!(desk.held(), (1, 0), "{asks:?}");
+
+        let (on, _) = desk.turn(json!({"thread": thread, "text": "Friday"}));
+        assert!(desk.quiet(), "{asks:?}: it works on");
+        desk.end(&on, TurnOutcome::Done);
+        // What it asked is over.
+        desk.runtime.snapshot.navigator.agents.clear();
+        desk.runtime.desk_note_session_asks();
+        let (told, _) = desk.told();
+        assert!(told.text.contains(&result), "{asks:?}: {}", told.text);
+        assert!(!told.text.contains(&waits), "{asks:?}: {}", told.text);
+        desk.end(&told, TurnOutcome::Done);
+        assert_eq!(desk.held(), (2, 1), "{asks:?}");
+
+        // Work asked of the thread itself stays there.
+        let (own, _) = desk.turn(json!({"thread": thread, "text": "and the menu"}));
+        desk.end(&own, TurnOutcome::Done);
+        assert!(desk.quiet(), "{asks:?}");
+    }
 }
 
-/// A reply Hide AI read as a question goes the same way when it is put away
-/// before its result returned.
+/// `×` before the result went: it goes with the question told as put away.
 #[test]
-fn a_reply_read_as_a_question_and_put_away_returns_no_result() {
+fn a_result_says_that_its_threads_question_was_put_away() {
+    for asks in ASKS {
+        let mut desk = Desk::new();
+        let (thread, id) = desk.worked_and_asks(asks);
+        desk.fold(&id, "dismissed");
+        let (told, _) = desk.told();
+        let away = format!("the operator put away a question of thread #{thread}.");
+        assert!(told.text.contains(&away), "{asks:?}: {}", told.text);
+        assert!(
+            !told.text.contains("on the operator's list"),
+            "{}",
+            told.text
+        );
+        desk.end_silent(&told);
+        assert!(desk.quiet(), "{asks:?}");
+        assert_eq!(desk.held(), (1, 0), "{asks:?}");
+    }
+}
+
+/// Told that a thread asks already, the bot puts up a card of its own about
+/// something else: the thread's question stands beside it.
+#[test]
+fn a_card_asked_while_told_of_a_standing_question_takes_no_place_of_it() {
+    for asks in ASKS {
+        let mut desk = Desk::new();
+        let (thread, id) = desk.worked_and_asks(asks);
+        let (told, grant) = desk.told();
+        let card = desk.ask(grant, "Fix the menu too?", &["Fix it"]);
+        desk.end(&told, TurnOutcome::Done);
+        let line = format!("desk:{ROOM}:{card}");
+        let ids = desk.ids();
+        assert!(
+            ids.len() == 2 && ids.contains(&id.as_str()),
+            "{asks:?}: {ids:?}"
+        );
+        assert!(ids.contains(&line.as_str()), "{asks:?}: {ids:?}");
+
+        let press =
+            json!({"source": "conversation", "text": "Fix it", "ask": card, "way": "choice"});
+        let (answer, _) = desk.turn(press);
+        let other = format!("the result of thread #{thread}");
+        assert!(!answer.text.contains(&other), "{asks:?}: {}", answer.text);
+        assert_eq!(desk.ids(), [id.as_str()], "{asks:?}");
+    }
+}
+
+/// Work the operator asks of a thread itself, its question put away, stays
+/// there however often they do, and so it does in a thread whose index a stop
+/// left still owing the result it returned.
+#[test]
+fn work_asked_of_a_thread_whose_question_was_put_away_stays_there() {
+    for asks in ASKS {
+        let mut desk = Desk::new();
+        let (thread, id) = desk.worked_and_asks(asks);
+        let (told, _) = desk.told();
+        desk.end_silent(&told);
+        desk.fold(&id, "dismissed");
+        for text in ["draw the menu", "and the footer"] {
+            let (own, _) = desk.turn(json!({"thread": thread, "text": text}));
+            desk.end(&own, TurnOutcome::Done);
+            assert!(desk.quiet(), "{asks:?}: {text}");
+        }
+        assert_eq!(desk.held(), (1, 0), "{asks:?}");
+    }
+
     let mut desk = Desk::new();
     let thread = desk.worked("draw the list");
-    let id = desk.read_as_question(thread, "Merge it?");
-    assert!(desk.quiet(), "it waits for its answer");
-    desk.fold(&id, "dismissed");
-    assert!(desk.quiet());
+    let (told, _) = desk.told();
+    desk.end(&told, TurnOutcome::Done);
+    let line = desk.runtime.desk.threads.line_mut(thread).unwrap();
+    line.reporting = true;
+    let (own, _) = desk.turn(json!({"thread": thread, "text": "and the menu"}));
+    desk.end(&own, TurnOutcome::Done);
+    assert!(desk.quiet(), "it returned before the stop");
 }
 
-/// A session's question put away keeps back only the reply that stood beside
-/// it, put away after that reply or while its turn ran: while the session
-/// still asks, what the thread does next is a result.
+/// Hide AI reads a reply after it went back as often as before: the answer to
+/// what it read goes on with that work, which reports once more.
 #[test]
-fn a_sessions_question_put_away_keeps_back_no_later_result() {
-    for during in [false, true] {
+fn a_reply_read_as_a_question_after_it_went_back_owes_the_next_result() {
+    let mut desk = Desk::new();
+    let thread = desk.worked("draw the list");
+    let (told, _) = desk.told();
+    desk.end(&told, TurnOutcome::Done);
+    desk.read_as_question(thread, "Merge it?");
+    assert!(desk.quiet(), "the reply went once");
+    let (on, _) = desk.turn(json!({"thread": thread, "text": "Merge it"}));
+    desk.end(&on, TurnOutcome::Done);
+    let (told, _) = desk.told();
+    assert!(told.text.contains(&format!("[Result #{thread}]")));
+}
+
+/// A thread whose turn holds nothing but its card has no result, before the
+/// card is put away and after, over a restart too; what it finishes once the
+/// card is answered is one.
+#[test]
+fn a_thread_that_only_asked_returns_nothing_until_its_answer() {
+    let mut desk = Desk::new();
+    let (job, grant) = desk.thread("ask me the day");
+    // The command it asked with stays as what its turn did.
+    let ran = json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute",
+        "rawInput": {"command": "hide thread ask"}});
+    let ran = SeatReport::Call {
+        tag: job.tag,
+        call: crate::desk::kept_call(&ran, 1),
+    };
+    desk.report(&job, ran);
+    let card = desk.ask(grant, "Which day?", &["Tuesday", "Friday"]);
+    desk.end_silent(&job);
+    let line = desk.runtime.desk.threads.line(job.thread).unwrap();
+    assert!(line.last_reply.is_some(), "a reply of its lines alone");
+    let id = format!("desk:{}:{card}", job.thread);
+    assert_eq!(desk.ids(), [id.as_str()]);
+    assert!(desk.quiet(), "the card is all there is");
+    desk.fold(&id, "dismissed");
+    assert!(desk.quiet(), "put away");
+    desk.fold(&id, "open");
+    let mut desk = desk.restarted();
+    assert!(desk.quiet(), "after a restart");
+
+    let press = json!({"thread": job.thread, "text": "Friday", "ask": card, "way": "choice"});
+    let (on, _) = desk.turn(press);
+    desk.end(&on, TurnOutcome::Done);
+    let (told, _) = desk.told();
+    assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
+    assert_eq!(desk.held(), (1, 0));
+}
+
+/// The bot told of a result asks in that thread what the thread's own card
+/// asks already, its card put away or not: it is refused, and the card stands
+/// with its choices and its answer goes back to the thread. A question the bot
+/// put there itself it may ask anew.
+#[test]
+fn a_bot_takes_no_place_of_a_question_its_thread_asks() {
+    for away in [false, true] {
         let mut desk = Desk::new();
-        let (job, _) = desk.thread("release it");
-        if during {
-            let id = desk.session_asks(job.thread, 7, true);
-            desk.fold(&id, "dismissed");
-            desk.end(&job, TurnOutcome::Done);
-        } else {
-            desk.end(&job, TurnOutcome::Done);
-            let id = desk.session_asks(job.thread, 7, false);
-            let (woke, _) = desk.next();
-            assert_eq!(woke.thread, job.thread);
-            desk.end(&woke, TurnOutcome::Done);
+        let (job, grant) = desk.thread("fix the list, then ask me the day");
+        let card = desk.ask(grant, "Which day?", &["Tuesday", "Friday"]);
+        desk.end(&job, TurnOutcome::Done);
+        let id = format!("desk:{}:{card}", job.thread);
+        if away {
             desk.fold(&id, "dismissed");
         }
-        assert!(desk.quiet(), "put away: the bot says nothing ({during})");
-
-        let (more, _) = desk.turn(json!({"thread": job.thread, "text": "write the notes"}));
-        desk.end(&more, TurnOutcome::Done);
-        let (told, _) = desk.told();
-        assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
+        let (told, bot) = desk.told();
+        let refused = Err("desk_ask_stands".into());
+        let again = desk.stands_for(bot, "Tuesday or Friday?", Some(job.thread));
+        assert_eq!(again, refused, "{away}");
+        desk.end_silent(&told);
+        if away {
+            desk.fold(&id, "open");
+        }
+        assert_eq!(desk.ids(), [id.as_str()], "{away}: the thread's own");
+        let press = json!({"thread": job.thread, "text": "Friday", "ask": card, "way": "choice"});
+        let (on, _) = desk.turn(press);
+        assert_eq!(on.thread, job.thread, "{away}: back to who asked");
+        desk.end(&on, TurnOutcome::Done);
+        let (told, bot) = desk.told();
+        let first = desk.ask_in(bot, job.thread, "Which room?");
+        let next = desk.ask_in(bot, job.thread, "Which room, then?");
+        assert_ne!(first, next);
+        desk.end(&told, TurnOutcome::Done);
+        assert_eq!(desk.ids(), [format!("desk:{}:{next}", job.thread)]);
     }
 }
 
-/// What the thread did beside a question put away is not lost: the bot reads
-/// of it with the operator's next message, on a session it goes on with.
+/// Its agent says as it asks that the turn finished nothing: the words it
+/// writes beside the card are no result, put away or not. The next reply is
+/// one, whatever it says; and a main conversation has no result to say it of.
 #[test]
-fn work_beside_a_question_put_away_reaches_the_bot_without_waking_it() {
+fn a_reply_beside_a_card_that_says_nothing_was_finished_is_no_result() {
     let mut desk = Desk::new();
-    let (first, _) = desk.say("hello");
+    let (job, grant) = desk.thread("ask me the day");
+    let card = desk.ask_no_result(grant).unwrap();
+    desk.end(&job, TurnOutcome::Done);
+    let id = format!("desk:{}:{card}", job.thread);
+    assert!(desk.quiet(), "it finished nothing");
+    desk.fold(&id, "dismissed");
+    assert!(desk.quiet(), "put away");
+    desk.fold(&id, "open");
+    let press = json!({"thread": job.thread, "text": "Friday", "ask": card, "way": "direct"});
+    let (on, grant) = desk.turn(press);
+    let next = desk.ask(grant, "Which room?", &[]);
+    desk.end(&on, TurnOutcome::Done);
+    // The bot never heard of the question, so it is told that it is settled.
+    let (told, _) = desk.told();
+    assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
+    let settled = format!(
+        "The operator answered the question of thread #{}",
+        job.thread
+    );
+    assert!(told.text.contains(&settled), "{}", told.text);
+    desk.end(&told, TurnOutcome::Done);
+    desk.fold(&format!("desk:{}:{next}", job.thread), "dismissed");
+    desk.session_asks(job.thread, 9, false);
+    let (woke, _) = desk.next();
+    assert_eq!(woke.thread, job.thread);
+    desk.end(&woke, TurnOutcome::Done);
+    let (told, _) = desk.told();
+    assert!(
+        !told.text.contains(&settled),
+        "of its own turn alone: {}",
+        told.text
+    );
+    desk.end(&told, TurnOutcome::Done);
+    desk.runtime.snapshot.navigator.agents.clear();
+    desk.runtime.desk_note_session_asks();
+
+    let (_, grant) = desk.say("plan the launch");
+    assert_eq!(desk.ask_no_result(grant), Err("invalid_request".into()));
+    assert!(desk.ids().is_empty(), "no card stands");
+}
+
+/// What a card says of its turn's reply is about that turn alone: a turn its
+/// sessions woke that asked so and left no reply, silent or cut by an end of
+/// Hide, leaves the next one's reply a result, the card still standing or put
+/// away.
+#[test]
+fn a_card_that_says_nothing_was_finished_says_nothing_of_a_later_turn() {
+    for (cut, away) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut desk = Desk::new();
+        let (thread, _) = desk.worked_and_asks(Asks::Session);
+        let (told, _) = desk.told();
+        desk.end_silent(&told);
+        desk.session_asks(thread, 9, false);
+        let (woke, grant) = desk.next();
+        assert_eq!(woke.thread, thread);
+        let card = desk.ask_no_result(grant).unwrap();
+        if cut {
+            desk = desk.restarted();
+        } else {
+            desk.end_silent(&woke);
+            assert!(desk.quiet(), "it only asked");
+        }
+        if away {
+            desk.fold(&format!("desk:{thread}:{card}"), "dismissed");
+        }
+        desk.session_asks(thread, 11, false);
+        let (woke, _) = desk.next();
+        assert_eq!(woke.thread, thread);
+        desk.end(&woke, TurnOutcome::Done);
+        let (told, _) = desk.told();
+        let result = format!("[Result #{thread}] Done with that.");
+        assert!(told.text.contains(&result), "{cut} {away}: {}", told.text);
+    }
+}
+
+/// Said wrongly and then asked again without it, as the command's answer says
+/// to: the later card stands for the turn, and its result goes back.
+#[test]
+fn a_card_asked_again_without_the_word_takes_it_back() {
+    let mut desk = Desk::new();
+    let (job, grant) = desk.thread("fix the list, then ask me the day");
+    desk.ask_no_result(grant).unwrap();
+    let card = desk.ask(grant, "Which day?", &[]);
+    desk.end(&job, TurnOutcome::Done);
+    assert_eq!(desk.ids(), [format!("desk:{}:{card}", job.thread)]);
+    let (told, _) = desk.told();
+    assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
+}
+
+/// Said wrongly, it hides nothing the turn left on its reply: an automation
+/// it changed goes back with the reply.
+#[test]
+fn a_reply_with_something_of_its_turn_on_it_is_a_result_whatever_its_card_says() {
+    let mut desk = Desk::new();
+    let (job, grant) = desk.thread("move the time");
+    desk.ask_no_result(grant).unwrap();
+    desk.end(&job, TurnOutcome::Done);
+    let body = desk.runtime.desk.threads.body_mut(job.thread).unwrap();
+    let Some(DeskItem::Reply {
+        changed_automations,
+        ..
+    }) = body.conversation.items.last_mut()
+    else {
+        panic!("its reply");
+    };
+    changed_automations.push("issues".into());
+    desk.runtime.compose_desk_threads();
+    let (told, _) = desk.told();
+    assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
+}
+
+/// A reply an older Hide held back beside a question goes at the first start
+/// after it: what that Hide saved to hold it is read past.
+#[test]
+fn a_reply_an_older_hide_held_back_goes_once_it_is_read_here() {
+    let mut desk = Desk::new();
+    let (thread, id) = desk.worked_and_asks(Asks::Card);
+    let line = desk.runtime.desk.threads.line(thread).unwrap();
+    let (reply, card) = (line.last_reply.unwrap(), line.ask.as_ref().unwrap().item);
+    let written = desk.runtime.desk.threads.save_index_written();
+    written
+        .unwrap()
+        .wait(crate::latest_file::DISK_WAIT)
+        .unwrap();
+    let Desk {
+        runtime,
+        received,
+        root,
+    } = desk;
+    drop((runtime, received));
+    let threads = hide_kit::layout::desk_threads_dir(&root.path().join("state"));
+    let index = hide_kit::layout::desk_threads_index(&threads);
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+    let lines = saved["lines"].as_array_mut().unwrap();
+    let line = lines.iter_mut().find(|line| line["number"] == thread);
+    let line = line.expect("its line");
+    line["beside"] = json!({"reply": reply, "card": card});
+    line["put_away_at"] = json!(reply);
+    std::fs::write(&index, serde_json::to_vec(&saved).unwrap()).unwrap();
+
+    let (runtime, received) = started(root.path());
+    let mut desk = Desk {
+        runtime,
+        received,
+        root,
+    };
+    assert_eq!(desk.ids(), [id.as_str()]);
+    let (told, _) = desk.told();
+    assert!(told.text.contains(&format!("[Result #{thread}]")));
+}
+
+/// A named card stands for the result of the thread the command names. With
+/// none named it is refused, whatever this turn tells, so a card the bot put
+/// in that thread, put away and its words on disk alone, never stands again
+/// beside the bot's own.
+#[test]
+fn a_named_card_without_its_thread_is_refused() {
+    let mut desk = Desk::new();
+    let (first, grant) = desk.say("plan the launch");
+    let own = desk.ask(grant, "Tuesday or Thursday?", &[]);
     desk.end(&first, TurnOutcome::Done);
-    let (asks, card) = desk.asking("Upload it too?", &["Upload", "Leave it"]);
-    desk.fold(&format!("desk:{asks}:{card}"), "dismissed");
-    assert!(desk.quiet());
-    let (turn, _) = desk.say("what did you do today?");
-    let line = format!("`hide thread read {asks}` has what it did");
-    assert!(turn.text.contains(&line), "{}", turn.text);
+    let thread = desk.worked("draw the list");
+    let (_, grant) = desk.told();
+    let there = desk.ask_in(grant, thread, "Tuesday or Thursday?");
+    let id = format!("desk:{thread}:{there}");
+    desk.fold(&id, "dismissed");
+    desk.rest();
+    assert!(desk.runtime.desk.threads.body(thread).is_none());
+
+    let name = format!("#{ROOM}:{own}");
+    let refused = Err("invalid_request".into());
+    assert_eq!(desk.stands_for(grant, &name, None), refused);
+    assert_eq!(desk.stands_for(grant, &name, Some(thread)), Ok(own));
+    assert_eq!(desk.ids(), [format!("desk:{ROOM}:{own}")]);
+    let line = desk.runtime.desk.threads.line(thread).unwrap();
+    assert!(
+        line.waiting_asks().next().is_none(),
+        "nothing to bring back"
+    );
 }
 
 /// A thread stopped at its account's limit says so with the time its agent

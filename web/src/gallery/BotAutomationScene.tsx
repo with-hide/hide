@@ -25,7 +25,7 @@ export const BOT_AUTOMATION_SCENES = [
   { state: "quiet", label: "S5 · 조용한 회차: 스레드 170 안에서 날짜 줄과 접힌 한 줄" },
   { state: "call", label: "S7 ② · 매번 울리기: 입력칸 위 울림, [했어] [30분 뒤에 다시]" },
   { state: "asks", label: "S12 ① · 로그인 풀림: 입력칸 위 ⚡ 물음, 스레드 170 안의 같은 물음" },
-  { state: "answer", label: "직접 쓰기 · 스레드 하나를 깨우는 자동화 둘, 질문은 하나: 직접 쓰기가 입력칸에 띠를 놓고 ×가 치워요" },
+  { state: "answer", label: "직접 쓰기 · 스레드 하나를 깨우는 자동화 둘, 질문은 물은 쪽 줄에만: 직접 쓰기가 입력칸에 띠를 놓고 ×가 치워요" },
   { state: "stopped", label: "S13 ② · 못 봄 세 번: 입력칸 위 멈춤 물음 [다시 켜기]" },
   { state: "checks", label: "확인할 것 · 스레드, 메인 봇, 멈춘 스레드가 입력칸 위 한 자리에: 하나만 펼치고 나머지는 한 줄, 결과 글 머리에 스레드 이름" },
   { state: "groups", label: "S16 ② · 자동화 탭: 할 말 있음 · 켜짐(다음 도는 순) · 꺼짐(켜기) · 끝남(접힘)" },
@@ -191,7 +191,7 @@ function sceneCase(state: SceneState, now: number): Case {
         checks: [waits(121, 3, "광고 예산 점검", at(3), "지난 영상 댓글 정리도 매주 같이 할까요?", [])],
         items: [...talk, user(3, at(12), "광고 예산은 매일 봐 줘"), reply(4, at(11), "매일 10시에 보고, 볼 게 있으면 여기에 알려 드릴게요.")],
         rows: [...base.rows, row(121, now, "광고 예산 점검", { state: "asking", mark: "turn" })],
-        automations: [ads, automation("budget", "광고 예산 점검", { schedule: daily("10:00"), reads_as: daily("10:00"), thread }), automation("report", "광고 주간 보고", { schedule: daily("11:00"), reads_as: daily("11:00"), thread })],
+        automations: [ads, automation("budget", "광고 예산 점검", { schedule: daily("10:00"), reads_as: daily("10:00"), thread }), automation("report", "광고 주간 보고", { schedule: daily("11:00"), reads_as: daily("11:00"), next_run_at_unix_ms: now + 100 * MINUTE, thread: { number: 121, bot: BOT, state: "asking" } })],
       };
     }
     case "overview":

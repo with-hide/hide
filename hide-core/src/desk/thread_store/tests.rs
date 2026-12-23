@@ -719,6 +719,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
         screen: None,
         bot: None,
         lost: None,
+        no_result: false,
     };
     let line_asking = |asked: Option<u64>| {
         let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
@@ -864,6 +865,50 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     assert_eq!(restored.rebuilt, [1]);
 }
 
+/// A question belongs to the automation whose run the thread worked for as it
+/// was asked, though the thread works for another's since; a call to the one
+/// it names, and one asked before any run or by Hide about lost work to none
+/// (with-hide/hide#4436).
+#[test]
+fn a_question_belongs_to_the_automation_whose_run_asked_it() {
+    let ask = |item: u64| ThreadAsk {
+        item,
+        at_ms: item,
+        question: format!("Question {item}?"),
+        choices: Vec::new(),
+        session: None,
+        screen: None,
+        screen_host: None,
+        call: None,
+        by: None,
+        lost: None,
+        automation: None,
+    };
+    let works_for = |automation: &str, item: u64| {
+        Some(ThreadRun {
+            automation: automation.into(),
+            item,
+            ended: None,
+        })
+    };
+    let mut line = ThreadLine::new(1, None, "watch", &[]);
+    line.hold_ask(ask(1));
+    line.run = works_for("a", 2);
+    line.hold_ask(ThreadAsk {
+        lost: Some(crate::model::DeskLostWork { at_unix_ms: 3 }),
+        ..ask(3)
+    });
+    line.hold_ask(ask(4));
+    line.run = works_for("b", 5);
+    line.hold_ask(ThreadAsk {
+        call: Some("c".into()),
+        ..ask(6)
+    });
+    let of = |id: &str| line.open_ask_of(id).map(|ask| ask.item);
+    assert_eq!((of("a"), of("b"), of("c")), (Some(4), None, Some(6)));
+    assert_eq!(line.open_ask().map(|ask| ask.item), Some(1));
+}
+
 /// The main conversation's several questions: each settles by its own card,
 /// so whatever a stop cut of a newer one leaves an older waiting, and a body
 /// that went gets every card back.
@@ -887,6 +932,7 @@ fn each_of_several_questions_settles_by_its_own_card() {
         screen: None,
         bot: None,
         lost: None,
+        no_result: false,
     };
     let asking = |items: &[u64]| {
         let mut line = ThreadLine::new(1, None, "talk", &[]);
@@ -1700,6 +1746,7 @@ fn an_open_question_stays_answerable_in_place_across_parts_and_a_restart() {
         screen: None,
         bot: None,
         lost: None,
+        no_result: false,
     });
     for id in 3..=599 {
         body.conversation.push(user(id, "next", id));
@@ -1973,6 +2020,7 @@ fn a_stale_index_cannot_restore_a_replaced_question_already_in_a_part() {
         screen: None,
         bot: None,
         lost: None,
+        no_result: false,
     };
     line.ask = ThreadAsk::of(&card);
     body.conversation.keep(card);
