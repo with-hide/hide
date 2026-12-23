@@ -25,8 +25,7 @@ function candidate(label: string, machine: string): Isolated {
   return run;
 }
 
-// @platform: another computer's screen is a sandboxed view the app draws in its own window, which takes the system's chords.
-test("a chord rebound in the window's Settings works on another computer's screen, and the old ones do not", { tag: "@platform" }, async () => {
+test("a chord rebound in the window's Settings works on another computer's screen, and the old ones do not", async () => {
   const host = candidate("keys-host", "keys-host");
   const guest = candidate("keys-guest", "keys-guest");
   // The window speaks Korean, which the screen speaks too while its own operator chose none.
