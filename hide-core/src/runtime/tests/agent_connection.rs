@@ -465,9 +465,9 @@ fn a_reopen_that_ended_the_agent_and_could_not_start_it_is_still_published() {
     let slept = |runtime: &Runtime| {
         let agents = &runtime.snapshot.navigator.agents;
         let row = agents.iter().find(|agent| agent.pane_id == "w1:p1")?;
-        row.sleep.as_ref().map(|sleep| sleep.state.clone())
+        row.sleep.as_ref().map(|sleep| sleep.state)
     };
-    assert_eq!(slept(&runtime).as_deref(), Some("sleeping"));
+    assert_eq!(slept(&runtime), Some(crate::model::SleepState::Sleeping));
     let error = runtime
         .snapshot
         .status
