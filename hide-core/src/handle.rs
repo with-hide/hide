@@ -2832,6 +2832,26 @@ impl Core {
 mod tests {
     use std::io::Read;
 
+    #[test]
+    fn the_pumps_go_on_after_a_panic_elsewhere_poisoned_the_core_lock() {
+        use crate::recover::tests::{panic_under, wait_for_recovery};
+        let runtime = std::sync::Arc::new(std::sync::Mutex::new(crate::runtime::tests::runtime()));
+        let weak = std::sync::Arc::downgrade(&runtime);
+        let changes =
+            crate::changes::ChangesPump::spawn(weak.clone(), super::ChangeNotifier::noop());
+        for _ in 0..2 {
+            panic_under(&runtime);
+            wait_for_recovery(&runtime, "the changes pump");
+        }
+        drop(changes);
+        let fetch = crate::fetch::FetchPump::spawn(weak, super::ChangeNotifier::noop());
+        for _ in 0..2 {
+            panic_under(&runtime);
+            wait_for_recovery(&runtime, "the fetch pump");
+        }
+        drop(fetch);
+    }
+
     /// Review S5, round 2: the phone's registration of a draft card names
     /// the card's thread, whose body is read in before the call, as a Hide
     /// Bot event names its thread; a plain `add` names none.

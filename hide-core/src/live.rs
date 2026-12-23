@@ -1523,9 +1523,9 @@ mod tests {
                 ),
                 "cursor_launch_root_changed",
             ),
-            // The system's words can hold a path of the person's.
+            // The system's words can hold a path or a name of the person's.
             (
-                refused(ErrorCode::Io, "session_open: /Users/someone/a file: denied"),
+                refused(ErrorCode::Io, "session_open: a file: Permission denied"),
                 "io",
             ),
             (

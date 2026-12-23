@@ -145,17 +145,16 @@ fn record(info: &PanicHookInfo<'_>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc;
 
     use super::*;
     use crate::diagnostics::capture;
-    use crate::handle::ChangeNotifier;
     use crate::runtime::Runtime;
 
     /// A panic while the caller holds `runtime`'s lock.
-    fn panic_under(runtime: &Mutex<Runtime>) {
+    pub(crate) fn panic_under(runtime: &Mutex<Runtime>) {
         let unwound = caught(|| {
             let _held = lock(runtime);
             panic!("the words a person wrote");
@@ -164,7 +163,7 @@ mod tests {
     }
 
     /// Waits until some thread took the poisoned lock back.
-    fn wait_for_recovery(runtime: &Mutex<Runtime>, who: &str) {
+    pub(crate) fn wait_for_recovery(runtime: &Mutex<Runtime>, who: &str) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while runtime.is_poisoned() {
             assert!(Instant::now() < deadline, "{who} gave up on the lock");
@@ -202,24 +201,6 @@ mod tests {
         });
         let times: Vec<_> = records.iter().map(|record| &record["times"]).collect();
         assert_eq!(times, [1, 2, 4, 8]);
-    }
-
-    #[test]
-    fn the_pumps_go_on_after_a_panic_elsewhere_poisoned_the_core_lock() {
-        let runtime = Arc::new(Mutex::new(crate::runtime::tests::runtime()));
-        let weak = Arc::downgrade(&runtime);
-        let changes = crate::changes::ChangesPump::spawn(weak.clone(), ChangeNotifier::noop());
-        for _ in 0..2 {
-            panic_under(&runtime);
-            wait_for_recovery(&runtime, "the changes pump");
-        }
-        drop(changes);
-        let fetch = crate::fetch::FetchPump::spawn(weak, ChangeNotifier::noop());
-        for _ in 0..2 {
-            panic_under(&runtime);
-            wait_for_recovery(&runtime, "the fetch pump");
-        }
-        drop(fetch);
     }
 
     #[test]
