@@ -4125,6 +4125,11 @@ pub struct PaneSnapshot {
     /// The engine could not restore this terminal. Never inferred from its cwd or agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_terminal_id: Option<String>,
+    /// With `failed_terminal_id`: the shell ended with a conversation still to
+    /// resume, which the pane keeps and Retry resumes. Absent for a terminal
+    /// that failed any other way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conversation_kept: bool,
     pub id: String,
     /// The three names a pane can be shown by, in the order the header prefers
     /// them. The core ships the ingredients rather than a chosen title so the
@@ -14133,6 +14138,7 @@ mod release_1_2_1_wire_tests {
             start_claim: None,
             terminal_id: Some("h1:p4".into()),
             failed_terminal_id: None,
+            conversation_kept: false,
             id: "h1:p4".into(),
             engine_label: None,
             terminal_title: None,

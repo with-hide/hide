@@ -55,6 +55,7 @@ fn session(right: Option<f32>, zoomed: bool) -> SessionSnapshotPayload {
             start_claim: None,
             terminal_id: None,
             failed_terminal_id: None,
+            conversation_kept: false,
             foreground_process: None,
             no_agent: None,
             pane_id: RIGHT.to_owned(),

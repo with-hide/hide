@@ -1,6 +1,6 @@
 # Terminal lines, links and image attachments
 
-- Code: `web/src/terminals.ts`, `web/src/lastScreens.ts`, `web/src/composedText.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
+- Code: `web/src/terminals.ts`, `web/src/PaneView.tsx` (the card of a terminal that could not be restored), `web/src/lastScreens.ts`, `web/src/composedText.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ### Input while a device is offline
@@ -22,6 +22,11 @@ The last five tabs shown stay live behind the others; a terminal left longer ago
 That screen has no cursor, its links do not light up, nothing on it can be selected or pressed, and what is typed meanwhile goes to the program.
 A terminal whose size changed since it was left starts empty as a new one does, since its rows would stand elsewhere, and so does one that ended, was replaced, or is on a device that is not connected.
 The window keeps the last 32 such screens in memory only and never writes one to a file; how it does so is in [ADR 0048](../adr/0048-web-panes-tabs-attach.md#panes-tabs-and-the-attach-window-in-the-web-shell).
+
+### A terminal that could not be restored
+
+A pane whose terminal could not start or be restored says so in the terminal's place, with its folder, Retry and Close pane (`failed_terminal_id`).
+When its shell ended before the conversation a restore brought back had settled, the card says that the conversation is kept and that Retry continues it (`conversation_kept`), so nobody closes it for a broken terminal; for every other failure it says to check the folder, then retry or close.
 
 ### Text an input method composes
 

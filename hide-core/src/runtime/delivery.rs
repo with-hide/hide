@@ -4292,6 +4292,7 @@ pub(crate) mod tests {
                 start_claim: None,
                 terminal_id: None,
                 failed_terminal_id: None,
+                conversation_kept: false,
                 id: id.into(),
                 engine_label: None,
                 terminal_title: None,

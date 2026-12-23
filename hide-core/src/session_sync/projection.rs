@@ -40,6 +40,10 @@ pub(crate) struct ProjectedTab {
 pub(crate) struct ProjectedPane {
     pub terminal_id: String,
     pub restore_error: Option<String>,
+    /// The pane failed because its shell ended with a conversation still to
+    /// resume, which it keeps and a Retry resumes; false for every other
+    /// failure.
+    pub conversation_kept: bool,
     pub(crate) foreground_process: Option<String>,
     /// Why the engine reads the pane as running nothing of an agent, when it
     /// does ([`NoAgent`]); `None` while an agent is listed in it, a resume is
@@ -288,6 +292,7 @@ impl ProjectionState {
                     .restore_error
                     .as_ref()
                     .map(|_| pane.terminal_id.clone()),
+                conversation_kept: pane.conversation_kept,
                 foreground_process: pane.foreground_process.clone(),
                 no_agent: pane.no_agent.clone(),
                 pane_id: pane.pane_id.clone(),
@@ -474,6 +479,7 @@ impl ProjectionState {
                                         .restore_error
                                         .as_ref()
                                         .map(|_| pane.terminal_id.clone()),
+                                    conversation_kept: pane.conversation_kept,
                                     id: crate::address::scoped_pane_id(target_id, &pane.pane_id),
                                     engine_label: crate::start_claim::public_label(
                                         pane.label.as_deref(),
