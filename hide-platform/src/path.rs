@@ -554,6 +554,10 @@ mod sys {
     pub(super) fn check_native_name(_: &str) -> Result<(), PathError> {
         Ok(())
     }
+
+    pub(super) fn storable_name(name: &str) -> String {
+        name.to_owned()
+    }
 }
 
 #[cfg(windows)]
@@ -592,6 +596,20 @@ mod sys {
     pub(super) fn check_native_name(name: &str) -> Result<(), PathError> {
         super::windows::check_name(name)
     }
+
+    pub(super) fn storable_name(name: &str) -> String {
+        super::windows::storable_name(name)
+    }
+}
+
+/// The name this system's disk holds a file under whose name another system
+/// may have given: `name` itself where the system holds it. Windows gets the
+/// full-width form of each character it refuses, which reads the same to a
+/// person (`a:b?.png` is `a：b？.png`), so the name still says which file it
+/// is. Two names can meet in one, so a caller keeps its files apart by more
+/// than this. `name` holds no control character.
+pub fn storable_name(name: &str) -> String {
+    sys::storable_name(name)
 }
 
 /// Whether Win32 would read a name as something other than itself outside a
@@ -675,8 +693,30 @@ mod windows {
         Some(names.next().unwrap_or_default())
     }
 
+    const RESERVED: [char; 9] = ['<', '>', ':', '"', '\\', '|', '?', '*', '/'];
+
+    pub(super) fn storable_name(name: &str) -> String {
+        let last = name.chars().count().saturating_sub(1);
+        let device = super::reserved_device(name);
+        name.chars()
+            .enumerate()
+            .map(|(at, letter)| match letter {
+                ' ' if at == last => '\u{3000}',
+                letter
+                    if RESERVED.contains(&letter)
+                        || (at == last && letter == '.')
+                        || (at == 0 && device) =>
+                {
+                    // ASCII's printable characters stand in this order in
+                    // Unicode's full-width forms.
+                    char::from_u32(u32::from(letter) + 0xFEE0).unwrap_or(letter)
+                }
+                letter => letter,
+            })
+            .collect()
+    }
+
     pub(super) fn check_name(name: &str) -> Result<(), PathError> {
-        const RESERVED: [char; 9] = ['<', '>', ':', '"', '\\', '|', '?', '*', '/'];
         if name
             .chars()
             .any(|letter| letter < ' ' || RESERVED.contains(&letter))
@@ -751,6 +791,27 @@ mod windows {
             }
             assert!(check_name("main.rs").is_ok());
             assert!(check_name("한글 이름.md").is_ok());
+        }
+
+        /// with-hide/hide#4377: a sender's name Windows refuses is stored
+        /// under one it takes, which reads the same, and any other stays.
+        #[test]
+        fn a_name_windows_cannot_hold_is_stored_under_one_that_reads_the_same() {
+            for (name, stored) in [
+                ("main.rs", "main.rs"),
+                ("한글 이름.md", "한글 이름.md"),
+                ("log\"1.txt", "log＂1.txt"),
+                ("a:b?.png", "a：b？.png"),
+                (r"<a>|*\/", "＜a＞｜＊＼／"),
+                ("name.", "name．"),
+                ("name ", "name\u{3000}"),
+                ("..", ".．"),
+                ("NUL", "ＮUL"),
+                ("com1.txt", "ｃom1.txt"),
+            ] {
+                assert_eq!(storable_name(name), stored);
+                assert!(check_name(stored).is_ok(), "{stored}");
+            }
         }
     }
 }

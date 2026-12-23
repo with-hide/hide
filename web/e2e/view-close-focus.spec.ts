@@ -20,6 +20,9 @@ test("View close follows MRU, preserves background input and hands collapsed are
     const tabs = page.locator('[data-view-tab-bar] [role="tab"]');
     const tab = (name: string) => tabs.filter({ hasText: name });
     const editor = page.locator(".cm-content");
+    // A file comes to the front once it is read, so one still being read when
+    // the next tab is pressed would be the view used last (with-hide/hide#3794).
+    await expect(tab("c.txt")).toHaveAttribute("aria-selected", "true");
     await tab("b.txt").click();
     await tab("a.txt").click();
     await editor.click();
@@ -45,6 +48,7 @@ test("View close follows MRU, preserves background input and hands collapsed are
     const right = page.locator("[data-view-area-id]").last();
     await right.locator(".cm-content").click();
     await page.locator('[data-explorer-row$="/d.txt"]').dblclick();
+    await expect(tab("d.txt")).toHaveAttribute("aria-selected", "true");
     await tab("c.txt").click();
     const leftEditor = page.locator("[data-view-area-id]").first().locator(".cm-content");
     await leftEditor.click();

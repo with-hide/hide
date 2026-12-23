@@ -3647,6 +3647,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_ask_fold", payload: { id, status } });
     },
 
+    /** `확인할 것` over bot `bot`'s main box folded to its head line or unfolded, kept per bot by the core. */
+    deskChecksFold(bot: string, folded: boolean) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { checks_fold: { bot, folded } } });
+    },
+
     /** One of the agent's own options on an approval card (D-92), by its id, or null for `거절…` on a card that offers no rejecting option; a refusal's line goes to Desk with it, a blank one is a plain refusal. */
     deskApproval(thread: number, id: number, option: string | null, text?: string) {
       dispatch({ schema_version: 2, kind: "desk_approval", payload: text ? { thread, id, option, text } : { thread, id, option } });
@@ -4320,10 +4325,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * The operator confirmed: the pane's node ends it and tells the machine
-     * that asked for the work. Once hided says it ended, a page that showed
-     * it shows what stands in its place (`afterGuestClose`); a close that did
-     * not go keeps the page and says why in one line.
+     * The operator confirmed: a page that showed the pane shows what stands
+     * in its place at once (`afterGuestClose`), while the pane's node ends it
+     * and tells the machine that asked for the work, which can take seconds.
+     * A close that did not go says why in one line and moves nothing: the
+     * pane is still in its list, and the operator may be typing by then.
      */
     async closeGuestPane() {
       const paneId = ui().guestClose;
@@ -4332,19 +4338,15 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const panes = guestPanes(rest(), catalogWorkspaces(rest()).filter((project) => !project.remote_target_id), (branch) => branch);
       const pane = panes.find((row) => row.id === paneId);
       const after = pane ? afterGuestClose(panes, pane) : ({ kind: "workspace" } as const);
-      const answer = await callGuestClose(paneId);
-      if (!answer.ok) {
-        ui().showNotice({ level: "important", text: translate(guestCloseFailure(answer.code)), refreshable: false, key: "guest_pane_close" });
-        return;
-      }
+      const closing = callGuestClose(paneId);
       const screen = ui().screen;
-      if (screen?.kind !== "guest" || screen.paneId !== paneId) return;
-      if (after.kind === "pane") ui().setScreen({ kind: "guest", paneId: after.paneId });
-      else {
+      if (screen?.kind === "guest" && screen.paneId === paneId) {
         // Its project's row, or this computer's Workspace as it stands: the page leaves at once, so the open never waits on a core that need not move.
         if (after.kind === "checkout") this.openWorkspace(localDeviceId(rest()), after.projectId, after.checkoutId);
-        ui().setScreen({ kind: "workspace" });
+        ui().setScreen(after.kind === "pane" ? { kind: "guest", paneId: after.paneId } : { kind: "workspace" });
       }
+      const answer = await closing;
+      if (!answer.ok) ui().showNotice({ level: "important", text: translate(guestCloseFailure(answer.code)), refreshable: false, key: "guest_pane_close" });
     },
 
     cancelGuestPaneClose() {

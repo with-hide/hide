@@ -3806,7 +3806,7 @@ export type DeskOutput = { id: string; kind: DeskOutputKind; label: string; thum
  * window reads past and sends as null since a session opens at the left (operator decision 2026-12-09, thread #66).
  */
 /** A bot room's right side as the core keeps it: the thread open in 스레드, the tab in front (absent for 개요) and the panel's fold. */
-export type DeskBotSide = { thread?: number; session?: string; from?: number; tab?: "overview" | "threads" | "files" | "automations"; glance_folded?: boolean };
+export type DeskBotSide = { thread?: number; session?: string; from?: number; tab?: "overview" | "threads" | "files" | "automations"; glance_folded?: boolean; /** `확인할 것` over its room's main box is folded to its head. */ checks_folded?: boolean };
 /** The widths of Desk's two panels and a thread's list column as the operator last dragged them, in CSS pixels; null until dragged (PRD desk-2-ui B22, B23). */
 export type DeskLane = {
   view_width: number | null;
@@ -4220,10 +4220,40 @@ export type DeskBot = {
 export type DeskThreadCounts = { asking: number; reads: number; active: number };
 
 /**
+ * One thing that waits on the operator over a bot's main box (`확인할 것`, the core's `desk_checks`), read or not, until
+ * answered or put away. `thread` is where its answer goes, a guest's own seat for a guest's card, whose thread `in_thread`
+ * names; absent for an automation that stopped before it had one. `folds` says `×` puts it away.
+ */
+export type DeskCheck = {
+  /** A thread's is `desk:<thread>:<item>`, the name its own `확인할 것` and `desk_ask_fold` know it by. */
+  id: string;
+  thread?: number;
+  in_thread?: number;
+  title: string;
+  since_unix_ms: number;
+  what: DeskCheckKind;
+  folds: boolean;
+  /** An automation wakes the thread, or is what stopped. */
+  automation?: boolean;
+} & Pick<DeskThreadAsk, "asker" | "device_bot" | "lost">;
+
+/**
+ * What a check asks. `question` is whole and answered by a choice or, where `writes`, in the operator's words; `item` its card,
+ * absent for a reply Hide AI read as one. A session's `pane_id` is absent on a phone.
+ */
+export type DeskCheckKind =
+  | { kind: "question"; question: string; choices?: string[]; item?: number; writes: boolean; more?: boolean; /** A phone's alone: only its first line is here, answered in its thread. */ cut?: boolean }
+  | Extract<DeskThreadAsk["ask"], { kind: "approval" | "mission" }>
+  | (Omit<Extract<DeskThreadAsk["ask"], { kind: "session" }>, "pane_id"> & { pane_id?: string })
+  | { kind: "blocked"; line: string }
+  | { kind: "stopped" }
+  | { kind: "automation_stopped"; id: string; reason: AutomationPauseReason; note?: string };
+
+/**
  * One bot's threads over all of them (B2, B7): its tile's dots, its room's head and 개요's groups
  * (`counts`) and its 개요's parts, which the core composes from every thread of the bot (absent from a core before them).
  */
-export type DeskBotThreads = { bot: string; desk?: number; rows_rev?: number; conversation?: DeskThreadRow | null; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number; /** How many threads it started in Hide, the room's and automations'; a core that sends it takes `threads` (contract B20). */ listed?: number; /** Its threads by where each was opened, as the 스레드 tab's `거르기` counts them; absent from a core before it. */ opened?: DeskOpenedCounts; /** Where talk from outside came from (`외부 대화`, contract B17), its hotkey first, then the one that moved last first. */ outside?: DeskOutsidePlace[]; outside_more?: number; /** A thread from outside has an answer not read yet; it counts in no group but 내 차례 (`counts`), so 외부 대화's line says it. */ outside_unread?: boolean };
+export type DeskBotThreads = { bot: string; /** What waits on the operator over its main box, the oldest first; absent while nothing does and from a core before it. */ checks?: DeskCheck[]; desk?: number; rows_rev?: number; conversation?: DeskThreadRow | null; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number; /** How many threads it started in Hide, the room's and automations'; a core that sends it takes `threads` (contract B20). */ listed?: number; /** Its threads by where each was opened, as the 스레드 tab's `거르기` counts them; absent from a core before it. */ opened?: DeskOpenedCounts; /** Where talk from outside came from (`외부 대화`, contract B17), its hotkey first, then the one that moved last first. */ outside?: DeskOutsidePlace[]; outside_more?: number; /** A thread from outside has an answer not read yet; it counts in no group but 내 차례 (`counts`), so 외부 대화's line says it. */ outside_unread?: boolean };
 
 /**
  * A project a thread worked in as every screen names it (operator 2026-12-04, drawing ⑫): the catalog's name while
@@ -5259,7 +5289,7 @@ export type SnapshotRest = {
     /** The adds that named a request id (Add a project's importable list), oldest first and bounded, each with its own outcome (PRD device-add-project B25). */
     project_adds?: ProjectAddReceipt[];
     /** The core's most recent failure; the shell logs its detail (B5). */
-    last_error?: { kind: string; message: string; retryable: boolean; occurred_at: number; request_id?: string | null; confirm?: string | null; home?: true } | null;
+    last_error?: { kind: string; message: string; retryable: boolean; occurred_at: number; request_id?: string | null; confirm?: string | null; home?: true; /** The pane a terminal's failure is about. */ pane_id?: string } | null;
   };
   recent_closed?: RecentClosed;
   explorer_operation?: ExplorerOperation | null;

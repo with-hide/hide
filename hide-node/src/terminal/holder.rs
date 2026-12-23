@@ -1646,19 +1646,23 @@ impl Holders {
         let mut alive = Vec::new();
         let mut waiting = Vec::new();
         let mut recoverable = Vec::new();
+        let mut exited = Vec::new();
         // A record is named by its holder id; the service, the reports and
         // the core name the pane by its own id.
         for (holder, judgment) in judged {
             let pane = core_pane(&holder);
-            let interrupted = match &judgment {
-                Judgment::Recoverable(record) | Judgment::Unconfirmed(record, _) => Some(record),
-                Judgment::Ended(record) if !finished(record.end.as_ref().map(|end| end.reason)) => {
-                    Some(record)
+            let replaceable = match &judgment {
+                Judgment::Recoverable(record) | Judgment::Unconfirmed(record, _) => {
+                    Some((record, &mut recoverable))
                 }
+                Judgment::Ended(record) if !finished(record.end.as_ref().map(|end| end.reason)) => {
+                    Some((record, &mut recoverable))
+                }
+                Judgment::Ended(record) if exited_unasked(record) => Some((record, &mut exited)),
                 _ => None,
             };
-            if let Some(record) = interrupted {
-                recoverable.push(RecoverablePane {
+            if let Some((record, list)) = replaceable {
+                list.push(RecoverablePane {
                     pane: pane.clone(),
                     cwd: record.reservation.as_ref().map(|intent| intent.cwd.clone()),
                     incarnation: record.incarnation,
@@ -1759,6 +1763,7 @@ impl Holders {
             // Told when asked (`LocalPanes`), since the owner numbers on.
             last_request: 0,
             closed: panes(closed),
+            exited,
             ended: panes(ended),
             present,
             recoverable,
@@ -1948,6 +1953,19 @@ fn finished(reason: Option<EndReason>) -> bool {
         reason,
         Some(EndReason::ProgramExited | EndReason::Terminated | EndReason::TreeEndUnconfirmed)
     )
+}
+
+/// Whether the program of a finished pane ended with no node asking for it:
+/// its holder writes `program_exited`, or that some of what it left outlived
+/// it, which a close can leave too, and then the record's intent is cancelled.
+fn exited_unasked(record: &PaneRecord) -> bool {
+    !record.cancelled()
+        && record.end.as_ref().is_some_and(|end| {
+            matches!(
+                end.reason,
+                EndReason::ProgramExited | EndReason::TreeEndUnconfirmed
+            )
+        })
 }
 
 /// Whether `record` names a holder that runs its pane now: the state a

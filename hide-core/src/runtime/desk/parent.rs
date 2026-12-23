@@ -999,10 +999,10 @@ impl Runtime {
                 .iter()
                 .any(|owed| owed.wakes && told.is_none_or(|told| !told.letters.contains(&owed.id)))
         });
-        // While the thread's own question about a session waits for the
-        // operator, that session's prompt is what it asked about: it wakes
-        // the thread no more, after a restart too, until the answer.
-        let asked = line.ask.as_ref().and_then(|ask| ask.pane());
+        // While a question of the thread's own about a session waits for
+        // the operator, that session's prompt is what it asked about: it
+        // wakes the thread no more, after a restart too, until the answer.
+        let asked: Vec<&str> = line.waiting_asks().filter_map(|ask| ask.pane()).collect();
         letter
             || self.desk_has_results(line)
             || self.desk_ends_owed(line.number)
@@ -1014,7 +1014,7 @@ impl Runtime {
             || parent.asks.get(&line.number).is_some_and(|asks| {
                 asks.iter().any(|ask| {
                     !ask.human
-                        && asked != Some(ask.pane_id.as_str())
+                        && !asked.contains(&ask.pane_id.as_str())
                         && told.is_none_or(|told| !told.asks.contains_key(&ask.key))
                 })
             })
@@ -1603,9 +1603,15 @@ impl Runtime {
         }
     }
 
+    /// Whether a thread's words are asked for and not here yet.
+    #[cfg(test)]
+    pub(super) fn desk_reads_a_body(&self) -> bool {
+        !self.desk.parent.loading.is_empty()
+    }
+
     /// A body read for the letters its thread is owed joins it, and the
     /// dispatch runs again.
-    fn desk_owed_body_read(
+    pub(super) fn desk_owed_body_read(
         &mut self,
         number: u64,
         body: Result<Option<crate::desk::thread_store::ThreadBody>, String>,
@@ -1614,12 +1620,15 @@ impl Runtime {
         if self.desk.threads.body(number).is_some() {
             return false;
         }
+        let unread = body.is_err();
         let read = super::DeskBodyRead {
             thread: number,
             body,
         };
         if self.desk_thread_read_in(Some(read)).is_none() {
-            return false;
+            // Its runs cannot be followed: they end rather than have it read
+            // again at every look of the clock.
+            return unread && self.automations_thread_unread(number);
         }
         // What waited for its words to go to another device goes now.
         if self
@@ -3169,12 +3178,23 @@ pub(super) mod tests {
             "in its row's own words: {line:?}"
         );
         let page = super::super::tests::page(&bot.runtime);
+        let over = |bot: &Bot| {
+            let section = bot.runtime.snapshot.desk_threads.as_deref().unwrap();
+            section.bots[0].checks.clone()
+        };
+        let [check] = over(&bot).try_into().expect("over the main box too");
+        assert_eq!((&check.id, check.folds), (&line.id, true));
+        assert!(
+            matches!(&check.what, crate::model::DeskCheckKind::Session { line, .. } if line == "Pick the signing key"),
+            "{check:?}"
+        );
         assert_eq!(page.question, Some(line), "the tray shows the line");
         assert!(page.question_folds, "a session's call can be folded");
 
         bot.row(|row| row.set_activity("working"));
         assert_ne!(bot.state(), DeskThreadState::Asking);
         assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+        assert!(over(&bot).is_empty());
     }
 
     /// Folding a session's call (`desk_ask_fold` `dismissed`) takes it out of

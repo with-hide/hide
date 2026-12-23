@@ -1091,7 +1091,7 @@
       }
     },
     "guestPaneCloseResult": {
-      "description": "Payload of a guest_pane_close_result frame: whether the `guest_pane_close` with this `request_id` ended its pane, or the code it was refused with (`pane_unavailable` for a pane the daemon does not list, `node_unavailable` when the node that runs it could not be told, `guest_close_invalid` for a call it cannot read), which the window words.",
+      "description": "Payload of a guest_pane_close_result frame: whether the `guest_pane_close` with this `request_id` ended its pane, or the code it was refused with (`pane_unavailable` for a pane the daemon does not list, `node_unavailable` when the node that runs it did not say the pane ended, so it may still run, `guest_close_invalid` for a call it cannot read), which the window words.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],
@@ -1875,6 +1875,13 @@
               "additionalProperties": false,
               "required": ["thread", "id"],
               "properties": { "thread": { "type": "integer", "minimum": 1 }, "id": { "type": "integer", "minimum": 1 } }
+            },
+            "retry": {
+              "description": "`다시 시도` on a thread, on its line, its notice or its check (`desk_threads.bots[].checks`): its last message goes again with its files as whoever wrote it, an automation's run runs again, and a thread whose process ended sends the message it was cut in, then what waited. `since`, the check's `since_unix_ms`, names the stop, and pressed again after it went it sends nothing.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["thread"],
+              "properties": { "thread": { "type": "integer", "minimum": 1 }, "since": { "type": "integer", "minimum": 0 } }
             },
             "topic": {
               "description": "`새 주제로 시작` in a bot's room (mission-163): its next message starts a new topic; no bot is the default one.",

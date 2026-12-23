@@ -1501,6 +1501,14 @@ impl SeatWorker {
                     );
                 }
             }
+            // The connection closed under the call: its end comes right
+            // after (`rpc.rs`) and tells this turn's with the process's, so
+            // the message behind it waits for the operator rather than go
+            // before the thread is known to have stopped.
+            Incoming::Reply {
+                result: Err(CallError::Closed(_)),
+                ..
+            } => {}
             Incoming::Reply { tag, result } => {
                 let Some(running) = &mut self.running else {
                     return;
@@ -2343,6 +2351,14 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
         let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        // As `rpc.rs` tells a connection that closed: the open call first.
+        worker.incoming(
+            u64::MAX,
+            Incoming::Reply {
+                tag,
+                result: Err(CallError::Closed("the agent exited".into())),
+            },
+        );
         worker.incoming(
             u64::MAX,
             Incoming::Closed {
@@ -2614,13 +2630,18 @@ pub(super) mod tests {
         let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
         let (issued, issues) = mpsc::channel();
         let platform: Arc<dyn DeskPlatform> = Arc::new(Issues(Mutex::new(issued)));
-        let (runner, process, _) = idle_runner(&runtime, root.path(), 0, one, platform);
+        let (runner, process, held) = idle_runner(&runtime, root.path(), 0, one, platform);
         let mut open = the_next_message(&runtime, &received, one).opening();
         // Another thread's session, which the running process does not hold.
         open.thread = Some(9);
         open.resume = Some("s9".into());
+        // The runner waits in an end before it, so both are handed over
+        // before it reaches the open.
+        let waits = held.lock().unwrap();
+        assert!(runner.send(SeatOrder::End).is_ok());
         assert!(runner.send(SeatOrder::Open(Box::new(open))).is_ok());
         assert!(runner.send(SeatOrder::End).is_ok());
+        drop(waits);
         drop(runner);
         assert!(gone(process));
         assert!(issues.try_recv().is_err(), "the given-up open opened");

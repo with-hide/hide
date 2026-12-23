@@ -87,13 +87,13 @@ When one does, fix the rule in `scripts/ci-plan.py` with a case in its test; a t
 A path is narrower than every lane only by being named in `MACOS_LANE_INPUTS`, `POLICY_ONLY`, `NAMED_LANES`, `UNIT_TEST_PATHS` or `READERS`, with its reader in a comment and a case in `NamedPaths`; a new or unknown path plans every lane until someone names it.
 `UNIT_TEST_PATHS` follows the desktop Vitest include list, not a general filename heuristic.
 Desktop unit tests are outside the explicit entry graphs in `desktop/scripts/build.mjs`; both retained jobs run the unit suites, including Windows.
-Linux `checks` runs both packages' typecheck and lint once; `windows check` retains both Vitest suites and every Windows Rust contract without repeating those OS-independent checks.
+Linux `checks` runs both packages' typecheck and lint once; `windows check` runs both Vitest suites and the Rust tests on Windows without repeating those OS-independent checks.
 Web tests keep their existing app lanes: Tailwind scans test files under the Vite web root as CSS inputs, and `scripts/check-shell-structure.py` (the `policy` lane) scans every TypeScript file under `web/src`, including tests.
 Unregistered test conventions keep their folder's existing lanes, and a mixed change keeps the union of every changed file's lanes.
 Registered desktop unit tests are not package inputs even when a broad input pattern such as `updater*` names them.
 `NamedPaths` compares the narrowed files with the desktop Vitest configuration and checks that both retained jobs execute both unit suites.
 `Cargo.lock` stays among them: every member but `hide-platform` depends on `workspace-hack`, which holds nearly every third-party crate, so a lock change reaches every crate and no narrower plan can be read from it.
-A pull request that changes `Cargo.lock`, `deny.toml` or `scripts/install-cargo-deny.sh` also has its Rust lane check every crate's license and the advisory database (the plan's `deny` output, `DENY_PATHS`), as the nightly does; main's push run leaves that check out ([BUILD.md: Licenses and advisories](../BUILD.md#licenses-and-advisories)).
+A pull request that changes a lockfile (`Cargo.lock`, `pnpm-lock.yaml`) or what the advisory checks are held to also has its Rust lane check every crate's license and the advisory database, and its `checks` lane the npm packages that ship (the plan's `deny` output, `DENY_PATHS`), as the nightly does; main's push run leaves both out ([BUILD.md: Licenses and advisories](../BUILD.md#licenses-and-advisories)).
 `contracts/peer-link.json` plans what a source file of `hide-peer-protocol` plans, because that crate includes it (`PEER_LINK_CONTRACT`).
 
 A pull request whose last green run still stands reuses it: the plan names `policy` alone, and its summary names the run it reuses.
@@ -173,7 +173,7 @@ The transition retains these explicit exceptions:
 | --- | --- | --- |
 | Desktop SSH specs on the own engine | Fixture prepared; existing private-SSH prerequisites still skip without that environment | Connect an isolated SSH CI lane |
 
-A run that plans every lane a pull request can plan starts at most 92 jobs.
+A run that plans every lane a pull request can plan starts at most 99 jobs.
 The organization's jobs at once are shared by every pull request ([Where the macOS runners went](runners-and-shards.md#where-the-macos-runners-went) names the limit), so what a common run holds at once matters more than what it starts, and two large common ones fit side by side with a merge queue group beside a core and a web change.
 `scripts/tests/test_ci_plan.py` works the most each holds from the workflows' `needs`: a web shell change 20 runners (12 before the lanes were split on 2026-12-23), a changed web spec at most 27, a core change 29 (17 before), a documentation change one.
 A run holds that many only while its shards run, for about seven minutes, and the builds the shards no longer repeat pay for most of the extra setup.
@@ -184,7 +184,7 @@ The package lane's six preparation and compile jobs (helper identity, two Linux 
 | --- | --- | --- |
 | `plan`, `policy`, `verify` | 3 | `policy` runs the script suite's files side by side on one runner (`scripts/run-script-tests.py`) |
 | `checks` | 2 | the web unit suite, which alone takes most of the lane, and every other web, desktop and phone host check; one job ran them in a row and ended 13.6 minutes into a run |
-| `windows check` | 3 | the workspace's compile, the Windows Rust tests on their own build, and the web and desktop unit suites, three runners that start together ([Where the Windows runners went](runners-and-shards.md#where-the-windows-runners-went)): one job held them in a row for 27 minutes on a pull request, the last line of every run that planned it |
+| `windows check` | 10 | two builds of the workspace's tests side by side, five shards that run them from the builds' archives, the tests that need a prepared pane holder, and the web and desktop unit suites in two shards; four run at once while the builds do, then six, or eight when the unit suites outlast the builds ([Where the Windows runners went](runners-and-shards.md#where-the-windows-runners-went)) |
 | `rust workspace` | 8 | one build of the planned crates' tests, five shards that run them from its archive, the tests that need a prepared pane holder, and the lint beside the build ([The Rust lane's shards](runners-and-shards.md#the-rust-lanes-shards)) |
 | `windows e2e` | 5 | the `@platform` suite in three shards dealt by the Windows table, with the daemon and web shell builds in their own parallel jobs as on Linux: one job held all 88 tests and took 22.4 minutes at the median of 65 successful jobs, the longest of a run, while three shards plan 4.2 minutes of tests each; the reusable workflow starts no `plan` job, since a matrix picks its list by index |
 | `windows desktop` | 1 | the desktop `@platform` tests on Windows, the one job that starts the Electron app there in a pull request; it keeps the window it drew as the run's artifact |
@@ -202,9 +202,9 @@ The package lane's six preparation and compile jobs (helper identity, two Linux 
 | `vt`, holder restart, relay interoperability | 9 | each lane runs once on Linux, macOS and Windows |
 | `package` (Windows, Linux, macOS) | 9 | helper identity, two Linux device helpers, device bundles, Windows and macOS compiles, and three packages; without macOS, its compile and package are omitted, leaving seven jobs |
 
-The common runs are smaller, counted with `runner_jobs` over the pull request plan of one changed file, each lane's macOS leg left out as such a plan leaves it, with `plan` and `verify`: `hide-core/src/lib.rs` starts 22 jobs, `hided/src/lib.rs` 27 (it holds tests, so it plans the repeat lane), `web/src/Overview.tsx` 21, a desktop-only change 5 (8 for a `desktop/src/main` file with Windows code, such as `index.ts`, which adds `windows check`'s three), `hide-platform/src/lib.rs` 30, `hide-kit/src/lib.rs` 34 and `hide-agent-hooks/src/lib.rs` 29 (the package lane's seven jobs among them), all with none on macOS, and a documentation change 3, as does a push that reuses the pull request's last green run.
+The common runs are smaller, counted with `runner_jobs` over the pull request plan of one changed file, each lane's macOS leg left out as such a plan leaves it, with `plan` and `verify`: `hide-core/src/lib.rs` starts 32 jobs, `hided/src/lib.rs` 35 (it holds tests, so it plans the repeat lane), `web/src/Overview.tsx` 24, a desktop-only change 5 (16 for a `desktop/src/main` file with Windows code, such as `index.ts`, which adds `windows check`'s ten and `windows desktop`), `hide-platform/src/lib.rs` 47, `hide-kit/src/lib.rs` 51 and `hide-agent-hooks/src/lib.rs` 39 (the package lane's seven jobs among them), all with none on macOS, and a documentation change 3, as does a push that reuses the pull request's last green run.
 A change to a test file adds the repeat lane's jobs to these.
-A macOS path adds its macOS jobs: a change to `desktop/src/main/menu.ts` starts 6 jobs with two on macOS, one to `desktop/src/main/updater.ts`, a package input with Windows code, 19 with four, and one to `hide-platform`'s macOS code (`user_agents/launchd.rs`) 25 with two.
+A macOS path adds its macOS jobs: a change to `desktop/src/main/menu.ts` starts 9 jobs with three on macOS, one to `desktop/src/main/updater.ts`, a package input with Windows code, 29 with five, and one to `hide-platform`'s macOS code (`user_agents/launchd.rs`) 35 with two.
 The median wall time and the share of runs whose Linux shards waited more than 10 minutes come from a measurement of the pull request runs after a change merges, taken the way issue #561 took its baseline; they are not in this guide because a pull request cannot prove them.
 The `plan` job's summary lists each lane with the paths that chose it.
 

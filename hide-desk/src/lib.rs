@@ -801,7 +801,7 @@ mod tests {
         // Mission-163 fix ②③ (operator decision 2026-12-17): search before
         // reading, both Memory sources, and the newest decision with dates.
         for rule in [
-            "search first: run `hide thread search <words>`",
+            "Only when the operator asks what was decided or said before, search first: run `hide thread search <words>`",
             "never grep a whole `hide thread read` page",
             "Project Memory (cards `m<n>`) and this bot's own Memory (cards `<bot>:m<n>`) are two sources",
             "read the matching cards of both",
@@ -813,6 +813,12 @@ mod tests {
         ] {
             assert!(message.contains(rule), "{rule}");
         }
+        // mission-181: the lookup's limits are its own. Any other question is
+        // answered from the files, and the guide says so before them.
+        let files = message
+            .find("Answer a question about the project")
+            .expect("where any other question is answered");
+        assert!(files < message.find("search first").unwrap());
         for gone in [
             "A later timestamp in another thread does not establish a change",
             "ask one question naming the alternatives",
@@ -948,18 +954,23 @@ mod tests {
     }
 
     /// mission-181 decisions 10, 14, 15, 19, 20: whatever its answer style
-    /// says, every bot is told to ask with one card, what stays in a message,
-    /// and that a thread holds one question. A mark a rule, not its words.
+    /// says, every bot is told to ask with one card, a fix it could make
+    /// included, what stays in a message and is said once, and that a thread
+    /// holds one question. A mark a rule, not its words.
     #[test]
     fn the_instructions_ask_with_one_card_and_never_drop_what_the_operator_must_do() {
         for mark in [
             "is a question card",
             "hide thread ask \"<question>\" --option <answer>",
             "one card a message",
+            "in the lasting conversation, whether to fix what your answer found wrong",
             "stays in the message",
             "only the operator can do or decide",
             "a date that will pass",
-            "The thread holds one question",
+            "Say it once, on its card when it has one",
+            "leave it out unless asked or work stopped on it",
+            "A work thread holds one question",
+            "In the lasting conversation each question stands until it is answered",
             "no `hide thread ask` goes beside it",
         ] {
             assert!(INSTRUCTIONS.contains(mark), "{mark}");

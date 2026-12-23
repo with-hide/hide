@@ -386,6 +386,8 @@ export type AcpMeta = {
     kind?: string;
     summary?: string;
     truncated?: boolean;
+    /** On a phone alone: what the picture of this piece is read back from the record by (`SentAttachment.record`). */
+    picture?: string;
     at_ms?: number;
     question?: { text: string; choices: string[]; id?: string }[];
     answers?: (string | null)[];
@@ -868,6 +870,9 @@ export function mentionParts(text: string, mentions: readonly DeskMention[], tok
  */
 export type WorkingPhase = "loading" | "waiting" | "thinking" | "answering" | "editing" | DeskStepKind;
 
+/** What a working line reads of a running turn: all a phone is sent of one (`bot_turns`). */
+export type LiveTurnFacts = Pick<DeskLiveTurn, "text" | "started_at_ms" | "sent_at_ms" | "loading" | "step">;
+
 /**
  * A Hide Bot thread's working line: its word, the place in the seat line it says, when its time counts from, and Hide
  * AI's line for the turn (`line`), which the line says in place of the word once it came (PRD bot-thread-analysis D-07, B6).
@@ -882,7 +887,7 @@ export type ThreadTurnLine = { phase: WorkingPhase; since: number | null; place?
  * the turn (`working_line`, the turn start's line a session's working line says) stands in place of the word once it came,
  * with the same time (PRD bot-thread-analysis D-07, B6); a seat's wait and its opening keep their words.
  */
-export function threadTurnLine(live: DeskLiveTurn | null, row: Pick<DeskThreadRow, "state" | "wait" | "blocked" | "working_line">, asks: boolean, sent: number | null): ThreadTurnLine | null {
+export function threadTurnLine(live: LiveTurnFacts | null, row: Pick<DeskThreadRow, "state" | "wait" | "blocked" | "working_line">, asks: boolean, sent: number | null): ThreadTurnLine | null {
   if (asks) return null;
   const line = row.working_line ? { line: row.working_line } : {};
   if (live) return live.loading ? { phase: "loading", since: live.sent_at_ms ?? live.started_at_ms } : { phase: deskPhase(live.step, live.text || null), since: live.sent_at_ms ?? live.started_at_ms, ...line };

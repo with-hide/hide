@@ -166,6 +166,9 @@ The desktop host allows up to 25 seconds for the whole discovery command before 
 The daemon leads its own process group, so an interrupt to the terminal job or host that ran the CLI never reaches it.
 `hided` takes `OwnerWatch` before anything else, so a starter that passes an owner channel (only the web e2e fixture does) ends the daemon by ending itself; `hide connect` starts it through `spawn_owned`, which removes the channel's key, so the daemon an app started outlives the app.
 A release `hided` carries `web/dist` inside the binary (`hided/build.rs`); a debug build reads the directory from disk, so `pnpm build` shows up without a cargo rebuild.
+Either way every file of the shell's page leaves `ui_asset` in `hided/src/server.rs` with one Content-Security-Policy, `SHELL_PAGE_POLICY`, and `nosniff`: the page drives every pane, so markup that reached it runs no script, evaluates no text, connects only to its own daemon and is framed by nothing.
+The policy names each source the shell uses and why; a feature that loads something new widens it there, in the same change, and the end-to-end flows fail on anything it refuses (`web/e2e/page-policy.ts`).
+The phone page (`web/phone.config.ts`), a file page (`FILE_PAGE_POLICY` in `hided/src/browser_routes.rs`) and the desktop host's own pages (`desktop/static/`) each keep a policy of their own.
 The web shell holds no UI authority: it draws the snapshot, writes the hub's terminal frames straight into xterm.js, and sends one event per operator action.
 Each terminal instance owns its one WebGL addon and context-loss subscription through `web/src/terminalRenderer.ts`, including while parked.
 The pinned addon's own transient-restoration window runs first; persistent loss or failed activation disposes the addon and leaves the same Terminal, buffer, selection and grid on xterm's normal renderer.

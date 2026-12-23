@@ -1,4 +1,4 @@
-//! `hide thread list|search|read|open|stop|ask|call` (PRD hide-bot-threads D-05, B40-B42; PRD
+//! `hide thread list|search|read|open|stop|ask|answer|call` (PRD hide-bot-threads D-05, B40-B42; PRD
 //! Hide Bot 2 B18; PRD bot-to-bot-talk): Hide Bot's threads as the core answers them
 //! (`hide_core::DeskThreadCommand`), drawn as text for an agent to read or
 //! printed with `--json`. Both forms carry the same threads and items; a
@@ -21,6 +21,7 @@ pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
      hide thread open --brief <text> --intent <key> [--json]\n\
      hide thread stop <n> [--json]\n\
      hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--json]\n\
+     hide thread answer <#thread:item> [--json]\n\
      hide thread call <bot> [--device <device id>] --body <text> --intent <key> [--thread <n>] [--expect <line>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
@@ -111,6 +112,19 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 thread: option("--thread")
                     .map(|value| thread_number(value).ok_or(USAGE))
                     .transpose()?,
+            }
+        }
+        ("answer", [question]) if allowed(&[]) => {
+            let (thread, rest) = question.split_once(':').ok_or(USAGE)?;
+            let (item, said) = match rest.split_once(':') {
+                Some((item, said)) => (item, Some(said)),
+                None => (rest, None),
+            };
+            let number = |word: &str| word.parse::<u64>().map_err(|_| USAGE.to_owned());
+            DeskThreadCommand::Answer {
+                thread: thread_number(thread).ok_or(USAGE)?,
+                item: number(item)?,
+                said: said.map(number).transpose()?,
             }
         }
         ("list", []) if allowed(&["--limit"]) => DeskThreadCommand::List {
@@ -269,6 +283,10 @@ pub(crate) fn draw(
             "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
             value["thread"]
         ),
+        DeskThreadCommand::Answer { .. } => format!(
+            "passed the operator's own words to #{}:{}; say in a line that you did\n",
+            value["thread"], value["item"]
+        ),
         DeskThreadCommand::Bots {} => draw_bots(&one_line(value)),
         DeskThreadCommand::Send { .. } | DeskThreadCommand::Reply { .. } => {
             let item = value["item"]
@@ -381,7 +399,22 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "desk_not_running" => "Your Hide Bot seat closed; the thread's next turn can ask",
         "desk_ask_unsaved" => {
-            "Hide could not keep your question on disk; ask it again with hide thread ask, and the new one takes its place"
+            "Hide could not keep your question on disk; ask it again with hide thread ask"
+        }
+        "desk_ask_full" => {
+            "The operator already has as many of your questions as the conversation holds: wait for an answer, or add this one to your reply"
+        }
+        "desk_answer_not_bot" => {
+            "Only a Hide Bot's main conversation passes the operator's words on with hide thread answer"
+        }
+        "desk_answer_no_words" => {
+            "There are no words to pass on: this turn answers no message of the operator's that could answer a question. Wait until they answer"
+        }
+        "desk_answer_on_card" => {
+            "That one takes no words: tell the operator to press it over their message box"
+        }
+        "desk_ask_not_waiting" => {
+            "That question no longer waits, so the operator's words did not go there: read its thread, and unless it was answered already, tell them so and which question stands there now"
         }
         "desk_pane_not_own" => "Name a pane of a session your thread started, or leave out --pane",
         "thread_not_found" => "Check the thread number or report that the source is unavailable",
@@ -496,7 +529,7 @@ fn draw_search(page: &Value, zone: &jiff::tz::TimeZone) -> String {
         }
     }
     text.push_str(
-        "For past decisions, read only earlier matches. Do not list threads or sessions. Report missing evidence and gaps.\n",
+        "For what was decided or said before, read only earlier matches. Do not list threads or sessions. Report missing evidence and gaps. For any other question no match is no answer: read the project's files.\n",
     );
     if let Some(next) = page["next"].as_str() {
         let _ = writeln!(text, "Continue the same search with --cursor {next}");
@@ -826,6 +859,13 @@ mod tests {
             let text = draw_search(&page, &jiff::tz::TimeZone::UTC);
             assert!(text.contains("Do not list threads or sessions"), "{text}");
             assert!(text.contains("earlier matches"), "{text}");
+            // mission-181: a question about anything else is not over here.
+            assert!(
+                text.contains(
+                    "For any other question no match is no answer: read the project's files."
+                ),
+                "{text}"
+            );
         }
         let missing = next_action("thread_not_found");
         assert!(!missing.contains("list"), "{missing}");
@@ -898,6 +938,24 @@ mod tests {
         let stop = parse(args(&["stop", "#7", "--json"]).iter()).unwrap();
         assert!(stop.json);
         assert_eq!(stop.command, DeskThreadCommand::Stop { thread: 7 });
+        for (question, said) in [("#7:12", None), ("7:12", None), ("#7:12:40", Some(40))] {
+            assert_eq!(
+                parse(args(&["answer", question]).iter()).unwrap().command,
+                DeskThreadCommand::Answer {
+                    thread: 7,
+                    item: 12,
+                    said,
+                }
+            );
+        }
+        for refused in [
+            &["answer"][..],
+            &["answer", "#7"],
+            &["answer", "#7:12:"],
+            &["answer", "#7:12", "yes"],
+        ] {
+            assert!(parse(args(refused).iter()).is_err(), "{refused:?}");
+        }
         for (command, expected) in [
             (open.command, "opened thread #7"),
             (stop.command, "stopped thread #7"),

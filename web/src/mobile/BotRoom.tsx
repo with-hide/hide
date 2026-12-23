@@ -3,11 +3,12 @@
 // head's pill opens the bot's threads (`BotThreadList`). A computer whose bots keep a list of posts still has it read here: each post a
 // message with its thread's line under it, and a box whose message starts a thread, as that computer takes it.
 
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { asksIn } from "../botTalk";
 import { DeskChat, DeskEmpty, type DeskChatActions, type MessageLines } from "../components/desk/desk-chat";
 import { NowButton } from "../components/desk/glance-now";
 import { RoomMenu } from "../components/desk/desk-room";
+import { ResultHead } from "../components/desk/result-head";
 import { ThreadLineReads, ThreadLines, type ThreadLineActions, type ThreadLineSource } from "../components/desk/thread-lines";
 import type { RowPulls } from "../components/desk/thread-child-work";
 import { Button } from "../components/ui/button";
@@ -16,17 +17,19 @@ import { nowParts } from "../deskNow";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import type { DeskThreadRow, SessionPull } from "../snapshot";
-import { startedByItem, toldThreads } from "../talkLines";
+import { startedByItem, threadTitles } from "../talkLines";
 import { useConversationFoot } from "../useConversationFoot";
 import { BotBoxComposer, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
 import { BotTalk, useBotPage, useDimmed } from "./BotTalk";
 import { ThreadLooksPage } from "./BotThread";
 import { deskItemsOf, deskRowOf, postsOf } from "./botDesk";
+import { usePhoneChecks } from "./botChecks";
 import { usePhoneAutomationCards } from "./botAutomations";
 import { boxKey, clearStart, pageItems, readOlderRows, sendBot, startTopic, type BotBox } from "./botThreads";
 import { goBack, openPrPage } from "./connection";
 import { PageHead } from "./layout";
+import { FindButton } from "./FindBar";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import type { PhoneBot, PhoneThreadRow } from "./protocol";
@@ -39,11 +42,11 @@ const NO_JOBS: Readonly<Record<string, never>> = {};
 const NO_ARRIVALS = new Set<number>();
 const nothing = () => undefined;
 
-/** Where the lines read what their rows do not carry: the phone's frames and its own drafts. The phone is sent no running turn. */
+/** Where the lines read what their rows do not carry: the phone's frames and its own drafts. */
 const PHONE_LINES: ThreadLineSource = {
   size: "phone",
   useFacts: (thread) => ({
-    live: null,
+    live: usePhone((s) => s.botTurns[thread] ?? null),
     ask: usePhone((s) => s.bots?.asks?.find((one) => asksIn(one, thread)) ?? null),
     resting: usePhone((s) => s.bots?.resting?.find((one) => asksIn(one, thread)) ?? null),
     mission: useMissionWords(usePhone((s) => heldRow(s, thread)?.missions)),
@@ -86,7 +89,7 @@ function Lines({ rows, draft, actions, onDraft }: { rows: readonly DeskThreadRow
  * The room's head (drawing 14-1): the bot's face and name, and at the right the pill of its threads, the one way to them,
  * then the desktop's `⋯` with `새 주제로 시작` once the room holds a conversation, to a computer that takes it (mission-163).
  */
-function RoomHead({ bot }: { bot: PhoneBot }) {
+function RoomHead({ bot, find = null }: { bot: PhoneBot; /** The way to its conversation's find; none in a room with no one conversation to find in. */ find?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const takes = usePhone((s) => s.switches && !outOfReach(s));
   const topic = takes && (bot.conversation ?? null) !== null;
@@ -97,6 +100,7 @@ function RoomHead({ bot }: { bot: PhoneBot }) {
       title={bot.name}
       action={(
         <span className="flex items-center">
+          {find}
           <NowButton size="phone" parts={nowParts(bot.counts)} onOpen={() => openBotThreads(bot.id)} />
           {topic ? <RoomMenu size="phone" onTopic={() => startTopic(bot.id)} /> : null}
         </span>
@@ -150,10 +154,10 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   useEffect(() => {
     if (cut && unlisted) readOlderRows(bot.id);
   }, [cut, unlisted, bot.id]);
-  const held = useMemo(() => (page ? deskItemsOf(pageItems(page)).items : []), [page]);
-  // The automation threads its replies tell stand under those replies too (round-3 decision 13).
-  const told = useMemo(() => toldThreads(held), [held]);
-  const started = useMemo(() => startedByItem(room.rows.filter((row) => row.origin?.conversation === number || told.has(row.number)).map(deskRowOf), told, number), [room.rows, number, told]);
+  const messages = useMemo(() => (page ? deskItemsOf(pageItems(page)).items : []), [page]);
+  const checks = usePhoneChecks(bot, number);
+  const started = useMemo(() => startedByItem(room.rows.filter((row) => row.origin?.conversation === number).map(deskRowOf), number), [room.rows, number]);
+  const titles = useMemo(() => threadTitles(room.rows), [room.rows]);
   // Which messages hold a new thread not sent yet, as one string, so a key in its box redraws its line alone.
   const written = usePhone((s) => [...Object.entries(s.botDrafts).flatMap(([key, draft]) => (draft.text.trim() === "" ? [] : [key])), ...s.files.map((file) => file.box)].flatMap((key) => {
     const start = boxStart(key);
@@ -161,31 +165,38 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   }).join(" "));
   const drafts = useMemo(() => new Set(written.split(" ").filter(Boolean).map(Number)), [written]);
   const onStart = useCallback((item: number) => openStart(bot.id, item), [bot.id]);
-  const cards = usePhoneAutomationCards(bot.id, number, held);
+  const cards = usePhoneAutomationCards(bot.id, number, messages);
   const lines = useMemo<MessageLines>(() => {
     const draw = (item: number): ReactNode => {
       const rows = started.get(item) ?? [];
       const draft = number !== null && drafts.has(item) ? { conversation: number, item } : null;
-      const own = cards.under(item);
+      const own = cards(item);
       return rows.length === 0 && draft === null ? own : <>{own}<Lines rows={rows} draft={draft} actions={actions} onDraft={onStart} /></>;
     };
     // A line of a message the page does not hold yet, the answer still being written, stands under that answer.
     const held = page?.page;
     const last = held ? held.items.at(-1)?.id ?? held.head.item : null;
     const coming = last === null || held?.newer ? [] : [...started.keys()].filter((item) => item > last).sort((a, b) => a - b);
-    return { under: draw, tail: coming.length > 0 ? coming.map((item) => <div key={item}>{draw(item)}</div>) : null };
-  }, [started, drafts, number, actions, onStart, page?.page, cards]);
+    const over = (item: number): ReactNode => {
+      const reply = messages.find((one) => one.id === item);
+      return reply?.kind === "reply" && reply.automation_threads ? <ResultHead threads={reply.automation_threads} titles={titles} onOpen={actions.onOpen} size="phone" /> : null;
+    };
+    return { over, under: draw, tail: coming.length > 0 ? coming.map((item) => <div key={item}>{draw(item)}</div>) : null };
+  }, [started, titles, messages, drafts, number, actions, onStart, page?.page, cards]);
   const box = useMemo(() => ({ kind: "talk" as const, bot: bot.id }), [bot.id]);
+  const finds = usePhone((s) => s.finds) && number !== null;
+  const [finding, setFinding] = useState(false);
   const { sends } = useBotBar({ bot });
   const looksUp = usePhone((s) => number !== null && s.threadLooks?.thread === number);
   if (looksUp && number !== null) return <ThreadLooksPage thread={number} back={bot.name} />;
   return (
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
-      <RoomHead bot={bot} />
+      <RoomHead bot={bot} find={finds ? <FindButton last={false} open={finding} onPress={() => setFinding(!finding)} /> : null} />
       <StaleRows room={room} />
       <BotTalk
+        onFindClose={finds && finding ? () => setFinding(false) : null}
         bot={bot} thread={number} row={live ?? page?.page?.row ?? null} page={page} box={box} lasting scrollKey={`phone:${host ?? ""}:talk:${bot.id}`}
-        lines={lines} foot={cards.foot} onStart={onStart} empty={<EmptyRoom bot={bot} box={box} sends={sends} />}
+        lines={lines} foot={checks.answered} main={bot.checks !== undefined} checks={checks.tray} asked={checks.own} onStart={onStart} empty={<EmptyRoom bot={bot} box={box} sends={sends} />}
         placeholder={t("desk.talk.to", { name: bot.name })} label={t("desk.composer.labelOf", { name: bot.name })}
       />
     </main>

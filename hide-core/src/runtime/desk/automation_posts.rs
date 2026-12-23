@@ -29,7 +29,7 @@ pub(super) fn core(root: &Path) -> (Runtime, std::sync::mpsc::Receiver<super::wo
 }
 
 /// Installs `stored` as the book, kept in a file of its own.
-fn book(runtime: &mut Runtime, root: &Path, stored: crate::automations::Stored) {
+pub(super) fn book(runtime: &mut Runtime, root: &Path, stored: crate::automations::Stored) {
     runtime.live = Some(crate::engine::fake::FakeEngine::absent().live());
     let file = root.join(format!("automations-{}.json", stored.automations.len()));
     let (store, _, _) = crate::runtime::automations::restore(file);
@@ -44,7 +44,7 @@ pub(super) fn automations(runtime: &mut Runtime, call: Value) -> Result<Value, S
 }
 
 /// The time twelve hours from now, so no time comes unless a tick is handed it.
-fn later() -> String {
+pub(super) fn later() -> String {
     let at = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(12);
     at.to_zoned(jiff::tz::TimeZone::UTC)
         .strftime("%H:%M")
@@ -106,7 +106,7 @@ fn room(runtime: &mut Runtime) -> Vec<Value> {
 }
 
 /// The bot's conversation, the main one of the default bot.
-const ROOM: u64 = hide_kit::layout::DESK_CONVERSATION_BASE;
+pub(super) const ROOM: u64 = hide_kit::layout::DESK_CONVERSATION_BASE;
 
 /// The run's turn in its thread: the session opens, the agent reports
 /// `report` from the thread's seat, says `words` and ends; then the clock
@@ -956,6 +956,24 @@ fn three_runs_that_could_not_check_stop_it_for_the_operator() {
         runtime.snapshot.navigator.agent_scope.automation_asks,
         std::slice::from_ref(&id)
     );
+    // It stands over the bot's main box too, until put away or on again.
+    let standing = |runtime: &Runtime| {
+        runtime.snapshot.desk_threads.as_deref().unwrap().bots[0]
+            .checks
+            .clone()
+    };
+    let [stop] = standing(&runtime).try_into().expect("the stop alone");
+    assert!(
+        matches!(&stop.what, crate::model::DeskCheckKind::AutomationStopped {
+            id: stopped, reason: crate::automations::PauseReason::Unchecked, ..
+        } if *stopped == id),
+        "{stop:?}"
+    );
+    for (status, left) in [("dismissed", 0), ("open", 1)] {
+        let fold = json!({"id": stop.id, "status": status});
+        assert!(event(&mut runtime, "desk_ask_fold", fold));
+        assert_eq!(standing(&runtime).len(), left, "{status}");
+    }
     // Turned on again, its count starts again: one more run that could not
     // check does not stop it.
     automations(&mut runtime, json!({"call": "resume", "id": id})).unwrap();
@@ -964,6 +982,8 @@ fn three_runs_that_could_not_check_stop_it_for_the_operator() {
             .get("unchecked")
             .is_none()
     );
+    runtime.snapshot_delta_payload(0);
+    assert!(standing(&runtime).is_empty(), "on again");
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
     settle(&mut runtime, due);
     answer(
@@ -2007,6 +2027,16 @@ fn a_folded_call_ends_its_run_and_rings_no_more() {
         .and_then(|section| section.asks.iter().find(|ask| ask.thread == 1))
         .map(|ask| ask.id.clone())
         .expect("the call stands in 내 차례");
+    let over = &runtime.snapshot.desk_threads.as_deref().unwrap().bots[0].checks;
+    let [call] = over.as_slice() else {
+        panic!("{over:?}");
+    };
+    assert_eq!((call.id.as_str(), call.automation), (asked.as_str(), true));
+    // Its two answers are Hide's own, so words of the operator's are none.
+    assert!(
+        matches!(&call.what, crate::model::DeskCheckKind::Question { choices, writes: false, .. } if choices.len() == 2),
+        "{call:?}"
+    );
     assert!(event(
         &mut runtime,
         "desk_ask_fold",
@@ -2043,6 +2073,123 @@ fn a_folded_call_ends_its_run_and_rings_no_more() {
         "the next run's call rings: {:?}",
         section.asks
     );
+}
+
+/// What waits over the default bot's main box, by its id and whether it is
+/// Hide's own call with its two answers.
+pub(super) fn over_the_box(runtime: &mut Runtime) -> Vec<(String, bool)> {
+    use crate::model::DeskCheckKind;
+    runtime.compose_desk_threads();
+    let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+    let calls = |what: &DeskCheckKind| matches!(what, DeskCheckKind::Question { choices, writes: false, .. } if choices.len() == 2);
+    let checks = section.bots[0].checks.iter();
+    checks
+        .map(|check| (check.id.clone(), calls(&check.what)))
+        .collect()
+}
+
+/// mission-181: an automation's call stands over the main box until it is
+/// answered, though another run of the same thread goes meanwhile, and its
+/// button there still calls again 30 minutes on.
+#[test]
+fn a_call_stands_over_the_main_box_while_another_run_of_its_thread_goes() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    runtime.desk.stored.settings.threads_cap = Some(2);
+    thread_call(
+        &mut runtime,
+        json!({"send": {"text": "watch the two pull requests", "intent": "work"}}),
+    )
+    .unwrap();
+    let first = sent(&received);
+    let seat = runtime.desk.seats.of(1).unwrap();
+    let grant = opened_in(&mut runtime, seat, first.adapter);
+    let caller = crate::workspace_control::desk_caller_id(grant);
+    let [calls, quiet] = [("Stretch", "call"), ("Merges", "found")].map(|(name, notify)| {
+        let draft = serde_json::from_value(json!({
+            "name": name, "task": TASK, "bot": {"id": "hide"}, "notify": notify,
+            "schedule": {"kind": "daily", "time": later()},
+        }));
+        let made = runtime
+            .automation_call_by(crate::automations::Call::Add(draft.unwrap()), Some(&caller))
+            .0
+            .expect("made");
+        made["id"].as_str().unwrap().to_owned()
+    });
+    for id in [&calls, &quiet] {
+        automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    }
+    let now = super::super::unix_milliseconds();
+    answer_to(&mut runtime, (seat, &first), None, now + 1_000);
+    let one = sent(&received);
+    answer_to(&mut runtime, (seat, &one), None, now + 2_000);
+    // The next run's message waited behind it, and goes while the call rings.
+    let two = sent(&received);
+    assert_eq!((one.thread, two.thread), (1, 1));
+    answer_to(&mut runtime, (seat, &two), None, now + 4_000);
+    for later in [6_000, 8_000] {
+        runtime.snapshot_delta_payload(0);
+        runtime.tick_automations(now + later);
+    }
+    let ask = show(&mut runtime, &calls)["thread"]["ask"].clone();
+    assert_eq!(ask["call"], true, "{ask}");
+    let id = ask["id"].as_str().unwrap().to_owned();
+    assert_eq!(over_the_box(&mut runtime), [(id, true)]);
+    thread_call(
+        &mut runtime,
+        json!({"send": {"thread": 1, "text": ask["choices"][1], "ask": ask["item"], "way": "choice"}}),
+    )
+    .unwrap();
+    assert!(over_the_box(&mut runtime).is_empty());
+    assert!(show(&mut runtime, &calls)["again_at_unix_ms"].is_u64());
+}
+
+/// mission-181: the same over a start of Hide while the call rings.
+#[test]
+fn a_call_still_stands_over_the_main_box_after_hide_starts_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let added = automations(
+        &mut runtime,
+        json!({
+            "call": "add", "name": "Papers", "task": TASK, "bot": {"id": "hide"},
+            "schedule": {"kind": "daily", "time": later()}, "notify": "call",
+        }),
+    )
+    .unwrap();
+    let id = added["id"].as_str().unwrap().to_owned();
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    let now = super::super::unix_milliseconds();
+    settle(&mut runtime, now);
+    answer(&mut runtime, &received, None, now + 2_000);
+    let rang = over_the_box(&mut runtime);
+    assert!(matches!(rang.as_slice(), [(_, true)]), "{rang:?}");
+    runtime.desk.threads.test_saved();
+    let stored = runtime.automation_book().clone();
+    drop((runtime, received));
+
+    let (mut runtime, _received) = started(root.path());
+    book(
+        &mut runtime,
+        root.path(),
+        crate::automations::Stored {
+            automations: stored,
+            ..Default::default()
+        },
+    );
+    for later in [10_000, 12_000] {
+        runtime.snapshot_delta_payload(0);
+        runtime.tick_automations(now + later);
+    }
+    assert_eq!(over_the_box(&mut runtime), rang);
+    let ask = show(&mut runtime, &id)["thread"]["ask"].clone();
+    thread_call(
+        &mut runtime,
+        json!({"send": {"thread": 1, "text": ask["choices"][1], "ask": ask["item"], "way": "choice"}}),
+    )
+    .unwrap();
+    assert!(over_the_box(&mut runtime).is_empty());
+    assert!(show(&mut runtime, &id)["again_at_unix_ms"].is_u64());
 }
 
 /// Round-3 S20: a bot automation from before one thread per automation

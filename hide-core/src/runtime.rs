@@ -44,6 +44,7 @@ pub(crate) use desk::labels::ThreadRead;
 pub(crate) use desk::{PeerBots, SeatGone, bot_message_passes};
 pub(crate) use input_queue::ThreadInterruptPayload;
 pub use session_thread::page_parts as thread_page_parts;
+pub use session_thread::{FoundWords, RecordHit, RecordUnread, find_in_record};
 pub(crate) use session_thread::{
     ThreadInputPayload, ThreadInputReply, ThreadReference, ThreadSwitchPayload, address_replies,
     page_sessions,
@@ -3275,6 +3276,7 @@ impl Runtime {
             request_id: None,
             confirm: None,
             home: false,
+            pane_id: None,
         });
     }
 

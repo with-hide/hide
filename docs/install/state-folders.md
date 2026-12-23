@@ -20,6 +20,7 @@ Everything Hide owns on a machine is under `~/.hide`:
 | `~/.hide/shell-integration` | The zsh and bash startup files a tab Hide makes for an agent starts its shell with, which read your own startup files and then mark the first prompt; one folder per build, another build's removed once unused for an hour |
 
 Files dropped, pasted or picked into a window's terminal or composer are staged in `~/.hide/state/attachments`, which `hided` empties at each start and keeps under 512 files and 256 MiB.
+On Windows a name another system gave a file is stored with each character Windows refuses in its full-width form (`a:b?.png` as `a：b？.png`), and a conversation read again after a reload shows that spelling (`hide_platform::path::storable_name`).
 The files of a message to Desk's agent are moved on send to `~/.hide/state/desk-attachments`, so the stored message's paths outlive a restart; `hided` keeps the newest 64 files and 256 MiB there, removing the oldest first but never a file a waiting message or the reply under way still names, and refuses a message those alone leave no room for; a message sent again whose file is gone stays in the conversation, unsent, with a line saying so (`hide_kit::layout::desk_attachments`, `hided/src/attachments.rs`).
 The files of words waiting in a pane's line for its agent to rest are moved to `~/.hide/state/input-attachments`, and the lines themselves are kept in `~/.hide/state/input-queue.json`, so both outlive a restart; `hided` keeps that folder under 512 files and 256 MiB, removing the oldest first but never a file a waiting line names, and refuses a new waiting line's files when only those remain.
 
@@ -45,9 +46,10 @@ A saved file a start cannot use (damaged, written by a newer build, or locked by
 - One that only could not be opened (locked, or no permission) may be whole, so it stays in its place and the next start reads it, as does one that could not be moved.
   Until then nothing is saved over it, so what changes in that part meanwhile lasts only as long as the run; automations take no change.
   On Windows a file another program holds is tried again for up to a second first (`hide_platform::fs::atomic::open_when_free`).
-  A locked `core-state.json` stops the daemon's start instead, and the app names the file.
+  A locked `core-state.json` or `engine/session.json` stops the daemon's start instead, and the app names the file; for a connected device's saved panes only that device's connection is refused.
 - A folder with an index (`missions/`, and `desk/threads/` with `desk/bots.json`) stays as it is and is not written in that run, since a new index would drop what the folder still holds.
   A bot list that cannot be read closes the threads with it, whose lines name its bots.
+  A conversation whose own file is gone gets a card back for each question that still waits on its line, however many (`ThreadLine::earlier_asks`, `ThreadLine::settle_ask`); an older Hide keeps the newest of several and closes the rest.
 - The pairing records (`peers/grants.json`, `peers/known.json`) refuse to open, so nothing connects on them and nothing is saved over them.
 
 The daemon's log names the file and where the original is.

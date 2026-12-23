@@ -139,6 +139,9 @@ pub(super) struct Threads {
     /// The threads an automation's run went on in as the last pass read
     /// them ([`Runtime::refresh_desk_runs`]).
     waking: HashSet<u64>,
+    /// The automations stopped for a person as the section last drew them
+    /// ([`Runtime::refresh_desk_runs`]).
+    stopped_automations: Vec<(String, crate::model::DeskCheck)>,
     /// How full each thread's session context is, as its agent last told
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
@@ -250,6 +253,7 @@ impl Default for Threads {
             child_work: BTreeMap::new(),
             mission_calls: Vec::new(),
             waking: HashSet::new(),
+            stopped_automations: Vec::new(),
             context: HashMap::new(),
             choice: HashMap::new(),
             over_cap: false,
@@ -344,7 +348,12 @@ impl Threads {
         let Some((line, body)) = self.parts_mut(number) else {
             return false;
         };
-        let Some(ask) = line.take_ask(body) else {
+        let Some(ask) = line
+            .ask
+            .as_ref()
+            .map(|ask| ask.item)
+            .and_then(|item| line.take_ask(body, item))
+        else {
             return false;
         };
         if let Some(crate::model::DeskItem::Ask { replaced, .. }) = body
@@ -1534,7 +1543,7 @@ impl Runtime {
         for line in self.desk.threads.lines() {
             let known = facts.get(&line.number).copied();
             if known.is_none()
-                && line.ask.is_none()
+                && line.waiting_asks().next().is_none()
                 && line.verdict.is_none()
                 && line.queued == 0
                 && self.desk_pending_result(line).is_none()
@@ -2414,6 +2423,10 @@ impl Runtime {
         let reads: Vec<u64> = reads.into_iter().map(|(_, number)| number).collect();
         let counts = desk_thread_counts(&asking, &reads, &active, |_| true);
         let mut bots = self.desk_bot_threads(&asking, &reads, &active, newest);
+        let mut checks = self.desk_checks(&facts);
+        for bot in &mut bots {
+            bot.checks = checks.remove(&bot.bot).unwrap_or_default();
+        }
         for row in conversations {
             if let Some(bot) = bots.iter_mut().find(|bot| bot.bot == row.bot) {
                 bot.conversation = Some(row);
@@ -2453,6 +2466,7 @@ impl Runtime {
             bots,
         };
         self.desk.threads.waking = waking;
+        self.desk.threads.stopped_automations = self.desk_automation_stops();
         // Arm a deadline only on the transition to a finished row. A
         // child's work may last much longer than its parent's last words.
         let now = crate::links::now_ms();
@@ -2743,59 +2757,16 @@ impl Runtime {
         if own && question.as_ref().is_some_and(|(_, read)| read.is_none()) {
             return question;
         }
-        // A card of its own seat; its guest's stands on the guest seat's
-        // line (`in_thread`), so a card waiting there leaves this thread's
-        // other asks standing (PRD bot-to-bot-talk 5).
-        if facts.approval
-            && let Some(approval) = self
-                .desk
-                .seats
-                .of(line.number)
-                .and_then(|seat| self.desk.seats.get(seat)?.approvals.first())
-        {
-            let kind = DeskThreadAskKind::Approval {
-                card: approval.card,
-            };
-            return Some((
-                self.desk_thread_ask_line(line, facts, approval.item, approval.since_ms, kind),
-                None,
-            ));
+        if let Some(ask) = self.desk_thread_approval(line, facts) {
+            return Some((ask, None));
         }
-        if let Some((bot, item, since_ms, card)) = self.desk_away_approval(line) {
-            let kind = DeskThreadAskKind::Approval { card };
-            let ask = self.desk_thread_ask_line(line, facts, item, since_ms, kind);
-            return Some((
-                DeskThreadAsk {
-                    device_bot: self.desk_line_device_bot(line, Some(&bot)),
-                    asker: Some(bot),
-                    ..ask
-                },
-                None,
-            ));
-        }
-        if (line.queued > 0 || self.desk_pending_result(line).is_some() || self.desk_owes(line))
-            && let Some(blocked) = self.desk_thread_blocked(line)
-            && let Some(words) = blocked_words(blocked, self.interface_language())
-        {
-            // Keep the first waiting message's key as further words queue.
-            let item = self
-                .desk
-                .threads
-                .body(line.number)
-                .and_then(|b| b.queued.first())
-                .map(|m| m.id)
-                .or_else(|| self.desk_pending_result(line))
-                .unwrap_or(line.at_ms);
-            let kind = DeskThreadAskKind::Bot { line: words.into() };
-            return Some((
-                self.desk_thread_ask_line(line, facts, item, line.at_ms, kind),
-                None,
-            ));
+        if let Some(ask) = self.desk_thread_blocked_ask(line, facts) {
+            return Some((ask, None));
         }
         // A mission its session conducts asks: the thread's line is where
         // that call stands in 내 차례 (with-hide/hide#3802), until the
         // mission asks nothing, answered on the mission.
-        if let Some((since, kind)) = self.desk_thread_mission_ask(line) {
+        if let Some((since, kind)) = self.desk_thread_mission_asks(line).into_iter().next() {
             return Some((
                 self.desk_thread_ask_line(line, facts, since, since, kind),
                 None,
@@ -2810,6 +2781,67 @@ impl Runtime {
             return Some((ask, None));
         }
         question
+    }
+
+    /// The card that waits in thread `line`: one of its own seat, else one
+    /// of a bot of another device that works for it. Its guest's stands on
+    /// the guest seat's line (`in_thread`), so a card waiting there leaves
+    /// this thread's other asks standing (PRD bot-to-bot-talk 5).
+    pub(super) fn desk_thread_approval(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> Option<DeskThreadAsk> {
+        if facts.approval
+            && let Some(approval) = self
+                .desk
+                .seats
+                .of(line.number)
+                .and_then(|seat| self.desk.seats.get(seat)?.approvals.first())
+        {
+            let kind = DeskThreadAskKind::Approval {
+                card: approval.card,
+            };
+            return Some(self.desk_thread_ask_line(
+                line,
+                facts,
+                approval.item,
+                approval.since_ms,
+                kind,
+            ));
+        }
+        let (bot, item, since_ms, card) = self.desk_away_approval(line)?;
+        let kind = DeskThreadAskKind::Approval { card };
+        Some(DeskThreadAsk {
+            device_bot: self.desk_line_device_bot(line, Some(&bot)),
+            asker: Some(bot),
+            ..self.desk_thread_ask_line(line, facts, item, since_ms, kind)
+        })
+    }
+
+    /// What holds up work that waits in thread `line` and only the operator
+    /// ends: its agent signed out, off or not installed.
+    pub(super) fn desk_thread_blocked_ask(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> Option<DeskThreadAsk> {
+        if line.queued == 0 && self.desk_pending_result(line).is_none() && !self.desk_owes(line) {
+            return None;
+        }
+        let blocked = self.desk_thread_blocked(line)?;
+        let words = blocked_words(blocked, self.interface_language())?;
+        // Keep the first waiting message's key as further words queue.
+        let item = self
+            .desk
+            .threads
+            .body(line.number)
+            .and_then(|b| b.queued.first())
+            .map(|m| m.id)
+            .or_else(|| self.desk_pending_result(line))
+            .unwrap_or(line.at_ms);
+        let kind = DeskThreadAskKind::Bot { line: words.into() };
+        Some(self.desk_thread_ask_line(line, facts, item, line.at_ms, kind))
     }
 
     /// The missions thread `line` records that ask the operator now, by
@@ -2839,32 +2871,35 @@ impl Runtime {
         asking
     }
 
-    /// What thread `line`'s line says while a mission it records asks: the
-    /// one that asked first, by when it asked, with its decision's words,
-    /// none for a gate, a merge or a raise.
-    pub(super) fn desk_thread_mission_ask(
+    /// What each mission thread `line` records asks the operator now, the
+    /// one that asked first first, by when it asked, with its decision's
+    /// words, none for a gate, a merge or a raise.
+    pub(super) fn desk_thread_mission_asks(
         &self,
         line: &ThreadLine,
-    ) -> Option<(u64, DeskThreadAskKind)> {
-        let (since, id) = *self.desk_thread_asking_missions(line).first()?;
-        let mission = self
-            .snapshot
-            .missions
-            .items
-            .iter()
-            .find(|one| one.id == id)?;
-        let decision = mission
-            .asks
-            .first()
-            .is_some_and(|ask| ask.kind == crate::runtime::mission_asks::MissionAskKind::Decision);
-        Some((
-            since,
-            DeskThreadAskKind::Mission {
-                mission: mission.id.clone(),
-                title: mission.title.clone(),
-                line: mission.decision.clone().filter(|_| decision),
-            },
-        ))
+    ) -> Vec<(u64, DeskThreadAskKind)> {
+        self.desk_thread_asking_missions(line)
+            .into_iter()
+            .filter_map(|(since, id)| {
+                let mission = self
+                    .snapshot
+                    .missions
+                    .items
+                    .iter()
+                    .find(|one| one.id == id)?;
+                let decision = mission.asks.first().is_some_and(|ask| {
+                    ask.kind == crate::runtime::mission_asks::MissionAskKind::Decision
+                });
+                Some((
+                    since,
+                    DeskThreadAskKind::Mission {
+                        mission: mission.id.clone(),
+                        title: mission.title.clone(),
+                        line: mission.decision.clone().filter(|_| decision),
+                    },
+                ))
+            })
+            .collect()
     }
 
     /// The missions Hide Bot's threads call the operator for now: every
@@ -2934,12 +2969,15 @@ impl Runtime {
     }
 
     /// Composes the threads again when an automation's run began or ended in
-    /// one: 읽을 것 takes no reply of a run that goes on, and how a run ends
-    /// (answered, failed, stopped, its time skipped) is the automations'
-    /// record, no event of Hide Bot's. Run as every publish reads the
-    /// automations, before their lines are laid.
+    /// one, or an automation stopped for a person or goes on again: 읽을 것
+    /// takes no reply of a run that goes on, `확인할 것` holds a stopped one,
+    /// and how a run ends (answered, failed, stopped, its time skipped) is
+    /// the automations' record, no event of Hide Bot's. Run as every publish
+    /// reads the automations, before their lines are laid.
     pub(in crate::runtime) fn refresh_desk_runs(&mut self) {
-        if self.automation_waking() != self.desk.threads.waking {
+        if self.automation_waking() != self.desk.threads.waking
+            || self.desk_automation_stops() != self.desk.threads.stopped_automations
+        {
             self.compose_desk_threads();
         }
     }
@@ -2972,7 +3010,7 @@ impl Runtime {
     /// operator folded, nor a card that waits or a session's call, which
     /// stand before it. The one pick its 내 차례 line, its `확인할 것`, a
     /// fold and its agent's list read.
-    fn desk_thread_held_question(
+    pub(super) fn desk_thread_held_question(
         &self,
         line: &ThreadLine,
         facts: &Facts,
@@ -3013,7 +3051,7 @@ impl Runtime {
     }
 
     /// The line of thread `line` an ask named after `item` stands as.
-    fn desk_thread_ask_line(
+    pub(super) fn desk_thread_ask_line(
         &self,
         line: &ThreadLine,
         facts: &Facts,
@@ -3021,19 +3059,14 @@ impl Runtime {
         since_unix_ms: u64,
         ask: DeskThreadAskKind,
     ) -> DeskThreadAsk {
-        let screen = matches!(ask, DeskThreadAskKind::Bot { .. })
-            .then(|| line.ask.as_ref().and_then(|own| own.screen.clone()))
+        // Its agent's own question, when the line is one: a line that only
+        // words what holds the thread up (`desk_thread_blocked_ask`) names
+        // no card of its agent's.
+        let own = matches!(ask, DeskThreadAskKind::Bot { .. })
+            .then(|| line.waiting_ask(item))
             .flatten();
-        let ask_kind = if matches!(ask, DeskThreadAskKind::Bot { .. }) {
-            AskOf::Bot
-        } else {
-            AskOf::Other
-        };
-        let asker = line
-            .ask
-            .as_ref()
+        let asker = own
             .and_then(|own| own.by.clone())
-            .filter(|_| matches!(ask_kind, AskOf::Bot))
             .or_else(|| line.lead.clone());
         DeskThreadAsk {
             id: ask_id(line.number, item),
@@ -3053,16 +3086,12 @@ impl Runtime {
                 .into_iter()
                 .map(|(_, id)| id.to_owned())
                 .collect(),
-            screen,
+            screen: own.and_then(|own| own.screen.clone()),
             more: super::talk::more_stands(line),
             device_bot: self.desk_line_device_bot(line, asker.as_deref()),
             asker,
             in_thread: line.host_here(),
-            lost: line
-                .ask
-                .as_ref()
-                .filter(|_| matches!(ask_kind, AskOf::Bot))
-                .and_then(|own| own.lost),
+            lost: own.and_then(|own| own.lost),
         }
     }
 
@@ -3110,7 +3139,9 @@ impl Runtime {
     /// session's ask or letter. A fold of one that no longer does is finished,
     /// and goes first at the cap.
     pub(super) fn desk_thread_question_stands(&self, line: &ThreadLine, item: u64) -> bool {
-        line.ask.as_ref().is_some_and(|own| own.item == item)
+        line.waiting_ask(item).is_some()
+            || line.stop_since() == Some(item)
+            || self.automation_stopped_at(line.number) == Some(item)
             || line
                 .verdict
                 .as_ref()
@@ -3128,7 +3159,9 @@ impl Runtime {
     /// first, and the boxes written in open theirs last, in the room the
     /// messages left (mission-132, `preload.rs`).
     pub(super) fn desk_dispatch(&mut self) -> bool {
-        let settled = self.desk_handing_settle() | self.desk_given_back_settle();
+        let settled = self.desk_handing_settle()
+            | self.desk_given_back_settle()
+            | self.desk_ended_runs_leave();
         if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
             return settled;
         }
@@ -3404,6 +3437,15 @@ impl Runtime {
         };
         // The agent the operator chose for it opens with this turn.
         let Some(agent) = line.runs_next().0 else {
+            return false;
+        };
+        if let Some((item, run)) = at.and_then(|at| {
+            let message = &body.queued[at];
+            Some((message.id, message.author.run()?.0.to_owned()))
+        }) {
+            self.desk_run_starts(number, item, &run);
+        }
+        let Some((line, body)) = self.desk.threads.parts(number) else {
             return false;
         };
         // What its sessions owe it is read with the operator's message, or
@@ -3898,6 +3940,7 @@ mod tests {
             last_reply_cut: false,
             seen: 0,
             run_read: 0,
+            run: None,
             verdict: None,
             ai_title: None,
             line_since_ms: None,
@@ -3906,6 +3949,7 @@ mod tests {
             paused: false,
             stopped: None,
             ask: None,
+            earlier_asks: Vec::new(),
             folded: Vec::new(),
             ends: Default::default(),
             lead: None,
@@ -4452,12 +4496,4 @@ mod tests {
             Some(75)
         );
     }
-}
-
-/// Whether an ask line is its bot's own question (`hide thread ask`), which
-/// another bot may have asked (`ThreadAsk::by`).
-#[derive(Clone, Copy)]
-enum AskOf {
-    Bot,
-    Other,
 }
