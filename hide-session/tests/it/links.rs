@@ -384,20 +384,10 @@ fn a_pull_request_a_tool_printed_is_seen_and_one_its_call_named_is_named_in_ever
 /// Windows and POSIX elsewhere. The session file is read on the machine
 /// whose agent wrote it, so the system running the test is the session's.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-)]
 fn a_recorded_call_is_read_in_the_syntax_of_the_shell_that_ran_it() {
-    // The folder as the reader joins it on this system.
-    let at = |name: &str| -> String {
-        Path::new("/work")
-            .join(name)
-            .components()
-            .collect::<PathBuf>()
-            .to_string_lossy()
-            .into_owned()
-    };
+    // A folder absolute on this system, and one in it as the reader answers it.
+    let work = if cfg!(windows) { "C:/work" } else { "/work" };
+    let at = |name: &str| format!("{work}/{name}");
     let in_app = named_five(&at("app"));
     for (tool, command, expected) in [
         ("PowerShell", r"cd .\app; gh pr view 5", in_app.clone()),
@@ -411,11 +401,11 @@ fn a_recorded_call_is_read_in_the_syntax_of_the_shell_that_ran_it() {
         (
             "Bash",
             r"Set-Location .\app; gh pr view 5",
-            named_five(&at("")),
+            named_five(work),
         ),
     ] {
         let line = serde_json::json!({
-            "type": "assistant", "sessionId": "s1", "cwd": "/work", "entrypoint": "cli",
+            "type": "assistant", "sessionId": "s1", "cwd": work, "entrypoint": "cli",
             "timestamp": "2026-10-03T01:00:20.000Z", "uuid": "call-1",
             "message": {"role": "assistant", "content": [
                 {"type": "tool_use", "id": "toolu_1", "name": tool, "input": {"command": command}}
@@ -425,7 +415,7 @@ fn a_recorded_call_is_read_in_the_syntax_of_the_shell_that_ran_it() {
         assert_eq!(named(&facts), expected, "{tool}: {command}");
     }
 
-    let arguments = serde_json::json!({"cmd": r"cd .\app; gh pr view 5", "workdir": "/work"});
+    let arguments = serde_json::json!({"cmd": r"cd .\app; gh pr view 5", "workdir": work});
     let line = serde_json::json!({
         "timestamp": "2026-10-03T01:00:20.000Z", "type": "response_item",
         "payload": {"type": "function_call", "name": "exec_command",

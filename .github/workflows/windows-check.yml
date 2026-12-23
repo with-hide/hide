@@ -114,11 +114,12 @@ jobs:
         shard: [1, 2, 3, 4, 5]
     env:
       # hide-core without the core's state driven by a stand-in engine, node
-      # and clock (`runtime::tests`, `runtime::desk`): 3,544 tests that decide
-      # the same on every system, which the Linux lane runs, and that would
-      # take as long here as everything else together. What stays of them are
-      # the modules that hold a case only Windows has: a folder in its
-      # spelling, a program it starts or ends, its time zones.
+      # and clock (`runtime::tests`, `runtime::desk`): 3,544 tests the Linux
+      # lane runs, which would take as long here as everything else together,
+      # and of which 344 failed here once, most by a fixture's path spelling
+      # (#4385). What stays of them are the modules that hold a case only
+      # Windows has: a folder in its spelling, a program it starts or ends,
+      # its time zones.
       CORE_TESTS: >-
         not test(/^runtime::(tests|desk)::/)
         | test(/^runtime::tests::(agent_end|agent_sleep|automations|beside_spawn|mission_worker_item|mission_worker_sleep|notice_table|recent_places|remote_spawn|waits|workspace_control)::/)

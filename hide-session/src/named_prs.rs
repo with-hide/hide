@@ -493,6 +493,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The folder of a project and its neighbours, absolute on this system.
+    const WORK: &str = if cfg!(windows) { "C:/work" } else { "/work" };
+
+    fn work(name: &str) -> String {
+        format!("{WORK}/{name}")
+    }
+
     // The cases below are POSIX shell calls; the PowerShell ones name their
     // syntax.
     fn tool_call(input: &Value, folder: Option<&str>) -> Vec<NamedPr> {
@@ -512,16 +519,12 @@ mod tests {
     /// move the folder, and an argv that runs PowerShell hands it a
     /// PowerShell script.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-    )]
     fn a_powershell_call_is_read_in_its_own_syntax() {
-        let powershell = |input: Value| super::tool_call(&input, Some("/work"), Syntax::PowerShell);
+        let powershell = |input: Value| super::tool_call(&input, Some(WORK), Syntax::PowerShell);
         let in_app = vec![NamedPr {
             repository: None,
             number: 5,
-            folder: Some("/work/app".into()),
+            folder: Some(work("app")),
             host: None,
         }];
         for command in [
@@ -540,7 +543,7 @@ gh pr view 5",
         assert_eq!(
             tool_call(
                 &json!({"command": ["powershell.exe", "-Command", r"cd .\app; gh pr view 5"]}),
-                Some("/work")
+                Some(WORK)
             ),
             in_app
         );
@@ -751,29 +754,28 @@ gh pr view 5",
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-    )]
     fn a_number_alone_belongs_to_the_folder_the_call_ran_in() {
         assert_eq!(
-            shell_call("cd ../app-review && gh pr view 5"),
+            tool_call(
+                &json!({"command": "cd ../app-review && gh pr view 5"}),
+                Some(&work("app"))
+            ),
             vec![NamedPr {
                 repository: None,
                 number: 5,
-                folder: Some("/work/app-review".into()),
+                folder: Some(work("app-review")),
                 host: None,
             }]
         );
         assert_eq!(
             tool_call(
-                &json!({"cmd": "gh pr diff 5", "workdir": "/work/other"}),
-                Some("/work/app")
+                &json!({"cmd": "gh pr diff 5", "workdir": work("other")}),
+                Some(&work("app"))
             ),
             vec![NamedPr {
                 repository: None,
                 number: 5,
-                folder: Some("/work/other".into()),
+                folder: Some(work("other")),
                 host: None,
             }]
         );

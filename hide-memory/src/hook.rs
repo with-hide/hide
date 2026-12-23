@@ -1334,8 +1334,9 @@ mod tests {
         let _lock = hold_store(&path);
         let (elapsed, clock) = invocation_clock();
         // Each question from the waiting reader moves the clock 10 ms, so the
-        // budget ends after ten waits whatever the machine's speed. The lock
-        // is never let go: a reader that outlasts its budget waits for ever.
+        // budget ends after ten waits, or sooner on a machine so slow that the
+        // hook's own 100 ms pass first. The lock is never let go: a reader
+        // that outlasts both waits for ever.
         let expired = move || {
             elapsed.fetch_add(10, Ordering::SeqCst);
             clock()

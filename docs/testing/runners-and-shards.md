@@ -91,10 +91,10 @@ The lane now names only what it leaves out:
 | Left out on Windows | Why |
 | --- | --- |
 | `hide-platform`, `hide-vt`, `hide-holder`, `hide-holder-protocol`, `hide-relay`, `hide-relay-protocol` | A Windows lane of their own runs each whole, with what it needs prepared (`os contract`, `vt`, `relay-protocol`) |
-| hide-core's `runtime::tests` and `runtime::desk`, but for the eleven modules `CORE_TESTS` keeps | The core's state driven by a stand-in engine, node and clock, which decides the same on every system; the Rust lane runs them, and here they would take as long as everything else together. The kept modules hold a case only Windows has: a folder in its spelling, a program it starts or ends, its time zones |
+| hide-core's `runtime::tests` and `runtime::desk`, but for the eleven modules `CORE_TESTS` keeps | Time: they would take as long here as everything else together. They drive the core's state with a stand-in engine, node and clock, and the Rust lane runs them. They do not all pass here: 344 of 3,544 failed in the one Windows run of them (51193920648), 163 because their fixture spells a path with `\`, reads `HOME` or starts `/bin/sleep`, and 181 that nobody has read yet (#4385). The kept modules hold a case only Windows has: a folder in its spelling, a program it starts or ends, its time zones |
 | A test marked `#[cfg_attr(windows, ignore = "...")]` | Its own reason, beside it ([rust-tests.md](rust-tests.md#writing-a-rust-test)) |
 
-A test for a Windows case in the core's state goes in a kept module, or its module is added to `CORE_TESTS`.
+A test for a Windows case in the core's state goes in a kept module, or its module is added to `CORE_TESTS` once its tests pass on Windows, which `gh workflow run repeat.yml --ref <branch> -f runner=windows -f rust='hide-core:lib:runtime::tests::<module>'` shows.
 The lane is still one `windows-check` lane to the plan and to `verify`, which waits on the call: a called workflow fails when one of its jobs fails or is cancelled, and no job of this one has a condition that could skip it.
 `WindowsOnPullRequests` and `RustChange` in `scripts/tests/test_ci_plan.py` check the rule with the paths of real merged pull requests, the item reader with items cut from the files whose Windows code most often met a pull request, and the legs `pr.yml` passes.
 
