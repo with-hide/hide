@@ -2162,9 +2162,85 @@ fn local_hook_diagnosis_and_merged_installs_have_one_ordered_owner() {
     drop(pump);
     assert!(
         calls.try_recv().is_err(),
-        "no duplicate install or off-screen refresh remains"
+        "no duplicate install remains, and the next read is a minute away"
     );
     assert_eq!(shared.lock().unwrap().hook_diagnosis.as_ref(), Some(&after));
+}
+
+/// with-hide/hide#3484: Codex's `--version` answered too late at launch, and
+/// this machine's version stayed unknown until a window showed Settings, so
+/// no composer of its was checked and a letter held on a possible draft was
+/// never released. The read is made again with no window, and the version it
+/// then finds is the one the doorbell reads composers by.
+#[test]
+fn a_version_the_launch_read_missed_is_read_again_without_a_window() {
+    let shared = device_runtime(None, None);
+    let (requests, calls) = std::sync::mpsc::channel();
+    let pump = crate::kit::KitPump::spawn_refreshing(
+        shared.weak(),
+        crate::handle::ChangeNotifier::noop(),
+        Arc::new(HeldKitHost(requests)),
+        shared.lock().unwrap().node.clone(),
+        Duration::from_millis(1),
+    )
+    .unwrap();
+    let known = super::agent_connection::diagnosis(
+        super::agent_connection::installed(),
+        super::agent_connection::installed(),
+    );
+    let mut missed = known.clone();
+    missed.runtimes[1].memory_compatibility =
+        hide_agent_hooks::MemoryCompatibility::UpdateRequired {
+            installed_version: None,
+            minimum_version: "0.1.0".to_owned(),
+        };
+    for answer in [&missed, &known] {
+        let (call, reply) = calls.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(call, Call::HookDiagnosis));
+        reply
+            .send(Ok(serde_json::to_value(answer).unwrap()))
+            .unwrap();
+        wait(&shared, "the hook diagnosis", |runtime| {
+            runtime.hook_diagnosis.as_ref() == Some(answer)
+        });
+        assert!(!shared.lock().unwrap().settings_observed());
+    }
+    drop(calls);
+    drop(pump);
+}
+
+/// The same miss is in the log, named by machine and agent, once for as long
+/// as it lasts: a held letter's cause was found only by elimination before.
+#[test]
+fn a_hooked_agent_whose_version_was_not_read_is_logged_until_it_is() {
+    let mut runtime = runtime();
+    let known = super::agent_connection::diagnosis(
+        super::agent_connection::installed(),
+        super::agent_connection::installed(),
+    );
+    let mut missed = known.clone();
+    missed.runtimes[1].memory_compatibility =
+        hide_agent_hooks::MemoryCompatibility::UpdateRequired {
+            installed_version: None,
+            minimum_version: "0.1.0".to_owned(),
+        };
+    let node = runtime.node.clone();
+    let mut logged = |diagnosis: &hide_agent_hooks::Diagnosis| {
+        let (_, records) = crate::diagnostics::capture(|| {
+            runtime.ingest_hook_diagnosis(diagnosis.clone());
+        });
+        records
+            .into_iter()
+            .filter(|record| record["kind"] == "version.unread")
+            .map(|record| (record["node"].clone(), record["agent"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        logged(&missed),
+        [(serde_json::json!(node.as_str()), serde_json::json!("codex"))]
+    );
+    assert_eq!(logged(&missed), [], "once for one answer");
+    assert_eq!(logged(&known), []);
 }
 
 #[test]
