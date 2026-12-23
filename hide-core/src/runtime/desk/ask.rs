@@ -280,7 +280,7 @@ impl Runtime {
                 turn.thread == room
                     && turn.message.is_none()
                     && turn.delivered.is_empty()
-                    && !turn.read.results_asking
+                    && !turn.kept.read.results_asking
             })
     }
 
