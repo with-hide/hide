@@ -175,8 +175,9 @@ impl Desk {
     }
 
     /// A session thread `thread` started stops on an approval at `at`, which
-    /// wakes the thread; the question's id.
-    fn session_asks(&mut self, thread: u64, at: u64) -> String {
+    /// wakes the thread, or on a step only a person does (`human`), which
+    /// stands at once; the question's id.
+    fn session_asks(&mut self, thread: u64, at: u64, human: bool) -> String {
         let mut row = crate::sidebar::project_agents(
             serde_json::from_value(json!({"agents": [{
                 "pane_id": SESSION_PANE, "agent": "claude", "agent_status": "idle",
@@ -192,6 +193,16 @@ impl Desk {
         row.demand = "approval".into();
         row.blocked = true;
         row.detail = Some("Run the release?".into());
+        row.human_turn = human.then(|| crate::model::HumanTurnLead {
+            id: "h1".into(),
+            kind: crate::coordination::human_turn::HumanKind::Auth,
+            place: "github.com/login".into(),
+            pane_id: SESSION_PANE.into(),
+            title: "release".into(),
+            device_id: None,
+            since_unix_ms: Some(at),
+            own: true,
+        });
         self.runtime.snapshot.navigator.agents = vec![row];
         self.runtime.desk_note_session_asks();
         format!("desk:{thread}:{at}")
@@ -1228,14 +1239,15 @@ fn a_sessions_question_put_away_keeps_back_no_later_result() {
     for during in [false, true] {
         let mut desk = Desk::new();
         let (job, _) = desk.thread("release it");
-        desk.end(&job, TurnOutcome::Done);
-        let id = desk.session_asks(job.thread, 7);
-        let (woke, _) = desk.next();
-        assert_eq!(woke.thread, job.thread);
         if during {
+            let id = desk.session_asks(job.thread, 7, true);
             desk.fold(&id, "dismissed");
-            desk.end(&woke, TurnOutcome::Done);
+            desk.end(&job, TurnOutcome::Done);
         } else {
+            desk.end(&job, TurnOutcome::Done);
+            let id = desk.session_asks(job.thread, 7, false);
+            let (woke, _) = desk.next();
+            assert_eq!(woke.thread, job.thread);
             desk.end(&woke, TurnOutcome::Done);
             desk.fold(&id, "dismissed");
         }
