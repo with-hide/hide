@@ -221,6 +221,7 @@ fn spawn(parent: Option<&str>, beside: bool) -> Command {
             task: None,
             brief: None,
             beside,
+            group: None,
             profile: None,
         },
     }

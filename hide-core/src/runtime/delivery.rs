@@ -5962,6 +5962,7 @@ pub(crate) mod tests {
                     task: None,
                     brief: Some("write to your parent first".into()),
                     beside: false,
+                    group: None,
                     profile: None,
                 },
             };

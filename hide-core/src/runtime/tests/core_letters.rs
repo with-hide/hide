@@ -1750,6 +1750,7 @@ fn non_thread_code_owned_callers_and_parentless_thread_spawns_stay_refused_acros
             task: None,
             brief: None,
             beside: false,
+            group: None,
             profile: None,
         },
     };

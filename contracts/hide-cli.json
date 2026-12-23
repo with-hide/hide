@@ -7115,6 +7115,18 @@
                     "value": null
                 },
                 {
+                    "conflicts": [
+                        "--beside",
+                        "--parent"
+                    ],
+                    "name": "--group",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
                     "name": "--name",
                     "required": true,
                     "requires": [],
@@ -7306,6 +7318,9 @@
                 "beside_tab_busy",
                 "beside_with_parent",
                 "beside_pane_unavailable",
+                "group_with_beside",
+                "group_with_parent",
+                "invalid_group_name",
                 "plan_missing",
                 "plan_node_unknown",
                 "plan_node_finished",
@@ -15644,7 +15659,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:0ff919b748f9f525e8a1240f102e04f7fd17afd0bafe68363b3f65f9c7afbea4",
+    "digest": "sha256:b69b8e56dd24b36f0a7784410786c777f7335ad5c2b835f3fb05b1dceb154cac",
     "envelopes": {
         "access": {
             "answer": "value",
