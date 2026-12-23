@@ -1382,6 +1382,7 @@ describe("a bot's lasting conversation", () => {
       await leave();
       const gone = holdReads();
       await back();
+      expect(words(SIDE), "it stands until its read answers").toContain("처음 10초");
       await gone({ ok: false, code: "thread_not_found" });
       expect(find(SIDE)).toBeNull();
     });
