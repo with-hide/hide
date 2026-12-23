@@ -80,6 +80,10 @@ const READ_LINES_CAP: u32 = u16::MAX as u32;
 /// scroll against.
 const READ_SOURCES: [&str; 3] = ["recent", "recent_unwrapped", "visible"];
 
+/// The longest a wake waits for the session that names its agent to be
+/// written, as the core's stop waits for its last write.
+const WAKE_SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The refusal code of a read from a source this engine does not hold.
 const UNKNOWN_SOURCE: &str = "unknown_read_source";
 
@@ -923,7 +927,9 @@ impl OwnEngine<'_> {
     /// An unanswered write may already have reached the program.
     /// `wakes` types the line as the sleep of the pane's agent does
     /// ([`OwnEngine::type_sleep_input`]): a wake's start into a pane whose
-    /// agent is asleep.
+    /// agent is asleep. The core drops the sleep's record once the agent
+    /// shows, so the saved session names the agent before the line is typed:
+    /// a daemon that dies in between finds it in one of the two.
     fn type_agent_start(
         &self,
         pane: &str,
@@ -948,6 +954,9 @@ impl OwnEngine<'_> {
         };
         self.give_rules(pane);
         self.changed();
+        if wakes {
+            self.save_now(WAKE_SAVE_WAIT);
+        }
         let line = PaneInput::Bytes(format!("{line}\r").into_bytes());
         let result = if wakes {
             self.type_sleep_input(pane, line)
@@ -5706,6 +5715,52 @@ mod tests {
             2,
             "ordinary input is not the sleep's"
         );
+    }
+
+    /// A wake's agent is in the saved session before its start line reaches
+    /// the pane, since the core forgets the sleep once the agent shows.
+    #[test]
+    fn a_wakes_agent_is_saved_before_its_start_is_typed() {
+        let root = tempfile::tempdir().unwrap();
+        let place = place(root.path());
+        std::fs::create_dir_all(home(&place)).unwrap();
+        let holders = Arc::new(Holders::default());
+        holders.idle_shell(41, "zsh");
+        let engine =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        holders.hand(HolderRecovery::default());
+        let (_, _, pane) = engine
+            .create_workspace(WAIT, &wire(&home(&place)), "w", true, Env::new())
+            .unwrap();
+        let wake = engine
+            .prepare_start(AgentLaunch {
+                wakes: true,
+                ..launch(&pane, "worker", "claude", &[])
+            })
+            .unwrap();
+        let (typing, finish) = holders.hold_input();
+        std::thread::scope(|scope| {
+            scope.spawn(|| engine.start_agent(WAIT, &wake).unwrap());
+            typing.recv_timeout(Duration::from_secs(10)).unwrap();
+            let saved = restore::read(
+                &hide_kit::layout::engine_session_in(&place.engine_dir),
+                &hide_kit::layout::engine_backups_in(&place.engine_dir),
+            );
+            finish.send(Ok(())).unwrap();
+            let agent = saved
+                .unwrap()
+                .to_saved()
+                .workspaces
+                .into_iter()
+                .flat_map(|workspace| workspace.tabs)
+                .flat_map(|tab| tab.panes)
+                .find(|saved| saved.id == pane)
+                .and_then(|saved| saved.agent);
+            assert_eq!(
+                agent.and_then(|agent| agent.name).as_deref(),
+                Some("worker")
+            );
+        });
     }
 
     /// D-19, B17, B18: a start types its definition's line into the idle
