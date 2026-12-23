@@ -1580,7 +1580,7 @@ fn launched_input_reaches_the_program_in(shell: std::ffi::OsString) {
     let codex = bin.path().join("codex");
     std::fs::write(
         &codex,
-        "#!/bin/sh\nprintf '%s' \"$HOME\" > \"$HIDE_TEST_ARGV.home\"\nfor word in \"$@\"; do printf '%s\\0' \"$word\"; done > \"$HIDE_TEST_ARGV\"\n",
+        "#!/bin/sh\nprintf '%s' \"$HOME\" > \"$HIDE_TEST_ARGV.home\"\nfor word in \"$@\"; do printf '%s\\0' \"$word\"; done > \"$HIDE_TEST_ARGV.part\"\nmv \"$HIDE_TEST_ARGV.part\" \"$HIDE_TEST_ARGV\"\n",
     )
     .unwrap();
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1595,16 +1595,6 @@ fn launched_input_reaches_the_program_in(shell: std::ffi::OsString) {
         .create_workspace(WAIT, &built.folder, "c-locale", false, env)
         .expect("a workspace is made");
     prompted(engine, &pane);
-    until_within_showing(
-        &format!("{named} alone holds its terminal"),
-        SHELL_START_WITHIN,
-        || {
-            engine
-                .pane_processes(WAIT, &pane)
-                .is_ok_and(|processes| processes.shell_holds_terminal())
-        },
-        || format!("{:?}", engine.pane_processes(WAIT, &pane)),
-    );
     let input = "한글 첫 지시입니다: '따옴표' \"큰따옴표\" $HOME `tick`\n둘째 줄 -x";
     let form = hide_node_link::protocol::StartForm::Direct {
         program: codex.to_str().unwrap().to_owned(),
@@ -1626,9 +1616,21 @@ fn launched_input_reaches_the_program_in(shell: std::ffi::OsString) {
             prompt,
         })
         .expect("the start is prepared");
-    engine
-        .start_agent(WAIT, &start)
-        .unwrap_or_else(|error| panic!("{named} takes the start: {error:?}"));
+    // Asked again while the engine refuses the shell as busy, as every start
+    // into a shell is (`agent_start::start_within`): a program the shell's own
+    // startup or prompt runs holds the terminal for a moment
+    // (with-hide/hide#3758).
+    until_within(
+        &format!("{named} takes the start"),
+        SHELL_START_WITHIN,
+        || match engine.start_agent(WAIT, &start) {
+            Ok(_) => true,
+            Err(EngineError::Refused { code, .. }) if code == crate::agent_start::PANE_BUSY => {
+                false
+            }
+            Err(error) => panic!("{named} takes the start: {error:?}"),
+        },
+    );
     // Well inside the harness's own bound, so a shell that never runs the
     // start is named, with what its pane shows.
     until_within_showing(

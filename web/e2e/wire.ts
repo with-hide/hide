@@ -6,6 +6,7 @@ import { expect, type Locator, type Page, type WebSocket } from "@playwright/tes
 import path from "node:path";
 import { chord } from "./chords";
 import { dumpOnFailure, keepFailedRequests, pageSide } from "./failure-dump";
+import { failOnPolicyRefusal } from "./page-policy";
 import { animationsFinished } from "./wait";
 
 /** What the English shell names the core's own machine on the system the fixture runs on (`systemMachineKey` in `web/src/screenMachine.ts`). */
@@ -24,6 +25,7 @@ export function countSent(page: Page, last: Map<string, Record<string, unknown>>
   const trace = process.env.HIDE_E2E_TRACE ? (line: string) => console.log(`[${Date.now()}] ${line}`) : null;
   page.on("pageerror", (error) => console.log(`[pageerror] ${error.message}`));
   keepFailedRequests(page);
+  failOnPolicyRefusal(page);
   page.on("websocket", (ws: WebSocket) => {
     ws.on("socketerror", (error) => console.log(`[ws error] ${error}`));
     ws.on("close", () => trace?.("ws closed"));
@@ -66,6 +68,7 @@ export function countSent(page: Page, last: Map<string, Record<string, unknown>>
  * shows a Workspace is left where it is.
  */
 export async function enterWorkspace(page: Page, project?: string): Promise<void> {
+  failOnPolicyRefusal(page);
   const main = page.locator("[data-main-screen]");
   const workspace = page.locator("[data-workspace-screen]");
   await dumpOnFailure("shell start", () => pageSide(page), () => expect(main.or(workspace)).toBeVisible({ timeout: 20_000 }));

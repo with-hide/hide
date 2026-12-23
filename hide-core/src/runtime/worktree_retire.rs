@@ -339,6 +339,10 @@ mod tests {
     /// removed with them and its branch kept; changes, an agent or a running
     /// program keep it and every pane in it, and each says why.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the stand-in node answers only how a Unix node ends an agent"
+    )]
     fn a_worktree_is_removed_only_when_clean_and_nothing_runs_in_it() {
         type Case = (Outcome, fn(&mut Repository));
         let cases: [Case; 4] = [

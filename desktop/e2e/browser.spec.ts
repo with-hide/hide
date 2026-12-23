@@ -272,9 +272,10 @@ async function displayIdOf(page: Page, text: string): Promise<string> {
 }
 
 // The native child-view lifetime is shared; the pane CLI uses cmd on Windows
-// and a POSIX shell elsewhere, through the same portable fixture boundary.
+// and a POSIX shell elsewhere, through the same portable fixture boundary, so
+// one width of it runs there; what the narrow one adds is the web shell's.
 for (const width of [1500, 720]) {
-test(`browser: a page an agent the operator is not watching opens loads on no desk, takes page commands and comes onto a desk as the same page (${width}px)`, { tag: "@platform" }, async () => {
+test(`browser: a page an agent the operator is not watching opens loads on no desk, takes page commands and comes onto a desk as the same page (${width}px)`, width === 1500 ? { tag: "@platform" } : {}, async () => {
   // PRD lane-desk-pair-view B1, B32, D-37: a background open lands on no
   // desk, still loads and takes every hide browser command; B10, D-20: put
   // on a desk it is the page that loaded, never a second one.
@@ -841,6 +842,8 @@ test("browser: a sign-in popup keeps its opener, belongs to its page, and a link
   // features it is a tab: another browser display, not a popup, and it opens
   // beside the page that asked, which stays in view.
   await inPage(signin, `document.body.insertAdjacentHTML("afterbegin", '<a href="${origin}/c.html" style="position:fixed;left:0;top:0;width:160px;height:60px;display:block">Page C</a>')`);
+  // The page was just loaded again, and Chromium drops the pointer's input on a page that has presented no frame yet.
+  await inPage(signin, "new Promise((presented) => requestAnimationFrame(() => requestAnimationFrame(() => presented(true))))");
   await app.evaluate(({ BrowserWindow }, target) => {
     const main = BrowserWindow.getAllWindows().find((window) => window.getParentWindow() === null)!;
     const child = main.contentView.children.find((view) => (view as { webContents?: Electron.WebContents }).webContents?.getURL() === target) as unknown as { webContents: Electron.WebContents };
@@ -866,7 +869,7 @@ test("browser: a sign-in popup keeps its opener, belongs to its page, and a link
   expect((await probe()).asked).toHaveLength(3);
 });
 
-test("browser: Open in default browser hands a web page's address to the system once, and a file page offers none", { tag: "@platform" }, async () => {
+test("browser: Open in default browser hands a web page's address to the system once, and a file page offers none", async () => {
   // An HTML file outside every checkout, built as outside-files.spec.ts builds its own, opens as a page of the window's grant.
   const local = path.join(fs.realpathSync.native(run.root), "local.html");
   fs.writeFileSync(local, '<!doctype html><meta charset="utf-8"><title>Local page</title><h1>Local</h1>');
@@ -1432,9 +1435,10 @@ function storedLaneWidth(field: "document_width" | "panel_width" = "document_wid
   return views.workspaces.find((entry) => entry.path.endsWith(`${path.sep}fixture`) || entry.path.endsWith("/fixture"))?.[field];
 }
 
-// @platform: the page view is placed in native window coordinates, which a
-// Windows or Linux display scale and the shell's fitted zoom change.
-test("page width: a page opened into the lane widens it to 900 beside Agent Views' 480, and a width the operator narrows it to stays", { tag: "@platform" }, async () => {
+// No `@platform` here or on the two width and size tests below: their numbers
+// are the web shell's layout, which the runners of every system draw at one
+// scale (with-hide/hide#3803, #3972).
+test("page width: a page opened into the lane widens it to 900 beside Agent Views' 480, and a width the operator narrows it to stays", async () => {
   ({ app } = await launchShell(run.env));
   const page = await shellPage(app);
   await enterWorkspace(page, "fixture");
@@ -1496,9 +1500,7 @@ test("page width: a page opened into the lane widens it to 900 beside Agent View
   await expect.poll(() => storedLaneWidth()).toBe(804);
 });
 
-// @platform: the room left beside Agent Views comes from the body the host
-// measures, which each system's window frame and display scale change.
-test("page width: widening leaves Agent Views 480, never narrows, and leaves an expanded lane alone", { tag: "@platform" }, async () => {
+test("page width: widening leaves Agent Views 480, never narrows, and leaves an expanded lane alone", async () => {
   ({ app } = await launchShell(run.env));
   const page = await shellPage(app);
   // Every frame from a fresh connection is counted.
@@ -1613,9 +1615,7 @@ test("page zoom: a zoomed page shows its zoom in the address field, steps in the
   await expect(badge).toHaveCount(0);
 });
 
-// @platform: the host emulates the device viewport in each system's
-// renderer, and the scale it fits a wide size by depends on the display.
-test("device size: a page lays out at 390, 768 and 1280 CSS pixels at any zoom, keeps it across a navigation and fits again", { tag: "@platform" }, async () => {
+test("device size: a page lays out at 390, 768 and 1280 CSS pixels at any zoom, keeps it across a navigation and fits again", async () => {
   ({ app } = await launchShell(run.env));
   await fitWindow(app, WINDOW);
   const page = await shellPage(app);

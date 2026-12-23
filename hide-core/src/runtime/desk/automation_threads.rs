@@ -552,8 +552,13 @@ impl Runtime {
     /// whether it asks to be called again: only one of the call's own two
     /// answers is Hide's; any other words go to the thread's agent as a
     /// reply does.
-    pub(super) fn desk_call_answer(&self, thread: u64, text: &str) -> Option<(String, bool)> {
-        let ask = self.desk.threads.line(thread)?.open_ask()?;
+    pub(super) fn desk_call_answer(
+        &self,
+        thread: u64,
+        card: u64,
+        text: &str,
+    ) -> Option<(String, bool)> {
+        let ask = self.desk.threads.line(thread)?.waiting_ask(card)?;
         let automation = ask.call.clone()?;
         let at = ask.choices.iter().position(|choice| choice == text)?;
         Some((automation, at == 1))

@@ -3647,6 +3647,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_ask_fold", payload: { id, status } });
     },
 
+    /** `확인할 것` over bot `bot`'s main box folded to its head line or unfolded, kept per bot by the core. */
+    deskChecksFold(bot: string, folded: boolean) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { checks_fold: { bot, folded } } });
+    },
+
     /** One of the agent's own options on an approval card (D-92), by its id, or null for `거절…` on a card that offers no rejecting option; a refusal's line goes to Desk with it, a blank one is a plain refusal. */
     deskApproval(thread: number, id: number, option: string | null, text?: string) {
       dispatch({ schema_version: 2, kind: "desk_approval", payload: text ? { thread, id, option, text } : { thread, id, option } });

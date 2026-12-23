@@ -453,7 +453,9 @@ jobs:
           HIDE_E2E_UPDATE_APP: ${{ steps.installed.outputs.app }}/hide
           HIDE_E2E_UPDATE_FEED: ${{ runner.temp }}/update-next
           HIDE_E2E_UPDATE_VERSION: 0.0.2
-        run: bash scripts/package-e2e.sh update packaged-update.spec.ts
+        run: |
+          sudo "$(command -v node)" desktop/scripts/open-inspector.mjs "$HIDE_E2E_UPDATE_APP"
+          bash scripts/package-e2e.sh update packaged-update.spec.ts
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
         # Flaky tests); the App's token reads this run and files them. A run
@@ -584,7 +586,9 @@ jobs:
         timeout-minutes: 20
         env:
           HIDE_E2E_PACKAGED_APP: ${{ steps.installed.outputs.app }}/hide.exe
-        run: bash scripts/package-e2e.sh window packaged-window.spec.ts status-page.spec.ts
+        run: |
+          node desktop/scripts/open-inspector.mjs "$HIDE_E2E_PACKAGED_APP"
+          bash scripts/package-e2e.sh window packaged-window.spec.ts status-page.spec.ts
       - name: Build two release versions of the same app for the update test
         # N is installed, N+1 is served from a local feed (PRD auto-update
         # D-29); both are the package above with another version, so the
@@ -610,6 +614,7 @@ jobs:
           HIDE_E2E_UPDATE_VERSION: 0.0.2
         run: |
           MSYS_NO_PATHCONV=1 "$RUNNER_TEMP/update-n/hide-v0.0.1-windows-x64-setup.exe" /S
+          node desktop/scripts/open-inspector.mjs "$HIDE_E2E_UPDATE_APP"
           bash scripts/package-e2e.sh update packaged-update.spec.ts
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
@@ -868,7 +873,9 @@ jobs:
         env:
           HIDE_E2E_APP: ${{ steps.bundle.outputs.app }}
           HIDE_E2E_PACKAGED_APP: ${{ steps.bundle.outputs.app }}/Contents/MacOS/hide
-        run: bash scripts/package-e2e.sh macos local-kit.spec.ts server-picker.spec.ts status-page.spec.ts --project background
+        run: |
+          node desktop/scripts/open-inspector.mjs "$HIDE_E2E_APP"
+          bash scripts/package-e2e.sh macos local-kit.spec.ts server-picker.spec.ts status-page.spec.ts --project background
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
         # Flaky tests); the App's token reads this run and files them. A run

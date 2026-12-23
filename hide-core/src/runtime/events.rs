@@ -2933,7 +2933,17 @@ impl Runtime {
                 if attached {
                     self.session_thread_screen_attached();
                 }
-                false
+                // The window opens on an empty Hide while the state it lost
+                // is still there to put back.
+                let told = payload.attached && std::mem::take(&mut self.state_set_aside);
+                if told {
+                    self.set_error(
+                        "ui_state.set_aside",
+                        "The saved state was set aside; ui_state.unread names where",
+                        false,
+                    );
+                }
+                told
             }
             Event::GuestPanes(payload) => {
                 // A tap can read the flag before resume ends and collect a

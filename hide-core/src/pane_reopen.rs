@@ -284,6 +284,7 @@ mod tests {
     /// does the start run, resuming the same conversation; Codex goes
     /// first with `--no-daemon`.
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture starts /bin/sleep")]
     fn the_agent_ends_and_then_starts_again_with_its_own_conversation() {
         for (kind, daemon, resume_prefix) in [
             ("claude", CodexDaemon::Unknown, vec!["--resume"]),
@@ -365,6 +366,7 @@ mod tests {
     /// A start the engine refuses after the end is reported as one, with the engine's
     /// words kept for the log.
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture starts /bin/sleep")]
     fn a_refused_start_is_a_start_refused_with_the_engine_s_words_in_the_detail() {
         let mut child =
             process::OwnedChild::spawn(Command::new("/bin/sleep").arg("60")).expect("sleep starts");
@@ -429,6 +431,7 @@ mod tests {
     /// are refused as `agent_name_taken`; the reopen waits that out instead
     /// of leaving the pane on its shell.
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture starts /bin/sleep")]
     fn a_name_the_engine_has_not_released_yet_is_waited_out_and_the_session_starts() {
         let mut child =
             process::OwnedChild::spawn(Command::new("/bin/sleep").arg("60")).expect("sleep starts");

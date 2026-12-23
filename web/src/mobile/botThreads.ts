@@ -12,13 +12,13 @@ import { sameParts, takenParts, type SentParts } from "../sentParts";
 import { translate } from "../i18n/translator";
 import { keepAnswered } from "../answeredHere";
 import { answeredElsewhere } from "../components/desk/post-menu";
-import { answeredThread } from "../deskQuote";
+import { answeredThread, type DeskQuote } from "../deskQuote";
 import { startBox, stoppedBox, withStopped, type BotPick, type DeskDraft, type ThreadStart } from "../deskBoxes";
 import { outgoing } from "../deskComposer";
 import type { TalkMoreAnswer } from "../components/desk/bot-talk";
 import { keepThreadWindow } from "../threadHistory";
 import type { DeskAgentId } from "../snapshot";
-import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, PhoneThreadStopped, ServerFrame } from "./protocol";
+import type { FoundItems, BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, PhoneThreadStopped, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
 import { keepWords } from "./keptBoxes";
 import { heldRow, joinedDraft, patch, setBotDraft, startSent, threadLeft, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
@@ -62,12 +62,13 @@ type Waiting =
   | { kind: "list"; bot: string; rowsRev: number | null }
   | RoomRefresh
   | { kind: "threads"; settle: (page: PhoneThreadsPage | null) => void }
+  | { kind: "find"; thread: number; term: string }
   | { kind: "send"; from: BotBox; box: string; sent: Unanswered; unanswered: string }
   /** `새 주제로 시작`, which the core settles once however often it is pressed: its divider comes back with the page. */
   | { kind: "topic" }
   /** `지금 전달`: the thread's page says what became of the message. */
   | { kind: "deliver" }
-  /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4): whether the core took it. */
+  /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4), or `다시 시도` on a thread that stopped: whether the core took it. */
   | { kind: "more"; settle: (answer: TalkMoreAnswer) => void }
   /** ■ on a thread's turn, with the row it had then: a thread that leaves takes its row with it. */
   | { kind: "stop"; thread: number; row: PhoneThreadRow | null }
@@ -200,6 +201,19 @@ export function readThreads(threads: Extract<BotThreadCall, { threads: unknown }
   });
 }
 
+/** The find bar over thread `thread`: a term not searched yet, or one that found nothing, is searched by the computer; else the next older hit (`1`) or newer (`-1`) is shown, round from either end. */
+export function findInThread(thread: number, term: string, by: -1 | 1): void {
+  const held = usePhone.getState().botFind;
+  const find = held?.thread === thread && held.section.term === term ? held : null;
+  if (find?.section.searching) return;
+  if (find && find.hits.length > 0) {
+    const index = ((find.section.index - 1 + by + find.hits.length) % find.hits.length) + 1;
+    return patch({ botFind: { ...find, press: find.press + 1, section: { ...find.section, index } } });
+  }
+  if (!call(requestId(), { find: { thread, term } }, { kind: "find", thread, term })) return;
+  patch({ botFind: { thread, hits: [], press: held?.press ?? 0, section: { generation: 0, term, index: 0, total: 0, truncated: false, searching: true } } });
+}
+
 /** Only list replies update the room's cached rows, independently of the thread page. */
 export function refreshRoomRows(bot: string, rev: number): void {
   const older = usePhone.getState().botRoomOlder;
@@ -229,6 +243,11 @@ export function sendCall(box: BotBox, text: string, intent: string | null, stage
     case "answer":
       return { send: { thread: box.thread, text, ask: box.ask, way: box.way } };
   }
+}
+
+/** `sent` naming the card its box's question has, so of several standing over the box its words answer that one alone. */
+function answering(sent: BotThreadCall, quote: DeskQuote | undefined): BotThreadCall {
+  return quote?.card !== undefined && "send" in sent ? { send: { ...sent.send, ask: quote.card, way: "direct" } } : sent;
 }
 
 /** Whether `text` from `box`, with `files` files, fits one message hided reads (`MAX_FRAME_BYTES`). */
@@ -276,7 +295,8 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
   const to = state.botTalks ? pickedBots(press.draft?.bots, press.text) : [];
   // An answer to another thread's question goes to that thread, from whichever box it was written in.
   const answers = spoken ? null : answeredThread(draft?.quote);
-  const sent = call(id, sendCall(answers === null ? box : { kind: "reply", thread: answers }, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), { kind: "send", from: box, box: key, sent: press, unanswered: kept });
+  const send = answering(sendCall(answers === null ? box : { kind: "reply", thread: answers }, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), spoken ? undefined : draft?.quote);
+  const sent = call(id, send, { kind: "send", from: box, box: key, sent: press, unanswered: kept });
   patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return sent;
 }
@@ -392,6 +412,13 @@ export function startTopic(bot: string): boolean {
 /** `지금 전달` on waiting message `id` of thread `thread`, the desktop's own `deliver` (with-hide/hide issue 4185); refused, it waits as it did. */
 export function deliverFromPhone(thread: number, id: number): boolean {
   return call(requestId(), { deliver: { thread, id } }, { kind: "deliver" });
+}
+
+/** `다시 시도` on thread `thread`, stopped since `since` (`확인할 것`): the core sends its last message again, once however often it is pressed. */
+export function retryFromPhone(thread: number, since: number): Promise<TalkMoreAnswer> {
+  return new Promise((settle) => {
+    if (!call(requestId(), { retry: { thread, since } }, { kind: "more", settle })) settle({ ok: false, code: "offline" });
+  });
 }
 
 /**
@@ -541,6 +568,13 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       } });
       return;
     }
+    case "find": {
+      const find = state.botFind;
+      if (find?.thread !== pending.thread || find.section.term !== pending.term) return;
+      const { hits, truncated, unavailable } = frame.ok ? (frame.value as FoundItems) : { hits: [], truncated: false, unavailable: "unavailable" as const };
+      patch({ botFind: { ...find, hits, press: find.press + 1, section: { ...find.section, index: Math.min(hits.length, 1), total: hits.length, truncated, searching: false, ...(unavailable ? { unavailable_reason: unavailable } : {}) } } });
+      return;
+    }
     case "threads":
       return pending.settle(frame.ok ? (frame.value as PhoneThreadsPage) : null);
     case "list": {
@@ -685,6 +719,8 @@ export function refuseWaitingBotCalls(): void {
   const still = (page: BotPage | null) => (page?.olderReading ? { ...page, olderReading: false } : page);
   patch({
     botSending: null,
+    // A search its answer never came for is asked again by the next press.
+    ...(state.botFind?.section.searching ? { botFind: null } : {}),
     botStopping: null,
     botRefusal: state.botSending ? { box: state.botSending.box, code: "offline" } : card ? { box: cardBox(card.thread, card.id), code: "offline" } : state.botRefusal,
     botPage: still(state.botPage),

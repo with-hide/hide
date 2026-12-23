@@ -245,7 +245,7 @@ impl Runtime {
             automations: vec![],
             files: vec![],
             automation_drafts: Vec::new(),
-            automation_threads: Vec::new(),
+            told_threads: Vec::new(),
             changed_automations: Vec::new(),
             bot: None,
         });

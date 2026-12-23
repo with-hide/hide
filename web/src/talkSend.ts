@@ -213,6 +213,8 @@ export function useTalkSend({ target, tray, agent, last = null, onSent }: { targ
       ...(way.agent ? { continue_with: way.agent } : {}),
       ...(marksSpoken(way) ? { spoken: true } : {}),
       ...(to.length > 0 ? { to } : {}),
+      // The card its words answer, so of several standing over the box they answer this one alone.
+      ...(quote?.card !== undefined ? { ask: quote.card, way: "direct" as const } : {}),
     };
     return deliver({ draft: words, quote, files: ids, call }, files, false);
   };
@@ -237,12 +239,12 @@ export function useTalkSend({ target, tray, agent, last = null, onSent }: { targ
     }
     void send(undefined, { agent: next });
   };
-  /** `다시 시도`: the thread's message `id` again, its files and its 🎤 going with it, a refusal said under the box (B34). */
-  const again = (message: { id: number; text: string; mentions: readonly DeskMention[]; spoken?: boolean }) => {
+  /** `다시 시도`: the thread's last message again, or the main conversation's `message`, its files and its 🎤 going with it, a refusal said under the box (B34). */
+  const again = (message: { id: number; text: string; mentions: readonly DeskMention[]; spoken?: boolean } | null) => {
     if (thread === null || sending) return;
     setNotice(null);
     setResending(true);
-    void sendAgain(thread, message).then((code) => {
+    void (message ? sendAgain(thread, message) : retryThread(thread)).then((code) => {
       setResending(false);
       if (code !== null) setNotice(deskSendRefusal(code, agent, t));
     });
@@ -266,21 +268,16 @@ export function useTalkSend({ target, tray, agent, last = null, onSent }: { targ
   return { send, talk, goOn, again, answer, notice: notice ?? refused, sending, kept: keptTiles };
 }
 
-/** A thread's message sent again as it was, its 🎤 too; the refusal's code, or null once taken. */
+/** A main conversation's message sent again as it was, its 🎤 too; the refusal's code, or null once taken. */
 function sendAgain(thread: number, message: { id: number; text: string; mentions: readonly DeskMention[]; spoken?: boolean }): Promise<string | null> {
   const spoken = marksSpoken({ spoken: message.spoken === true });
   return callDeskThreads({ send: { thread, text: message.text, mentions: message.mentions.map(({ kind, id, name }) => ({ kind, id, name })), again: message.id, ...(spoken ? { spoken: true } : {}) } }).then((answer) => (answer.ok ? null : answer.code));
 }
 
-/**
- * `다시 시도` on a thread's line (contract B14), where its messages are not at hand: the last message the operator sent it,
- * or its first, is read and sent again in place. The refusal's code, or null once taken.
- */
+/** `다시 시도` on a thread's line or its notice (contract B14): the core sends its last message again as whoever wrote it. The refusal's code, or null once taken. */
 export async function retryThread(thread: number): Promise<string | null> {
-  const page = await callDeskThreads({ read: { thread } });
-  if (!page.ok) return page.code;
-  const last = [...page.value.items].reverse().find((item) => item.kind === "user");
-  return sendAgain(thread, last?.kind === "user" ? last : { id: page.value.head.item, text: page.value.head.text, mentions: page.value.head.mentions });
+  const answer = await callDeskThreads({ retry: { thread } });
+  return answer.ok ? null : answer.code;
 }
 
 /**

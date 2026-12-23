@@ -1596,7 +1596,7 @@ class IgnoredPreparation(unittest.TestCase):
         self.assertIn("fetch-conpty.py", script)
 
     def test_both_lanes_prepare_ignored_tests_with_that_script_and_nothing_of_their_own(self):
-        windows = self.workflow("windows-check.yml")["tests"]
+        windows = self.workflow("windows-check.yml")["prepared"]
         rust = self.workflow("rust.yml")["prepared"]
         repeat = self.workflow("repeat-run.yml")["rust"]
         for job, lane in ((rust, "rust"), (windows, "windows-check"), (repeat, "rust")):
@@ -1810,6 +1810,46 @@ class RustArchive(unittest.TestCase):
         # An archive run takes no package flag: `-p` is only in the build branch.
         archive_branch = script[script.index('if [ "$ARCHIVED" = true ]'):script.index("else", script.index('if [ "$ARCHIVED" = true ]'))]
         self.assertNotIn("-p", archive_branch.replace("--archive-file", ""))
+
+
+class DesktopLeg(unittest.TestCase):
+    """A hand run repeats desktop specs in one job; nothing a pull request or main runs reaches it."""
+
+    def setUp(self):
+        import yaml
+        self.lane = lambda name: yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+
+    def test_only_a_hand_run_reaches_the_desktop_leg(self):
+        lane = self.lane("repeat.yml")
+        # PyYAML reads the key `on` as true. No workflow can call this one, so only a person starts it.
+        self.assertEqual(set(lane[True]), {"workflow_dispatch"})
+        self.assertEqual(lane["jobs"]["desktop"]["if"], "${{ inputs.desktop != '' }}")
+        # Desktop specs alone count and run nothing else; anything else named runs as without them.
+        self.assertEqual(lane["jobs"]["count"]["if"], "${{ inputs.desktop == '' || inputs.web != '' || inputs.units != '' || inputs.rust != '' }}")
+        self.assertEqual(lane["jobs"]["run"]["needs"], "count")
+
+    def test_the_suites_call_the_desktop_lane_with_no_spec_and_no_repeat(self):
+        called = {}
+        for name in ("pr.yml", "nightly.yml", "repeat.yml"):
+            for job_id, job in self.lane(name)["jobs"].items():
+                if job.get("uses") == "./.github/workflows/desktop-e2e.yml":
+                    called[f"{name} {job_id}"] = {"specs", "repeat"} & set(job["with"])
+        self.assertEqual(called, {"pr.yml desktop-e2e": set(), "pr.yml windows-desktop": set(),
+                                  "nightly.yml desktop-e2e": set(), "repeat.yml desktop": {"specs", "repeat"}})
+        lane = self.lane("desktop-e2e.yml")
+        inputs = lane[True]["workflow_call"]["inputs"]
+        self.assertEqual((inputs["specs"]["default"], inputs["repeat"]["default"]), ("", ""))
+        steps = {step.get("name"): step for step in lane["jobs"]["e2e"]["steps"]}
+        # A suite run files its flaky tests as before; a repeat, which has no retry to call one flaky, files none.
+        for name in ("Mint the development issues token", "Report flaky and failed tests", "Keep this job attempt's test report"):
+            self.assertEqual(steps[name]["if"], "${{ !cancelled() && inputs.specs == '' }}")
+        self.assertEqual(steps["Report completed repeat runs"]["if"], "inputs.specs != ''")
+
+    def test_every_repeat_is_one_job_on_the_system_asked_for(self):
+        with_ = self.lane("repeat.yml")["jobs"]["desktop"]["with"]
+        self.assertEqual(with_["shards"], 1)
+        for system, runner in repeat.RUNNERS.items():
+            self.assertIn(f'"{system}":"{runner}"', with_["runner"])
 
 
 class WebLegShards(unittest.TestCase):

@@ -219,12 +219,14 @@ impl Runtime {
             | DeskThreadCall::Gone(_)
             | DeskThreadCall::List(_)
             | DeskThreadCall::Threads(_)
+            | DeskThreadCall::Find(_)
             | DeskThreadCall::ThreadsStop(_)
             | DeskThreadCall::BotCreate(_)
             | DeskThreadCall::BotEdit(_)
             | DeskThreadCall::BotDelete(_) => None,
             DeskThreadCall::StopTaken(taken) => Some(taken.thread),
             DeskThreadCall::TalkMore(more) => Some(more.thread),
+            DeskThreadCall::Retry(retry) => Some(retry.thread),
             DeskThreadCall::Deliver(deliver) => Some(deliver.thread),
             DeskThreadCall::Approval(answer) => Some(answer.thread),
         }
@@ -285,7 +287,7 @@ impl Runtime {
             }
             // Answered by `Core::desk_thread_call`, whose caller's thread
             // reads the records a find needs.
-            DeskThreadCall::Threads(_) => Err("invalid_request".into()),
+            DeskThreadCall::Threads(_) | DeskThreadCall::Find(_) => Err("invalid_request".into()),
             DeskThreadCall::ThreadsStop(stop) => {
                 self.desk.threads.finds.stop(&stop);
                 Ok((json!({}), false, Vec::new()))
@@ -311,6 +313,12 @@ impl Runtime {
                 self.desk_deliver(deliver.thread, deliver.id)
                     .map_err(str::to_owned)?;
                 Ok((json!({ "thread": deliver.thread }), true, Vec::new()))
+            }
+            // `다시 시도` on a thread that stopped (`확인할 것`).
+            DeskThreadCall::Retry(retry) => {
+                self.note_operator_active(surface);
+                let thread = self.desk_thread_retry(retry.thread, retry.since, surface)?;
+                Ok((json!({ "thread": thread }), true, Vec::new()))
             }
             // A phone's answer to an approval card (PRD bot-other-device 6).
             DeskThreadCall::Approval(answer) => {
@@ -629,7 +637,8 @@ impl Runtime {
                     prompt: None,
                     placed: None,
                 };
-                // An answer to a bot's question goes on in its talk.
+                // An answer to a bot's question goes on in its talk; only a
+                // work thread, which holds one, has one another bot asked.
                 let asked_by_bot = self
                     .desk
                     .threads
@@ -993,7 +1002,8 @@ impl Runtime {
         match command {
             DeskThreadCommand::Stop { thread }
             | DeskThreadCommand::Read { thread, .. }
-            | DeskThreadCommand::Reply { thread, .. } => Some(*thread),
+            | DeskThreadCommand::Reply { thread, .. }
+            | DeskThreadCommand::Answer { thread, .. } => Some(*thread),
             DeskThreadCommand::List { .. }
             | DeskThreadCommand::Search { .. }
             | DeskThreadCommand::Bots {}
@@ -1122,6 +1132,7 @@ impl Runtime {
             | DeskThreadCommand::Call { .. }
             | DeskThreadCommand::Stop { .. }
             | DeskThreadCommand::Ask { .. }
+            | DeskThreadCommand::Answer { .. }
             | DeskThreadCommand::Send { .. }
             | DeskThreadCommand::Reply { .. }
             | DeskThreadCommand::Bots {} => return Err("invalid_request".into()),
@@ -4770,6 +4781,33 @@ pub(super) mod tests {
         (head, ids)
     }
 
+    /// A phone steps through the hits itself: the search reads the parts a
+    /// long thread was cut into, and stands on no window's screen.
+    #[test]
+    fn a_phones_find_answers_a_threads_hits_newest_first_and_moves_no_windows_find() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"text": "Port 8080이 왜 막혀?", "start": "new"}}),
+        )
+        .unwrap();
+        sent(&received);
+        let n = hide_kit::layout::DESK_CONVERSATION_BASE;
+        let (_, ids) = save_long_thread(&mut runtime, n);
+        let found =
+            |term: &str| serde_json::to_value(runtime.desk_find_words(n, term)().unwrap()).unwrap();
+        let hits = found("PORT")["hits"].as_array().unwrap().clone();
+        assert!(hits.contains(&json!(ids[0])), "{hits:?}");
+        assert!(hits.windows(2).all(|two| two[0].as_u64() > two[1].as_u64()));
+        assert_eq!(found(" ")["hits"], json!([]));
+        assert_eq!(
+            serde_json::to_value(runtime.desk_find_words(9_999, "port")().unwrap()).unwrap(),
+            json!({"hits": [], "truncated": false, "unavailable": "unavailable"})
+        );
+        assert!(runtime.snapshot.session_thread_find.is_none());
+    }
+
     #[test]
     fn a_starting_message_in_a_room_part_is_searchable_linked_and_recoverable() {
         let root = tempfile::tempdir().unwrap();
@@ -5321,7 +5359,7 @@ pub(super) mod tests {
             automations: Vec::new(),
             files: Vec::new(),
             automation_drafts: Vec::new(),
-            automation_threads: Vec::new(),
+            told_threads: Vec::new(),
             changed_automations: Vec::new(),
             bot: None,
         });

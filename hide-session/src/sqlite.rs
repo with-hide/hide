@@ -610,6 +610,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows renames no folder or file that is held open"
+    )]
     fn replacing_the_database_keeps_its_guard_until_the_previous_read_ends() {
         let (home, path) = checkpointed();
         let result = guarded(home.path(), |_| {

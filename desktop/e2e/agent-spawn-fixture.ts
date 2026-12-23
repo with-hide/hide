@@ -1,5 +1,4 @@
-// What the native spawn specs (`agent-spawn.spec.ts`, `agent-handoff.spec.ts`)
-// share: a Git repository with one linked worktree, and the answer of a
+// What the native spawn spec (`agent-spawn.spec.ts`) stands on: a Git repository with one linked worktree, and the answer of a
 // `hide agent` command run by a real agent process in its pane (`agentPane`
 // in `web/e2e/agent-pane.ts`, whose stand-in reports its native session the
 // way the engine learns one).

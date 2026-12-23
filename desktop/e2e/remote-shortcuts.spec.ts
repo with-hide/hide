@@ -10,7 +10,7 @@ import { expect, type ElectronApplication } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { connectControl, useControl } from "../../web/e2e/hided-control.mjs";
 import { quietFor } from "../../web/e2e/wait";
-import { pairCandidates } from "./device-lan-fixture";
+import { openComputer, pairCandidates } from "./device-lan-fixture";
 import { connectHome, HIDE_CLI, isolate, launch, screenshot, test, type Isolated } from "./fixture";
 import { finishNative } from "./native-teardown";
 
@@ -51,12 +51,7 @@ test("a chord rebound in the window's Settings works on another computer's scree
     await expect(window.locator('[data-shortcut-effective="toggle_sidebar_lens"]')).toHaveText("⇧⌘Y");
     await window.keyboard.press("Escape");
 
-    const tile = window.locator('[data-rail-tile="keys-host"]');
-    await expect(tile).toHaveAttribute("data-rail-connected", "true");
-    await tile.click();
-    await expect.poll(() => app!.context().pages().some((page) => page.url() === "hide-remote://keys-host/")).toBe(true);
-    const screen = app.context().pages().find((page) => page.url() === "hide-remote://keys-host/")!;
-    await expect(screen.locator("[data-sidebar]").first()).toBeVisible();
+    const screen = await openComputer(app, "keys-host");
 
     type HostState = { ui_state?: { sidebar_lens?: string; shortcut_bindings?: Record<string, string> } };
     await useControl(await connectControl(hostDaemon), async (control) => {

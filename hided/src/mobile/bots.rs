@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::projection::PhoneBots;
+use super::projection::{PhoneBotTurns, PhoneBots};
 use super::{InputState, Mobile, Reservation};
 use hide_core::agent_state::phone::{
     PhoneThreadPage, PhoneThreadStopped, PhoneThreadsPage, rows_of_wire,
@@ -36,6 +36,12 @@ pub(super) fn bots_frame(bots: &PhoneBots) -> Value {
     let mut frame = serde_json::to_value(bots).unwrap_or_else(|_| json!({}));
     frame["type"] = json!("bots");
     frame
+}
+
+/// What each running turn does now, beside the rows (`PhoneBotTurns`); a
+/// bundle before it passes the frame by.
+pub(super) fn turns_frame(turns: &PhoneBotTurns) -> Value {
+    json!({"type": "bot_turns", "threads": turns.threads})
 }
 
 /// The calls a phone makes, and nothing else of a window's: no chips, no bot
@@ -58,6 +64,12 @@ enum Call {
         since: Option<u64>,
     },
     Threads(Threads),
+    /// The items of a thread whose words hold a term, newest first, which
+    /// the phone steps through itself.
+    Find {
+        thread: u64,
+        term: String,
+    },
     Send(Box<Send>),
     /// `새 주제로 시작` in a bot room (mission-163), the desktop's own
     /// `topic`: settled by the core, which places one divider however often
@@ -69,6 +81,12 @@ enum Call {
     /// desktop's own `talk_more`, settled by the core.
     TalkMore {
         thread: u64,
+    },
+    /// `다시 시도` on a thread that stopped, by its line of `확인할 것` (the
+    /// desktop's own `retry`): pressed again after it went, it sends nothing.
+    Retry {
+        thread: u64,
+        since: u64,
     },
     /// `지금 전달` on a waiting message its page says is `deliverable`
     /// (with-hide/hide#4185), the desktop's own `deliver`: the core gives a
@@ -116,10 +134,12 @@ impl Call {
             Call::Read { .. }
             | Call::List { .. }
             | Call::Threads(_)
+            | Call::Find { .. }
             | Call::Topic { .. }
             | Call::Stop { .. }
             | Call::StopTaken { .. }
             | Call::TalkMore { .. }
+            | Call::Retry { .. }
             | Call::Deliver { .. } => None,
         }
     }
@@ -207,8 +227,12 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             "bot": read.bot, "place": if read.outside { "outside" } else { "room" },
             "find": read.find, "from": read.from, "since": read.since,
         }}),
+        Call::Find { thread, term } => json!({"find": {"thread": thread, "term": term}}),
         Call::Topic { bot } if listed(bot) => json!({"topic": {"bot": bot}}),
         Call::TalkMore { thread } => json!({"talk_more": {"thread": thread}}),
+        Call::Retry { thread, since } => {
+            json!({"retry": {"thread": thread, "since": since}})
+        }
         Call::Deliver { thread, id } => json!({"deliver": {"thread": thread, "id": id}}),
         Call::Stop { thread } => json!({"stop": {"thread": thread}}),
         Call::StopTaken { thread, item } => {
@@ -232,8 +256,9 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             {
                 return Err("invalid_request");
             }
-            // A card's answer names its thread, and says how it was given.
-            if send.ask.is_some() && send.thread.is_none() {
+            // A card's answer names its thread, or the bot's conversation,
+            // which holds cards of its own, and says how it was given.
+            if send.ask.is_some() && send.thread.is_none() && send.source.is_none() {
                 return Err("invalid_request");
             }
             if !matches!(send.way.as_deref(), None | Some("choice" | "direct")) {
@@ -242,10 +267,6 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             // A new post names its bot; a reply goes to its thread's.
             if send.thread.is_none() && !send.bot.as_deref().is_some_and(listed) {
                 return Err("gone");
-            }
-            // A card's answer is words alone.
-            if send.ask.is_some() && !send.stages.is_empty() {
-                return Err("invalid_request");
             }
             json!({"send": {
                 "thread": send.thread, "bot": send.thread.map_or(send.bot.as_deref(), |_| None),
@@ -281,6 +302,8 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         Call::Threads(_) => {
             serde_json::to_value(PhoneThreadsPage::of_wire(value).map_err(|_| "unavailable")?)
         }
+        // Numbers, a flag and a reason word: nothing of the thread's words.
+        Call::Find { .. } => Ok(value),
         Call::Stop { .. } => {
             serde_json::to_value(PhoneThreadStopped::of_wire(value).map_err(|_| "unavailable")?)
         }
@@ -288,6 +311,7 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         | Call::Topic { .. }
         | Call::StopTaken { .. }
         | Call::TalkMore { .. }
+        | Call::Retry { .. }
         | Call::Deliver { .. }
         | Call::Approval { .. } => Ok(json!({"thread": value.get("thread")})),
     };
@@ -549,6 +573,8 @@ mod tests {
             bots: listed
                 .iter()
                 .map(|id| PhoneBot {
+                    checks: vec![],
+                    checks_more: 0,
                     id: (*id).into(),
                     name: (*id).into(),
                     default: *id == "hide",
@@ -641,6 +667,19 @@ mod tests {
             Some("invalid_request"),
             "a card's answer names its thread"
         );
+        let own = json!({"send": {
+            "bot": "hide", "source": "conversation", "text": "x", "ask": 4, "way": "direct",
+        }});
+        assert!(
+            core_call(&call(own).unwrap(), &bots(&["hide"])).is_ok(),
+            "or the conversation, whose own card it is"
+        );
+        let retry = call(json!({"retry": {"thread": 3, "since": 9}})).unwrap();
+        assert!(matches!(
+            core_call(&retry, &bots(&["hide"])),
+            Ok(CoreCall::Call(call))
+                if matches!(*call, hide_core::DeskThreadCall::Retry(ref retry) if (retry.thread, retry.since) == (3, Some(9)))
+        ));
         let way =
             call(json!({"send": {"thread": 1, "text": "x", "ask": 4, "way": "other"}})).unwrap();
         assert_eq!(
@@ -963,12 +1002,23 @@ mod tests {
             core_call(&reply, &bots(&["hide"])),
             Ok(CoreCall::Files(_))
         ));
+        // An answer to a card may carry files too, as a window's may.
+        let answer = call(
+            json!({"send": {"thread": 1, "text": "x", "ask": 4, "way": "direct", "stages": [stage(1)]}}),
+        )
+        .unwrap();
+        let CoreCall::Files(send) = core_call(&answer, &bots(&["hide"])).unwrap() else {
+            panic!("an answer with files goes as a window's send");
+        };
+        assert_eq!(
+            (&send["ask"], &send["stages"]),
+            (&json!(4), &json!([stage(1)]))
+        );
         let nine: Vec<String> = (0..9).map(stage).collect();
         for refused in [
             json!({"send": {"bot": "hide", "text": "x", "stages": ["../a.png"]}}),
             json!({"send": {"bot": "hide", "text": "x", "stages": [stage(1), stage(1)]}}),
             json!({"send": {"bot": "hide", "text": "x", "stages": nine}}),
-            json!({"send": {"thread": 1, "text": "x", "ask": 4, "stages": [stage(1)]}}),
         ] {
             let refused = call(refused).unwrap();
             assert!(core_call(&refused, &bots(&["hide"])).is_err());

@@ -3313,6 +3313,10 @@ pub(super) mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the stand-in node answers only how a Unix node ends an agent"
+    )]
     fn a_retry_after_a_failed_attempt_without_commits_leaves_one_worktree() {
         let first = branch(7, 1);
         let repository: Shared = Arc::default();
@@ -3417,6 +3421,10 @@ pub(super) mod tests {
     /// a held start in its worktree, a commit made while its panes closed,
     /// and the Project's own folder holding the branch.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the stand-in node answers only how a Unix node ends an agent"
+    )]
     fn a_failed_attempt_whose_work_may_still_come_keeps_its_worktree() {
         let first = branch(7, 1);
         type Case = (&'static str, fn(&mut Repository));
@@ -3495,6 +3503,10 @@ pub(super) mod tests {
     /// B15, B16: a merged or closed pull request ends the agent and removes
     /// the worktree with its idle shell, and the branch is never deleted.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the stand-in node answers only how a Unix node ends an agent"
+    )]
     fn a_settled_attempt_ends_its_agent_and_removes_a_clean_worktree_keeping_the_branch() {
         let repository = settled_repository(|_| {});
         let fake = fake_engine(&repository);
@@ -3523,6 +3535,10 @@ pub(super) mod tests {
     /// attempt's agent is ended whatever keeps it, and asking again changes
     /// nothing more.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the stand-in node answers only how a Unix node ends an agent"
+    )]
     fn a_settled_attempt_keeps_a_worktree_that_holds_anything_and_still_ends_its_agent() {
         type Case = (&'static str, fn(&mut Repository));
         let cases: [Case; 3] = [
@@ -3569,6 +3585,10 @@ pub(super) mod tests {
     /// agent whose name looks like an attempt's keeps the worktree and its
     /// pane, and an attempt with no agent recorded ends none.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the stand-in node answers only how a Unix node ends an agent"
+    )]
     fn a_retire_ends_only_the_agent_the_attempt_recorded() {
         let repository = settled_repository(|repository| {
             repository.attempt_agents.clear();
@@ -3668,6 +3688,10 @@ pub(super) mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the stand-in node answers only how a Unix node ends an agent"
+    )]
     fn outdated_cleanup_waits_for_a_shared_batch_and_retries_an_active_agent() {
         let retire = retire_of(&branch(7, 1));
         let held = HashSet::from([("p".to_owned(), retire.branch.clone())]);

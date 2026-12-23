@@ -1048,7 +1048,7 @@ impl Core {
         pane: &str,
         terminal: &str,
         command: crate::delivery::Command,
-    ) -> Result<crate::delivery::worker::Prepared, String> {
+    ) -> Result<crate::delivery::worker::KeptLetter, String> {
         if !check_owner_thread(self, "delivery.prepare_kept") {
             return Err("delivery_unavailable".into());
         }
@@ -1248,6 +1248,10 @@ impl Core {
         if let crate::model::DeskThreadCall::Threads(read) = &call {
             let read = lock_recover(&self.runtime).desk_threads_read(read)?;
             return Ok(DeskThreadAnswer::finding(read));
+        }
+        if let crate::model::DeskThreadCall::Find(find) = &call {
+            let read = lock_recover(&self.runtime).desk_find_words(find.thread, &find.term);
+            return Ok(DeskThreadAnswer::finding(Box::new(read)));
         }
         let thread = lock_recover(&self.runtime).desk_thread_call_target(&call);
         let read = self.desk_thread_begin_call(thread);
@@ -1545,6 +1549,37 @@ impl Core {
             written
                 .wait(DESK_ASK_SAVED_WITHIN)
                 .map_err(|_| "desk_ask_unsaved".to_owned())?;
+        }
+        Ok(answer)
+    }
+
+    /// `hide thread answer`: a bot's main conversation passes the operator's
+    /// words of the message it answers now to a question that waits over its
+    /// box; the runtime reads those words and refuses any other caller or turn.
+    pub fn desk_thread_answer(
+        &self,
+        device: &str,
+        caller: &str,
+        (thread, item, said): (u64, u64, Option<u64>),
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_answer") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let read = self.desk_thread_begin_call(Some(thread));
+        let answered = {
+            let mut runtime = lock_recover(&self.runtime);
+            let loaded = runtime.desk_thread_read_in(read);
+            let answered = runtime.desk_thread_answer(device, caller, (thread, item, said));
+            runtime.desk_thread_end_call(loaded);
+            answered
+        };
+        let (answer, written) = answered?;
+        notify_change(self);
+        // The bot is told the words went once they are on disk.
+        if let Some(written) = written {
+            written
+                .wait(DESK_ASK_SAVED_WITHIN)
+                .map_err(|_| "desk_thread_unsaved".to_owned())?;
         }
         Ok(answer)
     }

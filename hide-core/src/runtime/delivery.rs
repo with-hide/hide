@@ -8,7 +8,7 @@ use crate::delivery::correspondence::Correspondence;
 use crate::delivery::doorbell::Turn;
 use crate::delivery::ledger::{BELLS, Ledger};
 use crate::delivery::mailbox::Exchange;
-use crate::delivery::worker::{Authority, Client, Prepared, PreparedHuman, Proven};
+use crate::delivery::worker::{Authority, Client, KeptLetter, Prepared, PreparedHuman, Proven};
 use crate::delivery::{Actor, Command};
 use crate::labels::overlay::LabelOverlay;
 use crate::sidebar::SessionSnapshotPayload;
@@ -2582,11 +2582,11 @@ impl Runtime {
         device: &str,
         pane: &str,
         terminal: &str,
-        mut command: Command,
-    ) -> Result<Prepared, String> {
-        let Command::Send { target, .. } = &mut command else {
+        command: Command,
+    ) -> Result<KeptLetter, String> {
+        if !matches!(command, Command::Send { .. }) {
             return Err("invalid_request".into());
-        };
+        }
         let pane_id = crate::address::pane_for_caller(
             crate::address::Reader::On(self.node.as_str()),
             device,
@@ -2595,7 +2595,10 @@ impl Runtime {
         let observed = self
             .delivery_observations
             .get(&pane_id)
-            .filter(|observation| observation.terminal_id.as_deref() == Some(terminal))
+            .filter(|observation| {
+                observation.terminal_id.as_deref() == Some(terminal)
+                    && observation.actor.session.is_some()
+            })
             .map(|observation| observation.actor.clone());
         let ledger = self.delivery_state()?;
         // The terminal names one life of one pane, so the last agent
@@ -2606,9 +2609,24 @@ impl Runtime {
         let actor = observed
             .or_else(|| registered.map(|record| record.actor.clone()))
             .ok_or("sender_unknown")?;
+        let client = self.delivery_client.clone().ok_or("delivery_unavailable")?;
+        let prepared = self.prepare_kept_as(device, &ledger, actor.clone(), command.clone());
+        Ok(KeptLetter::new(client, actor, command, prepared))
+    }
+
+    /// The kept `command` as the one its sender `actor` would have run.
+    fn prepare_kept_as(
+        &mut self,
+        device: &str,
+        ledger: &Ledger,
+        actor: Actor,
+        mut command: Command,
+    ) -> Result<Prepared, String> {
         // `parent` is read here, from the registration whether or not it
         // ended: a sender whose pane closed has no live one to ask.
-        if target == crate::coordination::PARENT {
+        if let Command::Send { target, .. } = &mut command
+            && target == crate::coordination::PARENT
+        {
             *target = ledger
                 .agents
                 .iter()
@@ -2637,6 +2655,27 @@ impl Runtime {
             actor,
             command,
         )
+    }
+
+    /// Tells the sender of `letter`, which waited while this core was away
+    /// and came back (`mailbox::come_back`), why it did not go. A cell
+    /// refused for room is not owed again: the letter keeps the reason for
+    /// `hide inbox`.
+    pub(crate) fn kept_letter_came_back(
+        &mut self,
+        letter: &crate::delivery::ledger::Letter,
+        reason: &str,
+    ) {
+        let _ = self.post_status(
+            &letter.sender,
+            super::status_cells::letter_subject(&letter.id),
+            format!(
+                "Your {} letter {} to {}, queued while its Hide was away, was not delivered ({reason}). It ended and will not be sent again.\nRead who runs now with `hide agent list`, then send it again if it still matters.",
+                letter.kind, letter.id, letter.recipient.name
+            ),
+            true,
+            letter.created_at_unix_ms,
+        );
     }
 
     /// What a delivery command of `actor` does, once who that is has been
@@ -3316,8 +3355,10 @@ impl Runtime {
         self.delivery_client.clone()
     }
 
+    /// The core has no ledger until the store has read its file again
+    /// (`delivery::worker::reread`).
     pub(crate) fn invalidate_delivery(&mut self) {
-        // Preserve installed bytes for startup recovery. In particular no
+        // The installed bytes decide what was kept. In particular no
         // subsequent pull, tick or bell may acknowledge our old memory image.
         self.delivery_ledger = Err("ledger_unavailable".into());
         self.snapshot.overview_graph.available = false;
@@ -5393,6 +5434,65 @@ pub(crate) mod tests {
         drop(worker);
     }
 
+    /// The panes a read of the host's session shows, each running Codex under
+    /// its own session in its own terminal.
+    fn observe_panes(guard: &mut Runtime, panes: &[&str]) {
+        let agent = |pane: &str| {
+            json!({"id":pane,"pane_id":pane,"agent":"codex","agent_status":"idle","state_change_seq":1,
+                "lineage_session":crate::engine::tokens::session_digest(&format!("{pane}-session"))})
+        };
+        let payload: SessionSnapshotPayload = serde_json::from_value(json!({
+            "agents": panes.iter().map(|pane| agent(pane)).collect::<Vec<_>>(),
+            "panes": panes.iter().map(|pane| json!({"pane_id": pane, "terminal_id": format!("{pane}-terminal")})).collect::<Vec<_>>(),
+        }))
+        .unwrap();
+        guard.observe_delivery_laid(
+            crate::node::TEST_NODE,
+            &payload,
+            Some("fixture-scope"),
+            None,
+        );
+    }
+
+    /// Registers `recipient` as agent-1 and `sender` as its child agent-2,
+    /// each in its own terminal, in the core and in the store at `path`.
+    fn register_parent_and_child(runtime: &Mutex<Runtime>, path: &std::path::Path) {
+        let mut guard = runtime.lock().unwrap();
+        observe_panes(&mut guard, &["sender", "recipient"]);
+        let mut ledger = crate::delivery::ledger::Ledger::default();
+        for (id, pane, parent) in [
+            ("agent-1", "recipient", None),
+            ("agent-2", "sender", Some("agent-1")),
+        ] {
+            ledger.agents.push(crate::coordination::AgentRecord {
+                id: id.into(),
+                name: Some(format!("{pane}-agent")),
+                machine: crate::node::TEST_NODE.into(),
+                host_scope: "fixture-scope".into(),
+                native_machine: "fixture-machine".into(),
+                session: format!("{pane}-session"),
+                instance: format!("terminal-{pane}"),
+                pane: pane.into(),
+                parent: parent.map(str::to_owned),
+                origin: None,
+                project: None,
+                actor: guard.delivery_observations[pane].actor.clone(),
+                ended: false,
+                ended_explicitly: false,
+                terminal_id: Some(format!("{pane}-terminal")),
+                forked: false,
+                successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
+            });
+        }
+        ledger.next_id = 3;
+        ledger.validate().unwrap();
+        crate::delivery::store::save(path, &ledger).unwrap();
+        guard.delivery_ledger = Ok(Arc::new(crate::delivery::store::load(path).unwrap()));
+    }
+
     /// A worker on another machine wrote its report while this core was
     /// away, and its pane closed before the core came back (PRD
     /// device-connect-iroh D-66, B12). The node that kept the letter proved
@@ -5404,59 +5504,7 @@ pub(crate) mod tests {
     fn a_kept_report_reaches_the_parent_after_its_senders_pane_closed() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, _, _, path) = fixture(root.path());
-        let agent = |pane: &str| {
-            json!({"id":pane,"pane_id":pane,"agent":"codex","agent_status":"idle","state_change_seq":1,
-                "lineage_session":crate::engine::tokens::session_digest(&format!("{pane}-session"))})
-        };
-        let observed = |guard: &mut Runtime, panes: &[&str]| {
-            let payload: SessionSnapshotPayload = serde_json::from_value(json!({
-                "agents": panes.iter().map(|pane| agent(pane)).collect::<Vec<_>>(),
-                "panes": panes.iter().map(|pane| json!({"pane_id": pane, "terminal_id": format!("{pane}-terminal")})).collect::<Vec<_>>(),
-            }))
-            .unwrap();
-            guard.observe_delivery_laid(
-                crate::node::TEST_NODE,
-                &payload,
-                Some("fixture-scope"),
-                None,
-            );
-        };
-        {
-            let mut guard = runtime.lock().unwrap();
-            observed(&mut guard, &["sender", "recipient"]);
-            let mut ledger = crate::delivery::ledger::Ledger::default();
-            for (id, pane, parent) in [
-                ("agent-1", "recipient", None),
-                ("agent-2", "sender", Some("agent-1")),
-            ] {
-                ledger.agents.push(crate::coordination::AgentRecord {
-                    id: id.into(),
-                    name: Some(format!("{pane}-agent")),
-                    machine: crate::node::TEST_NODE.into(),
-                    host_scope: "fixture-scope".into(),
-                    native_machine: "fixture-machine".into(),
-                    session: format!("{pane}-session"),
-                    instance: format!("terminal-{pane}"),
-                    pane: pane.into(),
-                    parent: parent.map(str::to_owned),
-                    origin: None,
-                    project: None,
-                    actor: guard.delivery_observations[pane].actor.clone(),
-                    ended: false,
-                    ended_explicitly: false,
-                    terminal_id: Some(format!("{pane}-terminal")),
-                    forked: false,
-                    successor: None,
-                    end: None,
-                    said_at: None,
-                    child_turn: None,
-                });
-            }
-            ledger.next_id = 3;
-            ledger.validate().unwrap();
-            crate::delivery::store::save(&path, &ledger).unwrap();
-            guard.delivery_ledger = Ok(Arc::new(crate::delivery::store::load(&path).unwrap()));
-        }
+        register_parent_and_child(&runtime, &path);
         let (worker, client) = Worker::store(
             Arc::downgrade(&runtime),
             ChangeNotifier::noop(),
@@ -5471,14 +5519,14 @@ pub(crate) mod tests {
                 terminal,
                 report_to("parent", intent),
             )?;
-            prepared.run(Duration::from_secs(5))
+            prepared.run(Duration::from_secs(5), false)
         };
         // While the pane runs the letter is its agent's, as any send is.
         let live = kept("sender-terminal", "while-running").unwrap();
         assert_eq!(live["recipient"]["pane_id"], "recipient");
 
         // The host closed the pane, and the core has read that.
-        observed(&mut runtime.lock().unwrap(), &["recipient"]);
+        observe_panes(&mut runtime.lock().unwrap(), &["recipient"]);
         assert!(
             !runtime
                 .lock()
@@ -5509,6 +5557,133 @@ pub(crate) mod tests {
             kept("another-terminal", "from-no-one").err().as_deref(),
             Some("sender_unknown")
         );
+        drop(worker);
+    }
+
+    /// Two sends under one intent from a pane whose core was away are judged
+    /// as two sends here are: another body to the same agent takes the place
+    /// of the one that still waits, another agent gets a letter of its own,
+    /// and either applied again changes nothing.
+    #[test]
+    fn kept_letters_under_one_intent_leave_one_waiting_for_each_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, path) = fixture(root.path());
+        register_parent_and_child(&runtime, &path);
+        let (worker, client) = Worker::store(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+        )
+        .unwrap();
+        runtime.lock().unwrap().install_delivery_client(client);
+        let kept = |target: &str, body: &str| {
+            let command = Command::Send {
+                target: target.into(),
+                intent: "plan".into(),
+                body: body.into(),
+                kind: "report".into(),
+                now: false,
+                force: false,
+            };
+            let prepared = runtime.lock().unwrap().prepare_kept_letter(
+                crate::node::TEST_NODE,
+                "sender",
+                "sender-terminal",
+                command,
+            );
+            prepared.unwrap().run(Duration::from_secs(5), false)
+        };
+        let first = kept("parent", "first").unwrap();
+        let second = kept("parent", "second").unwrap();
+        assert_eq!(kept("parent", "second").unwrap()["id"], second["id"]);
+        let own = kept("sender", "second").unwrap();
+        drop(worker);
+        let letters = crate::delivery::store::load(&path).unwrap().letters;
+        let states: Vec<_> = letters
+            .iter()
+            .map(|letter| (json!(letter.id), letter.state))
+            .collect();
+        use crate::delivery::ledger::State;
+        assert_eq!(
+            states,
+            [
+                (first["id"].clone(), State::Superseded),
+                (second["id"].clone(), State::Pending),
+                (own["id"].clone(), State::Pending),
+            ]
+        );
+    }
+
+    /// A letter answered `queued` while this core was away, whose agent
+    /// nobody can find when the core is back, used to be dropped with a line
+    /// in the log. It comes back to its sender as any letter with no
+    /// recipient does, once however often it is applied, with a cell that
+    /// says why; and the same send made again once the agent runs goes.
+    #[test]
+    fn a_kept_letter_nobody_can_take_comes_back_to_its_sender_with_why() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, path) = fixture(root.path());
+        register_parent_and_child(&runtime, &path);
+        let (worker, client) = Worker::store(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+        )
+        .unwrap();
+        runtime
+            .lock()
+            .unwrap()
+            .install_delivery_client(client.stopped());
+        let kept = |target: &str, last: bool| {
+            let prepared = runtime.lock().unwrap().prepare_kept_letter(
+                crate::node::TEST_NODE,
+                "sender",
+                "sender-terminal",
+                report_to(target, "queued"),
+            )?;
+            prepared.run(Duration::from_secs(5), last)
+        };
+        // A store that cannot write keeps the letter waiting, however long.
+        for target in ["late-agent", "parent"] {
+            let waits = kept(target, true).unwrap_err();
+            assert!(KeptLetter::waits(&waits), "{target}: {waits}");
+        }
+        runtime.lock().unwrap().install_delivery_client(client);
+
+        let back = kept("late-agent", false).unwrap();
+        assert_eq!(back["state"], "no_recipient");
+        assert_eq!(back["bell_failure"]["code"], "target_unavailable");
+        assert_eq!(kept("late-agent", false).unwrap()["id"], back["id"]);
+        let ledger = crate::delivery::store::load(&path).unwrap();
+        assert_eq!(ledger.letters.len(), 1);
+        let sender = ledger.letters[0].sender.clone();
+        let told = runtime
+            .lock()
+            .unwrap()
+            .take_status(&sender.device_id, &sender.pane_id, None, false)
+            .unwrap();
+        assert_eq!(told.len(), 1, "{told:?}");
+        let id = back["id"].as_str().unwrap();
+        assert_eq!(told[0].subject, format!("letter:{id}"));
+        for part in [id, "late-agent", "target_unavailable", "not delivered"] {
+            assert!(told[0].line.contains(part), "{part}: {}", told[0].line);
+        }
+        // `hide inbox` keeps it, so a restart before the sender's next turn
+        // loses nothing.
+        let mut ledger = ledger;
+        let inbox = crate::delivery::mailbox::apply(
+            &mut ledger,
+            &sender,
+            None,
+            &Command::Inbox { bundle: true },
+            1,
+        )
+        .unwrap();
+        assert_eq!(inbox["returned"][0]["id"], back["id"]);
+
+        let sent = kept("recipient", false).unwrap();
+        assert_ne!(sent["id"], back["id"]);
+        assert_eq!(sent["state"], "pending");
         drop(worker);
     }
 
@@ -7194,12 +7369,6 @@ pub(crate) mod tests {
     fn moved_terminal_keeps_registration_letters_and_watch_after_restart() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, _, _, path) = fixture(root.path());
-        let (worker, client) = Worker::store(
-            Arc::downgrade(&runtime),
-            ChangeNotifier::noop(),
-            path.clone(),
-        )
-        .unwrap();
         let old_child;
         {
             let mut guard = runtime.lock().unwrap();
@@ -7234,6 +7403,14 @@ pub(crate) mod tests {
             guard.observe_delivery_laid(crate::node::TEST_NODE, &payload, Some("scope"), None);
             assert!(!guard.delivery_registrations_gone().contains_key("agent-2"));
         }
+        // Started once its file is written: the store's own thread is the
+        // file's only writer while it runs.
+        let (worker, client) = Worker::store(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+        )
+        .unwrap();
         client
             .submit(
                 crate::delivery::worker::Effect::HumanClaim,
@@ -7287,12 +7464,6 @@ pub(crate) mod tests {
     fn remote_pane_move_keeps_the_registered_session_its_letters_and_watch() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, _, _, path) = fixture(root.path());
-        let (worker, client) = Worker::store(
-            Arc::downgrade(&runtime),
-            ChangeNotifier::noop(),
-            path.clone(),
-        )
-        .unwrap();
         {
             let mut guard = runtime.lock().unwrap();
             let mut ledger = registered_pair(&mut guard);
@@ -7331,6 +7502,14 @@ pub(crate) mod tests {
             // names the old pane, which a watch tick must not read as gone.
             assert!(guard.delivery_watch_work().iter().all(|work| !work.gone));
         }
+        // Started once its file is written: the store's own thread is the
+        // file's only writer while it runs.
+        let (worker, client) = Worker::store(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+        )
+        .unwrap();
         client
             .submit(
                 crate::delivery::worker::Effect::HumanClaim,

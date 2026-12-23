@@ -1,12 +1,14 @@
 // A bot's lasting conversation in a What's new scene: the room's own messages and the lines of the threads started from
-// them or told by them (`DeskChat`, `ThreadLineView`), and what the room holds under an answer (an automation's card),
+// them or told by them (`DeskChat`, `ThreadLineView`, `ResultHead`), and what the room holds under an answer (an automation's card),
 // drawn from the scene's example alone, with nothing to press and nothing read from the window's own bots.
 
 import { useMemo, type ComponentProps, type ReactNode } from "react";
 import type { DeskItem, DeskJob, ThreadTurnLine } from "../../desk";
 import type { DeskAgentId, DeskBot, DeskThreadAsk, DeskThreadRow } from "../../snapshot";
 import { DeskChat, type DeskChatActions } from "../desk/desk-chat";
+import { ResultHead } from "../desk/result-head";
 import { ThreadLineView } from "../desk/thread-lines";
+import { threadTitles } from "../../talkLines";
 
 const noop = () => undefined;
 const NO_JOBS: Readonly<Record<string, DeskJob>> = {};
@@ -32,17 +34,19 @@ export function sceneThread(number: number, bot: string, title: string, at: numb
 }
 
 /**
- * The conversation at one moment: its messages, oldest first, and each thread's line under the message it started from
- * and under each reply that tells a run of it (`automation_threads`), as the room places them (`startedByItem`); `asks`
+ * The conversation at one moment: its messages, oldest first, each thread's line under the message it started from and its
+ * name over each reply that tells its result (`automation_threads`), as the room places them; `asks`
  * are the threads' questions, `held` what stands under a message before its lines (the room's automation cards), and
  * `days` the day caption over each day's first message. With `first` it is a thread's, headed by the post that opened it.
  */
 export function SceneTalk({ bot, items, threads, asks = [], working = null, first = null, held = null, days = false }: { bot: DeskBot; items: readonly DeskItem[]; threads: readonly DeskThreadRow[]; asks?: readonly DeskThreadAsk[]; /** The bot answers in the conversation now. */ working?: ThreadTurnLine | null; first?: ComponentProps<typeof DeskChat>["first"]; held?: ((item: number) => ReactNode) | null; days?: boolean }) {
   const lines = useMemo(() => ({
-    under: (item: number) => {
+    over: (item: number) => {
       const said = items.find((one) => one.id === item);
-      const told = said?.kind === "reply" ? (said.automation_threads ?? []) : [];
-      const rows = threads.filter((row) => row.origin?.item === item || told.includes(row.number));
+      return said?.kind === "reply" ? <ResultHead threads={said.automation_threads ?? []} titles={threadTitles(threads)} onOpen={noop} /> : null;
+    },
+    under: (item: number) => {
+      const rows = threads.filter((row) => row.origin?.item === item);
       const cards = held?.(item) ?? null;
       if (rows.length === 0) return cards;
       return (
