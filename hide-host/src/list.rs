@@ -201,25 +201,52 @@ pub fn stamps(dir: &Dir, folders: &[String]) -> HostResult<Vec<Option<String>>> 
             } else {
                 dir.open_dir(&relative)
             };
-            if let Ok(metadata) = opened.and_then(|folder| folder.dir_metadata()) {
-                return Ok(folder_stamp(&metadata));
-            }
-            Ok(dir
-                .metadata(&relative)
+            Ok(opened
                 .ok()
-                .filter(cap_std::fs::Metadata::is_file)
-                .and_then(|metadata| file_stamp(&metadata)))
+                .and_then(|folder| folder_stamp(&folder))
+                .or_else(|| file_stamp(dir, &relative)))
         })
         .collect()
 }
 
-/// A regular file's stamp: its folder stamp and its size, since a write
-/// within the clock's resolution can leave the modification time alone.
-fn file_stamp(metadata: &cap_std::fs::Metadata) -> Option<String> {
-    Some(format!("{}:{}", folder_stamp(metadata)?, metadata.len()))
+fn folder_stamp(folder: &Dir) -> Option<String> {
+    let id = hide_platform::fs::identity::file_id_of(folder).ok()?;
+    entry_stamp(id.volume(), id.index(), &folder.dir_metadata().ok()?)
 }
 
-fn folder_stamp(metadata: &cap_std::fs::Metadata) -> Option<String> {
+/// A regular file's stamp: its entry's and its size, since a write within the
+/// clock's resolution can leave the modification time alone.
+fn file_stamp(dir: &Dir, relative: &Path) -> Option<String> {
+    let metadata = dir
+        .metadata(relative)
+        .ok()
+        .filter(cap_std::fs::Metadata::is_file)?;
+    #[cfg(unix)]
+    let (volume, index) = {
+        use cap_std::fs::MetadataExt;
+        (metadata.dev(), u128::from(metadata.ino()))
+    };
+    // Windows names a file only through a handle: one that asks for no access,
+    // which a program that holds the file to itself does not refuse.
+    #[cfg(windows)]
+    let (volume, index) = {
+        use cap_std::fs::OpenOptionsExt;
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.access_mode(0);
+        let file = dir.open_with(relative, &options).ok()?;
+        let id = hide_platform::fs::identity::file_id_of(&file).ok()?;
+        (id.volume(), id.index())
+    };
+    Some(format!(
+        "{}:{}",
+        entry_stamp(volume, index, &metadata)?,
+        metadata.len()
+    ))
+}
+
+/// Which entry it is and when it was last changed: one put in its place in the
+/// same instant, or with the same time, is another entry.
+fn entry_stamp(volume: u64, index: u128, metadata: &cap_std::fs::Metadata) -> Option<String> {
     let modified = metadata
         .modified()
         .ok()?
@@ -227,15 +254,7 @@ fn folder_stamp(metadata: &cap_std::fs::Metadata) -> Option<String> {
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
         .as_nanos();
-    #[cfg(unix)]
-    {
-        use cap_std::fs::MetadataExt;
-        Some(format!("{}:{}:{modified}", metadata.dev(), metadata.ino()))
-    }
-    #[cfg(not(unix))]
-    {
-        Some(modified.to_string())
-    }
+    Some(format!("{volume}:{index}:{modified}"))
 }
 
 /// Opens `relative` under `dir` to read it as a regular file. The open

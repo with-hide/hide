@@ -19,6 +19,7 @@ use crate::runtime::delivery::Observation;
 use crate::workspace_control::{Context, Query};
 
 use super::ledger::{self, Ledger};
+use super::owed_notices::OwedNotices;
 use super::store::{Changes, LedgerStore};
 use super::{Actor, Command, mailbox, watch};
 
@@ -567,11 +568,16 @@ pub(crate) enum Effect {
     },
     /// What registration `recipient` has seen of its status cells now
     /// (`runtime::status_cells`): the whole map, which replaces the one kept,
-    /// none to forget it.
+    /// none to forget it. `owed` is what Hide owes agents once it saw them, in
+    /// the same write, so news is never both given and still owed.
     StatusSeen {
         recipient: String,
         seen: BTreeMap<String, u64>,
+        owed: Option<OwedNotices>,
     },
+    /// What Hide still owes agents now, in place of what the ledger kept
+    /// (`Runtime::save_owed_notices`).
+    NoticesOwed(OwedNotices),
     /// Registration `agent` reported to its parent without a letter: a
     /// mission checker recorded its line (`Runtime::checker_reported`), so
     /// its parent's watch on it ends, as a confirmed report's does
@@ -1062,6 +1068,15 @@ pub(crate) fn now() -> u64 {
         .min(u128::from(u64::MAX)) as u64
 }
 
+/// Keeps `owed` as what Hide owes agents now. Whether it moved.
+fn owe(ledger: &mut Ledger, owed: &OwedNotices) -> bool {
+    let moved = ledger.owed_notices != *owed;
+    if moved {
+        ledger.owed_notices = owed.clone();
+    }
+    moved
+}
+
 fn apply(
     ledger: &mut Ledger,
     request: &Request,
@@ -1155,10 +1170,16 @@ fn apply(
             }
             return Ok((Value::Null, true));
         }
-        Effect::StatusSeen { recipient, seen } => {
+        Effect::NoticesOwed(owed) => return Ok((Value::Null, owe(ledger, owed))),
+        Effect::StatusSeen {
+            recipient,
+            seen,
+            owed,
+        } => {
+            let owed_moved = owed.as_ref().is_some_and(|owed| owe(ledger, owed));
             let before = ledger.status_seen.get(recipient);
             if before == Some(seen) || (before.is_none() && seen.is_empty()) {
-                return Ok((Value::Null, false));
+                return Ok((Value::Null, owed_moved));
             }
             if seen.is_empty() {
                 ledger.status_seen.remove(recipient);
@@ -1831,9 +1852,14 @@ fn settle(
         };
         results.push(result);
     }
-    // The upkeep alone can take a full ledger past the size limit.
+    // A request that landed left the whole copy within the size limit, and
+    // nothing changed it since; the upkeep alone can take a full ledger past
+    // it.
+    let landed = accepted.contains(&true);
     let fits = (candidate != *state).then(|| {
-        rooms.push(crate::coordination::room::for_size(&mut candidate, &holds)?);
+        if !landed {
+            rooms.push(crate::coordination::room::for_size(&mut candidate, &holds)?);
+        }
         Ok(())
     });
     Settled {

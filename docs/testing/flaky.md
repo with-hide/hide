@@ -54,7 +54,7 @@ A job that only reads them, such as the repeat lane's count of the open `quarant
   Such an issue may be a break a merge brought rather than a flake: what to do with a red main is [When main's push run fails](../contributing/merging.md#when-mains-push-run-fails).
   A job on main that fails more than three tests files one issue for its suite, which lists them as far as an excerpt holds and which the next such run comments on, because a broken suite is one failure, not forty.
   The pull request that ends the failure closes the issue (`Fixes #n`): nothing closes it when main turns green, since a flaky test passes most runs, and while it is open the repeat lane leaves the test out.
-  A job that fails with no test named, such as a download or a build, files nothing on a push run, and neither does Linux's `web and desktop checks`, which has no report step: it failed none of 60 red push runs (2026-12-13 to 22).
+  A job that fails with no test named, such as a download or a build, files nothing on a push run, and neither do `policy`'s script tests and Linux's `web and desktop checks`, which have no report step (#4395).
   The Windows lane's `web unit` jobs, whose Vitest suites fail main more often than any other lane (19 of 60 red push runs, 2026-12-13 to 22), write a JUnit report that two steps of the same script read, one for each package.
   The report step writes it on the job as an error annotation titled `Failed test` (its file and line, and its name on the first line of the message), which the run's summary page shows and the nightly report files (below).
 - A job rerun can reveal a flake that neither job's retry classified: a test fails both tries in attempt 1 (`unexpected`), then passes its first try in attempt 2 (`expected`).

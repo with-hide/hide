@@ -22,7 +22,7 @@ use hide_node_link::holders::HolderRenewal;
 use hide_node_link::process::GroupEnd;
 use hide_node_link::protocol::Call;
 
-use crate::node_access::{NodeLink, call_as};
+use crate::node_access::{LinkError, NodeLink, call_as};
 
 use crate::agent_sleep::WakeMode;
 use crate::agent_start::StartError;
@@ -62,17 +62,23 @@ const QUIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Why an agent was not ended. `Busy` is the agent having started working, or
 /// waiting for the operator, since the decision was made: nothing was
-/// signalled, and a Reopen says so as such. Everything else is `Failed`.
+/// signalled, and a Reopen says so as such. `Unread` is an end that was asked
+/// (its quit key pressed, or its node told) and whose pane could not be read
+/// after, as when the engine stops or a device's link drops: the agent may
+/// have ended or not. Everything else is `Failed`, and the agent runs on.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum EndError {
     Busy(String),
+    Unread(String),
     Failed(String),
 }
 
 impl std::fmt::Display for EndError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Busy(message) | Self::Failed(message) => formatter.write_str(message),
+            Self::Busy(message) | Self::Unread(message) | Self::Failed(message) => {
+                formatter.write_str(message)
+            }
         }
     }
 }
@@ -161,7 +167,14 @@ pub(crate) fn end_agent(
         REQUEST_TIMEOUT,
     )
     .map_err(|error| {
-        EndError::Failed(format!("ending process group {foreground} failed: {error}"))
+        let refused = matches!(error, LinkError::Refused(_));
+        let said = format!("ending process group {foreground} failed: {error}");
+        // A node that did not answer leaves the quit key's own end unread too.
+        if refused {
+            EndError::Failed(said)
+        } else {
+            EndError::Unread(said)
+        }
     })?;
     if let GroupEnd::Ended { left } = &ended
         && !left.is_empty()
@@ -265,7 +278,7 @@ impl Quit {
             loop {
                 thread::sleep(QUIT_POLL_INTERVAL);
                 if process_group(engine, pane_id)
-                    .map_err(EndError::Failed)?
+                    .map_err(EndError::Unread)?
                     .foreground_process_group_id
                     == Some(shell)
                 {
@@ -326,7 +339,7 @@ fn shell_takes_terminal_within(
     let deadline = Instant::now() + within;
     loop {
         thread::sleep(END_POLL_INTERVAL);
-        let group = process_group(engine, pane_id).map_err(EndError::Failed)?;
+        let group = process_group(engine, pane_id).map_err(EndError::Unread)?;
         if group.foreground_process_group_id == Some(shell) {
             return Ok(true);
         }
@@ -645,7 +658,7 @@ fn end_after_drain(
     pane_id: &str,
     kind: &str,
     drain_limit: Duration,
-) -> Result<u64, String> {
+) -> Result<u64, EndError> {
     if context.input_gate.wait_drained(pane_id, drain_limit) == Drain::Stalled {
         crate::diagnostic!(serde_json::json!({
             "component": "agent_sleep",
@@ -653,7 +666,9 @@ fn end_after_drain(
             "pane_id": pane_id,
             "limit_ms": u64::try_from(drain_limit.as_millis()).unwrap_or(u64::MAX),
         }));
-        return Err("a write to the pane was still in flight".to_owned());
+        return Err(EndError::Failed(
+            "a write to the pane was still in flight".to_owned(),
+        ));
     }
     end_agent(
         context.engine.as_ref(),
@@ -661,7 +676,6 @@ fn end_after_drain(
         &context.engine_pane_id,
         kind,
     )
-    .map_err(|error| error.to_string())
 }
 
 fn spawn_end_within(
@@ -917,7 +931,10 @@ mod tests {
             Duration::from_millis(50),
         )
         .expect_err("the drain did not finish");
-        assert!(error.contains("still in flight"), "{error}");
+        assert!(
+            matches!(error, EndError::Failed(ref why) if why.contains("still in flight")),
+            "{error}"
+        );
         assert!(fake.methods().is_empty(), "the agent was not touched");
         drop(admission);
     }
@@ -1245,6 +1262,33 @@ mod tests {
             assert!(error.contains("not a pane's"), "{error}");
             assert_eq!(fake.methods(), ["agent_state", "pane_processes"]);
         }
+    }
+
+    /// with-hide/hide#3309: Hide stops, or a device's link drops, once the
+    /// quit key was pressed. Nobody can say then whether the agent ended, so
+    /// the end does not say it runs on.
+    #[test]
+    fn an_end_whose_pane_cannot_be_read_after_its_keys_is_unread() {
+        let pressed = Arc::new(AtomicBool::new(false));
+        let fake = {
+            let pressed = Arc::clone(&pressed);
+            FakeEngine::start(move |method, _| match method {
+                "agent_state" => agent_info("idle", 7),
+                "pane_processes" if pressed.load(Ordering::SeqCst) => {
+                    refused("node_unavailable", "core stopping")
+                }
+                "pane_processes" => process_info(42, 9),
+                "read_screen" => screen("\u{276f} \n"),
+                "send_keys" => {
+                    pressed.store(true, Ordering::SeqCst);
+                    reply(())
+                }
+                other => panic!("unexpected {other}"),
+            })
+        };
+        let error = end_agent(fake.engine().as_ref(), &NoNode, "w1:p1", "claude")
+            .expect_err("the pane is not read again");
+        assert!(matches!(error, EndError::Unread(_)), "{error:?}");
     }
 
     #[test]

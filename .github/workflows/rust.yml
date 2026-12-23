@@ -254,7 +254,7 @@ jobs:
         timeout-minutes: 10
         run: |
           gh_bin=$(bash scripts/fetch-gh.sh "$RUNNER_TEMP/gh-minimum")
-          HIDE_TEST_GH_BIN=$gh_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=gh::tests::every_command_line_parses_on_the_oldest_gh_hide_supports)' --run-ignored only --success-output immediate --test-threads 1
+          HIDE_TEST_GH_BIN=$gh_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=gh::oldest_release::every_command_line_parses_on_the_oldest_gh_hide_supports)' --run-ignored only --success-output immediate --test-threads 1
       - name: Every glab command line on the oldest glab Hide supports
         # hide-host/src/glab.rs: each command line the node runs `glab` with
         # parses on `MINIMUM_VERSION` (hide-node-link/src/glab.rs), which
@@ -264,7 +264,7 @@ jobs:
         timeout-minutes: 10
         run: |
           glab_bin=$(bash scripts/fetch-glab.sh "$RUNNER_TEMP/glab-minimum")
-          HIDE_TEST_GLAB_BIN=$glab_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=glab::tests::every_command_line_parses_on_the_oldest_glab_hide_supports)' --run-ignored only --success-output immediate --test-threads 1
+          HIDE_TEST_GLAB_BIN=$glab_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=glab::oldest_release::every_command_line_parses_on_the_oldest_glab_hide_supports)' --run-ignored only --success-output immediate --test-threads 1
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
         # Flaky tests); the App's token reads this run and files them. A run

@@ -27,7 +27,8 @@ async function ok(hide: Hide, args: string[]): Promise<Answer> {
   return answer;
 }
 
-test("a child's person's turn raises its root with the turn mark, and Done sends the child one letter and takes the turn down", async ({ page }) => {
+// @platform: `hide` commands an agent runs from inside its own pane, and the letter that answers them, cross the system's process and local stream.
+test("a child's person's turn raises its root with the turn mark, and Done sends the child one letter and takes the turn down", { tag: "@platform" }, async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const fixture = await startFixture({ family: true });
   let daemon: Daemon | null = null;

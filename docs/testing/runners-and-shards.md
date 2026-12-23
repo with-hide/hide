@@ -80,7 +80,7 @@ The plan has no way for a pull request to ask for lanes by name, since every lan
   hide-core's test crate alone takes most of the compile, so on one runner everything else waited for it: 14.0 minutes for one archive of the whole workspace against 9.7 and 7.0 for the two (run 51193920648).
   Between them they build every target of the workspace, which is the proof that it compiles for Windows.
 - `core tests` (two shards) and `other tests` (three) each wait for their own archive alone, so a slow build holds back its own tests and not the other's.
-- `prepared tests` runs the ignored tests that start panes in the built pane holder with its pinned ConPTY runtime, and the one that asks the runner's own OpenSSH, one at a time, with the holder and `hide` the archive holds.
+- `prepared tests` runs the ignored tests that start panes in the built pane holder with its pinned ConPTY runtime, and the one that asks the runner's own OpenSSH, one at a time, with the holder and `hide` the archive holds; beside them it runs every `gh` and `glab` command line through the oldest releases Hide supports ([lanes.md](lanes.md#the-oldest-gh-hide-supports)).
 - `web unit` runs the web and desktop unit suites in two shards.
 
 Until 2026-12-23 one job built the tests and then ran 49 `nextest` calls in a row, each naming the tests that may run, so a new test ran on Linux alone unless its author also named it there: 1,671 of about 12,600 tests ran on Windows, in 25 minutes.

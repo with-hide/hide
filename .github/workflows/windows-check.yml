@@ -199,6 +199,7 @@ jobs:
     # The ignored tests that start panes in the built pane holder with its
     # pinned ConPTY runtime, or ask the runner's own OpenSSH: each drives a
     # terminal in Windows PowerShell with nothing beside it, one at a time.
+    # Beside them, the ones that run the oldest gh and glab Hide supports.
     # The holder and the `hide` they start come from the archive, so nothing
     # is compiled.
     steps:
@@ -237,6 +238,18 @@ jobs:
           export HIDE_TEST_HOLDER_BIN="$PWD/target/debug/hide-holder.exe" HIDE_TEST_HIDE_BIN="$PWD/target/debug/hide.exe"
           . scripts/prepare-ignored-tests.sh
           bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/core.tar.zst" -E 'test(/^engine::contract::/)' --run-ignored only --success-output immediate --test-threads 1
+      - name: Every gh and glab command line through the real programs
+        # hide-host/src/gh.rs and glab.rs, as rust.yml runs them on Linux:
+        # each line reaches the program whole through Windows' own command
+        # line, and a proxy that refuses every connection keeps it off the
+        # code host.
+        if: ${{ !cancelled() && steps.fetch.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          HIDE_TEST_GH_BIN=$(bash scripts/fetch-gh.sh "$RUNNER_TEMP/gh-minimum")
+          HIDE_TEST_GLAB_BIN=$(bash scripts/fetch-glab.sh "$RUNNER_TEMP/glab-minimum")
+          export HIDE_TEST_GH_BIN HIDE_TEST_GLAB_BIN
+          bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/other.tar.zst" -E 'binary_id(hide-host) & test(/^(gh|glab)::oldest_release::/)' --run-ignored only --success-output immediate
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
         # Flaky tests); the App's token reads this run and files them. A run

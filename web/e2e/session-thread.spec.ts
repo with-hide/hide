@@ -36,7 +36,8 @@ function watchThread(page: Page): { thread: () => SessionThreadSection | null; w
   return { thread: () => thread, words };
 }
 
-test("a Claude pane's record reads as a thread, follows what the session writes, and takes the input box's words", async ({ page }) => {
+// @platform: words from the input box are typed into the agent's terminal through the system's pane holder, and its record is a file the system spells.
+test("a Claude pane's record reads as a thread, follows what the session writes, and takes the input box's words", { tag: "@platform" }, async ({ page }) => {
   const { thread, words } = watchThread(page);
   const fixture = await startFixture();
   let daemon: Daemon | null = null;
