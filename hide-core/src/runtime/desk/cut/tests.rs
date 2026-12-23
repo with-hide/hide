@@ -527,33 +527,47 @@ fn an_older_question_of_the_bot_s_does_not_stand_in_place_of_hide_s() {
 
 /// A turn Hide started on a session's letter is given the letter again, as
 /// before, and asks nothing: nothing took it. Its agent may have answered it
-/// or done half of it, so it is told to look first, that once.
+/// or done half of it, so it is told to look first, that once, whichever turn
+/// it comes with, and that word is of the letter alone.
 #[test]
 fn a_turn_a_letter_woke_is_given_it_again_and_asked_nothing() {
-    let root = tempfile::tempdir().unwrap();
-    let mut bot = Bot::stored(root.path());
-    bot.letter("request", "merge now?");
-    assert!(bot.sends()[0].1.contains("merge now?"));
-    // Written after that turn began: the turn that was cut never had it.
-    assert!(send(&mut bot.runtime, Some(1), json!({"text": "새 부탁"})));
-    let mut bot = bot.restart(root.path());
-    let sends = bot.sends();
-    assert_eq!(sends.len(), 1, "{sends:?}");
-    let look = "do nothing that reached outside a second time";
-    let (had, new) = sends[0]
-        .1
-        .split_once("[What that turn had ends here.]")
-        .unwrap();
-    assert!(
-        had.contains("merge now?") && had.contains(look) && !had.contains("새 부탁"),
-        "{had}"
-    );
-    assert!(new.contains("새 부탁") && !new.contains(look), "{new}");
-    assert_eq!(bot.asks(), []);
-    ended(&mut bot.runtime, 0, sends[0].0);
-    assert!(send(&mut bot.runtime, Some(1), json!({"text": "고마워"})));
-    let next = bot.sends();
-    assert!(!next[0].1.contains(look), "{}", next[0].1);
+    let look = "nothing that reached outside a second time";
+    let has = |bot: &mut Bot, tag: u64| {
+        bot.runtime.test_seat_report(SeatReport::Prompted { tag });
+        ended(&mut bot.runtime, 0, tag);
+    };
+    for writes in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        bot.letter("request", "merge now?");
+        assert!(bot.sends()[0].1.contains("merge now?"));
+        if writes {
+            assert!(send(&mut bot.runtime, Some(1), json!({"text": "새 부탁"})));
+        }
+        let mut bot = bot.restart(root.path());
+        if writes {
+            // What waited goes as Hide starts, before the letters are read.
+            let sends = bot.sends();
+            assert_eq!(sends.len(), 1, "{sends:?}");
+            assert_eq!(sends[0].1, "새 부탁");
+            assert!(send(&mut bot.runtime, Some(1), json!({"text": "하나 더"})));
+            has(&mut bot, sends[0].0);
+        }
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "{sends:?}");
+        let text = &sends[0].1;
+        let (had, new) = text
+            .split_once("[What that turn had ends here.]")
+            .unwrap_or_else(|| panic!("{text}"));
+        assert!(had.contains("merge now?") && had.contains(look), "{had}");
+        assert!(!had.contains("하나 더") && !new.contains(look), "{text}");
+        assert_eq!(new.contains("하나 더"), writes, "{text}");
+        assert_eq!(bot.asks(), []);
+        has(&mut bot, sends[0].0);
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "고마워"})));
+        let next = bot.sends();
+        assert!(!next[0].1.contains(look), "{}", next[0].1);
+    }
 }
 
 /// What hided reads for its idle exit: a bot is at work while its turn runs

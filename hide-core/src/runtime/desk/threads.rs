@@ -3528,7 +3528,7 @@ impl Runtime {
         self.desk_fold_told(number, &fold.read);
         // An end of Hide cut the turn that had it already.
         let again = self.desk.threads.line(number);
-        let fold = match again.is_some_and(ThreadLine::given_again) {
+        let fold = match again.is_some_and(|line| line.given_again) {
             true => Fold {
                 text: super::cut::given_again(&fold.text),
                 ..fold
@@ -3991,6 +3991,7 @@ mod tests {
             run: None,
             turn: None,
             unheard: None,
+            given_again: false,
             verdict: None,
             relayed: None,
             beside: None,

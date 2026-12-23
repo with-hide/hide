@@ -5162,12 +5162,13 @@ impl Runtime {
                     return false;
                 };
                 turn.prompted = true;
-                let thread = turn.thread;
+                let (thread, read) = (turn.thread, !turn.read.is_empty());
                 if let Some(line) = self.desk.threads.line_mut(thread)
                     && let Some(mark) = line.turn.as_mut()
                 {
                     mark.prompted = true;
                     line.unheard = None;
+                    line.given_again &= !read;
                     self.desk.threads.save_line();
                 }
                 return false;

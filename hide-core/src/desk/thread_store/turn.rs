@@ -38,7 +38,7 @@ pub(crate) struct ThreadTurn {
     pub stopped: bool,
     /// Hide ended under it, as a start found: it runs no more. The person
     /// says whether its bot goes on, but for one that was `woken`, whose mark
-    /// stays until the thread's next turn.
+    /// goes once its run, if it was one's, is told (`Runtime::desk_cut_asks`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<DeskLostWork>,
 }
@@ -48,12 +48,6 @@ impl ThreadLine {
     pub(crate) fn cut_turn(&self) -> Option<(ThreadTurn, DeskLostWork)> {
         let turn = self.turn.filter(|turn| !turn.woken)?;
         Some((turn, turn.cut?))
-    }
-
-    /// Whether an end of Hide cut the turn that had what it is given again.
-    pub(crate) fn given_again(&self) -> bool {
-        self.turn
-            .is_some_and(|turn| turn.woken && turn.cut.is_some())
     }
 
     /// How the run it works for ended; none while a turn of it is under way,
@@ -151,6 +145,7 @@ impl ThreadLine {
             for result in &mut body.conversation.results {
                 result.attempted &= !turn.woken;
             }
+            self.given_again |= turn.woken;
             self.turn = Some(ThreadTurn {
                 cut: Some(DeskLostWork {
                     at_unix_ms: crate::links::now_ms(),
@@ -325,7 +320,7 @@ mod tests {
             ..turn
         };
         let line = settled(woken, &[user], false, false);
-        assert!(line.given_again() && !line.held() && line.cut_turn().is_none());
+        assert!(line.given_again && !line.held() && line.cut_turn().is_none());
     }
 
     /// The message of a turn a stop kept off the index left the line in the

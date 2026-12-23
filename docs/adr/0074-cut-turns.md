@@ -60,6 +60,7 @@ A bot another bot called has its question in the thread it was called in, a gues
 
 - A turn Hide started on a session's letter, a session's end, a mission's input or a thread's result (`woken`): nothing took what it was given, so it is given again, as before, with one line that part of it may be done already and nothing outside is to be done twice.
   Where that ends is marked, since a message that waited may follow it in the same prompt.
+  The word stays due on the line (`ThreadLine::given_again`) until an agent got what it is about, since what waited in the thread's line can go before the letters are read.
   Asking would stop a mission a bot conducts at every update until a person looked.
 - An automation's run: it failed, as its own report tells.
   A turn is the run's while the automations' book says that run goes (`desk_cut_runs`); a turn after it, in the thread the automation wakes, is the thread's own and is asked about.

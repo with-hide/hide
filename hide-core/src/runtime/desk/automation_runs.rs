@@ -975,6 +975,8 @@ fn a_run_stopped_as_hide_ended_was_stopped() {
     work.open(&run);
     stop(&mut work.core(), Some(1));
     work.start_again(root.path());
+    // The first look asks for the thread's words, which nothing else reads.
+    work.tick();
     work.tick();
     assert_eq!(work.state(&id), "stopped");
     assert_eq!(cut_asks(&work), []);
@@ -1473,13 +1475,19 @@ impl Machine<'_> {
     }
 
     /// The operator puts right what holds the thread: `다시 시작` for a
-    /// stopped one, `이어 보내기` for a stopped line.
+    /// stopped one, `이어 보내기` for a stopped line, and an answer to
+    /// Hide's question about a cut turn.
     fn goes_on(&mut self) {
         let thread = json!({"thread": self.work.thread});
         if self.turn.is_none() {
             event(&mut self.work.core(), "desk_restart", thread.clone());
         }
         event(&mut self.work.core(), "desk_queued_resume", thread);
+        if let Some((ask, choices)) = cut_asks(&self.work).pop() {
+            let text = &choices[self.pick(2)];
+            let press = json!({"thread": 1, "text": text, "ask": ask, "way": "choice"});
+            thread_call(&mut self.work.core(), json!({"send": press})).unwrap();
+        }
     }
 
     /// What ends a turn with no word of the agent's: a sign-in refused, a

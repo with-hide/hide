@@ -58,24 +58,34 @@ impl Runtime {
             .is_some_and(|(_, cut)| Some(cut) == ask.lost)
     }
 
-    /// Fails the run each cut turn was of, while the automations' book says
-    /// that run goes: its report tells its end, and the person is asked
-    /// nothing. A turn after its run was told is the thread's own.
+    /// Lets go of the cut turns nobody is asked about. One of a run that
+    /// goes, as the automations' book says, fails the run, whose report tells
+    /// its end; a turn after its run was told is the thread's own. One that
+    /// was `woken` is given again.
     fn desk_cut_runs(&mut self) -> bool {
-        let threads = self.desk.threads.lines();
-        let runs: Vec<u64> = threads
-            .filter(|line| line.turn.is_some_and(|turn| turn.cut.is_some()))
-            .filter_map(|line| Some((line, line.run.as_ref()?.item)))
-            .filter(|(line, item)| self.automation_run_at(line.number, *item).is_some())
-            .map(|(line, _)| line.number)
+        let over: Vec<(u64, bool)> = self
+            .desk
+            .threads
+            .lines()
+            .filter_map(|line| {
+                let turn = line.turn.filter(|turn| turn.cut.is_some())?;
+                let run = line
+                    .run
+                    .as_ref()
+                    .is_some_and(|run| self.automation_run_at(line.number, run.item).is_some());
+                (run || turn.woken).then_some((line.number, run))
+            })
             .collect();
-        for thread in &runs {
-            if let Some(line) = self.desk.threads.line_mut(*thread) {
-                line.turn_ends(RunTurnEnd::Failed);
+        for &(thread, run) in &over {
+            if let Some(line) = self.desk.threads.line_mut(thread) {
+                match run {
+                    true => line.turn_ends(RunTurnEnd::Failed),
+                    false => line.turn = None,
+                }
             }
-            self.desk.threads.line_changed(*thread);
+            self.desk.threads.line_changed(thread);
         }
-        !runs.is_empty()
+        !over.is_empty()
     }
 
     /// Stands the question of each cut turn that has none, and takes down
@@ -83,7 +93,7 @@ impl Runtime {
     /// stands in the thread it takes part in, under its name. Whether any
     /// moved.
     pub(super) fn desk_cut_asks(&mut self) -> bool {
-        let runs = self.desk_cut_runs();
+        let over_already = self.desk_cut_runs();
         let threads = &self.desk.threads;
         let over: Vec<(u64, u64)> = threads
             .lines()
@@ -99,7 +109,7 @@ impl Runtime {
             .filter(|line| line.cut_turn().is_some() && threads.body(line.number).is_some())
             .map(|line| line.number)
             .collect();
-        let mut changed = runs || !over.is_empty();
+        let mut changed = over_already || !over.is_empty();
         for (thread, item) in over {
             if let Some((line, body)) = self.desk.threads.parts_mut(thread) {
                 line.drop_ask(item);

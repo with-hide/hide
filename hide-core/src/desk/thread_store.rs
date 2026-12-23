@@ -473,6 +473,12 @@ pub(crate) struct ThreadLine {
     /// (`Runtime::desk_with_unheard`). An older Hide reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unheard: Option<u64>,
+    /// An end of Hide cut a turn that had been given what its sessions and
+    /// its bot's threads owe it, which is given again with a word that part
+    /// of it may be done, until an agent got that (`cut.rs`). An older Hide
+    /// reads past it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub given_again: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ThreadVerdict>,
     /// The reply its bot told in the main conversation, and the card there
@@ -895,6 +901,7 @@ impl ThreadLine {
             run: None,
             turn: None,
             unheard: None,
+            given_again: false,
             verdict: None,
             relayed: None,
             beside: None,
@@ -1316,7 +1323,7 @@ impl ThreadLine {
             || self.stopped.is_some()
             || self.line_since_ms.is_some()
             || self.ask.is_some()
-            || self.turn.is_some() && !self.given_again()
+            || self.turn.is_some()
             // A hidden seat's turn a stop cut, and what a thread waits on a
             // bot of another device for (PRD bot-other-device).
             || self
