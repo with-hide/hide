@@ -1,9 +1,10 @@
-import type { AgentStartReceipt, AgentStartTarget } from "./agentLayout";
+import type { AgentStartTarget } from "./agentLayout";
+import type { AgentStartReceiptSnapshot } from "./generated/snapshot";
 import { findArea, locateDisplay } from "./areaLayout";
 import { catalogWorkspaces, type SnapshotRest, type TaskOperation } from "./snapshot";
 import { startAnswer, type StartAnswer } from "./startAnswer";
 
-export const receiptTarget = (receipt: AgentStartReceipt): AgentStartTarget => ({ group_id: receipt.group_id, area_id: receipt.area_id, tab_id: receipt.draft_tab_id ?? (receipt.add_pane ? receipt.live_tab_id : null), add_pane: receipt.add_pane });
+export const receiptTarget = (receipt: AgentStartReceiptSnapshot): AgentStartTarget => ({ group_id: receipt.group_id, area_id: receipt.area_id, tab_id: receipt.draft_tab_id ?? (receipt.add_pane ? receipt.live_tab_id : null), add_pane: receipt.add_pane });
 export function inlineReceipts(rest: SnapshotRest | null) {
   return catalogWorkspaces(rest).flatMap((workspace) => workspace.checkouts.flatMap((checkout) => (checkout.agent_groups?.start_receipts ?? []).map((receipt) => ({ device: workspace.device_id, path: checkout.path, receipt }))));
 }
@@ -18,7 +19,7 @@ export function inlineReceipts(rest: SnapshotRest | null) {
  * was refused, and `checking` while a check runs. Only values the snapshot
  * holds are returned, so a store selector can compare them. A check whose agent started ends the notice.
  */
-export function liveStartNotice(rest: SnapshotRest | null, dismissed: ReadonlySet<string>): { device: string; path: string; receipt: AgentStartReceipt; answering: TaskOperation | null; failedBy: "check" | "refusal" | null; failureCode: string | null; checking: boolean } | null {
+export function liveStartNotice(rest: SnapshotRest | null, dismissed: ReadonlySet<string>): { device: string; path: string; receipt: AgentStartReceiptSnapshot; answering: TaskOperation | null; failedBy: "check" | "refusal" | null; failureCode: string | null; checking: boolean } | null {
   const operation = rest?.task_operation ?? null;
   const error = rest?.status?.last_error ?? null;
   for (const { device, path, receipt } of inlineReceipts(rest)) {
@@ -40,7 +41,7 @@ export function liveStartNotice(rest: SnapshotRest | null, dismissed: ReadonlySe
 }
 
 /** Only a definite failure can be abandoned after the core moves its target. */
-export function failedReceiptMoved(rest: SnapshotRest | null, device: string, path: string, receipt: AgentStartReceipt): boolean {
+export function failedReceiptMoved(rest: SnapshotRest | null, device: string, path: string, receipt: AgentStartReceiptSnapshot): boolean {
   if (receipt.state !== "failed") return false;
   const checkout = catalogWorkspaces(rest).find((workspace) => workspace.device_id === device && workspace.checkouts.some((checkout) => checkout.path === path))?.checkouts.find((checkout) => checkout.path === path);
   const groups = checkout?.agent_groups;
@@ -60,7 +61,7 @@ export function failedReceiptMoved(rest: SnapshotRest | null, device: string, pa
 }
 
 /** A durable topology receipt takes precedence over an old transient refusal. */
-export function inlineStartAnswer(rest: SnapshotRest | null, requestId: string, receipt: AgentStartReceipt | undefined): StartAnswer | { phase: "unknown"; taskId: number; message: string | null } {
+export function inlineStartAnswer(rest: SnapshotRest | null, requestId: string, receipt: AgentStartReceiptSnapshot | undefined): StartAnswer | { phase: "unknown"; taskId: number; message: string | null } {
   if (!receipt) return startAnswer(rest, requestId);
   const operation = rest?.task_operation;
   const task = operation?.request_id === requestId ? operation : null;

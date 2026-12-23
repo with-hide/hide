@@ -1,4 +1,4 @@
-import type { AgentGroup } from "./agentLayout";
+import type { AgentGroupSnapshot } from "./generated/snapshot";
 import { catalogWorkspaces, checkoutOfPane, type Checkout, type DeskBot, type DeskJob, type DeskJobsSection, type DeskThreadRow, type DeskThreadsSection, type SnapshotRest } from "./snapshot";
 import { useMemo } from "react";
 import { useShellStore } from "./store";
@@ -10,7 +10,7 @@ import { threadRow } from "./deskThreads";
  * not one of the operator's named groups, so it never makes the ungrouped collection wear a header (operator
  * 2026-12-04); a core before one group per bot sends its one such group with no `bot`.
  */
-export function isBotGroup(group: Pick<AgentGroup, "role">): boolean {
+export function isBotGroup(group: Pick<AgentGroupSnapshot, "role">): boolean {
   return group.role === "desk";
 }
 
@@ -97,7 +97,7 @@ export function threadTabMark(row: Pick<DeskThreadRow, "mark"> | null): DeskThre
 }
 
 /** Whether one of a bot group's threads stands in 내 차례, as the notice list says: the group's dot, which a folded group keeps showing; never while Hide Bot is off. */
-export function botGroupTurn(group: Pick<AgentGroup, "threads">, notices: Notices): boolean {
+export function botGroupTurn(group: Pick<AgentGroupSnapshot, "threads">, notices: Notices): boolean {
   return (group.threads ?? []).some((entry) => threadListed(notices, entry.thread));
 }
 

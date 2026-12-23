@@ -68,7 +68,7 @@ it("finds a stacked node's base among the nodes of its own repository, so anothe
 
 it("leads the branch line with its repository's name in words too, and with none for one repository", () => {
   const t = initializeInterfaceI18n("en").t;
-  const node: LineNode = { kind: "change", status: "working", pr: 12, pr_state: "pending", landing: null, delivery: "pr", base_pr: null, branch: "m160/pay" };
+  const node: LineNode = { kind: "change", status: "working", pr: 12, pr_state: "pending", landing: null, delivery: "pr", base_pr: null, branch: "m160/pay", pr_reference: null };
   expect(branchLineWords(branchLine(node, "develop", "be-b")!, t)).toBe("be-b #12 m160/pay → develop · CI running or review pending");
   expect(branchLineWords(branchLine(node, "main")!, t)).toBe("#12 m160/pay → main · CI running or review pending");
 });

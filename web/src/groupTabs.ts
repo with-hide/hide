@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AgentGroup } from "./agentLayout";
+import type { AgentGroupSnapshot } from "./generated/snapshot";
 import type { ViewWorkspace } from "./viewLayout";
 
 export const useGroupFeedback = create<{ request: { workspace: ViewWorkspace; id: string } | null }>(() => ({ request: null }));
@@ -10,7 +10,7 @@ export const useGroupName = create<{ intent: GroupNameIntent | null; open: (inte
 }));
 
 /** These are form checks only. The core independently validates the submitted name. */
-export function groupNameProblem(name: string, groups: readonly AgentGroup[], id: string | null): "groups.invalidName" | "groups.duplicateName" | "groups.limit" | null {
+export function groupNameProblem(name: string, groups: readonly AgentGroupSnapshot[], id: string | null): "groups.invalidName" | "groups.duplicateName" | "groups.limit" | null {
   const trimmed = name.trim();
   if ([...trimmed].length === 0 || [...trimmed].length > 80 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name)) return "groups.invalidName";
   // A reserved group (Desk's) never clashes with the operator's names, and theirs never with it.

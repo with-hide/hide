@@ -5,16 +5,17 @@ import { withCoreWaits } from "../../gallery/missionWaits";
 import type { Mission, MissionNode, MissionWorker, SnapshotRest } from "../../snapshot";
 import { minutesAgo } from "./agent";
 import { docsProject } from "./project";
+import { blankMission, blankMissionNode } from "../../blankRows";
 
 export const MISSION_ID = "docs-mission";
 const CONDUCTOR_PANE = "docs-conductor";
 
 function node(key: string, title: string, extra: Partial<MissionNode>): MissionNode {
-  return {
+  return { ...blankMissionNode(),
     key, title, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null,
     attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null,
     commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra,
-    prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null }] : []),
+    prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null, repo: "", reference: null }] : []),
   };
 }
 
@@ -28,7 +29,7 @@ export function missionFixture(): { mission: Mission; rest: SnapshotRest } {
     node("move", "Move the callers to v2", { depends_on: ["api"], worker: opus }),
     node("check", "Check the whole change", { kind: "general", preset: "verify", delivery: null, depends_on: ["move"], worker: reviewer }),
   ];
-  const mission: Mission = withCoreWaits({
+  const mission: Mission = withCoreWaits({ ...blankMission(),
     id: MISSION_ID, title: "Move the orders API to v2", workspace_id: "hide", project: "/projects/orders-app", checkout_path: "/projects/orders-app", device_id: "local",
     status: "running", scope: "pr", cap: 4, exempt: false, strength: "normal",
     conductor: { pane_id: CONDUCTOR_PANE, name: "Orders v2 - Conductor", agent_kind: "claude", session: { device_id: "local", agent: "claude", session_id: "docs-conductor" }, present: true, takes_answers: true },

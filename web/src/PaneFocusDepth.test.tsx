@@ -16,6 +16,7 @@ import { useUiStore } from "./ui";
 import { ViewAreas } from "./ViewAreas";
 import { noteKeyboardOwner } from "./viewFocus";
 import { emptyScope, legacyRest } from "../test/legacyAgentScope";
+import { blankCheckout, blankPane, blankWorkspace } from "./blankRows";
 
 const browserCanvas = vi.hoisted(() => {
   const original = HTMLCanvasElement.prototype.getContext;
@@ -65,7 +66,7 @@ vi.mock("@xterm/addon-unicode-graphemes", () => ({ UnicodeGraphemesAddon: class 
 vi.mock("./terminalRenderer", () => ({ loadTerminalRenderer: () => null }));
 vi.mock("./composedText", () => ({ followComposition: () => ({ pending: false, sendEnded() {}, leave() {} }) }));
 
-const makePane = (id: string, label: string, device = "local"): PaneRow => ({
+const makePane = (id: string, label: string, device = "local"): PaneRow => ({ ...blankPane(),
   device_id: device,
   device_pane_id: id,
   id,
@@ -137,7 +138,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
       empty: false,
       delegated: false,
       panes: [p1, p2],
-      sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: "p1" },
+      sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: "p1", program: null }, agent: null,
     };
     const layout: PaneLayout = {
       workspace_id: "ws1",
@@ -146,10 +147,10 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
       zoomed: false,
       root: { type: "split", direction: "right", ratio: 0.5, first: { type: "pane", pane_id: "p1" }, second: { type: "pane", pane_id: "p2" } },
     };
-    const checkout: Checkout = {
+    const checkout: Checkout = { ...blankCheckout(),
       id: "c1", workspace_id: "ws1", label: "app", path: "/work/app", branch: "main", purpose: null,
       is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "t1",
-      strip: [{ id: "s1", kind: "engine", source_id: "t1", label: "Claude", preview: false }],
+      strip: [{ id: "s1", kind: "engine", source_id: "t1", label: "Claude", preview: false, agent_identity: null }],
       next_tab_label: "2", tabs: [tab], agent_scope: emptyScope(),
     };
     const rest = legacyRest({
@@ -157,7 +158,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
         focused_device_id: "local",
         focused_checkout_id: "c1",
         devices: [{ id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }],
-        workspaces: [{ id: "ws1", path: "/work/app", device_id: "local", label: "app", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
+        workspaces: [{ ...blankWorkspace(), id: "ws1", path: "/work/app", device_id: "local", label: "app", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
       },
       pane_layouts: [layout],
       terminal: { panes: [], headers: {} },
@@ -266,11 +267,11 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     const p2 = makePane("remote:d1:p2", "zsh", "d1");
     const remoteTab: Tab = {
       id: "rt1", workspace_id: "rws1", checkout_id: "rc1", label: "Remote", empty: false, delegated: false,
-      panes: [p1, p2], sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: p1.id },
+      panes: [p1, p2], sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: p1.id, program: null }, agent: null,
     };
     const view: RemoteView = {
-      workspace: { id: "rws1", path: "/srv/app", device_id: "d1", label: "srv", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [] },
-      checkout: { id: "rc1", workspace_id: "rws1", label: "srv", path: "/srv/app", branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "rt1", strip: [], next_tab_label: "2", tabs: [remoteTab], agent_scope: emptyScope() },
+      workspace: { ...blankWorkspace(), id: "rws1", path: "/srv/app", device_id: "d1", label: "srv", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [] },
+      checkout: { ...blankCheckout(), id: "rc1", workspace_id: "rws1", label: "srv", path: "/srv/app", branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "rt1", strip: [], next_tab_label: "2", tabs: [remoteTab], agent_scope: emptyScope() },
       tab: remoteTab,
       focusedPaneId: p1.id,
       layout: {
@@ -343,7 +344,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
       display_count: 2,
       limits: { areas: 6, depth: 3, displays: 32 },
     };
-    const checkout: Checkout = {
+    const checkout: Checkout = { ...blankCheckout(),
       id: "c1", workspace_id: "ws1", label: "app", path: "/work/app", branch: "main", purpose: null,
       is_worktree: false, exists: true, has_panes: false, pull_request: null, active_tab_id: null,
       strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(),
@@ -353,7 +354,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
         focused_device_id: "local",
         focused_checkout_id: "c1",
         devices: [{ id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }],
-        workspaces: [{ id: "ws1", path: "/work/app", device_id: "local", label: "app", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
+        workspaces: [{ ...blankWorkspace(), id: "ws1", path: "/work/app", device_id: "local", label: "app", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
       },
     }, []);
     useShellStore.setState({
@@ -403,11 +404,11 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     const agentTab: Tab = {
       id: "t1", workspace_id: "ws1", checkout_id: "c1", label: "Claude", empty: false, delegated: false,
       panes: [makePane("p1", "Claude")],
-      sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: "p1" },
+      sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: "p1", program: null }, agent: null,
     };
     const agentCheckout: Checkout = {
       ...checkout, active_tab_id: "t1", has_panes: true,
-      strip: [{ id: "s1", kind: "engine", source_id: "t1", label: "Claude", preview: false }],
+      strip: [{ id: "s1", kind: "engine", source_id: "t1", label: "Claude", preview: false, agent_identity: null }],
       tabs: [agentTab],
     };
     await act(async () => {
@@ -469,7 +470,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
       empty: false,
       delegated: false,
       panes: [p1, p2],
-      sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: "p1" },
+      sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: "p1", program: null }, agent: null,
     };
     const layout: PaneLayout = {
       workspace_id: "ws1",
@@ -495,10 +496,10 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
       display_count: 2,
       limits: { areas: 6, depth: 3, displays: 32 },
     };
-    const checkout: Checkout = {
+    const checkout: Checkout = { ...blankCheckout(),
       id: "c1", workspace_id: "ws1", label: "app", path: "/work/app", branch: "main", purpose: null,
       is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "t1",
-      strip: [{ id: "s1", kind: "engine", source_id: "t1", label: "Claude", preview: false }],
+      strip: [{ id: "s1", kind: "engine", source_id: "t1", label: "Claude", preview: false, agent_identity: null }],
       next_tab_label: "2", tabs: [tab], agent_scope: emptyScope(),
     };
     const baseRest = legacyRest({
@@ -506,7 +507,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
         focused_device_id: "local",
         focused_checkout_id: "c1",
         devices: [{ id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }],
-        workspaces: [{ id: "ws1", path: "/work/app", device_id: "local", label: "app", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
+        workspaces: [{ ...blankWorkspace(), id: "ws1", path: "/work/app", device_id: "local", label: "app", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
       },
       pane_layouts: [layout],
       terminal: { panes: [], headers: {} },
@@ -554,9 +555,9 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     const rp1 = makePane("remote:d1:p1", "Remote Claude", "d1");
     const remoteTab: Tab = {
       id: "rt1", workspace_id: "rws1", checkout_id: "rc1", label: "Remote", empty: false, delegated: false,
-      panes: [rp1], sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: rp1.id },
+      panes: [rp1], sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: rp1.id, program: null }, agent: null,
     };
-    const remoteCheckout: Checkout = {
+    const remoteCheckout: Checkout = { ...blankCheckout(),
       id: "rc1", workspace_id: "rws1", label: "srv", path: "/srv/app", branch: "main", purpose: null,
       is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "rt1",
       strip: [], next_tab_label: "2", tabs: [remoteTab], agent_scope: emptyScope(),

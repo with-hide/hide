@@ -503,7 +503,7 @@ export type CycleItem = {
   /** The device's name when the row is not on the device in front, drawn as a chip (PRD home-device-rail D-16); null otherwise. */
   chip: DeviceChipView | null;
   /** The one agent a tab holds, drawn with its status mark and its own mark. */
-  agent: import("./snapshot").TabAgent | null;
+  agent: import("./snapshot").TabAgent | AgentRow | null;
   target: CycleTarget;
 };
 

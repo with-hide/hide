@@ -118,7 +118,7 @@ function presets(): PhoneMission {
       // Its worker and reviewer are in the phone's list, its verifier is not: the step unfolds into its sessions.
       general("survey", "열린 PR 정리 기준", "working", "research", { ...ran("claude", "Opus 5.5", 12 * MINUTE, null), agent: { device_id: "local", pane_id: "w2" }, checkers: [{ kind: "review", agent: "codex", state: "pass", bound: true, row: { device_id: "local", pane_id: "w2" } }, { kind: "verify", agent: "claude", state: "open", bound: true }] }),
       general("check", "합친 변경 검증", "done", "verify", { depends_on: ["cause"], worker_agent: "codex", ...ran("codex", "gpt-5.5", 2 * HOUR, 34), verdict: "fail", checks: { passed: 11, total: 12 } }),
-      general("copy", "사이트 문구 정리", "working", null),
+      general("copy", "사이트 문구 정리", "working", undefined),
       general("ship", "1.2.8 배포", "planned", "deploy", { depends_on: ["check"], gate: gate("open"), step_bar: { source: "plan", tones: ["plan", "plan"] } }),
       general("store", "앱 스토어 제출", "planned", "deploy", { depends_on: ["survey"], gate: gate("ahead"), step_bar: { source: "plan", tones: ["plan", "plan"] } }),
       step("login", "로그인 수정 기다림", "working", { kind: "wait", delivery: null, pr: null, worker_agent: null, agent_runtime: null, external_pr: 1232, external_base: "main", external_state: "pending" }),

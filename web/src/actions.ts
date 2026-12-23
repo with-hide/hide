@@ -84,8 +84,6 @@ import {
   type KitComponentId,
   type MemoryAction,
   type OverviewGraphFocus,
-  type SuggestionAction,
-  type SuggestionSettingsPatch,
   type ScreenIntro,
   type Tab,
   type Workspace,
@@ -94,7 +92,8 @@ import {
   type LookAt,
   type RecentPlace,
   type SignInReply,
-  type QueueAction,
+  type SuggestionApplyMode,
+  type SuggestionQuantity,
 } from "./snapshot";
 import { focusBrowserDisplay } from "./browserViews";
 import { requestLine } from "./editor/lineRequest";
@@ -173,6 +172,18 @@ export type OverviewGraphChange =
 function deviceField(device: string, node: string): { device_id?: string } {
   return device === node || device === "" ? {} : { device_id: device };
 }
+
+/** What the operator does to one row (`suggestion_action`). */
+export type SuggestionAction = "apply" | "dismiss" | "restore" | "retry" | "revert" | "merge" | "merge_push" | "open_pr" | "discard" | "rebase" | "sync_base";
+
+/** Where ⚙'s 읽을 곳 reads (D-52): the session records' four signals or GitHub's two; one switch turns its group. */
+export type SuggestionSignalGroup = "session" | "github";
+
+/** One ⚙ change (`suggestion_settings`); the fields left out stay as they are. */
+export type SuggestionSettingsPatch = { suggestions_enabled?: boolean; quantity?: SuggestionQuantity; apply_mode?: SuggestionApplyMode; signal_group?: { group: SuggestionSignalGroup; enabled: boolean } };
+
+/** A move on a waiting line: ✕ and `보내기` take a line's id; `▶ 이어 보내기`, `모두 지우기` and `되돌리기` the whole line. */
+export type QueueAction = "remove" | "send" | "resume" | "clear" | "restore";
 
 export type Actions = ReturnType<typeof createActions>;
 

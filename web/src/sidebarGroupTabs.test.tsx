@@ -13,6 +13,7 @@ import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { useGroupFolds } from "./groupTabs";
 import type { DispatchFn } from "./ws";
+import { blankCheckout, blankWorkspace } from "./blankRows";
 
 const browserCanvas = vi.hoisted(() => {
   const original = HTMLCanvasElement.prototype.getContext;
@@ -27,8 +28,8 @@ it("opens groups and drafts in a checkout with no live tabs or agents, and foldi
   const tokens = (JSON.parse(tokensText) as { tokens: Record<string, { value: number }> }).tokens;
   for (const name of ["--size-sidebar-ideal", "--size-sidebar-min", "--size-sidebar-max"]) document.documentElement.style.setProperty(name, `${tokens[name]?.value}px`);
   const local: Device = { id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() };
-  const checkout: Checkout = { id: "checkout", workspace_id: "project", path: "/fixture", label: "Fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: false, pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(), agent_groups: { selected: "work", drafts: ["draft-1"], groups: [{ id: null, name: null, tabs: [] }, { id: "empty", name: "Preparation", tabs: [] }, { id: "work", name: "Current task", tabs: ["draft-1"] }] } };
-  const workspace: Workspace = { id: "project", label: "Fixture", path: "/fixture", device_id: "local", registered: true, temporary: false, pinned: false, is_git: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] };
+  const checkout: Checkout = { ...blankCheckout(), id: "checkout", workspace_id: "project", path: "/fixture", label: "Fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: false, pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(), agent_groups: { selected: "work", drafts: ["draft-1"], groups: [{ id: null, name: null, tabs: [] }, { id: "empty", name: "Preparation", tabs: [] }, { id: "work", name: "Current task", tabs: ["draft-1"] }], start_receipts: [] } };
+  const workspace: Workspace = { ...blankWorkspace(), id: "project", label: "Fixture", path: "/fixture", device_id: "local", registered: true, temporary: false, pinned: false, is_git: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] };
   const shell = useShellStore.getState(), ui = useUiStore.getState(), folds = useGroupFolds.getState();
   const events: Parameters<DispatchFn>[0][] = [];
   const actions = createActions((event) => { events.push(event); return true; });
@@ -70,10 +71,10 @@ it("draws a bot's group under the operator's own tabs with no ungrouped header, 
   const tokens = (JSON.parse(tokensText) as { tokens: Record<string, { value: number }> }).tokens;
   for (const name of ["--size-sidebar-ideal", "--size-sidebar-min", "--size-sidebar-max"]) document.documentElement.style.setProperty(name, `${tokens[name]?.value}px`);
   const local: Device = { id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() };
-  const tab = (id: string, number: number, name: string | null): Tab => ({ id, workspace_id: "engine", checkout_id: "checkout", label: name, empty: true, delegated: false, panes: [], sidebar: { manual_name: name, number, named_by_operator: name !== null } });
+  const tab = (id: string, number: number, name: string | null): Tab => ({ id, workspace_id: "engine", checkout_id: "checkout", label: name, empty: true, delegated: false, panes: [], sidebar: { manual_name: name, number, named_by_operator: name !== null, focused_pane_id: "", program: null }, agent: null });
   const botGroup = { id: "g1", name: "리뷰 봇", tabs: ["thread-12"], role: "desk" as const, bot: "b1", threads: [{ thread: 12, tab_id: "thread-12" }] };
-  const checkout: Checkout = { id: "checkout", workspace_id: "project", path: "/fixture", label: "Fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "mine", strip: [], next_tab_label: "3", tabs: [tab("mine", 1, "내 탭"), tab("thread-12", 2, null)], agent_scope: emptyScope(), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["mine"] }, botGroup] } };
-  const workspace: Workspace = { id: "project", label: "Fixture", path: "/fixture", device_id: "local", registered: true, temporary: false, pinned: false, is_git: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] };
+  const checkout: Checkout = { ...blankCheckout(), id: "checkout", workspace_id: "project", path: "/fixture", label: "Fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "mine", strip: [], next_tab_label: "3", tabs: [tab("mine", 1, "내 탭"), tab("thread-12", 2, null)], agent_scope: emptyScope(), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["mine"] }, botGroup], start_receipts: [] } };
+  const workspace: Workspace = { ...blankWorkspace(), id: "project", label: "Fixture", path: "/fixture", device_id: "local", registered: true, temporary: false, pinned: false, is_git: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] };
   const bot = { id: "b1", name: "리뷰 봇", default: false, look: null, photo: null } as unknown as DeskBot;
   const thread = { number: 12, bot: "b1", title: "1.3.3 릴리스 점검", text: "1.3.3 나가기 전에 서명이랑 공증 다 봐 줘", text_cut: true, mark: "turn", mark_read: false } as unknown as DeskThreadRow;
   const shell = useShellStore.getState(), ui = useUiStore.getState(), folds = useGroupFolds.getState();
@@ -135,8 +136,8 @@ it("names a terminal tab by what its focused pane runs, and Terminal, numbered f
   for (const name of sizes) document.documentElement.style.setProperty(name, `${tokens[name]?.value}px`);
   const local: Device = { id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() };
   const terminal = (id: string, program: string | null): Tab => ({ id, workspace_id: "project", checkout_id: "checkout", label: program ?? "Tab 1", empty: false, delegated: false, panes: [{ id: `${id}-pane` }], sidebar: { manual_name: null, number: 1, named_by_operator: false, focused_pane_id: `${id}-pane`, program } } as Tab);
-  const checkout: Checkout = { id: "checkout", workspace_id: "project", path: "/fixture", label: "Fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "idle", strip: [], next_tab_label: "Tab 3", tabs: [terminal("idle", null), terminal("server", "node"), terminal("second", null)], agent_scope: emptyScope(), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["idle", "server", "second"] }] } };
-  const workspace: Workspace = { id: "project", label: "Fixture", path: "/fixture", device_id: "local", registered: true, temporary: false, pinned: false, is_git: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] };
+  const checkout: Checkout = { ...blankCheckout(), id: "checkout", workspace_id: "project", path: "/fixture", label: "Fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "idle", strip: [], next_tab_label: "Tab 3", tabs: [terminal("idle", null), terminal("server", "node"), terminal("second", null)], agent_scope: emptyScope(), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["idle", "server", "second"] }], start_receipts: [] } };
+  const workspace: Workspace = { ...blankWorkspace(), id: "project", label: "Fixture", path: "/fixture", device_id: "local", registered: true, temporary: false, pinned: false, is_git: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] };
   const shell = useShellStore.getState(), ui = useUiStore.getState();
   const container = document.createElement("div"); document.body.append(container); const root = createRoot(container);
   try {

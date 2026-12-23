@@ -10,7 +10,7 @@ import type { Mission, MissionNode } from "../snapshot";
  */
 export function withCoreWaits(mission: Mission): Mission {
   const nodes = mission.nodes.map((node): MissionNode => {
-    if (node.status !== "planned" || node.attention || node.waiting_on !== undefined) return node;
+    if (node.status !== "planned" || node.attention || node.waiting_on != null) return node;
     if (mission.decision && mission.question?.node === node.key) return { ...node, waiting_on: { kind: "decision" } };
     if (node.blocked) return { ...node, waiting_on: { kind: "blocked" } };
     const keys = node.depends_on.filter((entry) => {

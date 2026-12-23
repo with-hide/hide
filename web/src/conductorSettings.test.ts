@@ -18,7 +18,7 @@ describe("Conductor settings", () => {
     const two = addCandidate(one);
     expect(two.candidates[1]!.agent).not.toBe(two.candidates[0]!.agent);
     expect(replaceCandidate(two, 0, null).candidates).toEqual([two.candidates[1]]);
-    expect(replaceCandidate(two, 1, { agent: "codex", effort: "high", purpose: "tests" }).candidates[1]).toEqual({ agent: "codex", effort: "high", purpose: "tests" });
+    expect(replaceCandidate(two, 1, { agent: "codex", effort: "high", purpose: "tests", model: null }).candidates[1]).toEqual({ agent: "codex", model: null, effort: "high", purpose: "tests" });
   });
 
   // PRD agent-profiles-phase2 B7, B14, B15.
@@ -36,17 +36,17 @@ describe("Conductor settings", () => {
       { kind: "claude", profile: "p-work", name: "work" },
     ]);
     // A row kept before profiles is the built-in item; a row of a profile the machine no longer lists is gone.
-    expect(candidateProfile({ agent: "claude", purpose: "" })).toBe("default");
-    expect(candidateGone({ agent: "claude", purpose: "" }, listed.items)).toBe(false);
-    expect(candidateGone({ agent: "claude", profile: "p-work", purpose: "" }, listed.items)).toBe(false);
-    expect(candidateGone({ agent: "claude", profile: "p-old", purpose: "" }, listed.items)).toBe(true);
-    expect(candidateGone({ agent: "codex", profile: "p-work", purpose: "" }, listed.items)).toBe(true);
+    expect(candidateProfile({ agent: "claude", purpose: "", model: null, effort: null })).toBe("default");
+    expect(candidateGone({ agent: "claude", purpose: "", model: null, effort: null }, listed.items)).toBe(false);
+    expect(candidateGone({ agent: "claude", profile: "p-work", purpose: "", model: null, effort: null }, listed.items)).toBe(false);
+    expect(candidateGone({ agent: "claude", profile: "p-old", purpose: "", model: null, effort: null }, listed.items)).toBe(true);
+    expect(candidateGone({ agent: "codex", profile: "p-work", purpose: "", model: null, effort: null }, listed.items)).toBe(true);
   });
 
   it("picks an item as its agent and profile, clears the other item's model, and sends no profile for the built-in one", () => {
     const row = { agent: "claude", model: "opus", effort: "high", purpose: "changes" };
-    expect(pickItem(row, { kind: "claude", profile: "p-gate" })).toEqual({ agent: "claude", profile: "p-gate", purpose: "changes" });
-    expect(pickItem({ ...row, profile: "p-gate" }, { kind: "claude", profile: "default" })).toEqual({ agent: "claude", purpose: "changes" });
+    expect(pickItem(row, { kind: "claude", profile: "p-gate" })).toEqual({ agent: "claude", profile: "p-gate", model: null, effort: null, purpose: "changes" });
+    expect(pickItem({ ...row, profile: "p-gate" }, { kind: "claude", profile: "default" })).toEqual({ agent: "claude", model: null, effort: null, purpose: "changes" });
   });
 
   it("reads a candidate's agent as the start panel names it, and sends no effort to an agent that takes none", () => {

@@ -14,7 +14,7 @@ import { TooltipProvider } from "./ui/tooltip";
 // `mission_rename`, an emptied field goes back to the plan's title, its last 20 of 200 characters are counted, past which
 // Enter sends nothing, and a refusal keeps the words with its reason.
 const MISSION = { id: "mission-3", title: "결제 정리", planned_title: "Billing" };
-const NODE = { key: "fix", title: "재시도 고치기", planned_title: null };
+const NODE = { key: "fix", title: "재시도 고치기", planned_title: undefined };
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 

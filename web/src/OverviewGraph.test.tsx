@@ -19,6 +19,7 @@ import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { useStartPanel } from "./startDraft";
 import type { DispatchFn } from "./ws";
+import { blankCheckout, blankWorkspace } from "./blankRows";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 // Layout failure is a supported surface with the same session preview actions.
@@ -55,8 +56,8 @@ it.each([
   initializeInterfaceI18n("en");
   const pane = device === "local" ? "p1" : "remote:mini:pane:p1";
   const agent = legacyAgentRow({ id: pane, pane_id: pane, device_id: device, identity_label: "Current work", record_connection: connection, record_summary: connection ? "Retained conversation summary" : undefined, agent_kind: "claude", session_id: "native-current", group: "working", activity: "working" });
-  const checkout: Checkout = { id: "checkout", workspace_id: "project", label: "main", path: "/fixture/project", branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
-  const workspace: Workspace = { id: "project", label: "Project", device_id: device, path: "/fixture/project", registered: true, temporary: false, pinned: false, checkouts: [checkout], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: [{ pane_id: pane, project_id: "project", checkout_id: checkout.id }] } };
+  const checkout: Checkout = { ...blankCheckout(), id: "checkout", workspace_id: "project", label: "main", path: "/fixture/project", branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
+  const workspace: Workspace = { ...blankWorkspace(), id: "project", label: "Project", device_id: device, path: "/fixture/project", registered: true, temporary: false, pinned: false, checkouts: [checkout], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: [{ pane_id: pane, project_id: "project", checkout_id: checkout.id }] } };
   const project: BoardProject = { workspace, agents: [agent], device: device === "local" ? null : "Mini" };
   const projects = overflow ? Array.from({ length: OUTSIDE + 1 }, (_, index): BoardProject => {
     const id = `project-${String(index).padStart(3, "0")}`;
@@ -180,8 +181,8 @@ it("lists only the chosen project's missions waiting on the operator, on an empt
   const { mission } = missionFixture("no-conductor", Date.UTC(2026, 10, 1));
   const missions = [{ ...mission, id: "mission-a", title: "알파 미션", workspace_id: "alpha" }, { ...mission, id: "mission-b", title: "베타 미션", workspace_id: "beta" }];
   const board = (id: string, label: string, agents: ReturnType<typeof legacyAgentRow>[]): BoardProject => {
-    const row: Checkout = { id: `${id}-main`, workspace_id: id, label: "main", path: `/fixture/${id}`, branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: agents.length > 0, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
-    return { agents, device: null, workspace: { id, label, device_id: "local", path: `/fixture/${id}`, registered: true, temporary: false, pinned: false, checkouts: [row], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: agents.map((agent) => ({ pane_id: agent.pane_id, project_id: id, checkout_id: row.id })) } } };
+    const row: Checkout = { ...blankCheckout(), id: `${id}-main`, workspace_id: id, label: "main", path: `/fixture/${id}`, branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: agents.length > 0, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
+    return { agents, device: null, workspace: { ...blankWorkspace(), id, label, device_id: "local", path: `/fixture/${id}`, registered: true, temporary: false, pinned: false, checkouts: [row], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: agents.map((agent) => ({ pane_id: agent.pane_id, project_id: id, checkout_id: row.id })) } } };
   };
   const shown = async (drawn: boolean, projectId: string | null) => {
     const agents = drawn ? [legacyAgentRow({ id: "w", pane_id: "w", identity_label: "작업", agent_kind: "claude", session_id: "native-w", group: "working", activity: "working" }), legacyAgentRow({ id: "v", pane_id: "v", identity_label: "다른 작업", agent_kind: "claude", session_id: "native-v", group: "working", activity: "working" })] : [];
@@ -218,14 +219,14 @@ it("lists only the chosen project's missions waiting on the operator, on an empt
 it("lists projects, hides one, and shows a chosen session's team and counterparts without message text", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   initializeInterfaceI18n("en");
-  const checkout = (workspace: string): Checkout => ({ id: `${workspace}-main`, workspace_id: workspace, label: "main", path: `/fixture/${workspace}`, branch: "feat/map", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() });
+  const checkout = (workspace: string): Checkout => ({ ...blankCheckout(), id: `${workspace}-main`, workspace_id: workspace, label: "main", path: `/fixture/${workspace}`, branch: "feat/map", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() });
   const root = legacyAgentRow({ id: "r", pane_id: "r", identity_label: "배포 확인", agent_kind: "claude", session_id: "native-r", group: "needs_you", demand: "question", mark: "turn" });
   root.state.ask = { verb: "answer", what: "배포 범위를 확인해 주세요", more: 0 };
   const child = legacyAgentRow({ id: "c", pane_id: "c", identity_label: "검증 자식", agent_kind: "codex", session_id: "native-c", group: "working", activity: "working", delegated: true, lineage_parent_pane_id: "r" });
   const other = legacyAgentRow({ id: "o", pane_id: "o", identity_label: "다른 일", agent_kind: "claude", session_id: "native-o", group: "working", activity: "working", profile: "work" });
   const board = (id: string, label: string, agents: typeof root[]): BoardProject => {
     const row = checkout(id);
-    return { agents, device: null, workspace: { id, label, device_id: "local", path: `/fixture/${id}`, registered: true, temporary: false, pinned: false, checkouts: [row], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: agents.map((agent) => ({ pane_id: agent.pane_id, project_id: id, checkout_id: row.id })) } } };
+    return { agents, device: null, workspace: { ...blankWorkspace(), id, label, device_id: "local", path: `/fixture/${id}`, registered: true, temporary: false, pinned: false, checkouts: [row], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: agents.map((agent) => ({ pane_id: agent.pane_id, project_id: id, checkout_id: row.id })) } } };
   };
   const projects = [board("alpha", "알파", [root, child]), board("beta", "베타", [other])];
   const party = (pane: string) => ({ device_id: "local", pane_id: pane, session: `digest-${pane}` });
@@ -335,12 +336,12 @@ it("opens Work with a pane's session chosen, showing its hidden project and fold
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   initializeInterfaceI18n("en");
-  const checkout = (workspace: string): Checkout => ({ id: `${workspace}-main`, workspace_id: workspace, label: "main", path: `/fixture/${workspace}`, branch: "feat/map", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() });
+  const checkout = (workspace: string): Checkout => ({ ...blankCheckout(), id: `${workspace}-main`, workspace_id: workspace, label: "main", path: `/fixture/${workspace}`, branch: "feat/map", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() });
   const root = legacyAgentRow({ id: "r", pane_id: "r", identity_label: "배포 확인", agent_kind: "claude", session_id: "native-r", group: "working", activity: "working" });
   const child = legacyAgentRow({ id: "c", pane_id: "c", identity_label: "검증 자식", agent_kind: "codex", session_id: "native-c", group: "working", activity: "working", delegated: true, lineage_parent_pane_id: "r" });
   const fresh = legacyAgentRow({ id: "n", pane_id: "n", identity_label: "새 세션", agent_kind: "claude", session_id: "native-n", group: "working", activity: "working" });
   const row = checkout("alpha");
-  const projects: BoardProject[] = [{ agents: [root, child], device: null, workspace: { id: "alpha", label: "알파", device_id: "local", path: "/fixture/alpha", registered: true, temporary: false, pinned: false, checkouts: [row], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: ["r", "c"].map((pane_id) => ({ pane_id, project_id: "alpha", checkout_id: row.id })) } } }];
+  const projects: BoardProject[] = [{ agents: [root, child], device: null, workspace: { ...blankWorkspace(), id: "alpha", label: "알파", device_id: "local", path: "/fixture/alpha", registered: true, temporary: false, pinned: false, checkouts: [row], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: ["r", "c"].map((pane_id) => ({ pane_id, project_id: "alpha", checkout_id: row.id })) } } }];
   const alpha = { device_id: "local", workspace_id: "alpha" };
   const rest = { navigator: { devices: [{ id: "local", kind: "local" }], workspaces: projects.map((project) => project.workspace), focused_device_id: "local" }, status: {},
     overview_graph: { available: true, limit: 2000, retained_count: 0, truncated: false, retention_ms: 86400000, letters: [], sessions: ["r", "c"].map((pane) => ({ device_id: "local", pane_id: pane, session_digest: `digest-${pane}`, launch_model: null, launch_effort: null })) },
@@ -400,8 +401,8 @@ it("opens a sleeping pane's session drawn on the whole map, its quiet team unfol
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   initializeInterfaceI18n("en");
   const board = (id: string, agents: ReturnType<typeof legacyAgentRow>[]): BoardProject => {
-    const row: Checkout = { id: `${id}-main`, workspace_id: id, label: "main", path: `/fixture/${id}`, branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
-    return { agents, device: null, workspace: { id, label: id, device_id: "local", path: `/fixture/${id}`, registered: true, temporary: false, pinned: false, checkouts: [row], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: agents.map((agent) => ({ pane_id: agent.pane_id, project_id: id, checkout_id: row.id })) } } };
+    const row: Checkout = { ...blankCheckout(), id: `${id}-main`, workspace_id: id, label: "main", path: `/fixture/${id}`, branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
+    return { agents, device: null, workspace: { ...blankWorkspace(), id, label: id, device_id: "local", path: `/fixture/${id}`, registered: true, temporary: false, pinned: false, checkouts: [row], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: agents.map((agent) => ({ pane_id: agent.pane_id, project_id: id, checkout_id: row.id })) } } };
   };
   const root = legacyAgentRow({ id: "r", pane_id: "r", identity_label: "부모", agent_kind: "claude", session_id: "native-r", group: "working", activity: "working" });
   const sleeper = legacyAgentRow({ id: "s", pane_id: "s", identity_label: "잠든 자식", agent_kind: "claude", session_id: "native-s", mark: "asleep", status_code: "sleeping", delegated: true, lineage_parent_pane_id: "r" });
@@ -440,9 +441,9 @@ it("opens the project scope for a pane outside the graph budget", async () => {
   const projects = Array.from({ length: OUTSIDE + 1 }, (_, index): BoardProject => {
     const id = `project-${String(index).padStart(3, "0")}`;
     const pane = `pane-${index}`;
-    const checkout: Checkout = { id: `${id}-main`, workspace_id: id, label: "main", path: `/fixture/${id}`, branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
+    const checkout: Checkout = { ...blankCheckout(), id: `${id}-main`, workspace_id: id, label: "main", path: `/fixture/${id}`, branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
     const agent = legacyAgentRow({ id: pane, pane_id: pane, identity_label: `Session ${index}`, agent_kind: "claude", session_id: `native-${index}`, group: "working", activity: "working" });
-    return { agents: [agent], device: null, workspace: { id, label: id, device_id: "local", path: `/fixture/${id}`, registered: true, temporary: false, pinned: false, checkouts: [checkout], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: [{ pane_id: pane, project_id: id, checkout_id: checkout.id }] } } };
+    return { agents: [agent], device: null, workspace: { ...blankWorkspace(), id, label: id, device_id: "local", path: `/fixture/${id}`, registered: true, temporary: false, pinned: false, checkouts: [checkout], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: [{ pane_id: pane, project_id: id, checkout_id: checkout.id }] } } };
   });
   const rest = { navigator: { devices: [{ id: "local", kind: "local" }], workspaces: projects.map((project) => project.workspace), focused_device_id: "local" }, status: {},
     overview_graph: { available: true, limit: 2000, retained_count: 0, truncated: false, retention_ms: 86400000, letters: [], sessions: projects.map((project) => ({ device_id: "local", pane_id: project.agents[0]!.pane_id, session_digest: `digest-${project.agents[0]!.pane_id}`, launch_model: null, launch_effort: null })) } } as unknown as SnapshotRest;
@@ -466,10 +467,10 @@ it("finds a session from the side column's search and shows it, opening what hid
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   initializeInterfaceI18n("en");
-  const checkout: Checkout = { id: "alpha-main", workspace_id: "alpha", label: "main", path: "/fixture/alpha", branch: "feat/map", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
+  const checkout: Checkout = { ...blankCheckout(), id: "alpha-main", workspace_id: "alpha", label: "main", path: "/fixture/alpha", branch: "feat/map", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
   const root = legacyAgentRow({ id: "r", pane_id: "r", identity_label: "배포 확인", agent_kind: "claude", session_id: "native-r", group: "working", activity: "working" });
   const child = legacyAgentRow({ id: "c", pane_id: "c", identity_label: "검증 자식", agent_kind: "codex", session_id: "native-c", group: "working", activity: "working", delegated: true, lineage_parent_pane_id: "r" });
-  const projects: BoardProject[] = [{ agents: [root, child], device: null, workspace: { id: "alpha", label: "알파", device_id: "local", path: "/fixture/alpha", registered: true, temporary: false, pinned: false, checkouts: [checkout], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: [root, child].map((agent) => ({ pane_id: agent.pane_id, project_id: "alpha", checkout_id: checkout.id })) } } }];
+  const projects: BoardProject[] = [{ agents: [root, child], device: null, workspace: { ...blankWorkspace(), id: "alpha", label: "알파", device_id: "local", path: "/fixture/alpha", registered: true, temporary: false, pinned: false, checkouts: [checkout], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: [root, child].map((agent) => ({ pane_id: agent.pane_id, project_id: "alpha", checkout_id: checkout.id })) } } }];
   const alpha = { device_id: "local", workspace_id: "alpha" };
   const rest = { navigator: { devices: [{ id: "local", kind: "local" }], workspaces: projects.map((project) => project.workspace), focused_device_id: "local" }, status: {},
     overview_graph: { available: true, limit: 2000, retained_count: 0, truncated: false, retention_ms: 86400000, letters: [], sessions: ["r", "c"].map((pane) => ({ device_id: "local", pane_id: pane, session_digest: `digest-${pane}`, launch_model: null, launch_effort: null })) },
@@ -574,9 +575,9 @@ it("with no session awake, offers New agent in the one project in scope and keep
 it("opens the start panel on a project from its row's +, its start circle and a folded name's +, on no project from You's +, and Add project from its place (issue 2514)", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   initializeInterfaceI18n("en");
-  const checkout: Checkout = { id: "checkout", workspace_id: "project", label: "main", path: "/fixture/project", branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
+  const checkout: Checkout = { ...blankCheckout(), id: "checkout", workspace_id: "project", label: "main", path: "/fixture/project", branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
   const agent = legacyAgentRow({ id: "p1", pane_id: "p1", identity_label: "Map work", agent_kind: "claude", session_id: "native-p1", group: "working", activity: "working" });
-  const workspace: Workspace = { id: "project", label: "Project", device_id: "local", path: "/fixture/project", registered: true, temporary: false, pinned: false, checkouts: [checkout], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: [{ pane_id: "p1", project_id: "project", checkout_id: checkout.id }] } };
+  const workspace: Workspace = { ...blankWorkspace(), id: "project", label: "Project", device_id: "local", path: "/fixture/project", registered: true, temporary: false, pinned: false, checkouts: [checkout], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: [{ pane_id: "p1", project_id: "project", checkout_id: checkout.id }] } };
   const projects: BoardProject[] = [{ workspace, agents: [agent], device: null }];
   const rest = { navigator: { devices: [{ id: "local", kind: "local" }], workspaces: [workspace], focused_device_id: "local" }, status: {}, overview_graph: { available: true, limit: 2000, retained_count: 0, truncated: false, retention_ms: 86400000, letters: [], sessions: [] } } as unknown as SnapshotRest;
   useShellStore.setState({ rest, agents: [agent], focusedPaneId: null, connection: "live", linkSummaries: null });

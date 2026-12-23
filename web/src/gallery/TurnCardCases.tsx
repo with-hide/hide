@@ -70,7 +70,7 @@ const CASES: Case[] = [
   {
     id: "delegation",
     label: "직접 작업 · 위임한 자식이 막힘",
-    header: { working: true, notice: null, band: null, request: { text: "머지 후 자동 미션 판단 작업, UI 포함 PR 생성", images: 0 } },
+    header: { working: true, notice: null, band: null, request: { text: "머지 후 자동 미션 판단 작업, UI 포함 PR 생성", images: 0 }, progress: null },
     request: {
       verb: "working", verb_since_unix_ms: AT, pull_requests: [], recent_turns: [], later_by: null,
       request: { text: "ㅇㅇ 머지하고... 자동 미션판단 작업하고 UI 포함해서 PR까지 올려", cut: false, images: 0, at_unix_ms: min(-12), sender: { kind: "operator" } },
@@ -94,7 +94,7 @@ const CASES: Case[] = [
   {
     id: "child-question",
     label: "자식이 묻고 내 에이전트가 대신 결정",
-    header: { working: true, notice: null, band: null, request: { text: "미션/직접 선택 질문 + hide-mission 안내", images: 0 } },
+    header: { working: true, notice: null, band: null, request: { text: "미션/직접 선택 질문 + hide-mission 안내", images: 0 }, progress: null },
     request: {
       verb: "working", verb_since_unix_ms: AT, pull_requests: [], recent_turns: [], later_by: null,
       request: { text: "미션으로 할지 직접할지 물어보게 + 처음 시작할 때 복잡한 작업은 hide-mission 안내", cut: false, images: 0, at_unix_ms: min(-92), sender: { kind: "operator" } },
@@ -115,7 +115,7 @@ const CASES: Case[] = [
   {
     id: "waiting-children",
     label: "답이 지금 상태 · 자식 기다림",
-    header: { working: false, notice: null, band: null, request: { text: "리뷰 두 갈래로 나눠 맡기기", images: 0 } },
+    header: { working: false, notice: null, band: null, request: { text: "리뷰 두 갈래로 나눠 맡기기", images: 0 }, progress: null },
     wait: "children",
     request: {
       verb: "waiting", verb_since_unix_ms: AT, pull_requests: [], recent_turns: [{ request: "리뷰어 고르기", end: "waiting", line: null, at_unix_ms: min(-30) }], later_by: null, end: "waiting", line: "자식 둘이 리뷰 중",

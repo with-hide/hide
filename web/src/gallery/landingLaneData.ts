@@ -3,6 +3,7 @@
 // the lead conducts. Invented English values; nothing here is read or sent.
 import type { AgentRow, DetailItem, LinkPanel, LinkedSession, Mission, MissionNode, PrCard, PrState, PullRequest, SessionRecord, WorkFlow, WorkOutput, WorkRequest, WorkSession } from "../snapshot";
 import { listedPull } from "./sceneData";
+import { blankMission, blankMissionNode } from "../blankRows";
 
 const MINUTE = 60_000;
 /** An issue or pull request number as the page writes it, built so no literal reads as a color. */
@@ -135,7 +136,7 @@ export function landingRecord(nowMs: number, agents: AgentRow[]): SessionRecord 
 }
 
 function node(key: string, title: string, extra: Partial<MissionNode>): MissionNode {
-  return { key, title, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null }] : []) };
+  return { ...blankMissionNode(), key, title, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null, repo: "", reference: null }] : []) };
 }
 
 /** The mission the lead conducts: one research node, four changes and a check together, each on the hero's panes. */
@@ -153,7 +154,7 @@ export function landingMission(nowMs: number, agents: AgentRow[]): Mission {
     node("empty", "Handle an empty invoice list", { depends_on: ["csv"], worker: codex, pane_id: "a1c7", ...working(12), pr: 435, pr_state: "pending", stage: 2, pr_url: pullUrl(435) }),
     node("together", `Check ${ref(431)} and ${ref(436)} together`, { kind: "general", preset: "verify", delivery: null, depends_on: ["csv", "button"], worker: { agent: "codex", model: "GPT-5.6-Sol", effort: "low", effort_auto: false }, pane_id: "a3", ...done(18, 10), line: "38 passed" }),
   ];
-  return {
+  return { ...blankMission(),
     id: "mission-export", title: "Invoice export", workspace_id: PROJECT, project: "/work/billing-app", checkout_path: "/work/billing-app", device_id: "local",
     status: "running", scope: "pr", cap: 4, exempt: false, strength: null,
     conductor: { pane_id: LEAD_PANE, name: "Invoice export · Conductor", agent_kind: "claude", session: leadSession(agents), present: true, takes_answers: true },

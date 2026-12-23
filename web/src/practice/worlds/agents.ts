@@ -364,11 +364,11 @@ function headerOf(model: AgentsModel, role: Role | null): PaneHeader {
       : { working: true, notice: null, band: null, request: { text: TITLE.docs, images: 0 }, progress: "Writing docs/api.md" };
   }
   if (role === "rev") {
-    if (model.stage === 3) return { working: false, notice: null, band: { kind: "answer", reason: "Run the full test suite?", since_unix_ms: since(model, 3), read: model.looked, action: null, more: 0 }, request: { text: TITLE.rev, images: 0 } };
+    if (model.stage === 3) return { working: false, notice: null, band: { kind: "answer", reason: "Run the full test suite?", since_unix_ms: since(model, 3), read: model.looked, action: null, more: 0 }, request: { text: TITLE.rev, images: 0 }, progress: null };
     if (model.stage >= 5) return { working: false, notice: null, band: null, request: { text: TITLE.rev, images: 0 }, finished: true, progress: "The review notes are ready" };
     return { working: true, notice: null, band: null, request: { text: TITLE.rev, images: 0 }, progress: "Reading src/payment/timeout.ts" };
   }
-  return { working: false, notice: null, band: null };
+  return { working: false, notice: null, band: null, progress: null };
 }
 
 /** The tasks the list shows, in the core's order: the operator's turn first. */
@@ -453,7 +453,7 @@ function viewOf(model: AgentsModel, view: NonNullable<WorldSnapshot["rest"]["wor
 /** The core's recent-close stack as the snapshot carries it, which the shell's Reopen closed tab reads before it sends. */
 function recentClosed(model: AgentsModel): RecentClosed {
   const top = model.closed.at(-1);
-  return { count: model.closed.length, top_label: top?.pane.title ?? null, restoring: false, pending: [], can_reopen: top !== undefined, reopen_blocked_reason: null };
+  return { count: model.closed.length, top_label: top?.pane.title ?? null, restoring: false, pending: [], can_reopen: top !== undefined, reopen_blocked_reason: null, notices: [] };
 }
 
 function snapshot(model: AgentsModel, nowMs: number): WorldSnapshot {

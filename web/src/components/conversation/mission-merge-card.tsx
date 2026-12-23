@@ -1,17 +1,17 @@
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { missionNumber, nodeRepo, pullKey } from "../../missions";
-import type { MissionBrief, MissionNodeBrief, MissionNodePr } from "../../snapshot";
+import type { MissionBrief, MissionNodeBrief, BriefPull } from "../../snapshot";
 import { remainingPulls } from "../../threadMission";
 import { KindIcon } from "../kind-mark";
 import { MissionPrMark } from "../mission-pr";
 import { Button } from "../ui/button";
 
 /** The phone has the mission page but no project address for opening a pull by number. */
-export function MissionMergeCard<N extends MissionNodeBrief & { prs?: MissionNodePr[] }>({ mission, onOpen, onPull }: {
+export function MissionMergeCard<N extends MissionNodeBrief & { prs?: readonly BriefPull[] }>({ mission, onOpen, onPull }: {
   mission: MissionBrief<N> & { title: string; github_stale?: boolean };
   onOpen: () => void;
   // The node and the pull request, so two repositories' #12 open apart (PRD mission-multi-repo D-18).
-  onPull?: (node: N, pr: MissionNodePr) => void;
+  onPull?: (node: N, pr: BriefPull) => void;
 }) {
   const { t } = useInterfaceTranslation();
   return (

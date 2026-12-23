@@ -5,17 +5,18 @@ import { workerEscalation } from "./missions";
 import { missionHome } from "./devices";
 import type { AgentRow, Device, Mission, MissionNode } from "./snapshot";
 import { notice } from "../test/notices";
+import { blankMission, blankMissionNode } from "./blankRows";
 
 // The mission screen's table (PRD mission-screen D-06, B1, B3-B5, B10, B11;
 // PRD mission-tool B5, B7): which missions a device lists, its project chips,
 // the group each stands in, the sidebar row's number and the list's order.
 
 function node(key: string, extra: Partial<MissionNode> = {}): MissionNode {
-  return { key, title: key, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null }] : []) };
+  return { ...blankMissionNode(), key, title: key, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null, repo: "", reference: null }] : []) };
 }
 
 function mission(id: string, extra: Partial<Mission> = {}): Mission {
-  return { id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+  return { ...blankMission(), id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
 const noRows = () => null;
@@ -72,9 +73,9 @@ describe("the group a mission stands in (B5) and the rail's number (D-08)", () =
     expect(entryOf(mission("m", { decision: "Which order?" }), true).group).toBe("turn");
     expect(turns(mission("m", { decision: "Which order?" }))).toBe(1);
     expect(turns(mission("m", { conductor: { pane_id: "p1", name: "c", agent_kind: "claude", session: null, present: false, takes_answers: true } }))).toBe(1);
-    expect(turns(mission("m", { nodes: [node("x", { kind: "wait", status: "working", attention: { reason: "pr_closed", pr: 3, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } })] }))).toBe(1);
+    expect(turns(mission("m", { nodes: [node("x", { kind: "wait", status: "working", attention: { reason: "pr_closed", pr: 3, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"], unmet_nodes: 0 } })] }))).toBe(1);
     // What waits on the Conductor is not the operator's yet.
-    expect(turns(mission("m", { nodes: [node("x", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"] } })] }))).toBe(0);
+    expect(turns(mission("m", { nodes: [node("x", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"], unmet_nodes: 0 } })] }))).toBe(0);
     expect(turns(mission("m", { status: "merge_wait", nodes: [node("x", { status: "done", pr: 3, pr_state: "mergeable", landing: { state: "left", action: "merge" } })], landing_order: ["x"] }))).toBe(1);
     const raised = { escalation: { cause: "draft" } } as unknown as AgentRow;
     expect(turns(mission("m", { nodes: [node("x", { status: "working", pane_id: "p9" })] }), (n) => (n.pane_id === "p9" ? raised : null))).toBe(1);
@@ -177,7 +178,7 @@ describe("the turn pill words the operator's action (B6)", () => {
 // draws, so a finished mission that still asks stands there (notice map hole 2) and a put-away one does not (hole 3).
 describe("the desktop's group, from the core's notice list", () => {
   const asks: Mission["asks"] = [{ kind: "attention", node: "x", since_unix_ms: 5 }];
-  const raised = node("x", { status: "working", attention: { reason: "conductor_failed", pr: null, to: "operator", since_unix_ms: 5, choices: ["leave", "drop"] } });
+  const raised = node("x", { status: "working", attention: { reason: "conductor_failed", pr: null, to: "operator", since_unix_ms: 5, choices: ["leave", "drop"], unmet_nodes: 0 } });
 
   it("stands a finished mission the list holds in 내 차례, leading with what it still asks", () => {
     const entry = missionEntry(mission("m", { status: "done", closed_at_unix_ms: 9, nodes: [raised], asks }), () => null, listing("m"));

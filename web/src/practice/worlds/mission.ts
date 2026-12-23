@@ -25,6 +25,7 @@ import { noticeItem } from "../../noticeStandIn";
 import { nextSidebarLens, type AgentChip, type AgentRow, type AgentState, type MemorySection, type Mission, type MissionNode, type PaneFocusRequest, type PaneHeader, type SidebarLens, type DetailItem } from "../../snapshot";
 import type { CoreEvent, PracticeWorld, WorldSnapshot } from "../world";
 import { agent, applyDesk, cardDesk, closedCard, counted, deskSnapshot, focusedPane, hideAiOn, shellScreen, typed, typedText, withLineage, withTasks, type DeskModel, type PracticePlace } from "./kit";
+import { blankMission } from "../../blankRows";
 
 const PLACE: PracticePlace = { project: "hide-practice", label: "hide-practice", branch: "main" };
 /** The checkout's folder, as the kit draws it. */
@@ -203,7 +204,7 @@ function workerRow(part: PartSpec, stage: MissionStage): AgentRow {
 function chip(row: AgentRow): AgentChip {
   return {
     tone: row.state.chip_tone, pane_id: row.pane_id, label: row.identity_label, detail: null, status_word_visible: false,
-    agent_kind: row.agent_kind, demand: row.demand ?? "none", activity: row.activity ?? "idle", emphasized: row.emphasized, mark: row.mark, status_code: row.status_code, delegated: true,
+    agent_kind: row.agent_kind, demand: row.demand ?? "none", activity: row.activity ?? "idle", emphasized: row.emphasized, mark: row.mark, status_code: row.status_code, delegated: true, checkout_label: null,
   };
 }
 
@@ -251,16 +252,16 @@ const MINUTE = 60_000;
 const NODE: Omit<MissionNode, "key" | "title" | "status" | "worker" | "kind" | "depends_on" | "delivery"> = {
   blocked: null, agent_id: null, pane_id: null, machine: null,
   pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 1,
-  line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, plan: null, prs: [], attention: null, hide: null,
+  line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, plan: null, prs: [], attention: null, hide: null, work: null, wait: null, repos: [], pr_reference: null, agent_runtime: null, launched: null, review_rounds: null, ready_at_unix_ms: null, worked_at_unix_ms: null, own_met_at_unix_ms: null, pushed_at_unix_ms: null, warnings: [], waiting_on: null,
 };
 
 /** A part as the record holds it at the model's stage. */
 function node(model: MissionModel, part: PartSpec): MissionNode {
   const at = model.stage === 2 ? "waiting" : phase(part, model.stage);
   const base: MissionNode = {
-    ...NODE, key: part.key, title: say(`node.${part.key}`), kind: part.kind === "change" ? "change" : "general", preset: part.kind === "change" ? null : part.kind, depends_on: part.deps, delivery: part.kind === "change" ? "pr" : null,
+    ...NODE, key: part.key, title: say(`node.${part.key}`), kind: part.kind === "change" ? "change" : "general", preset: part.kind === "change" ? undefined : part.kind, depends_on: part.deps, delivery: part.kind === "change" ? "pr" : null,
     status: at === "waiting" ? "planned" : at === "working" ? "working" : "done",
-    worker: { agent: part.agent, model: part.model, effort: part.effort },
+    worker: { agent: part.agent, model: part.model, effort: part.effort, effort_auto: false },
   };
   // The screen's part changes with the answer: both ways kept, or the password field gone.
   const change = part.key === "screen" && model.stage > ASKING ? say(model.drop ? "screenChangeDrop" : "screenChangeKeep") : part.key === "drop" ? say("dropChange") : null;
@@ -271,7 +272,7 @@ function node(model: MissionModel, part: PartSpec): MissionNode {
   const finished = { ...started, finished_at_unix_ms: since(model, part.end), line: say(`doneLine.${part.key}`) };
   if (part.kind === "verify") return { ...base, ...finished, verdict: "pass", checks: { passed: 12, total: 12 } };
   if (part.pr === null) return { ...base, ...finished };
-  return { ...base, ...finished, pr: part.pr, prs: [{ number: part.pr, state: "mergeable", url: PR_URL(part.pr) }], pr_state: "mergeable", pr_url: PR_URL(part.pr), stage: 3, landing: { state: "left", action: "merge" } };
+  return { ...base, ...finished, pr: part.pr, prs: [{ number: part.pr, state: "mergeable", url: PR_URL(part.pr), repo: "", reference: null }], pr_state: "mergeable", pr_url: PR_URL(part.pr), stage: 3, landing: { state: "left", action: "merge" } };
 }
 
 /** The mission once its plan stands; while the Conductor still plans there is none. */
@@ -281,7 +282,7 @@ function mission(model: MissionModel): Mission | null {
   const status = model.stage === 2 ? "planning" : model.stage === DONE ? "merge_wait" : "running";
   const plan = parts(model);
   const landed = plan.filter((part) => part.pr !== null && model.stage >= part.end).map((part) => part.key);
-  return {
+  return { ...blankMission(),
     id: MISSION_ID, title: title(), workspace_id: PLACE.project, project: PLACE.label, checkout_path: `/work/${PLACE.project}`, device_id: "local",
     status, scope: "pr", cap: 2, exempt: false, strength: "normal",
     // No session: this practice keeps no record to open.
@@ -409,10 +410,10 @@ function apply(model: MissionModel, event: CoreEvent): MissionModel | null {
 /** The Conductor pane's head as the core sends it: asking for its go or its decision, at work, or at rest. */
 function conductorHeader(model: MissionModel): PaneHeader {
   const band = (reason: string, at: number) => ({ kind: "answer" as const, reason, since_unix_ms: at, read: false, action: null, more: 0 });
-  if (model.stage === 2) return { working: false, notice: null, band: band(say("approveQuestion"), since(model, 2)) };
-  if (model.stage === ASKING) return { working: false, notice: null, band: band(decision(), since(model, ASKING)) };
-  if (conductorWorks(model.stage)) return { working: true, notice: null, band: null, request: { text: model.said.at(-1)!, images: 0 } };
-  return { working: false, notice: null, band: null };
+  if (model.stage === 2) return { working: false, notice: null, band: band(say("approveQuestion"), since(model, 2)), progress: null };
+  if (model.stage === ASKING) return { working: false, notice: null, band: band(decision(), since(model, ASKING)), progress: null };
+  if (conductorWorks(model.stage)) return { working: true, notice: null, band: null, request: { text: model.said.at(-1)!, images: 0 }, progress: null };
+  return { working: false, notice: null, band: null, progress: null };
 }
 
 /** The 태스크 list's one task: the Conductor with its workers, in 내 차례 while it asks. */
@@ -440,7 +441,7 @@ function snapshot(model: MissionModel, nowMs: number): WorldSnapshot {
   const workers = desk.panes.flatMap((pane) => (pane.agent?.lineage_parent_pane_id === CONDUCTOR ? [pane.agent] : []));
   const lineagePath = (paneId: string) => {
     const worker = workers.find((row) => row.pane_id === paneId);
-    return worker ? [{ pane_id: CONDUCTOR, label: conductor.identity_label, siblings: [] }, { pane_id: paneId, label: worker.identity_label, siblings: workers.map(chip) }] : undefined;
+    return worker ? [{ pane_id: CONDUCTOR, label: conductor.identity_label, siblings: [] }, { pane_id: paneId, label: worker.identity_label, siblings: workers.map(chip) }] : [];
   };
   const workspaces = navigator.workspaces!.map((workspace) => ({
     ...workspace,
@@ -448,7 +449,7 @@ function snapshot(model: MissionModel, nowMs: number): WorldSnapshot {
   }));
   const current = mission(model);
   const headers: Record<string, PaneHeader> = { [CONDUCTOR]: conductorHeader(model) };
-  for (const worker of workers) headers[worker.pane_id] = { working: worker.state.working, notice: null, band: null };
+  for (const worker of workers) headers[worker.pane_id] = { working: worker.state.working, notice: null, band: null, progress: null };
   return {
     ...drawn,
     rest: {
@@ -459,7 +460,7 @@ function snapshot(model: MissionModel, nowMs: number): WorldSnapshot {
       ui_state: { ...base.ui_state!, sidebar_lens: model.lens },
       terminal: { headers },
       // Hide AI on, so the Memory tool reads as it does for an operator who keeps one; the relationship focus answered.
-      status: { ...base.status, pane_focus_request: model.focus, background_ai: { enabled: true, provider: "claude", chosen: true, agent_summary: true, providers: [], unavailable_reason: null } },
+      status: { ...base.status, pane_focus_request: model.focus, background_ai: { enabled: true, provider: "claude", chosen: true, agent_summary: true, providers: [], unavailable_reason: null, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } },
     },
     frames: { memory: memory(model, nowMs), suggestions: hideAiOn(PLACE.project) },
     // While its decision waits, and once its pull requests wait for the operator's merge, the mission stands in 내 차례 on the core's notice list.

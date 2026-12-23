@@ -19,7 +19,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { wakeFailureReason, wakingLine } from "../sleep";
-import type { AgentSleep } from "../snapshot";
+import type { DrawnSleep } from "../sleep";
 import { AgentLead, copyOnPhone, PhoneChip, PhoneHumanTurn, PlaceParts } from "./parts";
 import type { AskLine } from "../components/open-asks";
 import { AnswerBand } from "../components/desk/post-menu";
@@ -331,7 +331,7 @@ const STRIP_TONE: Partial<Record<PhoneAgent["mark"], string>> = {
  * desktop's words (`SleepCard`): Sleeping with Wake agent, Waking…, or the
  * resume failure with its reason, Retry and Start new session.
  */
-function SleepState({ sleep, agentKey }: { sleep: AgentSleep; agentKey: AgentKey }) {
+function SleepState({ sleep, agentKey }: { sleep: DrawnSleep; agentKey: AgentKey }) {
   const { t } = useInterfaceTranslation();
   const away = usePhone(outOfReach);
   const action = usePhone((s) => s.sleepAction);

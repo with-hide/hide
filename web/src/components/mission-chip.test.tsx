@@ -9,6 +9,7 @@ import { useShellStore } from "../store";
 import { missionsAsking } from "../../test/notices";
 import { DeskMissionChip, StoredMissionChip } from "./mission-chip";
 import { TooltipProvider } from "./ui/tooltip";
+import { blankMission, blankMissionNode } from "../blankRows";
 
 // Desk's mission chip, in a job card, in an answer and in the head of the
 // session that conducts the mission, is two lines (Doop N2 가): the mark, the
@@ -18,11 +19,11 @@ import { TooltipProvider } from "./ui/tooltip";
 initializeInterfaceI18n("en");
 
 function node(key: string, extra: Partial<MissionNode> = {}): MissionNode {
-  return { key, title: key, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null }] : []) };
+  return { ...blankMissionNode(), key, title: key, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null, repo: "", reference: null }] : []) };
 }
 
 function mission(id: string, extra: Partial<Mission> = {}): Mission {
-  return { id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: { device_id: "mac", agent: "claude", session_id: "s-1" }, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+  return { ...blankMission(), id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: { device_id: "mac", agent: "claude", session_id: "s-1" }, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
 const NODES = [node("a", { status: "done" }), node("b", { status: "working" })];
@@ -92,7 +93,7 @@ it("edges a chip in the warning colour and says `! Needs you` while the operator
 
 it("keeps orange and `!` for the operator's work only: a node raised to the Conductor and an answered decision draw grey (B1, B3)", async () => {
   const saved = useShellStore.getState();
-  const raise = (to: "operator" | "conductor") => node("b", { status: "working", attention: { reason: "worker_ended", pr: null, to, since_unix_ms: 1, choices: ["leave", "drop"] } });
+  const raise = (to: "operator" | "conductor") => node("b", { status: "working", attention: { reason: "worker_ended", pr: null, to, since_unix_ms: 1, choices: ["leave", "drop"], unmet_nodes: 0 } });
   const question = { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: 1 };
   const cases = [
     { name: "raised to the Conductor", extra: { nodes: [node("a", { status: "done" }), raise("conductor")] }, cells: "done conductor", turn: undefined },

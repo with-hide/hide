@@ -11,6 +11,7 @@ import { missionsAsking } from "../../test/notices";
 import { useShellStore } from "../store";
 import { SidebarDeskAskRow, SidebarDeskThreadRow } from "./sidebar-desk-ask-row";
 import { TooltipProvider } from "./ui/tooltip";
+import { blankMission } from "../blankRows";
 
 let root: Root;
 let saved: ReturnType<typeof useShellStore.getState>;
@@ -223,7 +224,7 @@ it("marks the bot's face of a thread an automation keeps, whatever the thread do
 // it, wearing the sidebar Conductor row's one-line chip for each mission the core says it stands for (`row_missions`), with
 // the warning edge and `!` while the mission waits on the operator. The chip opens the mission's map; the row its thread.
 function mission(id: string, extra: Partial<Mission> = {}): Mission {
-  return { id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: { device_id: "mac", agent: "claude", session_id: "s-1" }, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+  return { ...blankMission(), id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: { device_id: "mac", agent: "claude", session_id: "s-1" }, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 // Mission 1 asks the operator a decision.
 const deciding = { decision: "Which?", question: { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: 1 } };

@@ -10,15 +10,15 @@
 
 import type { AnswerView } from "./missionAnswer";
 import { awaitsOperator, landingOrder, missionCounts, missionOpen, missionPulls, type TurnItem } from "./missions";
-import type { Mission, MissionBrief, MissionNodeBrief, MissionNodePr, PrState } from "./snapshot";
+import type { BriefPull, Mission, MissionBrief, MissionNodeBrief, PrState } from "./snapshot";
 
 /** A mission's pull request still open, which the completion card says waits to merge. */
 const OPEN_PR: ReadonlySet<PrState> = new Set<PrState>(["pending", "mergeable", "draft", "failed"]);
 
 /** Keep the core's landing order and the remaining pulls on each step, including an explicitly empty set. */
-export function remainingPulls<N extends MissionNodeBrief & { prs?: MissionNodePr[] }>(mission: MissionBrief<N>): { node: N; pr: MissionNodePr & { host?: string } }[] {
+export function remainingPulls<N extends MissionNodeBrief & { prs?: readonly BriefPull[] }>(mission: MissionBrief<N>): { node: N; pr: BriefPull & { host?: string } }[] {
   return landingOrder(mission).flatMap((node) => {
-    const pulls = node.prs?.length || node.pr == null ? node.prs ?? [] : [{ number: node.pr, state: node.pr_state, reference: node.pr_reference, url: null }];
+    const pulls: readonly BriefPull[] = node.prs?.length || node.pr == null ? node.prs ?? [] : [{ number: node.pr, state: node.pr_state, reference: node.pr_reference, url: null }];
     // The held pulls with their repositories (PRD mission-multi-repo D-7); an older core names only their numbers.
     const held: { number: number; repo?: string }[] | undefined = node.merge?.pulls ?? node.merge?.prs?.map((number) => ({ number }));
     if (!held) return pulls.filter((pr) => pr.state !== "merged" && pr.state !== "closed").map((pr) => ({ node, pr }));

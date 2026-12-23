@@ -27,7 +27,7 @@ function fixture() {
   checkout.pull_request = pr;
   checkout.github = { available: true, loading: false, stale: false, failure_category: null, last_success_at_unix_ms: minutesAgo(1), unread_queries: [], host: null };
   project.pull_requests = [pr];
-  project.agent_scope!.prs = { rows: [{ number: NUMBER, group: "needs_you", fold: null, reason: { kind: "merge" }, agents: [], agent_pane: null, checkout_id: checkout.id, checkout_ids: [checkout.id], issue: null }], groups: [{ group: "needs_you", numbers: [NUMBER] }], needs_you: 1 };
+  project.agent_scope!.prs = { rows: [{ number: NUMBER, group: "needs_you", fold: null, reason: { kind: "merge" }, agents: [], agent_pane: null, checkout_id: checkout.id, checkout_ids: [checkout.id], issue: null, by_agent: false }], groups: [{ group: "needs_you", numbers: [NUMBER] }], needs_you: 1 };
   rest.pr_work = {
     link: null, feedback: null,
     cards: [{

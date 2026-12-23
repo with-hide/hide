@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import type { MessageKey } from "../../i18n/catalogs";
 import { cn } from "../../lib/utils";
-import type { InputQueueCleared, InputQueueFailure, QueueAction } from "../../snapshot";
+import type { InputQueueCleared, InputQueueFailure } from "../../snapshot";
+import type { QueueAction } from "../../actions";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 

@@ -245,7 +245,7 @@ function workerStand(node: MissionNode, t: TFunction<"translation">): { word: st
  */
 function Pulls({ mission, node, actions }: { mission: Mission; node: MissionNode; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const outside = node.external && "pr" in node.external ? [{ number: node.external.pr, state: node.pr_state, url: node.pr_url, reference: node.outside?.reference ?? null }] : [];
+  const outside = node.external && "pr" in node.external ? [{ number: node.external.pr, repo: "", state: node.pr_state, url: node.pr_url, reference: node.outside?.reference ?? null }] : [];
   const held = node.prs.length > 0 ? node.prs : outside;
   const pulls = [...held.filter((pr) => pr.number === node.pr), ...held.filter((pr) => pr.number !== node.pr)];
   if (pulls.length === 0) return null;
@@ -254,7 +254,7 @@ function Pulls({ mission, node, actions }: { mission: Mission; node: MissionNode
     <Part title={t("mission.field.pr")} part="pulls">
       <ul className="-mx-xs flex min-w-0 flex-col" data-panel-prs={pulls.map((pr) => pr.number).join(" ")}>
         {pulls.map((pr) => {
-          const repo = "repo" in pr && pr.repo ? pr.repo : nodeRepo(node);
+          const repo = pr.repo || nodeRepo(node);
           const current = pr.number === node.pr;
           const card = node.kind === "wait" ? null : missionPullCard(mission, node, { number: pr.number, repo, url: pr.url ?? (current ? node.pr_url : null) ?? null, reference: pr.reference ?? null });
           const url = card && "url" in card ? card.url : null;

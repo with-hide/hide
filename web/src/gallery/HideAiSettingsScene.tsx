@@ -30,7 +30,7 @@ const row = (id: string, label: string, over: Partial<AiProvider> = {}): AiProvi
   models_unavailable_reason: null,
   weekly: null,
   past_limit: false,
-  ...over,
+  device_id: null, ...over,
 });
 
 export function HideAiSettingsScene({ params }: { params: URLSearchParams }) {
@@ -56,9 +56,9 @@ export function HideAiSettingsScene({ params }: { params: URLSearchParams }) {
           ? row("claude", "Claude Code", { device_id: DEVICE, state: "unavailable", message: "device_not_connected", selectable: false })
           : row("claude", "Claude Code", { device_id: DEVICE }),
       ],
-      fallback: [{ provider: "codex", device: null, model: "gpt-5.6-luna" }],
-      refusal: away ? { provider: "claude", reason: "unavailable", retry_at_ms: null, using: "codex" } : null,
-      unavailable_reason: null,
+      fallback: [{ provider: "codex", device: null, model: "gpt-5.6-luna", profile: null, profile_missing: false }],
+      refusal: away ? { provider: "claude", reason: "unavailable", retry_at_ms: null, using: "codex", profile: null, using_profile: null, used_percent: null, limit: null } : null,
+      unavailable_reason: null, profile: null, profile_missing: false, model: "",
     };
     useShellStore.setState({
       connection: "live",
