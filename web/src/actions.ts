@@ -4320,10 +4320,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * The operator confirmed: the pane's node ends it and tells the machine
-     * that asked for the work. Once hided says it ended, a page that showed
-     * it shows what stands in its place (`afterGuestClose`); a close that did
-     * not go keeps the page and says why in one line.
+     * The operator confirmed: a page that showed the pane shows what stands
+     * in its place at once (`afterGuestClose`), while the pane's node ends it
+     * and tells the machine that asked for the work, which can take seconds.
+     * A close that did not go says why in one line and brings the page back,
+     * unless the operator went elsewhere meanwhile.
      */
     async closeGuestPane() {
       const paneId = ui().guestClose;
@@ -4332,19 +4333,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const panes = guestPanes(rest(), catalogWorkspaces(rest()).filter((project) => !project.remote_target_id), (branch) => branch);
       const pane = panes.find((row) => row.id === paneId);
       const after = pane ? afterGuestClose(panes, pane) : ({ kind: "workspace" } as const);
-      const answer = await callGuestClose(paneId);
-      if (!answer.ok) {
-        ui().showNotice({ level: "important", text: translate(guestCloseFailure(answer.code)), refreshable: false, key: "guest_pane_close" });
-        return;
-      }
-      const screen = ui().screen;
-      if (screen?.kind !== "guest" || screen.paneId !== paneId) return;
-      if (after.kind === "pane") ui().setScreen({ kind: "guest", paneId: after.paneId });
-      else {
+      const closing = callGuestClose(paneId);
+      const page = ui().screen;
+      const left = page?.kind === "guest" && page.paneId === paneId;
+      const place: import("./ui").Screen = after.kind === "pane" ? { kind: "guest", paneId: after.paneId } : { kind: "workspace" };
+      if (left) {
         // Its project's row, or this computer's Workspace as it stands: the page leaves at once, so the open never waits on a core that need not move.
         if (after.kind === "checkout") this.openWorkspace(localDeviceId(rest()), after.projectId, after.checkoutId);
-        ui().setScreen({ kind: "workspace" });
+        ui().setScreen(place);
       }
+      const answer = await closing;
+      if (answer.ok) return;
+      ui().showNotice({ level: "important", text: translate(guestCloseFailure(answer.code)), refreshable: false, key: "guest_pane_close" });
+      if (left && ui().screen === place) ui().setScreen(page);
     },
 
     cancelGuestPaneClose() {

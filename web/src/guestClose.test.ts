@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 /** The operator confirmed closing `paneId` from its page; hided answers with `answer`, or the connection's refusal. */
-async function close(state: SnapshotRest, paneId: string, answer: { ok: true } | { ok: false; code: string } | { refused: string }, screen: Screen = { kind: "guest", paneId }) {
+async function close(state: SnapshotRest, paneId: string, answer: { ok: true } | { ok: false; code: string } | { refused: string }, screen: Screen = { kind: "guest", paneId }, meanwhile?: Screen) {
   sent.length = 0;
   useShellStore.setState({ rest: state });
   useUiStore.setState({ screen, guestClose: paneId, notices: [] });
@@ -54,8 +54,10 @@ async function close(state: SnapshotRest, paneId: string, answer: { ok: true } |
   const closing = actions.closeGuestPane();
   const call = sent.find((event) => event.kind === "guest_pane_close");
   expect(call?.payload).toMatchObject({ call: { pane_id: paneId } });
-  // The page waits for the answer: nothing moved yet.
-  expect(useUiStore.getState().screen).toEqual(screen);
+  // The page left before any answer; one that showed something else stays.
+  if (screen.kind === "guest") expect(useUiStore.getState().screen).not.toEqual(screen);
+  else expect(useUiStore.getState().screen).toEqual(screen);
+  if (meanwhile) useUiStore.getState().setScreen(meanwhile);
   if ("refused" in answer) refuseCallsOf("guest_pane_close", answer.refused);
   else receiveGuestCloseResult({ request_id: String(call?.payload.request_id), ...answer });
   await closing;
@@ -65,7 +67,7 @@ async function close(state: SnapshotRest, paneId: string, answer: { ok: true } |
 describe("closing another machine's work from its page (PRD device-connect-iroh B10, D-74)", () => {
   const two = rest([{ pane: "w1:p1", folder: "/work/shop-api" }, { pane: "w1:p2", folder: "/work/shop-api/web" }]);
 
-  it("shows the next tab of that work once the close went, else the one before", async () => {
+  it("shows the next tab of that work, else the one before", async () => {
     expect(await close(two, "guest:macbook:pane:w1:p1", { ok: true })).toEqual({ screen: { kind: "guest", paneId: "guest:macbook:pane:w1:p2" }, notices: [] });
     expect((await close(two, "guest:macbook:pane:w1:p2", { ok: true })).screen).toEqual({ kind: "guest", paneId: "guest:macbook:pane:w1:p1" });
   });
@@ -80,7 +82,7 @@ describe("closing another machine's work from its page (PRD device-connect-iroh 
     expect((await close(rest([{ pane: "w1:p1", folder: "/scratch" }]), "guest:macbook:pane:w1:p1", { ok: true })).screen).toEqual({ kind: "workspace" });
   });
 
-  it("keeps the page and says why in one line when the close did not go", async () => {
+  it("brings the page back and says why in one line when the close did not go", async () => {
     const here = { kind: "guest", paneId: "guest:macbook:pane:w1:p1" } as const;
     expect(await close(two, here.paneId, { ok: false, code: "pane_unavailable" })).toEqual({ screen: here, notices: [translate("pairing.work.closeFailed.gone")] });
     expect(await close(two, here.paneId, { ok: false, code: "socket_closed" })).toEqual({ screen: here, notices: [translate("pairing.work.closeFailed.offline")] });
@@ -88,6 +90,11 @@ describe("closing another machine's work from its page (PRD device-connect-iroh 
     expect(await close(two, here.paneId, { ok: false, code: "node_unavailable" })).toEqual({ screen: here, notices: [translate("pairing.work.closeFailed.other")] });
     // An older build of that computer refuses the close from another computer's screen.
     expect(await close(two, here.paneId, { refused: "not_here" })).toEqual({ screen: here, notices: [translate("pairing.work.closeFailed.notHere")] });
+  });
+
+  it("leaves the operator where they went while a close that did not go was on its way", async () => {
+    const result = await close(two, "guest:macbook:pane:w1:p1", { ok: false, code: "node_unavailable" }, undefined, { kind: "missions" });
+    expect(result).toEqual({ screen: { kind: "missions" }, notices: [translate("pairing.work.closeFailed.other")] });
   });
 
   it("leaves a page that shows something else where it is", async () => {
