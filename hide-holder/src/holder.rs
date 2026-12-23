@@ -48,7 +48,6 @@ use hide_platform::process::{Session, SessionEnd};
 use portable_pty::{CommandBuilder, MasterPty, PtySize};
 use serde_json::json;
 
-use crate::{Config, PaneArgs};
 use crate::encode::Encoder;
 use crate::log::Log;
 use crate::opening::{self, Opening, OpeningSlot, first_message, refuse};
@@ -56,6 +55,7 @@ use crate::pane::{Pane, Wheel};
 use crate::record::Claim;
 use crate::spawn_named;
 use crate::watch::{FactsWriter, LineEditingRead, SharedRules, Wake, WatchConnection, WatchReader};
+use crate::{Config, PaneArgs};
 
 /// How long ending the pane's session may take before it is reported as
 /// unconfirmed.

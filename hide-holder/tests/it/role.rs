@@ -49,6 +49,8 @@ fn play() {
         "node_owner" => crate::node::ownership::owner_role(),
         "pane_path" => crate::node::pane_path::pane_path_role(),
         "holder_v1" => crate::fixture_v1::holder_v1(),
+        "agent" => agent(),
+        "room_client" => crate::rooms::room_client(),
         other => panic!("unknown role {other}"),
     }
 }
@@ -406,6 +408,127 @@ fn print_when_told() {
     let _ = writeln!(out, "while-away").and_then(|()| out.flush());
     #[allow(clippy::disallowed_methods)] // the role's own life
     thread::sleep(4 * ROLE_LIFE);
+}
+
+/// An agent that talks in lines, as a bot's does. Each line of its input is
+/// what it does next, `after-go <that>` once the `GO` file exists:
+///
+/// - `count <n>` writes `n` numbered lines of about 60 bytes as fast as they
+///   are taken, then `{"counted":n}`, and makes the file `counted`;
+/// - `talk` writes such lines until the `GO` file exists, then
+///   `{"counted":n}`;
+/// - `stamp <n> <us>` writes `n` lines with the time each was written, one
+///   every `us` microseconds;
+/// - `long <n>` writes one line of `n` bytes;
+/// - `child` starts a stubborn child that keeps the agent's output open;
+/// - `error <words>` writes them to its error output;
+/// - `exit <code>` exits;
+/// - anything else is answered with its length.
+///
+/// It ends when its input does, as an agent does.
+fn agent() {
+    use std::io::BufRead;
+    record(std::process::id());
+    let mut out = std::io::stdout();
+    // Ends the line the test harness began.
+    let _ = writeln!(out);
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { return };
+        let mut asked = line.as_str();
+        if let Some(rest) = asked.strip_prefix("after-go ") {
+            asked = rest;
+            let go = std::path::PathBuf::from(std::env::var_os(GO).unwrap());
+            let deadline = Instant::now() + ROLE_LIFE;
+            while !go.exists() && Instant::now() < deadline {
+                #[allow(clippy::disallowed_methods)] // the role's own pace
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let (what, rest) = asked.split_once(' ').unwrap_or((asked, ""));
+        let number = |word: Option<&str>| word.and_then(|word| word.parse::<u64>().ok());
+        let mut words = rest.split(' ');
+        let done = match what {
+            "count" => count(&mut out, number(words.next()).unwrap()),
+            "talk" => talk(&mut out),
+            "stamp" => stamp(
+                &mut out,
+                number(words.next()).unwrap(),
+                Duration::from_micros(number(words.next()).unwrap()),
+            ),
+            "long" => {
+                let mut long = vec![b'y'; number(words.next()).unwrap() as usize];
+                long.push(b'\n');
+                out.write_all(&long)
+            }
+            "child" => {
+                let mut child = command("stubborn_child");
+                child.stdout(Stdio::inherit());
+                std::mem::forget(child.spawn().unwrap());
+                writeln!(out, "{{\"child\":true}}")
+            }
+            "error" => {
+                #[allow(clippy::disallowed_methods)] // the role's own error output
+                let mut error = std::io::stderr();
+                writeln!(error, "{rest}")
+            }
+            "exit" => {
+                let code = number(words.next()).unwrap();
+                let _ = writeln!(out, "{{\"exit\":{code}}}").and_then(|()| out.flush());
+                std::process::exit(code as i32);
+            }
+            _ => writeln!(out, "{{\"heard\":{}}}", line.len()),
+        };
+        if done.and_then(|()| out.flush()).is_err() {
+            return;
+        }
+    }
+}
+
+fn say_number(out: &mut std::io::Stdout, n: u64) -> std::io::Result<()> {
+    writeln!(
+        out,
+        "{{\"n\":{n},\"said\":\"the quick brown fox jumps over the dog\"}}"
+    )
+}
+
+fn count(out: &mut std::io::Stdout, last: u64) -> std::io::Result<()> {
+    for n in 1..=last {
+        say_number(out, n)?;
+    }
+    std::fs::write("counted", b"")?;
+    writeln!(out, "{{\"counted\":{last}}}")
+}
+
+fn talk(out: &mut std::io::Stdout) -> std::io::Result<()> {
+    let go = std::path::PathBuf::from(std::env::var_os(GO).unwrap());
+    let deadline = Instant::now() + ROLE_LIFE;
+    let mut n = 0;
+    while !go.exists() && Instant::now() < deadline {
+        for _ in 0..50 {
+            n += 1;
+            say_number(out, n)?;
+        }
+        #[allow(clippy::disallowed_methods)] // the role's own pace
+        thread::sleep(Duration::from_millis(1));
+    }
+    writeln!(out, "{{\"counted\":{n}}}")
+}
+
+/// Writes each line at its own time, so none waits behind another.
+fn stamp(out: &mut std::io::Stdout, lines: u64, every: Duration) -> std::io::Result<()> {
+    let begun = Instant::now();
+    for n in 0..lines {
+        let due = begun + every * n as u32;
+        #[allow(clippy::disallowed_methods)] // the role's own pace
+        thread::sleep(due.saturating_duration_since(Instant::now()));
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        writeln!(out, "{{\"at\":{at},\"n\":{n}}}")?;
+        out.flush()?;
+    }
+    Ok(())
 }
 
 /// How many bytes `flood_when_told` writes.
