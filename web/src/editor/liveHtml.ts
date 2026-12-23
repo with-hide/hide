@@ -62,6 +62,7 @@ export function sanitizeHtml(html: string): { fragment: DocumentFragment; images
     ALLOW_ARIA_ATTR: false,
     RETURN_DOM_FRAGMENT: true,
   });
+  if (fragment === null) return null;
   const images: { element: HTMLImageElement; src: string }[] = [];
   for (const element of Array.from(fragment.querySelectorAll("img"))) {
     const src = element.getAttribute("src") ?? "";

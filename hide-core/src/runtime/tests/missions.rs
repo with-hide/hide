@@ -6789,7 +6789,7 @@ fn a_git_mission_in_a_repository_with_no_remote_follows_its_branches_into_main()
         None,
         None,
         &hide_host::worktrees::Measured::default(),
-        false,
+        hide_host::worktrees::Remeasure::Every,
     )
     .unwrap();
     assert_eq!(listed.base_branch.as_deref(), Some("trunk"));
@@ -7379,7 +7379,7 @@ fn a_plan_of_more_outside_branches_than_one_read_takes_is_read_whole_when_admitt
         None,
         None,
         &hide_host::worktrees::Measured::default(),
-        false,
+        hide_host::worktrees::Remeasure::Every,
     )
     .unwrap();
     let root = hide_platform::path::to_wire(&repo).unwrap();

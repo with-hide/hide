@@ -19,10 +19,9 @@ use crate::desk::thread_store::{ThreadBody, ThreadLine, archive::Window};
 use crate::model::{
     DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_LIST_DEFAULT, DESK_THREAD_PAGE_BYTES,
     DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS, DeskAttachment, DeskItem, DeskMentionKind,
-    DeskQueuedMessage, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
-    DeskThreadHeadSnapshot, DeskThreadListCall, DeskThreadListPage, DeskThreadNewest,
-    DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSource,
-    DeskThreadSpawnedSnapshot, DeskThreadStopped,
+    DeskThreadCall, DeskThreadCancelled, DeskThreadCommand, DeskThreadHeadSnapshot,
+    DeskThreadListCall, DeskThreadListPage, DeskThreadNewest, DeskThreadPage, DeskThreadRead,
+    DeskThreadSend, DeskThreadSent, DeskThreadSource, DeskThreadSpawnedSnapshot, DeskThreadStopped,
 };
 use crate::product_analytics::ActiveSurface;
 
@@ -226,6 +225,8 @@ impl Runtime {
             | DeskThreadCall::BotDelete(_) => None,
             DeskThreadCall::StopTaken(taken) => Some(taken.thread),
             DeskThreadCall::TalkMore(more) => Some(more.thread),
+            DeskThreadCall::Retry(retry) => Some(retry.thread),
+            DeskThreadCall::Deliver(deliver) => Some(deliver.thread),
             DeskThreadCall::Approval(answer) => Some(answer.thread),
         }
     }
@@ -304,6 +305,18 @@ impl Runtime {
             // `3번 더` on a talk's last question (PRD bot-to-bot-talk 4).
             DeskThreadCall::TalkMore(more) => {
                 let thread = self.desk_talk_more(more.thread).map_err(str::to_owned)?;
+                Ok((json!({ "thread": thread }), true, Vec::new()))
+            }
+            // `지금 전달` on a waiting message (with-hide/hide#4185).
+            DeskThreadCall::Deliver(deliver) => {
+                self.desk_deliver(deliver.thread, deliver.id)
+                    .map_err(str::to_owned)?;
+                Ok((json!({ "thread": deliver.thread }), true, Vec::new()))
+            }
+            // `다시 시도` on a thread that stopped (`확인할 것`).
+            DeskThreadCall::Retry(retry) => {
+                self.note_operator_active(surface);
+                let thread = self.desk_thread_retry(retry.thread, retry.since, surface)?;
                 Ok((json!({ "thread": thread }), true, Vec::new()))
             }
             // A phone's answer to an approval card (PRD bot-other-device 6).
@@ -623,7 +636,8 @@ impl Runtime {
                     prompt: None,
                     placed: None,
                 };
-                // An answer to a bot's question goes on in its talk.
+                // An answer to a bot's question goes on in its talk; only a
+                // work thread, which holds one, has one another bot asked.
                 let asked_by_bot = self
                     .desk
                     .threads
@@ -987,7 +1001,8 @@ impl Runtime {
         match command {
             DeskThreadCommand::Stop { thread }
             | DeskThreadCommand::Read { thread, .. }
-            | DeskThreadCommand::Reply { thread, .. } => Some(*thread),
+            | DeskThreadCommand::Reply { thread, .. }
+            | DeskThreadCommand::Answer { thread, .. } => Some(*thread),
             DeskThreadCommand::List { .. }
             | DeskThreadCommand::Search { .. }
             | DeskThreadCommand::Bots {}
@@ -1116,6 +1131,7 @@ impl Runtime {
             | DeskThreadCommand::Call { .. }
             | DeskThreadCommand::Stop { .. }
             | DeskThreadCommand::Ask { .. }
+            | DeskThreadCommand::Answer { .. }
             | DeskThreadCommand::Send { .. }
             | DeskThreadCommand::Reply { .. }
             | DeskThreadCommand::Bots {} => return Err("invalid_request".into()),
@@ -1293,12 +1309,7 @@ impl Runtime {
                 .queued
                 .iter()
                 .filter(|message| message.id != body.head.item)
-                .map(|message| DeskQueuedMessage {
-                    to_agent: None,
-                    hotkey: None,
-                    turn: None,
-                    ..message.clone()
-                })
+                .map(|message| self.desk_waiting_message(line, message))
                 .collect(),
             queued_max: DESK_QUEUED_MAX,
             queued_paused: line.paused && !body.queued.is_empty(),
@@ -5320,7 +5331,7 @@ pub(super) mod tests {
             automations: Vec::new(),
             files: Vec::new(),
             automation_drafts: Vec::new(),
-            automation_threads: Vec::new(),
+            told_threads: Vec::new(),
             changed_automations: Vec::new(),
             bot: None,
         });
@@ -5718,6 +5729,7 @@ pub(super) mod tests {
                     session_id: "claude-new-session".into(),
                     resume_failed: true,
                     choices: hide_desk::session::Choices::default(),
+                    steers: false,
                     grant: a_grant + 100,
                 },
             );
@@ -5814,6 +5826,7 @@ pub(super) mod tests {
                     session_id: "claude-session".into(),
                     resume_failed: false,
                     choices: hide_desk::session::Choices::default(),
+                    steers: false,
                     grant,
                 },
             );
@@ -6234,6 +6247,7 @@ pub(super) mod tests {
                     session_id: "a-late".into(),
                     resume_failed: false,
                     choices: hide_desk::session::Choices::default(),
+                    steers: false,
                     grant: late,
                 },
             );

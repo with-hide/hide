@@ -103,7 +103,7 @@ function reportExit(child: ChildProcess, signal: NodeJS.Signals | null = null): 
 function candidate(close: (child: ChildProcess) => Promise<void>): ChildProcess {
   const child = new ChildProcess();
   children.push(child);
-  boundary.launch.mockResolvedValueOnce({ process: () => child, firstWindow: async () => ({}), close: () => close(child) });
+  boundary.launch.mockResolvedValueOnce({ process: () => child, firstWindow: async () => ({}), context: () => ({ on: () => undefined }), evaluate: async () => undefined, close: () => close(child) });
   return child;
 }
 
@@ -192,6 +192,31 @@ test("a candidate that never exits after a successful close fails the close by i
   }
 });
 
+// Playwright's debugger calls into the host in the middle of its work; `call` stands for it, and the host's own work ends
+// only when that call returns (with-hide/hide#3269, #3728).
+test("what a spec evaluates, and the quit of a close, wait for the host's current work", async () => {
+  const child = new ChildProcess();
+  children.push(child);
+  const order: string[] = [];
+  const host = { app: { quit: () => { order.push("quit"); reportExit(child); child.emit("exit", 0, null); } } };
+  const call = <T>(body: () => T): T => { try { return body(); } finally { order.push("work done"); } };
+  boundary.launch.mockResolvedValueOnce({
+    process: () => child, firstWindow: async () => ({}), context: () => ({ on: () => undefined }),
+    evaluate: async (body: (electron: unknown, arg: unknown) => unknown, arg: unknown) => call(() => body(host, arg)),
+    close: async () => { call(() => host.app.quit()); },
+  });
+  const run = privateHome("in-turn");
+  (globalThis as { evaluated?: () => void }).evaluated = () => order.push("evaluated");
+  const error = await teardown(async () => {
+    const { app } = await launch(run.env);
+    await app.evaluate((_electron, text) => { (globalThis as { evaluated?: () => void }).evaluated!(); return text; }, "answer").then((answer) => expect(answer).toBe("answer"));
+    expect(order).toEqual(["work done", "evaluated"]);
+    order.length = 0;
+  });
+  expect(error).toBeUndefined();
+  expect(order).toEqual(["work done", "work done", "quit"]);
+});
+
 test("manual cleanup rejects a live candidate before stopping any private service", async () => {
   candidate(async (child) => { reportExit(child); });
   const run = privateHome("manual-cleanup");
@@ -252,7 +277,7 @@ test("pending launches retain HOME and the seventeenth candidate is refused befo
   boundary.launch.mockImplementation(() => new Promise((resolve) => {
     const child = new ChildProcess();
     children.push(child);
-    complete.push(() => resolve({ process: () => child, firstWindow: async () => ({}), close: async () => { reportExit(child); } }));
+    complete.push(() => resolve({ process: () => child, firstWindow: async () => ({}), context: () => ({ on: () => undefined }), evaluate: async () => undefined, close: async () => { reportExit(child); } }));
   }));
   const run = privateHome("pending-candidates");
   const error = await teardown(async () => {

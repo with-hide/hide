@@ -30,6 +30,60 @@ pub use crate::git_run::DEADLINE as GIT_DEADLINE;
 /// [`WORKTREES_READ_TIME`] to the rest.
 pub const WORKTREE_MEASURE_TIME: Duration = Duration::from_secs(30);
 
+/// The oldest measurement a read at a turn's end keeps for a worktree nobody
+/// named ([`Remeasure::Moved`]). An agent can edit a worktree other than its
+/// own, and only a `git status` there tells: asking all of them at every
+/// turn's end cost ten seconds of CPU in a repository of 66 worktrees, so
+/// each is asked once in this long.
+const UNNAMED_KEPT_TIME: Duration = Duration::from_secs(10 * 60);
+
+/// Which worktrees one read of a repository measures again.
+#[derive(Clone, Copy, Debug)]
+pub enum Remeasure<'a> {
+    /// Every one, its commits and its ignored folders included: a refresh
+    /// someone asked for.
+    Every,
+    /// The ones whose inputs moved, and the ones `named`: the worktrees
+    /// where an agent's turn just ended, whose unstaged edits move no Git
+    /// file. With any named, one measured longer than
+    /// [`UNNAMED_KEPT_TIME`] ago is measured again too.
+    Moved { named: &'a [String] },
+}
+
+impl Remeasure<'_> {
+    /// Which of the `listed` worktrees are named, in their order.
+    fn named(self, listed: &[ListedWorktree]) -> Vec<bool> {
+        let named: Vec<String> = match self {
+            Self::Every => return vec![true; listed.len()],
+            Self::Moved { named } => named
+                .iter()
+                .filter_map(|path| crate::root::native_absolute(path))
+                .map(|path| crate::catalog::comparison(&path))
+                .collect(),
+        };
+        listed
+            .iter()
+            .map(|worktree| {
+                !named.is_empty() && named.contains(&crate::catalog::comparison(&worktree.path))
+            })
+            .collect()
+    }
+
+    /// Whether `facts` still answer for a worktree that is not named and
+    /// whose inputs did not move.
+    fn keeps(self, facts: &WorktreeFacts) -> bool {
+        match self {
+            Self::Every => false,
+            Self::Moved { named } => {
+                named.is_empty()
+                    || facts.measured_at_unix_ms.is_none_or(|at| {
+                        u128::from(now_unix_ms().saturating_sub(at)) < UNNAMED_KEPT_TIME.as_millis()
+                    })
+            }
+        }
+    }
+}
+
 /// One status invocation plus an exact-object log read, on the owning node.
 /// No rename detection, ignored walk, base comparison or other checkout read.
 pub fn checkout_git(path: &Path) -> HostResult<hide_node_link::worktrees::CheckoutGit> {
@@ -414,16 +468,15 @@ fn checkout_status(status: &str) -> Result<hide_node_link::worktrees::CheckoutGi
 /// Reads the repository that holds `path`: its main worktree, default
 /// branch, local branches and every listed worktree. `bases` names a branch's
 /// pull request base; `base_override` is the operator's chosen base and
-/// `remote_default` the default branch GitHub names. With
-/// `reuse_unchanged`, a worktree whose inputs did not move since `measured`
-/// last saw it keeps that measurement.
+/// `remote_default` the default branch GitHub names. A worktree `again` does
+/// not ask for keeps the measurement `measured` holds of it.
 pub fn read(
     path: &Path,
     bases: &BTreeMap<String, String>,
     base_override: Option<&str>,
     remote_default: Option<&str>,
     measured: &Measured,
-    reuse_unchanged: bool,
+    again: Remeasure<'_>,
 ) -> Option<RepositoryWorktrees> {
     let until = Instant::now() + WORKTREES_READ_TIME;
     if !path.exists() {
@@ -443,7 +496,7 @@ pub fn read(
         bases,
         (base_override, remote_default),
         measured,
-        reuse_unchanged,
+        again,
         until,
     ))
 }
@@ -456,7 +509,7 @@ pub fn read_project(
     bases: &BTreeMap<String, String>,
     (base_override, remote_default): (Option<&str>, Option<&str>),
     measured: &Measured,
-    reuse_unchanged: bool,
+    again: Remeasure<'_>,
 ) -> RepositoryWorktrees {
     read_project_until(
         root,
@@ -464,7 +517,7 @@ pub fn read_project(
         bases,
         (base_override, remote_default),
         measured,
-        reuse_unchanged,
+        again,
         Instant::now() + WORKTREES_READ_TIME,
     )
 }
@@ -483,7 +536,7 @@ fn read_project_until(
     bases: &BTreeMap<String, String>,
     (base_override, remote_default): (Option<&str>, Option<&str>),
     measured: &Measured,
-    reuse_unchanged: bool,
+    again: Remeasure<'_>,
     until: Instant,
 ) -> RepositoryWorktrees {
     let remote_default =
@@ -563,7 +616,7 @@ fn read_project_until(
         listed,
         &bases,
         refs,
-        reuse_unchanged,
+        again,
         (until, WORKTREE_MEASURE_TIME),
     );
     let paths: Vec<PathBuf> = worktrees.iter().map(|w| PathBuf::from(&w.path)).collect();
@@ -641,11 +694,13 @@ impl Bases<'_> {
 /// not all fit in one read keeps showing what it last knew of each, where it
 /// once named the same rows unmeasured on every read.
 ///
-/// When the caller accepts reuse (a read a Git watch asked for), a worktree
-/// that is measured again also keeps what its moved inputs cannot change:
+/// Unless the caller asks for every worktree (a read a Git watch or a turn's
+/// end asked for does not), one that is measured again also keeps what its
+/// moved inputs cannot change:
 /// Git's answers about commits that did not move ([`CommitFacts`]), and its
 /// ignored-folder scan, which no Git input follows and which a removal runs
-/// again before it deletes anything. `time` is when the read ends and how
+/// again before it deletes anything. The named worktrees go first, so a read
+/// short of time still answers what it was asked for. `time` is when the read ends and how
 /// long one worktree may take of it.
 fn measure(
     measured: &Measured,
@@ -653,7 +708,7 @@ fn measure(
     listed: Vec<ListedWorktree>,
     bases: &Bases<'_>,
     refs: Result<&Refs, &str>,
-    reuse_unchanged: bool,
+    again: Remeasure<'_>,
     (until, worktree_time): (Instant, Duration),
 ) -> Vec<WorktreeFacts> {
     let inputs: Vec<Result<Inputs, &str>> = listed
@@ -662,18 +717,27 @@ fn measure(
         .collect();
     let earlier = measured.earlier(root);
     let last = |index: usize| earlier.get(&listed[index].path);
-    let unchanged = |index: usize| {
-        last(index)
-            .filter(|kept| inputs[index].as_ref().ok() == Some(&kept.inputs))
-            .map(|kept| kept.facts.clone())
-    };
+    let named = again.named(&listed);
     let mut answers: Vec<Option<WorktreeFacts>> = (0..listed.len())
-        .map(|index| unchanged(index).filter(|_| reuse_unchanged))
+        .map(|index| {
+            last(index)
+                .filter(|kept| {
+                    !named[index]
+                        && again.keeps(&kept.facts)
+                        && inputs[index].as_ref().ok() == Some(&kept.inputs)
+                })
+                .map(|kept| kept.facts.clone())
+        })
         .collect();
     let mut due: Vec<usize> = (0..listed.len())
         .filter(|index| answers[*index].is_none())
         .collect();
-    due.sort_by_key(|index| last(*index).and_then(|kept| kept.facts.measured_at_unix_ms));
+    due.sort_by_key(|index| {
+        (
+            !named[*index],
+            last(*index).and_then(|kept| kept.facts.measured_at_unix_ms),
+        )
+    });
     let mut kept = Kept::new();
     for index in due {
         let now = Instant::now();
@@ -685,7 +749,8 @@ fn measure(
             &listed[index],
             bases,
             inputs[index].as_ref().map_err(|reason| *reason),
-            last(index).filter(|_| reuse_unchanged),
+            // A folder that was missing was never looked into.
+            last(index).filter(|kept| !matches!(again, Remeasure::Every) && !kept.facts.missing),
             own.min(until),
         );
         // Cut short by the read's end rather than its own time, a worktree
@@ -1284,15 +1349,17 @@ fn describe_within(
         last_commit_unix_seconds: commits.last_commit_unix_seconds,
         last_commit_subject: commits.last_commit_subject.clone(),
         last_fetch_at_unix_ms: None,
-        measured_at_unix_ms: Some(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64,
-        ),
+        measured_at_unix_ms: Some(now_unix_ms()),
         unavailable_reason,
     };
     (facts, settled.then_some(commits))
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
 
 /// What Git says about a worktree's commits: where HEAD stands against its
@@ -3300,11 +3367,26 @@ mod measure_tests {
             self.root.with_file_name(name)
         }
 
-        /// One read of every listed worktree measured against `main`.
+        /// One read of every listed worktree measured against `main`: a
+        /// Git watch's with `reuse_unchanged`, else an explicit one.
         fn measure(
             &self,
             measured: &Measured,
             reuse_unchanged: bool,
+            time: (Instant, Duration),
+        ) -> BTreeMap<String, WorktreeFacts> {
+            let again = if reuse_unchanged {
+                Remeasure::Moved { named: &[] }
+            } else {
+                Remeasure::Every
+            };
+            self.measure_again(measured, again, time)
+        }
+
+        fn measure_again(
+            &self,
+            measured: &Measured,
+            again: Remeasure<'_>,
             time: (Instant, Duration),
         ) -> BTreeMap<String, WorktreeFacts> {
             let bases = BTreeMap::new();
@@ -3320,7 +3402,7 @@ mod measure_tests {
                 listed_worktrees(&self.root, Instant::now() + GIT_DEADLINE).unwrap(),
                 &bases,
                 refs.as_ref().map_err(String::as_str),
-                reuse_unchanged,
+                again,
                 time,
             )
             .into_iter()
@@ -3517,6 +3599,74 @@ mod measure_tests {
 
         let explicit = fixture.measure(&measured, false, ample());
         assert_eq!(explicit["build"].ignored_repositories, Vec::<String>::new());
+    }
+
+    /// What a turn's end reads: the worktree the agent stopped in, with one
+    /// `git status` and no walk of its ignored folders, and none of the
+    /// others while they were measured lately. An edit an agent made in
+    /// another worktree moves no Git file there, so a worktree measured long
+    /// ago is asked too, once, and a read of the Git watch's never asks one.
+    #[test]
+    fn a_turns_end_measures_the_named_worktree_and_the_ones_measured_long_ago() {
+        let fixture = Fixture::new(&["stopped", "sibling"]);
+        record_git_calls();
+        let paths = ["stopped", "sibling"].map(|name| fixture.linked(name));
+        let asked = || {
+            paths
+                .each_ref()
+                .map(|path| ["status", "ls-files"].map(|command| git_calls(path, command)))
+        };
+        let measured = Measured::default();
+        fixture.measure(&measured, false, ample());
+        let [[stopped, walked], [sibling, sibling_walked]] = asked();
+        for path in &paths {
+            std::fs::write(path.join("left.txt"), "unstaged").unwrap();
+        }
+        let named = [crate::root::wire(&paths[0])];
+        let turn_end = Remeasure::Moved { named: &named };
+
+        let ended = fixture.measure_again(&measured, turn_end, ample());
+        assert_eq!(ended["stopped"].changed_file_count, 1);
+        assert!(!ended["sibling"].dirty, "not read yet");
+        assert_eq!(
+            asked(),
+            [[stopped + 1, walked], [sibling, sibling_walked]],
+            "status and ignored-folder listing of each"
+        );
+
+        for (_, kept) in measured.repositories.lock().unwrap().values_mut() {
+            let facts = &mut kept.get_mut(&paths[1]).unwrap().facts;
+            *facts.measured_at_unix_ms.as_mut().unwrap() -= UNNAMED_KEPT_TIME.as_millis() as u64;
+        }
+        assert!(!fixture.measure(&measured, true, ample())["sibling"].dirty);
+        let later = fixture.measure_again(&measured, turn_end, ample());
+        assert_eq!(later["sibling"].changed_file_count, 1);
+        fixture.measure_again(&measured, turn_end, ample());
+        assert_eq!(
+            asked(),
+            [[stopped + 3, walked], [sibling + 1, sibling_walked]],
+            "the sibling is asked once in the time its measurement is kept"
+        );
+    }
+
+    /// A worktree whose folder was missing and came back was never looked
+    /// into, so the read that measures it walks its ignored folders rather
+    /// than keep the empty answer of the missing one, which would tell the
+    /// delete confirmation that no repository of its own would be lost.
+    #[test]
+    fn a_worktree_that_came_back_has_its_ignored_folders_walked() {
+        let fixture = Fixture::new(&["away"]);
+        let (path, elsewhere) = (fixture.linked("away"), fixture.linked("elsewhere"));
+        let nested = path.join("out").join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        run(&nested, &["init", "-q"]);
+        std::fs::write(fixture.root.join(".git/info/exclude"), "out/\n").unwrap();
+        std::fs::rename(&path, &elsewhere).unwrap();
+        let measured = Measured::default();
+        assert!(fixture.measure(&measured, false, ample())["away"].missing);
+        std::fs::rename(&elsewhere, &path).unwrap();
+        let back = fixture.measure(&measured, true, ample());
+        assert_eq!(back["away"].ignored_repositories, vec!["out/nested"]);
     }
 
     /// Commit facts are kept for reuse only when Git answered every

@@ -266,34 +266,29 @@ fn a_hand_off_goes_once_per_request() {
     );
 }
 
-/// B17, D-21: an agent that stops working has the worktrees of its project
-/// read again once, so changes it left unstaged reach the 흘린 것; an agent
-/// that keeps working, or one already stopped, reads nothing.
+/// B17, D-21: an agent that stops working has its checkout read again once,
+/// so changes it left unstaged reach the 흘린 것; an agent that keeps
+/// working, or one already stopped, reads nothing.
 #[test]
-fn an_agent_that_stops_working_has_its_project_s_worktrees_read_again() {
+fn an_agent_that_stops_working_has_its_checkout_read_again_once() {
     let mut runtime = runtime();
     runtime.snapshot.navigator.agents = vec![agent("p1", "working")];
     project(&mut runtime, vec![worktree("emails", 0, "aaa", Some("p1"))]);
-    let generation = |runtime: &Runtime| {
-        runtime
-            .worktree_project_generations
-            .get("/fixture")
-            .copied()
-            .unwrap_or(0)
-    };
-    let before = generation(&runtime);
+    let request = |runtime: &Runtime| runtime.worktrees_request().projects.remove(0);
+    let before = request(&runtime);
     runtime.refresh_agent_scopes();
-    assert_eq!(
-        generation(&runtime),
-        before,
-        "a working agent reads nothing"
-    );
+    assert_eq!(request(&runtime), before, "a working agent reads nothing");
     runtime.snapshot.navigator.agents = vec![agent("p1", "idle")];
     runtime.refresh_agent_scopes();
-    assert_eq!(generation(&runtime), before + 1);
+    let ended = request(&runtime);
+    assert_eq!(
+        ended.turn_ends,
+        BTreeMap::from([("/fixture/emails".to_owned(), 1)])
+    );
+    assert_eq!(ended.generation, before.generation, "no explicit read");
     assert!(runtime.snapshot.git_worktrees_loading);
     runtime.refresh_agent_scopes();
-    assert_eq!(generation(&runtime), before + 1, "once per stop");
+    assert_eq!(request(&runtime), ended, "once per stop");
 }
 
 /// B9: `남은 것` reads the worktree it shows by that worktree's own path,
@@ -449,4 +444,104 @@ fn the_remains_view_states_a_failed_read_instead_of_nothing_left() {
         (None, false),
         "a refusal already shown is not published again"
     );
+}
+
+/// B17, D-21: the turn end of one agent in a repository of thirty worktrees
+/// measures its own worktree again and no other, and walks no ignored
+/// folder, not even that worktree's; what the agent left unstaged is in the
+/// answer. A refresh the operator asks for measures every worktree again,
+/// ignored folders included.
+#[test]
+fn an_agent_that_stops_has_its_own_worktree_of_thirty_measured_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = super::mission_repos::repository(&dir.path().join("repository"));
+    let git = |arguments: &[&str]| {
+        hide_host::worktrees::git(std::path::Path::new(&root), arguments).unwrap();
+    };
+    std::fs::write(
+        std::path::Path::new(&root).join(".git/info/exclude"),
+        "dependencies/\n",
+    )
+    .unwrap();
+    let paths: Vec<String> = (1..30).map(|n| format!("{root}-worktree-{n}")).collect();
+    for (n, path) in paths.iter().enumerate() {
+        git(&["worktree", "add", "-q", "-b", &format!("task-{n}"), path]);
+        std::fs::create_dir_all(std::path::Path::new(path).join("dependencies/package")).unwrap();
+    }
+    let (stopped, siblings) = paths.split_first().unwrap();
+
+    let mut runtime = runtime();
+    let mut checkouts = vec![checkout("project", "main", &root, None)];
+    checkouts.push(checkout(
+        "project",
+        "stopped",
+        stopped,
+        Some(pane("p1", stopped)),
+    ));
+    let mut project = workspace("project", "Project", &root, checkouts);
+    project.is_git = true;
+    runtime.snapshot.navigator.workspaces = vec![project];
+    runtime.snapshot.navigator.agents = vec![agent("p1", "working")];
+    runtime.refresh_agent_scopes();
+
+    hide_host::worktrees::record_git_calls();
+    let calls = |path: &str, command: &str| {
+        hide_host::worktrees::git_calls(std::path::Path::new(path), command)
+    };
+    // What every worktree was asked so far: `status`, and the listing the
+    // walk of its ignored folders starts from.
+    let asked = |paths: &[String]| -> Vec<[usize; 2]> {
+        paths
+            .iter()
+            .map(|path| ["status", "ls-files"].map(|command| calls(path, command)))
+            .collect()
+    };
+    let mut reader = crate::worktrees::WorktreeReader::spaced(
+        Arc::new(hide_node::Local::of_process()),
+        Duration::ZERO,
+    );
+    let first = worktrees_answer(&mut reader, &runtime);
+    assert_eq!(first.projects[0].worktrees.len(), 30);
+    let before = asked(&paths);
+    assert!(before.iter().all(|asked| *asked == [1, 1]), "{before:?}");
+
+    std::fs::write(std::path::Path::new(stopped).join("left.txt"), "unstaged").unwrap();
+    runtime.snapshot.navigator.agents = vec![agent("p1", "idle")];
+    runtime.refresh_agent_scopes();
+    let ended = worktrees_answer(&mut reader, &runtime);
+    let row = ended.projects[0]
+        .worktrees
+        .iter()
+        .find(|row| row.path == *stopped)
+        .unwrap();
+    assert_eq!((row.dirty, row.changed_file_count), (true, 1));
+    assert_eq!(
+        [calls(stopped, "status"), calls(stopped, "ls-files")],
+        [2, 1],
+        "the stopped agent's worktree: one more status, no walk"
+    );
+    assert_eq!(asked(siblings), before[1..], "no sibling is asked again");
+    assert_eq!(calls(&root, "status"), 1, "nor the main worktree");
+
+    runtime.refresh_worktrees();
+    worktrees_answer(&mut reader, &runtime);
+    assert!(
+        asked(siblings).iter().all(|asked| *asked == [2, 2]),
+        "a refresh measures every worktree and walks its ignored folders"
+    );
+}
+
+/// The reader's next answer to what `runtime` asks of its worktrees now.
+fn worktrees_answer(
+    reader: &mut crate::worktrees::WorktreeReader,
+    runtime: &Runtime,
+) -> crate::model::WorktreeCatalogSnapshot {
+    let request = runtime.worktrees_request();
+    let started = reader.read_unwatched_if_due(request.clone());
+    assert!(started.is_none(), "the read was already done");
+    reader.join_pending();
+    reader
+        .read_unwatched_if_due(request)
+        .expect("the finished read is handed back")
+        .catalog
 }

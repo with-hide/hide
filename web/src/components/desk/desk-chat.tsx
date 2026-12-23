@@ -11,7 +11,7 @@ import { EntryContextMenu } from "../entry-menu";
 import { fileEntries, PostMenu, PostTools, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { AskWay } from "../../deskThreadCall";
-import type { DeskAttachment, DeskAutomationMention, DeskSessionChip } from "../../snapshot";
+import type { DeskAttachment, DeskAutomationMention, DeskSessionChip, InputQueueFailure } from "../../snapshot";
 import { AutomationMentionChip, type MentionedAutomation } from "./glance-automations";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
@@ -29,6 +29,8 @@ import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { AnswerFolders, useFilePathChips } from "./file-path-chip";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
+import { QUEUE_FAILURE } from "./queue-group";
 import { Input } from "../ui/input";
 import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
@@ -57,7 +59,7 @@ import { BackgroundEndLine, LiveToolLine } from "../conversation/tool-lines";
 import { RunTrail, TrailLine } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { drawnKey, useHandedTurns } from "./handed-turns";
-import { CardWaits, DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
+import { askedParts, BotAskOver, CardWaits, DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
 import { BotWordNames, DropLine, GuestLine, TalkBackLine, useTalkBots, type ChatTalk } from "./bot-talk";
 import { cardWaitsFor, cardWords, refusedWords, type DeviceRow } from "../../deviceBots";
 import { BotMention, botMentionParts } from "./bot-mention";
@@ -417,8 +419,11 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
   mine?: boolean;
   /** Spoken in talk mode: `🎤 말로` heads its words (`SpokenMark`). */
   spoken?: boolean;
-  /** A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요` and `취소`. */
-  queued?: { onCancel?: () => void };
+  /**
+   * A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요`, `지금 전달`
+   * where the running turn takes it (`first`, the one ↵ in the empty box gives) and `취소`, or `전달하는 중` on its way.
+   */
+  queued?: { onCancel?: () => void; onDeliver?: () => void; first?: boolean; delivering?: boolean; failure?: InputQueueFailure; /** `touch`: a finger's height, the phone's. */ size?: "compact" | "touch" };
   onMention?: (mention: DeskMention) => void;
   /** The thread's post it is, whose right-click copies or quotes it and its files (PRD Hide Bot 2 B12). */
   menu?: { post: QuotedPost; actions: DeskPostMenu };
@@ -462,10 +467,16 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
         <SentFiles attachments={attachments} menu={menu} />
       </div>
       {queued ? (
-        <p className="flex items-center gap-xs text-caption text-muted-foreground">
-          <StatusMark mark="quiet" read />
-          {t("desk.panel.queuedBubble")}
-          {queued.onCancel ? <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button> : null}
+        <p className="flex items-center gap-sm text-caption text-muted-foreground">
+          {queued.failure ? null : <StatusMark mark="quiet" read />}
+          {queued.failure ? <span className="text-warning" data-desk-thread-queued-failure={queued.failure}>{t(QUEUE_FAILURE[queued.failure])}</span> : t(queued.delivering ? "desk.queue.delivering" : "desk.panel.queuedBubble")}
+          {queued.onDeliver && !queued.delivering ? (
+            <Button variant="text-link" size="inline" className={cn("gap-xxs text-caption text-foreground", queued.size === "touch" && "min-h-(--size-touch-target) px-xs")} data-desk-thread-queued-deliver="true" onClick={queued.onDeliver}>
+              {t("desk.queue.deliver")}
+              {queued.first ? <Kbd aria-hidden>↵</Kbd> : null}
+            </Button>
+          ) : null}
+          {queued.onCancel && !queued.delivering ? <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button> : null}
         </p>
       ) : null}
     </div>
@@ -1200,10 +1211,11 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
 }
 
 /**
- * What a conversation draws under its messages: `under` the lines of message `item`, null for none, and `tail` those of a
- * message the conversation does not hold yet, its answer still being written, under that answer.
+ * What a conversation draws around its messages: `over` what heads message `item`'s words, the threads whose results it tells
+ * (`ResultHead`), `under` its lines, each null for none, and `tail` the lines of a message the conversation does not hold yet,
+ * its answer still being written, under that answer.
  */
-export type MessageLines = { under: (item: number) => ReactNode; tail: ReactNode };
+export type MessageLines = { over?: (item: number) => ReactNode; under: (item: number) => ReactNode; tail: ReactNode };
 
 /**
  * The phone's way to a message's tools (contract B6, drawing 14-2): held, `onHold` is told the message, which stands raised on a card
@@ -1261,7 +1273,7 @@ function deskRowEstimate(row: DeskRow, headed: boolean, lined: boolean): number 
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  * With `opens` only the rows near the viewport are drawn, by a session's conversation's own rule (`useDrawnRows`).
  */
-export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, row: threadRow = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, opens, ...actions }: {
+export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, row: threadRow = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, asked = NO_ASKED, size = "desktop", named, days = false, lines, hold, opens, ...actions }: {
   items: readonly DeskItem[];
   /**
    * The phone draws the conversation at its size (`RailSize`). `window`, the small ask window (Doop 리디자인 ②): the operator's
@@ -1318,6 +1330,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   onGoEnd?: () => void;
   /** An outside connection can read this bot's threads, so an approval card says only Hide answers it (PRD external-connections B13). */
   outsideReaches?: boolean;
+  /** The question cards that stand over the box (`확인할 것`) with their buttons: each a line here while it waits. */
+  asked?: ReadonlySet<number>;
 } & DeskChatActions) {
   // An automation's thread shows its runs by day, its quiet runs folded (round-3, `runShow`): the items those hide are left out here.
   // Its first run is the thread's first post (`first`), which the page holds apart from its items: it is the first span.
@@ -1485,17 +1499,22 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   };
   // The last row of each message, where its lines stand: an answer's rows are one message (`message`), a post its own.
   const under = built.rows.map((): ReactNode => null);
+  const over = built.rows.map((): ReactNode => null);
   if (lines) {
     const ends = new Map<number, number>();
+    const starts = new Map<number, number>();
     built.rows.forEach((row, index) => {
       // A line of no one's inside an answer (where it stopped, where its agent compacted) holds none.
       if (row.kind === "turn_end" || row.kind === "compaction") return;
       const turn = row.kind === "item" ? row.turn : row.kind === "segment" ? row.segment.source.key : row.source.key;
       const reply = turn === undefined ? undefined : replyOf.get(turn);
-      if (reply) ends.set(reply.id, index);
-      else if (row.kind === "item") ends.set(row.item.id, index);
+      if (reply) {
+        ends.set(reply.id, index);
+        if (!starts.has(reply.id)) starts.set(reply.id, index);
+      } else if (row.kind === "item") ends.set(row.item.id, index);
     });
     for (const [item, index] of ends) under[index] = lines.under(item);
+    if (lines.over) for (const [item, index] of starts) over[index] = lines.over(item);
     if (lines.tail && under.length > 0) under[under.length - 1] = <>{under[under.length - 1]}{lines.tail}</>;
   }
   // Under the reply that concluded a talk, where its conclusion went (PRD bot-to-bot-talk 3).
@@ -1512,7 +1531,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   const writers = built.rows.map((row, index) => {
     const by = writerOf(row);
     // A message after another's lines heads itself, so the lines never read as its own.
-    return by && index > 0 && under[index - 1] !== null && by.message === undefined ? { ...by, apart: true } : by;
+    // So does one that names the threads whose results it tells.
+    return by && index > 0 && ((under[index - 1] !== null && by.message === undefined) || over[index] !== null) ? { ...by, apart: true } : by;
   });
   const groups = messageGroups(writers, (one) => one);
   // The time a day's line stands by, over the first row of a message written on another day than the message before it.
@@ -1672,6 +1692,9 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "ask":
         // A talk that used its count up asks in its starting bot's name, `3번 더` on its newest question (PRD bot-to-bot-talk 4).
       {
+        if (asked.has(item.id) && !item.answer && !item.replaced && !questionFolded(item, actions.questionFold)) {
+          return <div className="py-xs"><BotAskOver question={item.screen === undefined ? item.question : askedParts(item.question).line} size={size === "phone" ? "touch" : "compact"} /></div>;
+        }
         const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={askedBy(item) || bot?.name || posts?.bot || undefined} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
         // Standing alone between messages, it takes the messages' inset.
         return item.id === lastAsk || standsAlone(item) ? <div className="px-lg py-sm">{card}</div> : card;
@@ -1750,7 +1773,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         // carry their own gaps.
         <li {...place} key={key} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? (linked[0]!.above ? "" : "pt-sm") : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED, place?.className)} style={{ ...raisedAt(hold, held?.item), ...place?.style }} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
           {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
-          {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={mineRow(row) ? postName(by.author, true) : nameOf(by, index)} at={at} grouped={grouped} ends={ends} size={messageSize} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} mine={mineRow(row)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
+          {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={mineRow(row) ? postName(by.author, true) : nameOf(by, index)} at={at} grouped={grouped} ends={ends} size={messageSize} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} mine={mineRow(row)} tools={toolsOf(row)} data-desk-message={by.key}>{over[index]}{body}{under[index]}</ThreadMessage></HeldMessage>}
         </li>
       );
     // A selection that starts in the first post reaches down from the first row.
@@ -1839,6 +1862,7 @@ function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: 
   return { field, height, drawn, onTouch };
 }
 
+const NO_ASKED: ReadonlySet<number> = new Set();
 const NO_BOT_WORDS: readonly string[] = [];
 
 /** A question about lost work stands between messages, folded too: it is Hide's, not the bot's. */

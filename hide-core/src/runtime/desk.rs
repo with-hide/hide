@@ -24,10 +24,12 @@ pub(super) mod automation_threads;
 mod away;
 mod bot_files;
 pub(super) mod bots;
+mod checks;
 mod conducting;
 mod connections;
 mod conversation;
 mod delegate;
+mod deliver;
 mod give_back;
 mod glance;
 pub(super) mod jobs;
@@ -492,13 +494,15 @@ struct Turn {
     /// its seat, round-3 정한 것 3), whose cards its reply carries.
     changed: Vec<String>,
     /// ■ came before the agent did anything (`desk_stop`): a turn that
-    /// leaves nothing else says so on a reply of its own, and a second ■
-    /// before it ends gives nothing more.
+    /// leaves nothing else says so on a reply of its own.
     stopped_first: bool,
     /// Its prompt went into the agent's session (`SeatReport::Prompted`).
     prompted: bool,
-    /// ■ was pressed on it.
+    /// ■ was pressed on it: nothing more is given to it, and another ■ gives
+    /// nothing back.
     stopping: bool,
+    /// The waiting messages it took while it ran (`desk/deliver.rs`).
+    delivered: Vec<Delivered>,
     /// The agent started it on its own, with no prompt of Desk's: it woke
     /// itself, as when background work it did not wait on ended
     /// (`SeatReport::OwnTurn`). It tells the agent nothing, so it tells no
@@ -514,22 +518,67 @@ struct Turn {
     called: Vec<u64>,
 }
 
+/// A message the running turn took.
+struct Delivered {
+    message: u64,
+    /// What reached the agent in place of its words.
+    to_agent: Option<String>,
+    /// What the turn had done when it took it.
+    after: Done,
+}
+
+/// How much a turn did besides thinking: it only grows, so a message after
+/// which it is the same is one the agent did nothing with yet.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Done {
+    acts: usize,
+    written: usize,
+}
+
 impl Turn {
-    /// Whether the agent did something besides thinking and writing: a call,
-    /// a card, a file it opened, an automation it drafted or changed, a bot
-    /// it called. Lines past their cap were not thoughts alone.
+    /// What the agent did besides thinking and writing: a call, a card, a
+    /// file it opened, an automation it drafted or changed, a bot it called.
+    /// Lines past their cap were not thoughts alone, and a message given to
+    /// it is the operator's doing.
+    fn acts(&self) -> usize {
+        let lines = self.lines.lines.iter().filter(|line| match line {
+            crate::model::DeskTurnLine::Thought { .. } => false,
+            crate::model::DeskTurnLine::Item { id, .. } => {
+                !self.delivered.iter().any(|one| one.message == *id)
+            }
+            _ => true,
+        });
+        usize::from(self.anchor.is_some())
+            + self.lines.cut as usize
+            + lines.count()
+            + self.files.len()
+            + self.drafts.len()
+            + self.changed.len()
+            + self.called.len()
+    }
+
     fn acted(&self) -> bool {
-        self.anchor.is_some()
-            || self.lines.cut > 0
-            || self
-                .lines
-                .lines
-                .iter()
-                .any(|line| !matches!(line, crate::model::DeskTurnLine::Thought { .. }))
-            || !self.files.is_empty()
-            || !self.drafts.is_empty()
-            || !self.changed.is_empty()
-            || !self.called.is_empty()
+        self.acts() > 0
+    }
+
+    fn done(&self) -> Done {
+        Done {
+            acts: self.acts(),
+            written: self.answer.written(),
+        }
+    }
+
+    /// The messages the agent did nothing with yet, in the order it got
+    /// them: the one that began the turn while it only thought, and those
+    /// given to it since it last did something.
+    fn untouched(&self) -> Vec<u64> {
+        let done = self.done();
+        let began = self.message.filter(|_| done == Done::default());
+        let delivered = self.delivered.iter().filter(|one| one.after == done);
+        began
+            .into_iter()
+            .chain(delivered.map(|one| one.message))
+            .collect()
     }
 }
 
@@ -622,6 +671,22 @@ struct Refusal {
 pub(crate) struct DeskBodyRead {
     pub(crate) thread: u64,
     pub(crate) body: Result<Option<ThreadBody>, String>,
+}
+
+/// `sent` with the paths of its files, each in double quotes, before the
+/// words; a command is the prompt's first words, so its files follow it.
+fn sent_with_files(kind: hide_desk::commands::Kind, sent: String, files: &[String]) -> String {
+    match (kind, files.is_empty()) {
+        (_, true) => sent,
+        (hide_desk::commands::Kind::Command, false) => {
+            let quoted: Vec<String> = files.iter().map(|path| format!("\"{path}\"")).collect();
+            format!("{sent} {}", quoted.join(" "))
+        }
+        (_, false) => {
+            let quoted: String = files.iter().map(|path| format!("\"{path}\" ")).collect();
+            format!("{quoted}{sent}")
+        }
+    }
 }
 
 /// What the shell asked (`desk_*`).
@@ -745,6 +810,9 @@ pub(super) struct LanePayload {
     /// One bot room's 개요 folded (`▯|`) or unfolded.
     #[serde(default)]
     glance_fold: Option<GlanceFoldPayload>,
+    /// One bot room's `확인할 것` folded to its head line or unfolded.
+    #[serde(default)]
+    checks_fold: Option<GlanceFoldPayload>,
     /// The tab 한눈에 shows.
     #[serde(default)]
     glance_tab: Option<crate::model::GlanceTab>,
@@ -1512,7 +1580,12 @@ impl Runtime {
                 || page
                     .held
                     .as_ref()
-                    .is_some_and(|question| question.id == payload.id);
+                    .is_some_and(|question| question.id == payload.id)
+                || self
+                    .desk_line_checks(line, &facts)
+                    .iter()
+                    .any(|check| check.folds && check.id == payload.id)
+                || self.automation_stopped_at(thread) == Some(item);
             if !foldable {
                 return refused("ask_not_open");
             }
@@ -1570,6 +1643,7 @@ impl Runtime {
             && payload.list_width.is_none()
             && payload.list_folded.is_none()
             && payload.glance_fold.is_none()
+            && payload.checks_fold.is_none()
             && payload.glance_tab.is_none()
             && payload.glance_group.is_none()
             && payload.bot_filter.is_none()
@@ -1606,10 +1680,11 @@ impl Runtime {
                 return refused("desk_bot_opened_invalid");
             }
         }
-        if let Some(GlanceFoldPayload { bot, .. }) = &payload.glance_fold
-            && let Err(code) = self.desk.bots.live(Some(bot))
+        for GlanceFoldPayload { bot, .. } in payload.glance_fold.iter().chain(&payload.checks_fold)
         {
-            return refused(code);
+            if let Err(code) = self.desk.bots.live(Some(bot)) {
+                return refused(code);
+            }
         }
         let lane = &mut self.desk.stored.lane;
         let before = lane.clone();
@@ -1619,6 +1694,9 @@ impl Runtime {
         lane.list_folded = payload.list_folded.unwrap_or(lane.list_folded);
         if let Some(GlanceFoldPayload { bot, folded }) = payload.glance_fold {
             lane.change_side(bot, |side| side.glance_folded = folded);
+        }
+        if let Some(GlanceFoldPayload { bot, folded }) = payload.checks_fold {
+            lane.change_side(bot, |side| side.checks_folded = folded);
         }
         lane.glance_tab = payload.glance_tab.unwrap_or(lane.glance_tab);
         if let Some(GlanceGroupPayload { group, folded }) = payload.glance_group {
@@ -2067,6 +2145,7 @@ impl Runtime {
                 spoken,
                 call: None,
                 placed: false,
+                handing: false,
             });
         }
         if centre {
@@ -2157,11 +2236,10 @@ impl Runtime {
             return Err("thread_not_found");
         };
         if let Some(card) = ask
-            && line.ask.as_ref().map(|waiting| waiting.item) != Some(card)
+            && line.waiting_ask(card).is_none()
         {
             return Err("desk_ask_not_waiting");
         }
-        let folded = line.ask.as_ref().is_some_and(|own| line.folds(own.item));
         let files = match again {
             Some(again) if files.is_empty() => body.conversation.attachments_of(again),
             _ => files,
@@ -2196,14 +2274,24 @@ impl Runtime {
         // question only when it is words, so an agent's command still runs
         // as one (B18), and never one the operator folded, which they put
         // away rather than answer: that message goes as it is.
-        let answers = prompt.is_none()
-            && (ask.is_some() || (kind == hide_desk::commands::Kind::Message && !folded));
-        let left_out = !answers && kind == hide_desk::commands::Kind::LeftOut;
+        // Words typed in a main box may be about anything the bot does, so
+        // only its bot can tell whether they answer what stands over the
+        // box, and which (`desk_with_checks`).
+        let answered = match ask {
+            _ if prompt.is_some() => None,
+            Some(card) => Some(card),
+            None if kind != hide_desk::commands::Kind::Message => None,
+            None => match self.desk.threads.line(thread) {
+                Some(line) if !line.is_conversation() => line.open_ask().map(|own| own.item),
+                _ => None,
+            },
+        };
+        let left_out = answered.is_none() && kind == hide_desk::commands::Kind::LeftOut;
         // In the room, a command its agent listed that starts the session
         // over never goes: the room starts over with `새 주제로 시작`, which
         // carry and the summary read (mission-163, G5). Anywhere else it goes
         // as any command does.
-        let restart = !answers && self.desk_room_restart(thread, agent, text);
+        let restart = answered.is_none() && self.desk_room_restart(thread, agent, text);
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
@@ -2294,30 +2382,32 @@ impl Runtime {
         // An automation's call answered with one of its own two answers is
         // Hide's to act on: the answer stands in the conversation and no
         // agent wakes (round-3 불러 주기).
-        let call = answers
-            .then(|| self.desk_call_answer(thread, text))
-            .flatten();
+        let call = answered.and_then(|card| self.desk_call_answer(thread, card, text));
         // A question another bot asked here goes back to it, answered (PRD
         // bot-to-bot-talk 4): its guest, or the room's bot that called.
-        let asker = answers
-            .then(|| self.desk.threads.line(thread)?.ask.as_ref()?.by.clone())
-            .flatten()
+        let asker = answered
+            .and_then(|card| {
+                self.desk
+                    .threads
+                    .line(thread)?
+                    .waiting_ask(card)?
+                    .by
+                    .clone()
+            })
             .filter(|by| {
                 self.desk.bots.live(Some(by)).is_ok()
                     || crate::desk::thread_store::away::is_away(by)
             });
-        let to_agent = if answers {
+        let to_agent = answered.and_then(|card| {
             self.desk_answer_ask(
                 thread,
                 text,
                 id,
-                (way, ask.is_some()),
+                (card, way, ask.is_some()),
                 surface,
                 author.clone(),
             )
-        } else {
-            None
-        };
+        });
         if let Some((automation, again)) = call {
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return Err("thread_not_found");
@@ -2382,6 +2472,7 @@ impl Runtime {
             spoken,
             call: called,
             placed: placed.is_some(),
+            handing: false,
         });
         self.desk.threads.changed(thread);
         self.desk_fetch_adapter(thread, agent);
@@ -2524,11 +2615,11 @@ impl Runtime {
     }
 
     /// The message of the turn under way in `seat`, which the agent never
-    /// took (its sign-in), goes back first in its thread's line and out of
-    /// the conversation, words, chips and files together, so nothing is
-    /// lost to a refused start and nothing comes back to the composer; it
-    /// may make the line one past its cap, since the cap only refuses what
-    /// the operator sends.
+    /// took (its sign-in), and those the turn was given while it ran go back
+    /// first in their thread's line and out of the conversation, words, chips
+    /// and files together, so nothing is lost to a refused start and nothing
+    /// comes back to the composer; they may make the line longer than its
+    /// cap, since the cap only refuses what the operator sends.
     fn desk_requeue_untaken(&mut self, seat: usize) {
         // Words ■ handed a box are the person's to send again: in the line
         // too, they would go twice.
@@ -2541,67 +2632,78 @@ impl Runtime {
         {
             return;
         }
-        let Some((thread, message, order, to_agent, hotkey)) = self
+        let Some(turn) = self
             .desk
             .seats
             .get(seat)
             .and_then(|seat| seat.turn.as_ref())
-            .and_then(|turn| {
-                Some((
-                    turn.thread,
-                    turn.message?,
-                    turn.order,
-                    turn.to_agent.clone(),
-                    turn.hotkey.clone(),
-                ))
-            })
         else {
             return;
         };
+        let thread = turn.thread;
+        let began = turn.message.map(|message| {
+            (
+                message,
+                turn.order,
+                turn.to_agent.clone(),
+                turn.hotkey.clone(),
+            )
+        });
+        let messages: Vec<_> = began
+            .into_iter()
+            .chain(
+                turn.delivered
+                    .iter()
+                    .map(|one| (one.message, None, one.to_agent.clone(), None)),
+            )
+            .collect();
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
         // A message that went ahead of its stopped line goes back marked so.
         let once = line.paused;
-        let Some(DeskItem::User {
-            text,
-            at_ms,
-            mentions,
-            attachments,
-            author,
-            intent,
-            spoken,
-            ..
-        }) = body
-            .conversation
-            .items
-            .iter()
-            .find(|item| item.id() == message)
-            .cloned()
-        else {
-            return;
-        };
-        // It goes back with its number, as it came.
-        body.conversation.remove(message);
-        body.queued.insert(
-            0,
-            DeskQueuedMessage {
-                id: message,
+        for (message, order, to_agent, hotkey) in messages.into_iter().rev() {
+            let Some(DeskItem::User {
                 text,
                 at_ms,
                 mentions,
                 attachments,
-                once,
-                to_agent,
                 author,
                 intent,
-                hotkey,
-                turn: order,
                 spoken,
-                call: None,
-                placed: false,
-            },
-        );
+                ..
+            }) = body
+                .conversation
+                .items
+                .iter()
+                .find(|item| item.id() == message)
+                .cloned()
+            else {
+                continue;
+            };
+            // It goes back with its number, as it came.
+            body.conversation.remove(message);
+            body.queued.insert(
+                0,
+                DeskQueuedMessage {
+                    id: message,
+                    text,
+                    at_ms,
+                    mentions,
+                    attachments,
+                    once,
+                    to_agent,
+                    author,
+                    intent,
+                    hotkey,
+                    turn: order,
+                    spoken,
+                    call: None,
+                    placed: false,
+                    handing: false,
+                },
+            );
+        }
     }
 
     /// The files Hide Bot still has to hand its agent: every thread's
@@ -2614,7 +2716,13 @@ impl Runtime {
             .seats
             .iter()
             .filter_map(|(_, seat)| seat.turn.as_ref())
-            .filter_map(|turn| Some((turn.thread, turn.message?)))
+            .flat_map(|turn| {
+                let delivered = turn.delivered.iter().map(|one| one.message);
+                turn.message
+                    .into_iter()
+                    .chain(delivered)
+                    .map(|message| (turn.thread, message))
+            })
             .collect();
         let turn_files = turns.iter().filter_map(|(thread, message)| {
             self.desk
@@ -2689,6 +2797,8 @@ impl Runtime {
             return false;
         };
         message.once = true;
+        // The operator sends it again knowing it may have gone.
+        message.handing = false;
         if line.held() {
             line.stopped = None;
         }
@@ -2698,11 +2808,15 @@ impl Runtime {
 
     /// `▶ 이어 보내기`: the thread's stopped line waits again (B15).
     fn desk_queued_resume(&mut self, thread: u64) -> bool {
-        let Some(line) = self.desk.threads.line_mut(thread) else {
+        let going = self.desk_handing(thread);
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return false;
         };
         let resumed = std::mem::take(&mut line.paused);
         if resumed {
+            for message in body.queued.iter_mut().filter(|one| Some(one.id) != going) {
+                message.handing = false;
+            }
             self.desk.threads.changed(thread);
         }
         resumed
@@ -2712,6 +2826,7 @@ impl Runtime {
     /// `되돌리기` brings them back for `input_queue::UNDO_MS` (PRD desk-queue
     /// B17).
     fn desk_queued_clear(&mut self, thread: u64) -> bool {
+        let going = self.desk_handing(thread);
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return false;
         };
@@ -2719,8 +2834,12 @@ impl Runtime {
             return false;
         }
         let until = crate::links::now_ms() + crate::input_queue::UNDO_MS;
-        let messages = std::mem::take(&mut body.queued);
-        line.paused = false;
+        let (kept, messages): (Vec<_>, Vec<_>) = std::mem::take(&mut body.queued)
+            .into_iter()
+            .partition(|message| Some(message.id) == going);
+        // One on its way when ■ was pressed still waits as stopped.
+        line.paused = !kept.is_empty();
+        body.queued = kept;
         self.desk.cleared.insert(
             thread,
             DeskCleared {
@@ -2767,9 +2886,14 @@ impl Runtime {
     /// stay in Desk's folder as a refused send's do, whose cap lets the
     /// oldest go (`hided/src/attachments.rs`, `keep_newest`).
     fn desk_queued_remove(&mut self, thread: u64, id: u64) -> bool {
+        let going = self.desk_handing(thread);
         let Some(body) = self.desk.threads.body_mut(thread) else {
             return false;
         };
+        // One on its way to the running turn may be the agent's already.
+        if going == Some(id) {
+            return false;
+        }
         let before = body.queued.len();
         body.queued.retain(|message| message.id != id);
         let removed = body.queued.len() != before;
@@ -2804,18 +2928,7 @@ impl Runtime {
             .unwrap_or_default();
         let files: Vec<String> = attachments.iter().map(|file| file.path.clone()).collect();
         let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), &sent);
-        // A command is the prompt's first words, so its files follow it.
-        let sent = match (kind, files.is_empty()) {
-            (_, true) => sent,
-            (hide_desk::commands::Kind::Command, false) => {
-                let quoted: Vec<String> = files.iter().map(|path| format!("\"{path}\"")).collect();
-                format!("{sent} {}", quoted.join(" "))
-            }
-            (_, false) => {
-                let quoted: String = files.iter().map(|path| format!("\"{path}\" ")).collect();
-                format!("{quoted}{sent}")
-            }
-        };
+        let sent = sent_with_files(kind, sent, &files);
         let node = self.own_node();
         // The agent the operator chose for the thread (mission-163 switch)
         // opens in its own profile, model and effort.
@@ -2875,6 +2988,11 @@ impl Runtime {
         let sent = if place == hide_desk::Place::Conversation
             && kind == hide_desk::commands::Kind::Message
         {
+            let said = message
+                .as_ref()
+                .filter(|one| checks::takes_checks(&one.author, one.to_agent.as_deref()))
+                .map(|message| message.id);
+            let sent = self.desk_with_checks(thread, sent, said);
             self.desk_with_changes(thread, sent, open || opening.resume.is_some())
         } else {
             sent
@@ -2979,6 +3097,7 @@ impl Runtime {
             stopped_first: false,
             prompted: false,
             stopping: false,
+            delivered: Vec::new(),
             own: false,
             talking,
             called: Vec::new(),
@@ -3092,6 +3211,7 @@ impl Runtime {
             stopped_first: false,
             prompted: false,
             stopping: false,
+            delivered: Vec::new(),
             own: true,
             talking: None,
             called: Vec::new(),
@@ -3133,16 +3253,18 @@ impl Runtime {
         let seat = self.desk.seats.of(thread)?;
         let held = self.desk.seats.get_mut(seat)?;
         let turn = held.turn.as_mut()?;
-        // Nothing done but thinking, and not stopped so by an earlier ■.
-        let idle = !turn.stopped_first
-            && turn.answer.written() == 0
-            && !turn.acted()
-            && held.approvals.is_empty();
-        let message = turn.message.filter(|_| idle);
-        if message.is_some() {
-            turn.stopped_first = true;
-        }
+        // A second ■ before the turn ends gives nothing more.
+        let untouched = if turn.stopping {
+            Vec::new()
+        } else {
+            turn.untouched()
+        };
+        turn.stopped_first |= turn.message.is_some_and(|one| untouched.contains(&one));
         turn.stopping = true;
+        // A stopped turn reads nothing more, whatever the agent answers.
+        if let Some(handing) = &mut held.handing {
+            handing.stopped = true;
+        }
         // The operator stopped the turn: a plain refusal it ended on is
         // not told, since the agent is not to go on.
         if held
@@ -3175,9 +3297,9 @@ impl Runtime {
         }
         self.desk.threads.changed(thread);
         Some(
-            message
-                .filter(|_| gives)
-                .and_then(|message| self.desk_give_back(seat, thread, message))
+            gives
+                .then(|| self.desk_give_back(seat, thread, untouched))
+                .flatten()
                 .unwrap_or_default(),
         )
     }
@@ -4151,10 +4273,10 @@ impl Runtime {
             && turn.kind == hide_desk::commands::Kind::Message
             && (state == DeskReplyState::Done || turn.answer.written() > 0 || turn.acted())
             && let Some(line) = self.desk.threads.line_mut(thread)
-            && line.taken_back == session
+            && line.took_back.as_ref().map(|took| &took.session) == session.as_ref()
         {
             // The agent took this turn's prompt, and the word with it.
-            line.taken_back = None;
+            line.took_back = None;
         }
         let talked = talk::Talked {
             talking: turn.talking.take(),
@@ -4216,9 +4338,9 @@ impl Runtime {
             } else {
                 Vec::new()
             };
-            // The runs' results it took, which it told.
-            let automation_threads = if state == DeskReplyState::Done && !turn.cut {
-                self.desk_told_automation_threads(thread, &turn.read.results)
+            // The threads' results it took, which it told.
+            let told_threads = if state == DeskReplyState::Done && !turn.cut {
+                self.desk_told_threads(thread, &turn.read.results)
             } else {
                 Vec::new()
             };
@@ -4245,6 +4367,15 @@ impl Runtime {
                 ended.reply = Some(id);
             }
             let relay = answered.then_some((id, questions));
+            // Its question is the card it put up, which the operator may put
+            // away; Hide AI's read of the words beside it asks nothing more.
+            let carded = body
+                .conversation
+                .items
+                .iter()
+                .rev()
+                .take_while(|item| !matches!(item, DeskItem::Reply { .. }))
+                .any(|item| matches!(item, DeskItem::Ask { .. }));
             let mentions = session_chips(&turn.answer);
             let missions = mission_mentions(&turn.answer);
             let automations = automation_mentions(&turn.answer);
@@ -4275,10 +4406,11 @@ impl Runtime {
                 automations,
                 files: turn.files,
                 automation_drafts: turn.drafts,
-                automation_threads,
+                told_threads,
                 changed_automations,
                 bot: None,
             });
+            self.desk_label_carded(thread, id, carded, turn.started_at_ms);
             self.desk_given_back_reply(thread, turn.tag, id);
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its
@@ -4523,11 +4655,13 @@ impl Runtime {
                 session_id,
                 resume_failed,
                 choices,
+                steers,
                 grant,
             } => {
                 let Some(held) = self.desk.seats.get_mut(seat) else {
                     return false;
                 };
+                held.steers = steers;
                 if held.opening == Some(tag) {
                     held.opening = None;
                 }
@@ -4833,6 +4967,13 @@ impl Runtime {
             }
             SeatReport::OwnTurn { tag, adapter, .. } => {
                 if !self.desk_own_turn(seat, tag, adapter) {
+                    return false;
+                }
+            }
+            SeatReport::Handed {
+                message, steered, ..
+            } => {
+                if !self.desk_handed(seat, message, steered) {
                     return false;
                 }
             }
@@ -5204,8 +5345,11 @@ impl Runtime {
                         detail: detail.clone(),
                         open: false,
                     };
-                    // The thread in the seat stops until `다시 시작` (D-11).
-                    if let Some(thread) = thread {
+                    // The thread in the seat stops until `다시 시작` (D-11),
+                    // unless a turn started since runs in the next process:
+                    // a thread at work is not one that waits for a press.
+                    let goes_on = held.turn.is_some();
+                    if let Some(thread) = thread.filter(|_| !goes_on) {
                         let agent = self.desk.threads.line(thread).and_then(|line| line.agent);
                         if let Some(line) = self.desk.threads.line_mut(thread) {
                             line.stopped = Some(ThreadStopped::Process);
@@ -5959,6 +6103,7 @@ impl Runtime {
             session_id: session.to_owned(),
             resume_failed: failed,
             choices: Choices::default(),
+            steers: false,
             grant: TEST_DESK_GRANT,
         });
     }
@@ -6050,6 +6195,7 @@ impl Runtime {
             stopped_first: false,
             prompted: false,
             stopping: false,
+            delivered: Vec::new(),
             own: false,
             talking: None,
             called: Vec::new(),
@@ -6858,6 +7004,7 @@ mod tests {
                 session_id: format!("{}-session", adapter.as_str()),
                 resume_failed: false,
                 choices: Choices::default(),
+                steers: false,
                 grant,
             },
         ));
@@ -9753,10 +9900,11 @@ mod tests {
         page(runtime)
             .queued
             .iter()
-            .map(|message| {
+            .map(|waiting| {
                 (
-                    message.text.clone(),
-                    message
+                    waiting.message.text.clone(),
+                    waiting
+                        .message
                         .attachments
                         .iter()
                         .map(|file| file.path.clone())
@@ -9932,7 +10080,7 @@ mod tests {
         page(runtime)
             .queued
             .iter()
-            .map(|message| (message.id, message.text.clone()))
+            .map(|waiting| (waiting.message.id, waiting.message.text.clone()))
             .collect()
     }
 
@@ -10101,6 +10249,7 @@ mod tests {
                 spoken: false,
                 call: None,
                 placed: false,
+                handing: false,
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {
@@ -11567,6 +11716,7 @@ mod tests {
             session_id: "told-session".into(),
             resume_failed: false,
             choices: Choices::default(),
+            steers: false,
             grant: 9_000,
         });
         finished(&mut runtime, next.tag);

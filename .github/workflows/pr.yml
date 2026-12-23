@@ -187,9 +187,9 @@ jobs:
       # head, where the script suite and the structural checks already passed.
       body-only: ${{ steps.plan.outputs.body-only }}
       # Whether the Rust lane checks every crate's license and the advisory
-      # database: `true` for a pull request that changes the lockfile or what
-      # the check is held to, and for the nightly (`scripts/ci-plan.py`,
-      # DENY_PATHS).
+      # database, and `checks` the npm packages that ship: `true` for a pull
+      # request that changes a lockfile or what the check is held to, and for
+      # the nightly (`scripts/ci-plan.py`, DENY_PATHS).
       deny: ${{ steps.plan.outputs.deny }}
       # Where `vt`, `omp SDK contract` and `compile (macos)` run their macOS
       # job: the repository variable HIDE_MACOS_CI_RUNNER, a JSON `runs-on`
@@ -395,6 +395,12 @@ jobs:
         # The app bundle assembler: its digest and content-policy checks.
         if: ${{ !cancelled() && matrix.part == 'static and desktop' && steps.install.outcome == 'success' }}
         run: bash scripts/verify-web.sh mobile test
+      - name: Check the npm packages that ship for high advisories
+        # Beside the Rust lane's cargo-deny and planned with it: for a changed
+        # lockfile, and nightly, whose failure is filed as an issue.
+        if: ${{ !cancelled() && matrix.part == 'static and desktop' && steps.install.outcome == 'success' && needs.plan.outputs.deny == 'true' }}
+        timeout-minutes: 5
+        run: python3 scripts/audit-shipped-packages.py
 
   # The Android app host (`mobile/android`, docs/BUILD.md, The Android app): its JVM unit
   # tests and a debug build on the runner's own Android SDK. Its instrumented tests need an

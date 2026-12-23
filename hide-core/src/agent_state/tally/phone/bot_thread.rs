@@ -211,6 +211,14 @@ pub struct PhoneQueued {
     /// Spoken in talk mode, as its post will be (`PhoneItem::User::spoken`).
     #[serde(skip_serializing_if = "is_false")]
     pub spoken: bool,
+    /// `지금 전달` gives it to the turn that runs, the desktop page's own
+    /// (`DeskWaitingMessage`), as the two below.
+    #[serde(skip_serializing_if = "is_false")]
+    pub deliverable: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub delivering: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -285,11 +293,11 @@ pub enum PhoneItem {
         /// registers as the desktop does; none from a Mac before them.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         automation_drafts: Vec<crate::automations::DraftCard>,
-        /// The bot automations' threads whose results it tells (round-3
-        /// decision 13), each drawn as its thread line; none from a Mac
-        /// before them, and a phone before them reads past it.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        automation_threads: Vec<u64>,
+        /// The threads whose results it tells
+        /// (`DeskItem::Reply::told_threads`), whose names head it; none
+        /// from a Mac before them, and a phone before them reads past it.
+        #[serde(rename = "automation_threads", skip_serializing_if = "Vec::is_empty")]
+        told_threads: Vec<u64>,
         /// The bot automations its agent changed in its turn (round-3 정한
         /// 것 3), whose cards stand under it; none from a Mac before them.
         #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -536,6 +544,12 @@ struct QueuedIn {
     mentions: Vec<DeskMention>,
     #[serde(default)]
     spoken: bool,
+    #[serde(default)]
+    deliverable: bool,
+    #[serde(default)]
+    delivering: bool,
+    #[serde(default)]
+    failure: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -597,8 +611,8 @@ enum ItemIn {
         automations: Vec<DeskAutomationMention>,
         #[serde(default)]
         automation_drafts: Vec<crate::automations::DraftCard>,
-        #[serde(default)]
-        automation_threads: Vec<u64>,
+        #[serde(default, rename = "automation_threads")]
+        told_threads: Vec<u64>,
         #[serde(default)]
         changed_automations: Vec<String>,
         #[serde(default)]
@@ -789,6 +803,9 @@ impl PhoneThreadPage {
                     connection: queued.author.connection_name().map(str::to_owned),
                     text: plain_mentions(&queued.text, &queued.mentions),
                     spoken: queued.spoken,
+                    deliverable: queued.deliverable,
+                    delivering: queued.delivering,
+                    failure: queued.failure.clone(),
                 })
                 .collect(),
             queued_cut: 0,
@@ -870,17 +887,17 @@ impl PhoneThreadPage {
         // for this frame is still available on the list.
         let mut left = LIST_BUDGET.saturating_sub(wire_len(&page) + 40);
         // A row comes with the message it starts from, or with a reply
-        // kept here that names it as a run's thread (round-3 decision 13).
+        // kept here that tells its result.
         for row in rows {
             let started_here = row.origin.is_some_and(|origin| {
                 page.items.iter().any(|item| {
                     matches!(item, PhoneItem::User { id, .. } | PhoneItem::Reply { id, .. } if *id == origin.item)
                 })
             });
-            let named_here = page.items.iter().any(|item| {
-                matches!(item, PhoneItem::Reply { automation_threads, .. } if automation_threads.contains(&row.number))
+            let told_here = page.items.iter().any(|item| {
+                matches!(item, PhoneItem::Reply { told_threads, .. } if told_threads.contains(&row.number))
             });
-            if !started_here && !named_here {
+            if !started_here && !told_here {
                 continue;
             }
             let row = PhoneThreadRow::of(&row);
@@ -1132,7 +1149,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             missions,
             automations,
             automation_drafts,
-            automation_threads,
+            told_threads,
             changed_automations,
             lines,
             lines_cut,
@@ -1176,7 +1193,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 missions,
                 automations,
                 automation_drafts,
-                automation_threads,
+                told_threads,
                 changed_automations,
                 progress,
                 progress_cut: false,

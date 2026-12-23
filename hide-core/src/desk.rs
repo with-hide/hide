@@ -1994,16 +1994,16 @@ pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
     use hide_kit::layout;
     let store = DeskStore::new(layout::desk_store(state_dir));
     let read = store.read();
-    let lost = read.is_none();
+    let unread = read.is_none();
     let mut stored = read.unwrap_or_default();
     let bots_path = layout::desk_bots_store(state_dir);
-    let mut bots_restored = bots::restore(&bots_path, &stored);
-    if lost && bots_restored.unreadable.is_none() {
-        // The copy of the default bot's agent went with `desk.json`, which
-        // is no older Hide's change to it (`Runtime::desk_bot_copy_matched`):
-        // the bot keeps its agent, and the copy is written again.
-        bots_restored.list.copy = Some(bots::DefaultCopy::default());
-        bots_restored.changed = true;
+    let bots_restored = bots::restore(&bots_path, &stored);
+    if unread && let Some(copy) = &bots_restored.list.copy {
+        // `desk.json` holds a copy of the default bot's agent. Unread or
+        // gone, it is no older Hide's change to it
+        // (`Runtime::desk_bot_copy_matched`): it counts as what this build
+        // last wrote there.
+        stored.settings.default_agent = copy.copied;
     }
     // Hide Bot's threads, and the move of an older Desk's one conversation
     // into thread 1 (D-17).
@@ -2067,10 +2067,11 @@ impl DeskStore {
     }
 
     /// The last run's Desk, read before the runtime lock is taken. A file
-    /// that cannot be read is kept, says why in the log and is none.
+    /// that cannot be read is kept, says why in the log and is none, as one
+    /// that is not there is.
     fn read(&self) -> Option<Stored> {
         match read_or_set_aside(&self.path, READ_CAP, decode) {
-            Ok(stored) => Some(stored.unwrap_or_default()),
+            Ok(stored) => stored,
             Err(unread) => {
                 crate::diagnostic!(serde_json::json!({
                     "component": "desk",
@@ -3377,7 +3378,7 @@ mod tests {
             automations: Vec::new(),
             files: Vec::new(),
             automation_drafts: Vec::new(),
-            automation_threads: Vec::new(),
+            told_threads: Vec::new(),
             changed_automations: Vec::new(),
             bot: None,
         }
@@ -3636,7 +3637,7 @@ mod tests {
             automations: Vec::new(),
             files: Vec::new(),
             automation_drafts: Vec::new(),
-            automation_threads: Vec::new(),
+            told_threads: Vec::new(),
             changed_automations: Vec::new(),
             bot: None,
         });
@@ -3680,7 +3681,7 @@ mod tests {
             automations: Vec::new(),
             files: Vec::new(),
             automation_drafts: Vec::new(),
-            automation_threads: Vec::new(),
+            told_threads: Vec::new(),
             changed_automations: Vec::new(),
             bot: None,
         });
@@ -3724,7 +3725,7 @@ mod tests {
             automations: Vec::new(),
             files: Vec::new(),
             automation_drafts: Vec::new(),
-            automation_threads: Vec::new(),
+            told_threads: Vec::new(),
             changed_automations: Vec::new(),
             bot: None,
         });
@@ -4563,6 +4564,7 @@ mod restart_tests {
             spoken: false,
             call: None,
             placed: false,
+            handing: false,
         };
         let mut stored = Stored::default();
         stored
@@ -4603,6 +4605,7 @@ mod restart_tests {
             spoken: false,
             call: None,
             placed: false,
+            handing: false,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4619,6 +4622,7 @@ mod restart_tests {
             spoken: false,
             call: None,
             placed: false,
+            handing: false,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

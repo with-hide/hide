@@ -3535,6 +3535,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: `desk_queued_${action}`, payload: id === undefined ? { thread } : { thread, id } });
     },
 
+    /**
+     * `지금 전달` on waiting message `id`, or ↵ in the empty box for the first one (with-hide/hide issue 4185): the running turn
+     * reads it without ending. Refused (the turn ended meanwhile), it waits as it did and goes in its turn.
+     */
+    deskDeliver(thread: number, id: number) {
+      void callDeskThreads({ deliver: { thread, id } }).then((answer) => {
+        if (!answer.ok) useShellStore.getState().noteDiagnostic(`desk deliver: ${answer.code}`);
+      });
+    },
+
     /** `새 주제로 시작` in bot `bot`'s room (mission-163): the core places the divider now, or once the turn under way ends. */
     deskNewTopic(bot: string) {
       void callDeskThreads({ topic: { bot } }).then((answer) => {
@@ -3635,6 +3645,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     deskAskFold(id: string, status: "open" | "dismissed") {
       dispatch({ schema_version: 2, kind: "desk_ask_fold", payload: { id, status } });
+    },
+
+    /** `확인할 것` over bot `bot`'s main box folded to its head line or unfolded, kept per bot by the core. */
+    deskChecksFold(bot: string, folded: boolean) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { checks_fold: { bot, folded } } });
     },
 
     /** One of the agent's own options on an approval card (D-92), by its id, or null for `거절…` on a card that offers no rejecting option; a refusal's line goes to Desk with it, a blank one is a plain refusal. */

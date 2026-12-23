@@ -417,7 +417,7 @@ const HELD_LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_millis
 
 /// Runs `rename`, which gives `to` another file, and runs it again while
 /// Windows refuses it because another program (an antivirus, a search
-/// indexer, a backup) holds `to` or the file taking its name open without
+/// indexer, a backup) holds `to` or what takes its name open without
 /// delete sharing, within [`HELD_TRIES`] and [`HELD_WAIT`], pausing 1 ms and
 /// then twice as long each time, up to [`HELD_LONGEST_PAUSE`]. A reader that
 /// opened the file with `std::fs::File::open` shares delete and never causes
@@ -653,7 +653,8 @@ fn sync_path_parent(folder: &Path) {
 /// that cannot is `ErrorKind::Unsupported`, and nothing changed.
 ///
 /// On Windows the swap is a replace followed by a rename and is not one step;
-/// see [`EXCHANGE_IS_ATOMIC`].
+/// see [`EXCHANGE_IS_ATOMIC`]. Each waits a moment for a file another program
+/// holds, as every rename here does.
 pub fn exchange(dir: &impl Handle, left: &OsStr, right: &OsStr) -> io::Result<()> {
     sys::exchange(dir, left, right)
 }
@@ -1000,13 +1001,9 @@ mod sys {
     pub(super) fn exchange(dir: &impl Handle, left: &OsStr, right: &OsStr) -> io::Result<()> {
         let folder = path_of(dir)?;
         let parked = folder.join(crate::fs::temporary_name(right, "hide-swap"));
-        replace_file_w(&folder.join(right), &folder.join(left), Some(&parked))?;
-        let (from, to) = (wide(&parked)?, wide(&folder.join(left))?);
-        // SAFETY: both names are NUL-terminated and outlive the call.
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+        let (left, right) = (folder.join(left), folder.join(right));
+        super::while_held(&right, || replace_file_w(&right, &left, Some(&parked)))?;
+        rename_no_replace_path(&parked, &left)
     }
 
     pub(super) fn rename_no_replace(
@@ -1019,13 +1016,15 @@ mod sys {
     }
 
     pub(super) fn rename_no_replace_path(from: &Path, to: &Path) -> io::Result<()> {
-        let (from, to) = (wide(from)?, wide(to)?);
-        // SAFETY: both names are NUL-terminated and outlive the call; with no
-        // flags the call refuses an existing destination.
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+        let (from, wide_to) = (wide(from)?, wide(to)?);
+        super::while_held(to, || {
+            // SAFETY: both names are NUL-terminated and outlive the call; with
+            // no flags the call refuses an existing destination.
+            if unsafe { MoveFileExW(from.as_ptr(), wide_to.as_ptr(), 0) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        })
     }
 }
 
@@ -1200,7 +1199,6 @@ mod tests {
         fs::write(&path, b"old").unwrap();
         let _fault = os_faults::install(&[Point::ReplacementRefused]);
 
-        let started = std::time::Instant::now();
         let error = write_file_durable(&path, b"new", DurableAccess::Private).unwrap_err();
 
         match error {
@@ -1210,7 +1208,6 @@ mod tests {
             }
             other => panic!("expected failure before replacement: {other}"),
         }
-        assert!(started.elapsed() < HELD_WAIT * 2, "{:?}", started.elapsed());
         assert_eq!(fs::read(&path).unwrap(), b"old");
         assert_eq!(names(folder.path()), [OsString::from("ledger.json")]);
     }

@@ -213,7 +213,7 @@ impl StoreRead {
 
 /// A failure of this core's own letter store, which says nothing about the
 /// letter: the sending core keeps it and sends it again.
-pub(crate) fn passes(code: &str) -> bool {
+pub fn passes(code: &str) -> bool {
     matches!(
         code,
         "delivery_unavailable" | "ledger_unavailable" | "delivery_timeout"

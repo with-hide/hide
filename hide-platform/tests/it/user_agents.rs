@@ -948,8 +948,8 @@ fn what_an_agents_run_started_to_outlive_it_outlives_its_end_and_its_replacement
             );
         }
         // An agent forgotten while it runs keeps its run, and that run's
-        // end is like any other's: with its marker gone nothing starts it
-        // again, and what it started to outlive it goes on.
+        // end is like any other's: what it started to outlive it goes on.
+        #[cfg(target_os = "linux")]
         let started = runs().len();
         let (last_program, last) = *runs().last().unwrap();
         let last = pinned(last);
@@ -962,12 +962,22 @@ fn what_an_agents_run_started_to_outlive_it_outlives_its_end_and_its_replacement
             assert!(Instant::now() < deadline, "the run's program did not end");
             std::thread::sleep(Duration::from_millis(100)); // wait-ok: the killed run's program is gone
         }
-        #[allow(clippy::disallowed_methods)] // past either manager's ten-second restart
-        std::thread::sleep(Duration::from_secs(15)); // wait-ok: the manager's restart hold after the exit has passed, which neither manager shows as a state
-        assert_eq!(runs().len(), started, "started again with its marker gone");
-        assert!(runs_still(last), "ended with a forgotten agent's run");
+        // The unit asks for the marker before each run, so systemd starts
+        // nothing once it is gone. launchd hears of the removal after the
+        // fact and may start a run that ended right behind it once more,
+        // which such a run answers by looking at the marker itself
+        // (with-hide/hide#3284).
+        #[cfg(target_os = "linux")]
+        {
+            #[allow(clippy::disallowed_methods)] // past the manager's ten-second restart
+            std::thread::sleep(Duration::from_secs(15)); // wait-ok: the manager's restart hold after the exit has passed, which it does not show as a state
+            assert_eq!(runs().len(), started, "started again with its marker gone");
+        }
+        last
     }));
+    // Returns once the manager is done with the agent and its last run.
     let removal = agents.remove(&label, home, &stop);
+    let last_goes_on = outcome.as_ref().is_ok_and(|last| runs_still(*last));
     // A resident lives a minute by itself; end the ones still there now.
     for (_, resident) in runs() {
         let _ = hide_platform::process::kill_tree(resident);
@@ -976,6 +986,7 @@ fn what_an_agents_run_started_to_outlive_it_outlives_its_end_and_its_replacement
         std::panic::resume_unwind(panic);
     }
     removal.unwrap();
+    assert!(last_goes_on, "ended with a forgotten agent's run");
     assert!(!agents.is_installed(&label, home).unwrap());
 }
 

@@ -1981,6 +1981,9 @@ pub struct Runtime {
     /// Whether a window draws the snapshot (`ui_attached`); a core no daemon
     /// told otherwise is drawn.
     ui_attached: bool,
+    /// The saved state this start could not read was set aside, and no window
+    /// was told yet.
+    state_set_aside: bool,
     /// The View store's generation the rows' unseen Views were last laid
     /// against (`settle_unseen_views`).
     unseen_laid_generation: u64,
@@ -2190,8 +2193,11 @@ pub struct Runtime {
     /// project counter; equal generations reuse the cached answer indefinitely.
     github_generations: HashMap<String, u64>,
     worktree_project_generations: HashMap<String, u64>,
+    /// The last turn an agent ended in each checkout, by project path and
+    /// checkout path (`worktrees::WorktreeProjectRequest::turn_ends`).
+    worktree_turn_ends: HashMap<String, BTreeMap<String, u64>>,
     /// This machine's panes whose agent was working at the last scope
-    /// refresh: one that stops has its project's worktrees read again, since
+    /// refresh: one that stops has the checkout it is in read again, since
     /// Git's watch does not see an edit left unstaged (PRD
     /// project-panel-results D-21, B17).
     turn_working_panes: HashSet<String>,
@@ -2521,8 +2527,17 @@ impl Runtime {
                 "ui_state.missing",
                 "UI state was not found; safe defaults were loaded",
             )],
-            persistence::LoadDisposition::Unread(why) => vec![("ui_state.unread", why.as_str())],
+            persistence::LoadDisposition::Unread { message, .. } => {
+                vec![("ui_state.unread", message)]
+            }
         };
+        let state_set_aside = matches!(
+            disposition,
+            persistence::LoadDisposition::Unread {
+                set_aside: true,
+                ..
+            }
+        );
         for (kind, message) in diagnostics {
             crate::diagnostic!(serde_json::json!({
                 "component": "ui_state",
@@ -2911,6 +2926,7 @@ impl Runtime {
             restore_hint_pending: true,
             last_session_spaces: Vec::new(),
             ui_attached: true,
+            state_set_aside,
             unseen_laid_generation: 0,
             label_overlay: Default::default(),
             agents_in_background: Default::default(),
@@ -2986,6 +3002,7 @@ impl Runtime {
             disk_usage: Vec::new(),
             github_generations: HashMap::new(),
             worktree_project_generations: HashMap::new(),
+            worktree_turn_ends: HashMap::new(),
             turn_working_panes: HashSet::new(),
             ledger_spends: None,
             ledger_sessions: None,

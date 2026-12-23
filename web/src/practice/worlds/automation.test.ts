@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoGroups, bottomAsks, newestCards, replyCards } from "../../autoCard";
+import { autoGroups, newestCards, replyCards } from "../../autoCard";
 import { clientI18n } from "../../i18n/translator";
 import type { MessageKey } from "../../i18n/catalogs";
 import { startedByItem, toldThreads } from "../../talkLines";
@@ -7,7 +7,7 @@ import type { AutomationCall } from "../../automationCall";
 import type { AutomationOrigin, DeskItem, DeskThreadPage } from "../../snapshot";
 import "../chapters";
 import type { CoreEvent } from "../world";
-import { AUTOMATION, AUTOMATION_WORLD, CALL_ITEM, BOT, ITEM, MORNING, nextAt, TALK, THREAD, type AutomationModel } from "./automation";
+import { AUTOMATION, AUTOMATION_WORLD, CALL_ITEM, BOT, checks, ITEM, MORNING, nextAt, TALK, THREAD, type AutomationModel } from "./automation";
 
 const world = AUTOMATION_WORLD;
 const event = (kind: string, payload: Record<string, unknown> = {}): CoreEvent => ({ kind, payload });
@@ -43,11 +43,12 @@ function callMade(): AutomationModel {
 }
 
 describe("the bot automation practice (UI_BEHAVIOR, Practice window, flow 6)", () => {
-  it("opens on the bot telling both runs, each run's thread line under that answer", () => {
+  it("opens on the bot telling both runs, whose threads head that answer and have no line under it", () => {
     const model = world.initial();
     const talk = read(model, TALK);
     const rows = world.snapshot(model, Date.now()).hideBot!.threads.rows;
-    expect(startedByItem(rows, toldThreads(talk.items), TALK).get(ITEM.told)?.map((row) => row.number)).toEqual([THREAD.fare, THREAD.board]);
+    expect([...toldThreads(talk.items)]).toEqual([THREAD.fare, THREAD.board]);
+    expect([...startedByItem(rows, TALK)].map(([item, started]) => [item, started.map((row) => row.number)])).toEqual([[ITEM.fareMade, [THREAD.fare]]]);
     expect(read(model, THREAD.board).items).toMatchObject([{ author: { kind: "automation", id: AUTOMATION.board, run: { outcome: "found" } } }, { kind: "reply" }]);
   });
 
@@ -75,13 +76,16 @@ describe("the bot automation practice (UI_BEHAVIOR, Practice window, flow 6)", (
     expect(automations(model).find((one) => one.id === AUTOMATION.call)).toMatchObject({ notify: "call", schedule: { kind: "once", time: "09:00" } });
   });
 
-  it("rings the call at the conversation's foot when the morning comes, and 했어 ends it", () => {
+  it("rings the call over the box when the morning comes, and 했어 ends it", () => {
     expect(world.apply(registered(), event(MORNING))).toBeNull();
     const rang = world.apply(callMade(), event(MORNING))!;
-    expect(bottomAsks(automations(rang), BOT, clientI18n.t)).toMatchObject([{ kind: "call", automation: { id: AUTOMATION.call }, thread: THREAD.call, item: CALL_ITEM, choices: [words("callDone"), words("callAgain")] }]);
+    const own = { thread: TALK, what: { kind: "question", item: ITEM.question, writes: true } };
+    expect(checks(registered()), "the bot's own question").toMatchObject([own]);
+    const call = { thread: THREAD.call, automation: true, what: { kind: "question", item: CALL_ITEM, choices: [words("callDone"), words("callAgain")], writes: false } };
+    expect(checks(rang)).toMatchObject([call]);
     expect(answer(rang, THREAD.call, CALL_ITEM, words("callAgain")).model).toBeNull();
     const done = answer(rang, THREAD.call, CALL_ITEM, words("callDone")).model!;
-    expect(bottomAsks(automations(done), BOT, clientI18n.t)).toEqual([]);
+    expect(checks(done)).toEqual([]);
     const groups = autoGroups(automations(done));
     expect(groups.ended.map((one) => one.id).sort()).toEqual([AUTOMATION.board, AUTOMATION.call].sort());
     expect([...groups.say, ...groups.on, ...groups.off].map((one) => one.id).sort()).toEqual([AUTOMATION.daily, AUTOMATION.fare, AUTOMATION.wait].sort());

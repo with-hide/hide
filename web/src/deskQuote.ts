@@ -19,6 +19,8 @@ export type DeskQuote = {
    * goes to that thread rather than to the box's own conversation.
    */
   asks?: string;
+  /** The question's card, which the message names so that of several standing it answers this one; absent for a question that has none. */
+  card?: number;
 };
 
 /** A quote read back from a sent post: its head as the sender wrote it, the thread it names (null for its own), the item and its line. */
