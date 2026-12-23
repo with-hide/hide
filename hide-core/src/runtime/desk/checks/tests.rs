@@ -402,71 +402,102 @@ fn words_typed_in_the_main_box_answer_the_bots_own_question_only_when_it_says_so
     desk.end(&turn, TurnOutcome::Done);
 }
 
-/// Verify round 1, S2: a thread whose process ended under its message sends
-/// it again, ahead of what waited behind it; one that had answered goes on
-/// with what waits alone.
+/// How a turn was cut in [`a_cut_thread_stands_and_goes_again_by_one_rule`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cut {
+    /// Its agent answered with an error and runs on.
+    Failed,
+    /// Its process ended under it.
+    Died,
+    /// Its process ended after it had answered.
+    DiedAnswered,
+}
+
+/// Verify round 2, S3: a thread stands as stopped only while a message it
+/// left without an answer waits for a press. `다시 시도` sends that message,
+/// ahead of what waits behind it, and never one that went or waits already.
 #[test]
-fn a_retry_after_the_process_ended_sends_the_message_it_cut_first() {
-    for answered_before in [false, true] {
+fn a_cut_thread_stands_and_goes_again_by_one_rule() {
+    use super::super::seat::{EndCause, SeatOrder, TurnEnd};
+    const CUT: &str = "run the checks";
+    const WAITS: &str = "then the notes";
+    // How it was cut and whether a message waits; whether it stands, what
+    // goes by itself, and what goes after a press, in order.
+    type Row = (Cut, bool, bool, &'static [&'static str], &'static [&'static str]);
+    let rows: [Row; 5] = [
+        (Cut::Failed, false, true, &[], &[CUT]),
+        (Cut::Failed, true, false, &[WAITS], &[]),
+        (Cut::Died, false, true, &[], &[CUT]),
+        (Cut::Died, true, true, &[], &[CUT, WAITS]),
+        (Cut::DiedAnswered, false, true, &[], &[]),
+    ];
+    for (cut, waits, stands, alone, pressed) in rows {
+        let row = format!("{cut:?}, a message waits: {waits}");
         let mut desk = Desk::new();
-        let (turn, grant) = desk.thread("run the checks");
+        let (turn, grant) = desk.thread(CUT);
         let thread = turn.thread;
-        if answered_before {
-            desk.end(&turn, TurnOutcome::Done);
-        } else {
-            call(
-                &mut desk.runtime,
-                json!({"send": {"thread": thread, "text": "then the notes"}}),
-            )
-            .unwrap();
+        if waits {
+            let behind = json!({"send": {"thread": thread, "text": WAITS}});
+            call(&mut desk.runtime, behind).unwrap();
         }
-        let ended = SeatReport::Ended {
-            grant,
-            cause: super::super::seat::EndCause::Crashed,
-            detail: None,
-            turn: (!answered_before).then_some(super::super::seat::TurnEnd {
-                tag: turn.tag,
-                outcome: TurnOutcome::Ended,
-            }),
+        if cut == Cut::DiedAnswered {
+            desk.end(&turn, TurnOutcome::Done);
+        }
+        if cut == Cut::Failed {
+            desk.end(&turn, TurnOutcome::Failed(None));
+        } else {
+            let ended = SeatReport::Ended {
+                grant,
+                cause: EndCause::Crashed,
+                detail: None,
+                turn: (cut == Cut::Died).then_some(TurnEnd {
+                    tag: turn.tag,
+                    outcome: TurnOutcome::Ended,
+                }),
+            };
+            desk.report(&turn, ended);
+        }
+        // What goes now, each answered as it goes.
+        let went = |desk: &mut Desk| {
+            let mut went = Vec::new();
+            while let Some(send) = desk.received.try_iter().find_map(|order| match order {
+                Order::Seat(_, SeatOrder::Send(send)) if send.thread == thread => Some(send),
+                _ => None,
+            }) {
+                let seat = desk.runtime.desk.seats.of(thread).unwrap();
+                let held = desk.runtime.desk.seats.get(seat).unwrap();
+                if held.grant.is_none() || !held.host.open {
+                    opened_in(&mut desk.runtime, seat, send.adapter);
+                }
+                // A press while it works sends nothing a second time.
+                call(&mut desk.runtime, json!({"retry": {"thread": thread}})).unwrap();
+                desk.end(&send, TurnOutcome::Done);
+                went.push(if send.text.ends_with(CUT) { CUT } else { WAITS });
+            }
+            went
         };
-        desk.report(&turn, ended);
-        let [stop] = desk.checks() else {
-            panic!("{:?}", desk.checks());
-        };
-        assert_eq!(stop.what, DeskCheckKind::Stopped);
-        let since = stop.since_unix_ms;
-        if !answered_before {
-            // Put away, what waits still waits in the thread and can go.
-            let id = stop.id.clone();
-            for (status, stands) in [("dismissed", 0), ("open", 1)] {
-                assert!(event(
-                    &mut desk.runtime,
-                    "desk_ask_fold",
-                    json!({"id": id, "status": status}),
-                ));
-                assert_eq!(desk.checks().len(), stands);
-                let page = call(&mut desk.runtime, json!({"read": {"thread": thread}})).unwrap();
-                assert_eq!(page["queued"][0]["text"], "then the notes", "{page}");
+        let stop = desk.checks().first().map(|check| check.since_unix_ms);
+        assert_eq!(stop.is_some(), stands, "{row}: {:?}", desk.checks());
+        assert_eq!(went(&mut desk), alone, "{row}, not pressed");
+        if waits && stands {
+            // Put away, what waits still waits in the thread.
+            let id = desk.checks()[0].id.clone();
+            for (status, left) in [("dismissed", 0), ("open", 1)] {
+                let fold = json!({"id": id, "status": status});
+                assert!(event(&mut desk.runtime, "desk_ask_fold", fold));
+                assert_eq!(desk.checks().len(), left, "{row}");
+                let read = json!({"read": {"thread": thread}});
+                let page = call(&mut desk.runtime, read).unwrap();
+                assert_eq!(page["queued"][0]["text"], WAITS, "{row}");
             }
         }
-        let retry = json!({"retry": {"thread": thread, "since": since}});
-        call(&mut desk.runtime, retry).unwrap();
-        assert!(desk.checks().is_empty());
-        if answered_before {
-            assert!(
-                desk.received.try_iter().all(|order| !matches!(
-                    order,
-                    Order::Seat(_, super::super::seat::SeatOrder::Send(_))
-                )),
-                "nothing it answered goes again"
-            );
-            continue;
+        if let Some(since) = stop {
+            let retry = json!({"retry": {"thread": thread, "since": since}});
+            call(&mut desk.runtime, retry.clone()).unwrap();
+            call(&mut desk.runtime, retry).expect("pressed again it is taken");
+            assert!(desk.checks().is_empty(), "{row}: {:?}", desk.checks());
         }
-        let (again, _) = desk.next();
-        assert!(again.text.ends_with("run the checks"), "{}", again.text);
-        desk.end(&again, TurnOutcome::Done);
-        let (next, _) = desk.next();
-        assert!(next.text.ends_with("then the notes"), "{}", next.text);
+        assert_eq!(went(&mut desk), pressed, "{row}, pressed");
     }
 }
 
