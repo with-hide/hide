@@ -14,7 +14,7 @@ import { chooseKeys, keyLabel, keyName, MAX_KEYS, MODIFIERS, movedKey, OFFERED_K
 const ROWS = cn("flex flex-wrap", GAP);
 const inRows = (keys: readonly string[]) => Array.from({ length: Math.ceil(keys.length / ROW) }, (_, at) => keys.slice(at * ROW, (at + 1) * ROW));
 /** A key in the sheet, narrower than on the rows where the sheet's inset leaves a small phone less room. */
-const CELL = cn(KEY, "min-w-0 px-xxs");
+const CELL = cn(KEY, "min-w-[calc(var(--size-touch-target)-var(--spacing-xs))] px-xxs");
 const HEAD = "pt-lg pb-sm text-body text-muted-foreground";
 
 /** `chosen` is the key it was opened on and the one the moves are for; null closes it. */

@@ -83,7 +83,7 @@ test("a held Ctrl or Alt goes with the next key, tapped or typed, and a key made
   await onTerminal(browser, async ({ phone, typed }) => {
     const reply = phone.locator("[data-phone-reply]");
     await key(phone, "Ctrl").tap();
-    await expect(reply).toBeFocused();
+    await expect(phone.locator("[data-phone-held-key]")).toBeFocused();
     await phone.keyboard.type("r");
     await expect.poll(() => typed()).toBe("\x12");
     await expect(reply).toHaveValue("");
@@ -102,12 +102,73 @@ test("a held Ctrl or Alt goes with the next key, tapped or typed, and a key made
     await input.detach();
     await chooser.locator("[data-phone-make-key]").fill("o");
     await screenshot(phone, "mobile-keys-choose");
+    // On a narrow phone with larger text no key's word is cut and none is off the page.
+    for (const scale of [1.25, 1.625, 2.5]) {
+      await phone.setViewportSize({ width: 320, height: 852 });
+      await phone.evaluate((to) => document.documentElement.style.setProperty("--interface-scale", String(to)), scale);
+      const cut = await chooser.locator("[data-phone-chosen-key], [data-phone-offered-key], [data-phone-make-held], [data-phone-make-add]").evaluateAll((all) => all.filter((one) => {
+        const box = one.getBoundingClientRect();
+        return one.scrollWidth > one.clientWidth || box.width < 40 || box.left < 0 || box.right > 320;
+      }).map((one) => one.textContent));
+      expect(cut, `keys cut, too narrow or off the page, text ${scale}`).toEqual([]);
+    }
+    await phone.setViewportSize({ width: 393, height: 852 });
+    await phone.evaluate(() => document.documentElement.style.removeProperty("--interface-scale"));
     await chooser.locator("[data-phone-make-add]").tap();
     await phone.keyboard.press("Escape");
     await expect(chooser).toHaveCount(0);
     await key(phone, "Ctrl+O").tap();
     // Holding Ctrl-C pressed nothing.
     await expect.poll(() => typed()).toBe("\x12\x1b[1;3D\x0f");
+  });
+});
+
+/** The phone's Korean keyboard: a letter joins the syllable it is composing, and starts anew once that composition ended or the field was left. */
+async function koreanKeyboard(phone: Page): Promise<(letter: string) => Promise<void>> {
+  const joins: Record<string, string> = { "아ㅊ": "앛", "ㅊㅏ": "차" };
+  const ended = () => phone.evaluate(() => {
+    const page = window as Window & { compositionsEnded?: number };
+    if (page.compositionsEnded === undefined) {
+      page.compositionsEnded = 0;
+      for (const event of ["compositionend", "focusout"]) window.addEventListener(event, () => { page.compositionsEnded! += 1; }, true);
+    }
+    return page.compositionsEnded;
+  });
+  const input = await phone.context().newCDPSession(phone);
+  let composing = "";
+  let at = await ended();
+  return async (letter) => {
+    const now = await ended();
+    composing = now === at ? (joins[composing + letter] ?? composing + letter) : letter;
+    at = now;
+    await input.send("Input.imeSetComposition", { text: composing, selectionStart: composing.length, selectionEnd: composing.length });
+  };
+}
+
+test("a Korean letter typed with Ctrl held is the key alone, and joins neither the words before it nor the letter after it", async ({ browser }) => {
+  await onTerminal(browser, async ({ phone, typed }) => {
+    const reply = phone.locator("[data-phone-reply]");
+    const letter = await koreanKeyboard(phone);
+    await reply.tap();
+    await letter("아");
+    await key(phone, "Ctrl").tap();
+    await letter("ㅊ");
+    await expect.poll(() => typed()).toBe("\x03");
+    await expect(reply).toHaveValue("아");
+    await expect(reply).toBeFocused();
+    await letter("ㅏ");
+    await expect(reply).toHaveValue("아ㅏ");
+    await reply.fill("");
+    await key(phone, "Ctrl").tap();
+    await letter("ㅊ");
+    await expect.poll(() => typed()).toBe("\x03\x03");
+    await letter("ㅏ");
+    await expect(reply).toHaveValue("ㅏ");
+    // Enter goes with it too, and the words stay.
+    await key(phone, "Alt").tap();
+    await phone.keyboard.press("Enter");
+    await expect.poll(() => typed()).toBe("\x03\x03\x1b\n");
+    await expect(reply).toHaveValue("ㅏ");
   });
 });
 
