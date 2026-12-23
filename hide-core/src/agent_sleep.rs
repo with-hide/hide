@@ -352,6 +352,11 @@ pub struct SleepRecord {
     /// so any agent listed there is a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_seq: Option<u64>,
+    /// The end was asked and nobody could read whether it landed
+    /// ([`Self::end_unknown`]): the pane's next session says, and no wake
+    /// starts until then, since the agent may still run there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub end_unread: bool,
     /// The existing read-axis engine mark that scopes `ended_seq`.
     /// Older records have none and cannot identify a newly listed agent as
     /// the ended one on this engine.
@@ -441,6 +446,7 @@ impl SleepRecord {
             last_activity: agent.last_activity.clone(),
             state_change_seq: agent.state_change_seq,
             ended_seq: None,
+            end_unread: false,
             server_mark: agent.server_mark.clone(),
             completed: agent.completed,
             parent_pane_id: agent.spawned_from_pane_id.clone(),
@@ -460,13 +466,12 @@ impl SleepRecord {
 
     /// The end was asked and whether it landed cannot be read. The record
     /// stays, asleep, since the engine forgets an agent that ended and
-    /// nothing else would draw its row; with no sequence named as the ended
-    /// agent's, the first session that still lists an agent in the pane says
-    /// it is awake.
+    /// nothing else would draw its row; the first session that still lists
+    /// an agent in the pane says it runs on, and one that does not says it
+    /// ended ([`AgentSleepStore::settle_payload`]).
     pub fn end_unknown(&mut self) {
         self.phase = SleepPhase::Sleeping;
-        self.ended_seq = None;
-        self.pending_wake = None;
+        self.end_unread = true;
     }
 
     /// The digest of the sleeping agent's engine session, matching
@@ -598,6 +603,14 @@ pub enum Settled {
     Woke { pane_id: String, phase: SleepPhase },
     /// The pane is gone, and the record with it (B17).
     Closed { pane_id: String },
+    /// An end nobody could read did not land: the agent runs on.
+    RunsOn { pane_id: String },
+    /// An end nobody could read landed; `wake` is the one asked for since,
+    /// which starts now (B13).
+    Ended {
+        pane_id: String,
+        wake: Option<WakeMode>,
+    },
 }
 
 impl AgentSleepStore {
@@ -609,17 +622,15 @@ impl AgentSleepStore {
             record.after_load();
         }
         for record in self.records.values_mut() {
-            if record.phase == SleepPhase::Ending {
-                record.end_unknown();
-                continue;
-            }
-            if record.phase == SleepPhase::Waking {
-                record.phase = SleepPhase::Sleeping;
-            }
             record.pending_wake = None;
+            match record.phase {
+                SleepPhase::Ending => record.end_unknown(),
+                SleepPhase::Waking => record.phase = SleepPhase::Sleeping,
+                SleepPhase::Sleeping | SleepPhase::Failed => {}
+            }
             // An earlier build kept the end's sequence in place of the
             // turn's: it still names the ended agent.
-            if record.ended_seq.is_none() {
+            if record.ended_seq.is_none() && !record.end_unread {
                 record.ended_seq = record.state_change_seq;
             }
         }
@@ -686,18 +697,31 @@ impl AgentSleepStore {
                         .as_deref()
                         .is_some_and(|kind| !kind.trim().is_empty())
                     && !agent.start_unshown
-                    && (agent.state_change_seq != record.ended_seq
+                    && (record.end_unread
+                        || agent.state_change_seq != record.ended_seq
                         || crate::engine::tokens::server_mark(&agent.tokens)
                             .as_deref()
                             .or(connection_mark)
                             != record.server_mark.as_deref())
             });
             if new_agent {
-                settled.push(Settled::Woke {
-                    pane_id: pane_id.clone(),
-                    phase: record.phase,
+                settled.push(if record.end_unread {
+                    Settled::RunsOn {
+                        pane_id: pane_id.clone(),
+                    }
+                } else {
+                    Settled::Woke {
+                        pane_id: pane_id.clone(),
+                        phase: record.phase,
+                    }
                 });
                 return false;
+            }
+            if std::mem::take(&mut record.end_unread) {
+                settled.push(Settled::Ended {
+                    pane_id: pane_id.clone(),
+                    wake: record.pending_wake.take(),
+                });
             }
             true
         });
@@ -1763,26 +1787,40 @@ mod tests {
             ]
         );
 
-        // The end landed: no agent is listed, and the record draws the row.
+        // Hide is relaunched again before any session was read: still unknown.
+        let saved = serde_json::to_value(&store).unwrap();
+        let mut store: AgentSleepStore = serde_json::from_value(saved).unwrap();
+        store.after_load();
         let panes = ["w1:p1", "w1:p2"];
+        let listed = serde_json::json!([{"pane_id": "w1:p1", "agent": "claude",
+            "agent_status": "idle", "state_change_seq": 7,
+            "tokens": {"hide_server": "engine"}}]);
+
+        // It did not land: the same agent, at the same turn on the same
+        // engine (a device's, which did not restart), runs on.
+        let mut runs_on = store.clone();
+        assert_eq!(
+            runs_on.settle_payload(&mut payload(listed.clone(), &panes), SleepScope::Core, None),
+            [Settled::RunsOn {
+                pane_id: "w1:p1".into()
+            }]
+        );
+
+        // It landed: no agent is listed, and the record draws the row.
         let mut none = payload(serde_json::json!([]), &panes);
-        assert!(
-            store
-                .settle_payload(&mut none, SleepScope::Core, None)
-                .is_empty()
+        assert_eq!(
+            store.settle_payload(&mut none, SleepScope::Core, None),
+            [Settled::Ended {
+                pane_id: "w1:p1".into(),
+                wake: None,
+            }]
         );
         assert_eq!(none.agents.len(), 2);
 
-        // It did not: the same agent, at the same turn on the same engine (a
-        // device's, which did not restart), is awake.
-        let mut alive = payload(
-            serde_json::json!([{"pane_id": "w1:p1", "agent": "claude",
-                "agent_status": "idle", "state_change_seq": 7,
-                "tokens": {"hide_server": "engine"}}]),
-            &panes,
-        );
+        // An agent that shows only later, as a restarted engine lists one
+        // once its program shows, is awake too.
         assert_eq!(
-            store.settle_payload(&mut alive, SleepScope::Core, None),
+            store.settle_payload(&mut payload(listed, &panes), SleepScope::Core, None),
             [Settled::Woke {
                 pane_id: "w1:p1".into(),
                 phase: SleepPhase::Sleeping,

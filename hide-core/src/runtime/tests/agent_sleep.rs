@@ -4,6 +4,7 @@
 //! `ingest_agent_sleep_*` calls a worker makes.
 
 use super::*;
+use crate::agent_sleep::SleepPhase;
 use crate::agent_sleep_engine::EndError;
 
 const CHECKOUT: &str = "/private/tmp/hide-agent-sleep";
@@ -2380,6 +2381,57 @@ fn an_end_nobody_could_read_keeps_the_row_and_the_next_session_says_which() {
             assert!(row(&runtime).get("sleep").is_none(), "it runs on");
             assert!(gate.admit(SLEEPER).is_ok(), "and takes input");
         }
+    }
+}
+
+/// An end nobody could read rests the agent as a failed one does: found
+/// running on, it is not asked to quit again each minute, but in an hour.
+#[test]
+fn an_agent_that_runs_on_after_an_unread_end_is_left_alone_for_an_hour() {
+    const MINUTE: u64 = 60 * 1000;
+    let (mut runtime, _) = live_tab_order_runtime(CHECKOUT);
+    runtime.ingest_session(Ok(session(Some(4))));
+    let now = unix_milliseconds();
+    let stamps = &mut runtime.snapshot.ui_state.agent_sleep.stamps;
+    stamps.get_mut(SLEEPER).unwrap().changed_at_unix_ms = now - 13 * 60 * MINUTE;
+    let asked = |runtime: &Runtime| !runtime.snapshot.ui_state.agent_sleep.records.is_empty();
+    runtime.tick_agent_sleep(now);
+    assert!(asked(&runtime), "idle past the hours");
+    runtime.ingest_agent_sleep_end(SLEEPER, Err(EndError::Unread("link dropped".into())));
+    runtime.ingest_session(Ok(session(Some(4))));
+    assert!(!asked(&runtime), "it runs on");
+
+    runtime.tick_agent_sleep(now + 2 * MINUTE);
+    assert!(!asked(&runtime), "not a minute later");
+    runtime.tick_agent_sleep(now + 70 * MINUTE);
+    assert!(asked(&runtime), "after its hour");
+}
+
+/// A wake asked for while nobody knows whether the agent ended waits for the
+/// session that says: one that runs on is never given a second beside it, and
+/// one that ended wakes then.
+#[test]
+fn a_wake_after_an_unread_end_waits_for_the_session_that_says_which() {
+    for ended in [true, false] {
+        let (mut runtime, _) = live_tab_order_runtime(CHECKOUT);
+        runtime.ingest_session(Ok(session(Some(4))));
+        runtime.dispatch_json(&event(
+            "agent_sleep",
+            serde_json::json!({"pane_id": SLEEPER}),
+        ));
+        runtime.ingest_agent_sleep_end(SLEEPER, Err(EndError::Unread("link dropped".into())));
+        runtime.dispatch_json(&event(
+            "agent_wake",
+            serde_json::json!({"pane_id": SLEEPER}),
+        ));
+        let phase = |runtime: &Runtime| {
+            let records = &runtime.snapshot.ui_state.agent_sleep.records;
+            records.get(SLEEPER).map(|record| record.phase)
+        };
+        assert_eq!(phase(&runtime), Some(SleepPhase::Sleeping), "it waits");
+        runtime.ingest_session(Ok(session((!ended).then_some(4))));
+        let after = ended.then_some(SleepPhase::Waking);
+        assert_eq!(phase(&runtime), after, "ended: {ended}");
     }
 }
 
