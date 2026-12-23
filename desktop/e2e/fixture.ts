@@ -450,7 +450,6 @@ async function start(appDir: string, env: Record<string, string>, executablePath
     // retains this handle beyond test teardown if closing the app fails.
     const child = app.process();
     owner.candidates.add(child);
-    failOnPolicyRefusal(app.context());
     // Playwright's `close()` returns once the app's debugging pipe closes,
     // which can come before this process has exited: on Windows the process is
     // the cmd.exe Playwright starts the app under, which exits after it. A
@@ -469,6 +468,7 @@ async function start(appDir: string, env: Record<string, string>, executablePath
       await exitOf(child, CANDIDATE_EXIT_MS, "after app.close() returned");
     };
     focusReports.apps.push({ close: () => app.close(), child });
+    failOnPolicyRefusal(app.context());
     return app;
   } finally {
     owner.launching--;
