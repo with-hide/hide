@@ -901,9 +901,9 @@ impl Runtime {
         ) {
             return SleepStart::Skipped("reopen_pending");
         }
-        let Some(context) = self.sleep_target(pane_id) else {
+        if self.sleep_target(pane_id).is_none() {
             return SleepStart::Skipped("unreachable");
-        };
+        }
         let Some(agent) = self
             .sleep_agents(crate::address::pane_device(pane_id))
             .iter()
@@ -929,12 +929,11 @@ impl Runtime {
         record.launch = self.launch_choice_of(agent);
         record.profile = self.launch_profile_of(agent);
         record.cause = cause;
-        let kind = record.kind.clone();
         crate::diagnostic!(serde_json::json!({
             "component": "agent_sleep",
             "kind": "agent_sleep.ending",
             "pane_id": pane_id,
-            "provider": kind,
+            "provider": record.kind,
             "trigger": trigger,
         }));
         self.snapshot
@@ -945,14 +944,40 @@ impl Runtime {
         // Closed before the worker starts: from here no writer's input can
         // land behind the end, and the worker waits for those already writing.
         self.sync_terminal_intents();
-        if let Err(message) = agent_sleep_engine::spawn_end(context, pane_id.to_owned(), kind) {
-            return SleepStart::Begun {
-                changed: self.ingest_agent_sleep_end(pane_id, Err(EndError::Failed(message))),
-            };
-        }
+        // The end starts once this record is on disk (`ingest_sleep_saved`).
         self.persist_ui_state();
         // The pane is still awake and drawn so until the end lands (B8).
         SleepStart::Begun { changed: false }
+    }
+
+    /// The save of `saved` finished: the agents whose records it holds may
+    /// end now. The engine forgets an ended agent and saves its session
+    /// without it, in a file and on a thread of its own, so an agent ended
+    /// before its record was on disk was in neither file when the daemon died
+    /// in between, and its row was gone for good (with-hide/hide#4431). A
+    /// record the disk refused ends nothing: its agent is left awake.
+    pub(super) fn ingest_sleep_saved(
+        &mut self,
+        saved: &crate::agent_sleep::AgentSleepStore,
+        succeeded: bool,
+    ) -> bool {
+        let ends = self.snapshot.ui_state.agent_sleep.take_saved_ends(saved);
+        let mut changed = false;
+        for (pane_id, kind) in ends {
+            let started = if succeeded {
+                self.sleep_target(&pane_id)
+                    .ok_or_else(|| "the pane's machine is no longer reachable".to_owned())
+                    .and_then(|context| {
+                        agent_sleep_engine::spawn_end(context, pane_id.clone(), kind)
+                    })
+            } else {
+                Err("the sleep could not be saved, so the agent was not ended".to_owned())
+            };
+            if let Err(message) = started {
+                changed |= self.ingest_agent_sleep_end(&pane_id, Err(EndError::Failed(message)));
+            }
+        }
+        changed
     }
 
     /// Asks the session of `pane_id`'s machine again, so its rows are drawn
