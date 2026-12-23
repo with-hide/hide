@@ -8,8 +8,8 @@ import type { Task } from "./snapshot";
 const t = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 const english = initializeInterfaceI18n("en").getFixedT(null, "translation");
 
-const github: Task = { key: "github:acme/hide#192", source: "github", id: "#192", url: null, title: "hided has no SIGTERM handler: AI children are torn down", open: true };
-const local: Task = { key: "local:/p#3", source: "local", id: "L-3", url: null, title: "Overview 재설계 v4 보드", open: true };
+const github: Task = { key: "github:acme/hide#192", source: "github", id: "#192", url: null, title: "hided has no SIGTERM handler: AI children are torn down", open: true, updated_at_unix_ms: null, created_at_unix_ms: null, closed_at_unix_ms: null, blocked_by: [], sub_issues: null, author: null, assignees: [] };
+const local: Task = { key: "local:/p#3", source: "local", id: "L-3", url: null, title: "Overview 재설계 v4 보드", open: true, updated_at_unix_ms: null, created_at_unix_ms: null, closed_at_unix_ms: null, blocked_by: [], sub_issues: null, author: null, assignees: [] };
 
 describe("the worktree name an issue starts with", () => {
   it("keeps the issue's number first, so the branch still names the issue whoever renames the rest", () => {

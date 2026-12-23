@@ -16,7 +16,7 @@ const agent = (id: string, availability: KitAgent["availability"]): KitAgent => 
   chosen: false,
   skill: { state: "off", why: null, location: null, repairs: false },
   hook: null,
-  doc_url: "https://example.test",
+  doc_url: "https://example.test", partial: false, features: [], sessions: null, update: null,
 });
 
 describe("the first-run agent choice", () => {

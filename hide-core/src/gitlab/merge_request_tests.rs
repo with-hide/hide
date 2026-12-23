@@ -13,6 +13,7 @@
 //! bases. What each outcome must be is written here from what happened on
 //! gitlab.com, never read back from the implementation.
 
+use crate::model::PrWriteFailure;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -161,7 +162,7 @@ fn merge_with(
     merge(node, &place(), 21, method, head, &budget)
 }
 
-fn reason(result: Result<(), WriteFailure>) -> &'static str {
+fn reason(result: Result<(), WriteFailure>) -> PrWriteFailure {
     result.expect_err("the merge was refused").reason
 }
 
@@ -198,7 +199,7 @@ fn a_head_that_moved_under_the_write_is_head_moved() {
     );
     assert_eq!(
         reason(merge_with(&node, Some(PrMergeMethod::Merge), &head)),
-        "head_moved"
+        PrWriteFailure::HeadMoved
     );
 }
 
@@ -211,7 +212,7 @@ fn a_head_other_than_the_one_shown_is_refused_with_nothing_written() {
         let node = Scripted::new(vec![output(answer)], vec![]);
         assert_eq!(
             reason(merge_with(&node, Some(PrMergeMethod::Merge), &shown)),
-            "head_moved"
+            PrWriteFailure::HeadMoved
         );
         assert_eq!(node.merges_sent(), 0);
     }
@@ -231,7 +232,7 @@ fn an_exit_zero_that_only_set_auto_merge_is_auto_merge_not_success() {
     );
     assert_eq!(
         reason(merge_with(&node, Some(PrMergeMethod::Merge), &head)),
-        "auto_merge"
+        PrWriteFailure::AutoMerge
     );
 }
 
@@ -248,7 +249,7 @@ fn a_merge_gitlab_com_will_not_take_yet_is_not_mergeable() {
     );
     assert_eq!(
         reason(merge_with(&node, Some(PrMergeMethod::Merge), &head)),
-        "not_mergeable"
+        PrWriteFailure::NotMergeable
     );
 }
 
@@ -280,7 +281,7 @@ fn a_lost_read_after_a_write_is_unreachable_and_asking_again_succeeds_with_one_w
     );
     assert_eq!(
         reason(merge_with(&node, Some(PrMergeMethod::Merge), &head)),
-        "unreachable"
+        PrWriteFailure::Unreachable
     );
     assert_eq!(merge_with(&node, Some(PrMergeMethod::Merge), &head), Ok(()));
     assert_eq!(node.merges_sent(), 1);
@@ -325,11 +326,11 @@ fn an_answer_after_the_write_that_settles_nothing_is_not_known_and_asking_again_
         let first = merge_with(&node, Some(PrMergeMethod::Merge), &head).unwrap_err();
         assert_eq!(
             (first.reason, first.read_again),
-            ("unreachable", true),
+            (PrWriteFailure::Unreachable, true),
             "{scene}"
         );
         let running = merge_with(&node, Some(PrMergeMethod::Merge), &head).unwrap_err();
-        assert_eq!(running.reason, "unreachable", "{scene}");
+        assert_eq!(running.reason, PrWriteFailure::Unreachable, "{scene}");
         assert_eq!(
             merge_with(&node, Some(PrMergeMethod::Merge), &head),
             Ok(()),
@@ -354,7 +355,10 @@ fn the_unit_asks_to_read_again_only_where_the_merge_request_may_have_moved() {
     let moved = edited(&open_squash_scene(), |item| {
         item["sha"] = "b".repeat(40).into()
     });
-    assert_eq!(failure(vec![output(&moved)], vec![]), ("head_moved", true));
+    assert_eq!(
+        failure(vec![output(&moved)], vec![]),
+        (PrWriteFailure::HeadMoved, true)
+    );
     let auto = edited(&open_squash_scene(), |item| {
         item["merge_when_pipeline_succeeds"] = true.into();
     });
@@ -363,16 +367,16 @@ fn the_unit_asks_to_read_again_only_where_the_merge_request_may_have_moved() {
             vec![output(&open_squash_scene()), output(&auto)],
             vec![output("")]
         ),
-        ("auto_merge", true)
+        (PrWriteFailure::AutoMerge, true)
     );
     let closed = edited(&open_squash_scene(), |item| item["state"] = "closed".into());
     assert_eq!(
         failure(vec![output(&closed)], vec![]),
-        ("not_mergeable", false)
+        (PrWriteFailure::NotMergeable, false)
     );
     assert_eq!(
         failure(vec![glab_failed("connection reset")], vec![]),
-        ("unreachable", false)
+        (PrWriteFailure::Unreachable, false)
     );
 }
 
@@ -389,7 +393,7 @@ fn an_old_phones_queue_join_or_github_method_is_refused_with_nothing_sent() {
         let node = Scripted::new(vec![], vec![]);
         assert_eq!(
             reason(merge_with(&node, method, &head_of(OPEN))),
-            "unsupported",
+            PrWriteFailure::Unsupported,
             "{method:?}"
         );
         assert!(node.asked.borrow().is_empty());
@@ -408,7 +412,7 @@ fn a_head_that_is_no_full_commit_is_refused_with_nothing_sent() {
         let node = Scripted::new(vec![], vec![]);
         assert_eq!(
             reason(merge_with(&node, Some(PrMergeMethod::Merge), head)),
-            "failed",
+            PrWriteFailure::Failed,
             "{head}"
         );
         assert!(node.asked.borrow().is_empty());
@@ -427,7 +431,7 @@ fn a_node_that_does_not_offer_the_lines_is_unsupported_and_writes_nothing() {
             Some(PrMergeMethod::Merge),
             &head_of(OPEN)
         )),
-        "unsupported"
+        PrWriteFailure::Unsupported
     );
     assert_eq!(node.merges_sent(), 0);
 
@@ -438,7 +442,7 @@ fn a_node_that_does_not_offer_the_lines_is_unsupported_and_writes_nothing() {
             Some(PrMergeMethod::Merge),
             &head_of(OPEN)
         )),
-        "unsupported"
+        PrWriteFailure::Unsupported
     );
     assert_eq!(node.asked.borrow().len(), 2, "no read after a refused line");
 }
@@ -462,7 +466,7 @@ fn a_merge_without_room_for_its_reads_is_budget_spent_with_nothing_sent() {
         &budget,
     )
     .unwrap_err();
-    assert_eq!(refused.reason, "budget_spent");
+    assert_eq!(refused.reason, PrWriteFailure::BudgetSpent);
     assert!(node.asked.borrow().is_empty());
 }
 

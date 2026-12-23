@@ -1209,7 +1209,7 @@ describe("Hide Bot's room", () => {
   // takes it off the list alone, and 볼 것's head shows them all as picture cards.
   it("opens the thread's list at the left from the head's panel toggle, and its lines and × act on it", async () => {
     const view = (id: string, seen: boolean): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "local", checkout: "/work/repo", path: `/work/repo/${id}.md`, url: null });
-    const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, pane: "w1:p5" };
+    const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null, pane: "w1:p5" };
     const made = { outputs: [view("draft", false), view("notes", true)].map((output) => ({ ...output, project: "w-repo" })), pulls: [pull] };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread([], { row: { made } }));
@@ -1256,7 +1256,7 @@ describe("Hide Bot's room", () => {
   it("opens the mission's map and the pull request's card at the thread's left at once from the head's chips, and picks the line of the tab in front", async () => {
     // The map and the card take the keyboard in their area once the desk shows them, which names the area by its id.
     vi.stubGlobal("CSS", { escape: (value: string) => value });
-    const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, pane: "w1:p5" };
+    const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null, pane: "w1:p5" };
     const second = { ...pull, url: "https://github.com/o/r/pull/8", number: 8, title: "Docs" };
     const listing = { ...rest, missions: { items: [missionOf("mission-7")] }, navigator: { ...rest.navigator, workspaces: rest.navigator!.workspaces!.map((workspace) => ({ ...workspace, pull_requests: [{ url: pull.url, number: 7 }, { url: second.url, number: 8 }] })) } } as unknown as SnapshotRest;
     const made = (pulls: (typeof pull)[]) => thread([], { row: { missions: ["mission-7"], made: { outputs: [], pulls, missions: ["mission-7"] } } });
@@ -1403,7 +1403,7 @@ describe("Hide Bot's room", () => {
   // it named beside thread 1. It brings thread 2 to the right, as a press on its bar does, and opens it at thread 2's left,
   // thread 1 keeping the left it had.
   it("brings another row's thread to the right on a press on its PR mark or its sessions' line, opening that at its left, the open thread keeping its own", async () => {
-    const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, pane: "w1:p5" };
+    const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null, pane: "w1:p5" };
     const listing = { ...rest, navigator: { ...rest.navigator, workspaces: rest.navigator!.workspaces!.map((workspace) => ({ ...workspace, pull_requests: [{ url: pull.url, number: 7 }] })) } } as unknown as SnapshotRest;
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread());

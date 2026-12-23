@@ -30,6 +30,7 @@
 //! action is one change (B18). The caps are the core's; the shell enforces
 //! pixel minimums on top of them because only it has the geometry.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// View areas one checkout's layout may hold at once.
@@ -63,7 +64,7 @@ pub const MAX_BROWSER_TITLE_CHARS: usize = 512;
 /// The page a browser display shows when it has nothing else to show.
 pub const BLANK_PAGE: &str = "about:blank";
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DisplayKind {
     File,
@@ -181,7 +182,7 @@ pub const MAX_EXTERNAL_NAME_CHARS: usize = 255;
 
 /// Which viewer an external file opens in, decided by the desktop host when
 /// it granted the file.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ExternalKind {
     Text,
@@ -194,7 +195,7 @@ pub enum ExternalKind {
 /// An outside file as the core knows it: the desktop host's grant and what
 /// the tab shows. The path stays in the desktop host, and in hided's memory
 /// for a file an agent opened.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct ExternalFile {
     pub grant: String,
     pub name: String,
@@ -343,7 +344,7 @@ pub struct Display {
 
 /// The checkout a View of Desk's desk reads its file from: its machine and
 /// its folder, the two that key a Workspace.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, JsonSchema)]
 pub struct ViewOrigin {
     pub device_id: String,
     pub path: String,

@@ -416,7 +416,7 @@ function changes(): ChangesSnapshot {
   return {
     root_path: ROOT,
     entries: CHANGED.map((one) => ({ path: `${ROOT}/${one.file}`, relative_path: one.file, previous_relative_path: null, status: one.fresh ? "untracked" as const : "modified" as const, added_lines: one.added, removed_lines: one.removed })),
-    committed: [], base_branch: "main", selected_path: null, selected_committed: false, diff: null, unavailable_reason: null,
+    committed: [], base_branch: "main", selected_path: null, selected_committed: false, diff: null, unavailable_reason: null, stale_reason: null,
   };
 }
 

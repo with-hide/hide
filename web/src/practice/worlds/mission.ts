@@ -493,10 +493,10 @@ function memory(model: MissionModel, nowMs: number): MemorySection {
     project: {
       workspace_id: PLACE.project, unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
       rows: cards.map(([number, kind, key, ageMs, mine], index) => ({
-        number, title: say(key), kind, human_source_count: mine, provided_session_count: index, pull_count: index, updated_at_unix_ms: nowMs - ageMs, verifying: false, promotion: null,
+        number, title: say(key), kind, human_source_count: mine, provided_session_count: index, pull_count: index, updated_at_unix_ms: nowMs - ageMs, verifying: false, stale: false, promotion: null,
       })),
       questions: [], analysis: "idle", consent_required: false, usable_cards: cards.length, checking_card: null, check_resume_at_unix_ms: null,
-      forgotten: null, pending_action: null, expanded: null, search: null,
+      forgotten: null, pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [],
     },
   };
 }

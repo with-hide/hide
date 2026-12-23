@@ -28,8 +28,8 @@ async function mountTimeline(host: HostDeclaration, language: "en" | "ko", sessi
   initializeInterfaceI18n("en");
   await clientI18n.changeLanguage(language);
   const { rest, project, checkout } = docsProject();
-  checkout.github = { available: true, loading: false, stale: false, failure_category: null, last_success_at_unix_ms: Date.now(), host };
-  const pr = { number: 12, title: "Retry a payment", state: "pending", badge: "open", head_branch: "feat/retry", base_branch: "main" } as PullRequest;
+  checkout.github = { available: true, loading: false, stale: false, failure_category: null, last_success_at_unix_ms: Date.now(), host, unread_queries: [] };
+  const pr = { number: 12, title: "Retry a payment", state: "pending", badge: "open", head_branch: "feat/retry", base_branch: "main", closing_issues: [], checks: "unknown", url: "", review: null, is_draft: false, merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "unknown" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, reference: null } as PullRequest;
   const panel: LinkPanel = { workspace_id: project.id, target: { kind: "pr", number: 12 }, loading: false, failure: null, pr: null, prs: [], total: sessions.length, sessions };
   useShellStore.setState({ rest, agents: [], connection: "live" });
   const container = document.createElement("div");

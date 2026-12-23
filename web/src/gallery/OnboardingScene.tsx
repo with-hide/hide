@@ -18,7 +18,7 @@ import { OverviewPage } from "../Overview";
 import { SettingsGate } from "../SettingsSheet";
 import { SETTINGS_GROUPS, type SettingsTab } from "../settings";
 import { Sidebar } from "../sidebar";
-import type { AiProvider, DeskSection, HerdrImport, MachineProfile, KitAgent, KitPiece, SnapshotRest } from "../snapshot";
+import type { AiProvider, DeskSection, HerdrImport, MachineProfile, KitAgent, KitPiece, KitWhy, SnapshotRest } from "../snapshot";
 import { AGENTS } from "./deskSceneData";
 import { StartPanelHost } from "../StartPanel";
 import { useStartPanel } from "../startDraft";
@@ -205,7 +205,7 @@ const PLATFORM: Record<OnboardingSystem, string> = { mac: "darwin", windows: "wi
 
 /** The kit's agents in its order, each as KitAgentSnapshot reports it on a Mac whose kit has not run. */
 function kitAgents(state: OnboardingState, system: OnboardingSystem): KitAgent[] {
-  const piece = (location: string | null, failed: string | null = null): KitPiece => ({ state: failed ? "failed" : "off", why: failed ? { cause: failed } : null, location, repairs: failed !== null });
+  const piece = (location: string | null, failed: KitWhy["cause"] | null = null): KitPiece => ({ state: failed ? "failed" : "off", why: failed ? { cause: failed } : null, location, repairs: failed !== null });
   const shared = `${HOME}/.agents/skills/hide/SKILL.md`;
   const none = state === "agents-none";
   const row = (id: string, label: string, installed: boolean, pieces: { hook?: string; skill: string }, extra: Partial<KitAgent> = {}): KitAgent => ({
@@ -217,16 +217,16 @@ function kitAgents(state: OnboardingState, system: OnboardingSystem): KitAgent[]
     skill: piece(pieces.skill),
     hook: pieces.hook ? piece(pieces.hook) : null,
     doc_url: "https://example.test",
-    ...extra,
+    partial: false, features: [], sessions: null, update: null, ...extra,
   });
   // Off macOS, omp is not installed.
   const pc = system !== "mac";
   // A Claude Code older than Hide's minimum, installed by its own installer, and an omp whose install Hide cannot
   // tell, which gets its install page (docs/agent-hooks.md, Updating an agent that is too old).
   const tooOld = state === "agents-update" || state === "settings-update";
-  const refusedOld = state === "settings-update" ? "update_agent" : null;
+  const refusedOld = state === "settings-update" ? ("update_agent" as const) : null;
   const old = (installed: string, minimum: string, path: string, command: string | null, pieces: { hook: string; skill: string }): Partial<KitAgent> =>
-    tooOld ? { update: { installed, minimum, path, command }, ...(refusedOld ? { hook: { ...piece(pieces.hook, refusedOld), why: { cause: refusedOld, value: minimum } }, skill: piece(pieces.skill) } : {}) } : {};
+    tooOld ? { update: { installed, minimum, path, command: command ?? undefined }, ...(refusedOld ? { hook: { ...piece(pieces.hook, refusedOld), why: { cause: refusedOld, value: minimum } }, skill: piece(pieces.skill) } : {}) } : {};
   const claude = { hook: `${HOME}/.claude/settings.json`, skill: `${HOME}/.claude/skills/hide/SKILL.md` };
   const omp = { hook: `${HOME}/.omp/agent/extensions/hide.ts`, skill: shared };
   return [
@@ -390,7 +390,7 @@ export function OnboardingScene({ theme, state, system, language, scale, page = 
       const rest = structuredClone(current.rest);
       const ui = rest.ui_state!;
       const payload = event.payload as Record<string, unknown>;
-      if (event.kind === "first_run_draft") ui.first_run_choices = { ...ui.first_run_choices, ...payload };
+      if (event.kind === "first_run_draft") ui.first_run_choices = { agents: null, devices: null, project_device: null, project_form: { view: "", url: "", parent: "", name: "" }, notifications_answered: false, way: null, ...ui.first_run_choices, ...payload };
       if (event.kind === "first_run_back" || event.kind === "first_run_advance") {
         const steps = rest.status?.machine_profiles?.profiles.length ? ["agents", "devices", "notifications", "project", "done"] : ["agents", "notifications", "project", "done"];
         const index = steps.indexOf(String(payload.from));

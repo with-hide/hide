@@ -4,14 +4,13 @@
 // what the input keeps of a title, and where an item goes. The expected
 // answers are the PRD's Behaviors.
 
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { english } from "./i18n/catalogs";
 import { visibleBacklogProjects } from "./BacklogTab";
 import { BACKLOG_FILTERS, BACKLOG_SHOWN, BACKLOG_TITLE_LIMIT, backlogIntent, backlogLabels, backlogOf, backlogTitle, destinationOf, filterRows, pendingItems, titleLeft, undoRetryable } from "./overviewBacklog";
 import type { BoardProject } from "./projectBoard";
 import type { BacklogFailure, BacklogItem, Task, TaskSource, Workspace } from "./snapshot";
+import { wireWords } from "../test/wireWords";
 
 function task(key: string, id: string, extra: Partial<Task> = {}): Task {
   return { key, source: key.startsWith("local:") ? "local" : "github", id, url: null, title: `Title ${id}`, open: true, ...extra } as Task;
@@ -26,7 +25,7 @@ function workspace(id: string, tasks: Task[], workedOn: string[] = []): Workspac
 }
 
 function item(intent: string, phase: BacklogItem["phase"], at: number, extra: Partial<BacklogItem> = {}): BacklogItem {
-  return { intent, workspace_id: "p", title: intent, phase, task_key: null, failure: null, retry: false, missed: null, at_unix_ms: at, ...extra };
+  return { intent, workspace_id: "p", title: intent, phase, task_key: null, failure: null, retry: false, at_unix_ms: at, ...extra };
 }
 
 describe("a project's backlog (B27, B28)", () => {
@@ -163,7 +162,7 @@ describe("the title the input keeps (B29, B42)", () => {
 });
 
 describe("where an item goes (B26, B39)", () => {
-  const source = (extra: Partial<TaskSource>): TaskSource => ({ kind: "github", label: "GitHub", name: "acme/app", reading: false, failure: null, last_read_at_unix_ms: null, ...extra });
+  const source = (extra: Partial<TaskSource>): TaskSource => ({ kind: "github", label: "GitHub", name: "acme/app", reading: false, failure: null, last_read_at_unix_ms: null, chosen: false, ...extra });
 
   it("says public, private, or may be public for GitHub, and this device only for a memo or no source", () => {
     expect(destinationOf(source({ public: true }))).toBe("public");
@@ -183,7 +182,7 @@ describe("an add's intent (D-34)", () => {
 });
 
 describe("a failed undo", () => {
-  const failures: BacklogFailure[] = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8")).backlog_failure;
+  const failures = wireWords<BacklogFailure>("BacklogFailure");
 
   it("offers 다시 시도 for every failure but a refusal (principle: only the policy refusal is final)", () => {
     expect(failures.filter((failure) => !undoRetryable(failure))).toEqual(["refused"]);

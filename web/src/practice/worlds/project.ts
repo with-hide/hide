@@ -76,7 +76,7 @@ function changes(): ChangesSnapshot {
   return {
     root_path: ROOT,
     entries: CHANGED.map(({ file, status, added, removed }) => ({ path: `${ROOT}/${file}`, relative_path: file, previous_relative_path: null, status, added_lines: added, removed_lines: removed })),
-    committed: [], base_branch: "main", selected_path: null, selected_committed: false, diff: null, unavailable_reason: null,
+    committed: [], base_branch: "main", selected_path: null, selected_committed: false, diff: null, unavailable_reason: null, stale_reason: null,
   };
 }
 
@@ -93,12 +93,12 @@ function pullRequests(nowMs: number): PullRequest[] {
     {
       number: REVIEW, title: "Add a retry to the payment call", url: prUrl(REVIEW), badge: "review", review: "review_required", is_draft: false, checks: "passing", state: "pending",
       created_at_unix_ms: nowMs - 5 * HOUR_MS, updated_at_unix_ms: nowMs - 2 * HOUR_MS, head_branch: "payment-retry", base_branch: "main", closing_issues: [],
-      work: { author: "teammate", author_is_bot: false, mine: false, merge_state: "blocked", review_requests: [{ kind: "user", name: "you" }], asked_of_me: "direct", failed_checks: [], pending_checks: 0, check_counts: checks, queue: { state: "not_queued" }, review_requested_at_unix_ms: nowMs - 2 * HOUR_MS },
+      work: { author: "teammate", author_is_bot: false, mine: false, merge_state: "blocked", review_requests: [{ kind: "user", name: "you" }], asked_of_me: "direct", failed_checks: [], pending_checks: 0, check_counts: checks, queue: { state: "not_queued" }, review_requested_at_unix_ms: nowMs - 2 * HOUR_MS, reviewers: null, reviewers_more: 0, required_approvals: null }, merged_at_unix_ms: null, reference: null,
     },
     {
       number: MERGE, title: "Sort the export by date", url: prUrl(MERGE), badge: "open", review: "approved", is_draft: false, checks: "passing", state: "mergeable",
       created_at_unix_ms: nowMs - DAY_MS, updated_at_unix_ms: nowMs - HOUR_MS, head_branch: "export-sort", base_branch: "main", closing_issues: [],
-      work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 0, check_counts: checks, queue: { state: "not_queued" }, review_requested_at_unix_ms: null },
+      work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 0, check_counts: checks, queue: { state: "not_queued" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, merged_at_unix_ms: null, reference: null,
     },
   ];
 }
@@ -154,10 +154,10 @@ function memory(nowMs: number): MemorySection {
     project: {
       workspace_id: PLACE.project, unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
       rows: CARDS.map(([kind, title, daysAgo], index) => ({
-        number: index + 1, title, kind, human_source_count: 1, provided_session_count: 4 - index, pull_count: index, updated_at_unix_ms: nowMs - daysAgo * DAY_MS, verifying: false, promotion: null,
+        number: index + 1, title, kind, human_source_count: 1, provided_session_count: 4 - index, pull_count: index, updated_at_unix_ms: nowMs - daysAgo * DAY_MS, verifying: false, stale: false, promotion: null,
       })),
       questions: [], analysis: "idle", consent_required: false, usable_cards: CARDS.length, checking_card: null, check_resume_at_unix_ms: null,
-      forgotten: null, pending_action: null, expanded: null, search: null,
+      forgotten: null, pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [],
     },
   };
 }

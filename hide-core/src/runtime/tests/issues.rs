@@ -1,5 +1,6 @@
 use super::*;
 use crate::issues::{IssueReference, IssueSnapshot, ProjectIssuesSnapshot};
+use crate::model::{ReadPhase, RequestPhase};
 
 fn issue(number: u32) -> IssueSnapshot {
     IssueSnapshot {
@@ -443,8 +444,8 @@ fn a_project_without_github_reads_local_issues_and_links_by_branch_number() {
     )));
     let detail = runtime.snapshot().issue_work.detail.clone().unwrap();
     assert_eq!(
-        (detail.phase.as_str(), detail.body.as_deref()),
-        ("ready", Some("본문"))
+        (detail.phase, detail.body.as_deref()),
+        (ReadPhase::Ready, Some("본문"))
     );
 
     // Closing it keeps it as a closed task.
@@ -754,7 +755,7 @@ fn a_local_issue_panel_reads_the_body_and_creation_time_with_no_github_fields() 
         serde_json::json!({"workspace_id": "w", "task_key": "local:/repo#1"}),
     )));
     let detail = runtime.snapshot().issue_work.detail.clone().unwrap();
-    assert_eq!(detail.phase, "ready");
+    assert_eq!(detail.phase, ReadPhase::Ready);
     assert_eq!(detail.body.as_deref(), Some("처음 본문"));
     assert!(detail.created_at_unix_ms.is_some());
     assert!(detail.labels.is_empty() && detail.author.is_none() && detail.assignees.is_empty());
@@ -773,7 +774,11 @@ fn a_github_issue_panel_read_settles_only_the_issue_it_asked_for() {
         serde_json::json!({"workspace_id": "w", "task_key": "github:acme/project#2"}),
     )));
     let detail = runtime.snapshot().issue_work.detail.clone().unwrap();
-    assert_eq!(detail.phase, "failed", "a core without a worker says so");
+    assert_eq!(
+        detail.phase,
+        ReadPhase::Failed,
+        "a core without a worker says so"
+    );
     assert_eq!(detail.failure.as_deref(), Some("issue_detail.read_failed"));
 
     runtime.snapshot.issue_work.detail = Some(crate::model::IssueDetailSnapshot::reading(
@@ -814,11 +819,11 @@ fn a_github_issue_panel_read_settles_only_the_issue_it_asked_for() {
     let detail = runtime.snapshot().issue_work.detail.clone().unwrap();
     assert_eq!(
         (
-            detail.phase.as_str(),
+            detail.phase,
             detail.body.as_deref(),
             detail.author.as_deref()
         ),
-        ("ready", Some("본문"), Some("example"))
+        (ReadPhase::Ready, Some("본문"), Some("example"))
     );
     assert!(!runtime.ingest_issue_detail(
         "w",
@@ -851,7 +856,8 @@ fn same_key_detail_requests_require_the_project_and_device_context() {
         let detail = runtime.snapshot.issue_work.detail.as_ref().unwrap();
         assert!(detail.matches("w", crate::node::TEST_NODE, key));
         assert_eq!(
-            detail.phase, "failed",
+            detail.phase,
+            ReadPhase::Failed,
             "the absent worker answers this request instead of joining another device"
         );
 
@@ -916,12 +922,8 @@ fn detail_paging_keeps_cached_content_on_failure_and_reports_the_cap() {
     )));
     let cached = runtime.snapshot().issue_work.detail.as_ref().unwrap();
     assert_eq!(
-        (
-            cached.phase.as_str(),
-            cached.body.as_deref(),
-            cached.comments.len()
-        ),
-        ("ready", Some("Full original body"), 50)
+        (cached.phase, cached.body.as_deref(), cached.comments.len()),
+        (ReadPhase::Ready, Some("Full original body"), 50)
     );
     assert_eq!(cached.comments_cursor.as_deref(), Some("page-1"));
     assert!(cached.failure.is_some() && !cached.comments_loading && cached.comments_has_more);
@@ -983,12 +985,8 @@ fn a_local_issue_edit_changes_its_title_and_body_and_answers_the_request() {
     )));
     let update = runtime.snapshot().issue_work.update.clone().unwrap();
     assert_eq!(
-        (
-            update.request_id.as_str(),
-            update.phase.as_str(),
-            update.failure
-        ),
-        ("r1", "ready", None)
+        (update.request_id.as_str(), update.phase, update.failure),
+        ("r1", RequestPhase::Ready, None)
     );
     let task = &runtime.snapshot().navigator.workspaces[0].tasks.tasks[0];
     assert_eq!(task.title, "고친 제목");
@@ -1020,8 +1018,8 @@ fn a_refused_issue_edit_keeps_the_issue_and_says_why() {
     )));
     let update = runtime.snapshot().issue_work.update.clone().unwrap();
     assert_eq!(
-        (update.request_id.as_str(), update.phase.as_str()),
-        ("r2", "failed")
+        (update.request_id.as_str(), update.phase),
+        ("r2", RequestPhase::Failed)
     );
     assert_eq!(update.failure.unwrap().code, "local_issue.title_empty");
     assert_eq!(
@@ -1035,7 +1033,7 @@ fn a_refused_issue_edit_keeps_the_issue_and_says_why() {
     )));
     assert_eq!(
         runtime.snapshot().issue_work.update.as_ref().unwrap().phase,
-        "failed"
+        RequestPhase::Failed
     );
 
     assert!(runtime.dispatch_json(&event(
@@ -1044,8 +1042,8 @@ fn a_refused_issue_edit_keeps_the_issue_and_says_why() {
     )));
     let update = runtime.snapshot().issue_work.update.clone().unwrap();
     assert_eq!(
-        (update.request_id.as_str(), update.phase.as_str()),
-        ("r4", "failed")
+        (update.request_id.as_str(), update.phase),
+        ("r4", RequestPhase::Failed)
     );
 }
 
@@ -1075,14 +1073,14 @@ fn searching(runtime: &mut Runtime, run: u64, request_id: &str, query: &str) {
     ));
 }
 
-fn search_slot(runtime: &Runtime) -> (String, String, String, Option<String>) {
+fn search_slot(runtime: &Runtime) -> (String, String, RequestPhase, Option<String>) {
     let slot = runtime.snapshot.issue_work.search.clone().unwrap();
     (slot.request_id, slot.query, slot.phase, slot.message)
 }
 
 fn found(number: u32) -> crate::model::GithubSearchResult {
     crate::model::GithubSearchResult {
-        kind: "pr".into(),
+        kind: crate::github::SearchKind::Pr,
         repository: "acme/project".into(),
         number,
         title: format!("PR {number}"),
@@ -1100,12 +1098,8 @@ fn a_search_with_no_github_project_answers_ready_with_no_results() {
     assert!(runtime.dispatch_json(&search_event("s1", "  reader  ")));
     let slot = runtime.snapshot().issue_work.search.clone().unwrap();
     assert_eq!(
-        (
-            slot.request_id.as_str(),
-            slot.query.as_str(),
-            slot.phase.as_str()
-        ),
-        ("s1", "reader", "ready")
+        (slot.request_id.as_str(), slot.query.as_str(), slot.phase),
+        ("s1", "reader", RequestPhase::Ready)
     );
     assert!(slot.results.is_empty() && slot.message.is_none());
     assert!(runtime.github_search.active.is_none());
@@ -1122,7 +1116,7 @@ fn a_search_with_no_github_project_answers_ready_with_no_results() {
         .home_issues
         .repository = None;
     assert!(local.dispatch_json(&search_event("s2", "reader")));
-    assert_eq!(search_slot(&local).2, "ready");
+    assert_eq!(search_slot(&local).2, RequestPhase::Ready);
 }
 
 /// The targets are this Mac's GitHub projects once each by `owner/name` when
@@ -1191,8 +1185,8 @@ fn a_search_without_a_worker_fails_and_leaves_the_next_search_free() {
     assert!(runtime.dispatch_json(&search_event("s1", "reader")));
     let (id, query, phase, message) = search_slot(&runtime);
     assert_eq!(
-        (id.as_str(), query.as_str(), phase.as_str()),
-        ("s1", "reader", "failed")
+        (id.as_str(), query.as_str(), phase),
+        ("s1", "reader", RequestPhase::Failed)
     );
     assert!(message.unwrap().contains("No worker"));
     assert!(runtime.github_search.active.is_none());
@@ -1210,7 +1204,7 @@ fn a_refused_query_fails_in_the_slot_and_drops_the_pending_request() {
     assert!(runtime.github_search.pending.is_some());
     assert!(runtime.dispatch_json(&search_event("s3", "   ")));
     let (id, _, phase, message) = search_slot(&runtime);
-    assert_eq!((id.as_str(), phase.as_str()), ("s3", "failed"));
+    assert_eq!((id.as_str(), phase), ("s3", RequestPhase::Failed));
     assert_eq!(message.as_deref(), Some("github_search.query_empty"));
     assert!(runtime.github_search.pending.is_none());
 
@@ -1218,13 +1212,13 @@ fn a_refused_query_fails_in_the_slot_and_drops_the_pending_request() {
     assert!(runtime.dispatch_json(&search_event("s4", &long)));
     let slot = runtime.snapshot.issue_work.search.clone().unwrap();
     assert_eq!(
-        (slot.request_id.as_str(), slot.phase.as_str()),
-        ("s4", "failed")
+        (slot.request_id.as_str(), slot.phase),
+        ("s4", RequestPhase::Failed)
     );
     assert_eq!(slot.query.chars().count(), 200, "the echo is capped too");
     // The running search's answer no longer has a slot to land in.
     assert!(!runtime.ingest_github_search(1, Ok(vec![found(1)])));
-    assert_eq!(search_slot(&runtime).2, "failed");
+    assert_eq!(search_slot(&runtime).2, RequestPhase::Failed);
     assert!(runtime.github_search.active.is_none());
 
     // 200 characters is allowed: it is not refused for its length.
@@ -1253,7 +1247,7 @@ fn a_request_for_the_running_query_joins_it_without_a_second_worker() {
     assert!(runtime.dispatch_json(&search_event("s2", " reader ")));
     assert_eq!(
         search_slot(&runtime),
-        ("s2".into(), "reader".into(), "working".into(), None)
+        ("s2".into(), "reader".into(), RequestPhase::Working, None)
     );
     assert!(runtime.github_search.pending.is_none());
     assert_eq!(runtime.github_search.runs, 1);
@@ -1277,12 +1271,8 @@ fn a_request_for_the_running_query_joins_it_without_a_second_worker() {
     assert!(runtime.ingest_github_search(1, Ok(vec![found(7), found(8)])));
     let slot = runtime.snapshot().issue_work.search.clone().unwrap();
     assert_eq!(
-        (
-            slot.request_id.as_str(),
-            slot.phase.as_str(),
-            slot.results.len()
-        ),
-        ("s2", "ready", 2)
+        (slot.request_id.as_str(), slot.phase, slot.results.len()),
+        ("s2", RequestPhase::Ready, 2)
     );
     assert!(runtime.github_search.active.is_none());
 }
@@ -1298,7 +1288,7 @@ fn the_latest_other_query_waits_behind_the_running_search_and_starts_after_it() 
     assert!(runtime.dispatch_json(&search_event("s3", "third")));
     assert_eq!(
         search_slot(&runtime),
-        ("s3".into(), "third".into(), "working".into(), None)
+        ("s3".into(), "third".into(), RequestPhase::Working, None)
     );
     assert_eq!(
         runtime.github_search.pending.as_ref().unwrap().request_id,
@@ -1316,8 +1306,8 @@ fn the_latest_other_query_waits_behind_the_running_search_and_starts_after_it() 
     // The pending one started; this core has no worker, so it says so.
     let (id, query, phase, message) = search_slot(&runtime);
     assert_eq!(
-        (id.as_str(), query.as_str(), phase.as_str()),
-        ("s3", "third", "failed")
+        (id.as_str(), query.as_str(), phase),
+        ("s3", "third", RequestPhase::Failed)
     );
     assert!(message.unwrap().contains("No worker"));
     assert!(
@@ -1343,7 +1333,7 @@ fn a_pending_search_with_nothing_to_search_is_answered_when_the_running_one_ends
     assert!(runtime.ingest_github_search(1, Err("late".into())));
     assert_eq!(
         search_slot(&runtime),
-        ("s2".into(), "second".into(), "ready".into(), None)
+        ("s2".into(), "second".into(), RequestPhase::Ready, None)
     );
 }
 
@@ -1355,7 +1345,7 @@ fn an_answer_from_no_running_search_is_dropped() {
     assert!(runtime.snapshot.issue_work.search.is_none());
     searching(&mut runtime, 2, "s1", "reader");
     assert!(!runtime.ingest_github_search(1, Ok(vec![found(1)])));
-    assert_eq!(search_slot(&runtime).2, "working");
+    assert_eq!(search_slot(&runtime).2, RequestPhase::Working);
     assert!(runtime.github_search.active.is_some());
 }
 
@@ -1371,8 +1361,8 @@ fn a_failed_search_says_it_failed_and_keeps_the_reason_out_of_the_slot() {
     ));
     let slot = runtime.snapshot().issue_work.search.clone().unwrap();
     assert_eq!(
-        (slot.request_id.as_str(), slot.phase.as_str()),
-        ("s1", "failed")
+        (slot.request_id.as_str(), slot.phase),
+        ("s1", RequestPhase::Failed)
     );
     assert_eq!(slot.message.as_deref(), Some("github_search.failed"));
     assert!(slot.results.is_empty());
@@ -1382,12 +1372,8 @@ fn a_failed_search_says_it_failed_and_keeps_the_reason_out_of_the_slot() {
     assert!(runtime.ingest_github_search(2, Ok(Vec::new())));
     let slot = runtime.snapshot().issue_work.search.clone().unwrap();
     assert_eq!(
-        (
-            slot.phase.as_str(),
-            slot.message.as_deref(),
-            slot.results.len()
-        ),
-        ("ready", Some("github_search.partial"), 0)
+        (slot.phase, slot.message.as_deref(), slot.results.len()),
+        (RequestPhase::Ready, Some("github_search.partial"), 0)
     );
 }
 

@@ -1150,7 +1150,7 @@ it("settles a resend pressed on the thread's answer line, takes a second one, an
 });
 
 /** A pull request as every PR list draws it (`SessionPull`), as the core sends it on a thread's `made`. */
-const madePull = (url: string, number: number, title: string) => ({ url, number, title, state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+const madePull = (url: string, number: number, title: string) => ({ url, number, title, state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null });
 
 /** The mission a thread's sessions lead in the tests below. */
 const MADE_MISSION: PhoneMission = {

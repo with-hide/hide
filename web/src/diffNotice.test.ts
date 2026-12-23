@@ -12,6 +12,6 @@ describe("why a diff is short or absent, worded from the core's code", () => {
   });
 
   it("reads a code this build does not know as a diff Git could not show", () => {
-    expect(diffNoticeText({ code: "from_a_newer_core" }, english)).toBe("Git could not show this diff.");
+    expect(diffNoticeText({ code: "from_a_newer_core" } as never, english)).toBe("Git could not show this diff.");
   });
 });

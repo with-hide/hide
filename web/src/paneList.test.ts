@@ -6,7 +6,7 @@ import type { AgentRow, Mission, MissionNode, OpenedView, SessionPull, ViewDispl
 // in use, its Views in its own 볼 것, its children as the sessions it started, its mission, its pull requests, and the
 // tabs the operator opened at the foot. The expected lines are the mockup's, written out here, not read back from the module.
 
-const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null });
 const row = (pane: string, extra: Partial<AgentRow> = {}): AgentRow => ({ pane_id: pane, identity_label: `agent ${pane}`, agent_kind: "claude", mark: "going", state: { tree_rank: 0 }, ...extra }) as AgentRow;
 const view = (pane: string, id: string, path = `/repo/${id}.md`): OpenedView => ({ pane_id: pane, view_id: id, kind: "file", label: `${id}.md`, path, comments: 0 });
 const tab = (id: string, kind: ViewDisplaySnapshot["kind"], owner: string | null = null, path = kind === "file" ? `/repo/${id}` : ""): ViewDisplaySnapshot => ({ id, tab_id: null, path, label: id, kind, committed: null, preview: false, state: "open", reason: null, ...(owner ? { owner_pane: owner } : {}) });

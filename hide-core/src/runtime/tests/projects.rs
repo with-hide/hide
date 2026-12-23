@@ -1,4 +1,5 @@
 use super::*;
+use crate::worktree_cleanup::{DiskCleanupPhase, InUseCode};
 
 #[test]
 fn worktree_refresh_keeps_derived_checkout_purpose_with_its_agent() {
@@ -1999,17 +2000,17 @@ fn a_cleanup_confirmation_only_selects_what_the_review_allows_and_runs_once() {
     };
     let mut blocked = row("/w/blocked");
     blocked.exclusion = Some("not merged".into());
-    blocked.exclusion_code = Some("not_merged");
+    blocked.exclusion_code = Some(crate::worktree_cleanup::CleanupResultCode::NotMerged);
     let mut busy = row("/w/busy");
     busy.in_use = Some(InUse {
-        code: "port",
+        code: InUseCode::Port,
         name: None,
         port: Some(5173),
     });
     let review = |usage_error: Option<&str>| CleanupSnapshot {
         id: 7,
         workspace_id: workspace_id.clone(),
-        phase: "review".into(),
+        phase: DiskCleanupPhase::Review,
         usage_ready: true,
         usage_error: usage_error.map(str::to_owned),
         rows: vec![row("/w/free"), blocked.clone(), busy.clone()],
@@ -2029,11 +2030,17 @@ fn a_cleanup_confirmation_only_selects_what_the_review_allows_and_runs_once() {
     );
     runtime.cleanup = Some(review(None));
     assert!(!runtime.dispatch_json(&confirm(&["/w/blocked", "/w/busy", "/w/elsewhere"])));
-    assert_eq!(runtime.cleanup.as_ref().unwrap().phase, "review");
+    assert_eq!(
+        runtime.cleanup.as_ref().unwrap().phase,
+        DiskCleanupPhase::Review
+    );
     // No engine here, so the worker cannot start; what matters is that the
     // accepted confirmation moved the phase away from `review` at once.
     assert!(runtime.dispatch_json(&confirm(&["/w/free", "/w/free"])));
-    assert_ne!(runtime.cleanup.as_ref().unwrap().phase, "review");
+    assert_ne!(
+        runtime.cleanup.as_ref().unwrap().phase,
+        DiskCleanupPhase::Review
+    );
     assert!(
         !runtime.dispatch_json(&confirm(&["/w/free"])),
         "the same intent does not run twice"
@@ -2060,7 +2067,7 @@ fn a_cleanup_in_flight_takes_no_dismissal_and_no_second_review() {
     runtime.cleanup = Some(CleanupSnapshot {
         id: 3,
         workspace_id: workspace_id.clone(),
-        phase: "review".into(),
+        phase: DiskCleanupPhase::Review,
         ..Default::default()
     });
     runtime.cleanup_worker = Some(3);
@@ -2079,7 +2086,7 @@ fn a_cleanup_in_flight_takes_no_dismissal_and_no_second_review() {
     runtime.cleanup = Some(CleanupSnapshot {
         id: 3,
         workspace_id: workspace_id.clone(),
-        phase: "review".into(),
+        phase: DiskCleanupPhase::Review,
         usage_ready: true,
         rows: vec![crate::worktree_cleanup::CleanupRow {
             path: "/w/free".into(),
@@ -2091,7 +2098,10 @@ fn a_cleanup_in_flight_takes_no_dismissal_and_no_second_review() {
         "cleanup_confirm",
         serde_json::json!({"id": 3, "paths": ["/w/free"]}),
     )));
-    assert_eq!(runtime.cleanup.as_ref().unwrap().phase, "review");
+    assert_eq!(
+        runtime.cleanup.as_ref().unwrap().phase,
+        DiskCleanupPhase::Review
+    );
     runtime.cleanup_worker_finished(3);
     assert!(runtime.dispatch_json(&event("cleanup_dismiss", serde_json::json!({}))));
     assert!(runtime.cleanup.is_none());
@@ -4948,7 +4958,7 @@ fn a_merge_the_cleanup_review_proved_by_branch_marks_the_sidebar_too() {
         id: 7,
         workspace_id: "w".into(),
         repository_root: "/repo".into(),
-        phase: "loading".into(),
+        phase: DiskCleanupPhase::Loading,
         ..Default::default()
     });
     assert!(
@@ -4956,7 +4966,7 @@ fn a_merge_the_cleanup_review_proved_by_branch_marks_the_sidebar_too() {
             id: 7,
             workspace_id: "w".into(),
             repository_root: "/repo".into(),
-            phase: "ready".into(),
+            phase: DiskCleanupPhase::Review,
             merge_proofs: [head.clone()].into(),
             merge_base: Some("main".into()),
             ..Default::default()
@@ -4968,7 +4978,7 @@ fn a_merge_the_cleanup_review_proved_by_branch_marks_the_sidebar_too() {
         id: 7,
         workspace_id: "w".into(),
         repository_root: "/repo".into(),
-        phase: "ready".into(),
+        phase: DiskCleanupPhase::Review,
         ..Default::default()
     });
     runtime.refresh_worktree_projection();
@@ -4979,7 +4989,7 @@ fn a_merge_the_cleanup_review_proved_by_branch_marks_the_sidebar_too() {
         id: 7,
         workspace_id: "w".into(),
         repository_root: "/repo".into(),
-        phase: "ready".into(),
+        phase: DiskCleanupPhase::Review,
         merge_proofs: [head].into(),
         merge_base: Some("develop".into()),
         ..Default::default()

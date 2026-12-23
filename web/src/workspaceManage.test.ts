@@ -4,6 +4,7 @@ import type { AgentStatusCode, Checkout, TaskOperation, Workspace } from "./snap
 import * as manage from "./workspaceManage";
 import { branchProblem, checkoutRemoving, discardConfirmationKey, factsLine, normalizePurpose, purposeIsLong, removalFor, scalarCount, taskFor } from "./workspaceManage";
 import { initializeInterfaceI18n } from "./i18n/instance";
+import { pullRequest } from "../test/pullRequest";
 
 const { t } = initializeInterfaceI18n("en");
 const ko = initializeInterfaceI18n("ko").t;
@@ -73,7 +74,7 @@ const task = (patch: Partial<TaskOperation>): TaskOperation => ({
   failure: null,
   agent_phase: null,
   agent_reason: null, agent_line: null,
-  ...patch,
+  device_id: null, ...patch,
 });
 
 describe("purpose field", () => {
@@ -165,7 +166,7 @@ describe("row menus", () => {
   });
 
   it("draws a checkout's menu in the board's order with the pull request after New tab (B4)", () => {
-    const pr = { number: 180, title: "Sidebar readability", url: "https://example.invalid/pull/180", badge: "open" as const, review: null, is_draft: false, state: "pending" as const };
+    const pr = pullRequest(180, { title: "Sidebar readability" });
     expect(drawn(checkoutMenu(workspace(), checkout({ pull_request: pr }), desktop))).toEqual([
       "Open",
       "New tab here ⌘T",
@@ -195,7 +196,7 @@ describe("row menus", () => {
     ]);
     expect(checkoutMenu(workspace(), checkout(), desktop).find((item) => item.id === "delete_worktree")?.destructive).toBe(true);
     // A pull request GitHub cannot vouch for now is not offered (checkout-pr-glyph-card B10).
-    const unavailable = { failure_category: "not_logged_in" as const, available: false, loading: false, stale: false, last_success_at_unix_ms: null, unavailable_reason: "gh is not signed in" };
+    const unavailable = { failure_category: "not_logged_in" as const, available: false, loading: false, stale: false, last_success_at_unix_ms: null, unavailable_reason: "gh is not signed in", unread_queries: [], host: null };
     expect(checkoutMenu(workspace(), checkout({ pull_request: pr, github: unavailable }), desktop).some((item) => item.id === "open_pull_request")).toBe(false);
   });
 
@@ -279,7 +280,7 @@ describe("row menus", () => {
     const folder = primary({ is_primary: false, branch: null });
     const menu = folderMenu(workspace({ is_git: false, checkouts: [folder] }), folder, desktop);
     expect(drawn(menu)).toEqual(["Project settings", "Rename project…", "New worktree…", "New tab in main ⌘T", "─", "Reveal in Finder", "Copy path", "─", "Pin", "Remove project…", "─", "Open", "New group…", "Set purpose…"]);
-    const pr = { number: 7, title: "", url: "https://example.invalid/pull/7", badge: "open" as const, review: null, is_draft: false, state: "pending" as const };
+    const pr = pullRequest(7, { title: "" });
     expect(drawn(folderMenu(workspace({ checkouts: [folder] }), { ...folder, pull_request: pr }, browser)).slice(-5)).toEqual(["─", "Open", "New group…", "Open pull request #7", "Set purpose…"]);
   });
 

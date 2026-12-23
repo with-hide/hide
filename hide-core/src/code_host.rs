@@ -16,6 +16,7 @@
 //! accessor answers `None`, and the caller refuses the request as
 //! unsupported rather than reading the absence as an empty success.
 
+use schemars::JsonSchema;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,9 @@ pub(crate) mod read;
 /// host that serves it, the server it is on (its host name, lowercase, with a
 /// port when the address names one), and its path on that server (`owner/name`
 /// on GitHub). Only its host's unit makes one, so the three always agree.
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Deserialize, Serialize, JsonSchema,
+)]
 pub struct RepositoryRef {
     pub host: String,
     pub authority: String,
@@ -39,7 +42,7 @@ pub struct RepositoryRef {
 /// A change request as its host names it, made by the host's unit when it
 /// read the change request: common code and the screen compare and open it
 /// by these, and never read its address again to find them.
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize, JsonSchema)]
 pub struct ChangeRequestRef {
     pub repository: RepositoryRef,
     pub number: u32,
@@ -223,7 +226,7 @@ pub fn written_change_request(word: &str) -> Option<WrittenChangeRequest> {
 /// operations it offers, and what to do when it cannot be read. Made from
 /// the unit alone ([`declaration`]), so a button the screen draws and an
 /// event the core takes ask the same question.
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize, JsonSchema)]
 pub struct HostDeclaration {
     /// The unit's key ([`CodeHost::key`]): `github`, `gitlab`.
     pub key: String,
@@ -244,8 +247,11 @@ pub(crate) const COMPONENT: &str = "code_host";
 
 /// One optional operation of the contract, named as the accessor that
 /// offers it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Deserialize, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "HostOperation")]
 pub enum Operation {
     Merge,
     UpdateBranch,
@@ -264,7 +270,7 @@ pub enum Operation {
 /// How a host is reached, for what the screen says when it cannot be: the
 /// program it runs, the oldest release of it Hide reads with, and the
 /// command that signs it in. Words around them are the screen's.
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize, JsonSchema)]
 pub struct HostAccess {
     pub program: String,
     pub minimum_version: String,
@@ -1059,7 +1065,7 @@ pub(crate) struct CardRead {
     pub files_total: u32,
     pub threads: Option<Vec<crate::model::PrCardThread>>,
     pub merge: Option<crate::model::PrCardMerge>,
-    pub failed: Vec<&'static str>,
+    pub failed: Vec<crate::model::PrCardPart>,
     /// When the head commit's checks last completed: the latest completed
     /// run's time (PRD pr-card-and-session-record-redesign D-15); `None`
     /// while none has completed or the answer lacks it.
@@ -1080,7 +1086,7 @@ pub(crate) struct CardRead {
 /// rule that names no host and no reason.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct WriteFailure {
-    pub reason: &'static str,
+    pub reason: crate::model::PrWriteFailure,
     pub detail: String,
     pub read_again: bool,
 }

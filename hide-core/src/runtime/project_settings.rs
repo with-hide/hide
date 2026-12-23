@@ -476,7 +476,7 @@ impl Runtime {
                 .as_mut()
                 .filter(|slot| slot.device_id == after.device_id && slot.root == after.root)
             {
-                slot.phase = "failed".into();
+                slot.phase = crate::model::ReadPhase::Failed;
                 slot.body = None;
                 slot.failed_checks.clear();
                 slot.change_requests.clear();

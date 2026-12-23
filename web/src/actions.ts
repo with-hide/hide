@@ -77,9 +77,13 @@ import {
   type EditorDocumentSnapshot,
   type EditorTabSnapshot,
   type ForkPlacement,
+  type GraphProjectKey,
+  type GraphScope,
+  type GraphSessionKey,
   type IssueSettings,
   type KitComponentId,
   type MemoryAction,
+  type OverviewGraphFocus,
   type SuggestionAction,
   type SuggestionSettingsPatch,
   type ScreenIntro,
@@ -152,6 +156,18 @@ import { frontCard, workspaceViewOf, type LaneView, type Tool } from "./workspac
 import { drawnPair, pairBesideDesk, pairModeOn } from "./pairView";
 import { startRequestId } from "./startAnswer";
 import type { ListColumnChange } from "./listColumn";
+
+/** One operator action on the map, sent as one `overview_graph_change` event (D-10). */
+export type OverviewGraphChange =
+  /** A field left out keeps its value. */
+  | { kind: "focus"; focus?: OverviewGraphFocus; include_resting?: boolean }
+  | { kind: "project_hidden"; project: GraphProjectKey; hidden: boolean }
+  | { kind: "project_folded"; project: GraphProjectKey; folded: boolean }
+  | { kind: "fold_all"; projects: GraphProjectKey[] }
+  | { kind: "unfold_all"; projects: GraphProjectKey[]; teams: GraphSessionKey[] }
+  | { kind: "team_folded"; session: GraphSessionKey; folded: boolean }
+  | { kind: "place"; scope: GraphScope; projects: { key: GraphProjectKey; x: number; y: number }[]; sessions: { key: GraphSessionKey; x: number; y: number }[] }
+  | { kind: "reset_places"; scope: GraphScope };
 
 /** The `device_id` an event carries: none for the core's own node, which the core takes as the default. */
 function deviceField(device: string, node: string): { device_id?: string } {
@@ -1967,7 +1983,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     herdrImport(action: "import" | "look" | "continue", device?: string) {
       dispatch({ schema_version: 2, kind: "herdr_import", payload: device === undefined ? { action } : { action, device } });
     },
-    saveFirstRunDraft(draft: { agents?: string[]; devices?: string[]; project_device?: string; project_form?: import("./snapshot").FirstRunProjectForm; way?: import("./snapshot").FirstRunWay | null }) {
+    saveFirstRunDraft(draft: { agents?: string[]; devices?: string[]; project_device?: string; project_form?: Partial<import("./snapshot").FirstRunProjectForm>; way?: import("./snapshot").FirstRunWay | null }) {
       dispatch({ schema_version: 2, kind: "first_run_draft", payload: draft });
     },
     listMachineProfiles() {
@@ -2465,8 +2481,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     openBranchCard(workspaceId: string, row: string, path?: string | null) {
       const state = ui();
       if (state.overviewOpen) state.setOverviewOpen(false);
-      const item = { kind: "branch", workspace_id: workspaceId, row, ...(path ? { path } : {}) } as const;
-      sendCardOpen(item, { schema_version: 2, kind: "detail_open", payload: { item } }, false);
+      const item = { kind: "branch", workspace_id: workspaceId, row } as const;
+      sendCardOpen({ ...item, path: path || null }, { schema_version: 2, kind: "detail_open", payload: { item: path ? { ...item, path } : item } }, false);
     },
 
     /**
@@ -2893,7 +2909,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** One action on the Overview map: a filter, a hide, a fold, a drop or Reset layout (PRD overview-graph-remembered D-10). */
-    changeOverviewGraph(change: import("./snapshot").OverviewGraphChange) {
+    changeOverviewGraph(change: OverviewGraphChange) {
       dispatch({ schema_version: 2, kind: "overview_graph_change", payload: { change } });
     },
 
@@ -4706,7 +4722,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (top?.kind === "record" && workKey(top.session) === workKey(session) && viewUp("documents")) return setWorkspaceView({ documents: false });
       this.openSessionRecord(session, { pane: paneId }, false);
     },
-    searchSessionWork(query: string, options?: import("./snapshot").SessionSearchOptions) {
+    searchSessionWork(query: string, options?: Partial<import("./snapshot").SessionSearchOptions>) {
       dispatch({ schema_version: 2, kind: "session_work_search", payload: { query, ...(options ? { options } : {}) } });
     },
     setMissedStatus(session: import("./snapshot").WorkSession, id: string, status: "open" | "dismissed") {

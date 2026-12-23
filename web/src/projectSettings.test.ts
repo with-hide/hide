@@ -96,7 +96,7 @@ describe("project guardrails", () => {
 
   it("names the installed agents whose Hide hook is not in place, Codex's untrusted one included (B25)", () => {
     const installed: KitPiece = { state: "installed", why: null, location: null, repairs: false };
-    const agent = (id: string, label: string, over: Partial<KitAgent> = {}): KitAgent => ({ id, label, availability: "available", enabled: true, chosen: true, skill: installed, hook: installed, doc_url: "", ...over });
+    const agent = (id: string, label: string, over: Partial<KitAgent> = {}): KitAgent => ({ id, label, availability: "available", enabled: true, chosen: true, skill: installed, hook: installed, doc_url: "", partial: false, features: [], sessions: null, update: null, ...over });
     expect(unguardedAgents([agent("claude-code", "Claude Code"), agent("codex", "Codex")])).toEqual([]);
     const names = unguardedAgents([
       agent("claude-code", "Claude Code"),

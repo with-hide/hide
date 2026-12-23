@@ -404,8 +404,8 @@ fn old_pr_body_answer_cannot_link_same_number_in_new_repository() {
         request_id: "old-intent".into(),
         workspace_id: "visible-id".into(),
         pr_number: 3,
-        step: "body".into(),
-        phase: "working".into(),
+        step: crate::model::PrLinkStep::Body,
+        phase: crate::model::RequestPhase::Working,
         issue_key: Some(crate::tasks::github_key(&reference)),
         issue_id: Some("#7".into()),
         created: false,
@@ -485,7 +485,7 @@ fn same_query_retry_does_not_join_a_previous_repository_worker() {
     runtime.ingest_github_search(1, Ok(Vec::new()));
     let answer = runtime.snapshot.issue_work.search.as_ref().unwrap();
     assert_eq!(answer.request_id, "new");
-    assert_eq!(answer.phase, "failed");
+    assert_eq!(answer.phase, crate::model::RequestPhase::Failed);
 }
 
 #[test]
@@ -662,7 +662,7 @@ fn connection_change_invalidates_only_feedback_owned_by_that_project() {
         device_id: crate::node::TEST_NODE.into(),
         root: "/fixture/other".into(),
         pr_number: 7,
-        phase: "reading".into(),
+        phase: crate::model::ReadPhase::Reading,
         body: None,
         failed_checks: vec![],
         change_requests: vec![],
@@ -675,7 +675,7 @@ fn connection_change_invalidates_only_feedback_owned_by_that_project() {
     );
     assert_eq!(
         runtime.snapshot.pr_work.feedback.as_ref().unwrap().phase,
-        "reading"
+        crate::model::ReadPhase::Reading
     );
     runtime.snapshot.pr_work.feedback.as_mut().unwrap().root = "/fixture/project".into();
     change(

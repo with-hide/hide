@@ -8,7 +8,7 @@ import { checkoutAgentRows, issueDate, layerDependencies, stageOf } from "./proj
 import type { AgentRow, Checkout, PrState, PullRequest, Workspace } from "./snapshot";
 
 function pr(badge: PullRequest["badge"], checks: PullRequest["checks"] = "unknown", draft = false, state: PrState = "pending"): PullRequest {
-  return { number: 7, title: "PR", url: "https://github.com/acme/project/pull/7", badge, review: null, is_draft: draft, checks, state: badge === "merged" || badge === "closed" ? badge : state };
+  return { number: 7, title: "PR", url: "https://github.com/acme/project/pull/7", badge, review: null, is_draft: draft, checks, state: badge === "merged" || badge === "closed" ? badge : state, closing_issues: [], head_branch: "", base_branch: "", merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "unknown" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, reference: null };
 }
 
 /** `merged` is work that landed (Git and the link record agree); `inBase` is only Git finding HEAD in the base, as a checkout with no commits of its own does. */

@@ -57,7 +57,7 @@ pub(super) fn step(runtime: &Runtime) -> Option<FirstRunStep> {
 
 pub(super) fn report_here(runtime: &mut Runtime, report: &KitReport) {
     // Existing cases exercise the original no-saved-devices route.
-    runtime.snapshot.status.machine_profiles.state = "ready".to_owned();
+    runtime.snapshot.status.machine_profiles.state = crate::model::MachineProfilesState::Ready;
     let node = runtime.node.clone();
     runtime.ingest_kit_report(node.as_str(), report);
 }
@@ -963,15 +963,19 @@ fn only_a_successful_empty_discovery_skips_devices_and_back_follows_that_route()
         version: crate::model::FIRST_RUN_VERSION,
         step: FirstRunStep::Devices,
     });
-    for state in ["idle", "loading", "failed"] {
-        runtime.snapshot.status.machine_profiles.state = state.to_owned();
+    for state in [
+        crate::model::MachineProfilesState::Idle,
+        crate::model::MachineProfilesState::Loading,
+        crate::model::MachineProfilesState::Failed,
+    ] {
+        runtime.snapshot.status.machine_profiles.state = state;
         assert!(
             !runtime.settle_first_run_devices(),
-            "{state} is not an empty saved list"
+            "{state:?} is not an empty saved list"
         );
         assert_eq!(step(&runtime), Some(FirstRunStep::Devices));
     }
-    runtime.snapshot.status.machine_profiles.state = "ready".to_owned();
+    runtime.snapshot.status.machine_profiles.state = crate::model::MachineProfilesState::Ready;
     assert!(runtime.settle_first_run_devices());
     assert_eq!(step(&runtime), Some(FirstRunStep::Notifications));
     assert!(runtime.dispatch_json(&event(

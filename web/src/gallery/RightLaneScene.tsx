@@ -185,7 +185,7 @@ export function RightLaneScene({ theme, scale, content, state }: SceneParams & {
     // The project's Hide AI, so the tool draws its 제안 and Memory tabs and the rail counts both.
     const memory = { ...memorySceneProject("workspace"), workspace_id: workspace.id };
     const suggestions = hideAiSceneProject("new", workspace.id);
-    return { scene, editor: { tabs: lane.documents ? tabs : [], active_tab_id: lane.documents ? "t1" : null }, documents, listings, memory, suggestions, usage };
+    return { scene, editor: { tabs: lane.documents ? tabs : [], active_tab_id: lane.documents ? "t1" : null, document: null, archive_detail: null, opening: [] }, documents, listings, memory, suggestions, usage };
   }, [content, lane, open, state]);
   const actions = useMemo(() => createActions(() => true), []);
   useLayoutEffect(() => {

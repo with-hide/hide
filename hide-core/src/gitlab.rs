@@ -18,6 +18,7 @@
 //! reviewers (never from REST `approvals.approved`, which is true with no
 //! approval when none is required).
 
+use crate::model::PrCardPart;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -1083,15 +1084,15 @@ pub(crate) fn read_card(
 /// `mergeRequest`, then the field), or `None` when an error names no part:
 /// gitlab.com answers the fields it could read beside the errors of those it
 /// could not, and an unread field is not an empty one.
-fn failed_card_parts(value: &serde_json::Value) -> Option<Vec<&'static str>> {
+fn failed_card_parts(value: &serde_json::Value) -> Option<Vec<PrCardPart>> {
     let mut parts = Vec::new();
     for error in value["errors"].as_array().into_iter().flatten() {
         let field = error["path"].get(2).and_then(serde_json::Value::as_str);
         let part = match field {
-            Some("description") => "body",
-            Some("diffStats" | "diffStatsSummary") => "files",
+            Some("description") => PrCardPart::Body,
+            Some("diffStats" | "diffStatsSummary") => PrCardPart::Files,
             Some("discussions" | "resolvableDiscussionsCount" | "resolvedDiscussionsCount") => {
-                "threads"
+                PrCardPart::Threads
             }
             // Whether the account may merge: without it the card offers no
             // merge, and the rest of the card stands.
@@ -1125,16 +1126,19 @@ pub(crate) fn parse_card(output: &str) -> Result<CardRead, String> {
         failed,
         ..CardRead::default()
     };
-    let unread = |part: &str| read.failed.contains(&part);
-    let (body_unread, files_unread, threads_unread) =
-        (unread("body"), unread("files"), unread("threads"));
+    let unread = |part: PrCardPart| read.failed.contains(&part);
+    let (body_unread, files_unread, threads_unread) = (
+        unread(PrCardPart::Body),
+        unread(PrCardPart::Files),
+        unread(PrCardPart::Threads),
+    );
     match &merge_request["description"] {
         _ if body_unread => {}
         serde_json::Value::String(body) => {
             read.body = Some(crate::github::card::capped_body(body));
         }
         serde_json::Value::Null => read.body = Some(String::new()),
-        _ => read.failed.push("body"),
+        _ => read.failed.push(PrCardPart::Body),
     }
     match merge_request["diffStats"].as_array() {
         _ if files_unread => {}
@@ -1161,7 +1165,7 @@ pub(crate) fn parse_card(output: &str) -> Result<CardRead, String> {
                     .collect(),
             );
         }
-        None => read.failed.push("files"),
+        None => read.failed.push(PrCardPart::Files),
     }
     let open_total = merge_request["resolvableDiscussionsCount"]
         .as_u64()
@@ -1197,11 +1201,11 @@ pub(crate) fn parse_card(output: &str) -> Result<CardRead, String> {
             // holds fewer open ones than gitlab.com counts, the threads drawn
             // are some of them, and the part says it was not read whole.
             if open_total.is_none_or(|total| (threads.len() as u64) < total) {
-                read.failed.push("threads");
+                read.failed.push(PrCardPart::Threads);
             }
             read.threads = Some(threads);
         }
-        None => read.failed.push("threads"),
+        None => read.failed.push(PrCardPart::Threads),
     }
     // gitlab.com merges a merge request its own way (the project's method,
     // a squash when the merge request or the project asks for one) and has

@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "../actions";
 import { TooltipProvider } from "../components/ui/tooltip";
-import type { Device, Kit, KitAgent, KitFeatureId, KitPiece } from "../snapshot";
+import type { Device, Kit, KitAgent, KitFeatureId, KitPiece, KitWhy } from "../snapshot";
 import { useShellStore } from "../store";
 import type { DispatchFn } from "../ws";
 import { AgentsTab } from "./AgentsTab";
@@ -18,7 +18,7 @@ vi.hoisted(() => {
 });
 
 // What the core's `reinstall_repairs` answers for a piece in this state.
-const piece = (state: KitPiece["state"], cause: string | null = null): KitPiece => ({ state, why: cause ? { cause } : null, location: null, repairs: ["outdated", "not_installed", "removed", "failed"].includes(state) && cause !== "update_agent" });
+const piece = (state: KitPiece["state"], cause: KitWhy["cause"] | null = null): KitPiece => ({ state, why: cause ? { cause } : null, location: null, repairs: ["outdated", "not_installed", "removed", "failed"].includes(state) && cause !== "update_agent" });
 const LABELS: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", grok: "Grok", pi: "Pi", omp: "omp", antigravity: "Antigravity" };
 const FEATURES: KitFeatureId[] = ["skill", "guidance", "letters", "bell", "memory", "sleep", "fork", "start", "titles"];
 
@@ -31,7 +31,7 @@ const agent = (id: string, over: Partial<KitAgent> = {}): KitAgent => ({
   skill: piece("installed"),
   hook: piece("installed"),
   doc_url: `https://docs.example.test/${id}`,
-  ...over,
+  partial: false, features: [], sessions: null, update: null, ...over,
 });
 // What a Partial agent does in the fixture: the skill alone.
 const supports = (feature: KitFeatureId) => feature === "skill";
@@ -55,7 +55,7 @@ const SIX = [
   agent("antigravity", { availability: "not_installed" }),
 ];
 
-const kit = (agents: KitAgent[], over: Partial<Kit> = {}): Kit => ({ unavailable: null, busy: false, components: [], agents, offers_reinstall: false, problems: [], shares_account_with: null, ...over });
+const kit = (agents: KitAgent[], over: Partial<Kit> = {}): Kit => ({ unavailable: null, busy: false, components: [], agents, offers_reinstall: false, problems: [], shares_account_with: null, codex_daemon: null, codex_daemon_on: null, codex_daemon_off: null, checking: false, check_failed: null, refused: null, profiles: null, store: null, store_new_session: [], ...over });
 const device = (id: string, over: Partial<Device> = {}): Device => ({ agent_scope: emptyScope(), id, label: id === "local" ? "mini" : "Studio", kind: id === "local" ? "local" : "remote", state: id === "local" ? "local" : "ready", message: null, ssh_alias: id === "local" ? null : id, agent_count: 0, test: null, kit: kit(SIX), ...over });
 
 const state = (devices: Device[]) => ({
@@ -286,8 +286,8 @@ it("Check again asks the kit and shows the kit's own state: under way while it r
   expect(reading.q("[data-agents-check]")?.getAttribute("aria-busy")).toBe("true");
   await reading.unmount();
 
-  const failed = await mount(state([device("local", { kit: kit(SIX, { check_failed: "timed_out" }) })]));
-  expect(failed.q("[data-agents-check-failed]")?.textContent).toBe("Couldn't check again: it took too long");
+  const failed = await mount(state([device("local", { kit: kit(SIX, { check_failed: "read_failed" }) })]));
+  expect(failed.q("[data-agents-check-failed]")?.textContent).toBe("Couldn't check again: the read did not finish");
   expect(failed.all("[data-agent-row]")).toHaveLength(6);
   await failed.unmount();
 });
@@ -425,7 +425,7 @@ it("reads each machine's own permission, adds nothing for Ask every time, and sa
 });
 
 it("says why a hook waits in plain words, naming the piece only in its hover (PRD opencode-plugin B14)", async () => {
-  const waiting = { state: "absent" as const, why: { cause: "not_created_yet", value: "~/.pi/agent" }, location: null, repairs: false };
+  const waiting = { state: "absent" as const, why: { cause: "not_created_yet" as const, value: "~/.pi/agent" }, location: null, repairs: false };
   const { q, unmount } = await mount(state([device("local", { kit: kit([agent("pi", { hook: waiting })]) })]));
   const line = q('[data-agent-hook-wait="local:pi"]')!;
   expect(line.textContent).toBe("Hide puts it in once the agent makes this folder: ~/.pi/agent");

@@ -8,7 +8,7 @@
 
 import type { PrBoard, TaskCardScope } from "../agentScope";
 import type { NodeUsage, TaskCost } from "../generated/hided-ws";
-import type { AgentRow, Checkout, LinkSummaries, Device, EditorDocumentSnapshot, EditorTabSnapshot, MemoryRow, PrState, ProjectMemory, PullRequest, SidebarLens, SnapshotRest, ViewDisplaySnapshot, Workspace } from "../snapshot";
+import type { AgentRow, Checkout, LinkSummaries, Device, EditorDocumentSnapshot, EditorSnapshot, EditorTabSnapshot, MemoryRow, PrState, ProjectMemory, PullRequest, SidebarLens, SnapshotRest, ViewDisplaySnapshot, Workspace } from "../snapshot";
 import type { MobileState } from "../mobileSettings";
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
 import { overviewWorld, type OverviewWorld } from "./overviewSceneData";
@@ -272,7 +272,7 @@ export function withoutHideAi(scene: { rest: SnapshotRest; agents: AgentRow[] })
 const NOW_SKEW = 90_000;
 
 const MACHINE = (platform: string): NonNullable<Device["host"]> => ({ consent: "granted", helper_root: "~/.hide/host-helper", cli_dir: "~/.local/bin", contract: 3, bound_identity: "SHA256:example", granted_at_unix_ms: 1, state: "ready", message: null, platform, helper_path: "~/.hide/host-helper/current/hided" });
-const KIT: NonNullable<Device["kit"]> = { unavailable: null, busy: false, components: [{ id: "cli", label: "hide command", state: "installed", why: null, location: "~/.local/bin/hide", repairs: false }], agents: [], offers_reinstall: false, problems: [], shares_account_with: null };
+const KIT: NonNullable<Device["kit"]> = { unavailable: null, busy: false, components: [{ id: "cli", label: "hide command", state: "installed", why: null, location: "~/.local/bin/hide", repairs: false }], agents: [], offers_reinstall: false, problems: [], shares_account_with: null, codex_daemon: null, codex_daemon_on: null, codex_daemon_off: null, checking: false, check_failed: null, refused: null, profiles: null, store: null, store_new_session: [] };
 
 /** The sidebar of the attention shot with two more machines registered beside the core's, and one paired phone. */
 export function landingDevices(nowMs: number, width: number): { rest: SnapshotRest; agents: AgentRow[]; mobile: MobileState } {
@@ -340,7 +340,7 @@ export function landingWorkspace(nowMs: number, width: number, expanded: string[
   const pulls: PullRequest[] = listed.map(({ pull, state }) => ({
     number: pull.number, title: pull.title, url: pull.url, badge: pull.badge, review: pull.review ?? null, is_draft: false, checks: pull.checks,
     head_branch: pull.head_branch, base_branch: "main", closing_issues: [], state, created_at_unix_ms: nowMs - 40 * 60_000, updated_at_unix_ms: nowMs - 2 * 60_000,
-    ...(state === "merged" ? { merged_at_unix_ms: nowMs - 9 * 60_000 } : {}),
+    work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "not_queued" }, review_requested_at_unix_ms: null, reviewers: [], reviewers_more: 0, required_approvals: null }, reference: null, merged_at_unix_ms: state === "merged" ? nowMs - 9 * 60_000 : null,
   }));
   const groups = (["needs_you", "working", "merged"] as const).map((group) => ({ group, numbers: listed.filter((item) => item.group === group).map((item) => item.pull.number) }));
   const prs: PrBoard = {
@@ -352,7 +352,7 @@ export function landingWorkspace(nowMs: number, width: number, expanded: string[
     groups,
     needs_you: groups[0]!.numbers.length,
   };
-  const github = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowMs - 60_000 };
+  const github = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowMs - 60_000, unread_queries: [], host: null };
   // A pane's header reads the title its agent row carries.
   const titled = { ...tab, panes: tab.panes.map((pane) => ({ ...pane, identity_label: scene.agents.find((row) => row.pane_id === pane.id)?.identity_label ?? pane.identity_label })) };
   // Two worktrees nobody works in any more: one with changes not committed, one with commits not pushed.
@@ -431,7 +431,7 @@ export function landingSpecPdf(): Uint8Array {
  * is the desktop host's to draw, so the scene hands the shell a still of it
  * (`landing-invoices-<theme>.svg`).
  */
-export function landingBrowser(nowMs: number, width: number, step: BrowserStep): { rest: SnapshotRest; agents: AgentRow[]; editor: { tabs: EditorTabSnapshot[]; active_tab_id: string | null }; documents: Record<string, EditorDocumentSnapshot> } {
+export function landingBrowser(nowMs: number, width: number, step: BrowserStep): { rest: SnapshotRest; agents: AgentRow[]; editor: EditorSnapshot; documents: Record<string, EditorDocumentSnapshot> } {
   const scene = landingWorkspace(nowMs, width);
   const navigator = scene.rest.navigator!;
   const project = navigator.workspaces!.find((row) => row.id === "hide")!;
@@ -453,7 +453,7 @@ export function landingBrowser(nowMs: number, width: number, step: BrowserStep):
     },
     terminal: { headers: { [BROWSER_PANE]: { working: step < 3, notice: null, band: null } } },
   };
-  return { rest, agents: scene.agents, editor: { tabs: [file], active_tab_id: null }, documents: { [file.id]: document } };
+  return { rest, agents: scene.agents, editor: { tabs: [file], active_tab_id: null, document: null, archive_detail: null, opening: [] }, documents: { [file.id]: document } };
 }
 
 const MINUTE = 60_000;
@@ -612,15 +612,15 @@ export function landingMap(nowMs: number): OverviewWorld {
  */
 export function landingMemory(nowMs: number, workspaceId: string): ProjectMemory {
   const card = (number: number, title: string, kind: MemoryRow["kind"], given: number, pulled: number, human: number, ago: number, promotion: MemoryRow["promotion"] = null): MemoryRow => ({
-    number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: nowMs - ago, verifying: false, promotion,
+    number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: nowMs - ago, verifying: false, promotion, stale: false,
   });
   const rows = [
     card(13, "Use pnpm, never npm", "rule", 6, 4, 2, 40 * MINUTE),
     card(14, "Exports stay in UTC; the invoice PDF shows local time", "decision", 4, 2, 1, 2 * 60 * MINUTE),
     card(16, "An empty invoice list exports a header row, not an empty file", "decision", 2, 1, 1, 25 * MINUTE),
     card(11, "Above 10,000 rows the export times out; page it", "lesson", 3, 2, 1, DAY),
-    card(10, "Release notes wait for a person to read them", "rule", 5, 3, 2, 2 * DAY, { state: "running", agent: { name: "memory-promote-m10", pane_id: "w1:p9" }, pr_number: null, target_path: null, github_failure: null }),
-    card(9, "Run the export tests before opening a pull request", "rule", 8, 6, 2, 3 * DAY, { state: "merged", agent: null, pr_number: 474, target_path: "CONTRIBUTING.md", github_failure: null }),
+    card(10, "Release notes wait for a person to read them", "rule", 5, 3, 2, 2 * DAY, { state: "running", agent: { name: "memory-promote-m10", pane_id: "w1:p9" }, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
+    card(9, "Run the export tests before opening a pull request", "rule", 8, 6, 2, 3 * DAY, { state: "merged", agent: null, pr_number: 474, target_path: "CONTRIBUTING.md", github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
     card(7, "Invoices live in the billing schema, not public", "fact", 7, 5, 0, 4 * DAY),
   ];
   return {
@@ -629,7 +629,7 @@ export function landingMemory(nowMs: number, workspaceId: string): ProjectMemory
     questions: [{ kind: "promote", number: 13, title: rows[0]!.title, human_session_count: 2, pulled_session_count: 4 }],
     analysis: "idle", consent_required: false, usable_cards: rows.length, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null,
     expanded: null,
-    search: null,
+    search: null, preparing_hooks: false, action_failure: null, archived: [],
   };
 }
 

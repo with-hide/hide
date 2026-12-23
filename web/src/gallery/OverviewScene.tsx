@@ -26,6 +26,8 @@ import { installKeyboard } from "../keyboard";
 import { Palette } from "../Palette";
 import { requireInterfaceLanguage, type InterfaceLanguage } from "../i18n/locale";
 
+const NO_OPTIONS: SessionSearchOptions = { request_id: null, device_id: null, project_root: null, agent: null, since_unix_ms: null, until_unix_ms: null, status: null, include_titles: false, include_flows: false, cursor: null };
+
 const STATES = ["work", "mission-ask", "focus", "backlog", "backlog-missed", "backlog-add", "backlog-detail", "projects", "history", "usage", "home-record", "record"] as const;
 type OverviewSceneState = (typeof STATES)[number];
 export type OverviewSceneParams = { state: OverviewSceneState; theme: "light" | "dark"; palette: "hide" | "neutral"; language: InterfaceLanguage; scale: number; content?: string };
@@ -62,7 +64,7 @@ export function OverviewScene({ state, theme, palette, language, scale, content 
   // This adapter only serves invented gallery data. Runtime policy is tested
   // against the isolated daemon; no external write is made by this scene.
   const actions = useMemo(() => createActions((event) => {
-    const payload = event.payload as { workspace_id?: string; task_key?: string; query?: string; options?: SessionSearchOptions; session?: WorkSession };
+    const payload = event.payload as { workspace_id?: string; task_key?: string; query?: string; options?: Partial<SessionSearchOptions>; session?: WorkSession };
     if (event.kind === "issue_detail_request") {
       const workspace = world.rest.navigator?.workspaces?.find((row) => row.id === payload.workspace_id);
       const task = workspace?.tasks?.tasks.find((row) => row.key === payload.task_key);
@@ -82,11 +84,11 @@ export function OverviewScene({ state, theme, palette, language, scale, content 
         const matches = recorded.filter((request) => (!options?.since_unix_ms || request.at_unix_ms >= options.since_unix_ms) && request.text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).map((request) => ({ kind: "request" as const, text: request.text, at_unix_ms: request.at_unix_ms, request_offset: request.offset }));
         return matches.length ? [{ session: record.session, title: record.title, matched: matches[0]!.text, at_unix_ms: matches[0]!.at_unix_ms, cwd: record.cwd, project_root: project, status, matches: matches.slice(0, 5), match_count: matches.length, request_count: recorded.length }] : [];
       });
-      useShellStore.setState({ sessionWorkSearch: { query, options, loading: false, failure: null, next_cursor: null, results } });
+      useShellStore.setState({ sessionWorkSearch: { query, options: { ...NO_OPTIONS, ...options }, loading: false, failure: null, next_cursor: null, results } });
     }
     if (event.kind === "session_record_open" && payload.session) {
       const record = history.find((row) => workKey(row.record.session) === workKey(payload.session!))?.record ?? null;
-      useShellStore.setState({ sessionRecord: { session: payload.session, loading: false, failure: null, record } });
+      useShellStore.setState({ sessionRecord: { session: payload.session, loading: false, failure: null, record, views_omitted: 0 } });
     }
     return true;
   }), [world, history]);
@@ -98,7 +100,7 @@ export function OverviewScene({ state, theme, palette, language, scale, content 
   useLayoutEffect(() => {
     // `mission-ask`: a mission no row carries waits on the operator beside the agents that do (PRD mission-node-simple B14).
     const rest = state === "mission-ask" ? withMissionAsk(structuredClone(world.rest), "local", Date.now()) : structuredClone(world.rest);
-    const sessionRecord = { session: world.recordSession, loading: false, failure: null, record: world.record };
+    const sessionRecord = { session: world.recordSession, loading: false, failure: null, record: world.record, views_omitted: 0 };
     if (state === "record") {
       const project = rest.navigator!.workspaces!.find((row) => row.id === "hide")!;
       const checkout = project.checkouts.find((row) => row.id === "hide:sidebar")!;

@@ -83,7 +83,8 @@ export function pickedAnchor(model: LineModel, from: number, to: number): ViewCo
 }
 
 function sideOf(anchor: ViewCommentAnchor): Side | undefined {
-  return anchor.kind === "lines" ? anchor.side : undefined;
+  if (anchor.kind !== "lines" || !anchor.side) return undefined;
+  return anchor.side === "old" ? "old" : "new";
 }
 
 /** The row a comment's block goes under: its last line, else its first, else the end. */

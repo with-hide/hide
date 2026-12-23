@@ -29,18 +29,18 @@ const requestA = "Private original request from device A";
 const requestB = "Private original request from device B";
 const responseA = "Private original answer from device A";
 const responseB = "Private original answer from device B";
-const task = (title: string): Task => ({ key, source: "local", id: "L-1", url: null, title, open: true, labels: [], author: null, assignees: [], created_at_unix_ms: null, updated_at_unix_ms: null });
+const task = (title: string): Task => ({ key, source: "local", id: "L-1", url: null, title, open: true, labels: [], author: null, assignees: [], created_at_unix_ms: null, updated_at_unix_ms: null, closed_at_unix_ms: null, blocked_by: [], sub_issues: null });
 const project = (id: string, device: string, title: string): Workspace & { tasks: NonNullable<Workspace["tasks"]> } => ({
   id, device_id: device, path: "/repo", label: id, is_git: true, branches: ["main"], default_branch: "main",
   registered: true, temporary: false, pinned: false, inactive_checkouts: { expanded: false, checkout_ids: [] },
-  checkouts: [], agent_scope: emptyScope(), tasks: { source: null, tasks: [task(title)], overflow: false },
+  checkouts: [], agent_scope: emptyScope(), tasks: { source: null, tasks: [task(title)], overflow: false, sources: [] },
 });
 const a = project("project-a", "device-a", "Memo on A");
 const b = project("project-b", "device-b", "Memo on B");
 const projects: BoardProject[] = [a, b].map((workspace) => ({ workspace, agents: [], device: null }));
 const answer = (workspace: Workspace, body: string): IssueDetail => ({
   workspace_id: workspace.id, device_id: workspace.device_id, task_key: key, phase: "ready", body,
-  failure: null, labels: [], author: null, created_at_unix_ms: null, assignees: [], comment_count: null, comments: [],
+  failure: null, labels: [], author: null, created_at_unix_ms: null, assignees: [], comment_count: null, comments: [], comments_cursor: null, comments_has_more: false, comments_limited: false, comments_loading: false,
 });
 const origin = (workspace: Workspace, request: string, response: string): BacklogOrigin => ({
   workspace_id: workspace.id, device_id: workspace.device_id, task_key: key, phase: "ready",
@@ -201,7 +201,7 @@ it("keeps A's missed flag after B is undone without giving it to B, while GitHub
         issue_work: { detail: null, name: null, missed_keys: [
           { task_key: key, device_id: a.device_id }, { task_key: key, device_id: b.device_id },
           { task_key: github.key, device_id: null },
-        ] },
+        ], update: null },
       } as SnapshotRest });
       root.render(<TooltipProvider><OverviewBacklog projects={rows} deviceId={a.device_id} actions={actions} /></TooltipProvider>);
     });

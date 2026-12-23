@@ -456,7 +456,7 @@ function deskCheckout(model: DeskModel, place: PracticePlace, scope: AgentScope,
       deletion_gate: { blocked: null, warnings: [], pane_count: model.panes.length, can_delete_branch: true, branch_loss: null, discard: null },
     },
     pull_request: null,
-    github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowMs },
+    github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowMs, unread_queries: [], host: null },
     tabs,
     active_tab_id: model.activeTab,
     // A tab holding only delegated children stays off the strip; the sidebar still reaches it.
@@ -599,7 +599,7 @@ export function withViewedFile(view: WorldView, file: ViewedFile): WorldView {
 export function viewedFileFrames(file: ViewedFile): Pick<WorldFrames, "editor" | "documents"> {
   const tab: EditorTabSnapshot = { id: VIEWED_FILE_TAB, device_id: "local", workspace_id: file.workspaceId, checkout_id: file.checkoutId, path: file.path, label: file.label, kind: "file", diff_committed: null, markdown_live: true, wrap: false, dirty: false, preview: true };
   const document: EditorDocumentSnapshot = { path: file.path, language: "markdown", document_kind: "markdown", contents_utf8: file.contents, revision: "sha256:0", dirty: false, readonly_reason: null, conflict: null, save: null };
-  return { editor: { tabs: [tab], active_tab_id: VIEWED_FILE_TAB }, documents: { [VIEWED_FILE_TAB]: document } };
+  return { editor: { tabs: [tab], active_tab_id: VIEWED_FILE_TAB, document: null, archive_detail: null, opening: [] }, documents: { [VIEWED_FILE_TAB]: document } };
 }
 
 /** The id of the card tab a world draws `index`-th on the desk. */

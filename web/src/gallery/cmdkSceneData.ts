@@ -107,5 +107,5 @@ export const CMDK_ASKED: Readonly<Record<string, number>> = { "p-child": 1, "p-d
 /** What the explicit GitHub search finds for the scene: a pull request and an issue this Mac does not hold. */
 export const CMDK_RESULTS: GithubSearchResult[] = [
   { kind: "pr", repository: "acme/hide", number: 118, title: "Close stale sandbox watches", state: "merged", url: "https://github.com/acme/hide/pull/118", pr_state: "merged" },
-  { kind: "issue", repository: "acme/hide", number: 96, title: "mailbox sandbox 거부 로그가 비어 있음", state: "closed", url: "https://github.com/acme/hide/issues/96" },
+  { kind: "issue", repository: "acme/hide", number: 96, title: "mailbox sandbox 거부 로그가 비어 있음", state: "closed", url: "https://github.com/acme/hide/issues/96", pr_state: null },
 ];

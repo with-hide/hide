@@ -258,7 +258,7 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
     const editorDocs: Record<string, EditorDocumentSnapshot> = focusMode ? {
       et1: { path: "/fixture/hide/한글 노트.md", language: "markdown", document_kind: "markdown", contents_utf8: CONTENT, revision: "sha256:0", dirty: false, readonly_reason: null, conflict: null, save: null },
     } : {};
-    useShellStore.setState({ agents: [claudeAgent], focusedPaneId: p1.id, rest: rest as unknown as SnapshotRest, ...(focusMode ? { editor: { tabs: editorTabs, active_tab_id: "et1" }, documents: editorDocs } : {}) });
+    useShellStore.setState({ agents: [claudeAgent], focusedPaneId: p1.id, rest: rest as unknown as SnapshotRest, ...(focusMode ? { editor: { tabs: editorTabs, active_tab_id: "et1", document: null, archive_detail: null, opening: [] }, documents: editorDocs } : {}) });
     useUiStore.setState({ screen: { kind: "workspace" } as never, overviewOpen: false, paneConversation: null });
 
     const frame = requestAnimationFrame(() => {

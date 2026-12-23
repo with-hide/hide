@@ -9,13 +9,13 @@
 //! state. Every list keeps the most recently changed record last and holds at
 //! most [`OVERVIEW_GRAPH_LIST_LIMIT`]; past it the least recently changed goes.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const OVERVIEW_GRAPH_LIST_LIMIT: usize = 512;
 
-/// Which sessions the map lights (`contracts/snapshot-wire-enums.json`:
-/// `overview_graph_focus`).
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+/// Which sessions the map lights.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OverviewGraphFocus {
     #[default]
@@ -25,7 +25,7 @@ pub enum OverviewGraphFocus {
     Results,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GraphProjectKey {
     pub device_id: String,
@@ -35,7 +35,7 @@ pub struct GraphProjectKey {
 /// A session as the map names it: its machine, its engine pane, and the
 /// digest of its native session (or the native id where no digest is known),
 /// so a pane that later hosts another session is not taken for this one.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GraphSessionKey {
     pub device_id: String,
@@ -48,7 +48,7 @@ pub struct GraphSessionKey {
 /// are one choice for every map. A place kept for a tool's own map, which an
 /// outside connection no longer has (PRD external-connections B35), names a
 /// `tool` this scope does not read, so loading skips it as unreadable.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GraphScope {
     All {
@@ -60,7 +60,7 @@ pub enum GraphScope {
     },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GraphTeamFold {
     pub session: GraphSessionKey,
@@ -69,8 +69,9 @@ pub struct GraphTeamFold {
 
 /// Where something was dropped, in map units at an interface scale of one
 /// (D-08).
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "GraphPlaceOf{K}")]
 pub struct GraphPlace<K> {
     pub scope: GraphScope,
     pub key: K,
@@ -78,7 +79,7 @@ pub struct GraphPlace<K> {
     pub y: f64,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, JsonSchema)]
 pub struct OverviewGraphChoices {
     #[serde(default)]
     pub focus: OverviewGraphFocus,

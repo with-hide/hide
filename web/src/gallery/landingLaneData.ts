@@ -59,7 +59,7 @@ export function landingPrCard(): PrCard {
       { path: "src/export/button.tsx", additions: 24, deletions: 3, generated: false },
       { path: "src/export/csv.test.ts", additions: 88, deletions: 0, generated: false },
     ],
-    files_total: 3, threads: [], merge: { methods: ["merge", "squash"], queue: false, can_merge: true }, failed: [], write: null,
+    files_total: 3, threads: [], merge: { methods: ["merge", "squash"], queue: false, can_merge: true }, failed: [], write: null, host: null,
   };
 }
 
@@ -67,7 +67,7 @@ export function landingPrCard(): PrCard {
 export function landingPrWork(pull: PullRequest): PullRequest {
   return {
     ...pull, review: "approved", checks: "passing",
-    work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 0, check_counts: { total: 12, passed: 12, failed: 0, running: 0, waiting: 0, skipped: 0, unknown: 0 }, queue: { state: "not_queued" }, review_requested_at_unix_ms: null },
+    work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 0, check_counts: { total: 12, passed: 12, failed: 0, running: 0, waiting: 0, skipped: 0, unknown: 0 }, queue: { state: "not_queued" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null },
   } as PullRequest;
 }
 
@@ -84,7 +84,7 @@ export function landingPrLink(nowMs: number, agents: AgentRow[], pull: PullReque
   ];
   return {
     workspace_id: PROJECT, target: { kind: "pr", number: 431 }, loading: false, failure: null,
-    pr: { number: 431, branch: pull.head_branch ?? "feat/export-csv", title: pull.title, url: pull.url, created_at_unix_ms: nowMs - 52 * MINUTE, closed_at_unix_ms: null, merged_at_unix_ms: null, state: "mergeable", issues: [], worktrees: [] },
+    pr: { number: 431, branch: pull.head_branch ?? "feat/export-csv", title: pull.title, url: pull.url, created_at_unix_ms: nowMs - 52 * MINUTE, closed_at_unix_ms: null, merged_at_unix_ms: null, state: "mergeable", issues: [], worktrees: [], reference: null },
     prs: [], sessions, total: sessions.length,
   } as LinkPanel;
 }
@@ -106,7 +106,7 @@ export function landingRecord(nowMs: number, agents: AgentRow[]): SessionRecord 
     return {
       session, title, fallback_title: agent, native_title: title, manual_title: null, state: end === "working" ? "working" : "idle", cwd: "/work/billing-app", path: null,
       started_at_unix_ms: nowMs - 50 * MINUTE, ended_at_unix_ms: null, status: { end, line, at_unix_ms: nowMs - 4 * MINUTE, limited: null, settled: null },
-      asks: [], folded_asks: [], flows: [], omitted_requests: 0, outputs: made, pr_groups: outputs.length ? [{ child: null, name: title, pulls: outputs.map(([number, name, state]) => listedPull(number, name, state, null, pullUrl(number))) }] : [], children: [],
+      asks: [], folded_asks: [], flows: [], omitted_requests: 0, outputs: made, pr_groups: outputs.length ? [{ child: null, name: title, pulls: outputs.map(([number, name, state]) => listedPull(number, name, state, null, pullUrl(number))) }] : [], children: [], project: null, repository: null,
     };
   };
   const children = [
@@ -130,7 +130,7 @@ export function landingRecord(nowMs: number, agents: AgentRow[]): SessionRecord 
         request(nowMs, 4, 22, `${ref(431)} is ready and its tests pass.`, { letter_from: "Export invoices as CSV", summary: null }),
       ], null),
     ],
-    folded_asks: [], omitted_requests: 0, outputs, pr_groups: children.filter((one) => one.pr_groups.length).map((one) => ({ child: one.session, name: one.title, pulls: one.pr_groups[0]!.pulls.map((pull) => ({ ...pull, own: false, holders: [one.title] })) })), children,
+    folded_asks: [], omitted_requests: 0, outputs, pr_groups: children.filter((one) => one.pr_groups.length).map((one) => ({ child: one.session, name: one.title, pulls: one.pr_groups[0]!.pulls.map((pull) => ({ ...pull, own: false, holders: [one.title] })) })), children, project: null, repository: null,
   };
 }
 

@@ -314,7 +314,7 @@ pub(crate) enum Change {
 }
 
 /// One agent that runs with a profile, as a refused removal lists it (B27).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct InUse {
     pub pane_id: String,
     pub title: String,
@@ -329,7 +329,8 @@ pub struct InUse {
 /// What the screen's last profile request came to
 /// (`status.agent_profile_answer`): the request id it carried and the
 /// machine, then its outcome.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "AgentProfileAnswer")]
 pub struct ProfileAnswer {
     pub request_id: String,
     pub device_id: String,
@@ -379,8 +380,7 @@ fn is_none_counted(count: &usize) -> bool {
     *count == 0
 }
 
-/// Whether the request is still running (`contracts/snapshot-wire-enums.json`:
-/// `profile_answer_state`).
+/// Whether the request is still running.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(rename = "AgentProfileAnswerState")]

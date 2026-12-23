@@ -73,7 +73,7 @@ export function shelfPulls(outputs: readonly DeskOutput[], pulls: readonly Sessi
     if (number === null) throw new Error(`PR output ${output.id} names no number in its address`);
     // The core labels a pull request's View `#<number> <title>` (`DeskJobOutput`); the mark writes the number itself.
     const title = output.label.startsWith(`#${number} `) ? output.label.slice(`#${number} `.length) : output.label;
-    all.push({ url: output.url, number, title, state: output.pr_state, own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+    all.push({ url: output.url, number, title, state: output.pr_state, own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null });
     shown.set(output.url, output);
   }
   return { pulls: all, shown };

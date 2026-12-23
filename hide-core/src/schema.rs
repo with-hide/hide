@@ -59,6 +59,63 @@ fn snapshot_parts(generator: &mut SchemaGenerator) {
     generator.subschema_for::<hide_kit::store::StoreReport>();
     generator.subschema_for::<crate::model::StoreAnswer>();
     generator.subschema_for::<crate::runtime::StoreAskSnapshot>();
+    // Disk sizes and a project's cleanup (`Checkout::disk`, `Workspace::disk`,
+    // `Workspace::cleanup`).
+    generator.subschema_for::<crate::model::DiskUsageSnapshot>();
+    generator.subschema_for::<crate::model::ProjectDiskSnapshot>();
+    generator.subschema_for::<crate::worktree_cleanup::CleanupSnapshot>();
+    // The Overview map (`overview_graph`, `ui_state.overview_graph`).
+    generator.subschema_for::<crate::model::OverviewGraphSnapshot>();
+    generator.subschema_for::<crate::model::OverviewGraphChoices>();
+    // Pull requests, issues and the backlog.
+    generator.subschema_for::<crate::model::PullRequestSnapshot>();
+    generator.subschema_for::<crate::model::GithubStatusSnapshot>();
+    generator.subschema_for::<crate::model::PrWorkSnapshot>();
+    generator.subschema_for::<crate::model::IssueWorkSnapshot>();
+    generator.subschema_for::<crate::model::IssueSettingsSnapshot>();
+    generator.subschema_for::<crate::issues::ProjectIssuesSnapshot>();
+    generator.subschema_for::<crate::issues::IssueLinkSnapshot>();
+    generator.subschema_for::<crate::tasks::ProjectTasksSnapshot>();
+    generator.subschema_for::<crate::model::TaskView>();
+    generator.subschema_for::<crate::agent_state::work::family::SessionPulls>();
+    generator.subschema_for::<crate::agent_state::work::family::PrGroup>();
+    generator.subschema_for::<crate::mission_repos::RepoPr>();
+    generator.subschema_for::<crate::links::ledger::PrSettlement>();
+    // Adding a project, and the operations its screens follow.
+    generator.subschema_for::<crate::model::ProjectAddReceiptSnapshot>();
+    generator.subschema_for::<crate::model::TaskOperationSnapshot>();
+    generator.subschema_for::<crate::model::RepositoryCloneSnapshot>();
+    // A project's Memory, and what the operator does with a card.
+    generator.subschema_for::<crate::model::MemorySnapshot>();
+    generator.subschema_for::<crate::model::MemoryAction>();
+    // Links, work records and the archive.
+    generator.subschema_for::<crate::links::LinkPanelSnapshot>();
+    generator.subschema_for::<crate::links::LinkSummariesSnapshot>();
+    generator.subschema_for::<crate::links::ledger::SessionRecordSnapshot>();
+    generator.subschema_for::<crate::links::ledger::SessionWorkSummary>();
+    generator.subschema_for::<crate::links::ledger::SessionSearchSnapshot>();
+    generator.subschema_for::<crate::session_archive::ArchivedSessionSnapshot>();
+    // Each pane's own plan.
+    generator.subschema_for::<crate::runtime::plans::PlansSnapshot>();
+    // Views, the editor's documents and changed files.
+    generator.subschema_for::<crate::model::ViewLayoutSnapshot>();
+    generator.subschema_for::<crate::model::ViewFeedbackSnapshot>();
+    generator.subschema_for::<crate::model::ViewFeedbackSendSnapshot>();
+    generator.subschema_for::<crate::model::OpenedViewSnapshot>();
+    generator.subschema_for::<crate::model::LookSnapshot>();
+    generator.subschema_for::<crate::model::PaneFindSnapshot>();
+    generator.subschema_for::<crate::model::EditorSnapshot>();
+    generator.subschema_for::<crate::model::DocumentsWire>();
+    generator.subschema_for::<crate::model::ChangesSnapshot>();
+    generator.subschema_for::<crate::model::RemainsSnapshot>();
+    generator.subschema_for::<crate::model::ExplorerOperationSnapshot>();
+    // The install kit, agent profiles and the first run.
+    generator.subschema_for::<crate::model::KitSnapshot>();
+    generator.subschema_for::<crate::agent_profiles::ProfileAnswer>();
+    generator.subschema_for::<crate::model::FirstRun>();
+    generator.subschema_for::<crate::model::FirstRunChoices>();
+    generator.subschema_for::<crate::model::ScreenIntro>();
+    generator.subschema_for::<crate::model::MachineProfilesSnapshot>();
 }
 
 /// The name two of `types` asked for: schemars calls the second `<name>2`.
@@ -70,7 +127,7 @@ fn shared_name(types: &Map<String, Value>) -> Option<&String> {
 
 /// A schema of what a derived `Serialize` writes. A `Serialize` written by
 /// hand, or a field with `serialize_with`, needs a schema written by hand
-/// too, which `the_contract_describes_what_serde_writes` below holds.
+/// too, which `written_parts` holds.
 fn as_written() -> SchemaSettings {
     SchemaSettings::draft07()
         .for_serialize()
@@ -142,10 +199,7 @@ mod written_parts;
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
-    use serde::ser::SerializeMap;
-    use serde::{Serialize, Serializer};
+    use serde::Serialize;
 
     use super::*;
 
@@ -164,135 +218,6 @@ mod tests {
             committed == snapshot_types(),
             "contracts/snapshot-types.schema.json is not what the types say; write it again as contracts/README.md, Snapshot types, says"
         );
-    }
-
-    /// Every schema that describes a whole value refuses a field it does not
-    /// name, as the screen's types do. A union's cases and the two halves of
-    /// a flattened type describe one value together, so only the value does.
-    fn close(schema: &mut Value) {
-        close_inside(schema);
-        if let Some(map) = schema.as_object_mut()
-            && ["properties", "$ref", "allOf", "anyOf", "oneOf"]
-                .iter()
-                .any(|key| map.contains_key(*key))
-        {
-            map.insert("unevaluatedProperties".into(), json!(false));
-        }
-    }
-
-    fn close_inside(schema: &mut Value) {
-        if let Some(Value::Object(properties)) = schema.get_mut("properties") {
-            properties.values_mut().for_each(close);
-        }
-        for key in ["items", "additionalProperties"] {
-            if let Some(whole) = schema.get_mut(key) {
-                close(whole);
-            }
-        }
-        for key in ["allOf", "anyOf", "oneOf"] {
-            if let Some(Value::Array(parts)) = schema.get_mut(key) {
-                parts.iter_mut().for_each(close_inside);
-            }
-        }
-    }
-
-    /// What of `value` the type `name` of `contract` does not describe, and
-    /// the types that were met on the way.
-    fn read(contract: &Value, name: &str, value: &Value) -> (Vec<String>, BTreeSet<String>) {
-        let mut types = contract["$defs"].clone();
-        let map = types.as_object_mut().unwrap();
-        assert!(map.contains_key(name), "the contract has no {name}");
-        map.values_mut().for_each(close_inside);
-        let validator = jsonschema::validator_for(&json!({
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "$ref": format!("#/$defs/{name}"),
-            "unevaluatedProperties": false,
-            "$defs": types,
-        }))
-        .unwrap();
-        let wrong = validator
-            .iter_errors(value)
-            .map(|error| format!("{name}{}: {error}", error.instance_path()))
-            .collect();
-        let read = serde_json::to_value(validator.evaluate(value).list()).unwrap();
-        let met = read["details"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|unit| unit["valid"] == true)
-            .filter_map(|unit| {
-                let (_, place) = unit["schemaLocation"].as_str()?.split_once("$defs/")?;
-                Some(place.split('/').next()?.to_owned())
-            })
-            .collect();
-        (wrong, met)
-    }
-
-    /// The contract is made from the types' declarations, so a type that
-    /// writes itself another way agrees with the committed file and still
-    /// says something else than the wire. This holds it to values serde
-    /// wrote, and every type of it to being in one of them.
-    #[test]
-    fn the_contract_describes_what_serde_writes() {
-        let contract = snapshot_types();
-        let mut wrong = Vec::new();
-        let mut met = BTreeSet::new();
-        for (name, value) in written_parts::all() {
-            let (errors, types) = read(&contract, name, &value);
-            wrong.extend(errors);
-            met.extend(types);
-        }
-        assert!(wrong.is_empty(), "{wrong:#?}");
-        let missed: Vec<&String> = contract["$defs"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .filter(|name| !met.contains(*name))
-            .collect();
-        assert!(
-            missed.is_empty(),
-            "no value of src/schema/written_parts.rs holds {missed:?}"
-        );
-    }
-
-    /// A type whose `Serialize` is written by hand and whose schema is not:
-    /// the field it leaves out and the one it adds are both found.
-    #[test]
-    fn a_schema_that_is_not_what_is_written_is_refused() {
-        #[derive(JsonSchema)]
-        #[allow(dead_code)]
-        struct Pull {
-            number: u64,
-            draft: bool,
-        }
-        impl Serialize for Pull {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut map = serializer.serialize_map(Some(2))?;
-                map.serialize_entry("number", &self.number)?;
-                map.serialize_entry("state", "draft")?;
-                map.end()
-            }
-        }
-        #[derive(Serialize, JsonSchema)]
-        struct Row {
-            pull: Pull,
-        }
-        let mut generator = as_written().into_generator();
-        generator.subschema_for::<Row>();
-        let contract = json!({"$defs": generator.take_definitions(true)});
-        let row = Row {
-            pull: Pull {
-                number: 1,
-                draft: true,
-            },
-        };
-        let (wrong, _) = read(&contract, "Row", &serde_json::to_value(row).unwrap());
-        let wrong = wrong.join("\n");
-        assert!(
-            wrong.contains("\"draft\" is a required property"),
-            "{wrong}"
-        );
-        assert!(wrong.contains("'state'"), "{wrong}");
     }
 
     #[test]

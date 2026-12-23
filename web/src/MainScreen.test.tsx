@@ -7,7 +7,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { MainScreen } from "./MainScreen";
 import { useHistoryStore } from "./overviewHistoryState";
-import type { SnapshotRest } from "./snapshot";
+import type { SessionWorkSearch, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -54,11 +54,11 @@ it("searches a disconnected device's retained records while live views keep thei
     expect(container.querySelector("[data-overview-history]")).not.toBeNull();
     expect(container.querySelector("[data-device-unavailable]")).toBeNull();
     await act(async () => vi.advanceTimersByTime(180));
-    const request = events.find((event) => event.kind === "session_work_search")?.payload as { query: string; options: { device_id: string; request_id: string } };
+    const request = events.find((event) => event.kind === "session_work_search")?.payload as Pick<SessionWorkSearch, "query" | "options">;
     expect(request).toMatchObject({ query: "", options: { device_id: "mini" } });
     await act(async () => useShellStore.setState({ sessionWorkSearch: {
-      ...request, loading: false, failure: null, results: [{
-        session: { device_id: "mini", agent: "codex", session_id: "retained" }, title: "Retained work", matched: "Please preserve this request", at_unix_ms: 1_790_000_000_000, cwd: null, status: "archived",
+      next_cursor: null, ...request, loading: false, failure: null, results: [{
+        session: { device_id: "mini", agent: "codex", session_id: "retained" }, title: "Retained work", matched: "Please preserve this request", at_unix_ms: 1_790_000_000_000, cwd: null, status: "archived", project_root: null, matches: [], match_count: 0, request_count: 0,
       }],
     } }));
     expect(container.textContent).toContain("Retained work");

@@ -627,7 +627,7 @@ fn a_card_field_gitlab_com_refused_is_unread_not_empty() {
     );
     let card = parse_card(&body).unwrap();
     assert_eq!(card.body, None);
-    assert_eq!(card.failed, ["body"]);
+    assert_eq!(card.failed, [crate::model::PrCardPart::Body]);
     assert!(card.files.is_some());
 
     let note = card_with(
@@ -635,7 +635,10 @@ fn a_card_field_gitlab_com_refused_is_unread_not_empty() {
         serde_json::json!([{"message": "x", "path": ["project", "mergeRequest", "discussions", "nodes", 0, "notes"]}]),
     );
     let card = parse_card(&note).unwrap();
-    assert_eq!((card.threads, card.failed), (None, vec!["threads"]));
+    assert_eq!(
+        (card.threads, card.failed),
+        (None, vec![crate::model::PrCardPart::Threads])
+    );
 
     let unplaced = card_with(|_| {}, serde_json::json!([{"message": "Timeout"}]));
     assert!(parse_card(&unplaced).is_err());
@@ -654,7 +657,7 @@ fn open_discussions_past_the_page_say_the_threads_were_not_read_whole() {
     );
     let card = parse_card(&cut).unwrap();
     assert_eq!(card.threads, Some(Vec::new()));
-    assert_eq!(card.failed, ["threads"]);
+    assert_eq!(card.failed, [crate::model::PrCardPart::Threads]);
 }
 
 #[test]
