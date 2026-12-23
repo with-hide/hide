@@ -1073,7 +1073,7 @@ fn searching(runtime: &mut Runtime, run: u64, request_id: &str, query: &str) {
     ));
 }
 
-fn search_slot(runtime: &Runtime) -> (String, String, String, Option<String>) {
+fn search_slot(runtime: &Runtime) -> (String, String, RequestPhase, Option<String>) {
     let slot = runtime.snapshot.issue_work.search.clone().unwrap();
     (slot.request_id, slot.query, slot.phase, slot.message)
 }
@@ -1185,7 +1185,7 @@ fn a_search_without_a_worker_fails_and_leaves_the_next_search_free() {
     assert!(runtime.dispatch_json(&search_event("s1", "reader")));
     let (id, query, phase, message) = search_slot(&runtime);
     assert_eq!(
-        (id.as_str(), query.as_str(), phase.as_str()),
+        (id.as_str(), query.as_str(), phase),
         ("s1", "reader", RequestPhase::Failed)
     );
     assert!(message.unwrap().contains("No worker"));
@@ -1306,7 +1306,7 @@ fn the_latest_other_query_waits_behind_the_running_search_and_starts_after_it() 
     // The pending one started; this core has no worker, so it says so.
     let (id, query, phase, message) = search_slot(&runtime);
     assert_eq!(
-        (id.as_str(), query.as_str(), phase.as_str()),
+        (id.as_str(), query.as_str(), phase),
         ("s3", "third", RequestPhase::Failed)
     );
     assert!(message.unwrap().contains("No worker"));

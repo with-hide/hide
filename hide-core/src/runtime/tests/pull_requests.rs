@@ -504,8 +504,12 @@ fn the_phone_reads_the_pull_requests_the_core_published_with_their_card_and_writ
         .and_then(|card| card.write.as_ref())
         .expect("the card's write");
     assert_eq!(
-        (write.action, write.phase, write.head.as_str()),
-        (PrWriteAction::Merge, WritePhase::Failed, HEAD)
+        (
+            write.action.as_str(),
+            write.phase.as_str(),
+            write.head.as_str()
+        ),
+        ("merge", "failed", HEAD)
     );
     assert_eq!(
         phone.find("w#4").map(|pr| pr.reason.kind.as_str()),
@@ -542,7 +546,7 @@ fn a_pre_check_starts_like_any_delegation_and_is_followed_to_its_session() {
     // The start answers with its pane, and the window acknowledges the slot
     // before the agent names its session.
     let slot = runtime.snapshot.task_operation.as_mut().unwrap();
-    slot.phase = RequestPhase::Done;
+    slot.phase = "done".into();
     slot.agent_phase = Some("started".into());
     slot.pane_id = Some("w1:p1".into());
     let id = slot.id;
@@ -698,12 +702,7 @@ fn a_merge_is_one_write_and_its_failure_is_a_code_on_the_card() {
     assert_eq!(write.head, HEAD);
 
     // A write in flight is not started twice.
-    runtime
-        .pr_card_slot(WritePhase::W, 2)
-        .write
-        .as_mut()
-        .unwrap()
-        .phase = WritePhase::Working;
+    runtime.pr_card_slot("w", 2).write.as_mut().unwrap().phase = WritePhase::Working;
     assert!(!runtime.dispatch_json(&ask));
 
     runtime.ingest_pr_write(
@@ -723,12 +722,7 @@ fn a_merge_is_one_write_and_its_failure_is_a_code_on_the_card() {
         (WritePhase::Failed, Some(PrWriteFailure::HeadMoved))
     );
 
-    runtime
-        .pr_card_slot(WritePhase::W, 2)
-        .write
-        .as_mut()
-        .unwrap()
-        .phase = WritePhase::Working;
+    runtime.pr_card_slot("w", 2).write.as_mut().unwrap().phase = WritePhase::Working;
     runtime.ingest_pr_write("w", 2, None, "/repo", Ok(()));
     assert_eq!(card(&runtime, 2).write.unwrap().phase, WritePhase::Done);
 }
@@ -749,12 +743,7 @@ fn a_merge_that_went_through_reads_as_merged_before_the_list_says_so() {
         "pr_merge",
         serde_json::json!({"workspace_id": "w", "pr_number": 2, "head": HEAD, "method": "squash"}),
     ));
-    runtime
-        .pr_card_slot(WritePhase::W, 2)
-        .write
-        .as_mut()
-        .unwrap()
-        .phase = WritePhase::Working;
+    runtime.pr_card_slot("w", 2).write.as_mut().unwrap().phase = WritePhase::Working;
     runtime.ingest_pr_write("w", 2, None, "/repo", Ok(()));
     assert_eq!(badge(&runtime), PullRequestBadge::Merged);
 
@@ -909,7 +898,7 @@ fn looking_again_dismisses_a_failed_write_and_the_automatic_read_does_not() {
         None,
     )]);
     runtime.pr_card_slot("w", 2).write = Some(crate::model::PrWriteSnapshot {
-        action: "update_branch",
+        action: PrWriteAction::UpdateBranch,
         head: HEAD.into(),
         method: None,
         phase: WritePhase::Failed,

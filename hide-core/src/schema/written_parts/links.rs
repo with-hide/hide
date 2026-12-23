@@ -275,7 +275,15 @@ fn work_output() -> WorkOutput {
     }
 }
 
+/// A session that delegated one of its own.
 fn session_record() -> SessionRecord {
+    SessionRecord {
+        children: vec![one_session()],
+        ..one_session()
+    }
+}
+
+fn one_session() -> SessionRecord {
     SessionRecord {
         session: session_identity(),
         title: text("title"),
@@ -298,7 +306,7 @@ fn session_record() -> SessionRecord {
         pr_groups: vec![pr_group()],
         pr_omitted: 1,
         plan: Some(Box::new(plan_view())),
-        children: vec![session_record()],
+        children: Vec::new(),
         missed: Default::default(),
     }
 }

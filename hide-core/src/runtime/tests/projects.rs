@@ -2000,7 +2000,7 @@ fn a_cleanup_confirmation_only_selects_what_the_review_allows_and_runs_once() {
     };
     let mut blocked = row("/w/blocked");
     blocked.exclusion = Some("not merged".into());
-    blocked.exclusion_code = Some("not_merged");
+    blocked.exclusion_code = Some(crate::worktree_cleanup::CleanupResultCode::NotMerged);
     let mut busy = row("/w/busy");
     busy.in_use = Some(InUse {
         code: InUseCode::Port,
