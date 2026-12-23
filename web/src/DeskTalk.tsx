@@ -457,7 +457,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // (`Runtime::desk_thread_retry`); in the main conversation it is the newest the operator wrote here before notice
   // `before`, or the first one, which the page keeps as its head rather than among the items. One that went straight into
   // a thread of its own is not this conversation's to send.
-  const retryBefore = (before: number | null) => {
+  const retryBefore = (before: number) => {
     if (!page) return;
     if (!centre) return send.again(null);
     const at = items.findIndex((item) => item.id === before);
@@ -678,8 +678,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               {/* The bar stays beside it, since another model of the same agent may still have usage. */}
               {limit ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-x-md gap-y-xxs">
-                  <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={limit.agent} onPick={(id) => { send.goOn(id, true); enter(); }} />
-                  <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-retry="true" onClick={() => retryBefore(null)}>{t("desk.action.retry")}</Button>
+                  {limit.fixed ? null : <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={limit.agent} onPick={(id) => { send.goOn(id, true); enter(); }} />}
+                  <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-retry="true" onClick={() => send.again(null)}>{t("desk.action.retry")}</Button>
                 </span>
               ) : null}
               {blocked ? (

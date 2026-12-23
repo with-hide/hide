@@ -4384,7 +4384,7 @@ export type DeskThreadState = "asking" | "thinking" | "waiting" | "stopped" | "w
 
 /** Why a thread's agent cannot take a message now (D-10; `desk_thread_blocked`). */
 /** The usage limit a turn stopped at, only as far as its agent said it: when it opens, or that it opens bit by bit over a rolling window. */
-export type DeskLimit = { agent: DeskAgentId; opens_at_unix_ms?: number; rolling_hours?: number; /** The agent's own line of it, where nothing says when it opens. */ said?: string };
+export type DeskLimit = { agent: DeskAgentId; opens_at_unix_ms?: number; rolling_hours?: number; /** The agent's own line of it, where nothing says when it opens. */ said?: string; /** The thread runs on its automation's bot's own agent: only a retry goes on. */ fixed?: boolean };
 
 export type DeskThreadBlocked = "agent_off" | "not_installed" | "signed_out" | "node_missing" | "install_failed";
 

@@ -77,9 +77,8 @@ A question of a bot of another device stands the same and, while its device is a
 No `볼 것` of a thread's Views stands here (operator, 2026-12-23): the bot's message about the result opens the thread, and what the conversation itself opened stays in the same tray under this part as before.
 The bot's own question is one line in the conversation where it was asked while it stands here, so its buttons stand once.
 The main conversation holds up to 16 questions of the bot's at once, and a new one replaces none (operator, 2026-12-22): past that one the operator put away gives its place, the oldest first, and while none is the bot's next question is refused (`desk_ask_full`).
-One asking stands once: a card the bot puts up while it only tells its threads' results, or a card of its own it names in place of asking again (`hide thread ask '#<thread>:<item>'`), stands for what those replies ask, and its answer is for all of them and names those threads to the bot (`Runtime::desk_relay_results`, `ThreadLine::relayed`).
-A result told while the bot answers the operator is no such sign, since its card may be about their message, and two threads that ask by cards of their own stay two lines.
-Putting a question away tells the bot nothing: the reply it went with is no result, whenever `×` was pressed, and what the thread replies later is (`ThreadLine::quiet`).
+One asking stands once: a card the bot puts up while it only tells one thread's result asks what that reply asks, and of several results, or in answering the operator, it asks for the threads the bot names (`hide thread ask '#<thread>:<item>' --thread <n>`, `ThreadLine::relayed`); its answer names those threads to the bot, and two threads that ask by cards of their own stay two lines.
+Putting a question away tells the bot nothing: while it waits the reply it went with is no result (`Runtime::desk_result_waits`), the bot reads of that work with the operator's next message, and a later reply is a result.
 A thread that asked by a card asks by it alone, whatever Hide AI reads in the words beside it, and a mission's question stands once, on its card.
 A stopped thread leaves the list as its next turn starts, by the press or by itself: behind a turn that failed what waits goes on, and behind a process that ended it waits for the press, in the thread too once `×` put the stop away.
 N can be more than the amber count of the pill in the room's head: the pill counts threads in 내 차례, while a thread stopped by an error rests in 읽을 것 and an automation stopped before it had a thread has none to count, though each still waits here for one press.
@@ -92,8 +91,8 @@ When the bot cannot tell which question they are for, it asks, and nothing is an
 
 A turn its agent's account had no usage left for says so with the time it opens, as far as the agent says it, in its notice, its line, `확인할 것` and under the box: `Codex 사용 한도를 다 썼어요 · 1월 19일 오후 5:32에 풀려요` (`DeskLimit`, `hide-core/src/runtime/desk/limit.rs`, `web/src/deskLimit.ts`).
 Claude Code, Codex and Grok name it over ACP, Grok a rolling window and no time; where the agent names none, the usage Hide reads of that account does, else the agent's own line stands; Pi, omp and Antigravity name none, so theirs look as any other end.
-While it stands `다른 에이전트로 이어 가기` comes before `다시 시도`, in `확인할 것` and in the box, and sends the message that turn was cut in to the one picked, once; an automation's thread keeps the retry alone.
-A turn that ends as done but leaves the operator's message with nothing (no words, question, thread, call or session) reads `답을 끝내지 못했어요` with `다시 시도`, since Pi's connector ends a refused turn so (`Runtime::desk_left_unanswered`); a turn no message of theirs began may end in silence.
+While it stands `다른 에이전트로 이어 가기` comes before `다시 시도`, in `확인할 것` and in the box, and sends the message that turn was cut in to the one picked, once; an automation's thread keeps the retry alone (`DeskLimit::fixed`), and what waits behind is held and goes after that message.
+A turn that ends as done with nothing but thoughts for the operator's message reads `답을 끝내지 못했어요` with `다시 시도`, since Pi's connector ends a refused turn so (`Runtime::desk_left_unanswered`); a turn no message of theirs began may end in silence.
 
 ### A thread's line
 

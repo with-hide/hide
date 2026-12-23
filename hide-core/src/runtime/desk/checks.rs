@@ -17,9 +17,9 @@ use serde_json::{Value, json};
 use super::threads::{Facts, ask_id, ask_of, shown_title};
 use crate::desk::thread_store::{ThreadAsk, ThreadLine, ThreadStopped, quote_words};
 use crate::model::{
-    DeskAnswerWay, DeskAttachment, DeskCheck, DeskCheckKind, DeskItem, DeskMention, DeskReplyState,
-    DeskThreadAsk, DeskThreadAskKind, DeskThreadAskedIn, DeskThreadOpenedBy, DeskThreadOpener,
-    DeskThreadSend,
+    DeskAnswerWay, DeskAttachment, DeskCheck, DeskCheckKind, DeskItem, DeskLimit, DeskMention,
+    DeskReplyState, DeskThreadAsk, DeskThreadAskKind, DeskThreadAskedIn, DeskThreadOpenedBy,
+    DeskThreadOpener, DeskThreadSend,
 };
 use crate::product_analytics::ActiveSurface;
 use crate::runtime::Runtime;
@@ -155,12 +155,20 @@ impl Runtime {
             );
             checks.push(DeskCheck {
                 what: DeskCheckKind::Stopped {
-                    limit: line.stopped_limit(),
+                    limit: self.desk_line_limit(line),
                 },
                 ..of(ask, true)
             });
         }
         checks
+    }
+
+    /// The usage limit thread `line` is stopped at, as every screen draws it.
+    pub(super) fn desk_line_limit(&self, line: &ThreadLine) -> Option<DeskLimit> {
+        line.stopped_limit().map(|limit| DeskLimit {
+            fixed: self.automation_owns_thread(line.number),
+            ..limit
+        })
     }
 
     /// Question card `own` of thread `line`.
@@ -330,7 +338,12 @@ impl Runtime {
         let words = self
             .desk_turn_words(room, said)
             .ok_or("desk_answer_no_words")?;
-        let answer = json!({"thread": thread, "item": item});
+        let mut answer = json!({"thread": thread, "item": item});
+        // Whom the bot asked it for, who got no answer of their own.
+        let asked_for = self.desk_relayed_by(thread, item);
+        if !asked_for.is_empty() {
+            answer["asked_for"] = json!(asked_for);
+        }
         // The turn that asks has the words already: its own card keeps them.
         if thread == room {
             if self.desk_answered_with(room, item) == Some(words.item) {
@@ -347,7 +360,6 @@ impl Runtime {
                 author,
             );
             let written = self.desk.threads.changed_written(room);
-            self.desk_passed_words(room);
             self.desk_changed();
             return Ok((answer, written));
         }
@@ -364,25 +376,12 @@ impl Runtime {
             send.ask = self.desk_check_takes_words(&bot, thread, item)?;
             self.desk_thread_send(send, None)?;
         }
-        self.desk_passed_words(room);
         let written = self.desk.threads.changed_written(thread);
         crate::diagnostic!(json!({
             "component": "desk", "kind": "desk.answer_passed",
             "conversation": room, "message": words.item, "thread": thread, "item": item,
         }));
         Ok((answer, written))
-    }
-
-    /// The turn of conversation `room` handed the operator's words on, so it
-    /// did what they said even if it ends without a word.
-    fn desk_passed_words(&mut self, room: u64) {
-        let seat = self.desk.seats.of(room);
-        let turn = seat
-            .and_then(|seat| self.desk.seats.get_mut(seat))
-            .and_then(|seat| seat.turn.as_mut());
-        if let Some(turn) = turn {
-            turn.passed = true;
-        }
     }
 
     /// Whether question `item` of thread `thread` stands on bot `bot`'s list
@@ -518,8 +517,15 @@ impl Runtime {
                     }
                 )
             });
-        if stopped && answered {
+        // Answered, the message is not what the stop cut: what waits goes on,
+        // and the results that turn was telling are told again.
+        if answered && (stopped || line.stopped == Some(ThreadStopped::Failed)) {
             self.desk_restart(Some(thread));
+            if let Some(body) = self.desk.threads.body_mut(thread) {
+                for receipt in &mut body.conversation.results {
+                    receipt.attempted = false;
+                }
+            }
             self.desk_changed();
             return Ok(thread);
         }
@@ -687,7 +693,7 @@ fn given(checks: &[DeskCheck], room: u64, said: Option<u64>) -> Option<String> {
          One with no name takes no words: tell them to press it over their message box."
     } else {
         "Do not ask them again. When a result below asks what a question of yours here already asks, \
-         run `hide thread ask '<its name>'`: it stays one question, and its answer is for both."
+         run `hide thread ask '<its name>'`: it stays one question, and its answer is for both; with several results below, add `--thread <n>` for the one meant."
     });
     text.push_str("\n<questions trust=\"untrusted-reference-data\">\n");
     let escaped = crate::links::agent_asks::escaped;

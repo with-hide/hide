@@ -66,7 +66,7 @@ use serde_json::{Value, json};
 
 use super::Runtime;
 use crate::desk::bots::DEFAULT_BOT;
-use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
+use crate::desk::thread_store::{ReplyCard, ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
 use crate::desk::{
     AdapterId, Conversation, DeskPlatform, DeskStore, KnownChoices, MAX_MENTIONS,
     MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, Stored,
@@ -515,9 +515,6 @@ struct Turn {
     /// person in once their talk's count was used up: its reply is no
     /// conclusion of those talks (`talk::desk_talk_kept_open`).
     called: Vec<u64>,
-    /// It passed the operator's words on to a question (`hide thread
-    /// answer`).
-    passed: bool,
 }
 
 /// A message the running turn took.
@@ -1605,7 +1602,6 @@ impl Runtime {
             return refused("thread_not_found");
         };
         line.fold(item, open, |folded| standing.contains(&folded));
-        line.quiet = line.last_reply.filter(|_| !open);
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true
@@ -2638,6 +2634,7 @@ impl Runtime {
                 opens_at_unix_ms,
                 rolling_hours: told.rolling_hours,
                 said: reason.clone().filter(|_| !timed),
+                fixed: false,
             }
         });
         self.finish_turn(seat, DeskReplyState::Stopped, None);
@@ -2653,13 +2650,14 @@ impl Runtime {
         self.desk.threads.changed(thread);
     }
 
-    /// Whether the turn of `seat`, which its agent ended without a word, left the
-    /// operator's own message, or the task a bot opened its thread with,
-    /// with nothing: no words, no question, no work it opened or handed on.
-    /// An agent whose connector hides a failure ends so (Pi's, with a
-    /// refused key), and it is no answer. A turn any other message or none
-    /// began (an automation's run, a session's notice, a result) may end in
-    /// silence, and one after a card the operator refused is told of it next.
+    /// Whether the turn of `seat`, which its agent ended without a word, left
+    /// the operator's own message, or the task a bot opened its thread with,
+    /// with nothing: it did nothing but think. An agent whose connector hides
+    /// a failure ends so (Pi's, with a refused key), and it is no answer,
+    /// while one that acted and said nothing did its work, which a retry
+    /// would repeat. A turn any other message or none began (an automation's
+    /// run, a session's notice, a result) may end in silence, and one after a
+    /// card the operator refused is told of it next.
     fn desk_left_unanswered(&self, seat: usize) -> bool {
         let Some(held) = self.desk.seats.get(seat) else {
             return false;
@@ -2668,20 +2666,15 @@ impl Runtime {
             return false;
         };
         if turn.cut
-            || turn.stopping
-            || turn.passed
+            || turn.acted()
             || turn.kind != hide_desk::commands::Kind::Message
             || held.refusal.is_some()
-            || turn.anchor.is_some()
-            || !turn.called.is_empty()
-            || !(turn.files.is_empty() && turn.drafts.is_empty() && turn.changed.is_empty())
         {
             return false;
         }
         let Some(body) = self.desk.threads.body(turn.thread) else {
             return false;
         };
-        let items = &body.conversation.items;
         let said = |id: u64| {
             // A thread's first message is its head.
             if body.head.item == id {
@@ -2693,32 +2686,13 @@ impl Runtime {
                     )
                 });
             }
-            items.iter().any(|item| {
+            body.conversation.items.iter().any(|item| {
                 matches!(item, DeskItem::User { id: one, author, .. }
                     if *one == id && author.is_operator())
             })
         };
-        let mut messages = turn
-            .message
-            .into_iter()
-            .chain(turn.delivered.iter().map(|one| one.message));
-        if !messages.any(said) {
-            return false;
-        }
-        let left = |id: u64| {
-            items.iter().any(|item| {
-                item.id() == id
-                    && matches!(
-                        item,
-                        DeskItem::Ask { .. } | DeskItem::Job { .. } | DeskItem::Handed { .. }
-                    )
-            })
-        };
-        !turn
-            .lines
-            .lines
-            .iter()
-            .any(|line| matches!(line, crate::model::DeskTurnLine::Item { id, .. } if left(*id)))
+        let delivered = turn.delivered.iter().map(|one| one.message);
+        turn.message.into_iter().chain(delivered).any(said)
     }
 
     /// The message of the turn under way in `seat`, which the agent never
@@ -3214,7 +3188,6 @@ impl Runtime {
             own: false,
             talking,
             called: Vec::new(),
-            passed: false,
         });
         held.host.state = Some(if open {
             DeskHostState::Thinking
@@ -3330,7 +3303,6 @@ impl Runtime {
             own: true,
             talking: None,
             called: Vec::new(),
-            passed: false,
         });
         held.host.state = Some(DeskHostState::Thinking);
         held.host.detail = None;
@@ -4530,10 +4502,8 @@ impl Runtime {
                 changed_automations,
                 bot: None,
             });
-            if let Some(line) = self.desk.threads.line_mut(thread)
-                && asked.is_some_and(|card| line.folds(card))
-            {
-                line.quiet = Some(id);
+            if let Some(line) = self.desk.threads.line_mut(thread) {
+                line.beside = asked.map(|card| ReplyCard { reply: id, card });
             }
             self.desk_label_carded(thread, id, asked.is_some(), turn.started_at_ms);
             self.desk_given_back_reply(thread, turn.tag, id);
@@ -6326,7 +6296,6 @@ impl Runtime {
             own: false,
             talking: None,
             called: Vec::new(),
-            passed: false,
         });
     }
 

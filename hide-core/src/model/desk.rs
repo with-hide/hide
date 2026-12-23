@@ -1808,6 +1808,10 @@ pub struct DeskLimit {
     /// opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
+    /// The thread runs on its automation's bot's own agent, so no other can
+    /// go on in it; a retry is all it offers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed: bool,
 }
 
 /// The work of a bot of another device that went when its device stopped

@@ -698,8 +698,7 @@ export function DeskNotice({ item, place = null, reason = failureReason(item.det
   // The notice that stopped a held line always offers the restart that frees it, whatever its kind.
   const action = settled || !onAction || limited ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
   const key = turn && reason ? "desk.notice.turn_failed_why" : NOTICE[item.notice];
-  // A time passed since says nothing of the turn that stopped then.
-  const words = item.limit ? limitWords(item.limit, Math.min(now, (item.limit.opens_at_unix_ms ?? Infinity) - 1), t, i18n.language) : item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
+  const words = item.limit ? limitWords(item.limit, now, t, i18n.language, true) : item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption" role={failed ? "alert" : "status"} data-desk-item="notice" data-desk-notice={item.notice}>
       <span className={cn("min-w-0 break-keep", tone)}>{words}</span>

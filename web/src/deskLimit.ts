@@ -15,10 +15,10 @@ export function limitStands(limit: DeskLimit | null | undefined, now: number): l
   return limit != null && (limit.opens_at_unix_ms === undefined || limit.opens_at_unix_ms > now);
 }
 
-/** Whose limit it is and when it opens, only as far as the agent said it. */
-export function limitWords(limit: DeskLimit, now: number, t: TFunction<"translation">, language: string): string {
+/** Whose limit it is and when it opens, only as far as the agent said it; `past`: a turn it cut, whose time may be over since. */
+export function limitWords(limit: DeskLimit, now: number, t: TFunction<"translation">, language: string, past = false): string {
   const agent = agentProductName(limit.agent);
-  if (!limitStands(limit, now)) return t("desk.limit.over", { agent });
+  if (!past && !limitStands(limit, now)) return t("desk.limit.over", { agent });
   if (limit.opens_at_unix_ms !== undefined) return t("desk.limit.until", { agent, time: resetTime(requireInterfaceLanguage(language), limit.opens_at_unix_ms, new Date(now)) });
   if (limit.rolling_hours !== undefined) return t("desk.limit.rolling", { agent, hours: limit.rolling_hours });
   const said = failureReason(limit.said ?? null, null);

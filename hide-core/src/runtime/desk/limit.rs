@@ -1,10 +1,9 @@
-//! A turn its agent's account had no usage left for: what each agent's
-//! refusal says of it, and when it opens again.
+//! A turn its agent's account had no usage left for: what the refusal says of
+//! it, and when it opens again.
 //!
-//! Only what an agent says is read. Claude Code and Codex name the refusal in
-//! the error's `data`, Grok by its own error code; Pi's and omp's connectors
-//! answer such a turn as an ordinary end and Antigravity's refusal was never
-//! seen over ACP, so theirs look as any other end does.
+//! Only what an agent says is read. Which refusal is one is the adapter's
+//! ([`AdapterId::usage_refusal`]); an agent that names none looks as any
+//! other end does.
 
 use hide_desk::AdapterId;
 use hide_desk::rpc::RpcError;
@@ -20,9 +19,6 @@ pub(super) struct Limit {
     pub rolling_hours: Option<u32>,
 }
 
-/// Grok's error code for a refused request past its limit (1.0.116).
-const GROK_RATE_LIMITED: i64 = -32003;
-
 /// The limit `error`, an answer to a turn of `adapter`, names; none for any
 /// other failure. `now_ms` and `zone` read a time the agent wrote in words.
 pub(super) fn refused(
@@ -31,25 +27,14 @@ pub(super) fn refused(
     now_ms: u64,
     zone: &TimeZone,
 ) -> Option<Limit> {
-    let data = error.data.as_ref();
-    let field = |name: &str| data.and_then(|data| data[name].as_str());
-    if adapter == AdapterId::CLAUDE {
-        // Its time comes apart from the refusal ([`claude_opens`]).
-        return (field("errorKind") == Some("rate_limit")).then(Limit::default);
-    }
-    if adapter == AdapterId::CODEX {
-        return (field("codexErrorInfo") == Some("usageLimitExceeded")).then(|| Limit {
-            opens_at_unix_ms: words(error).and_then(|said| codex_opens(said, now_ms, zone)),
-            rolling_hours: None,
-        });
-    }
-    if adapter == AdapterId::GROK && error.code == GROK_RATE_LIMITED {
-        return Some(Limit {
-            opens_at_unix_ms: None,
-            rolling_hours: words(error).and_then(rolling_hours),
-        });
-    }
-    None
+    adapter
+        .usage_refusal()
+        .filter(|refusal| refusal.is(error))?;
+    let said = words(error);
+    Some(Limit {
+        opens_at_unix_ms: said.and_then(|said| opens_in_words(said, now_ms, zone)),
+        rolling_hours: said.and_then(rolling_hours),
+    })
 }
 
 /// The words `error` carries beside its message, where Codex and Grok put
@@ -59,9 +44,9 @@ pub(super) fn words(error: &RpcError) -> Option<&str> {
     data["message"].as_str().or_else(|| data.as_str())
 }
 
-/// When the account Claude Code runs on opens again, from the limit its
-/// adapter tells in a `session/update` once a request was refused for it.
-pub(super) fn claude_opens(params: &Value) -> Option<u64> {
+/// When the account opens again, from the limit an adapter tells in a
+/// `session/update` once a request was refused for it, as Claude Code's does.
+pub(super) fn told_opens(params: &Value) -> Option<u64> {
     let told = params.pointer("/update/_meta/_claude~1rateLimit")?;
     (told["status"] == "rejected")
         .then(|| told["resetsAt"].as_u64())
@@ -71,7 +56,7 @@ pub(super) fn claude_opens(params: &Value) -> Option<u64> {
 
 /// `… try again at 5:32 PM.` or `… try again at Jan 19th, 2027 5:32 PM.`, the
 /// two ways Codex words a reset in the machine's own time zone.
-fn codex_opens(said: &str, now_ms: u64, zone: &TimeZone) -> Option<u64> {
+fn opens_in_words(said: &str, now_ms: u64, zone: &TimeZone) -> Option<u64> {
     const AT: &str = "try again at ";
     let from = said.to_ascii_lowercase().find(AT)? + AT.len();
     let said = said
@@ -187,17 +172,17 @@ mod tests {
         for adapter in [AdapterId::PI, AdapterId::OMP, AdapterId::GROK] {
             assert_eq!(read(adapter, &bare), None);
         }
-        let coded = error(GROK_RATE_LIMITED, "x", json!({}));
+        let coded = error(-32003, "x", json!({}));
         assert_eq!(read(AdapterId::PI, &coded), None);
     }
 
     #[test]
-    fn claude_tells_when_a_refused_account_opens_again() {
+    fn an_update_tells_when_a_refused_account_opens_again() {
         let told = |status: &str| {
             json!({"sessionId": "s", "update": {"sessionUpdate": "usage_update",
                 "_meta": {"_claude/rateLimit": {"status": status, "resetsAt": 1_798_000_000}}}})
         };
-        assert_eq!(claude_opens(&told("rejected")), Some(1_798_000_000_000));
-        assert_eq!(claude_opens(&told("allowed_warning")), None);
+        assert_eq!(told_opens(&told("rejected")), Some(1_798_000_000_000));
+        assert_eq!(told_opens(&told("allowed_warning")), None);
     }
 }

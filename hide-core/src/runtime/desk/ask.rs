@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use crate::agent_state::tally::phone::pathless;
-use crate::desk::thread_store::{ThreadAsk, ThreadRelayed, WAITING_ASKS};
+use crate::desk::thread_store::{ReplyCard, ThreadAsk, WAITING_ASKS};
 use crate::links::agent_asks::ThreadQuestion;
 use crate::model::{
     DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenAsk, ScreenConfirm,
@@ -187,19 +187,12 @@ impl Runtime {
             return Err("desk_not_running".into());
         }
         let seat_thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
+        if let Some(name) = named_question(question) {
+            return self.desk_ask_stands_for(seat_thread, name, named);
+        }
         let (thread, asker) = self.desk_ask_place(seat_thread, named, screen.is_some())?;
         if self.desk.threads.retry_full_history(thread) {
             return Err("desk_ask_unsaved".into());
-        }
-        if let Some((room, item)) = named_question(question) {
-            let line = self.desk.threads.line(room).filter(|_| room == thread);
-            if line.is_none_or(|line| !line.is_conversation() || line.waiting_ask(item).is_none()) {
-                return Err("desk_ask_not_waiting".into());
-            }
-            self.desk_relay_results(room, item);
-            let written = self.desk.threads.changed_written(room);
-            self.desk_changed();
-            return Ok((json!({"thread": room, "item": item}), written));
         }
         let session = match session {
             Some(pane) => {
@@ -224,12 +217,17 @@ impl Runtime {
             by: asker,
             ..AskOf::default()
         };
-        // A card about a session, or for the screen, asks what no result does.
-        let relays = session.is_none() && screen.is_none() && self.desk_tells_results(thread);
+        // A card put up while telling one thread's result asks what it asks;
+        // one about a session, or for the screen, asks what no result does.
+        let told = self.desk_told_results(thread);
+        let relays = session.is_none()
+            && screen.is_none()
+            && told.len() == 1
+            && self.desk_tells_results(thread);
         let (id, mut written) =
             self.desk_place_ask(thread, question, choices, session, screen, of)?;
         if relays {
-            self.desk_relay_results(thread, id);
+            self.desk_relay_results(&told, id);
             written = self.desk.threads.changed_written(thread);
             self.desk_changed();
         }
@@ -257,39 +255,66 @@ impl Runtime {
             })
     }
 
-    /// Card `card` of conversation `room` asks what the results its turn was
-    /// handed ask, so each of those replies asks nothing by itself
-    /// ([`ThreadLine::relayed`]): one asking, one line.
-    ///
-    /// [`ThreadLine::relayed`]: crate::desk::thread_store::ThreadLine::relayed
-    fn desk_relay_results(&mut self, room: u64, card: u64) {
-        let taken = self
+    /// The threads' results the turn of conversation `room` was handed, each
+    /// thread with the reply that is its result.
+    fn desk_told_results(&self, room: u64) -> Vec<(u64, u64)> {
+        let turn = self
             .desk
             .seats
             .of(room)
             .and_then(|seat| self.desk.seats.get(seat)?.turn.as_ref())
-            .filter(|turn| turn.thread == room)
-            .map(|turn| turn.read.results.clone())
-            .unwrap_or_default();
-        let told: Vec<(u64, u64)> = self
-            .desk
-            .threads
-            .body(room)
-            .into_iter()
-            .flat_map(|body| &body.conversation.results)
-            .filter(|receipt| !receipt.call && taken.contains(&receipt.item))
+            .filter(|turn| turn.thread == room);
+        let Some((turn, body)) = turn.zip(self.desk.threads.body(room)) else {
+            return Vec::new();
+        };
+        let results = body.conversation.results.iter();
+        results
+            .filter(|receipt| !receipt.call && turn.read.results.contains(&receipt.item))
             .map(|receipt| (receipt.thread, receipt.reply))
-            .collect();
-        for (thread, reply) in told {
+            .collect()
+    }
+
+    /// The bot says that its question `name`, which waits already, asks what
+    /// a result this turn tells asks: thread `of`'s, or the only one's. No
+    /// second card stands, and the answer is for both.
+    fn desk_ask_stands_for(
+        &mut self,
+        room: u64,
+        (named, item): (u64, u64),
+        of: Option<u64>,
+    ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
+        let line = self.desk.threads.line(room).ok_or("desk_not_running")?;
+        if named != room || !line.is_conversation() || !line.open_asks().any(|ask| ask.item == item)
+        {
+            return Err("desk_ask_not_waiting".into());
+        }
+        let mut told = self.desk_told_results(room);
+        told.retain(|(thread, _)| of.is_none_or(|of| of == *thread));
+        if told.len() != 1 {
+            return Err("invalid_request".into());
+        }
+        self.desk_relay_results(&told, item);
+        let written = self.desk.threads.changed_written(room);
+        self.desk_changed();
+        Ok((json!({"thread": room, "item": item}), written))
+    }
+
+    /// Card `card` of the main conversation asks what the `told` results ask,
+    /// so each of those replies asks nothing by itself
+    /// ([`ThreadLine::relayed`]): one asking, one line.
+    ///
+    /// [`ThreadLine::relayed`]: crate::desk::thread_store::ThreadLine::relayed
+    fn desk_relay_results(&mut self, told: &[(u64, u64)], card: u64) {
+        for &(thread, reply) in told {
             if let Some(line) = self.desk.threads.line_mut(thread) {
-                line.relayed = Some(ThreadRelayed { reply, card });
+                line.relayed = Some(ReplyCard { reply, card });
                 self.desk.threads.line_changed(thread);
             }
         }
     }
 
     /// The threads whose results card `card` of conversation `room` asks for.
-    fn desk_relayed_by(&self, room: u64, card: u64) -> Vec<u64> {
+    pub(super) fn desk_relayed_by(&self, room: u64, card: u64) -> Vec<u64> {
         let bot = self
             .desk
             .threads
@@ -534,12 +559,13 @@ impl Runtime {
     }
 }
 
-/// `question` as the name of a question that waits, `#<thread>:<item>`: the
-/// bot says that one asks what the results it tells ask, in place of asking
-/// it again.
+/// `question` as the name of a question that waits, `#<thread>:<item>`, with
+/// the message it was listed with after it or not.
 fn named_question(question: &str) -> Option<(u64, u64)> {
-    let (thread, item) = question.strip_prefix('#')?.split_once(':')?;
-    Some((thread.parse().ok()?, item.parse().ok()?))
+    let mut parts = question.strip_prefix('#')?.split(':').map(str::parse);
+    let name = (parts.next()?.ok()?, parts.next()?.ok()?);
+    let said: Option<Result<u64, _>> = parts.next();
+    (said.is_none_or(|said| said.is_ok()) && parts.next().is_none()).then_some(name)
 }
 
 /// Whose question a card is, when it is not the thread's own agent's.
@@ -1360,6 +1386,24 @@ mod tests {
     /// B18: the thread holds one question, the one its agent needs now: a
     /// new one takes the place of one still waiting, whose card waits no
     /// more, and the answer then answers the new one.
+    /// Only the whole name of a question is one: words that start with a
+    /// pull request's number are a question.
+    #[test]
+    fn a_question_is_named_by_its_name_alone() {
+        assert_eq!(named_question("#1:5"), Some((1, 5)));
+        assert_eq!(named_question("#1:5:12"), Some((1, 5)));
+        for words in [
+            "#4398: merge it?",
+            "#1:5 merge it?",
+            "#1",
+            "1:5",
+            "#1:5:",
+            "#1:5:2:3",
+        ] {
+            assert_eq!(named_question(words), None, "{words}");
+        }
+    }
+
     #[test]
     fn a_new_question_takes_the_place_of_one_still_waiting() {
         let root = tempfile::tempdir().unwrap();

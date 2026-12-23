@@ -75,12 +75,12 @@ export function resetCountdown(resetsAtUnixSeconds: number, nowMs: number, t: TF
 }
 
 
-/** When a window resets: the time of day today, with the weekday within the week, and with the date from a week on, where a weekday would name the wrong one. */
+/** When a window resets: the time of day today, with the weekday within the week ahead, and with the date from a week on or once past, where a weekday would name the wrong one. */
 export function resetTime(language: InterfaceLanguage, unixMs: number, now = new Date()): string {
   const day = (at: Date) => Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / 86_400_000;
   const ahead = day(new Date(unixMs)) - day(now);
   const time: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
-  return formatDateTime(language, unixMs, ahead === 0 ? time : ahead < 7 ? { weekday: "short", ...time } : { month: "short", day: "numeric", ...time });
+  return formatDateTime(language, unixMs, ahead === 0 ? time : ahead > 0 && ahead < 7 ? { weekday: "short", ...time } : { month: "short", day: "numeric", ...time });
 }
 
 export function windowPercent(window: WindowReading | undefined, now: number): number | null {

@@ -294,9 +294,9 @@ impl Runtime {
             && send.files.is_empty()
             && send.kept.is_empty()
             && send.staged == 0;
-        // Stopped at its agent's limit, nothing waits, and what goes on is
-        // the message it was cut in.
-        let cut = resume && waiting.is_none() && line.stopped_limit().is_some();
+        // Stopped at its agent's limit, the message it was cut in goes on
+        // ahead of what waits.
+        let cut = resume && line.stopped_limit().is_some();
         if resume && waiting.is_none() && !cut {
             return Err("message_size");
         }

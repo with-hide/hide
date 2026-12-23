@@ -841,8 +841,8 @@ struct Running {
     /// tells its context in a prompt's answer
     /// ([`AdapterId::context_in_reply`]).
     windows: Option<context::Windows>,
-    /// When the account it runs on opens again, as Claude Code's adapter
-    /// told it ahead of the refusal.
+    /// When the account it runs on opens again, as its adapter told it
+    /// ahead of the refusal ([`limit::told_opens`]).
     opens_at_unix_ms: Option<u64>,
     /// The running turn, its reply and its tool calls; it owns only what
     /// arrived after its prompt went out, so a `session/load`'s replay still
@@ -1453,9 +1453,7 @@ impl SeatWorker {
                 // The agent writing puts the call it spoke of behind it.
                 let cleared = text.as_ref().is_some_and(|(tag, _)| running.wrote(*tag));
                 let adapter = running.adapter;
-                if adapter == AdapterId::CLAUDE
-                    && let Some(opens) = limit::claude_opens(&params)
-                {
+                if let Some(opens) = limit::told_opens(&params) {
                     running.opens_at_unix_ms = Some(opens);
                 }
                 let (grant, thread) = (running.grant, running.thread);

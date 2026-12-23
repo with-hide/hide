@@ -280,13 +280,28 @@ pub(crate) fn draw(
             value["total"]
         ),
         DeskThreadCommand::Ask { .. } => format!(
-            "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
-            value["thread"]
-        ),
-        DeskThreadCommand::Answer { .. } => format!(
-            "passed the operator's own words to #{}:{}\n",
+            "asked the operator in thread #{0} (its name: #{0}:{1}); end your turn, their answer comes as your next message\n",
             value["thread"], value["item"]
         ),
+        DeskThreadCommand::Answer { .. } => {
+            let asked_for: Vec<String> = value["asked_for"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|thread| format!("#{thread}"))
+                .collect();
+            let whom = match asked_for.is_empty() {
+                true => String::new(),
+                false => format!(
+                    "; you asked it for the result of thread {}: when work there goes on with this answer, send it there with hide letter send hide:thread:<n> --kind request",
+                    asked_for.join(", ")
+                ),
+            };
+            format!(
+                "passed the operator's own words to #{}:{}{whom}\n",
+                value["thread"], value["item"]
+            )
+        }
         DeskThreadCommand::Bots {} => draw_bots(&one_line(value)),
         DeskThreadCommand::Send { .. } | DeskThreadCommand::Reply { .. } => {
             let item = value["item"]
@@ -342,7 +357,7 @@ fn draw_bots(value: &Value) -> String {
 pub fn next_action(code: &str) -> &'static str {
     match code {
         "invalid_request" => {
-            "Check hide thread arguments: --limit 1-100, a thread number above 0, a question of at most 2 KiB with at most 6 options of 200 bytes"
+            "Check hide thread arguments: --limit 1-100, a thread number above 0, a question of at most 2 KiB with at most 6 options of 200 bytes; a waiting question named in place of a new one takes --thread <n> of one result this turn tells"
         }
         "desk_search_bot" => {
             "Name one bot with --bot from hide bot list. In a bot seat, omit --bot to search your own bot"
@@ -1372,5 +1387,24 @@ mod tests {
                 hide_core::DESK_THREAD_LIST_MAX
             ))
         );
+    }
+
+    /// The bot learns its card's name where it asks, and whom it asked for
+    /// where it passes the operator's words on.
+    #[test]
+    fn an_ask_prints_its_name_and_an_answer_the_threads_it_was_asked_for() {
+        let print = |command: &DeskThreadCommand, value: Value| {
+            let zone = jiff::tz::TimeZone::UTC;
+            draw(command, &value, Spelling::Thread, 0, &zone)
+        };
+        let ask = parse(["ask", "Which day?"].map(str::to_owned).iter()).unwrap();
+        let asked = print(&ask.command, json!({"thread": 9, "item": 4}));
+        assert!(asked.contains("#9:4"), "{asked}");
+        let answer = parse(["answer", "#9:4"].map(str::to_owned).iter()).unwrap();
+        let passed = print(&answer.command, json!({"thread": 9, "item": 4}));
+        assert_eq!(passed, "passed the operator's own words to #9:4\n");
+        let whom = json!({"thread": 9, "item": 4, "asked_for": [2, 3]});
+        let passed = print(&answer.command, whom);
+        assert!(passed.contains("thread #2, #3"), "{passed}");
     }
 }

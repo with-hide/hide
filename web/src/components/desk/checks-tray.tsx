@@ -198,8 +198,8 @@ function OpenCheck({ check, own, answering, agents, now, missionCard, presses, p
       case "blocked":
         return [act("thread", t("autoCard.stop.thread"), goes, true, false)];
       case "stopped": {
-        // Past its agent's limit a retry stops there again, so another agent comes first. An automation runs on its bot's own.
-        const others = limitStands(what.limit, now) && !check.automation && readyAgents(agents, what.limit.agent).length > 0;
+        // Past its agent's limit a retry stops there again, so another agent comes first.
+        const others = limitStands(what.limit, now) && !what.limit.fixed && readyAgents(agents, what.limit.agent).length > 0;
         const retry = act("retry", t("common.retry"), () => press(presses.onRetry(check)), !others);
         return others ? [<ContinueWith key="continue" look="ask" size={phone ? "phone" : "desktop"} agents={agents} current={what.limit!.agent} disabled={still} onPick={(agent) => press(presses.onContinue(check, agent))} />, retry] : [retry];
       }

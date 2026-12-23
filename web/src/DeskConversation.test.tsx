@@ -1043,7 +1043,7 @@ describe("a bot's lasting conversation", () => {
   it("says when a thread's agent has usage again and goes on with another agent before a retry", async () => {
     rows = [row(9, "검사")];
     await open();
-    const stopped = (opens: number, extra: Partial<DeskCheck> = {}): DeskCheck => ({ id: "desk:9:26", thread: 9, title: "검사", since_unix_ms: 26, folds: true, what: { kind: "stopped", limit: { agent: "codex", opens_at_unix_ms: opens } }, ...extra });
+    const stopped = (opens: number, extra: { fixed?: boolean } = {}): DeskCheck => ({ id: "desk:9:26", thread: 9, title: "검사", since_unix_ms: 26, folds: true, what: { kind: "stopped", limit: { agent: "codex", opens_at_unix_ms: opens, ...extra } } });
     const acts = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-check] [data-desk-talk-continue], [data-desk-check] [data-desk-check-act]")].map((one) => one.textContent);
     const agents = [{ id: "claude", label: "Claude Code", state: "ready", signed_in: true }, { id: "codex", label: "Codex", state: "ready", signed_in: true }] as unknown as typeof DESK.agents;
     await act(async () => useShellStore.setState({ desk: { ...DESK, agents } }));
@@ -1058,7 +1058,7 @@ describe("a bot's lasting conversation", () => {
     expect(sends()).toEqual([{ thread: 9, text: "", mentions: [], intent: "limit:26:claude", continue_with: "claude" }]);
 
     // An automation runs on its bot's own agent; with nobody else to go on, and once the time passed, the retry is what is left.
-    await waits(stopped(Date.now() + 3 * 86_400_000, { automation: true }));
+    await waits(stopped(Date.now() + 3 * 86_400_000, { fixed: true }));
     expect(acts()).toEqual(["다시 시도"]);
     await waits(stopped(Date.now() - 60_000));
     expect(acts()).toEqual(["다시 시도"]);

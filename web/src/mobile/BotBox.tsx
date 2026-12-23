@@ -204,7 +204,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const now = useMinuteClock();
   // Past its agent's limit the box still sends; another agent goes on with the message that turn was cut in.
   const limit = limitStands(stoppedAt, now) ? stoppedAt : null;
-  const offered = limit || agentContinues(blocked) ? <ContinueWith size="phone" agents={agents} current={limit?.agent ?? agent} onPick={(id) => { if (!says && !waiting && !limit) { setBotDraft(key, { next: id }); return focusBotBox(key); } sendBot(box, says ? words : "", draft, id); }} /> : null;
+  const offered = (limit && !limit.fixed) || agentContinues(blocked) ? <ContinueWith size="phone" agents={agents} current={limit?.agent ?? agent} onPick={(id) => { if (!says && !waiting && !limit) { setBotDraft(key, { next: id }); return focusBotBox(key); } sendBot(box, says ? words : "", draft, id); }} /> : null;
   const nextName = next === null ? null : (agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);
   // Dictation fills the box after what is written, unsent; talk sends each turn itself, marked spoken.
   const voiceKey = phoneVoiceKey(box);
