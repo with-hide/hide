@@ -366,7 +366,8 @@ test("a file opened while the app runs with its window closed is a tab of the wi
 
 // macOS only: the fixture agent (`agentPane`) has not been started in a
 // Windows pane yet; the system-specific path is the test above.
-test("an agent's outside file is its open: it waits in Needs You, view list names the agent, the row goes to the agent, and the chip opens it in focus mode", async () => {
+// @platform: the agent runs `hide` from its own pane's process, and the file is named by the system's path.
+test("an agent's outside file is its open: it waits in Needs You, view list names the agent, the row goes to the agent, and the chip opens it in focus mode", { tag: "@platform" }, async () => {
   const shot = path.join(scratch!, "agent-shot.png");
   fs.writeFileSync(shot, PNG);
   const report = path.join(scratch!, "report.html");
