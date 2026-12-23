@@ -1006,11 +1006,22 @@ fn a_card_asked_while_telling_several_results_stands_only_for_the_threads_the_bo
     assert!(stands(&desk, &[&other, &line]), "{:?}", desk.ids());
     desk.end(&told, TurnOutcome::Done);
 
+    // A thread told in an earlier turn that asks the same, and never one
+    // whose result the bot was not told.
+    let three = desk.worked("draw the footer");
+    let untold = desk.read_as_question(three, "Sign in to upload?");
+    let (turn, grant) = desk.say("wait a moment");
+    let gone = Err("invalid_request".into());
+    assert_eq!(desk.stands_for(grant, &name, Some(99)), gone);
+    assert_eq!(desk.stands_for(grant, &name, Some(two)), Ok(card));
+    assert!(stands(&desk, &[&line, &untold]), "{:?}", desk.ids());
+    desk.end(&turn, TurnOutcome::Done);
+
     let (turn, grant) = desk.say("I signed in");
     assert!(turn.text.contains(&format!("{name}:")), "{}", turn.text);
     let answer = desk.answer(grant, ROOM, card).unwrap();
-    assert_eq!(answer["asked_for"], json!([one]));
-    assert!(stands(&desk, &[&other]), "{:?}", desk.ids());
+    assert_eq!(answer["asked_for"], json!([one, two]));
+    assert!(stands(&desk, &[&untold]), "{:?}", desk.ids());
 }
 
 /// The result of a later thread asks what the bot's card asks already: the

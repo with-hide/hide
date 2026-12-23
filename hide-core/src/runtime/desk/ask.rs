@@ -275,8 +275,9 @@ impl Runtime {
     }
 
     /// The bot says that its question `name`, which waits already, asks what
-    /// a result this turn tells asks: thread `of`'s, or the only one's. No
-    /// second card stands, and the answer is for both.
+    /// the result of thread `of` asks, one it was told now or before, or with
+    /// no thread the only one this turn tells. No second card stands, and the
+    /// answer is for both.
     fn desk_ask_stands_for(
         &mut self,
         room: u64,
@@ -288,8 +289,20 @@ impl Runtime {
         {
             return Err("desk_ask_not_waiting".into());
         }
-        let mut told = self.desk_told_results(room);
-        told.retain(|(thread, _)| of.is_none_or(|of| of == *thread));
+        let told: Vec<(u64, u64)> = match of {
+            None => self.desk_told_results(room),
+            Some(of) => self
+                .desk
+                .threads
+                .body(room)
+                .into_iter()
+                .flat_map(|body| &body.conversation.results)
+                .filter(|receipt| receipt.thread == of && !receipt.call && receipt.attempted)
+                .map(|receipt| (of, receipt.reply))
+                .max()
+                .into_iter()
+                .collect(),
+        };
         if told.len() != 1 {
             return Err("invalid_request".into());
         }

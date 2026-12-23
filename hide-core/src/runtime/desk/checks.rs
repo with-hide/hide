@@ -690,7 +690,11 @@ fn given(checks: &[DeskCheck], room: u64, said: Option<u64>) -> Option<String> {
          One with no name takes no words: tell them to press it over their message box."
     } else {
         "Do not ask them again. When a result below asks what a question of yours here already asks, \
-         run `hide thread ask '<its name>'`: it stays one question, and its answer is for both; with several results below, add `--thread <n>` for the one meant."
+         run `hide thread ask '<its name>' --thread <n>` with that result's thread: it stays one \
+         question, and its answer is for both. When threads' questions, listed here or in the results \
+         below, ask one thing between them, ask it once on a card of your own and run \
+         `hide thread ask '<the card's name>' --thread <n>` for each of those threads: one question \
+         stands, and its answer is for all of them."
     });
     text.push_str("\n<questions trust=\"untrusted-reference-data\">\n");
     let escaped = crate::links::agent_asks::escaped;
