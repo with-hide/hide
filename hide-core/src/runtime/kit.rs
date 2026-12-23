@@ -1505,11 +1505,7 @@ impl Runtime {
             DeviceKitCall {
                 work: DeviceKitWork::Remove,
                 channel: Arc::clone(&channel),
-                cli_dir: registration
-                    .host_consent
-                    .as_ref()
-                    .and_then(|consent| consent.cli_dir.clone())
-                    .unwrap_or_else(|| self.host_cli_dir.clone()),
+                cli_dir: self.device_cli_dir(registration),
                 retirement_projects: Vec::new(),
                 daemon_off_run: None,
                 connect_attempt: None,
@@ -1531,6 +1527,16 @@ impl Runtime {
     /// connection installs.
     pub(super) fn device_kit_removing(&self, device_id: &str) -> bool {
         self.device_kit_removing.contains(device_id)
+    }
+
+    /// Where `hide` goes on a device. A node that dials in has no consent, so
+    /// it links `hide` where a device would by default, in its own home.
+    pub(super) fn device_cli_dir(&self, registration: &crate::model::DeviceRegistration) -> String {
+        registration
+            .host_consent
+            .as_ref()
+            .and_then(|consent| consent.cli_dir.clone())
+            .unwrap_or_else(|| self.host_cli_dir.clone())
     }
 
     /// The device's next kit call, or `None` when its worker should stop:
@@ -1561,12 +1567,7 @@ impl Runtime {
             self.device_kit_running.remove(device_id);
             return None;
         };
-        // A node that dials in has no consent, so it links `hide` where a
-        // device would by default, in its own home.
-        let cli_dir = registration
-            .host_consent
-            .and_then(|consent| consent.cli_dir)
-            .unwrap_or_else(|| self.host_cli_dir.clone());
+        let cli_dir = self.device_cli_dir(&registration);
         let Some(job) = self.device_kit_pending.remove(device_id) else {
             // The store's work runs once no kit job waits.
             let Some(store) = self.take_device_store_job(device_id) else {

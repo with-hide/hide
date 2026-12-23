@@ -267,9 +267,8 @@ fn kept_worker(spawner: &Spawner) -> Value {
     json!(runtime.missions.book.missions[0].blueprint.nodes[0].worker)
 }
 
-/// The model a plan names for Codex when it keeps the CLI's default: the one
-/// `hide agent catalog` offers as `cli_default_model`.
-const CODEX_DEFAULT_MODEL: &str = "gpt-5.6-luna";
+/// A model a plan names for Codex.
+const CODEX_MODEL: &str = "gpt-5.6-luna";
 
 /// A plan names its worker's profile by the name `--profile` takes, and the
 /// book keeps that profile's id. A name the machine does not list is refused
@@ -277,7 +276,7 @@ const CODEX_DEFAULT_MODEL: &str = "gpt-5.6-luna";
 #[test]
 fn a_plan_names_its_workers_profile_by_its_name() {
     let spawner = conducting();
-    let model = CODEX_DEFAULT_MODEL;
+    let model = CODEX_MODEL;
     plan_worker(
         &spawner,
         json!({"agent": "codex", "profile": "work", "model": model}),
@@ -311,7 +310,7 @@ fn a_plan_on_a_devices_project_takes_the_devices_profile_of_the_name() {
         runtime.kit_states.insert("dev".into(), kit);
         runtime.missions.book.missions[0].device_id = "dev".into();
     }
-    let model = CODEX_DEFAULT_MODEL;
+    let model = CODEX_MODEL;
     plan_worker(
         &spawner,
         json!({"agent": "codex", "profile": "work", "model": model}),
@@ -376,7 +375,7 @@ fn a_plan_on_a_devices_project_takes_the_devices_profile_of_the_name() {
 /// bytes a build before plan profiles wrote and reads.
 #[test]
 fn a_plan_of_the_built_in_default_keeps_the_bytes_it_kept_before_profiles() {
-    let model = CODEX_DEFAULT_MODEL;
+    let model = CODEX_MODEL;
     let spawner = conducting();
     plan_worker(
         &spawner,
@@ -427,7 +426,7 @@ fn a_nodes_worker_named_by_no_profile_starts_as_its_plan_names_it() {
     let mission = mission_id(&spawner);
     plan_worker(
         &spawner,
-        json!({"agent": "codex", "profile": "work", "model": CODEX_DEFAULT_MODEL}),
+        json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL}),
     )
     .unwrap();
     {
@@ -450,7 +449,7 @@ fn a_nodes_worker_named_by_another_profile_starts_with_it() {
     let mission = mission_id(&spawner);
     plan_worker(
         &spawner,
-        json!({"agent": "codex", "profile": "work", "model": CODEX_DEFAULT_MODEL}),
+        json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL}),
     )
     .unwrap();
     spawner
@@ -467,7 +466,7 @@ fn mission_show_names_a_planned_workers_item() {
     let spawner = conducting();
     plan_worker(
         &spawner,
-        json!({"agent": "codex", "profile": "work", "model": CODEX_DEFAULT_MODEL}),
+        json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL}),
     )
     .unwrap();
     let show = |spawner: &Spawner| {
@@ -503,11 +502,7 @@ fn mission_show_names_a_planned_workers_item() {
 fn a_nodes_worker_planned_on_the_default_does_not_take_its_conductors_profile() {
     let spawner = conducting();
     let mission = mission_id(&spawner);
-    plan_worker(
-        &spawner,
-        json!({"agent": "codex", "model": CODEX_DEFAULT_MODEL}),
-    )
-    .unwrap();
+    plan_worker(&spawner, json!({"agent": "codex", "model": CODEX_MODEL})).unwrap();
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         let actor = spawner.actor.clone();
@@ -563,7 +558,7 @@ fn work_becomes(spawner: &Spawner, name: Option<&str>) {
 #[test]
 fn a_started_nodes_replan_keeps_its_profiles_after_one_is_renamed_or_removed() {
     let spawner = conducting();
-    let worked = json!({"agent": "codex", "profile": "work", "model": CODEX_DEFAULT_MODEL});
+    let worked = json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL});
     let replan = |spawner: &Spawner| {
         let mut runtime = spawner.runtime.lock().unwrap();
         let context = authority(&spawner.actor).context;
@@ -619,7 +614,7 @@ fn a_nodes_worker_asked_again_answers_its_worker_after_its_profile_or_plan_moved
     let mission = mission_id(&spawner);
     plan_worker(
         &spawner,
-        json!({"agent": "codex", "profile": "work", "model": CODEX_DEFAULT_MODEL}),
+        json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL}),
     )
     .unwrap();
     let worker = spawner
@@ -638,11 +633,8 @@ fn a_nodes_worker_asked_again_answers_its_worker_after_its_profile_or_plan_moved
     assert_eq!(again(&spawner), Ok(worker["id"].clone()), "after a rename");
     work_becomes(&spawner, None);
     assert_eq!(again(&spawner), Ok(worker["id"].clone()), "after a removal");
-    plan_worker(
-        &spawner,
-        json!({"agent": "codex", "model": CODEX_DEFAULT_MODEL}),
-    )
-    .expect("the node moves to the built-in default");
+    plan_worker(&spawner, json!({"agent": "codex", "model": CODEX_MODEL}))
+        .expect("the node moves to the built-in default");
     assert_eq!(again(&spawner), Ok(worker["id"].clone()), "after a replan");
     assert_eq!(spawner.count("start_agent"), 1, "nothing started again");
     assert_eq!(

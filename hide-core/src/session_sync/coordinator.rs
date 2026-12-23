@@ -356,7 +356,11 @@ fn run_coordinator(
         // machine nobody has a window open on too (PRD device-connect-iroh
         // D-72). Its Git watch still rests then (`window_reads`).
         let read_worktrees = connected && !defer_background_reads;
-        let probe = provider_probe_reads(connected, window_attached, defer_background_reads);
+        let probe = provider_probe_reads(
+            connected,
+            window_attached || catalog_read_asked(&context),
+            defer_background_reads,
+        );
         let read_usage = connected
             && !defer_background_reads
             && (run_background_reads || reads_usage_headless(&context));
@@ -492,13 +496,13 @@ fn run_coordinator(
             }
         }
 
-        if let Some(for_window) = probe
+        if let Some(wanted) = probe
             && let Some(reader) = ai_reader.as_mut()
         {
             let Some((request, queued_settings, standing_moved)) = read_ai_request(&context) else {
                 return;
             };
-            let request = if for_window {
+            let request = if wanted {
                 request
             } else {
                 crate::ai::AiRequest::default()
@@ -533,10 +537,10 @@ fn run_coordinator(
                     return;
                 }
             }
-            // With no window the answer is not published: `hide agent
-            // catalog` keeps the lists the last window read.
+            // With nobody reading the answer is not published: `hide agent
+            // catalog` keeps the lists last read.
             if let Some(background_ai) = reader.read_if_due(request)
-                && for_window
+                && wanted
                 && !publish_background_ai(&context, background_ai)
             {
                 return;
@@ -1339,17 +1343,28 @@ fn window_reads(
 
 /// What the provider probe is asked on a wake: `None` leaves it as it is,
 /// on a wake that defers the reads; `Some(true)` the runtime's request,
-/// while a window reads for a connected engine; `Some(false)` nothing, which
+/// while a window reads for a connected engine, or `hide agent catalog` waits
+/// for one read; `Some(false)` nothing, which
 /// ends its routers and item backends on its worker, so their app-servers
 /// end with the window rather than at their idle exit (engineering 14).
-fn provider_probe_reads(connected: bool, window_attached: bool, deferred: bool) -> Option<bool> {
-    if !(connected && window_attached) {
+fn provider_probe_reads(connected: bool, reader: bool, deferred: bool) -> Option<bool> {
+    if !(connected && reader) {
         Some(false)
     } else if deferred {
         None
     } else {
         Some(true)
     }
+}
+
+/// Whether `hide agent catalog` waits for one read of the model lists: it is
+/// answered with no window attached too, as on a computer other computers
+/// open (with-hide/hide#3846).
+fn catalog_read_asked(context: &SessionSyncContext) -> bool {
+    context
+        .runtime
+        .upgrade()
+        .is_some_and(|runtime| lock(&runtime).ai_catalog_read_pending())
 }
 
 fn read_ui_attached(context: &SessionSyncContext) -> bool {
@@ -2262,12 +2277,13 @@ mod window_reads_tests {
         }
     }
 
-    /// Engineering 14: the provider probe is asked for nothing once no
-    /// window reads, the last renderer gone or the engine link lost, even
-    /// on a wake that defers the other reads, so its app-servers end with
-    /// the window; a deferring wake with a window leaves it as it is.
+    /// Engineering 14: the provider probe is asked for nothing once nobody
+    /// reads, the last renderer gone with no catalog waiting or the engine
+    /// link lost, even on a wake that defers the other reads, so its
+    /// app-servers end with the reader; a deferring wake with a reader
+    /// leaves it as it is.
     #[test]
-    fn the_provider_probe_is_asked_for_nothing_without_a_window_or_an_engine() {
+    fn the_provider_probe_is_asked_for_nothing_without_a_reader_or_an_engine() {
         assert_eq!(provider_probe_reads(true, true, false), Some(true));
         assert_eq!(provider_probe_reads(true, true, true), None);
         assert_eq!(provider_probe_reads(true, false, false), Some(false));

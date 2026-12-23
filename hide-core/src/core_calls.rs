@@ -399,6 +399,101 @@ pub enum Catalog {
     Asked(CatalogAsk),
 }
 
+/// `hide device` as the core answers it: here, or asked of the machine the
+/// command names.
+pub enum DeviceAnswer {
+    Answer(Value),
+    Asked(DeviceLeftoverAsk),
+}
+
+/// How long [`DeviceLeftoverAsk::run`] waits for the machine's kit; whoever
+/// asks the core waits longer, so its reason arrives.
+pub const DEVICE_LEFTOVER_WAIT: std::time::Duration = crate::kit::KIT_TIMEOUT;
+
+/// `hide device leftover`, asked of the node of the machine it names:
+/// [`Self::run`] asks it off the core's lock, and the node's own lock on the
+/// account's kit orders it with any pass under way there.
+pub struct DeviceLeftoverAsk {
+    pub(crate) node: std::sync::Arc<dyn crate::node_access::NodeLink>,
+    pub(crate) device: String,
+    pub(crate) cli_dir: String,
+    pub(crate) remove: bool,
+}
+
+impl DeviceLeftoverAsk {
+    /// What the app left there, or what came off, what was left on purpose
+    /// and what could not come off, by the kit's piece names; or the
+    /// refusal's code.
+    pub fn run(self) -> Result<Value, String> {
+        use hide_kit::RemoveOutcome;
+        use hide_node_link::protocol::{AppBeside, Call, KitAction};
+        let answer = crate::node_access::call_as::<AppBeside>(
+            self.node.as_ref(),
+            Call::Kit {
+                action: KitAction::App {
+                    remove: self.remove,
+                },
+                cli_dir: self.cli_dir,
+                retirement_projects: Vec::new(),
+            },
+            DEVICE_LEFTOVER_WAIT,
+        );
+        let report = match answer {
+            Ok(AppBeside::Left { running, .. }) if self.remove && running => {
+                return Err("device_app_running".into());
+            }
+            Ok(AppBeside::Left {
+                running,
+                present,
+                pieces,
+            }) => {
+                return Ok(serde_json::json!({
+                    "device_id": self.device, "running": running, "app_present": present, "pieces": pieces,
+                }));
+            }
+            Ok(AppBeside::Removed(report)) => report,
+            Ok(AppBeside::Own) => return Err("device_app_own".into()),
+            Err(error) => {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "kit", "kind": "device.app_unread",
+                    "device_id": self.device, "remove": self.remove,
+                    "reason": error.to_string(),
+                }));
+                return Err("machine_unavailable".into());
+            }
+        };
+        let (mut removed, mut kept, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+        let pieces = report
+            .components
+            .into_iter()
+            // The old coordination's folders are no part of the app's.
+            .filter(|(id, _)| *id != hide_kit::ComponentId::CoordinationRetirement)
+            .map(|(id, outcome)| (id.code().to_owned(), outcome))
+            .chain(
+                report
+                    .agents
+                    .into_iter()
+                    .filter(|(piece, _)| piece != "store"),
+            );
+        for (piece, outcome) in pieces {
+            let why = |reason| serde_json::json!({ "piece": piece, "reason": reason });
+            match outcome {
+                RemoveOutcome::Removed => removed.push(piece),
+                RemoveOutcome::Kept { reason } => kept.push(why(reason)),
+                RemoveOutcome::Failed { reason } => failed.push(why(reason)),
+                RemoveOutcome::Absent => {}
+            }
+        }
+        let value = serde_json::json!({
+            "device_id": self.device, "removed": removed, "kept": kept, "failed": failed,
+        });
+        crate::diagnostic!(serde_json::json!({
+            "component": "kit", "kind": "device.app_removed", "answer": value,
+        }));
+        Ok(value)
+    }
+}
+
 /// The catalog of a paired machine, asked of its own core: [`Self::run`]
 /// asks it off the core's lock.
 pub struct CatalogAsk {

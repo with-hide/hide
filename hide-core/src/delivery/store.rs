@@ -54,6 +54,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::ledger::{CoreStart, Ledger, Letter, SaveError, State, StoreFailure};
+use super::owed_notices::OwedNotices;
 use super::watch::Watch;
 use super::{FILE_LIMIT, LETTER_LIMIT};
 use crate::coordination::human_turn::HumanTurn;
@@ -688,6 +689,8 @@ struct Rest {
     human_turns: BTreeMap<String, HumanTurn>,
     #[serde(default)]
     core_starts: Vec<CoreStart>,
+    #[serde(default)]
+    owed_notices: OwedNotices,
 }
 
 impl Rest {
@@ -707,6 +710,7 @@ impl Rest {
             spawn_placement_revision,
             human_turns,
             core_starts,
+            owed_notices,
         } = self;
         Ledger {
             version,
@@ -721,6 +725,7 @@ impl Rest {
             core_starts,
             // The `seen` table's, read beside the row (`seen_rows`).
             status_seen: BTreeMap::new(),
+            owed_notices,
         }
     }
 }
@@ -738,6 +743,9 @@ struct RestRef<'a> {
     /// cores reads the row as it always did.
     #[serde(skip_serializing_if = "<[CoreStart]>::is_empty")]
     core_starts: &'a [CoreStart],
+    /// Left out while there is none, as `core_starts` is.
+    #[serde(skip_serializing_if = "OwedNotices::is_empty")]
+    owed_notices: &'a OwedNotices,
     /// Always true: the ledger's letters name the registrations they are
     /// between. A build before this one drops the mark when it writes the
     /// row again, and `upgrade` addresses its letters at the next open.
@@ -768,6 +776,7 @@ fn split(
         human_turns,
         core_starts,
         status_seen,
+        owed_notices,
     } = ledger;
     (
         RestRef {
@@ -778,6 +787,7 @@ fn split(
             spawn_placement_revision: *spawn_placement_revision,
             human_turns,
             core_starts,
+            owed_notices,
             addressed: true,
         },
         letters,

@@ -5,7 +5,7 @@
   "hide-core/src/checkout_owner/open.rs": 2,
   "hide-core/src/codex_launch.rs": 4,
   "hide-core/src/coordination/end.rs": 2,
-  "hide-core/src/coordination/executor.rs": 21,
+  "hide-core/src/coordination/executor.rs": 19,
   "hide-core/src/coordination/identity_wait.rs": 1,
   "hide-core/src/delivery/composer.rs": 5,
   "hide-core/src/delivery/doorbell.rs": 41,

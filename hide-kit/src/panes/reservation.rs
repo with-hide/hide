@@ -385,7 +385,7 @@ impl Panes {
                 let refusal = StartRefusal::unwritten(error);
                 if matches!(refusal, StartRefusal::Failed(_)) {
                     drop(_lock);
-                    self.fail_reservation(&before_preparing, &refusal.to_string())?;
+                    self.fail_reservation(&before_preparing, &refusal.to_string());
                 }
                 return Err(refusal);
             }
@@ -424,7 +424,7 @@ impl Panes {
             Ok(prepared) => prepared,
             Err(error @ StartRefusal::Conflict(_)) => return Err(error),
             Err(error) => {
-                self.fail_reservation(&current, &error.to_string())?;
+                self.fail_reservation(&current, &error.to_string());
                 return Err(error);
             }
         };
@@ -511,7 +511,11 @@ impl Panes {
         Ok(())
     }
 
-    fn fail_reservation(&self, current: &PaneRecord, reason: &str) -> Result<(), StartRefusal> {
+    /// Ends `current`, this start's own reservation, whose holder was never
+    /// started. The start failed whether or not the record can say so: one
+    /// that cannot be written (another program holds its file) is logged and
+    /// ended by the request's cancel (with-hide/hide#3847).
+    fn fail_reservation(&self, current: &PaneRecord, reason: &str) {
         let mut ended = current.clone();
         ended.phase = Phase::Ended;
         ended.end = Some(End::new(EndReason::StartFailed, reason));
@@ -522,9 +526,7 @@ impl Panes {
                     "pane": current.pane, "incarnation": current.incarnation, "error": why,
                 }),
             );
-            return Err(StartRefusal::Uncertain(why));
         }
-        Ok(())
     }
 }
 
@@ -836,11 +838,12 @@ mod tests {
     }
 
     /// A refusal that lasts: the start's end cannot be written either, so
-    /// the record stays as written, preparing and naming no holder, and the
-    /// outcome stays for the caller to settle, logged with the write's own
-    /// error.
+    /// the record stays as written, preparing and naming no holder, logged
+    /// with the write's own error. No holder was started, so the start
+    /// failed all the same: an unknown outcome left its tab on the screen
+    /// (with-hide/hide#3847).
     #[test]
-    fn a_start_whose_record_stays_refused_is_left_as_written_and_unknown() {
+    fn a_start_whose_record_stays_refused_fails_and_leaves_it_as_written() {
         let Some(Refused {
             answer: refused,
             logged,
@@ -850,7 +853,7 @@ mod tests {
         else {
             return;
         };
-        assert!(matches!(&refused, StartRefusal::Uncertain(_)), "{refused}");
+        assert!(matches!(&refused, StartRefusal::Failed(_)), "{refused}");
         let unwritten = named(&logged, "pane_holder.record_unwritten");
         assert_eq!(unwritten.len(), 2, "{logged:?}");
         assert!(

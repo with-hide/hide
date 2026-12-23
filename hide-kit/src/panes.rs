@@ -1002,9 +1002,13 @@ impl Panes {
     /// for a legacy record) and answered as a definite failure so the same
     /// pane can start again; one whose holder still runs is ended
     /// `start_unconfirmed` under the lock and its holder ended whole outside
-    /// it, staying [`StartRefusal::Uncertain`]. When settlement cannot lock
-    /// or write the record, any confirmed-orphan live holder or stale socket
-    /// is still cleaned up outside the lock while the refusal stays
+    /// it, staying [`StartRefusal::Uncertain`]. When settlement cannot lock,
+    /// read or write the record (another program holds its file), any
+    /// confirmed-orphan live holder or stale socket is still cleaned up
+    /// outside the lock. That start is a definite failure all the same when
+    /// its holder had already ended, since nothing of it runs whatever the
+    /// record says, and the reservation left in the record is ended by the
+    /// request's cancel; one whose holder had to be ended here stays
     /// [`StartRefusal::Uncertain`].
     fn settle_failed_start(
         &self,
@@ -1069,6 +1073,7 @@ impl Panes {
                 }
             }
         })();
+        let over = decided.is_err() && self.ended_unsettled(reserved, holder);
         let left = match &decided {
             // Ended outside the lock: the record no longer reserves its start,
             // so nothing writes it in meanwhile.
@@ -1104,10 +1109,23 @@ impl Panes {
             Ok(FailedStart::Recorded | FailedStart::Removed | FailedStart::Gone) => {
                 Err(StartRefusal::Failed(reason))
             }
+            Err(_) if over => Err(StartRefusal::Failed(reason)),
             Ok(FailedStart::MovedOn | FailedStart::Unconfirmed(_)) | Err(_) => {
                 Err(StartRefusal::Uncertain(reason))
             }
         }
+    }
+
+    /// Whether a start whose record could not be settled is over all the
+    /// same: its holder ended, or none was made, and the record, as far as it
+    /// can be read without the lock, does not say the start took place.
+    fn ended_unsettled(&self, reserved: &PaneRecord, holder: Option<Identity>) -> bool {
+        holder.is_none_or(|holder| self.holder_liveness(&reserved.pane, holder) == Liveness::Gone)
+            && !matches!(
+                record::read(&layout::pane_record(&self.state_dir, &reserved.pane)),
+                Ok(Some(current)) if current.incarnation != reserved.incarnation
+                    || start_took_place(&current, holder)
+            )
     }
 
     /// Best-effort orphan cleanup when `settle_failed_start` could not lock or
@@ -3147,6 +3165,35 @@ mod tests {
         assert!(matches!(err, StartRefusal::Uncertain(_)), "{err:?}");
         let status = live.0.wait().unwrap();
         assert!(!status.success(), "{status:?}");
+    }
+
+    /// Another program holds the pane's record, so a failed start cannot be
+    /// written into it: the caller still hears the start failed, since its
+    /// holder is gone, and not that its outcome is unknown, which leaves the
+    /// pane on the screen (with-hide/hide#3847).
+    #[test]
+    fn a_start_whose_holder_ended_is_a_definite_failure_though_its_record_is_held() {
+        let home = crate::short_tempdir();
+        let mut panes = Panes::open(home.path(), &home.path().join("s"), quiet).unwrap();
+        panes.lock_wait = Duration::from_millis(20);
+        let mut stand_in = StandIn::start();
+        let holder = stand_in.identity();
+        stand_in.0.kill().unwrap();
+        stand_in.0.wait().unwrap();
+        let preparing = reserved(&panes, None, Phase::Preparing);
+        record::write(&layout::pane_record(&panes.state_dir, "p1"), &preparing).unwrap();
+
+        let held = record::lock(&layout::pane_records_lock(&panes.state_dir), Duration::ZERO)
+            .unwrap()
+            .expect("the test holds the records lock");
+        for holder in [None, Some(holder)] {
+            let answer = panes.settle_failed_start(&preparing, holder, "no terminal".to_owned());
+            assert!(
+                matches!(&answer, Err(StartRefusal::Failed(why)) if why == "no terminal"),
+                "{answer:?}"
+            );
+        }
+        drop(held);
     }
 
     #[test]

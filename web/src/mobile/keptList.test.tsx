@@ -211,8 +211,9 @@ it("keeps the usage rings through a restart of the computer's Hide until a readi
   await page.serve(LOOKS_CODE, agents(agent("결제 수정")), NOTICES, usage(read(40)), PONG);
   const before = rings();
   expect(before).toContain("40");
-  await act(async () => { page.socket.readyState = 3; page.socket.onclose?.(); });
-  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2), { timeout: 3_000 });
+  // The phone's network comes back with the computer's Hide, so it connects at once rather than on its clock.
+  await act(async () => { page.socket.readyState = 3; page.socket.onclose?.(); window.dispatchEvent(new Event("online")); });
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
   const next = FakeSocket.all[1]!;
   next.readyState = 1;
   const say = (...frames: object[]) => act(async () => { for (const frame of frames) next.onmessage?.({ data: JSON.stringify(frame) }); });

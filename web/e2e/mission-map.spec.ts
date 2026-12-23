@@ -76,7 +76,8 @@ async function createMission(conductor: Hide) {
   await expect.poll(async () => (await conductor(["mission", "create", "--title", "이슈 정리"])).out, { timeout: 20_000 }).toContain('"ok":true');
 }
 
-test("the Conductor's first plan shows on its pane, and the mission's card beside it follows the record", async ({ page }) => {
+// @platform: `hide mission` runs from the pane's own shell, which is the system's.
+test("the Conductor's first plan shows on its pane, and the mission's card beside it follows the record", { tag: "@platform" }, async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const fixture = await startFixture({ family: true });
   let daemon: Daemon | null = null;

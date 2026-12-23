@@ -37,7 +37,8 @@ const PLAN = {
   ],
 };
 
-test("a plan put up for review asks on the pane, the agent's approval clears it, and its steps draw on the chip and on the desk", async ({ page }) => {
+// @platform: an agent's `hide task` calls and its hook's plan record are the system's own processes and files.
+test("a plan put up for review asks on the pane, the agent's approval clears it, and its steps draw on the chip and on the desk", { tag: "@platform" }, async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const engine = await startFixture({ agents: false });
   let daemon: Daemon | null = null;

@@ -5,6 +5,7 @@ use std::path::{Component, Path};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::owed_notices::OwedNotices;
 use super::watch::Watch;
 use super::{
     ANSWER_WAIT_MS, Actor, BODY_LIMIT, FILE_LIMIT, LETTER_LIMIT, OPEN_LIMIT, RETENTION_MS,
@@ -709,6 +710,11 @@ pub struct Ledger {
     /// next save, which shows each cell standing then once more.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub status_seen: BTreeMap<String, BTreeMap<String, u64>>,
+    /// What Hide still owes agents and judges from no other fact
+    /// ([`OwedNotices`]). Left out of the file while there is none, and a
+    /// build before it drops it when it next writes the row it is in.
+    #[serde(default, skip_serializing_if = "OwedNotices::is_empty")]
+    pub owed_notices: OwedNotices,
 }
 
 impl Default for Ledger {
@@ -725,6 +731,7 @@ impl Default for Ledger {
             human_turns: BTreeMap::new(),
             core_starts: Vec::new(),
             status_seen: BTreeMap::new(),
+            owed_notices: OwedNotices::default(),
         }
     }
 }

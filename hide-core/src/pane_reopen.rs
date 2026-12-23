@@ -127,7 +127,9 @@ pub(crate) fn reopen(
                 // that started working since is told as busy, and nothing was
                 // signalled.
                 EndError::Busy(detail) => failure(PaneReopenFailure::AgentBusy, detail),
-                EndError::Failed(detail) => failure(PaneReopenFailure::EndRefused, detail),
+                EndError::Unread(detail) | EndError::Failed(detail) => {
+                    failure(PaneReopenFailure::EndRefused, detail)
+                }
             }
         },
     )?;

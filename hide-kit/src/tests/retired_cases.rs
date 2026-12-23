@@ -93,7 +93,7 @@ fn cursor_retirement_keeps_the_shared_skill_for_a_live_reader() {
     let fixture = Fixture::new();
     cursor_as_an_earlier_build_left_it(&fixture);
     std::fs::create_dir_all(fixture.home().join(".codex")).unwrap();
-    executable(&fixture.home().join(".local/bin/codex"), "#!/bin/sh\n");
+    installed(&fixture.programs(), "codex");
     let report = apply(&fixture.target, &Scope::agents(["codex"], []));
     assert!(report.legacy_retirement.failures.is_empty(), "{report:?}");
     assert!(
@@ -215,7 +215,7 @@ fn a_hook_file_that_does_not_parse_stays_and_is_tried_again() {
 #[test]
 fn the_shared_stub_stays_while_a_supported_agent_still_reads_it() {
     let fixture = Fixture::new();
-    executable(&fixture.home().join(".local/bin/grok"), "#!/bin/sh\n");
+    installed(&fixture.programs(), "grok");
     std::fs::create_dir_all(fixture.home().join(".grok")).unwrap();
     apply(&fixture.target, &Scope::agents(["grok"], []));
     let shared = fixture
@@ -438,7 +438,7 @@ fn gemini_clis_shared_stub_stays_while_codex_is_on_and_reads_it() {
     let fixture = Fixture::new();
     gemini_as_an_earlier_build_left_it(&fixture);
     // Codex is on by default and reads the same folder.
-    executable(&fixture.home().join(".local/bin/codex"), "#!/bin/sh\n");
+    installed(&fixture.programs(), "codex");
     std::fs::create_dir_all(fixture.home().join(".codex")).unwrap();
 
     let report = apply(&fixture.target, &Scope::automatic());

@@ -209,7 +209,10 @@ run_step() {
     step_reader=$!
     perl -e 'setpgrp(0, 0); exec { $ARGV[0] } @ARGV or die "cannot start $ARGV[0]: $!\n"' -- "$@" < /dev/null > "$work/step.out" 2>&1 9>&- &
     step_group=$!
-    perl -e '$SIG{TERM} = sub { exit 0 }; sleep $ARGV[0]; open(my $f, ">", $ARGV[2]); close $f;
+    # Its TERM ends it from inside the signal: a %SIG handler waits for the next Perl step, so a TERM that comes just
+    # before the sleep would leave it, and the run that waits for it, asleep for the whole bound.
+    perl -e 'use POSIX (); POSIX::sigaction(POSIX::SIGTERM, POSIX::SigAction->new(sub { POSIX::_exit(0) }));
+             sleep $ARGV[0]; open(my $f, ">", $ARGV[2]); close $f;
              kill "TERM", -$ARGV[1]; sleep 5; kill "KILL", -$ARGV[1]' -- "$limit" "$step_group" "$work/timed-out" > /dev/null 2>&1 9>&- &
     step_dog=$!
     wait "$step_group" || status=$?
