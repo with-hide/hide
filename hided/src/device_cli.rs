@@ -1496,7 +1496,7 @@ fn app_left_lines(value: &Value) -> String {
     lines += if value["running"] == true {
         "Its Hide still runs there: nothing is taken off until it stops.\n"
     } else if value["app_present"] == true {
-        "That app is still on the machine and puts its hooks back when it opens; hide device leftover remove takes them off only for an app that is gone.\n"
+        "That app is still on the machine and puts its hooks back when it opens: run hide device leftover remove only when it will not be opened again.\n"
     } else {
         "hide device leftover remove takes them off.\n"
     };
