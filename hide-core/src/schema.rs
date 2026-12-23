@@ -96,6 +96,25 @@ fn snapshot_parts(generator: &mut SchemaGenerator) {
     generator.subschema_for::<crate::session_archive::ArchivedSessionSnapshot>();
     // Each pane's own plan.
     generator.subschema_for::<crate::runtime::plans::PlansSnapshot>();
+    // Views, the editor's documents and changed files.
+    generator.subschema_for::<crate::model::ViewLayoutSnapshot>();
+    generator.subschema_for::<crate::model::ViewFeedbackSnapshot>();
+    generator.subschema_for::<crate::model::ViewFeedbackSendSnapshot>();
+    generator.subschema_for::<crate::model::OpenedViewSnapshot>();
+    generator.subschema_for::<crate::model::LookSnapshot>();
+    generator.subschema_for::<crate::model::PaneFindSnapshot>();
+    generator.subschema_for::<crate::model::EditorSnapshot>();
+    generator.subschema_for::<crate::model::DocumentsWire>();
+    generator.subschema_for::<crate::model::ChangesSnapshot>();
+    generator.subschema_for::<crate::model::RemainsSnapshot>();
+    generator.subschema_for::<crate::model::ExplorerOperationSnapshot>();
+    // The install kit, agent profiles and the first run.
+    generator.subschema_for::<crate::model::KitSnapshot>();
+    generator.subschema_for::<crate::agent_profiles::ProfileAnswer>();
+    generator.subschema_for::<crate::model::FirstRun>();
+    generator.subschema_for::<crate::model::FirstRunChoices>();
+    generator.subschema_for::<crate::model::ScreenIntro>();
+    generator.subschema_for::<crate::model::MachineProfilesSnapshot>();
 }
 
 /// The name two of `types` asked for: schemars calls the second `<name>2`.

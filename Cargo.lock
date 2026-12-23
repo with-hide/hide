@@ -1535,6 +1535,7 @@ name = "hide-agent-adapter"
 version = "0.1.0"
 dependencies = [
  "hide-screen-rules",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "toml",

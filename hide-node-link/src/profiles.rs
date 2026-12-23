@@ -9,6 +9,7 @@
 //! refuses them unrun, and the core then offers only each agent's built-in
 //! default profile on that machine.
 
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
 use hide_agent_adapter::{AccountKey, AccountRef, ProfileId};
@@ -114,8 +115,9 @@ pub struct ListedProfile {
 }
 
 /// What a node found of a profile account's sign-in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "AgentProfileLogin")]
 pub enum ProfileLogin {
     SignedIn,
     /// The account holds no sign-in: it is new, or was signed out.
@@ -176,7 +178,7 @@ pub struct ProfileRefusal {
 
 /// Why a node refused a profile change (`contracts/snapshot-wire-enums.json`:
 /// `profile_reason`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileReason {
     /// Hide keeps no profiles for the agent, or the profile is another's.
@@ -224,7 +226,7 @@ pub enum ProfileReason {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileField {
     Kind,

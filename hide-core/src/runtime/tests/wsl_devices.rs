@@ -476,7 +476,8 @@ fn the_first_run_row_reaches_the_distribution_only_once_connect_is_pressed() {
             .dispatch_json(&event("machine_profiles_list", serde_json::json!({})))
     );
     super::wait(&shared, "the device listing", |runtime| {
-        runtime.snapshot().status.machine_profiles.state == "ready"
+        runtime.snapshot().status.machine_profiles.state
+            == crate::model::MachineProfilesState::Ready
     });
     {
         let runtime = shared.lock().unwrap();

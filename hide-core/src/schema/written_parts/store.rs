@@ -79,7 +79,7 @@ fn git() -> Source {
     }
 }
 
-fn report() -> StoreReport {
+pub(super) fn report() -> StoreReport {
     StoreReport {
         columns: BTreeMap::from([(
             ItemKind::Skill,

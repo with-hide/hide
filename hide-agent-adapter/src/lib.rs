@@ -7,6 +7,7 @@
 //! normalization buffer or cache. The one exception is
 //! `definition::builtins`, which compiles the built-in files' screen rules
 //! once, on first use, behind a `LazyLock`, and keeps them for the process.
+use schemars::JsonSchema;
 
 pub mod account;
 pub use account::{
@@ -1120,8 +1121,11 @@ const fn start_kinds() -> [&'static str; start_count()] {
 
 pub const START_KINDS: [&str; start_count()] = start_kinds();
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "KitFeatureId")]
 pub enum Feature {
     Skill,
     Guidance,

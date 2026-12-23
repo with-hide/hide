@@ -600,7 +600,7 @@ pub struct AgentStartReceiptSnapshot {
 
 /// The front Workspace's View areas (PRD S7): the tree the shell draws, the
 /// area in use, and the caps a split or an open is refused at.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ViewLayoutSnapshot {
     pub root: ViewNodeSnapshot,
     pub active_area: String,
@@ -608,28 +608,29 @@ pub struct ViewLayoutSnapshot {
     pub display_count: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct ViewLimitsSnapshot {
     pub areas: usize,
     pub depth: usize,
     pub displays: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "ViewNode")]
 pub enum ViewNodeSnapshot {
     Area(ViewAreaSnapshot),
     Split(ViewSplitSnapshot),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ViewAreaSnapshot {
     pub id: String,
     pub active: Option<String>,
     pub displays: Vec<ViewDisplaySnapshot>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ViewSplitSnapshot {
     pub id: String,
     pub axis: crate::view_layout::SplitAxis,
@@ -667,7 +668,7 @@ impl WorkspaceViewSnapshot {
 }
 
 /// One display: which document it shows and whether it can show it now.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ViewDisplaySnapshot {
     pub id: String,
     /// The editor tab (document buffer) it shows: set while `open`, and for
@@ -764,7 +765,8 @@ fn count_unset(count: &usize) -> bool {
 /// A View's opener as the screen shows it: its name and logo, and the pane
 /// it is in now, found by its terminal and session, never by a pane id
 /// (D-23, B40).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ViewOpener")]
 pub struct ViewOpenerSnapshot {
     pub name: String,
     pub provider: String,
@@ -777,7 +779,8 @@ pub struct ViewOpenerSnapshot {
 
 /// The operator's comments on the front Workspace's Views and where their
 /// Send stands (PRD view-opener-feedback). Absent while there is nothing.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ViewFeedback")]
 pub struct ViewFeedbackSnapshot {
     /// The open comments on the Views the layout shows, with their text.
     pub comments: Vec<ViewCommentSnapshot>,
@@ -795,7 +798,8 @@ pub struct ViewFeedbackSnapshot {
     pub deleted: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ViewComment")]
 pub struct ViewCommentSnapshot {
     pub id: String,
     /// The displays of the layout it shows on.
@@ -819,7 +823,8 @@ pub struct ViewCommentSnapshot {
     pub number: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ViewFeedbackGroup")]
 pub struct ViewFeedbackGroupSnapshot {
     /// The recipient's key, `""` for comments on Views no agent opened,
     /// whose Send asks for a recipient (B18).
@@ -833,7 +838,8 @@ pub struct ViewFeedbackGroupSnapshot {
     pub display_ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "OpenedView")]
 pub struct OpenedViewSnapshot {
     pub pane_id: String,
     pub view_id: String,
@@ -963,7 +969,8 @@ pub struct LookChanges {
 }
 
 /// Where a Send stands (B21, B27, B28, B20).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ViewFeedbackSend")]
 pub struct ViewFeedbackSendSnapshot {
     pub request_id: String,
     pub state: ViewFeedbackSendState,
@@ -981,7 +988,7 @@ pub struct ViewFeedbackSendSnapshot {
     pub at_unix_ms: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewFeedbackSendState {
     Sending,
@@ -992,7 +999,7 @@ pub enum ViewFeedbackSendState {
 }
 
 /// Why a Send did not go, each a sentence the screen says (B27, B20).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewFeedbackSendReason {
     AttachmentsFull,
@@ -1007,7 +1014,7 @@ pub enum ViewFeedbackSendReason {
 /// or catalog not ready, or this machine's root not opened), `opening` while
 /// its file is read, `open` with its document, `unavailable` when the read
 /// failed (Close and Retry).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewDisplayState {
     Open,
@@ -1071,7 +1078,8 @@ pub struct AsyncOperationSnapshot {
 /// The count is the reason this crosses the wire at all: the terminal view the
 /// shell draws holds only the visible rows, so a counter it computed itself
 /// would report what is on screen and call it the total.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PaneFind")]
 pub struct PaneFindSnapshot {
     /// Which pane the result belongs to, so a result that lands after the
     /// operator has moved on is ignored rather than shown over another pane.
@@ -1092,14 +1100,14 @@ pub struct PaneFindSnapshot {
 }
 
 /// The answer to one `pane_find_open`.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct PaneFindOpened {
     pub request_id: String,
     pub route: PaneFindRoute,
 }
 
 /// Where ⌘F's search went for an agent with its own find.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PaneFindRoute {
     /// The agent's own search is open in the pane and takes the typing.
@@ -1379,7 +1387,7 @@ pub enum DeviceSwitchStep {
 /// Why the kit does not run on a machine at all, as a code the web words
 /// (`contracts/snapshot-wire-enums.json`: `kit_unavailable`); what went wrong
 /// in the operator's terms goes to the `kit.unavailable` diagnostic.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum KitUnavailable {
     /// This daemon is not running from the installed app, so it installs
@@ -1411,7 +1419,8 @@ impl KitUnavailable {
 }
 
 /// One machine's install kit as Settings shows it (PRD device-parity B7, B8).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "Kit")]
 pub struct KitSnapshot {
     /// Why the kit does not run on this machine at all: a daemon outside the
     /// app, a device with no consent or an unsupported platform. The parts
@@ -1496,7 +1505,7 @@ pub struct KitSnapshot {
 }
 
 /// One cell of the store's table: an item and a column of its kind.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
 pub struct StoreCellRef {
     pub item: String,
     pub column: String,
@@ -1521,7 +1530,8 @@ pub struct StoreAnswer {
 
 /// A machine's agent profiles: what its node lists, never a variable's
 /// value, each with its pieces as the kit last judged them.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MachineAgentProfiles")]
 pub struct ProfilesSnapshot {
     pub state: ProfilesState,
     /// The list's version, which a change names (`ProfileApply`).
@@ -1534,8 +1544,9 @@ pub struct ProfilesSnapshot {
 
 /// Whether the machine's profiles could be read
 /// (`contracts/snapshot-wire-enums.json`: `profiles_state`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "AgentProfilesState")]
 pub enum ProfilesState {
     Listed,
     /// The machine's node predates profiles: only each agent's built-in
@@ -1546,7 +1557,8 @@ pub enum ProfilesState {
     Unreadable,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "AgentProfileWire")]
 pub struct ProfileSnapshot {
     pub id: String,
     /// The agent's id.
@@ -1602,8 +1614,9 @@ pub struct ProfileSnapshot {
 
 /// Where a profile's pieces are (`contracts/snapshot-wire-enums.json`:
 /// `profile_install`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "AgentProfileInstall")]
 pub enum ProfileInstall {
     /// The agent's default account: its pieces are the agent's own row.
     Default,
@@ -1775,7 +1788,8 @@ impl ProfilesSnapshot {
 
 /// Why a machine's kit pass stopped, as the screen words it (`hide_kit::KitRefusal`
 /// without its detail, which stays in the log).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "KitRefusal")]
 pub struct KitRefusalSnapshot {
     pub cause: hide_kit::RefusalCause,
     /// The folder or file at fault, as that machine spells it.
@@ -1800,7 +1814,7 @@ impl From<&hide_kit::KitRefusal> for KitRefusalSnapshot {
 
 /// Why a kit read did not come back with a report. A code, never the call's
 /// own words (the words go to the diagnostic log).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum KitCheckFailure {
     /// The call to the machine's helper ended without a report.
@@ -1809,8 +1823,9 @@ pub enum KitCheckFailure {
 
 /// The outcome of the operator's request to turn Codex's shared server off on
 /// one machine. A failure carries a code, never the command's own words.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
+#[schemars(rename = "CodexDaemonOff")]
 pub enum CodexDaemonOffSnapshot {
     Pending,
     Done,
@@ -1819,7 +1834,8 @@ pub enum CodexDaemonOffSnapshot {
 
 pub use hide_kit::CodexDaemonOffFailure;
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "KitComponent")]
 pub struct KitComponentSnapshot {
     pub id: hide_kit::ComponentId,
     pub label: String,
@@ -1849,7 +1865,8 @@ pub fn reinstall_repairs(
 
 /// One thing Reinstall repairs on a machine, as its row names it
 /// ([`KitSnapshot::problems`]).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "KitProblem")]
 pub struct KitProblemSnapshot {
     pub label: String,
     pub state: hide_kit::ComponentState,
@@ -1858,7 +1875,8 @@ pub struct KitProblemSnapshot {
 }
 
 /// One agent on one machine: its switch, and what Hide put there for it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "KitAgent")]
 pub struct KitAgentSnapshot {
     pub id: String,
     pub label: String,
@@ -1892,7 +1910,7 @@ pub struct KitAgentSnapshot {
     pub doc_url: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct KitFeatureSnapshot {
     pub id: hide_kit::Feature,
     pub supported: bool,
@@ -1911,7 +1929,8 @@ impl KitAgentSnapshot {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "KitPiece")]
 pub struct KitPieceSnapshot {
     pub state: hide_kit::ComponentState,
     /// As [`KitComponentSnapshot::why`].
@@ -2461,7 +2480,7 @@ pub struct HumanTurnLead {
 /// because the fields it is derived from are compared already: a freshly
 /// projected row, not yet stamped, is the same row as the stamped one it
 /// replaces, so no comparison reads a stamp as a change.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, JsonSchema)]
 #[serde(transparent)]
 pub struct Derived<T>(pub T);
 
@@ -3074,7 +3093,8 @@ pub(crate) struct UnseenViewFact {
 
 /// What an operator's row says about the Views it opened that they have not
 /// seen: the newest, named and pressed, and how many there are (D-14).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "LookAt")]
 pub struct LookSnapshot {
     /// The group the row would be in with nothing to look at, which tells
     /// the notifications whether the row asks something of its own or only
@@ -4626,7 +4646,7 @@ pub struct TerminalPaneSnapshot {
     pub retry_error: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct EditorSnapshot {
     /// Every open document; with View areas (PRD S7) a tab's `preview` says
     /// whether every display of it is a preview.
@@ -4644,14 +4664,14 @@ pub struct EditorSnapshot {
     pub opening: Vec<EditorOpeningSnapshot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct EditorOpeningSnapshot {
     pub workspace_id: String,
     pub checkout_id: String,
     pub path: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct EditorTabSnapshot {
     pub id: String,
     /// The machine the tab's checkout is on, read from `checkout_id` by the
@@ -4685,7 +4705,7 @@ pub struct EditorTabSnapshot {
     pub unavailable_reason: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EditorTabKind {
     File,
@@ -4693,7 +4713,7 @@ pub enum EditorTabKind {
     Session,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct ArchiveDetailSnapshot {
     pub id: String,
     pub kind: String,
@@ -4703,7 +4723,7 @@ pub struct ArchiveDetailSnapshot {
     pub events: Vec<ArchiveEventSnapshot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct ArchiveEventSnapshot {
     pub source_offset: Option<u64>,
     pub role: String,
@@ -4735,14 +4755,14 @@ pub const FIRST_RUN_VERSION: u32 = 1;
 /// opens on next, saved so a quit, a reload or a failed apply reopens it there
 /// (B6). It exists only on a Mac whose kit record waited for the first-run
 /// agent choice, so an existing install never sees the wizard (D-08).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct FirstRun {
     pub version: u32,
     pub step: FirstRunStep,
 }
 
 /// The wizard's steps in order; `Done` once the last was finished or skipped.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FirstRunStep {
     /// Also a step an earlier build saved as `herdr`, which moved an older
@@ -4769,7 +4789,7 @@ impl FirstRunStep {
 
 /// Choices are independent of navigation: Back, reload and Help never redo
 /// an effect or restore the initial installed-agent defaults.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(default)]
 pub struct FirstRunChoices {
     pub agents: Option<Vec<String>>,
@@ -4789,14 +4809,14 @@ pub struct FirstRunChoices {
 /// The two ways the last step offers (operator decision 2026-12-09, Hide Bot
 /// thread 60): working in agents' terminals, or handing work to a bot in a
 /// thread. Neither turns the other off.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FirstRunWay {
     Terminal,
     Bot,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(default)]
 pub struct FirstRunProjectForm {
     pub view: String,
@@ -4804,6 +4824,7 @@ pub struct FirstRunProjectForm {
         deserialize_with = "deserialize_first_run_url",
         serialize_with = "serialize_first_run_url"
     )]
+    #[schemars(with = "String")]
     pub url: String,
     pub parent: String,
     pub name: String,
@@ -4845,7 +4866,9 @@ fn serialize_first_run_url<S: serde::Serializer>(
 
 /// A screen whose one-line introduction shows on the first visit only
 /// (`ui_state.screen_intros_seen`, PRD first-run-onboarding B43).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenIntro {
     Factory,
@@ -5571,7 +5594,7 @@ fn serialize_memory_rows<S: serde::Serializer>(
 /// switch; nothing else in the shell inspects extensions or bytes.
 pub use hide_node_link::document::DocumentKind;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct EditorDocumentSnapshot {
     pub path: String,
     pub language: Option<String>,
@@ -5590,17 +5613,29 @@ pub struct EditorDocumentSnapshot {
     pub save: Option<EditorSaveSnapshot>,
 }
 
+/// Where a save stands. An unknown save blocks the next one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorSaveState {
+    /// It runs; a newer draft may wait behind it.
+    Saving,
+    /// It waits for the device's helper to finish connecting.
+    Waiting,
+    /// The answer was lost and the file has not been read back yet.
+    Unknown,
+    /// An unknown save is being read back.
+    Checking,
+    /// The last save was refused or never sent.
+    Refused,
+    /// An unknown save was read back unchanged: it has not reached the file
+    /// yet and may still, so it is not called unsaved.
+    NotApplied,
+}
+
 /// A save in progress, or one whose answer was lost (PRD S5.5 B14).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct EditorSaveSnapshot {
-    /// `saving` while it runs (a newer draft may wait behind it), `waiting`
-    /// while it waits for the device's helper to finish connecting, `unknown`
-    /// when the answer was lost and the file has not been read back yet, and
-    /// `checking` while it is read back. An unknown save blocks the next one.
-    /// `refused` when the last save was refused or never sent, and
-    /// `not_applied` when an unknown save was read back unchanged: it has not
-    /// reached the file yet and may still, so it is not called unsaved.
-    pub state: String,
+    pub state: EditorSaveState,
     pub message: Option<String>,
 }
 
@@ -5935,7 +5970,7 @@ pub fn practice_chapter_id_valid(id: &str) -> bool {
 /// One of Hide's cards, which opens as a tab on a tray (PRD sidebar-task-lens
 /// D-50, lane-desk-pair-view D-13): a card display carries it
 /// (`view_layout::Display::card`).
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DetailItem {
     /// A pull request's card, by catalog project and number.
@@ -7837,7 +7872,7 @@ pub(crate) fn default_panel_visible() -> bool {
     true
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct EditorConflictSnapshot {
     /// The revision the draft was based on.
     pub opened_revision: String,
@@ -7849,7 +7884,7 @@ pub struct EditorConflictSnapshot {
 /// `남은 것`'s read with the checkout it was read for: a nested worktree's
 /// folder lies inside its primary checkout's, so the view matches the
 /// checkout, never a folder prefix.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct RemainsSnapshot {
     pub workspace_id: String,
     pub checkout_id: String,
@@ -7860,7 +7895,7 @@ pub struct RemainsSnapshot {
 /// One checkout's Git working-tree state, plus the diff of the file the user
 /// selected in the changes view. Produced by [`crate::changes`] outside the
 /// runtime mutex and ingested whole.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
 pub struct ChangesSnapshot {
     /// The checkout these entries describe. A view that renders entries under
     /// a different root than it asked about would be lying about whose
@@ -7905,7 +7940,7 @@ pub struct ChangesSnapshot {
 /// The four working-tree states this round presents. Git's porcelain codes
 /// carry more distinctions than the view uses; [`ChangedFileStatus::from_porcelain`]
 /// is the single place they collapse.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangedFileStatus {
     Modified,
@@ -7955,7 +7990,7 @@ impl ChangedFileStatus {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct ChangedFileSnapshot {
     /// Absolute, so activating a row needs no second join against the root.
     pub path: String,
@@ -7973,7 +8008,7 @@ pub struct ChangedFileSnapshot {
     pub removed_lines: Option<u32>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct ChangedFileDiffSnapshot {
     pub path: String,
     pub text: String,
@@ -7985,7 +8020,8 @@ pub struct ChangedFileDiffSnapshot {
 
 /// A diff a View display shows: the file, the group it is taken in, and the
 /// text, bounded like every diff.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "DiffSnapshot")]
 pub struct ViewDiffSnapshot {
     pub path: String,
     pub committed: bool,
@@ -9167,7 +9203,8 @@ pub struct RepositoryCloneSnapshot {
 /// phase to draw `message` under the row the change started from. A new
 /// request replaces a settled slot; a request while one is working is
 /// refused, so a double-click cannot run the same rename twice.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ExplorerOperation")]
 pub struct ExplorerOperationSnapshot {
     pub id: u64,
     pub kind: String,
@@ -9544,9 +9581,20 @@ pub struct SshHostSnapshot {
     pub problem: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// Where the read of the machines Add device lists stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineProfilesState {
+    Idle,
+    Loading,
+    Ready,
+    Failed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MachineProfiles")]
 pub struct MachineProfilesSnapshot {
-    pub state: String,
+    pub state: MachineProfilesState,
     pub error: Option<String>,
     pub profiles: Vec<MachineProfileSnapshot>,
     pub truncated: bool,
@@ -9555,7 +9603,7 @@ pub struct MachineProfilesSnapshot {
 impl Default for MachineProfilesSnapshot {
     fn default() -> Self {
         Self {
-            state: "idle".to_owned(),
+            state: MachineProfilesState::Idle,
             error: None,
             profiles: Vec::new(),
             truncated: false,
@@ -9566,7 +9614,8 @@ impl Default for MachineProfilesSnapshot {
 /// One machine the first-run Devices step offers: a Host of the account's
 /// ssh config (Add device's list), one row per `user@host:port`, or this
 /// PC's default WSL distribution.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MachineProfile")]
 pub struct MachineProfileSnapshot {
     pub id: String,
     pub label: String,
@@ -9594,7 +9643,7 @@ pub struct MachineProfileSnapshot {
 
 /// Why Hide declined to connect a first-run machine, one per thing the
 /// operator does next.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MachineProfileRefusal {
     /// The helper installation was not allowed.
@@ -10545,13 +10594,14 @@ impl<'a> SnapshotDeltaWire<'a> {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
+#[schemars(rename = "DocumentsSection")]
 pub struct DocumentsWire<'a> {
     pub visible: &'a [String],
     pub changed: Vec<ChangedDocumentWire<'a>>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub struct ChangedDocumentWire<'a> {
     pub tab_id: &'a str,
     pub document: &'a EditorDocumentSnapshot,
@@ -10991,40 +11041,6 @@ mod wire_enum_tests {
         assert_wire(&contract, "human_kind", &human_kinds);
         checked.insert("human_kind");
 
-        let statuses = [
-            ChangedFileStatus::Modified,
-            ChangedFileStatus::Added,
-            ChangedFileStatus::Deleted,
-            ChangedFileStatus::Untracked,
-            ChangedFileStatus::Renamed,
-            ChangedFileStatus::Conflict,
-        ];
-        for variant in statuses {
-            match variant {
-                ChangedFileStatus::Modified
-                | ChangedFileStatus::Added
-                | ChangedFileStatus::Deleted
-                | ChangedFileStatus::Untracked
-                | ChangedFileStatus::Renamed
-                | ChangedFileStatus::Conflict => {}
-            }
-        }
-        assert_wire(&contract, "changed_file_status", &statuses);
-        checked.insert("changed_file_status");
-
-        let tab_kinds = [
-            EditorTabKind::File,
-            EditorTabKind::Diff,
-            EditorTabKind::Session,
-        ];
-        for variant in tab_kinds {
-            match variant {
-                EditorTabKind::File | EditorTabKind::Diff | EditorTabKind::Session => {}
-            }
-        }
-        assert_wire(&contract, "editor_tab_kind", &tab_kinds);
-        checked.insert("editor_tab_kind");
-
         let sections = [
             RightPanelSection::Overview,
             RightPanelSection::Explorer,
@@ -11106,55 +11122,6 @@ mod wire_enum_tests {
         assert_wire(&contract, "strip_tab_kind", &strip_kinds);
         checked.insert("strip_tab_kind");
 
-        let send_states = [
-            ViewFeedbackSendState::Sending,
-            ViewFeedbackSendState::Sent,
-            ViewFeedbackSendState::Waiting,
-            ViewFeedbackSendState::Reopening,
-            ViewFeedbackSendState::Failed,
-        ];
-        for variant in send_states {
-            match variant {
-                ViewFeedbackSendState::Sending
-                | ViewFeedbackSendState::Sent
-                | ViewFeedbackSendState::Waiting
-                | ViewFeedbackSendState::Reopening
-                | ViewFeedbackSendState::Failed => {}
-            }
-        }
-        assert_wire(&contract, "view_feedback_send_state", &send_states);
-        checked.insert("view_feedback_send_state");
-
-        let send_reasons = [
-            ViewFeedbackSendReason::AttachmentsFull,
-            ViewFeedbackSendReason::LetterUnsaved,
-            ViewFeedbackSendReason::LettersFull,
-            ViewFeedbackSendReason::ShotCopy,
-            ViewFeedbackSendReason::ReopenFailed,
-            ViewFeedbackSendReason::Closed,
-        ];
-        for variant in send_reasons {
-            match variant {
-                ViewFeedbackSendReason::AttachmentsFull
-                | ViewFeedbackSendReason::LetterUnsaved
-                | ViewFeedbackSendReason::LettersFull
-                | ViewFeedbackSendReason::ShotCopy
-                | ViewFeedbackSendReason::ReopenFailed
-                | ViewFeedbackSendReason::Closed => {}
-            }
-        }
-        assert_wire(&contract, "view_feedback_send_reason", &send_reasons);
-        checked.insert("view_feedback_send_reason");
-
-        let find_routes = [PaneFindRoute::Agent, PaneFindRoute::Bar];
-        for variant in find_routes {
-            match variant {
-                PaneFindRoute::Agent | PaneFindRoute::Bar => {}
-            }
-        }
-        assert_wire(&contract, "pane_find_route", &find_routes);
-        checked.insert("pane_find_route");
-
         let input_states = [
             InputRequestState::Pending,
             InputRequestState::Ready,
@@ -11169,54 +11136,6 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "input_request_state", &input_states);
         checked.insert("input_request_state");
-
-        let kit_parts = hide_kit::ComponentId::ALL;
-        for variant in kit_parts {
-            match variant {
-                hide_kit::ComponentId::Cli
-                | hide_kit::ComponentId::ClaudeCodeHook
-                | hide_kit::ComponentId::CodexHook
-                | hide_kit::ComponentId::CoordinationRetirement => {}
-            }
-        }
-        assert_wire(&contract, "kit_component_id", &kit_parts);
-        checked.insert("kit_component_id");
-
-        let kit_states = [
-            hide_kit::ComponentState::Installed,
-            hide_kit::ComponentState::Outdated,
-            hide_kit::ComponentState::NotInstalled,
-            hide_kit::ComponentState::Removed,
-            hide_kit::ComponentState::Failed,
-            hide_kit::ComponentState::Absent,
-            hide_kit::ComponentState::Off,
-        ];
-        for variant in kit_states {
-            match variant {
-                hide_kit::ComponentState::Installed
-                | hide_kit::ComponentState::Outdated
-                | hide_kit::ComponentState::NotInstalled
-                | hide_kit::ComponentState::Removed
-                | hide_kit::ComponentState::Failed
-                | hide_kit::ComponentState::Absent
-                | hide_kit::ComponentState::Off => {}
-            }
-        }
-        assert_wire(&contract, "kit_component_state", &kit_states);
-        checked.insert("kit_component_state");
-
-        let profiles_states = [
-            ProfilesState::Listed,
-            ProfilesState::Unsupported,
-            ProfilesState::Unreadable,
-        ];
-        for variant in profiles_states {
-            match variant {
-                ProfilesState::Listed | ProfilesState::Unsupported | ProfilesState::Unreadable => {}
-            }
-        }
-        assert_wire(&contract, "profiles_state", &profiles_states);
-        checked.insert("profiles_state");
 
         {
             use crate::settings_copy::{CopyState, FollowUp, Item, Outcome, RowFailure};
@@ -11316,143 +11235,6 @@ mod wire_enum_tests {
         assert_wire(&contract, "sleep_cause", &sleep_causes);
         checked.insert("sleep_cause");
 
-        let installs = [
-            ProfileInstall::Default,
-            ProfileInstall::Own,
-            ProfileInstall::Refused,
-            ProfileInstall::Removing,
-            ProfileInstall::RemoveFailed,
-        ];
-        for variant in installs {
-            match variant {
-                ProfileInstall::Default
-                | ProfileInstall::Own
-                | ProfileInstall::Refused
-                | ProfileInstall::Removing
-                | ProfileInstall::RemoveFailed => {}
-            }
-        }
-        assert_wire(&contract, "profile_install", &installs);
-        checked.insert("profile_install");
-
-        use hide_node_link::profiles::ProfileLogin;
-        let logins = [
-            ProfileLogin::SignedIn,
-            ProfileLogin::SignedOut,
-            ProfileLogin::Unknown,
-        ];
-        for variant in logins {
-            match variant {
-                ProfileLogin::SignedIn | ProfileLogin::SignedOut | ProfileLogin::Unknown => {}
-            }
-        }
-        assert_wire(&contract, "profile_login", &logins);
-        checked.insert("profile_login");
-
-        use crate::agent_profiles::AnswerState as ProfileAnswerState;
-        let answers = [
-            ProfileAnswerState::Pending,
-            ProfileAnswerState::Done,
-            ProfileAnswerState::Refused,
-        ];
-        for variant in answers {
-            match variant {
-                ProfileAnswerState::Pending
-                | ProfileAnswerState::Done
-                | ProfileAnswerState::Refused => {}
-            }
-        }
-        assert_wire(&contract, "profile_answer_state", &answers);
-        checked.insert("profile_answer_state");
-
-        use hide_node_link::profiles::ProfileField;
-        let fields = [
-            ProfileField::Kind,
-            ProfileField::Name,
-            ProfileField::Account,
-            ProfileField::Program,
-            ProfileField::Env,
-            ProfileField::Profile,
-        ];
-        for variant in fields {
-            match variant {
-                ProfileField::Kind
-                | ProfileField::Name
-                | ProfileField::Account
-                | ProfileField::Program
-                | ProfileField::Env
-                | ProfileField::Profile => {}
-            }
-        }
-        assert_wire(&contract, "profile_field", &fields);
-        checked.insert("profile_field");
-
-        use hide_node_link::profiles::ProfileReason;
-        let reasons = [
-            ProfileReason::KindUnknown,
-            ProfileReason::ProfilesFull,
-            ProfileReason::NameEmpty,
-            ProfileReason::NameLong,
-            ProfileReason::NameControl,
-            ProfileReason::NameBuiltin,
-            ProfileReason::NameTaken,
-            ProfileReason::ProgramLong,
-            ProfileReason::ProfileBuiltin,
-            ProfileReason::ProfileMissing,
-            ProfileReason::ProfileRemoving,
-            ProfileReason::ProfileOtherKind,
-            ProfileReason::NodeVariable,
-            ProfileReason::AccountHomeMissing,
-            ProfileReason::AccountUnsupported,
-            ProfileReason::AccountNeedsFolder,
-            ProfileReason::AccountNeedsName,
-            ProfileReason::AccountEmpty,
-            ProfileReason::AccountRelative,
-            ProfileReason::AccountIsDefault,
-            ProfileReason::AccountName,
-            ProfileReason::AccountUnprepared,
-            ProfileReason::EnvTooMany,
-            ProfileReason::EnvName,
-            ProfileReason::EnvReserved,
-            ProfileReason::EnvRepeated,
-            ProfileReason::EnvValue,
-            ProfileReason::Other,
-        ];
-        for variant in reasons {
-            match variant {
-                ProfileReason::KindUnknown
-                | ProfileReason::ProfilesFull
-                | ProfileReason::NameEmpty
-                | ProfileReason::NameLong
-                | ProfileReason::NameControl
-                | ProfileReason::NameBuiltin
-                | ProfileReason::NameTaken
-                | ProfileReason::ProgramLong
-                | ProfileReason::ProfileBuiltin
-                | ProfileReason::ProfileMissing
-                | ProfileReason::ProfileRemoving
-                | ProfileReason::ProfileOtherKind
-                | ProfileReason::NodeVariable
-                | ProfileReason::AccountHomeMissing
-                | ProfileReason::AccountUnsupported
-                | ProfileReason::AccountNeedsFolder
-                | ProfileReason::AccountNeedsName
-                | ProfileReason::AccountEmpty
-                | ProfileReason::AccountRelative
-                | ProfileReason::AccountIsDefault
-                | ProfileReason::AccountName
-                | ProfileReason::AccountUnprepared
-                | ProfileReason::EnvTooMany
-                | ProfileReason::EnvName
-                | ProfileReason::EnvReserved
-                | ProfileReason::EnvRepeated
-                | ProfileReason::EnvValue
-                | ProfileReason::Other => {}
-            }
-        }
-        assert_wire(&contract, "profile_reason", &reasons);
-        checked.insert("profile_reason");
-
         let onboarding = [AgentOnboarding::Pending, AgentOnboarding::Done];
         for variant in onboarding {
             match variant {
@@ -11461,34 +11243,6 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "agent_onboarding", &onboarding);
         checked.insert("agent_onboarding");
-
-        let first_run = [
-            FirstRunStep::Agents,
-            FirstRunStep::Devices,
-            FirstRunStep::Notifications,
-            FirstRunStep::Project,
-            FirstRunStep::Done,
-        ];
-        for variant in first_run {
-            match variant {
-                FirstRunStep::Agents
-                | FirstRunStep::Devices
-                | FirstRunStep::Notifications
-                | FirstRunStep::Project
-                | FirstRunStep::Done => {}
-            }
-        }
-        assert_wire(&contract, "first_run_step", &first_run);
-        checked.insert("first_run_step");
-
-        let intros = [ScreenIntro::Factory];
-        for variant in intros {
-            match variant {
-                ScreenIntro::Factory => {}
-            }
-        }
-        assert_wire(&contract, "screen_intro", &intros);
-        checked.insert("screen_intro");
 
         let logo_modes = [AgentLogoMode::Shown, AgentLogoMode::Hidden];
         for variant in logo_modes {
@@ -11511,38 +11265,6 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "pane_turn_row_mode", &turn_row_modes);
         checked.insert("pane_turn_row_mode");
-
-        let kit_availability = [
-            hide_kit::Availability::Available,
-            hide_kit::Availability::NotInstalled,
-            hide_kit::Availability::UnsupportedSystem,
-        ];
-        for variant in kit_availability {
-            match variant {
-                hide_kit::Availability::Available
-                | hide_kit::Availability::NotInstalled
-                | hide_kit::Availability::UnsupportedSystem => {}
-            }
-        }
-        assert_wire(&contract, "kit_agent_availability", &kit_availability);
-        checked.insert("kit_agent_availability");
-
-        let features = hide_kit::Feature::ALL;
-        for variant in features {
-            match variant {
-                hide_kit::Feature::Skill
-                | hide_kit::Feature::Guidance
-                | hide_kit::Feature::Letters
-                | hide_kit::Feature::Bell
-                | hide_kit::Feature::Memory
-                | hide_kit::Feature::Sleep
-                | hide_kit::Feature::Fork
-                | hide_kit::Feature::Start
-                | hide_kit::Feature::Titles => {}
-            }
-        }
-        assert_wire(&contract, "kit_feature", &features);
-        checked.insert("kit_feature");
 
         let reasons = [
             PaneConnectionReason::CodexSharedServer,
@@ -11584,148 +11306,6 @@ mod wire_enum_tests {
         assert_wire(&contract, "pane_reopen_failure", &reopen_failures);
         checked.insert("pane_reopen_failure");
 
-        let daemon_failures = [
-            CodexDaemonOffFailure::CodexMissing,
-            CodexDaemonOffFailure::CodexRefused,
-            CodexDaemonOffFailure::TimedOut,
-            CodexDaemonOffFailure::Unreachable,
-            CodexDaemonOffFailure::StopFailed,
-        ];
-        for variant in daemon_failures {
-            match variant {
-                CodexDaemonOffFailure::CodexMissing
-                | CodexDaemonOffFailure::CodexRefused
-                | CodexDaemonOffFailure::TimedOut
-                | CodexDaemonOffFailure::Unreachable
-                | CodexDaemonOffFailure::StopFailed => {}
-            }
-        }
-        assert_wire(&contract, "codex_daemon_off_failure", &daemon_failures);
-        checked.insert("codex_daemon_off_failure");
-
-        let check_failures = [KitCheckFailure::ReadFailed];
-        for variant in check_failures {
-            match variant {
-                KitCheckFailure::ReadFailed => {}
-            }
-        }
-        assert_wire(&contract, "kit_check_failure", &check_failures);
-        checked.insert("kit_check_failure");
-
-        let refusal_causes = [
-            hide_kit::RefusalCause::Unsafe,
-            hide_kit::RefusalCause::Record,
-            hide_kit::RefusalCause::Busy,
-            hide_kit::RefusalCause::Projects,
-            hide_kit::RefusalCause::Other,
-        ];
-        for variant in refusal_causes {
-            match variant {
-                hide_kit::RefusalCause::Unsafe
-                | hide_kit::RefusalCause::Record
-                | hide_kit::RefusalCause::Busy
-                | hide_kit::RefusalCause::Projects
-                | hide_kit::RefusalCause::Other => {}
-            }
-        }
-        assert_wire(&contract, "kit_refusal_cause", &refusal_causes);
-        checked.insert("kit_refusal_cause");
-
-        let part_causes = [
-            hide_kit::PartCause::TakenOut,
-            hide_kit::PartCause::OlderVersion,
-            hide_kit::PartCause::Edited,
-            hide_kit::PartCause::HelperGone,
-            hide_kit::PartCause::RouteChanged,
-            hide_kit::PartCause::OtherBuild,
-            hide_kit::PartCause::NotHides,
-            hide_kit::PartCause::NoHelper,
-            hide_kit::PartCause::Unreadable,
-            hide_kit::PartCause::OtherProgram,
-            hide_kit::PartCause::Foreign,
-            hide_kit::PartCause::AgentAbsent,
-            hide_kit::PartCause::NotCreatedYet,
-            hide_kit::PartCause::ProgramMissing,
-            hide_kit::PartCause::Unsupported,
-            hide_kit::PartCause::UpdateAgent,
-            hide_kit::PartCause::AiFolder,
-            hide_kit::PartCause::StillInPlace,
-            hide_kit::PartCause::NotChanged,
-            hide_kit::PartCause::CodexUntrusted,
-            hide_kit::PartCause::RecordUnsaved,
-            hide_kit::PartCause::RetirementPending,
-            hide_kit::PartCause::OtherInstall,
-            hide_kit::PartCause::Other,
-        ];
-        for variant in part_causes {
-            match variant {
-                hide_kit::PartCause::TakenOut
-                | hide_kit::PartCause::OlderVersion
-                | hide_kit::PartCause::Edited
-                | hide_kit::PartCause::HelperGone
-                | hide_kit::PartCause::RouteChanged
-                | hide_kit::PartCause::OtherBuild
-                | hide_kit::PartCause::NotHides
-                | hide_kit::PartCause::NoHelper
-                | hide_kit::PartCause::Unreadable
-                | hide_kit::PartCause::OtherProgram
-                | hide_kit::PartCause::Foreign
-                | hide_kit::PartCause::AgentAbsent
-                | hide_kit::PartCause::NotCreatedYet
-                | hide_kit::PartCause::ProgramMissing
-                | hide_kit::PartCause::Unsupported
-                | hide_kit::PartCause::UpdateAgent
-                | hide_kit::PartCause::AiFolder
-                | hide_kit::PartCause::StillInPlace
-                | hide_kit::PartCause::NotChanged
-                | hide_kit::PartCause::CodexUntrusted
-                | hide_kit::PartCause::RecordUnsaved
-                | hide_kit::PartCause::RetirementPending
-                | hide_kit::PartCause::OtherInstall
-                | hide_kit::PartCause::Other => {}
-            }
-        }
-        assert_wire(&contract, "kit_part_cause", &part_causes);
-        checked.insert("kit_part_cause");
-
-        let unavailable = [
-            KitUnavailable::Standalone,
-            KitUnavailable::NoConsent,
-            KitUnavailable::ConsentOutdated,
-            KitUnavailable::UnsupportedPlatform,
-            KitUnavailable::InstallerUnavailable,
-            KitUnavailable::Unreadable,
-        ];
-        for variant in unavailable {
-            match variant {
-                KitUnavailable::Standalone
-                | KitUnavailable::NoConsent
-                | KitUnavailable::ConsentOutdated
-                | KitUnavailable::UnsupportedPlatform
-                | KitUnavailable::InstallerUnavailable
-                | KitUnavailable::Unreadable => {}
-            }
-        }
-        assert_wire(&contract, "kit_unavailable", &unavailable);
-        checked.insert("kit_unavailable");
-
-        let profile_refusals = [
-            MachineProfileRefusal::NoConsent,
-            MachineProfileRefusal::InvalidTarget,
-            MachineProfileRefusal::DiscoveryPending,
-            MachineProfileRefusal::DeviceLimit,
-        ];
-        for variant in profile_refusals {
-            match variant {
-                MachineProfileRefusal::NoConsent
-                | MachineProfileRefusal::InvalidTarget
-                | MachineProfileRefusal::DiscoveryPending
-                | MachineProfileRefusal::DeviceLimit => {}
-            }
-        }
-        assert_wire(&contract, "profile_refusal", &profile_refusals);
-        checked.insert("profile_refusal");
-
         let action_refusals = [
             AgentActionRefusal::Unsupported,
             AgentActionRefusal::CoreMachineOnly,
@@ -11748,19 +11328,6 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "agent_action_refusal", &action_refusals);
         checked.insert("agent_action_refusal");
-
-        let state_variables = [
-            hide_kit::layout::StateVariable::HideStateDir,
-            hide_kit::layout::StateVariable::XdgStateHome,
-        ];
-        for variant in state_variables {
-            match variant {
-                hide_kit::layout::StateVariable::HideStateDir
-                | hide_kit::layout::StateVariable::XdgStateHome => {}
-            }
-        }
-        assert_wire(&contract, "kit_state_variable", &state_variables);
-        checked.insert("kit_state_variable");
 
         use crate::agent_state::tally::tasks::TaskState as OverviewTaskState;
         let task_states = [
@@ -12421,75 +11988,6 @@ mod wire_enum_tests {
                 .collect();
             assert_wire(&contract, "mission_node_work", &states);
             checked.insert("mission_node_work");
-        }
-
-        let session = crate::links::ledger::SessionIdentity {
-            device_id: "mac".into(),
-            agent: "codex".into(),
-            session_id: "s".into(),
-        };
-        let items = [
-            DetailItem::PullRequest {
-                workspace_id: "w".into(),
-                number: 1,
-            },
-            DetailItem::Record {
-                session: session.clone(),
-            },
-            DetailItem::Session {
-                device_id: "mac".into(),
-                terminal_id: "t".into(),
-                session: Some(session.clone()),
-            },
-            DetailItem::Mission {
-                mission: "mission-1".into(),
-            },
-            DetailItem::Worktrees {
-                workspace_id: "w".into(),
-            },
-            DetailItem::Cost {
-                workspace_id: "w".into(),
-            },
-            DetailItem::Remains {
-                workspace_id: "w".into(),
-                checkout_id: "c".into(),
-            },
-            DetailItem::Plan { session },
-            DetailItem::Branch {
-                workspace_id: "w".into(),
-                row: "s1".into(),
-                path: None,
-            },
-            DetailItem::AutomationRun {
-                automation: "a1".into(),
-                run: 1,
-            },
-        ];
-        for item in &items {
-            match item {
-                DetailItem::PullRequest { .. }
-                | DetailItem::Record { .. }
-                | DetailItem::Session { .. }
-                | DetailItem::Mission { .. }
-                | DetailItem::Worktrees { .. }
-                | DetailItem::Cost { .. }
-                | DetailItem::Remains { .. }
-                | DetailItem::Plan { .. }
-                | DetailItem::Branch { .. }
-                | DetailItem::AutomationRun { .. } => {}
-            }
-        }
-        let kinds: Vec<String> = items
-            .iter()
-            .map(|item| {
-                serde_json::to_value(item).unwrap()["kind"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            })
-            .collect();
-        assert_wire(&contract, "detail_item_kind", &kinds);
-        checked.insert("detail_item_kind");
 
         let freshness = [
             crate::observed::Freshness::Fresh,

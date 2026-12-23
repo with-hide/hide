@@ -14,6 +14,7 @@
 //! shapes, their bounds and the letter's text; the runtime decides when they
 //! change (`runtime/view_feedback.rs`).
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::view_layout::{Display, DisplayKind};
@@ -247,7 +248,8 @@ impl Target {
 /// A rectangle: CSS pixels in a page's document for a browser comment, or
 /// fractions of a page box (0 to 1) for an image or PDF region, so a zoom
 /// keeps it on the same content (B13).
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ViewRect")]
 pub struct Rect {
     pub x: f64,
     pub y: f64,
@@ -270,8 +272,9 @@ impl Rect {
 }
 
 /// Where on its target a comment points.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "ViewCommentAnchor")]
 pub enum Anchor {
     /// File or diff lines, numbered as the View showed them, with their text
     /// when the comment was left, which finds them again after an edit (D-14).

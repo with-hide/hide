@@ -747,7 +747,7 @@ fn hide_device_retry_answers_as_its_published_schema() {
 fn step_lists_the_host(shared: &Arc<Mutex<Runtime>>) {
     let mut runtime = shared.lock().unwrap();
     runtime.snapshot.status.machine_profiles = crate::model::MachineProfilesSnapshot {
-        state: "ready".to_owned(),
+        state: crate::model::MachineProfilesState::Ready,
         error: None,
         profiles: vec![crate::model::MachineProfileSnapshot {
             id: format!("ssh:{DEVICE}"),

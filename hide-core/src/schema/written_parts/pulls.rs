@@ -231,7 +231,7 @@ fn github_status_snapshot() -> GithubStatusSnapshot {
     }
 }
 
-fn coded_failure() -> CodedFailure {
+pub(super) fn coded_failure() -> CodedFailure {
     CodedFailure {
         code: text("code"),
         limit: Some(1),

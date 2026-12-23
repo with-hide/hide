@@ -4,10 +4,11 @@
 //! sentence stays beside it in `reason`, for the log and the `hide` CLI; no
 //! screen draws it (docs/LOCALIZATION.md, Translation boundary).
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// What the operator meets in a part's state, one per thing they can do.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PartCause {
     /// Hide installed it and it has since gone; Reinstall puts it back.
@@ -73,7 +74,8 @@ pub enum PartCause {
 }
 
 /// The cause and its value, as a report carries them.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "KitWhy")]
 pub struct PartWhy {
     pub cause: PartCause,
     #[serde(default, skip_serializing_if = "Option::is_none")]

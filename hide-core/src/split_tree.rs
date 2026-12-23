@@ -1,5 +1,6 @@
 //! Shared ordered-area binary tree. Items supply identity and domain policy;
 //! topology, focus, movement, collapse and structural repair have one owner.
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -33,7 +34,7 @@ pub trait AreaItem: Clone {
 }
 
 /// `row` puts the first child left of the second, `column` above it.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SplitAxis {
     Row,

@@ -16,12 +16,14 @@ use serde_json::{Value, json};
 use super::*;
 
 mod disk;
+mod kit;
 mod links;
 mod memory;
 mod overview_graph;
 mod plans;
 mod pulls;
 mod store;
+mod views;
 
 /// A value beside the name of its type in the contract.
 type Written = (&'static str, Value);
@@ -29,12 +31,14 @@ type Written = (&'static str, Value);
 fn all() -> Vec<Written> {
     [
         disk::written(),
+        kit::written(),
         links::written(),
         memory::written(),
         overview_graph::written(),
         plans::written(),
         pulls::written(),
         store::written(),
+        views::written(),
     ]
     .concat()
 }
