@@ -18,11 +18,11 @@ To move a part:
 1. Derive `JsonSchema` on the Rust types the part serializes, with `#[schemars(rename = "...")]` where the name the screen imports is another; two types of one name are refused.
 2. Name the part's outermost types in `snapshot_parts`, and write both files again.
 3. Replace the hand types in `web/src/snapshot.ts` with an export of the generated names, and read every field the two disagree on: the generated one is what is written.
-4. Take the part's enums out of `snapshot-wire-enums.json` and `wire_enum_tests`.
+4. Take the part's enums out of `snapshot-wire-enums.json` and `wire_enum_tests`, but for one `hide-cli.json` names.
 
 # Snapshot wire enums
 
-`snapshot-wire-enums.json` lists, for each string enum of the snapshot parts not generated yet (Snapshot types, above), the exact values the core emits.
+`snapshot-wire-enums.json` lists, for each string enum of the snapshot parts not generated yet (Snapshot types, above), and three of the store's that `hide-cli.json` names, the exact values the core emits.
 The core is the writer of those strings.
 `hide-core/src/model.rs`'s `wire_enum_tests` pins the writing side: it fails to compile until a new variant is matched there, and then fails the test until that variant is added to this file.
 

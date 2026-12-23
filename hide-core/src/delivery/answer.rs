@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::ledger::Letter;
 use super::watch::Watch;
-use crate::schema::written;
+use crate::schema::answer_schema;
 
 /// One registered agent, as `hide agent show`, `register`, `end` and `spawn`
 /// answer it.
@@ -57,6 +57,8 @@ pub struct AgentView {
 pub struct AgentEnd {
     #[serde(flatten)]
     pub agent: AgentView,
+    /// The contract says the agent's own `pane` here (#4392).
+    #[schemars(skip)]
     pub pane: PaneEnd,
     pub conversation: ConversationEnd,
 }
@@ -444,26 +446,62 @@ pub struct Stopped {
 
 /// The JSON Schema of every answer, by the name the CLI contract gives it.
 ///
-/// An answer is written, never read back, so its schema is of what it writes
-/// ([`written`]): every field it always writes is required.
+/// An answer is written, never read back, so every field it serializes is
+/// present, a `None` as `null`; the schemas say so (`present`), where
+/// schemars, describing what deserializing would accept, would leave an
+/// optional or defaulted field out of `required`.
 pub fn answer_schemas() -> Value {
-    json!({
-        "agent": written::<AgentView>(),
-        "agent_show": written::<AgentShow>(),
-        "agent_end": written::<AgentEnd>(),
-        "spawn_end": written::<SpawnEnd>(),
-        "spawn_show": written::<SpawnShow>(),
-        "agent_list": written::<AgentList>(),
-        "agent_register_check": written::<RegisterCheck>(),
-        "ps": written::<Ps>(),
-        "letter": written::<Letter>(),
-        "inbox": written::<Inbox>(),
-        "acknowledged": written::<Acknowledged>(),
-        "watch": written::<Watch>(),
-        "watch_list": written::<Vec<Watch>>(),
-        "stopped": written::<Stopped>(),
-        "ask_human": written::<crate::coordination::human_turn::AskHumanAnswer>(),
-    })
+    let mut schemas = json!({
+        "agent": answer_schema::<AgentView>(),
+        "agent_show": answer_schema::<AgentShow>(),
+        "agent_end": answer_schema::<AgentEnd>(),
+        "spawn_end": answer_schema::<SpawnEnd>(),
+        "spawn_show": answer_schema::<SpawnShow>(),
+        "agent_list": answer_schema::<AgentList>(),
+        "agent_register_check": answer_schema::<RegisterCheck>(),
+        "ps": answer_schema::<Ps>(),
+        "letter": answer_schema::<Letter>(),
+        "inbox": answer_schema::<Inbox>(),
+        "acknowledged": answer_schema::<Acknowledged>(),
+        "watch": answer_schema::<Watch>(),
+        "watch_list": answer_schema::<Vec<Watch>>(),
+        "stopped": answer_schema::<Stopped>(),
+        "ask_human": answer_schema::<crate::coordination::human_turn::AskHumanAnswer>(),
+    });
+    present(&mut schemas);
+    schemas
+}
+
+/// The fields an answer leaves out when they have no value
+/// (`skip_serializing_if`).
+const OMITTED: &[&str] = &[
+    "ack_command",
+    "bell_failure",
+    "last_write_mark",
+    "names",
+    "resting_since_unix_ms",
+    "return_acknowledged_at_unix_ms",
+    "sent_to",
+];
+
+/// Marks every property of every object schema in `schema` required, but
+/// those in `OMITTED`.
+fn present(schema: &mut Value) {
+    match schema {
+        Value::Object(map) => {
+            if let Some(Value::Object(properties)) = map.get("properties") {
+                let required: Vec<Value> = properties
+                    .keys()
+                    .filter(|key| !OMITTED.contains(&key.as_str()))
+                    .map(|key| Value::String(key.clone()))
+                    .collect();
+                map.insert("required".to_owned(), Value::Array(required));
+            }
+            map.values_mut().for_each(present);
+        }
+        Value::Array(items) => items.iter_mut().for_each(present),
+        _ => {}
+    }
 }
 
 #[cfg(test)]

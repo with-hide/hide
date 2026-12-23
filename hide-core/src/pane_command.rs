@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::delivery::composer;
 use crate::engine::keys::PaneKey;
 use crate::engine::{Engine, EngineError, PaneText, SharedEngine, Wait};
-use crate::schema::written;
+use crate::schema::answer_schema;
 
 /// How many of a pane's last lines a read prints when it names none.
 pub const DEFAULT_LINES: u32 = 120;
@@ -371,10 +371,10 @@ pub struct PurposeSet {
 /// each.
 pub fn answer_schemas() -> Vec<(&'static str, Value)> {
     vec![
-        ("pane_read", written::<PaneRead>()),
-        ("pane_sent", written::<PaneSent>()),
-        ("pane_opened", written::<PaneOpened>()),
-        ("purpose_set", written::<PurposeSet>()),
+        ("pane_read", answer_schema::<PaneRead>()),
+        ("pane_sent", answer_schema::<PaneSent>()),
+        ("pane_opened", answer_schema::<PaneOpened>()),
+        ("purpose_set", answer_schema::<PurposeSet>()),
     ]
 }
 

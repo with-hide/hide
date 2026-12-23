@@ -670,14 +670,13 @@
                 }
             },
             "required": [
-                "pane",
-                "conversation",
                 "id",
                 "name",
                 "device_id",
                 "hostScope",
                 "session",
                 "instance",
+                "pane",
                 "parent",
                 "origin",
                 "origin_tool",
@@ -686,7 +685,8 @@
                 "runtime",
                 "connection",
                 "registered",
-                "watch"
+                "watch",
+                "conversation"
             ],
             "title": "AgentEnd",
             "type": "object"
@@ -15376,7 +15376,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:800855aedad916ed852b77c138506a12998cb8ec81ad310209910fef41a9d1d0",
+    "digest": "sha256:1bbf8078054fc2c9df50acd8367caf92c0b51b99a3842877d35ed9b0e9aa2ab4",
     "envelopes": {
         "access": {
             "answer": "value",

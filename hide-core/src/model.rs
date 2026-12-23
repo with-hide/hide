@@ -13894,6 +13894,73 @@ mod wire_enum_tests {
             checked.insert("peer_takes");
         }
 
+        {
+            // Generated for the screen; named by the CLI contract.
+            use hide_kit::store::{CellState, ItemKind, StoreRefusalCause};
+            let kinds = [ItemKind::Skill, ItemKind::Mcp];
+            for variant in kinds {
+                match variant {
+                    ItemKind::Skill | ItemKind::Mcp => {}
+                }
+            }
+            assert_wire(&contract, "store_item_kind", &kinds);
+            checked.insert("store_item_kind");
+
+            let cells = [
+                CellState::On,
+                CellState::Off,
+                CellState::Waiting,
+                CellState::HandWritten,
+                CellState::Failed,
+                CellState::Unsupported,
+                CellState::AgentOff,
+            ];
+            for variant in cells {
+                match variant {
+                    CellState::On
+                    | CellState::Off
+                    | CellState::Waiting
+                    | CellState::HandWritten
+                    | CellState::Failed
+                    | CellState::Unsupported
+                    | CellState::AgentOff => {}
+                }
+            }
+            assert_wire(&contract, "store_cell_state", &cells);
+            checked.insert("store_cell_state");
+
+            let causes = [
+                StoreRefusalCause::NotFound,
+                StoreRefusalCause::NoSkills,
+                StoreRefusalCause::NoAccess,
+                StoreRefusalCause::Unreachable,
+                StoreRefusalCause::NoGit,
+                StoreRefusalCause::TooLarge,
+                StoreRefusalCause::NameTaken,
+                StoreRefusalCause::Differs,
+                StoreRefusalCause::TooMany,
+                StoreRefusalCause::Unsupported,
+                StoreRefusalCause::Failed,
+            ];
+            for variant in causes {
+                match variant {
+                    StoreRefusalCause::NotFound
+                    | StoreRefusalCause::NoSkills
+                    | StoreRefusalCause::NoAccess
+                    | StoreRefusalCause::Unreachable
+                    | StoreRefusalCause::NoGit
+                    | StoreRefusalCause::TooLarge
+                    | StoreRefusalCause::NameTaken
+                    | StoreRefusalCause::Differs
+                    | StoreRefusalCause::TooMany
+                    | StoreRefusalCause::Unsupported
+                    | StoreRefusalCause::Failed => {}
+                }
+            }
+            assert_wire(&contract, "store_refusal_cause", &causes);
+            checked.insert("store_refusal_cause");
+        }
+
         let unchecked = contract
             .keys()
             .filter(|key| !checked.contains(key.as_str()))

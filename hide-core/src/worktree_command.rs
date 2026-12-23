@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{WorktreeRemovalNotice, WorktreeRemovalSnapshot};
-use crate::schema::written;
+use crate::schema::answer_schema;
 
 /// How long the daemon waits for a removal it started to end: past the
 /// host's recheck and removal bounds (`worktree_control`, 120 s each) and the
@@ -66,7 +66,7 @@ pub struct WorktreeRemoved {
 /// The answer schemas of this command, by the name the CLI contract gives
 /// each.
 pub fn answer_schemas() -> Vec<(&'static str, Value)> {
-    vec![("worktree_removed", written::<WorktreeRemoved>())]
+    vec![("worktree_removed", answer_schema::<WorktreeRemoved>())]
 }
 
 /// The refusals whose detail (what would be lost, what still runs, why Git

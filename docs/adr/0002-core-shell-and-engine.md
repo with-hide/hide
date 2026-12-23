@@ -76,8 +76,9 @@ The core writes `contracts/snapshot-types.schema.json` from its own types (`hide
 Two tests hold the chain, each in a lane that already has what it needs: hide-core's own (a Rust type that changed without the contract fails) and `web/scripts/gen-types.test.mjs` (a contract that changed without the types fails).
 
 - schemars 1.x writes the schema, because the screen branches on `null` against a field that is not there and only its serialize contract says which one a field is.
-  schemars 0.8 describes what reading would accept, so every `Option` came out as both; about 670 of the model's are always written and about 380 fields can be left out, and the CLI contract carried a hand list of the second kind.
-- ts-rs was tried on the same types and not taken: it writes TypeScript with no contract between, but calls a field left out by `skip_serializing_if` always there unless it also has `serde(default)`, which most of the model's, written and never read back, do not.
+  schemars 0.8 describes what reading would accept, so every `Option` came out as both; about 670 of the model's are always written and about 380 fields can be left out.
+  The CLI contract keeps what 0.8 said until its format changes ([the contract a calling tool checks](../delivery/commands.md#the-contract-a-calling-tool-checks), `answer_schema`).
+- ts-rs was compared from its source and not taken: it writes TypeScript with no contract between, but calls a field left out by `skip_serializing_if` always there unless it also has `serde(default)`, which most of the model's, written and never read back, do not.
 - A part still written by hand keeps its string enums in `contracts/snapshot-wire-enums.json`, which `wire_enum_tests` in `model.rs` holds to the variants; a part that is generated needs neither.
 
 The bridge publishes `bridgeError` only on change and names the coding path in it, because a repeated failure republished every notification rebuilt every view observing the bridge at the notification rate.

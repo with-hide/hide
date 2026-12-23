@@ -17,11 +17,11 @@ use hide_agent_hooks::mcp::Reach;
 use hide_kit::store::{
     CellState, ChangeOutcome, Column, ItemKind, ItemReport, SourceSpec, Version,
 };
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::schema::written;
+use crate::schema::answer_schema;
 
 /// The store refused the change; the detail is the store's cause and its
 /// sentence.
@@ -61,8 +61,10 @@ pub const NAMES_LIMIT: usize = 64;
 #[derive(Serialize, JsonSchema)]
 pub struct StoreList {
     pub machine: String,
+    #[schemars(schema_with = "item_kind_schema")]
     pub kind: ItemKind,
     /// The kind's columns, each with the agents its switch reaches.
+    #[schemars(schema_with = "columns_schema")]
     pub columns: Vec<Column>,
     pub items: Vec<StoreLine>,
 }
@@ -72,8 +74,10 @@ pub struct StoreList {
 pub struct StoreLine {
     pub id: String,
     pub name: String,
+    #[schemars(schema_with = "version_schema")]
     pub version: Version,
     /// The newer version a check found, null with none.
+    #[schemars(schema_with = "update_schema")]
     pub update: Option<Version>,
     pub on: bool,
     pub cells: Vec<StoreLineCell>,
@@ -82,6 +86,7 @@ pub struct StoreLine {
 #[derive(Serialize, JsonSchema)]
 pub struct StoreLineCell {
     pub column: String,
+    #[schemars(schema_with = "cell_state_schema")]
     pub state: CellState,
 }
 
@@ -90,6 +95,7 @@ pub struct StoreLineCell {
 #[derive(Serialize, JsonSchema)]
 pub struct StoreShown {
     pub machine: String,
+    #[schemars(schema_with = "item_schema")]
     pub item: ItemReport,
 }
 
@@ -100,6 +106,7 @@ pub struct StoreShown {
 pub struct StoreChanged {
     pub machine: String,
     pub item: Option<String>,
+    #[schemars(schema_with = "outcomes_schema")]
     pub outcomes: Vec<ChangeOutcome>,
 }
 
@@ -126,10 +133,118 @@ impl From<&ItemReport> for StoreLine {
 /// The schemas of the store's answers, for the CLI contract.
 pub fn answer_schemas() -> Vec<(&'static str, Value)> {
     vec![
-        ("store_list", written::<StoreList>()),
-        ("store_item", written::<StoreShown>()),
-        ("store_changed", written::<StoreChanged>()),
+        ("store_list", answer_schema::<StoreList>()),
+        ("store_item", answer_schema::<StoreShown>()),
+        ("store_changed", answer_schema::<StoreChanged>()),
     ]
+}
+
+// What the contract says of the kit's store types, looser than their own
+// schemas until its format changes (#4392): what they serialize to, their
+// string values named by the wire enum list that holds them
+// (`contracts/snapshot-wire-enums.json`).
+
+fn described(schema: Value) -> Schema {
+    Schema::try_from(schema).expect("a schema literal")
+}
+
+fn wire_enum(name: &str) -> Value {
+    json!({"type": "string", "description": format!("one of {name} in contracts/snapshot-wire-enums.json")})
+}
+
+fn version() -> Value {
+    json!({
+        "type": "object",
+        "description": "the version beside the name: a tag, a commit, or what the source is (folder, copy, remote, npm_latest, pinned, unpinned)",
+        "properties": {"kind": {"type": "string"}, "value": {"type": "string"}},
+        "required": ["kind"],
+    })
+}
+
+fn item_kind_schema(_: &mut SchemaGenerator) -> Schema {
+    described(wire_enum("store_item_kind"))
+}
+
+fn cell_state_schema(_: &mut SchemaGenerator) -> Schema {
+    described(wire_enum("store_cell_state"))
+}
+
+fn version_schema(_: &mut SchemaGenerator) -> Schema {
+    described(version())
+}
+
+fn update_schema(_: &mut SchemaGenerator) -> Schema {
+    described(json!({"anyOf": [version(), {"type": "null"}]}))
+}
+
+fn columns_schema(_: &mut SchemaGenerator) -> Schema {
+    described(json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "agents": {"type": "array", "items": {"type": "string"}},
+                "also": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["id", "agents"],
+        },
+    }))
+}
+
+fn item_schema(_: &mut SchemaGenerator) -> Schema {
+    described(json!({
+        "type": "object",
+        "description": "the item as KitSnapshot.store reports it",
+        "properties": {
+            "id": {"type": "string"},
+            "kind": wire_enum("store_item_kind"),
+            "name": {"type": "string"},
+            "source": {"type": "object"},
+            "version": version(),
+            "update": version(),
+            "on": {"type": "boolean"},
+            "off_for": {"type": "array", "items": {"type": "string"}},
+            "folder_missing": {"type": "boolean"},
+            "description": {"type": "string"},
+            "files": {"type": "array", "items": {"type": "object"}},
+            "server": {"type": "object", "description": "an MCP server: its name and reach, with the names of its keys and never a value"},
+            "cells": {"type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "column": {"type": "string"},
+                    "state": wire_enum("store_cell_state"),
+                    "reason": {"type": "string"},
+                    "changed_at_unix_ms": {"type": "integer"},
+                },
+                "required": ["column", "state"],
+            }},
+        },
+        "required": ["id", "kind", "name", "source", "version", "on", "cells"],
+    }))
+}
+
+fn outcomes_schema(_: &mut SchemaGenerator) -> Schema {
+    described(json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "change": {
+                    "type": "object",
+                    "description": "the change as it ran, a key's value emptied",
+                    "properties": {"op": {"type": "string"}},
+                    "required": ["op"],
+                },
+                "refused": {
+                    "type": "object",
+                    "properties": {"cause": wire_enum("store_refusal_cause"), "reason": {"type": "string"}},
+                    "required": ["cause", "reason"],
+                },
+            },
+            "required": ["change"],
+        },
+    }))
 }
 
 /// One `hide skill` / `hide mcp` command.

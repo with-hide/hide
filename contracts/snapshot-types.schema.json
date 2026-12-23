@@ -1,0 +1,1840 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Generated from hide_core::schema::snapshot_types; never edit it by hand.",
+  "$defs": {
+    "AgentProfileAnswerState": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "done",
+        "refused"
+      ],
+      "description": "Whether the request is still running (`contracts/snapshot-wire-enums.json`:\n`profile_answer_state`)."
+    },
+    "McpBody": {
+      "type": "object",
+      "properties": {
+        "server": {
+          "$ref": "#/$defs/McpServer"
+        }
+      },
+      "required": [
+        "server"
+      ],
+      "description": "An MCP server as the store keeps it: its name, how it is reached and the\nnames of its keys, never a value."
+    },
+    "McpPastedPick": {
+      "type": "object",
+      "properties": {
+        "preview": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Its place in [`McpPreview::servers`]."
+        }
+      },
+      "required": [
+        "preview",
+        "index"
+      ],
+      "description": "The server of a paste whose values an add takes."
+    },
+    "McpPastedServer": {
+      "type": "object",
+      "properties": {
+        "server": {
+          "$ref": "#/$defs/McpServer"
+        },
+        "given": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The variables and headers the paste gave a value; the values stay in\nthe store."
+        },
+        "taken": {
+          "type": "boolean",
+          "description": "An item of that name is already in the store."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The agents it would reach now (B9)."
+        }
+      },
+      "required": [
+        "server"
+      ],
+      "description": "One server of a paste the add screen offers (B8, B9)."
+    },
+    "McpPreview": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpPastedServer"
+          }
+        },
+        "at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "servers",
+        "at_unix_ms"
+      ],
+      "description": "What a paste read as (B8): no server for a paste Hide cannot read, whose\nfields the operator fills."
+    },
+    "McpReach": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "local"
+            },
+            "command": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "env": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The variables the program is started with, by name; their values\nare [`Keys`]."
+            }
+          },
+          "required": [
+            "kind",
+            "command"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "remote"
+            },
+            "transport": {
+              "$ref": "#/$defs/McpRemote"
+            },
+            "url": {
+              "type": "string"
+            },
+            "headers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The headers every request carries, by name; their values are\n[`Keys`]."
+            }
+          },
+          "required": [
+            "kind",
+            "transport",
+            "url"
+          ]
+        }
+      ],
+      "description": "How an agent reaches a server: by starting a program on this machine, or\nat an address."
+    },
+    "McpRemote": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "http",
+          "description": "MCP's Streamable HTTP."
+        },
+        {
+          "type": "string",
+          "const": "sse",
+          "description": "The older HTTP with Server-Sent Events."
+        }
+      ],
+      "description": "The protocol a remote server speaks."
+    },
+    "McpServer": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "reach": {
+          "$ref": "#/$defs/McpReach"
+        }
+      },
+      "required": [
+        "name",
+        "reach"
+      ],
+      "description": "One MCP server as Hide keeps it: its name in the agents' files and how it\nis reached."
+    },
+    "Sealed": {
+      "type": "string",
+      "description": "A value the operator typed or pasted, on its way from the screen or\nanother machine to a store: a key's value, or a paste that may hold one.\nIt prints as `••••`, and a change kept after its pass holds it emptied\n([`StoreChange::redacted`]); an empty one is a value not given, so a\nredacted change applied again changes no key."
+    },
+    "StoreAdoptConfirmation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "skill"
+            },
+            "digest": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "digest"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "mcp"
+            },
+            "server": {
+              "$ref": "#/$defs/McpServer"
+            }
+          },
+          "required": [
+            "kind",
+            "server"
+          ]
+        }
+      ],
+      "description": "The content a take-over card showed, with no key values (B6, B9, B20)."
+    },
+    "StoreAnswer": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/AgentProfileAnswerState"
+        },
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreChangeOutcome"
+          }
+        },
+        "refused": {
+          "description": "A refusal before any per-change outcome, such as a copy export limit.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/StoreRefusal"
+            }
+          ]
+        }
+      },
+      "required": [
+        "request_id",
+        "device_id",
+        "state",
+        "outcomes"
+      ],
+      "description": "What one store request came to (`status.store_answers`), as\n`status.agent_profile_answer` does for profiles: the request id it\ncarried and the machine, then each of its changes' outcomes in order once\nthe machine's store ran them. `refused` with no outcomes is a request that\nnever reached the store; `refused` retains its cause and log sentence. A request from the screen\nand one from `hide skill` / `hide mcp` each find their own by id."
+    },
+    "StoreAsk": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The confirm's id, which `store_ask_answer` names and the asking\nagent's person's turn carries."
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string",
+          "description": "The asking agent's pane."
+        },
+        "since_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "device_id",
+        "pane_id",
+        "since_unix_ms"
+      ],
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "what": {
+              "type": "string",
+              "const": "install"
+            },
+            "preview": {
+              "type": "string"
+            },
+            "names": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "what",
+            "preview",
+            "names"
+          ],
+          "description": "Install `names` of the preview `preview` (B6)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "what": {
+              "type": "string",
+              "const": "update"
+            },
+            "item": {
+              "type": "string"
+            },
+            "diff": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "what",
+            "item",
+            "diff"
+          ],
+          "description": "Take the update the diff `diff` shows (B23)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "what": {
+              "type": "string",
+              "const": "add_mcp"
+            },
+            "server": {
+              "$ref": "#/$defs/McpServer"
+            }
+          },
+          "required": [
+            "what",
+            "server"
+          ],
+          "description": "Add this MCP server; the operator types its keys (B9, B33)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "what": {
+              "type": "string",
+              "const": "set_mcp"
+            },
+            "item": {
+              "type": "string"
+            },
+            "server": {
+              "$ref": "#/$defs/McpServer"
+            }
+          },
+          "required": [
+            "what",
+            "item",
+            "server"
+          ],
+          "description": "Change the MCP item's server; the operator types its keys."
+        }
+      ],
+      "description": "One install or update waiting on the operator's confirm, as the screen\ndraws it: the source's preview or the update's diff are in the\nmachine's store report under the ids named here."
+    },
+    "StoreCarried": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "skill"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/StoreCarriedFile"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "files"
+          ],
+          "description": "A skill's files."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "repository"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "A skill from a git repository, by its source alone: the receiving\nstore fetches it at the source's commit with its own git, so its copy\nfollows that source and updates from it."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "mcp"
+            },
+            "body": {
+              "$ref": "#/$defs/McpBody"
+            }
+          },
+          "required": [
+            "kind",
+            "body"
+          ],
+          "description": "An MCP server's spec, without its key values."
+        }
+      ],
+      "description": "What a kind carries of an item between machines, written and read by its\n[`Applier::export`] and [`Applier::import`]. No key value and no git\ncredential is ever in it: the receiving machine types its own keys and\nreaches a repository with its own git."
+    },
+    "StoreCarriedFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative to the skill's folder, `/` between names."
+        },
+        "executable": {
+          "type": "boolean"
+        },
+        "data": {
+          "type": "string",
+          "description": "The file's bytes, base64."
+        }
+      },
+      "required": [
+        "path",
+        "data"
+      ],
+      "description": "One file of a carried skill."
+    },
+    "StoreCarriedItem": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/StoreItemKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "description": "Where it came from; a folder the receiving machine cannot follow\narrives as a copy.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/StoreSource"
+            }
+          ]
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "off_for": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "latest": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/StoreLatest"
+            }
+          ]
+        },
+        "content": {
+          "$ref": "#/$defs/StoreCarried"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "source",
+        "on",
+        "content"
+      ],
+      "description": "An item as one machine's store hands it to another's (B28): what the\nreceiving store keeps of it, and its kind's content."
+    },
+    "StoreCell": {
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "string",
+          "description": "The [`Column::id`]."
+        },
+        "state": {
+          "$ref": "#/$defs/StoreCellState"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why, for a failed, waiting, hand-written or unsupported cell."
+        },
+        "failure": {
+          "description": "What kind of failure a failed cell's is.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/StoreCellFailure"
+            }
+          ]
+        },
+        "changed_at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the column's copy last changed (B17)."
+        },
+        "place": {
+          "type": "string",
+          "description": "The key of the place the state speaks of, which a change names:\nthe one holding the operator's own copy of a hand-written cell\n(what [`StoreChange::Adopt`] takes over), the one that failed or\nwaits, otherwise the first the column governs. `None` for a column\nwith no place on this machine."
+        },
+        "path": {
+          "type": "string",
+          "description": "The real path of `place`, the agent's file or folder, for the\nscreen to name."
+        },
+        "server": {
+          "description": "A hand-written MCP cell's server as the agent's own file at `place`\nholds it, key-less: what taking it over brings in (B20).",
+          "allOf": [
+            {
+              "$ref": "#/$defs/McpServer"
+            }
+          ]
+        }
+      },
+      "required": [
+        "column",
+        "state"
+      ]
+    },
+    "StoreCellFailure": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "unreadable",
+          "description": "The agent's file or folder is not in a shape Hide reads, so Hide\nleft it untouched."
+        },
+        {
+          "type": "string",
+          "const": "unwritable",
+          "description": "Writing the copy or taking it out failed."
+        },
+        {
+          "type": "string",
+          "const": "keys",
+          "description": "The item's keys could not be read for the write."
+        },
+        {
+          "type": "string",
+          "const": "pending",
+          "description": "The copy is not yet where its switch says; the next pass tries\nagain."
+        }
+      ],
+      "description": "Why a cell failed, for the screen to word in one short line; the\nkit's sentence is the cell's `reason` and the log's."
+    },
+    "StoreCellState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "on",
+          "description": "In every account of the agent."
+        },
+        {
+          "type": "string",
+          "const": "off",
+          "description": "Switched off."
+        },
+        {
+          "type": "string",
+          "const": "waiting",
+          "description": "On, but not put in yet: none of the column's agents is found here,\nor the agent has not made its folder; it goes in once it is (D-31)."
+        },
+        {
+          "type": "string",
+          "const": "hand_written",
+          "description": "An entry of that name the operator put there is in the column's\nfolder or file; Hide left it alone (B22)."
+        },
+        {
+          "type": "string",
+          "const": "failed",
+          "description": "Writing or taking it out failed; the next pass tries again (B26)."
+        },
+        {
+          "type": "string",
+          "const": "unsupported",
+          "description": "The column's agent does not take this item (B14)."
+        },
+        {
+          "type": "string",
+          "const": "agent_off",
+          "description": "Every agent of the column is switched off in Settings › Agents\n(B25)."
+        }
+      ],
+      "description": "One agent's cell of an item's row (B1)."
+    },
+    "StoreChange": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "inspect"
+            },
+            "source": {
+              "$ref": "#/$defs/StoreSourceSpec"
+            }
+          },
+          "required": [
+            "op",
+            "source"
+          ],
+          "description": "Read a source for the confirm screen (B3, B5): its skills land in\n[`StoreReport::previews`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "install"
+            },
+            "preview": {
+              "type": "string"
+            },
+            "names": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "preview",
+            "names"
+          ],
+          "description": "Install the named skills of a preview (B7)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "set"
+            },
+            "item": {
+              "type": "string"
+            },
+            "column": {
+              "type": "string"
+            },
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "item",
+            "on"
+          ],
+          "description": "The item's switch ('전체', `column: None`) or one column's (B15,\nB16)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "delete"
+            },
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "item"
+          ],
+          "description": "Take the item out of every agent and into the undo list (B18)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "restore"
+            },
+            "entry": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "entry"
+          ],
+          "description": "Put an undo entry back (B18)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "forget"
+            },
+            "entry": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "entry"
+          ],
+          "description": "Delete an undo entry for good (B18)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "adopt"
+            },
+            "kind": {
+              "$ref": "#/$defs/StoreItemKind"
+            },
+            "name": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            },
+            "confirmed": {
+              "description": "Every screen take-over binds Apply to its own card's content.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/StoreAdoptConfirmation"
+                }
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "kind",
+            "name"
+          ],
+          "description": "Adopt what agents hold under `name` (B20); `from` names the place\nwhose copy is used when the copies differ (B21)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "check_updates"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "description": "Ask every git item's repository for a newer version (D-33)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "preview_update"
+            },
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "item"
+          ],
+          "description": "Read what an update would change (B23): lands in\n[`StoreReport::diffs`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "update"
+            },
+            "item": {
+              "type": "string"
+            },
+            "commit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "item",
+            "commit"
+          ],
+          "description": "Take the update a preview showed, at that commit (B23)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "receive"
+            },
+            "item": {
+              "$ref": "#/$defs/StoreCarriedItem"
+            }
+          },
+          "required": [
+            "op",
+            "item"
+          ],
+          "description": "Take in an item another machine's store carried, with its content\n(B28, D-15): only the settings copy makes it, never the screen."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "read_mcp"
+            },
+            "text": {
+              "$ref": "#/$defs/Sealed"
+            }
+          },
+          "required": [
+            "op",
+            "text"
+          ],
+          "description": "Read what the operator pasted into the MCP add field (B8): its\nservers land in [`StoreReport::mcp_previews`] with the names of their\nkeys, and the values it gave stay in the store."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "add_mcp"
+            },
+            "server": {
+              "$ref": "#/$defs/McpServer"
+            },
+            "keys": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/Sealed"
+              }
+            },
+            "from": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/McpPastedPick"
+                }
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "server"
+          ],
+          "description": "Add the MCP server the operator confirmed (B8-B10): `server` as the\nfields say, each key typed on the screen, else the value the paste\n`from` gave."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "cancel_mcp"
+            },
+            "preview": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "preview"
+          ],
+          "description": "The operator closed a paste's answer: the values it staged go now,\nrather than at the hour's end (D-11). A paste already gone is no\nerror."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "set_mcp"
+            },
+            "item": {
+              "type": "string"
+            },
+            "server": {
+              "$ref": "#/$defs/McpServer"
+            },
+            "keys": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/Sealed"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "item",
+            "server"
+          ],
+          "description": "Change an MCP item's server and keys (B12); a key not typed keeps\nits value."
+        }
+      ],
+      "description": "The operator's change to a machine's store, one cell or button of the\nscreen or one `hide skill` command. The wire and the device protocol\ncarry it as it is."
+    },
+    "StoreChangeOutcome": {
+      "type": "object",
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/StoreChange"
+        },
+        "refused": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/StoreRefusal"
+            }
+          ]
+        },
+        "made": {
+          "type": "string",
+          "description": "What the change made for its asker to show, found by the request and\nnever by time: an inspect's preview, a paste's MCP preview, an update\npreview's diff. Another request's reads never stand in for it."
+        }
+      },
+      "required": [
+        "change"
+      ],
+      "description": "How one change of a pass ended."
+    },
+    "StoreColumn": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The skill folder's code (`SkillDir::code`) or the agent's id."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The agents the cell's switch reaches."
+        },
+        "also": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Agents that read this column's folder as well as their own, so an\nitem on here reaches them too."
+        }
+      },
+      "required": [
+        "id",
+        "agents"
+      ],
+      "description": "One cell column of a kind's rows (B1). A skill's switch is per skill\nfolder, since every agent that reads a folder sees what is in it: Claude\n(`~/.claude/skills` and each Claude profile's own), the shared folder and\nagy's. An MCP's is per agent, since each agent has its own settings file."
+    },
+    "StoreFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative to the skill's folder, `/` between names on every system."
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "executable": {
+          "type": "boolean",
+          "description": "The system would run it, or it starts with `#!` (▲)."
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "executable"
+      ],
+      "description": "One file of a skill, as the confirm screen lists it (B6)."
+    },
+    "StoreFoundCopy": {
+      "type": "object",
+      "properties": {
+        "place": {
+          "type": "string",
+          "description": "The place's key, which [`StoreChange::Adopt`] names."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The profiles whose account holds it, empty for the default account."
+        },
+        "path": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string",
+          "description": "The folder a link there leads to (D-20)."
+        },
+        "digest": {
+          "type": "string",
+          "description": "Empty when the copy could not be read."
+        },
+        "refused": {
+          "type": "string",
+          "description": "Why this copy cannot be taken over (too large, unreadable); the\nfolder's other entries are listed as ever (B19)."
+        },
+        "server": {
+          "description": "An MCP copy's server as this place holds it, key-less: what taking\nit over brings in (B20). None for a skill or an unreadable copy.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/McpServer"
+            }
+          ]
+        }
+      },
+      "required": [
+        "place",
+        "agents",
+        "path",
+        "digest"
+      ],
+      "description": "One copy of an entry Hide did not write."
+    },
+    "StoreFoundSkill": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "Its folder in the repository or the chosen folder, `/` between\nnames, empty for the root."
+        },
+        "description": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "taken": {
+          "type": "boolean",
+          "description": "An item of that name is already in the store."
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "digest"
+      ],
+      "description": "One skill a source holds, as the confirm screen shows it (B3, B6)."
+    },
+    "StoreItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/StoreItemKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string",
+          "description": "The GitHub account a git source belongs to, whose kept picture is\nin [`StoreReport::avatars`]."
+        },
+        "source": {
+          "$ref": "#/$defs/StoreSource"
+        },
+        "version": {
+          "$ref": "#/$defs/StoreVersion"
+        },
+        "update": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/StoreVersion"
+            }
+          ]
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "off_for": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "The columns switched off while the item is on ([`StoreItem::off_for`]),\nso the screen sends a column's own switch, or tries a failed cell\nagain, with what the operator last set there (B16, B26)."
+        },
+        "folder_missing": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string",
+          "description": "A skill's description, as its `SKILL.md` gives it, for the unfolded\nrow."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreFile"
+          },
+          "description": "The skill's files, for Show files."
+        },
+        "server": {
+          "description": "The MCP server as the edit screen shows it: how it is reached and\nthe names of its keys, never a value (B12, D-34).",
+          "allOf": [
+            {
+              "$ref": "#/$defs/McpServer"
+            }
+          ]
+        },
+        "empty_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The names of the MCP server's keys that hold no value here, as a copy\nfrom another machine leaves them until they are typed (B28)."
+        },
+        "digest": {
+          "type": "string",
+          "description": "What the agents' copies are compared with: a skill's files, or an MCP\nserver's spec (never a key value). Another machine compares its own\nitem with it, so a copy offers only what differs.",
+          "default": ""
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreCell"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "source",
+        "version",
+        "on",
+        "digest",
+        "cells"
+      ],
+      "description": "One item's row."
+    },
+    "StoreItemKind": {
+      "type": "string",
+      "enum": [
+        "skill",
+        "mcp"
+      ],
+      "description": "What an item is."
+    },
+    "StoreLatest": {
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "commit"
+      ],
+      "description": "The newest version a check found for a git item (D-33), kept until the\nnext check or the update."
+    },
+    "StorePassRefusal": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "keys_secret_gone",
+          "description": "The store's key secret its record needs is gone: every pass is\nrefused and nothing is taken out, until the operator takes Hide's\nMCP servers out of the agents' files and starts the store over\n(docs/agent-hooks.md)."
+        },
+        {
+          "type": "string",
+          "const": "unreadable",
+          "description": "The store's folder, record or secret could not be read or saved."
+        }
+      ],
+      "description": "Why a whole pass did not run (`StoreReport::refused`)."
+    },
+    "StorePreview": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/StoreSourceSpec"
+        },
+        "url": {
+          "type": "string",
+          "description": "The repository's address as git reads it, `None` for a folder."
+        },
+        "commit": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreFoundSkill"
+          }
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The agents an installed skill would reach now (B6)."
+        },
+        "at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "skills",
+        "agents",
+        "at_unix_ms"
+      ],
+      "description": "What a source answered (B3-B6)."
+    },
+    "StoreRefusal": {
+      "type": "object",
+      "properties": {
+        "cause": {
+          "$ref": "#/$defs/StoreRefusalCause"
+        },
+        "reason": {
+          "type": "string",
+          "description": "One sentence for the log and the CLI."
+        }
+      },
+      "required": [
+        "cause",
+        "reason"
+      ]
+    },
+    "StoreRefusalCause": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "not_found",
+          "description": "The item, entry, preview or copy it names is not there."
+        },
+        {
+          "type": "string",
+          "const": "no_skills",
+          "description": "The source holds no skill (B3: '이 주소에서 스킬을 찾지 못함')."
+        },
+        {
+          "type": "string",
+          "const": "no_access",
+          "description": "The account's git cannot read the repository (B4)."
+        },
+        {
+          "type": "string",
+          "const": "unreachable",
+          "description": "The repository's host did not answer."
+        },
+        {
+          "type": "string",
+          "const": "no_git",
+          "description": "The account has no `git`."
+        },
+        {
+          "type": "string",
+          "const": "too_large",
+          "description": "A skill is larger than [`SKILL_FILE_LIMIT`] or [`SKILL_BYTE_LIMIT`]."
+        },
+        {
+          "type": "string",
+          "const": "name_taken",
+          "description": "An item of that name is already in the store, or the name is Hide's\nown skill's (B35)."
+        },
+        {
+          "type": "string",
+          "const": "differs",
+          "description": "The agents hold different copies; the operator picks one (B21)."
+        },
+        {
+          "type": "string",
+          "const": "too_many",
+          "description": "The store has [`ITEM_LIMIT`] items or follows [`FOLLOWED_LIMIT`] folders already."
+        },
+        {
+          "type": "string",
+          "const": "unsupported",
+          "description": "The kind cannot do this (an MCP has no update)."
+        },
+        {
+          "type": "string",
+          "const": "failed",
+          "description": "Reading or writing failed; the reason says how."
+        }
+      ],
+      "description": "Why a change was refused. Most changes refuse before anything is done;\na take-over refused partway (an agent's copy it could not set aside)\nkeeps what it had done, which the pass's report shows."
+    },
+    "StoreReport": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mcp": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/StoreColumn"
+              }
+            },
+            "skill": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/StoreColumn"
+              }
+            }
+          },
+          "description": "Each kind's columns, in the order its cells are.",
+          "default": {}
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreItem"
+          }
+        },
+        "unmanaged": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreUnmanaged"
+          },
+          "default": []
+        },
+        "trash": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreTrash"
+          },
+          "default": []
+        },
+        "previews": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StorePreview"
+          },
+          "default": []
+        },
+        "diffs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreUpdateDiff"
+          },
+          "default": []
+        },
+        "mcp_previews": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpPreview"
+          },
+          "description": "What MCP pastes read as, for the add screen (B8, B9)."
+        },
+        "checked_at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "follows": {
+          "type": "boolean",
+          "description": "The store follows a folder, so a light pass every few seconds keeps\nthe agents up with it (D-33)."
+        },
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreChangeOutcome"
+          },
+          "description": "Each change of the pass, in order."
+        },
+        "refused": {
+          "type": "string",
+          "description": "The store could not be read or locked, so nothing was judged or\nchanged; the sentence says why."
+        },
+        "refusal": {
+          "description": "What kind of refusal `refused` is, for the screen to word: the log\nkeeps the sentence.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/StorePassRefusal"
+            }
+          ]
+        },
+        "home": {
+          "type": "string",
+          "description": "The machine's home folder, for the screen to spell the paths under\nit with `~`."
+        },
+        "avatars": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The kept pictures of the items' GitHub owners ([`ItemReport::owner`]),\nas data addresses."
+        }
+      },
+      "required": [
+        "columns",
+        "items",
+        "unmanaged",
+        "trash",
+        "previews",
+        "diffs"
+      ],
+      "description": "A machine's store after a pass or a read."
+    },
+    "StoreSource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "git"
+            },
+            "url": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string",
+              "default": ""
+            },
+            "reference": {
+              "type": "string"
+            },
+            "commit": {
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "url",
+            "path",
+            "commit"
+          ],
+          "description": "A folder of a git repository (GitHub's, or any the account's git\nreaches), fetched at `commit`. `path` is the folder in the\nrepository, empty for its root; `reference` the branch or tag the\naddress named, `None` for the default branch."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "folder"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "description": "A folder on this machine, followed: a change there reaches every\nagent (D-20). For a skill adopted through a link, the folder the link\nled to."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "copy"
+            },
+            "from": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "from"
+          ],
+          "description": "A copy taken from an agent's folder when it was adopted (D-17),\nkept in the store alone."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pasted"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "An MCP the operator pasted; the spec is the item's body."
+        }
+      ],
+      "description": "Where an item came from."
+    },
+    "StoreSourceSpec": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "git"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "url"
+          ],
+          "description": "A GitHub address (`https://github.com/owner/repo`, with\n`/tree/<branch>/<folder>` or not, `owner/repo`, `git@github.com:...`)\nor any other git address."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "folder"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "description": "A folder on this machine."
+        }
+      ],
+      "description": "What the operator gave as a source (B3, B5)."
+    },
+    "StoreTrash": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/StoreItemKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cause": {
+          "$ref": "#/$defs/StoreTrashCause"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "at_unix_ms",
+        "cause"
+      ]
+    },
+    "StoreTrashCause": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "deleted"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "The operator deleted the item."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "replaced"
+            },
+            "place": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "place",
+            "path"
+          ],
+          "description": "An agent's own copy, moved whole out of `path` (the place's folder)\nwhen the operator adopted another copy of the same name, or the same\none holding something a copy leaves out (B21, B22). A machine leaving\nHide puts it back there (B30)."
+        }
+      ],
+      "description": "Why an entry went to the undo list."
+    },
+    "StoreUnmanaged": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/StoreItemKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "copies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreFoundCopy"
+          }
+        },
+        "same": {
+          "type": "boolean",
+          "description": "Every copy was read and has the same content; otherwise adoption\nasks which (B21)."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "copies",
+        "same"
+      ],
+      "description": "An entry agents hold that Hide does not manage ('에이전트에만 있음', B19)."
+    },
+    "StoreUpdateDiff": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "item": {
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/$defs/StoreVersion"
+        },
+        "to": {
+          "$ref": "#/$defs/StoreVersion"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The subjects of the commits between the two versions that touched the\nskill, newest first, at most 20."
+        },
+        "at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "item",
+        "from",
+        "to",
+        "commit",
+        "summary",
+        "at_unix_ms"
+      ],
+      "description": "What an update of a git item would change (B23)."
+    },
+    "StoreVersion": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tag"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "description": "A tag of the repository that names the commit."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "commit"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "description": "The commit's first seven characters, with no tag naming it."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "folder"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "A folder source ('폴더')."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "copy"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "A copy adopted from an agent's folder."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "remote"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "A remote MCP ('원격')."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "npm_latest"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "An `npx` MCP that pins no version ('npm 최신')."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pinned"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "description": "An MCP command that pins a version."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unpinned"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "A local MCP that pins nothing and is no npm runner's package (a\nprogram, `uvx`, an image with no tag): the row shows no version."
+        }
+      ],
+      "description": "The short version a row shows beside the name (B36)."
+    }
+  }
+}
