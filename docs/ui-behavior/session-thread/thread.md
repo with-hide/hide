@@ -77,7 +77,7 @@ A new session's node is option D of the new-session line (operator 2026-12-04): 
 When Hide can open the session from its spawn receipt, the line shows `›` and a press anywhere opens it.
 The same part (`NewSessionLine`) appears in a session's conversation and a Hide Bot thread, where a start that has no session yet ends with its state and its one action.
 The agent's run lines, new sessions, Views, questions, the letters it sent and got from other sessions, the ends Hide wrote for them and its foot stand in its message where they came; a letter from a thread this window cannot place, a background task's end and a turn's end ([A turn's end in a conversation](../turn-end.md)) stand in the messages' column as no one's and end a group.
-Hovered, or holding the keyboard (never after a mouse press), the operator's words and the agent's show the icons of `글 복사` and `⋯` over the message's top right, each named in its tooltip (`PostTools`); a session's box takes no quote, so there is no `인용해 답글`.
+Hovered, or holding the keyboard (never after a mouse press), the operator's words and the agent's show the icons of `글 복사` and `⋯` over the message's top right, each named in its tooltip (`PostTools`); a session's box takes no quote, so there is no `답하기`.
 A letter is an envelope on the rail (`RailLetter`) with the other session's name or `누군가`, and the kind from the send or bell line (요청, 답장, 보고, 진행, 막힘, 감시, or 편지 when absent).
 A received letter inside its own bot's message leaves out the name.
 The desktop draws the name bright, then `· 답장 · 06:15` dim in the text face, its first line at body size (two lines at most) and `⌄`, 16 px from the rows above and below (operator 2026-12-05).

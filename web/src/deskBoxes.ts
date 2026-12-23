@@ -29,7 +29,7 @@ export type DeskSend = SentParts<DeskDraft> & {
 
 export type DeskBox = {
   draft: DeskDraft;
-  /** The post the box's next message quotes (`인용해 답글`, `인용해 말하기`). */
+  /** The post the box's next message quotes (`답하기`, `인용해 말하기`). */
   quote: DeskQuote | null;
   /** Files Hide holds for the box: a message taken back, or a send refused after hided took them, sent again as `kept` paths. */
   kept: readonly DeskAttachment[];

@@ -291,7 +291,7 @@ describe("a bot's lasting conversation", () => {
   });
 
   // Doop 16 and 18 (mission-168): my words stand at the right as a bubble with no face or name, their tools over the
-  // bubble with 스레드 열기 first, and a thread opened from them hangs at the bubble's right; the bot's answers in a row
+  // bubble with 답하기 first, and a thread opened from them hangs at the bubble's right; the bot's answers in a row
   // stand under one head, the later one's time left for the hover.
   it("draws my messages as bubbles at the right, their tools over them and their threads' lines at their right, and the bot's answers in a row under one head", async () => {
     const now = Date.now();
@@ -305,7 +305,10 @@ describe("a bot's lasting conversation", () => {
       expect(one.querySelector<HTMLElement>("[data-desk-user-words]")?.dataset.deskUserWords).toBe("mine");
     }
     expect(mine[1]!.querySelector<HTMLElement>("[data-desk-post-tools]")?.dataset.deskPostTools).toBe("bubble");
-    expect(mine[1]!.querySelector<HTMLElement>("[data-desk-post-tool]")?.dataset.deskPostTool).toBe("start");
+    // A short word stays in the conversation (operator 2026-12-24): 답하기 leads with its word, 스레드 열기 comes after the copy.
+    const tools = [...mine[1]!.querySelectorAll<HTMLElement>("[data-desk-post-tool]")];
+    expect(tools.map((one) => one.dataset.deskPostTool)).toEqual(["quote", "copy", "start", "more"]);
+    expect(tools.map((one) => one.textContent)).toEqual(["답하기", "", "", ""]);
     const line = find("[data-desk-line='9']")!;
     expect(line.closest("[data-desk-message-mine]")).toBe(mine[1]);
     expect(line.dataset.deskLineSide).toBe("right");

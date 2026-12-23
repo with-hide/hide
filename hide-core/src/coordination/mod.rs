@@ -1867,7 +1867,8 @@ fn registering(ledger: &Ledger, caller: &Actor, running: Option<&str>) -> bool {
 }
 
 /// The live registrations whose agent Hide put to sleep, those whose pane
-/// was closed for Reopen closed, and those whose agent moved its
+/// was closed for Reopen closed or holds its agent for a Retry
+/// (`Runtime::closed_registration_ids`), and those whose agent moved its
 /// conversation to its own background session, by id, as the runtime reads
 /// them under its lock (`Runtime::sleeping_registrations`), and the profile
 /// each live agent runs with, as its row names it
@@ -1893,7 +1894,8 @@ impl RegistrationFacts {
 
 /// Where a registration's agent is in its life: ended with its record,
 /// asleep while Hide holds it asleep, closed while its pane is closed and
-/// Reopen closed can bring it back, in the background while the agent runs
+/// Reopen closed can bring it back, or its pane's shell is gone and Retry can,
+/// in the background while the agent runs
 /// its conversation in its own background session outside the pane, running
 /// otherwise. The one decision `hide agent list`, `hide agent show` and
 /// `hide ps` answer from.
@@ -3865,7 +3867,8 @@ pub(crate) struct PaneRead {
 /// A registration whose pane the read lists as running nothing of an agent
 /// ([`PaneRead::shells`]) is ended with the pane's reason. A restore that
 /// did not resume the pane's agent ends the registration of that
-/// conversation, or of any when either names none ([`PaneGone::NotResumed`]).
+/// conversation, or of any when either names none ([`PaneGone::NotResumed`]),
+/// unless the pane still holds that agent ([`PaneRead::keeps`]).
 /// A shell alone ends it ([`PaneGone::AgentExited`]) once that is known to
 /// follow its agent: the registration was made before the snapshot was
 /// asked for, or the core saw its agent leave the pane (`seen_leave`). A
@@ -3907,7 +3910,11 @@ pub(crate) fn gone_registrations(
         })
         .filter_map(|record| {
             if panes.contains(&record.pane) {
-                let reason = match read.shells.get(&record.pane)? {
+                let shell = read.shells.get(&record.pane)?;
+                if read.keeps(record) {
+                    return None;
+                }
+                let reason = match shell {
                     crate::session_sync::NoAgent::NotResumed(left)
                         if not_resumed_conversation(left, record) =>
                     {
@@ -3923,6 +3930,25 @@ pub(crate) fn gone_registrations(
             before_read(record).then(|| (record.id.clone(), PaneGone::Absent))
         })
         .collect()
+}
+
+impl PaneRead {
+    /// Whether `record`'s pane still holds the agent it registers: the same
+    /// pane and the same conversation, which Retry or the next restore resumes
+    /// there, so the registration waits for it as one a restart is bringing
+    /// back does. `record` is on the machine this read is of.
+    pub(crate) fn keeps(&self, record: &AgentRecord) -> bool {
+        !record.ended
+            && self
+                .host_scope
+                .as_ref()
+                .is_none_or(|scope| *scope == record.host_scope)
+            && self
+                .shells
+                .get(&record.pane)
+                .and_then(crate::session_sync::NoAgent::kept)
+                .is_some_and(|left| not_resumed_conversation(left, record))
+    }
 }
 
 /// Whether `record` is the registration of the conversation a restore did
