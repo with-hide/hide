@@ -131,7 +131,7 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
       # hide-agent-hooks runs Pi's and omp's extension under Node.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Install cargo-nextest
@@ -288,7 +288,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: ${{ !cancelled() }}
         with:
           node-version: 22
