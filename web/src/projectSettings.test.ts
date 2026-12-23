@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
+import type { ProjectSettings } from "./projectSettings";
 import type { KitAgent, KitPiece, SnapshotRest, Workspace } from "./snapshot";
 import { guardPartOf } from "./ProjectGuardrails";
 import { DEFAULT_GUARD_PATHS, folderName, guardedBase, projectNameDraft, guardPathRefusal, projectBaseBranch, projectGuardrails, projectIssueSource, projectRepository, projectSettings, readableSettings, settingsTarget, unguardedAgents } from "./projectSettings";
 
 const project = { id: "display-id", device_id: "local", path: "/project", label: "project", branches: ["main", "develop"], default_branch: "main" } as Workspace;
+/** A record that decided nothing of the four the core always writes. */
+const UNDECIDED = { repository: null, issue_source: null, new_work: null, base_branch: null };
 const snapshot = () => ({ ui_state: {
   project_issue_sources: { "/project": "local" }, project_base_branches: { "/project": "develop" },
-  project_settings: { original: { version: 1, device_id: "local", root: "/project" },
-    remote: { version: 1, device_id: "remote", root: "/project", issue_source: "github" } },
+  project_settings: { original: { version: 1, device_id: "local", root: "/project", repository: null, issue_source: null, new_work: null, base_branch: null },
+    remote: { version: 1, device_id: "remote", root: "/project", issue_source: "github", repository: null, new_work: null, base_branch: null } },
 } }) as SnapshotRest;
 
 describe("confirmed scoped project settings", () => {
@@ -44,8 +47,8 @@ describe("confirmed scoped project settings", () => {
   it("finds a correlated busy refusal while another request is pending", () => {
     const rest = snapshot();
     rest.ui_state!.project_settings_writes = {
-      active: { device_id: "local", root: "/project", request_id: "active", state: "pending", error: null },
-      refusal: { device_id: "local", root: "/project", request_id: "second", state: "failed", error: "project_settings_busy" },
+      active: { device_id: "local", root: "/project", request_id: "active", state: "pending", error: null, patch: {} },
+      refusal: { device_id: "local", root: "/project", request_id: "second", state: "failed", error: "project_settings_busy", patch: {} },
     };
     expect(projectSettings(rest, settingsTarget(project), "second").write).toMatchObject({ request_id: "second", state: "failed", error: "project_settings_busy" });
     expect(projectSettings(rest, settingsTarget(project), "active").write?.state).toBe("pending");
@@ -55,7 +58,7 @@ describe("confirmed scoped project settings", () => {
 
 describe("project guardrails", () => {
   it("reads a version 1 record with every protection off and a newer one as unreadable (B30)", () => {
-    const record = { version: 1, device_id: "local", root: "/project" };
+    const record: ProjectSettings = { version: 1, device_id: "local", root: "/project", ...UNDECIDED };
     expect(projectGuardrails(record)).toEqual({ worktree_folder: false, base_branch: false, agent_merge: false, git_commands: false, files: false, paths: [".env", ".env.*", "*.pem", "*.key", "~/.ssh/"] });
     expect(readableSettings(record)).toBe(true);
     expect(readableSettings({ ...record, version: 2 })).toBe(true);
@@ -80,7 +83,7 @@ describe("project guardrails", () => {
 
   it("guards the chosen base branch, or the remote's default for Auto, and none when the project names none (B17)", () => {
     const rest = snapshot();
-    const record = (base_branch?: { mode: "auto" } | { mode: "branch"; branch: string }) => ({ version: 2, device_id: "local", root: "/project", base_branch });
+    const record = (base_branch?: { mode: "auto" } | { mode: "branch"; branch: string }) => ({ version: 2, device_id: "local", root: "/project", ...UNDECIDED, ...(base_branch ? { base_branch } : {}) });
     expect(guardedBase(rest, project, record({ mode: "branch", branch: "develop" }))).toBe("develop");
     expect(guardedBase(rest, project, record({ mode: "auto" }))).toBe("main");
     expect(guardedBase(rest, project, record())).toBe("develop");

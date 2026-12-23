@@ -16,7 +16,7 @@ import { useUiStore } from "./ui";
 import { ViewAreas } from "./ViewAreas";
 import { noteKeyboardOwner } from "./viewFocus";
 import { emptyScope, legacyRest } from "../test/legacyAgentScope";
-import { blankCheckout, blankPane, blankWorkspace } from "./blankRows";
+import { blankCheckout, blankDevice, blankPane, blankWorkspace } from "./blankRows";
 
 const browserCanvas = vi.hoisted(() => {
   const original = HTMLCanvasElement.prototype.getContext;
@@ -157,7 +157,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
       navigator: {
         focused_device_id: "local",
         focused_checkout_id: "c1",
-        devices: [{ id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }],
+        devices: [{ ...blankDevice(), id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }],
         workspaces: [{ ...blankWorkspace(), id: "ws1", path: "/work/app", device_id: "local", label: "app", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
       },
       pane_layouts: [layout],
@@ -353,7 +353,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
       navigator: {
         focused_device_id: "local",
         focused_checkout_id: "c1",
-        devices: [{ id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }],
+        devices: [{ ...blankDevice(), id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }],
         workspaces: [{ ...blankWorkspace(), id: "ws1", path: "/work/app", device_id: "local", label: "app", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
       },
     }, []);
@@ -506,7 +506,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
       navigator: {
         focused_device_id: "local",
         focused_checkout_id: "c1",
-        devices: [{ id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }],
+        devices: [{ ...blankDevice(), id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }],
         workspaces: [{ ...blankWorkspace(), id: "ws1", path: "/work/app", device_id: "local", label: "app", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
       },
       pane_layouts: [layout],

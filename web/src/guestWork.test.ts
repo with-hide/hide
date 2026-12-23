@@ -164,7 +164,7 @@ describe("a connected machine's own Needs You and Done (PRD device-connect-iroh 
       { kind: "mission", id: "mission-1", title: "Ship it" },
       { kind: "bot", id: "ask-3", title: "Merge the fix?" },
     ];
-    const line = (kind: string, id: string) => ({ kind: "peer_own_line", place: { kind: "peer_line" as const, device: "windows", line: kind, id }, group: "needs_you" as const, alerts: { dot: false, count: true, push: true } });
+    const line = (kind: string, id: string) => ({ kind: "peer_own_line" as const, place: { kind: "peer_line" as const, device: "windows", line: kind, id }, group: "needs_you" as const, alerts: { dot: false, count: true, push: true } });
     // The list stands the mission alone: a told line the core does not list is not drawn.
     state.navigator!.notices = { items: [line("mission", "mission-1")], tiles: [] };
     const shown = (group: "needs_you" | "done") => peerMachines(state, group).flatMap((machine) => peerOrder(machine, group, "sidebar"));
@@ -201,7 +201,7 @@ describe("a connected machine's own Needs You and Done (PRD device-connect-iroh 
     work.lines_needs_you = 2;
     work.done_lines = [{ kind: "bot", id: "old", title: "", changed_at_unix_ms: 5 }, { kind: "bot", id: "new", title: "", changed_at_unix_ms: 60 }];
     work.lines_done = 11;
-    const item = (group: "needs_you" | "done") => ({ id }: { id: string }) => ({ kind: "peer_own_line", place: { kind: "peer_line" as const, device: "windows", line: "bot", id }, group, alerts: { dot: false, count: true, push: false } });
+    const item = (group: "needs_you" | "done") => ({ id }: { id: string }) => ({ kind: "peer_own_line" as const, place: { kind: "peer_line" as const, device: "windows", line: "bot", id }, group, alerts: { dot: false, count: true, push: false } });
     state.navigator!.notices = { items: [...work.lines.map(item("needs_you")), ...work.done_lines.map(item("done"))], tiles: [] };
     return state;
   };

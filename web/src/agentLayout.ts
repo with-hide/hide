@@ -1,11 +1,12 @@
-import type { AgentGroupSnapshot, AgentStartReceiptSnapshot } from "./generated/snapshot";
+import type { AgentLayoutSnapshot } from "./generated/snapshot";
 import { translate } from "./i18n/client";
 import { adjacentInOrder, areaSentence, locateDisplay, moveLabel, neighbourArea, resizeTarget, splitEligibility, splitLabel, type AreaLayout, type AreaWords, type Edge, type Geometry, type LayoutSizes } from "./areaLayout";
 import type { MenuEntry } from "./components/entry-menu";
 
 export type AgentItem = { id: string };
 export type AgentStartTarget = { group_id: string | null; area_id: string; tab_id: string | null; add_pane: boolean };
-export type AgentLayout = AreaLayout<AgentItem> & { waiting?: number; canvases: Record<string, string>; group_id?: string | null; groups?: AgentGroupSnapshot[]; drafts?: string[]; can_undo_group?: boolean; start_receipts?: AgentStartReceiptSnapshot[] };
+/** What the Agent areas' rules read of the core's layout: its tree by the tabs' ids, and the groups' state where they draw it. */
+export type AgentLayout = AreaLayout<AgentItem> & Pick<AgentLayoutSnapshot, "canvases"> & Partial<Pick<AgentLayoutSnapshot, "waiting" | "group_id" | "groups" | "drafts" | "can_undo_group" | "start_receipts">>;
 export const AGENT_WORDS: AreaWords = { kind: "agent" };
 export const remoteGroupReason = () => translate("panes.agent.remoteGroupReason");
 const EDGES: Edge[] = ["right", "left", "up", "down"];

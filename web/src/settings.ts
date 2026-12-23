@@ -14,6 +14,9 @@ import { readsHere } from "./devices";
 import { GH_REFUSAL_KEY, isGhRefusal } from "./githubFailure";
 import { registeredName } from "./screenMachine";
 import { redact } from "./redact";
+import type { IssueSourceChoice } from "./generated/snapshot";
+
+export type { IssueSourceChoice } from "./generated/snapshot";
 
 type Translate = TFunction<"translation">;
 
@@ -130,8 +133,6 @@ export function githubAccessLine(access: GithubAccess, t: Translate, coreMachine
   const key = GH_FAILURE_KEY[access.category];
   return { text: key ? t(key, { program }) : access.category, tone: "warn" };
 }
-
-export type IssueSourceChoice = "auto" | "github" | "local";
 
 /** An issue source's name in the viewer's language: the core labels the local source in English. */
 export function issueSourceName(source: Pick<TaskSource, "kind" | "label">, t: Translate): string {

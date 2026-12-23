@@ -18,8 +18,10 @@ import { hideAiPlace, type AutomationNames } from "./hideAiOrigin";
 import { focusedRemoteDevice, frontCheckout, listedWorkspaces, localDeviceId, type AgentRow, type Device, type HideAi, type RemoteStatus, type SnapshotRest, type Workspace } from "./snapshot";
 import type { Tool } from "./workspace";
 import { startAnswer } from "./startAnswer";
+import type { AgentGroup } from "./generated/snapshot";
 
-export type AgentGroup = "needs_you" | "done" | "working" | "seen";
+export type { AgentGroup } from "./generated/snapshot";
+
 export const AGENT_GROUPS: readonly { group: AgentGroup; label: MessageKey }[] = [
   { group: "needs_you", label: "agents.group.needs_you" },
   { group: "done", label: "agents.group.done" },

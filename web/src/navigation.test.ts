@@ -303,7 +303,7 @@ describe("an open from Main or an Overview", () => {
     } } as SnapshotRest;
     expect(openingProgress(ready, opening)).toBe("landed");
     expect(openingProgress({ ...ready, navigator: rest("c1").navigator }, opening)).toBeNull();
-    expect(openingProgress({ ...ready, focused: { ...ready.focused, pane_id: "p1" } }, opening)).toBeNull();
+    expect(openingProgress({ ...ready, focused: { surface: "terminal", ...ready.focused, pane_id: "p1" } }, opening)).toBeNull();
     expect(openingProgress({ ...ready, task_operation: { ...ready.task_operation!, request_id: "another" } }, opening)).toBeNull();
     expect(openingProgress({ ...ready, task_operation: { ...ready.task_operation!, phase: "working" } }, opening)).toBeNull();
     expect(openingProgress({ ...ready, task_operation: { ...ready.task_operation!, phase: "failed" } }, opening)).toBe("cancelled");
@@ -325,7 +325,7 @@ describe("an open from Main or an Overview", () => {
     const arrived = { ...rest("c2"), workspace_view: { device_id: "local", path: "/w2", open: true, tray: { tab_id: "t1", shown: false, count: 0 }, tool: "project", document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view" } } as SnapshotRest;
     expect(openingProgress(rest("c2"), opening)).toBeNull();
     expect(openingProgress({ ...arrived, workspace_view: { ...arrived.workspace_view!, tool: null } }, opening)).toBeNull();
-    expect(openingProgress({ ...arrived, workspace_view: { ...arrived.workspace_view!, open: true, tray: { tab_id: "t1", shown: true, count: 0 }, tool: null } }, opening)).toBeNull();
+    expect(openingProgress({ ...arrived, workspace_view: { ...arrived.workspace_view!, open: true, tray: { tab_id: "t1", shown: true, count: 0, floats: false }, tool: null } }, opening)).toBeNull();
     expect(openingProgress({ ...arrived, workspace_view: { ...arrived.workspace_view!, device_id: "other" } }, opening)).toBeNull();
     expect(openingProgress({ ...arrived, workspace_view: { ...arrived.workspace_view!, path: "/w" } }, opening)).toBeNull();
     expect(openingProgress({ ...arrived, navigator: rest("c1").navigator }, opening)).toBeNull();

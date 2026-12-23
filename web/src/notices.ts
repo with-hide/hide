@@ -5,33 +5,11 @@
 // stands, and its words from the section that holds them; it never works
 // out again from the raw sections whether an item asks, rests or works.
 
-import type { OwnGroup } from "./agentScope";
 import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
+import type { ListNotice as Notice, Notices } from "./generated/snapshot";
 
-/** Where an item belongs, on the device whose list holds it. */
-export type NoticePlace =
-  | { kind: "pane"; device: string; pane_id: string }
-  | { kind: "mission"; device: string; id: string }
-  /** `run` is the run a resting line names. */
-  | { kind: "automation"; device: string; id: string; run?: number }
-  /** `bot` is absent for a thread the section names by number alone. */
-  | { kind: "bot"; device: string; bot?: string; thread: number }
-  /** A paired machine's own line, by its kind (`line`) and id there: none of this core's missions, automations or threads. */
-  | { kind: "peer_line"; device: string; line: string; id: string }
-  /** An update this computer asked of the paired machine `peer` that did not happen, on the core's machine (issue 3786). */
-  | { kind: "peer_update"; device: string; peer: string };
-
-/** How an item alerts, as its kind's row of the notice table says (`contracts/notice-surfaces.json`). */
-export type NoticeAlerts = { dot: boolean; count: boolean; push: boolean };
-
-/** One item, its `kind` a kind of the notice table. */
-export type Notice = { kind: string; place: NoticePlace; group: OwnGroup; alerts: NoticeAlerts };
-
-/** What a device's tile counts: its Needs You number and the unseen Done its dot says. */
-export type NoticeTile = { device: string; needs_you: number; done: number };
-
-export type Notices = { items: Notice[]; tiles: NoticeTile[] };
+export type { ListNotice as Notice, NoticeAlerts, NoticePlace, NoticeTile, Notices } from "./generated/snapshot";
 
 const NONE: Notices = { items: [], tiles: [] };
 

@@ -8,6 +8,7 @@ import { useUiStore } from "../../ui";
 import { ViewAreas } from "../../ViewAreas";
 import { docsProject } from "../fixtures/project";
 import { PartFrame } from "../frame";
+import { blankWorkspaceView } from "../../blankRows";
 
 const SOURCE = `export async function listOrders(page: number) {
   const response = await fetch(\`/v2/orders?page=\${page}\`);
@@ -29,8 +30,8 @@ function fixture() {
   const document: EditorDocumentSnapshot = { path: tab.path, language: "typescript", document_kind: "text", contents_utf8: SOURCE, revision: "sha256:0", dirty: false, readonly_reason: null, conflict: null, save: null };
   rest.navigator!.focused_workspace_id = project.id;
   rest.navigator!.focused_checkout_id = checkout.id;
-  rest.workspace_view = {
-    device_id: "local", path: root, open: true, tray: { tab_id: "t1", shown: true, count: displays.length }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+  rest.workspace_view = { ...blankWorkspaceView(),
+    device_id: "local", path: root, open: true, tray: { tab_id: "t1", shown: true, count: displays.length, floats: false }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
     layout: { root: { area: { id: "a1", active: "d1", displays } }, active_area: "a1", limits: { areas: 4, depth: 3, displays: 32 }, display_count: displays.length },
   };
   return { rest, tab, document };

@@ -1,7 +1,8 @@
 // The snapshot's largest rows with nothing in them, as the core writes a field that says nothing: a test or a drawn
 // scene spreads one and names only what it is about.
 import type { AgentScope, AgentTreeScope } from "./agentScope";
-import type { Checkout, Mission, MissionNode, PaneRow, Tab, Workspace } from "./snapshot";
+import type { Peer, WorkspaceView } from "./generated/snapshot";
+import type { AgentRow, Checkout, Device, Mission, MissionNode, PaneRow, RemoteStatus, Tab, Workspace } from "./snapshot";
 
 const emptyTree = (): AgentTreeScope => ({ rows: [], visible_rows: [], shown: [], more: 0, needs_you: false, turn_kind: null });
 
@@ -90,5 +91,74 @@ export function blankMissionNode(): MissionNode {
     criteria_met: 0, criteria_skipped: 0, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null,
     commit: null, landing: null, verdict: null, checks: null, plan: null, attention: null, hide: null, review_rounds: null, ready_at_unix_ms: null,
     worked_at_unix_ms: null, own_met_at_unix_ms: null, pushed_at_unix_ms: null, warnings: [], wait: null, waiting_on: null, work: null,
+  };
+}
+
+/** The turn a row with this status is in, with nothing left running. */
+export function turnOf(status: AgentRow["status_code"]): AgentRow["turn"] {
+  const phase = status === "working" ? "working" : status === "question" || status === "approval" ? "asking" : status === "waiting" ? "waiting" : "resting";
+  return { phase, left: { background: 0, children: 0, subagents: 0 } };
+}
+
+/** An agent at rest that never took a turn: no project, no parent and no child. */
+export function blankAgentRow(): AgentRow {
+  return {
+    thread_capability: "none", device_id: "", device_pane_id: "",
+    state: {
+      session: { group: "idle", line: null, unfinished: false }, attention: false, needs_you: false, root: true,
+      title_emphasized: false, selection_emphasizes_title: false, asking: false, working: false, waits_on_children: false,
+      chip_tone: { kind: "subtle", read: false }, mark_tone: { kind: "subtle", read: false }, line: null, branch_badge: null, bucket: "resting", attention_rank: 0, search_tone: "muted",
+      subtree: "quiet", link: "idle", link_rank: 0, verb: "idle", request_todo: false, descendant_asking: 0, request_since: null, ask: null,
+      tree_rank: 0,
+    },
+    resolved: null, resolved_recent: false, escalation: null, raised: [], pulls: null, descendant_mark: null, id: "", pane_id: "",
+    workspace_label: "", checkout_label: null, agent_kind: "", demand: "none", activity: "idle",
+    turn: turnOf("idle"), unread: false, blocked: false, group: "seen", mark: "quiet",
+    emphasized: false, status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false, identity_label: "",
+    detail: null, status_word_visible: false, changed_at_unix_ms: null, last_activity: "", own_find: false, delegated: false,
+    lineage_parent_pane_id: null, lineage_path_pane_ids: [], lineage_sibling_pane_ids: [], descendant_counts: noDescendants(),
+    direct_child_counts: noDescendants(), lineage_depth: 0, lineage_child_pane_ids: [], lineage_root_checkout_id: null,
+    lineage_worktree_badge: null, lineage_orphan: false, lineage_hint: null, raised_hint: null, spawn_origin_pane_id: null,
+    lineage_collapsed: false, notification_pending: false, notification_finalized: false,
+  };
+}
+
+const noDescendants = (): AgentRow["descendant_counts"] => ({ error: 0, approval: 0, question: 0, working: 0, done: 0 });
+
+/** A device with no agent and nothing said about its install kit. */
+export function blankDevice(): Device {
+  return {
+    agent_scope: emptyScope(), id: "", label: null, kind: "local", state: "local", message: null, problem: null, sign_in: null, ssh_alias: null,
+    wsl_distro: null, agent_count: 0, test: null,
+    host: { consent: "none", helper_root: null, cli_dir: null, contract: 0, bound_identity: null, granted_at_unix_ms: null, state: "ready", message: null, platform: null, helper_path: null },
+    kit: {
+      unavailable: null, busy: false, components: [], agents: [], offers_reinstall: false, problems: [], shares_account_with: null, codex_daemon: null,
+      codex_daemon_on: null, codex_daemon_off: null, checking: false, check_failed: null, refused: null, profiles: null, store: null, store_new_session: [],
+    },
+    machine_name: null, dials_in: false, peer_key: null,
+  };
+}
+
+/** A paired machine that is away and opens nothing either way. */
+export function blankPeer(): Peer {
+  return { key: "", device_id: "", name: "", named: false, opens: null, opened_by: null, connected: false, settings_copy: false, path: null, reason: null, update: null, ssh: null };
+}
+
+/** A checkout's Workspace screen with no View and the lane closed. */
+export function blankWorkspaceView(): WorkspaceView {
+  return {
+    device_id: "", path: "", open: false, tool: null, explorer: false, document_width: null, panel_width: null, lane_called: 0,
+    lane_called_side: "view", lane_calls: 0, resumed: false, tray: { tab_id: "", shown: false, count: 0, floats: false },
+    layout: { root: { area: { id: "", active: null, displays: [] } }, active_area: "", limits: { areas: 0, depth: 0, displays: 0 }, display_count: 0 },
+    pair_mode: { on: false }, agent_layout: null,
+  };
+}
+
+/** A device whose connection was never tried: no session and no file read. */
+export function blankRemoteStatus(): RemoteStatus {
+  return {
+    target_id: "", state: "not_connected", message: null, session: null,
+    files: { root_path: null, state: "", entries: [], message: null, generation: 0 },
+    catalog: { state: "resolving", refused: [] },
   };
 }

@@ -13,13 +13,14 @@ import { ViewAreas } from "./ViewAreas";
 import type { WorkspaceView } from "./workspace";
 import type { DispatchFn } from "./ws";
 import { emptyScope } from "../test/legacyAgentScope";
+import { blankWorkspaceView } from "./blankRows";
 
 // Mission-152 (operator decision 2026-12-12, Hide Bot thread 105): on a Workspace the file tree is the viewing
 // column's list column, which the head's folder, the rail's folder and ⇧⌘E turn on and off together; with nothing
 // open yet its desk says where a file opens.
 
-const view = (explorer: boolean): WorkspaceView => ({
-  device_id: "local", path: "/p", open: true, tray: { tab_id: "t1", shown: true, count: 0 }, tool: null, explorer, document_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+const view = (explorer: boolean): WorkspaceView => ({ ...blankWorkspaceView(),
+  device_id: "local", path: "/p", open: true, tray: { tab_id: "t1", shown: true, count: 0, floats: false }, tool: null, explorer, document_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
   layout: { root: { area: { id: "a1", active: "", displays: [] } }, active_area: "a1", display_count: 0, limits: { areas: 6, depth: 3, displays: 32 } },
 });
 const rest = (explorer: boolean) => ({

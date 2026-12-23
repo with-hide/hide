@@ -397,7 +397,7 @@ describe("asksOperator", () => {
   it("is false for a resolved session even when it ended on a question, so a folded checkout and the digits leave it out", () => {
     const asking = row("asks", { group: "needs_you" });
     expect(asksOperator(asking)).toBe(true);
-    expect(asksOperator({ ...asking, resolved: { at_unix_ms: 1, source: "operator" } })).toBe(false);
+    expect(asksOperator({ ...asking, resolved: { at_unix_ms: 1, source: "operator", session: null, activity: "" } })).toBe(false);
     expect(asksOperator(row("works"))).toBe(false);
   });
 });

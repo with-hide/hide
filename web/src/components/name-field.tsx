@@ -3,9 +3,10 @@ import { composingKey } from "../keys";
 import { cn } from "../lib/utils";
 import { Input } from "./ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import type { RenamePhase } from "../generated/snapshot";
 
 /** The core's answer to a rename, as `status.session_rename` and `status.mission_rename` carry it. */
-export type RenameReceipt = { request_id: string; phase: "succeeded" | "failed"; reason?: string | null };
+export type RenameReceipt = { request_id: string; phase: RenamePhase; reason?: string | null };
 
 /** How many characters a counted field has left before its number shows. */
 export const NAME_COUNT_FROM = 20;

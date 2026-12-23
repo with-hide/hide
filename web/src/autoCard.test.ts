@@ -159,7 +159,7 @@ describe("an automation's one thread", () => {
     expect([autoKind(wait(false)), autoKind(wait(true))]).toEqual(["clock", "repeat"]);
     expect(endText(wait(false), t, "ko")).toBe("한 번 하면 끝");
     expect(endText(wait(true), t, "ko")).toBe("끌 때까지");
-    expect(lastText(wait(true, { woke: { at_unix_ms: NOW - 3_600_000, outcome: "met" } }), words)).toBe("어제 23:00에 깨웠어요");
+    expect(lastText(wait(true, { woke: { at_unix_ms: NOW - 3_600_000, outcome: "merged" } }), words)).toBe("어제 23:00에 깨웠어요");
   });
 });
 

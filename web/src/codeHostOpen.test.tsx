@@ -14,7 +14,7 @@ import type { ChangeRequestRef, Checkout, Device, GithubStatus, SnapshotRest, Wo
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import type { DispatchFn } from "./ws";
-import { blankCheckout, blankWorkspace } from "./blankRows";
+import { blankCheckout, blankDevice, blankWorkspace } from "./blankRows";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 const savedShell = useShellStore.getState();
@@ -27,7 +27,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const LOCAL: Device = { id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() };
+const LOCAL: Device = { ...blankDevice(), id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() };
 
 /** A reference as the core's GitHub unit makes it (docs/ARCHITECTURE.md, Code hosts): the key folds the path's case. */
 function reference(path: string, number: number): ChangeRequestRef {

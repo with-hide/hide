@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Peer } from "./pairing";
 import { chosenItems, copyGroups, copyingPeer, copyOutcome, firstChoice, followUpLines, type SettingsCopyRow } from "./settingsCopy";
+import { blankPeer } from "./blankRows";
 
 // The rules come from docs/ui-behavior/settings.md, Copying settings from the window's computer, and mockup v3 (mission-121).
 
-const peer = (over: Partial<Peer> = {}): Peer => ({ key: "aa", device_id: "mbp", name: "MacBook Pro", connected: true, settings_copy: true, opened_by: "active", ...over });
+const peer = (over: Partial<Peer> = {}): Peer => ({ ...blankPeer(), key: "aa", device_id: "mbp", name: "MacBook Pro", connected: true, settings_copy: true, opened_by: "active", ...over });
 
 const rows: SettingsCopyRow[] = [
   { item: "appearance", same: false, outcome: null },

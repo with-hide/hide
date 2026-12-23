@@ -11,6 +11,7 @@ import { sessionPull } from "../test/sessionPull";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { REFERENCE_FOLDS, sidebarScene } from "./gallery/sceneData";
+import { turnOf } from "./blankRows";
 
 const savedShell = useShellStore.getState();
 const savedUi = useUiStore.getState();
@@ -551,6 +552,7 @@ function liveScene(state: "working" | "question" | "done", options: { plan?: boo
   Object.assign(pane, {
     session_id: SESSION.session_id,
     status_code: state,
+    turn: turnOf(state),
     request: { verb: "working", verb_since_unix_ms: AT, request: { text: "Write the menu PRD with before and after shots\nand the decision table", cut: false, images: 0, at_unix_ms: AT, sender: { kind: "operator" } }, request_summary: "Write the menu PRD", later_by: null, pull_requests: [] },
   });
   useShellStore.setState({ connection: "live", agents: scene.agents });

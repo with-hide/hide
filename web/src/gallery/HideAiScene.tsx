@@ -13,6 +13,7 @@ import { Lane } from "../Tools";
 import { useUiStore } from "../ui";
 import type { LaneFrame, LaneSizes, WorkspaceView } from "../workspace";
 import { memorySceneProject } from "./MemoryScene";
+import { blankWorkspaceView } from "../blankRows";
 
 export const HIDE_AI_SCENE_STATES = ["new", "improvement", "applying", "applied", "settings", "settings_unread", "off", "first_run", "not_investigated", "memory", "empty", "memory_empty", "suggestions_off", "global", "global_unusable", "memory_offer", "memory_pressed", "asking", "ready", "ready_pr_only", "ready_local", "ready_folded", "ready_failed", "ready_apart", "ready_synced", "remaking"] as const;
 export type HideAiSceneState = (typeof HIDE_AI_SCENE_STATES)[number];
@@ -262,7 +263,7 @@ export function hideAiSceneProject(state: HideAiSceneState, workspaceId = "herdr
 }
 
 /** The lane open on the Hide AI tool (lane id `memory`), the scene's width wide. */
-const VIEW: WorkspaceView = { device_id: "local", path: "/projects/herdr-ide", open: true, tray: { tab_id: "t1", shown: false, count: 0 }, tool: "memory", document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view" };
+const VIEW: WorkspaceView = { ...blankWorkspaceView(), device_id: "local", path: "/projects/herdr-ide", open: true, tray: { tab_id: "t1", shown: false, count: 0, floats: false }, tool: "memory", document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view" };
 const FRAME: LaneFrame = { mode: "overlay", agents: 0, width: 0, view: null, tool: { field: "panel_width", width: 0, min: 360 }, stacked: false };
 const SIZES: LaneSizes = { agentMin: 480, viewMin: 360, viewIdeal: 520, lanePage: 900, panelMin: 360, panelIdeal: 400, divider: 8 };
 

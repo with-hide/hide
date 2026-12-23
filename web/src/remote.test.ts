@@ -11,7 +11,7 @@ import { useUiStore } from "./ui";
 import { noteKeyboardOwner } from "./viewFocus";
 import { frontCheckout } from "./snapshot";
 import type { WorkspaceView } from "./workspace";
-import { blankCheckout, blankPane, blankWorkspace } from "./blankRows";
+import { blankCheckout, blankDevice, blankPane, blankRemoteStatus, blankWorkspace, blankWorkspaceView } from "./blankRows";
 
 const english = initializeInterfaceI18n("en").getFixedT(null, "translation");
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
@@ -98,7 +98,7 @@ function session(overrides: Partial<RemoteSession> = {}): RemoteSession {
   };
 }
 
-const STUDIO: Device = { agent_scope: emptyScope(), id: "studio", label: "Studio Mac", kind: "remote", state: "ready", message: null, ssh_alias: "studio", agent_count: 0, test: null };
+const STUDIO: Device = { ...blankDevice(), agent_scope: emptyScope(), id: "studio", label: "Studio Mac", kind: "remote", state: "ready", message: null, ssh_alias: "studio", agent_count: 0, test: null };
 
 function rest(focusedDevice: string, state = "connected"): SnapshotRest {
   return {
@@ -139,18 +139,18 @@ function rest(focusedDevice: string, state = "connected"): SnapshotRest {
     },
     // What typing into the remote pane leaves in the core's terminal pane.
     terminal: { pane_id: PANE_A, panes: [] },
-    status: { remote: [{ target_id: "studio", state, message: null, session: session() }] },
+    status: { remote: [{ target_id: "studio", state, message: null, session: session(), files: { root_path: null, state: "", entries: [], message: null, generation: 0 }, catalog: { state: "unavailable", refused: [] } }] },
   };
 }
 
 /** The device Workspace in front, its one area showing a device file. */
 function deviceViews(views: boolean): WorkspaceView {
   const notes = { id: "d2", tab_id: "file:studio:/home/remote/app/notes.md", path: "/home/remote/app/notes.md", label: "notes.md", kind: "file" as const, committed: null, preview: false, state: "open" as const, reason: null };
-  return {
+  return { ...blankWorkspaceView(),
     device_id: "studio",
     path: "/home/remote/app",
     open: views,
-    tray: { tab_id: "t1", shown: views, count: 0 },
+    tray: { tab_id: "t1", shown: views, count: 0, floats: false },
     tool: null,
     
     document_width: null,
@@ -220,8 +220,8 @@ describe("remote view", () => {
     const value: SnapshotRest = {
       status: {
         remote: [
-          { target_id: "studio", state: "connected", message: null, session: onDevice("studio", [PANE_A]) },
-          { target_id: "studio2", state: "connected", message: null, session: onDevice("studio2", ["remote:studio2:pane:w1:p1"]) },
+          { target_id: "studio", state: "connected", message: null, session: onDevice("studio", [PANE_A]), files: { root_path: null, state: "", entries: [], message: null, generation: 0 }, catalog: { state: "unavailable", refused: [] } },
+          { target_id: "studio2", state: "connected", message: null, session: onDevice("studio2", ["remote:studio2:pane:w1:p1"]), files: { root_path: null, state: "", entries: [], message: null, generation: 0 }, catalog: { state: "unavailable", refused: [] } },
         ],
       },
     };
@@ -336,7 +336,7 @@ describe("deviceCatalogLine", () => {
     state,
     message: state === "connected" ? null : "ssh refused",
     session,
-    catalog,
+    catalog: catalog ?? blankRemoteStatus().catalog, files: { root_path: null, state: "", entries: [], message: null, generation: 0 },
   });
   const line = (value: RemoteStatus | null) => deviceCatalogLine({ device, status: value, session: value?.session ?? null }, [device], english);
 

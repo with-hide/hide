@@ -9,6 +9,7 @@ import type { Device, Kit, KitAgent, KitFeatureId, KitPiece, KitWhy } from "../s
 import { useShellStore } from "../store";
 import type { DispatchFn } from "../ws";
 import { AgentsTab } from "./AgentsTab";
+import { blankDevice } from "../blankRows";
 
 // The shell's modules reach xterm, which asks jsdom for a canvas it lacks.
 vi.hoisted(() => {
@@ -56,7 +57,7 @@ const SIX = [
 ];
 
 const kit = (agents: KitAgent[], over: Partial<Kit> = {}): Kit => ({ unavailable: null, busy: false, components: [], agents, offers_reinstall: false, problems: [], shares_account_with: null, codex_daemon: null, codex_daemon_on: null, codex_daemon_off: null, checking: false, check_failed: null, refused: null, profiles: null, store: null, store_new_session: [], ...over });
-const device = (id: string, over: Partial<Device> = {}): Device => ({ agent_scope: emptyScope(), id, label: id === "local" ? "mini" : "Studio", kind: id === "local" ? "local" : "remote", state: id === "local" ? "local" : "ready", message: null, ssh_alias: id === "local" ? null : id, agent_count: 0, test: null, kit: kit(SIX), ...over });
+const device = (id: string, over: Partial<Device> = {}): Device => ({ ...blankDevice(), agent_scope: emptyScope(), id, label: id === "local" ? "mini" : "Studio", kind: id === "local" ? "local" : "remote", state: id === "local" ? "local" : "ready", message: null, ssh_alias: id === "local" ? null : id, agent_count: 0, test: null, kit: kit(SIX), ...over });
 
 const state = (devices: Device[]) => ({
   connection: "live" as const,

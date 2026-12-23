@@ -53,7 +53,7 @@ let container: HTMLDivElement;
 const local = { device_id: "local", path: "/fixture/a" };
 const other = { device_id: "local", path: "/fixture/b" };
 const remote = { device_id: "ssh", path: "/fixture/a" };
-const inventory = [local, other, remote].map((workspace) => ({ ...workspace, view_id: "d1", area_id: "a1" }));
+const inventory = [local, other, remote].map((workspace) => ({ ...workspace, view_id: "d1", area_id: "a1", tray: null, url: null, load: 0 }));
 const layout = {
   root: { area: { id: "a1", active: "d1", displays: [{ id: "d1", kind: "browser", url: "https://example.test/", load: 1 }] } },
 } as unknown as ViewLayoutSnapshot;

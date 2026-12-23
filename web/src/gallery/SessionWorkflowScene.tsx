@@ -14,6 +14,7 @@ import { useUiStore } from "../ui";
 import { TurnCardCases } from "./TurnCardCases";
 import { listedPull, REFERENCE_FOLDS, sidebarScene } from "./sceneData";
 import type { SceneParams } from "./SidebarScene";
+import { turnOf } from "../blankRows";
 
 type Example = { title: string; group: SessionGroup; line: string | null; ask?: NonNullable<AgentState["ask"]>; pr?: PrState; unfinished?: boolean; mark?: AgentRow["descendant_mark"]; read?: boolean; wait?: AgentWait; pull?: number };
 /** Each example's task: its row's index and the state the core gave it. */
@@ -164,7 +165,7 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
     const agents: AgentRow[] = EXAMPLES.map((example, index) => {
       const [mark, tone, verb] = MARKS[index]!;
       return {
-        ...seed, status_code: example.read ? "question" : seed.status_code, id: `s${index}`, pane_id: `s${index}`, mark, agent_kind: index % 2 ? "codex" : "claude",
+        ...seed, status_code: example.read ? "question" : seed.status_code, turn: example.read ? turnOf("question") : seed.turn, id: `s${index}`, pane_id: `s${index}`, mark, agent_kind: index % 2 ? "codex" : "claude",
         identity_label: content === "long" ? `${example.title} - 긴 한국어 제목과 변경 사항을 좁은 화면에서 확인하는 작업` : example.title,
         // Subagents its session runs: the working root with children three; the root waiting on two children two more, its line counting both; the finished turn one still running (operator decision 2026-11-14).
         subagents: index === 5 ? 3 : index === 11 ? 2 : index === 3 ? 1 : undefined,
@@ -174,16 +175,16 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
         wait_subagents: index === 11 ? 2 : undefined,
         lineage_child_pane_ids: index === 5 ? ["a1c1", "a1c2"] : [],
         // One Working root is a fork of the row beside it (PRD fork-operator-root B8).
-        forked_from: index === 4 ? { pane_id: "s5", label: EXAMPLES[5]!.title } : null,
+        forked_from: index === 4 ? { pane_id: "s5", label: EXAMPLES[5]!.title } : undefined,
         descendant_mark: example.mark ?? null,
-        wait: example.wait, descendant_counts: example.wait === "children" ? { error: 0, approval: 0, question: 0, working: 2, done: 0 } : undefined,
+        wait: example.wait, descendant_counts: example.wait === "children" ? { error: 0, approval: 0, question: 0, working: 2, done: 0 } : seed.descendant_counts,
         state: { ...seed.state, verb, mark_tone: { kind: tone, read: example.read ?? false }, chip_tone: { kind: tone, read: example.read ?? false }, session: { group: example.group, line: example.line, unfinished: example.unfinished ?? false }, ask: example.read ? null : example.ask ?? null, tree_rank: 1,
           request_since: Date.now() - 180_000, line: example.read && example.ask?.what ? { text: example.ask.what, mode: "request", tone: { kind: "warning", read: true } } : example.wait ? { text: "", mode: "waiting", tone: { kind: "working", read: false }, pull_request: example.pull } : example.line ? { text: example.line, mode: "request", tone: { kind: "subtle", read: false } } : null },
-        request: { verb, verb_since_unix_ms: Date.now(), line: example.line ?? undefined, request: null, later_by: null, pull_requests: example.pr ? [{ number: 220 + index, title: example.title, url: `https://example.invalid/pull/${220 + index}`, badge: example.pr === "merged" ? "merged" : "open", checks: example.pr === "failed" ? "failed" : example.pr === "pending" ? "pending" : "passing", review: example.pr === "mergeable" ? "approved" : "review_required", head_branch: "prd/session-ui", closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: null }] : [] },
+        request: { verb, verb_since_unix_ms: Date.now(), line: example.line ?? undefined, request: null, later_by: null, request_summary: null, recent_turns: [], pull_requests: example.pr ? [{ number: 220 + index, title: example.title, url: `https://example.invalid/pull/${220 + index}`, badge: example.pr === "merged" ? "merged" : "open", checks: example.pr === "failed" ? "failed" : example.pr === "pending" ? "pending" : "passing", review: example.pr === "mergeable" ? "approved" : "review_required", head_branch: "prd/session-ui", closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: null }] : [] },
         pulls: example.pr ? { pulls: [listedPull(220 + index, example.title, example.pr, null, `https://example.invalid/pull/${220 + index}`)] } : null,
-        resolved: example.group === "resolved" ? { at_unix_ms: Date.now(), source: "operator" } : null,
+        resolved: example.group === "resolved" ? { session: `session-s${index}`, activity: "", at_unix_ms: Date.now(), source: "operator" } : null,
         // A quiet task starred to revisit, and a working one that keeps its group with a ★ (PRD revisit-group B6, B7).
-        revisit: index === 6 || index === 4 ? { starred: true, read_ask: false, since_unix_ms: Date.now() - 600_000 } : example.read ? { starred: false, read_ask: true, since_unix_ms: Date.now() - 900_000 } : null,
+        revisit: index === 6 || index === 4 ? { starred: true, read_ask: false, since_unix_ms: Date.now() - 600_000 } : example.read ? { starred: false, read_ask: true, since_unix_ms: Date.now() - 900_000 } : undefined,
         open_asks: OPEN_ASKS[`s${index}`],
       };
     });
@@ -195,7 +196,7 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
           const seed = agents[source]!;
           const id = `scroll-${taskState}-${index}`;
           tasks.push([agents.length, taskState, group]);
-          agents.push({ ...seed, id, pane_id: id, identity_label: `${title} ${index + 1} - 긴 한국어 제목과 변경 사항 확인`, lineage_child_pane_ids: [], lineage_path_pane_ids: [id], descendant_mark: null, forked_from: null, revisit: null, pulls: null });
+          agents.push({ ...seed, id, pane_id: id, identity_label: `${title} ${index + 1} - 긴 한국어 제목과 변경 사항 확인`, lineage_child_pane_ids: [], lineage_path_pane_ids: [id], descendant_mark: null, forked_from: undefined, revisit: undefined, pulls: null });
         }
       }
     }
@@ -225,7 +226,7 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
       return { ...child, lineage_parent_pane_id: index === 2 ? "a1c1" : "s5", lineage_child_pane_ids: index === 0 ? ["a1g1"] : [],
         pulls: { pulls: [listedPull(number, child.identity_label, state, null, `https://example.invalid/pull/${number}`)] },
         state: { ...child.state, session: { group: index === 0 ? "working" : "idle", line, unfinished: false }, branch_badge: index === 0 ? "feat/session-row-clarity-and-branch-label" : null },
-        request: { verb: index === 0 ? "working" : "idle", verb_since_unix_ms: Date.now(), request: null, later_by: null, pull_requests: [{ number, title: child.identity_label, url: `https://example.invalid/pull/${number}`, badge: "open", checks: state === "failed" ? "failed" : state === "pending" ? "pending" : "passing", review: state === "mergeable" ? "approved" : "review_required", head_branch: "feat/session-row-clarity-and-branch-label", closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: null }] } };
+        request: { verb: index === 0 ? "working" : "idle", verb_since_unix_ms: Date.now(), request: null, later_by: null, pull_requests: [{ number, title: child.identity_label, url: `https://example.invalid/pull/${number}`, badge: "open", checks: state === "failed" ? "failed" : state === "pending" ? "pending" : "passing", review: state === "mergeable" ? "approved" : "review_required", head_branch: "feat/session-row-clarity-and-branch-label", closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: null }], request_summary: null, recent_turns: [] } };
     });
     // The core's lists, written out: a parent's holds its descendants' pull requests.
     const ownOf = (row: AgentRow) => row.pulls?.pulls.filter((pull) => pull.own) ?? [];
@@ -248,17 +249,17 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
       const state = id === "fix" ? "failed" as const : "mergeable" as const;
       return {
         pulls: { pulls: [listedPull(221, "세션 상태 투영 정리", state, null, "https://github.com/acme/app/pull/221")] },
-        request: { verb: "working", verb_since_unix_ms: Date.now(), line: undefined, request: null, later_by: null, pull_requests: [{ number: 221, title: "세션 상태 투영 정리", url: "https://github.com/acme/app/pull/221", badge: "open", checks: state === "failed" ? "failed" : "passing", review: "approved", head_branch: "prd/session-ui", closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: null }] },
+        request: { verb: "working", verb_since_unix_ms: Date.now(), line: undefined, request: null, later_by: null, pull_requests: [{ number: 221, title: "세션 상태 투영 정리", url: "https://github.com/acme/app/pull/221", badge: "open", checks: state === "failed" ? "failed" : "passing", review: "approved", head_branch: "prd/session-ui", closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: null }], request_summary: null, recent_turns: [] },
       };
     };
     // B2's full aggregate, unknown and empty examples use explicit snapshot
     // facts, not a gallery implementation of the core's status decisions.
     const childExamples: AgentRow[] = [
       { ...children[0]!, id: "b2-working", pane_id: "b2-working", identity_label: "자식 상태 칩과 팝업 연결 구현", descendant_mark: null, state: { ...children[0]!.state, tree_rank: 1, line: { text: "작업 상태 칩과 팝업을 연결하는 중", mode: "news", tone: { kind: "working", read: false } } } },
-      { ...children[1]!, id: "b2-result", pane_id: "b2-result", identity_label: "헤더 배치 검토", mark: "done", status_code: "done", unknown: false, descendant_mark: null, state: { ...children[1]!.state, tree_rank: 2, line: null } },
-      { ...children[1]!, id: "b2-idle", pane_id: "b2-idle", identity_label: "다음 요청 대기", unknown: false, descendant_mark: null, state: { ...children[1]!.state, tree_rank: 3, line: null } },
+      { ...children[1]!, id: "b2-result", pane_id: "b2-result", identity_label: "헤더 배치 검토", mark: "done", status_code: "done", descendant_mark: null, state: { ...children[1]!.state, tree_rank: 2, line: null } },
+      { ...children[1]!, id: "b2-idle", pane_id: "b2-idle", identity_label: "다음 요청 대기", descendant_mark: null, state: { ...children[1]!.state, tree_rank: 3, line: null } },
       { ...children[1]!, id: "b2-unknown", pane_id: "b2-unknown", identity_label: "상태 확인 중인 자식", mark: "unknown", status_code: "unknown", activity: "unknown", demand: "none", descendant_mark: null, state: { ...children[1]!.state, tree_rank: 3, line: null } },
-      { ...children[1]!, id: "b2-question", pane_id: "b2-question", identity_label: "부모에게 PR 구성 질문", mark: "turn", status_code: "question", unknown: false, descendant_mark: null, state: { ...children[1]!.state, tree_rank: 0, line: { text: "기존 PR에 합칠지 부모 응답을 기다리는 중", mode: "quiet", tone: { kind: "subtle", read: false } } } },
+      { ...children[1]!, id: "b2-question", pane_id: "b2-question", identity_label: "부모에게 PR 구성 질문", mark: "turn", status_code: "question", descendant_mark: null, state: { ...children[1]!.state, tree_rank: 0, line: { text: "기존 PR에 합칠지 부모 응답을 기다리는 중", mode: "quiet", tone: { kind: "subtle", read: false } } } },
     ];
     const raisedChild: AgentRow = { ...children[0]!, id: PANE_RAISED.pane_id, pane_id: PANE_RAISED.pane_id, identity_label: PANE_RAISED.title, lineage_parent_pane_id: "raised-case", lineage_path_pane_ids: ["raised-case", PANE_RAISED.pane_id], lineage_child_pane_ids: [] };
     const popoverChildren: AgentRow[] = ["레이아웃 설계", "구현", "검증"].map((label, index) => ({ ...children[index]!, id: `pane-popover-child-${index}`, pane_id: `pane-popover-child-${index}`, identity_label: label, lineage_parent_pane_id: "popover", lineage_path_pane_ids: ["popover", `pane-popover-child-${index}`], lineage_child_pane_ids: [], mark: index === 2 ? "done" as const : "going" as const, state: { ...children[index]!.state, session: { group: index === 2 ? "done" as const : "working" as const, line: ["상태별 헤더 시안 정리 중", "진행 문구 연결 중", "검토 결과 도착"][index]!, unfinished: false } } }));
@@ -294,7 +295,7 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
         missions.items.push({ ...mission, id: `m-${widthPane(headWidth)}`, title: "헤더 정리", status: "done", decision: null, conductor: { ...mission.conductor, pane_id: widthPane(headWidth), name: "Group tab 기능 설계" }, nodes: Array.from({ length: 3 }, (_, index) => ({ key: `w${index}`, title: `w${index}`, kind: "change", depends_on: [], status: "done" })), closed_at_unix_ms: 2 } as unknown as Mission);
       }
     }
-    base.rest.status = { ...base.rest.status, remote: [{ target_id: "mini", state: "not_connected", message: "Mac mini 연결되지 않음", session: null }] };
+    base.rest.status = { ...base.rest.status, remote: [{ target_id: "mini", state: "not_connected", message: "Mac mini 연결되지 않음", session: null, files: { root_path: null, state: "", entries: [], message: null, generation: 0 }, catalog: { state: "unavailable", refused: [] } }] };
     return { ...base, agents: [...agents, ...children, ...childExamples, raisedChild, ...popoverChildren, ...narrowChildren, ...headerAgents, ...widthAgents], pane };
   }, [content, state]);
   // `turn-two-lines` and `turn-off` draw the turn cases in the View menu's other modes.

@@ -69,6 +69,10 @@ import {
   type LocatedItem, type Edge, type LayoutSizes,
   type Geometry, type DropTarget, type Eligibility,
 } from "./areaLayout";
+import type { BrowserOpenReceipt } from "./generated/snapshot";
+
+export type { BrowserOpenReceipt } from "./generated/snapshot";
+
 export {
   areasOf, findArea, locateDisplay, activeDisplay, parentSplit, neighbourArea,
   shownDisplays, areaDepth, adjacentInOrder, minimumSize, areaGeometry as viewGeometry,
@@ -342,9 +346,6 @@ export type ViewFocusRequest =
   | { workspace: string; opened: { path: string; kind: "file" | "diff"; committed: boolean | null } }
   | { workspace: string; browserOpen: string }
   | { card: DetailItem };
-
-/** The core's answer to a `browser_open` that named itself (`status.browser_opens`). */
-export type BrowserOpenReceipt = { request_id: string; ok: boolean; display_id: string | null };
 
 /**
  * Whether the core now shows what a focus request asked for, so the keyboard

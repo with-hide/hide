@@ -12,7 +12,7 @@ afterEach(() => setAddedLogos(undefined));
 it("dims in a bot's agent menu only an added agent that is on and cannot talk: no [acp], a failed test or one Hide could not run (mission-164)", () => {
   const definitions = {
     rejected: [],
-    unreadable: null,
+    unreadable: null, set_aside: [], set_aside_total: 0,
     added: [
       added("ok"),
       added("slow", { talk: { test: "pending", reason: null, cause: null } }),

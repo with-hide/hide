@@ -6,6 +6,7 @@
 // Time is a fixed value, never the wall clock: a docs picture is the same every time it is drawn (`clock.ts`).
 import type { AgentRow, AgentState } from "../../snapshot";
 import { NOW } from "../now";
+import { blankAgentRow } from "../../blankRows";
 
 export { NOW };
 export const minutesAgo = (minutes: number) => NOW - minutes * 60_000;
@@ -21,11 +22,11 @@ const QUIET_STATE: AgentState = {
 };
 
 const BASE: AgentRow = {
+  ...blankAgentRow(),
   state: QUIET_STATE,
   id: "docs-agent", pane_id: "docs-agent", identity_label: "docs-agent", agent_kind: "claude",
   device_id: "local", device_pane_id: "docs-agent",
   mark: "quiet", group: "idle", status_code: "idle",
-  changed_at_unix_ms: null, emphasized: false, unread: false,
 };
 
 /** The base state with the facts a row differs in. */

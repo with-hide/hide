@@ -522,9 +522,9 @@ describe("the operator's turn (PRD mission-map-git-criteria B18, B20, B25; PRD m
       node("conductor", { status: "working", attention: raised("conductor") }),
     ];
     const rows: Record<string, Partial<AgentRow>> = {
-      p2: { escalation: { cause: "child_blocked", letter_id: null, since_unix_ms: 1, human_notice: true }, request: { verb: "blocked", verb_since_unix_ms: 1, line: "Login expired", end: "blocked", request: null, later_by: null, pull_requests: [] } },
+      p2: { escalation: { cause: "child_blocked", letter_id: null, since_unix_ms: 1 }, request: { verb: "blocked", verb_since_unix_ms: 1, line: "Login expired", end: "blocked", request: null, later_by: null, pull_requests: [], request_summary: null, recent_turns: [] } },
       // A blocked label its Conductor can handle stays on the card.
-      p3: { request: { verb: "blocked", verb_since_unix_ms: 1, line: "Needs a token", end: "blocked", request: null, later_by: null, pull_requests: [] } },
+      p3: { request: { verb: "blocked", verb_since_unix_ms: 1, line: "Needs a token", end: "blocked", request: null, later_by: null, pull_requests: [], request_summary: null, recent_turns: [] } },
     };
     const row = (n: MissionNode) => workerEscalation(n.pane_id ? (rows[n.pane_id] as AgentRow | undefined) : null);
     const items = turnItems(mission("m", { decision: "Rail or slot?", nodes }), row);

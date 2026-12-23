@@ -9,12 +9,13 @@ import type { Peer } from "./pairing";
 import { RemoteStage, SLOW_OPENING_MS } from "./RemoteStage";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
+import { blankPeer } from "./blankRows";
 
 // The shell's modules reach xterm, which asks jsdom for a canvas it lacks.
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 afterEach(() => { document.body.innerHTML = ""; });
 
-const peer = (over: Partial<Peer> = {}): Peer => ({ key: "ab".repeat(32), device_id: "mini", name: "Mac-mini", opens: "active", opened_by: "active", connected: false, path: null, reason: null, update: null, ...over });
+const peer = (over: Partial<Peer> = {}): Peer => ({ ...blankPeer(), key: "ab".repeat(32), device_id: "mini", name: "Mac-mini", opens: "active", opened_by: "active", connected: false, path: null, reason: null, update: null, ...over });
 const settings = () => document.querySelector<HTMLButtonElement>("[data-remote-settings]");
 
 it("says which computer must update on a paired machine's screen and offers the corner notice's press there (B22)", async () => {

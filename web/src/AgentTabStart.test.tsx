@@ -13,7 +13,7 @@ import { useUiStore } from "./ui";
 import { emptyScope, legacyRest } from "../test/legacyAgentScope";
 import type { Checkout } from "./snapshot";
 import type { DispatchFn } from "./ws";
-import { blankCheckout, blankWorkspace } from "./blankRows";
+import { blankCheckout, blankDevice, blankWorkspace, blankWorkspaceView } from "./blankRows";
 
 const browserCanvas = vi.hoisted(() => {
   const original = HTMLCanvasElement.prototype.getContext;
@@ -35,7 +35,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     useInlineStarts.setState({ drafts: {}, retired: new Set() });
-    useShellStore.setState({ connection: "live", rest: legacyRest({ navigator: { devices: [{ id: "local", kind: "local", label: "Fixture", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }], workspaces: [{ ...blankWorkspace(), id: "project", path: "/fixture", device_id: "local", label: "Fixture", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [] }] } }, []) });
+    useShellStore.setState({ connection: "live", rest: legacyRest({ navigator: { devices: [{ ...blankDevice(), id: "local", kind: "local", label: "Fixture", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }], workspaces: [{ ...blankWorkspace(), id: "project", path: "/fixture", device_id: "local", label: "Fixture", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [] }] } }, []) });
     container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   });
   afterEach(async () => {
@@ -52,7 +52,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
   const publishReceipts = async (shown: AgentStartTarget, receipts: AgentStartReceiptSnapshot[]) => {
     const rest = useShellStore.getState().rest!;
     const checkout: Checkout = { ...blankCheckout(), id: "checkout", workspace_id: "project", label: "Fixture", path: "/fixture", branch: null, purpose: null, is_worktree: false,  exists: true, has_panes: false, pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(), agent_groups: { selected: shown.group_id, groups: [{ id: shown.group_id, name: "Fixture", tabs: ["draft-1"] }], drafts: ["draft-1"], start_receipts: receipts } };
-    await act(async () => useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, workspaces: [{ ...rest.navigator!.workspaces![0]!, checkouts: [checkout] }] }, workspace_view: { device_id: "local", path: "/fixture", open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view", agent_layout: { root: { area: { id: shown.area_id, active: "draft-1", displays: [{ id: "draft-1" }] } }, active_area: shown.area_id, limits: { areas: 6, depth: 3, displays: 64 }, display_count: 1, canvases: {}, group_id: shown.group_id } } } }));
+    await act(async () => useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, workspaces: [{ ...rest.navigator!.workspaces![0]!, checkouts: [checkout] }] }, workspace_view: { ...blankWorkspaceView(), device_id: "local", path: "/fixture", open: false, tray: { tab_id: "t1", shown: false, count: 0, floats: false }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view", agent_layout: { root: { area: { id: shown.area_id, active: "draft-1", displays: [{ id: "draft-1", focused: 0 }] } }, active_area: shown.area_id, limits: { areas: 6, depth: 3, displays: 64 }, display_count: 1, canvases: {}, group_id: shown.group_id, groups: [], drafts: [], start_receipts: [], can_undo_group: false, waiting: 0 } } } }));
   };
   it("starts one shell in the selected draft without a prompt or model, even with an unavailable agent selection", async () => {
     useInlineStarts.getState().put(key, { text: "keep this instruction", selection: { kind: "claude", model: "unavailable-model" }, request: null, phase: "failed", taskId: null, failure: { message: "Model unavailable" } });
