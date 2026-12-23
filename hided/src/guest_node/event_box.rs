@@ -63,6 +63,13 @@ struct Kept {
     line: String,
 }
 
+impl Kept {
+    fn says(&self, body: &serde_json::Value) -> bool {
+        serde_json::from_str::<serde_json::Value>(&self.line)
+            .is_ok_and(|line| line["body"] == *body)
+    }
+}
+
 struct State {
     outbox: String,
     /// The guest's core recorded the box through this event.
@@ -209,9 +216,11 @@ impl EventBox {
         })
     }
 
-    /// Keeps one event: appended and synced when this returns. An event of
-    /// the same kind and key that is still kept is the same event, so a
-    /// send tried again adds nothing.
+    /// Keeps one event: appended and synced when this returns. The newest
+    /// event of the same kind and key still kept is the same event when it
+    /// says the same, so a send tried again adds nothing; one that says
+    /// something else is a new event after it, as a letter with a new body or
+    /// target under one intent is a new letter, which the core judges.
     pub fn push(
         &self,
         kind: &str,
@@ -223,7 +232,9 @@ impl EventBox {
         if state
             .kept
             .iter()
-            .any(|kept| kept.kind == kind && kept.key == key)
+            .rev()
+            .find(|kept| kept.kind == kind && kept.key == key)
+            .is_some_and(|kept| kept.says(&body))
         {
             return Ok(());
         }
@@ -521,6 +532,47 @@ mod tests {
         events.resume(&place("", 0)).unwrap();
         assert_eq!(seqs(&sent), [(1, "a".into()), (2, "a".into())]);
         assert_eq!(lock(&sent)[1]["kind"], "pane_ended");
+    }
+
+    /// With the host away a second send under one intent but with another
+    /// body, or to another agent, was answered `queued` and dropped.
+    #[test]
+    fn a_letter_that_says_something_else_under_the_same_intent_is_kept_after_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, sent) = opened(dir.path());
+        let send = |target: &str, body: &str| {
+            let command = json!({"target": target, "body": body});
+            let body = json!({"terminal": "t1", "command": command});
+            events.push("letter", "w1:p1/plan", 7, body).unwrap();
+        };
+        send("lead", "first");
+        send("lead", "second");
+        send("lead", "second");
+        send("other", "second");
+        // The first words again are the newest letter, not the first one's
+        // retry.
+        send("lead", "first");
+        events.resume(&place("", 0)).unwrap();
+        let said: Vec<_> = lock(&sent)
+            .iter()
+            .map(|event| {
+                let command = &event["body"]["command"];
+                (
+                    command["target"].as_str().unwrap().to_owned(),
+                    command["body"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("lead", "first"),
+                ("lead", "second"),
+                ("other", "second"),
+                ("lead", "first")
+            ]
+            .map(|(target, body)| (target.to_owned(), body.to_owned()))
+        );
     }
 
     #[test]

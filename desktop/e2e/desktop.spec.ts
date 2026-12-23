@@ -17,7 +17,7 @@ import { chord, commandLabel } from "../../web/e2e/chords";
 import { fixtureExecutable } from "../../web/e2e/platform-fixture";
 import { countSent, enterWorkspace } from "../../web/e2e/wire";
 import { toPage } from "../src/main/wirePath";
-import { detachedApp, DESKTOP_DIR, HIDE_CLI, hostLog, hostTimerDump, isolate, launch, launchShell, relaunch, screenshot, startStack, test, type Isolated, type Stack } from "./fixture";
+import { detachedApp, DESKTOP_DIR, HIDE_CLI, hostLog, isolate, launch, launchShell, relaunch, screenshot, startStack, test, type Isolated, type Stack } from "./fixture";
 
 let run: Isolated;
 let stack: Stack;
@@ -535,19 +535,19 @@ test("uncaught: an exception and a rejection nothing in the host caught go to it
     setTimeout(() => { throw new Error(`planted exception token=${token} at https://example.test/inbox?id=1`); }, 0);
     void Promise.reject(new Error("planted rejection"));
   }, secret);
+  // What a test evaluates waits for the host's current work, so it never runs in the middle of it and leaves an
+  // exception of its own here (`inLoopTurn`, fixture.ts).
+  type Work = { hostWork?: "busy" | "done" };
+  await app.evaluate(() => void setTimeout(() => {
+    (globalThis as Work).hostWork = "busy";
+    for (const until = Date.now() + 500; Date.now() < until; ); // wait-ok: the host's own work, long enough for an evaluation to arrive in it
+    (globalThis as Work).hostWork = "done";
+  }, 50));
+  const seen = new Set<string>();
+  await expect.poll(async () => { const work = await app!.evaluate(() => (globalThis as Work).hostWork ?? "not started"); seen.add(work); return work; }, { intervals: [20] }).toBe("done");
+  expect([...seen]).not.toContain("busy");
   const uncaught = () => hostLog(run.env).filter((line) => line.event === "host.uncaught");
-  // An exception the host caught nothing for names Node's own dispatch rather
-  // than the timer that caused it, and the log kept no record of which timer
-  // was armed when its callback was cleared under it (issue 2561: the first
-  // attempt failed with `timer._onTimeout is not a function` from
-  // `listOnTimeout`). When the two planted lines are not the whole record, both
-  // sides are kept: what the host was doing, and the timer-shaped work it holds.
-  try {
-    await expect.poll(() => uncaught().map((line) => line.kind).sort()).toEqual(["uncaughtException", "unhandledRejection"]);
-  } catch (error) {
-    console.log(`[failure dump] host uncaught: ${JSON.stringify(await hostTimerDump(app!, run.env))}`);
-    throw error;
-  }
+  await expect.poll(() => uncaught().map((line) => line.kind).sort()).toEqual(["uncaughtException", "unhandledRejection"]);
   const exception = uncaught().find((line) => line.kind === "uncaughtException")!;
   expect(exception.message).toBe("planted exception [redacted] at https://[address]");
   expect(String(exception.stack)).toContain("planted exception [redacted]");

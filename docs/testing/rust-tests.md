@@ -1,6 +1,6 @@
 # Rust tests
 
-- Code: `.config/nextest.toml`, `hide-core/src/test_tables.rs`, `hide-platform/tests/it/`, `hide-session/tests/it/`, `hide-ai/src/router.rs`, `scripts/release-gate.sh`, `scripts/release_state/`, `scripts/check-agent-screen-rules.py`
+- Code: `.config/nextest.toml`, `hide-core/src/test_tables.rs`, `hide-core/src/delivery/worker/random_order_tests.rs`, `hide-platform/tests/it/`, `hide-session/tests/it/`, `hide-ai/src/router.rs`, `scripts/release-gate.sh`, `scripts/release_state/`, `scripts/check-agent-screen-rules.py`
 - Index: [TESTING.md](../TESTING.md)
 
 ## Writing a Rust test
@@ -118,6 +118,15 @@ A first start that misses its deadline says what it was doing: its pid, the proc
     `windows check` runs a new test unless the [list of what it leaves out](runners-and-shards.md#where-the-windows-runners-went) holds its crate or module.
     Spell a path the core is given or answers with `hide_platform::path::to_wire`, never `to_string_lossy` (which gives `\` there), and set a file's time through a handle opened to write.
     A test whose fixture only a Unix has (a stand-in its `#!` line starts, a recorded POSIX folder) takes `#[cfg_attr(windows, ignore = "<why>")]`, the reason naming what of the fixture does not hold; a behaviour that fails on Windows is a bug, fixed or named by its issue in the reason.
+
+11. **A rule that must hold in any order is run in many orders, from fixed seeds.**
+    `hide-core/src/delivery/worker/random_order_tests.rs` drives the letter ledger with commands, bells, hooks, agents ending, clock jumps, restarts and failed saves in an order its seeds choose, over the store's real file, and checks after each step what every letter is owed.
+    The seeds and the steps are constants, so a run is the same on every system and takes a known time; a failure prints its seed and the steps to it.
+    An order it finds is written down as a named test at the end of that file, in the change that fixes it, so the seeds may change later without losing it.
+    To look further after changing the ledger, raise `SEEDS` for one run on a builder and leave the committed number as it is.
+12. **A unit test does not wait for the disk to make a write last.**
+    `hide-core`'s own tests open the letter store with SQLite's `synchronous` off (`SYNCHRONOUS` in `hide-core/src/delivery/store.rs`): what the setting protects is a machine that loses power, which no unit test stops, and on a runner whose disk was busy the wait alone passed the five seconds a caller gives the store (with-hide/hide#3611, #3612, #3613).
+    A test hands a store's file to the store's thread only once it has written it, and writes it again only after the thread has ended: two writers of one file fail in whichever order loses (with-hide/hide#3942, #4163).
 
 ### Upgrading a released state folder
 
