@@ -84,6 +84,83 @@ fn a_restored_shell_that_ends_at_once_keeps_its_conversation_for_the_next_restor
     }
 }
 
+/// Whether each session made from the engine's says `pane` failed and keeps
+/// its conversation: this machine's, and a device's under this core.
+fn says_kept(engine: &OwnEngine, pane: &str) -> [(bool, bool); 2] {
+    let state = engine.session(WAIT).unwrap();
+    let local = state.project();
+    let (remote, _) = state.project_remote("mini", local.clone()).unwrap();
+    let here = local.panes.iter().find(|held| held.pane_id == pane);
+    let there = remote
+        .workspaces
+        .iter()
+        .flat_map(|workspace| &workspace.checkouts)
+        .flat_map(|checkout| &checkout.tabs)
+        .flat_map(|tab| &tab.panes)
+        .find(|held| held.id == crate::address::scoped_pane_id("mini", pane));
+    let (here, there) = (here.unwrap(), there.unwrap());
+    [
+        (here.failed_terminal_id.is_some(), here.conversation_kept),
+        (there.failed_terminal_id.is_some(), there.conversation_kept),
+    ]
+}
+
+/// A pane whose shell ended under its restore says its conversation is kept,
+/// and Retry types that conversation's resume into a new shell.
+#[test]
+fn a_kept_pane_says_so_and_retry_resumes_its_conversation() {
+    let rebooted = Rebooted::claude_and_codex();
+    let (holders, next) = rebooted.restart();
+    let (admitted, outcome) = holders.hold_input();
+    next.restored().unwrap();
+    admitted.recv_timeout(Duration::from_secs(10)).unwrap();
+    for pane in &rebooted.panes {
+        end(&holders, pane);
+    }
+    outcome
+        .send(Err(HolderError::Unreachable {
+            message: "the pane's shell ended".to_owned(),
+        }))
+        .unwrap();
+
+    let [claude, codex] = &rebooted.panes;
+    for (pane, resume) in [
+        (claude, "claude --resume s-claude"),
+        (codex, "codex --no-daemon resume s-codex"),
+    ] {
+        assert_eq!(says_kept(&next, pane), [(true, true); 2], "{pane}");
+        let before = holders.typed(pane).len();
+        next.retry_failed_pane(WAIT, pane).unwrap();
+        settles("the retry types the resume", || {
+            holders.typed(pane)[before..].starts_with(resume)
+        });
+        assert_eq!(says_kept(&next, pane), [(false, false); 2], "{pane}");
+    }
+}
+
+/// A pane whose shell could not start, as with its folder or the holder
+/// program gone, is not said to keep a conversation, though it holds an
+/// agent: what is wrong has to be put right first.
+#[test]
+fn a_pane_whose_shell_cannot_start_is_not_said_to_keep_its_conversation() {
+    let rebooted = Rebooted::claude_and_codex();
+    let holders = Arc::new(Holders::default());
+    holders.refuse.store(true, Ordering::Release);
+    let place = rebooted.place.clone();
+    let next = OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place).unwrap();
+    next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
+    holders.hand(HolderRecovery {
+        owner: 1,
+        ended: rebooted.panes.to_vec(),
+        ..HolderRecovery::default()
+    });
+    next.restored().unwrap();
+    for pane in &rebooted.panes {
+        assert!(saved_agent(&next, pane).is_some(), "{pane} holds its agent");
+        assert_eq!(says_kept(&next, pane), [(true, false); 2], "{pane}");
+    }
+}
+
 /// What a person ends closes as it did: the shell under an agent that came
 /// back and quit, and a shell alone.
 #[test]

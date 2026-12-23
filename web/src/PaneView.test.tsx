@@ -206,3 +206,29 @@ it("offers Retry beside Close pane on a failed restored pane and dispatches one 
     await act(async () => root.unmount());
   }
 });
+
+it("says a kept conversation goes on with Retry, and every other failure as before", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  initializeInterfaceI18n("en");
+  useShellStore.setState({
+    agents: [],
+    rest: { status: { pane_focus_request: null }, ui_state: { pane_turn_row_mode: "off" }, terminal: { headers: {} } } as unknown as SnapshotRest,
+  });
+  useUiStore.setState({ screen: { kind: "workspace" } as never, overviewOpen: false, paneConversation: null });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const card = async (kept: boolean) => {
+    const pane: PaneRow = { ...PANE, id: "h1:p3", device_pane_id: "h1:p3", failed_terminal_id: "terminal-h1-p3", ...(kept ? { conversation_kept: true } : {}) };
+    await act(async () => root.render(<TooltipProvider><PaneView pane={pane} transport={undefined} focused={false} scale={1} actions={createActions(() => true)} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} /></TooltipProvider>));
+    return container.querySelector("[data-pane-restore-failed]")?.textContent;
+  };
+  try {
+    expect(await card(true)).toContain("Its conversation is kept; retry to continue it.");
+    const other = await card(false);
+    expect(other).toContain("Check its folder, then retry or close this pane.");
+    expect(other).not.toContain("conversation");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

@@ -3448,6 +3448,7 @@ fn project_layout_panes(
                 }),
                 terminal_id: source.and_then(|source| source.terminal_id.clone()),
                 failed_terminal_id: source.and_then(|source| source.failed_terminal_id.clone()),
+                conversation_kept: source.is_some_and(|source| source.conversation_kept),
                 id: pane.pane_id.clone(),
                 engine_label: source
                     .and_then(|source| crate::start_claim::public_label(source.label.as_deref())),

@@ -322,6 +322,9 @@ pub struct SessionPanePayload {
     /// Authoritative failed terminal incarnation, independent of agent activity.
     #[serde(default)]
     pub failed_terminal_id: Option<String>,
+    /// `ProjectedPane::conversation_kept`.
+    #[serde(default)]
+    pub conversation_kept: bool,
     #[serde(default)]
     pub foreground_process: Option<String>,
     /// Why the engine reads the pane as running nothing of an agent
@@ -1432,6 +1435,7 @@ mod tests {
                         start_claim: None,
                         terminal_id: None,
                         failed_terminal_id: None,
+                        conversation_kept: false,
                         id: (*id).to_owned(),
                         engine_label: None,
                         terminal_title: None,

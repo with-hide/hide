@@ -824,6 +824,7 @@ pub(crate) fn pane(id: &str, cwd: &str) -> PaneSnapshot {
         start_claim: None,
         terminal_id: None,
         failed_terminal_id: None,
+        conversation_kept: false,
         id: id.to_owned(),
         engine_label: None,
         terminal_title: None,

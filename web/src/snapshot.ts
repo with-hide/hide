@@ -954,6 +954,8 @@ export type PaneRow = {
   device_pane_id: string;
   terminal_id?: string | null;
   failed_terminal_id?: string;
+  /** With `failed_terminal_id`: the shell ended with a conversation still to resume, which Retry resumes. */
+  conversation_kept?: boolean;
   ports?: number[];
   servers?: { host: string; port: number }[];
   id: string;

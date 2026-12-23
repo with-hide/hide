@@ -624,6 +624,7 @@ mod tests {
                         start_claim: None,
                         terminal_id: None,
                         failed_terminal_id: None,
+                        conversation_kept: false,
                         id: (*pane_id).to_owned(),
                         engine_label: None,
                         terminal_title: None,
