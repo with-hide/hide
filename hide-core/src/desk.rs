@@ -3378,7 +3378,7 @@ mod tests {
             automations: Vec::new(),
             files: Vec::new(),
             automation_drafts: Vec::new(),
-            automation_threads: Vec::new(),
+            told_threads: Vec::new(),
             changed_automations: Vec::new(),
             bot: None,
         }
@@ -3637,7 +3637,7 @@ mod tests {
             automations: Vec::new(),
             files: Vec::new(),
             automation_drafts: Vec::new(),
-            automation_threads: Vec::new(),
+            told_threads: Vec::new(),
             changed_automations: Vec::new(),
             bot: None,
         });
@@ -3681,7 +3681,7 @@ mod tests {
             automations: Vec::new(),
             files: Vec::new(),
             automation_drafts: Vec::new(),
-            automation_threads: Vec::new(),
+            told_threads: Vec::new(),
             changed_automations: Vec::new(),
             bot: None,
         });
@@ -3725,7 +3725,7 @@ mod tests {
             automations: Vec::new(),
             files: Vec::new(),
             automation_drafts: Vec::new(),
-            automation_threads: Vec::new(),
+            told_threads: Vec::new(),
             changed_automations: Vec::new(),
             bot: None,
         });

@@ -11,7 +11,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
@@ -696,9 +696,33 @@ async fn static_asset(uri: Uri, State(state): State<AppState>) -> Response {
     ui_asset(state.ui_dir.as_deref(), uri.path()).await
 }
 
-/// The web shell's file at `path`: embedded in a release build, read from
-/// the confined `ui_dir` in a debug build, and the fallback page at `/`.
+/// What the shell's page may load and run. The page drives every pane, so
+/// text that reached it as markup must run nothing: only the shell's own
+/// files are script, and nothing may frame it. Each looser source is one the
+/// shell uses: `wasm-unsafe-eval` for the PDF worker, inline style for the
+/// editor, the terminal and drawn diagrams, `data:` and `blob:` pictures for
+/// file and thread views, `https:` for the pictures a Markdown file names,
+/// and `blob:` media for the file view.
+const SHELL_PAGE_POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; media-src blob:; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// The web shell's file at `path`, with what the browser holds that page to.
 pub(crate) async fn ui_asset(ui_dir: Option<&Path>, path: &str) -> Response {
+    let mut response = ui_file(ui_dir, path).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(SHELL_PAGE_POLICY),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
+/// The file itself: embedded in a release build, read from the confined
+/// `ui_dir` in a debug build, and the fallback page at `/`.
+async fn ui_file(ui_dir: Option<&Path>, path: &str) -> Response {
     if has_embedded_ui() {
         return match embedded_file(path) {
             Some((name, bytes)) => Response::builder()
@@ -7705,6 +7729,39 @@ mod tests {
         let mut window = page_query();
         scope_page_query(&mut window, true, true);
         assert_eq!(window, page_query());
+    }
+
+    /// The page and each of its files, the fallback page included: only the
+    /// shell's own files are script, nothing evaluates text or frames the
+    /// page, and a file is only what its type says.
+    #[tokio::test]
+    async fn every_file_of_the_shells_page_carries_its_policy() {
+        let built = tempfile::tempdir().unwrap();
+        std::fs::create_dir(built.path().join("assets")).unwrap();
+        std::fs::write(built.path().join("index.html"), "<!doctype html>").unwrap();
+        std::fs::write(built.path().join("assets/pdf.worker.mjs"), "0").unwrap();
+        for (folder, path) in [
+            (Some(built.path()), "/"),
+            (Some(built.path()), "/assets/pdf.worker.mjs"),
+            (None, "/"),
+        ] {
+            let answer = super::ui_asset(folder, path).await;
+            assert_eq!(answer.status(), 200, "{path}");
+            let header = |name: &str| answer.headers()[name].to_str().unwrap().to_owned();
+            assert_eq!(header("x-content-type-options"), "nosniff", "{path}");
+            let policy = header("content-security-policy");
+            let sources = |directive: &str| {
+                policy
+                    .split("; ")
+                    .find_map(|part| part.strip_prefix(directive)?.strip_prefix(' '))
+                    .unwrap_or_else(|| panic!("{path}: no {directive}"))
+            };
+            assert_eq!(sources("script-src"), "'self' 'wasm-unsafe-eval'");
+            assert_eq!(sources("connect-src"), "'self'");
+            for refused in ["default-src", "base-uri", "form-action", "frame-ancestors"] {
+                assert_eq!(sources(refused), "'none'", "{refused}");
+            }
+        }
     }
 
     /// Desk is judged at the command boundary as a bot of the whole Hide is:

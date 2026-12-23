@@ -5,8 +5,10 @@
 //! thread of its own then waits for the node to say which holders it found
 //! ([`PaneHolders::recovered`]): a pane whose holder runs is taken as it is,
 //! the same pane and the same process; a saved pane whose program exited or
-//! that a node ended closes, as a pane whose program exits closes; a saved
-//! pane whose holder ended under it (a reboot) or never ran gets a new shell
+//! that a node ended closes, as a pane whose program exits closes, except one
+//! whose program exited under an agent the save still names, which nobody
+//! could have left with no daemon to type through; that pane, and a saved
+//! pane whose program or holder ended under it (a reboot) or never ran, gets a new shell
 //! under its own id in its saved folder, or in the home folder with a line
 //! saying why when that folder is gone; a holder the saved session does not place (the daemon died before
 //! it saved, or the save could not be read) is gathered into a new tab of
@@ -75,7 +77,7 @@ use hide_node_link::protocol::Call;
 use super::agents::{self, PaneAgent};
 use super::shell_line;
 use super::starts::STARTS_AT_ONCE;
-use super::store::{self, Read};
+use super::store;
 use super::topology::{Pane, Restored, Topology, refused};
 use super::{EngineError, Env, OwnEngine, holder_error};
 use crate::agent_start::{ShellStart, StartError};
@@ -177,20 +179,16 @@ fn sleep_restore_retry(delay: Duration) {
 /// are gathered in.
 const GATHERED_LABEL: &str = "restored";
 
-/// The session saved at `path`, or an empty one when there is none or it
-/// cannot be read or does not hold together; a file that cannot be used is
-/// moved into `backups` and the reason logged, never deleted (D-6).
-pub(super) fn read(path: &Path, backups: &Path) -> Topology {
-    match store::read(path, backups) {
-        Read::Missing | Read::Unreadable => Topology::default(),
-        Read::Saved(saved) => match Topology::from_saved(saved) {
-            Ok(topology) => topology,
-            Err(why) => {
-                store::set_aside_unusable(path, backups, &why);
-                Topology::default()
-            }
-        },
-    }
+/// The session saved at `path`, or an empty one when there is none or what
+/// it holds cannot be used; such a file is moved into `backups` and the
+/// reason logged, never deleted (D-6). Refused while the file stays in its
+/// place ([`store::read`]).
+pub(super) fn read(path: &Path, backups: &Path) -> Result<Topology, String> {
+    let Some(saved) = store::read(path, backups)? else {
+        return Ok(Topology::default());
+    };
+    Topology::from_saved(saved)
+        .or_else(|why| store::set_aside_unusable(path, backups, &why).map(|()| Topology::default()))
 }
 
 /// Starts the restore of the panes `saved` names on a thread of its own.
@@ -443,6 +441,7 @@ impl OwnEngine<'_> {
                     "message": error.to_string(),
                     "discarded_rules": discarded_rules,
                 }));
+                self.topology().restore_placed();
                 self.mark_unrestored(
                     saved,
                     &format!("the node did not say which panes still run: {error}"),
@@ -462,7 +461,7 @@ impl OwnEngine<'_> {
     fn adopt(&self, saved: &BTreeSet<String>, recovery: &HolderRecovery) -> Vec<Resume> {
         let present: BTreeSet<&str> = recovery.present.iter().map(String::as_str).collect();
         let home = self.home().ok();
-        let (finished, restarts, orphans, adopted_agents, uncarried) = {
+        let (finished, cut, restarts, orphans, adopted_agents, uncarried) = {
             let mut topology = self.topology();
             topology.count_past(
                 recovery
@@ -474,10 +473,20 @@ impl OwnEngine<'_> {
             );
             // A saved pane whose program exited, or that a node ended, while
             // no daemon ran is finished: it closes, its tab and workspace
-            // with it when it was their last, and no new shell takes it.
+            // with it when it was their last, and no new shell takes it. One
+            // that exited under its saved agent is not: whatever ended its
+            // shell cut the conversation (with-hide/hide#3901), so it starts
+            // again and resumes it as after a reboot.
+            let cut: BTreeSet<&str> = recovery
+                .exited
+                .iter()
+                .map(|record| record.pane.as_str())
+                .filter(|id| topology.pane(id).is_ok_and(|pane| pane.agent.is_some()))
+                .collect();
             let finished: Vec<String> = recovery
                 .closed
                 .iter()
+                .filter(|id| !cut.contains(id.as_str()))
                 .filter(|id| saved.contains(*id) && topology.remove_pane(id).is_ok())
                 .cloned()
                 .collect();
@@ -557,6 +566,7 @@ impl OwnEngine<'_> {
                         previous: recovery
                             .recoverable
                             .iter()
+                            .chain(&recovery.exited)
                             .find(|record| record.pane == id)
                             .map(|record| record.incarnation),
                         pane: id,
@@ -574,7 +584,7 @@ impl OwnEngine<'_> {
                 .filter(|id| !placed.contains(*id))
                 .cloned()
                 .collect();
-            (finished, restarts, orphans, adopted_agents, uncarried)
+            (finished, cut, restarts, orphans, adopted_agents, uncarried)
         };
         // Their records end with them, so no later restore starts them.
         let _ = self.end_panes(&uncarried);
@@ -591,18 +601,16 @@ impl OwnEngine<'_> {
                     let pane = topology.pane_mut(&id).ok()?;
                     let agent = pane.agent.take();
                     pane.restored = agent.clone().map(Restored::Resume);
+                    // Its holder runs, so no start replaces a record.
                     Some(Restart {
                         cwd: pane.cwd.clone(),
                         agent,
-                        previous: recovery
-                            .recoverable
-                            .iter()
-                            .find(|record| record.pane == id)
-                            .map(|record| record.incarnation),
+                        previous: None,
                         pane: id,
                     })
                 })
                 .collect();
+            topology.restore_placed();
             // The conversations the adopted panes' agents still hold.
             let running: BTreeSet<(String, String)> = topology
                 .panes()
@@ -611,6 +619,8 @@ impl OwnEngine<'_> {
                 .collect();
             (idle, running)
         };
+        // Facts that waited for the restore are laid now, not after its starts.
+        self.changed();
         let both: Vec<Restart> = restarts.iter().chain(&idle).cloned().collect();
         let plans = self.plan_restarts(&both, running);
         let Restarted {
@@ -701,6 +711,7 @@ impl OwnEngine<'_> {
             "kind": "engine.restored",
             "adopted": present.len().saturating_sub(orphans.len()),
             "closed": finished,
+            "cut": cut,
             "uncarried": uncarried,
             "started": restarts.len(),
             "idle": idle.len(),
@@ -713,9 +724,9 @@ impl OwnEngine<'_> {
     }
 
     /// Whether the pane's shell is its terminal's foreground, so no program
-    /// it started runs there. A system that does not say (Windows has no
-    /// foreground group) or a holder that does not answer is not read as
-    /// one, so nothing is typed over a program that may run.
+    /// it started runs there. A terminal whose foreground cannot be read or
+    /// a holder that does not answer is not read as one, so nothing is typed
+    /// over a program that may run.
     fn at_its_prompt(&self, pane: &str) -> bool {
         match self
             .shared
@@ -1015,6 +1026,16 @@ impl OwnEngine<'_> {
                 };
                 if engine.check().is_err() {
                     return;
+                }
+                // Its shell ended meanwhile: the pane keeps its agent for a
+                // Retry or the next restore, and nothing takes the line.
+                if resume.new_tab.is_none()
+                    && engine
+                        .topology()
+                        .pane(&resume.pane)
+                        .is_ok_and(|pane| pane.failed.is_some())
+                {
+                    continue;
                 }
                 let needs_codex = {
                     let catalog = engine.shared.definitions.get();
@@ -1688,7 +1709,7 @@ fn record_not_resumed(topology: &mut Topology, restarts: &[Restart], left: &[(St
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
@@ -1968,7 +1989,11 @@ mod tests {
         }
     }
 
-    fn write_saved_session(engine_dir: &Path, cwd: &str, panes: &[(&str, Option<(&str, &str)>)]) {
+    pub(in crate::engine::own) fn write_saved_session(
+        engine_dir: &Path,
+        cwd: &str,
+        panes: &[(&str, Option<(&str, &str)>)],
+    ) {
         std::fs::create_dir_all(engine_dir).unwrap();
         let tabs: Vec<serde_json::Value> = panes
             .iter()
