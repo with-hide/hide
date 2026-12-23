@@ -75,6 +75,32 @@ The node's diagnostic sink is the test process's own, installed once: it passes 
 The tests link hide-vt, so they run in the `vt` lane, whose Zig inputs and caches are ready there, with the workspace dependency set restored, Node 22 and the xterm installed, and on Windows with `HIDE_HOLDER_CONPTY` naming the pinned ConPTY runtime the lane fetches with `scripts/fetch-conpty.py`; the `rust` lane, which tests the workspace on Linux, installs the xterm too, and the resident start and the session end themselves are `hide-platform` contracts, which run in the `os contract` lane without Zig.
 Run them locally with `bash scripts/verify-web.sh install holder` once and then `bash scripts/verify-cargo.sh nextest -p hide-holder -p hide-holder-protocol`; on Windows set `HIDE_HOLDER_CONPTY` to the folder `python scripts/fetch-conpty.py` prints first.
 
+## A bot's room
+
+`hide-holder/tests/it/rooms.rs` works a bot's room ([ADR 0073](../adr/0073-bot-room.md)) as `hided` will: it starts, finds, takes over and ends real rooms of the built holder through `hide_kit::panes::rooms`, on every system, in the same lanes as the rest of that binary.
+The agent in them is the test binary in the `agent` role, which does what each line of its input says: count, talk until told, write a line of a length, start a child that ignores its signals, exit.
+A test's connection fails on any line whose number does not follow the one before, so a gap or a repeat fails whichever test meets it.
+
+It checks what `hided` observes:
+
+- both sides in one count across connections, a turn said again from its start or from a number, and lines `hided` took gone from the file, which is then empty;
+- a `hided` killed outright (a process of its own, `room_client`, that writes down each line it took in) while the agent talks, and a second one that hears the rest once and in order, and the whole turn when it asks for it;
+- a later connection taking over, and the earlier told and not heard;
+- the cap with nobody there (the agent has not finished when the room says `room.full`, and the next connection hears the turn whole) and with a connection that keeps up (it hears a turn many times the cap, and a later one reads in the numbers that the start is gone);
+- a line of 8 MiB both ways, and a longer one ending the agent;
+- an agent that exits with nobody there, heard to its end with its exit code by two connections in turn;
+- the tree gone, with a member that ignores its signals and starts more, after an ask to end, the agent's exit, and the room killed outright;
+- the quiet end and its reason in the record, a room that lost its lines, a starter that is gone, and a start that fails;
+- a room and a pane in one state folder that neither count, list, recover nor end each other, and refuse each other's opening.
+
+`node.rs::a_node_works_a_holder_of_the_oldest_version_it_supports` runs with a room beside that holder, which the node must adopt as before.
+
+Debug builds of the holder read two variables for these tests, which no release build does and no program gets: `HIDE_HOLDER_TEST_ROOM_LINES_CAP`, the bytes of lines kept, and `HIDE_HOLDER_TEST_ROOM_QUIET_MS`, how long the quiet lasts.
+What a day of quiet counts is a unit test on the count itself (`room.rs`), since a pause long enough to prove it in real time would only prove the pause.
+The wire's version 1 is held byte for byte in `hide-holder-protocol/src/room.rs`, and the kit's judgment of a record (gone, of an earlier boot, its program still running, ending already, cut off, of another format, a start under way) in `hide-kit/src/panes/rooms.rs`.
+
+`measure_a_line_through_a_room_beside_a_plain_pipe` is ignored and prints how much later a line reaches its reader through a room than through the plain pipe an agent under `hided` writes to, and what a round trip takes; run it alone on a quiet machine with `bash scripts/verify-cargo.sh nextest -p hide-holder --run-ignored only measure_a_line --no-capture`.
+
 ## The holder restart lane
 
 The holder restart lane (`.github/workflows/holder-restart.yml`, `scripts/holder-restart-check.py`) proves that a node can end and a new one take a pane back while a real agent CLI runs in it (PRD engine-bundle-2-pane-holder B8, D-21).

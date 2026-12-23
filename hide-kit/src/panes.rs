@@ -43,7 +43,7 @@ use hide_holder_protocol::{
     ClientMessage, CloseReason, FrameError, HolderMessage, OLDEST_HOLDER_VERSION, OpenError,
     PROTOCOL_VERSION, Size, Theme, read_holder, write_client,
 };
-use hide_platform::process::{ResidentCommand, start_resident};
+use hide_platform::process::{Resident, ResidentCommand, start_resident};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -53,6 +53,7 @@ mod ownership;
 pub use ownership::Owner;
 mod requests;
 mod reservation;
+pub mod rooms;
 #[cfg(test)]
 use hide_holder_protocol::record::RECORD_FORMAT;
 pub use requests::Request;
@@ -401,11 +402,7 @@ impl Panes {
         hide_platform::fs::private::create_dir_all(&records)
             .map_err(|error| format!("{} could not be made: {error}", records.display()))?;
         let owner = owner_of(state_dir)?;
-        let boot = match hide_platform::process::boot_id() {
-            Ok(boot) => Some(boot),
-            Err(error) if error.kind() == std::io::ErrorKind::Unsupported => None,
-            Err(error) => return Err(format!("this boot could not be named: {error}")),
-        };
+        let boot = this_boot()?;
         let panes = Self {
             home: home.to_owned(),
             state_dir: state_dir.to_owned(),
@@ -572,31 +569,13 @@ impl Panes {
     /// consent under: once for a folder, and nothing for a source that names
     /// no app.
     fn say_identity(&self, reservation: &holders::Reservation) {
-        let Some(given) = &reservation.made else {
-            return;
-        };
-        let folder = reservation
-            .dir
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        self.emit(
-            "pane_holder.identity",
-            json!({
-                "folder": folder,
-                "state": given.state(),
-                "reason": given.reason(),
-                "detail": given.detail(),
-            }),
-        );
+        if let Some(said) = identity_said(reservation) {
+            self.emit("pane_holder.identity", said);
+        }
     }
 
     fn emit(&self, event: &str, fields: serde_json::Value) {
-        let mut value = json!({ "event": event, "state_dir": self.state_dir });
-        if let (Some(target), Some(fields)) = (value.as_object_mut(), fields.as_object()) {
-            target.extend(fields.clone());
-        }
-        (self.sink)(value);
+        emit(self.sink, &self.state_dir, event, fields);
     }
 
     /// Writes `current` as its pane's record; the caller holds the records'
@@ -939,26 +918,10 @@ impl Panes {
         for (key, value) in &request.env {
             command.env(key, value);
         }
-        let (reader, writer) = match std::io::pipe() {
-            Ok(pipe) => pipe,
-            Err(error) => {
-                let reason = format!("the report pipe: {error}");
-                return self.settle_failed_start(reserved, None, reason);
-            }
+        let (resident, reader) = match start_reporting(&command, &reservation.program) {
+            Ok(started) => started,
+            Err(reason) => return self.settle_failed_start(reserved, None, reason),
         };
-        #[cfg(unix)]
-        let lent = [std::os::fd::AsFd::as_fd(&writer)];
-        #[cfg(windows)]
-        let lent = [std::os::windows::io::AsHandle::as_handle(&writer)];
-        let resident = match start_resident(&command, &lent) {
-            Ok(resident) => resident,
-            Err(error) => {
-                drop(writer);
-                let reason = format!("{} could not start: {error}", reservation.program.display());
-                return self.settle_failed_start(reserved, None, reason);
-            }
-        };
-        drop(writer);
         let spawned = stages.begun.elapsed();
         let holder = Identity::of(resident.pid);
         if resident.outer_job {
@@ -2549,6 +2512,49 @@ fn wait_gone(judge: impl Fn() -> Liveness, limit: Duration) {
     }
 }
 
+/// Sends `event` with `fields` to `sink`, naming the state folder.
+fn emit(sink: Sink, state_dir: &Path, event: &str, fields: serde_json::Value) {
+    let mut value = json!({ "event": event, "state_dir": state_dir });
+    if let (Some(target), Some(fields)) = (value.as_object_mut(), fields.as_object()) {
+        target.extend(fields.clone());
+    }
+    sink(value);
+}
+
+/// Whose name the holder of a folder `reservation` just made answers macOS's
+/// consent under, for the log; `None` for a folder found.
+fn identity_said(reservation: &holders::Reservation) -> Option<serde_json::Value> {
+    let given = reservation.made.as_ref()?;
+    let folder = reservation
+        .dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(json!({
+        "folder": folder,
+        "state": given.state(),
+        "reason": given.reason(),
+        "detail": given.detail(),
+    }))
+}
+
+/// Starts `command`, the holder `program`, as a resident child lent the pipe
+/// it reports its start on, and answers it with the end [`first_line`]
+/// reads.
+fn start_reporting(
+    command: &ResidentCommand,
+    program: &Path,
+) -> Result<(Resident, std::io::PipeReader), String> {
+    let (reader, writer) = std::io::pipe().map_err(|error| format!("the report pipe: {error}"))?;
+    #[cfg(unix)]
+    let lent = [std::os::fd::AsFd::as_fd(&writer)];
+    #[cfg(windows)]
+    let lent = [std::os::windows::io::AsHandle::as_handle(&writer)];
+    let resident = start_resident(command, &lent)
+        .map_err(|error| format!("{} could not start: {error}", program.display()))?;
+    Ok((resident, reader))
+}
+
 /// The first line `reader` gives within `limit`, without its line end.
 /// What a holder's report pipe gave within a start's bound.
 #[derive(Debug)]
@@ -2581,6 +2587,16 @@ fn first_line(reader: impl std::io::Read + Send + 'static, limit: Duration) -> R
         Err(mpsc::RecvTimeoutError::Disconnected) => Report::Unreadable(std::io::Error::other(
             "the thread reading the report ended without an answer",
         )),
+    }
+}
+
+/// This boot of the machine, as a record names the one it was made in;
+/// `None` where the system names none.
+fn this_boot() -> Result<Option<String>, String> {
+    match hide_platform::process::boot_id() {
+        Ok(boot) => Ok(Some(boot)),
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => Ok(None),
+        Err(error) => Err(format!("this boot could not be named: {error}")),
     }
 }
 

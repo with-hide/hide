@@ -259,11 +259,13 @@ impl Runtime {
     /// `다른 에이전트로 이어 가기` on a thread or the room, blocked or not
     /// (`continue_with`): the choice waits as the bar's does
     /// (`desk_switch_choose`), and an empty send goes on with the message
-    /// that waits, once by its intent (W6).
+    /// that waits, once by its intent (W6), or, on a thread stopped at its
+    /// agent's limit, with the message that turn was cut in.
     pub(super) fn desk_continue_thread(
         &mut self,
         send: &DeskThreadSend,
         agent: AdapterId,
+        surface: Option<crate::product_analytics::ActiveSurface>,
     ) -> Result<Option<DeskThreadSent>, &'static str> {
         if send
             .source
@@ -292,7 +294,10 @@ impl Runtime {
             && send.files.is_empty()
             && send.kept.is_empty()
             && send.staged == 0;
-        if resume && waiting.is_none() {
+        // Stopped at its agent's limit, the message it was cut in goes on
+        // ahead of what waits.
+        let cut = resume && line.stopped_limit().is_some();
+        if resume && waiting.is_none() && !cut {
             return Err("message_size");
         }
         if !resume {
@@ -326,6 +331,35 @@ impl Runtime {
             }
         }
         self.desk.threads.changed(thread);
+        if cut {
+            self.desk_thread_retry(thread, None, surface)
+                .map_err(|code| match code.as_str() {
+                    "desk_queued_full" => "desk_queued_full",
+                    "thread_not_found" => "thread_not_found",
+                    _ => "invalid_request",
+                })?;
+            let last = self.desk.threads.body(thread).map(|body| {
+                let sent = body
+                    .conversation
+                    .items
+                    .iter()
+                    .rev()
+                    .find_map(|item| match item {
+                        DeskItem::User { id, .. } => Some(*id),
+                        _ => None,
+                    });
+                let waits = body.queued.first().map(|message| message.id);
+                waits.or(sent).unwrap_or(body.head.item)
+            });
+            if let Some(line) = self.desk.threads.line_mut(thread) {
+                line.continued = send.intent.clone().zip(last);
+                self.desk.threads.line_changed(thread);
+            }
+            return Ok(Some(DeskThreadSent {
+                thread,
+                item: last.filter(|_| send.source.is_some()),
+            }));
+        }
         if resume {
             self.desk_changed();
             return Ok(Some(DeskThreadSent {

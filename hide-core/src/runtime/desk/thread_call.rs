@@ -317,7 +317,7 @@ impl Runtime {
             // `다시 시도` on a thread that stopped (`확인할 것`).
             DeskThreadCall::Retry(retry) => {
                 self.note_operator_active(surface);
-                let thread = self.desk_thread_retry(retry.thread, retry.since, surface)?;
+                let thread = self.desk_thread_retry(retry.thread, retry.since, Some(surface))?;
                 Ok((json!({ "thread": thread }), true, Vec::new()))
             }
             // A phone's answer to an approval card (PRD bot-other-device 6).
@@ -538,7 +538,7 @@ impl Runtime {
             return Err("attachments");
         }
         if let Some(agent) = send.continue_with
-            && let Some(sent) = self.desk_continue_thread(&send, agent)?
+            && let Some(sent) = self.desk_continue_thread(&send, agent, surface)?
         {
             return Ok(sent);
         }

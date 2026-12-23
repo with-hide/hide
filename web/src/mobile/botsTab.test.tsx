@@ -2606,6 +2606,26 @@ const CHECKS: NonNullable<PhoneBot["checks"]> = [
   { id: "desk:14:9", thread: 14, title: "Nightly run", since_unix_ms: NOW - 20_000, folds: true, what: { kind: "stopped" } },
 ];
 
+it("offers another agent for a thread its agent's limit stopped, and draws the limit in the thread", async () => {
+  const { q, serve, click, unmount } = await connect();
+  try {
+    const limit = { agent: "claude" as const, rolling_hours: 24 };
+    const checks: typeof CHECKS = [{ id: "desk:12:9", thread: 12, title: "Nightly run", since_unix_ms: 9, folds: true, what: { kind: "stopped", limit } }];
+    await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks })], asks: [], agents: DESK_AGENTS } as ServerFrame);
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    expect(q("[data-desk-check-question]")?.textContent).toBe("Claude Code has no usage left · it comes back bit by bit over 24 hours");
+    const trigger = q("[data-desk-check] [data-desk-talk-continue]")!;
+    await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    // The menu stands outside the page's own container.
+    await act(async () => document.body.querySelector<HTMLElement>("[data-desk-talk-continue-with='codex']")!.click());
+    const calls = FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_thread").map((message) => message.call);
+    expect(calls.at(-1)).toEqual({ send: { thread: 12, text: "", intent: "limit:9:codex", continue_with: "codex" } });
+  } finally {
+    await unmount();
+  }
+});
+
 it("stands what waits over a bot's main box, answers its thread by the card, and keeps the fold on this phone", async () => {
   const { q, serve, click, type, unmount } = await connect();
   try {

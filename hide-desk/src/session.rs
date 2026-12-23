@@ -549,6 +549,8 @@ pub struct Answered {
     /// The reply's last words, held as an escape string that never ended
     /// (`Escapes::finish`): its owner adds them to the reply.
     pub rest: Option<String>,
+    /// The agent wrote a word to the person.
+    pub wrote: bool,
 }
 
 /// The turn an owner follows on a session: which one runs, what its reply
@@ -582,6 +584,8 @@ pub struct TurnReader {
     mark: Option<FailedTurnMark>,
     /// The running turn met the mark: the text written since.
     failed: Option<String>,
+    /// The running turn's reply has a word in it.
+    wrote: bool,
     /// What the turn's text has of a terminal's escape sequences is left
     /// out of its reply and its failure words.
     escapes: Escapes,
@@ -673,6 +677,7 @@ impl TurnReader {
         self.calls.clear();
         self.reply = ReplyBlocks::default();
         self.failed = None;
+        self.wrote = false;
         self.escapes = Escapes::default();
     }
 
@@ -727,7 +732,9 @@ impl TurnReader {
             keep_failure(words, text);
             return None;
         }
-        Some((tag, self.reply.piece(update)?))
+        let text = self.reply.piece(update)?;
+        self.wrote |= !text.trim().is_empty();
+        Some((tag, text))
     }
 
     /// The turn `tag` answered, when it was the running one; it runs no
@@ -748,7 +755,12 @@ impl TurnReader {
             None => (!rest.is_empty()).then_some(rest),
         };
         self.calls.clear();
-        Some(Answered { failed, rest })
+        let wrote = self.wrote || rest.as_ref().is_some_and(|rest| !rest.trim().is_empty());
+        Some(Answered {
+            failed,
+            rest,
+            wrote,
+        })
     }
 }
 
@@ -788,6 +800,7 @@ mod tests {
             Err(CallError::Rejected(crate::rpc::RpcError {
                 code,
                 message: String::new(),
+                data: None,
             }))
         };
         for (answer, becomes) in [
@@ -805,6 +818,7 @@ mod tests {
                 Err(CallError::Rejected(crate::rpc::RpcError {
                     code: -32603,
                     message: "Internal error: The Claude Agent session has ended. Please start a new session.".into(),
+                    data: None,
                 })),
                 Steered::NotTaken,
             ),
@@ -926,6 +940,7 @@ mod tests {
             Some(Answered {
                 failed: None,
                 rest: None,
+                wrote: true,
             })
         );
         assert_eq!(turn.running(), None);

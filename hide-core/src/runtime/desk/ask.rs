@@ -5,10 +5,12 @@
 //! `직접 답하기` or the box: the reply goes to the agent as the thread's next
 //! message, naming the question, and the agent passes it on to its session.
 
+use std::fmt::Write as _;
+
 use serde_json::{Value, json};
 
 use crate::agent_state::tally::phone::pathless;
-use crate::desk::thread_store::{ThreadAsk, WAITING_ASKS};
+use crate::desk::thread_store::{ReplyCard, ThreadAsk, ThreadBody, WAITING_ASKS};
 use crate::links::agent_asks::ThreadQuestion;
 use crate::model::{
     DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenAsk, ScreenConfirm,
@@ -185,6 +187,13 @@ impl Runtime {
             return Err("desk_not_running".into());
         }
         let seat_thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
+        if let Some(name) = named_question(question) {
+            // The card named has its own choices and session.
+            if !choices.is_empty() || session.is_some() || screen.is_some() {
+                return Err("invalid_request".into());
+            }
+            return self.desk_ask_stands_for(seat_thread, name, named);
+        }
         let (thread, asker) = self.desk_ask_place(seat_thread, named, screen.is_some())?;
         if self.desk.threads.retry_full_history(thread) {
             return Err("desk_ask_unsaved".into());
@@ -212,7 +221,20 @@ impl Runtime {
             by: asker,
             ..AskOf::default()
         };
-        let (id, written) = self.desk_place_ask(thread, question, choices, session, screen, of)?;
+        // A card put up while telling one thread's result asks what it asks;
+        // one about a session, or for the screen, asks what no result does.
+        let told = self.desk_told_results(thread);
+        let relays = session.is_none()
+            && screen.is_none()
+            && told.len() == 1
+            && self.desk_tells_results(thread);
+        let (id, mut written) =
+            self.desk_place_ask(thread, question, choices, session, screen, of)?;
+        if relays {
+            self.desk_relay_results(&told, id);
+            written = self.desk.threads.changed_written(thread);
+            self.desk_changed();
+        }
         self.desk_talk_asked(grant, thread);
         // A hidden seat's thread is the calling device's, by its number there.
         let there = self
@@ -222,6 +244,123 @@ impl Runtime {
             .and_then(|line| line.asked.as_ref())
             .map_or(thread, |asked| asked.thread);
         Ok((json!({"thread": there, "item": id}), written))
+    }
+
+    /// Whether conversation `room`'s turn only tells its threads' results, so
+    /// a card it puts up is about them: a message of the operator's that it
+    /// answers too may be what the card is about.
+    fn desk_tells_results(&self, room: u64) -> bool {
+        self.desk
+            .seats
+            .of(room)
+            .and_then(|seat| self.desk.seats.get(seat)?.turn.as_ref())
+            .is_some_and(|turn| {
+                turn.thread == room && turn.message.is_none() && turn.delivered.is_empty()
+            })
+    }
+
+    /// The threads' results the turn of conversation `room` was handed, each
+    /// thread with the reply that is its result.
+    fn desk_told_results(&self, room: u64) -> Vec<(u64, u64)> {
+        let turn = self
+            .desk
+            .seats
+            .of(room)
+            .and_then(|seat| self.desk.seats.get(seat)?.turn.as_ref())
+            .filter(|turn| turn.thread == room);
+        let Some((turn, body)) = turn.zip(self.desk.threads.body(room)) else {
+            return Vec::new();
+        };
+        let results = body.conversation.results.iter();
+        results
+            .filter(|receipt| !receipt.call && turn.read.results.contains(&receipt.item))
+            .map(|receipt| (receipt.thread, receipt.reply))
+            .collect()
+    }
+
+    /// The bot says that its question `name`, which waits already, asks what
+    /// the result of thread `of` asks, one it was told now or before, or with
+    /// no thread the only one this turn tells. No second card stands, and the
+    /// answer is for both, so one this bot put up in thread `of` itself gives
+    /// its place to it.
+    fn desk_ask_stands_for(
+        &mut self,
+        room: u64,
+        (named, item): (u64, u64),
+        of: Option<u64>,
+    ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
+        let line = self.desk.threads.line(room).ok_or("desk_not_running")?;
+        if named != room || !line.is_conversation() {
+            return Err("invalid_request".into());
+        }
+        if !line.open_asks().any(|ask| ask.item == item) {
+            return Err("desk_ask_not_waiting".into());
+        }
+        let bot = self.desk.bots.owner(line.seat_bot()).to_owned();
+        let told: Vec<(u64, u64)> = match of {
+            None => self.desk_told_results(room),
+            Some(of) => self
+                .desk
+                .threads
+                .body(room)
+                .into_iter()
+                .flat_map(|body| &body.conversation.results)
+                .filter(|receipt| receipt.thread == of && !receipt.call && receipt.attempted)
+                .map(|receipt| (of, receipt.reply))
+                .max()
+                .into_iter()
+                .collect(),
+        };
+        if told.len() != 1 {
+            return Err("invalid_request".into());
+        }
+        if let Some((line, body)) = self.desk.threads.parts_mut(told[0].0)
+            && let Some(put) = line.ask.as_ref()
+            && put.by.as_ref() == Some(&bot)
+            // One about a session or for the screen asks what no result does.
+            && put.session.is_none()
+            && put.screen.is_none()
+            && let item = put.item
+            && let Some(put) = line.drop_ask(item)
+        {
+            mark_replaced(body, put.item);
+            self.desk_away_ask_left(told[0].0, &put, None);
+        }
+        self.desk_relay_results(&told, item);
+        let written = self.desk.threads.changed_written(room);
+        self.desk_changed();
+        Ok((json!({"thread": room, "item": item}), written))
+    }
+
+    /// Card `card` of the main conversation asks what the `told` results ask,
+    /// so each of those replies asks nothing by itself
+    /// ([`ThreadLine::relayed`]): one asking, one line.
+    ///
+    /// [`ThreadLine::relayed`]: crate::desk::thread_store::ThreadLine::relayed
+    fn desk_relay_results(&mut self, told: &[(u64, u64)], card: u64) {
+        for &(thread, reply) in told {
+            if let Some(line) = self.desk.threads.line_mut(thread) {
+                line.relayed = Some(ReplyCard { reply, card });
+                self.desk.threads.line_changed(thread);
+            }
+        }
+    }
+
+    /// The threads whose results card `card` of conversation `room` asks for.
+    pub(super) fn desk_relayed_by(&self, room: u64, card: u64) -> Vec<u64> {
+        let bot = self
+            .desk
+            .threads
+            .line(room)
+            .filter(|line| line.is_conversation())
+            .map(|line| self.desk.bots.owner(line.bot.as_deref()));
+        self.desk
+            .threads
+            .listed()
+            .filter(|line| line.relayed.is_some_and(|relayed| relayed.card == card))
+            .filter(|line| Some(self.desk.bots.owner(line.bot.as_deref())) == bot)
+            .map(|line| line.number)
+            .collect()
     }
 
     /// Thread `thread`'s question card, placed: it waits on the thread's
@@ -273,14 +412,8 @@ impl Runtime {
         // A screen question the new one takes the place of is answered no
         // (the agent asks something else first), so its step never runs.
         let replaced_screen = waiting.as_ref().and_then(|waiting| waiting.screen.clone());
-        if let Some(waiting) = &waiting
-            && let Some(DeskItem::Ask { replaced, .. }) = body
-                .conversation
-                .items
-                .iter_mut()
-                .find(|item| item.id() == waiting.item)
-        {
-            *replaced = true;
+        if let Some(waiting) = &waiting {
+            mark_replaced(body, waiting.item);
         }
         let id = body.conversation.next_id();
         let card = DeskItem::Ask {
@@ -339,6 +472,7 @@ impl Runtime {
         surface: Option<crate::product_analytics::ActiveSurface>,
         author: crate::model::DeskThreadOpener,
     ) -> Option<String> {
+        let relayed = self.desk_relayed_by(thread, item);
         let (line, body) = self.desk.threads.parts_mut(thread)?;
         // Written with the answer, before the index lets the question go.
         let ask = line.take_ask(body, item)?;
@@ -434,11 +568,39 @@ impl Runtime {
             }
             _ => "The operator".to_owned(),
         };
-        Some(format!(
+        let mut words = format!(
             "{who} answered your question{about}: \"{}\"\nTheir answer:\n{text}",
             ask.line()
-        ))
+        );
+        // The threads it was asked for got no answer of their own.
+        if !relayed.is_empty() {
+            let threads: Vec<String> = relayed.iter().map(|one| format!("#{one}")).collect();
+            let _ = write!(
+                words,
+                "\n\n(You asked it for the result of thread {}. When work there goes on with this \
+                 answer, send it there: `hide letter send hide:thread:<n> --kind request`.)",
+                threads.join(", ")
+            );
+        }
+        Some(words)
     }
+}
+
+/// Card `item` says that another took its place.
+fn mark_replaced(body: &mut ThreadBody, item: u64) {
+    let mut items = body.conversation.items.iter_mut();
+    if let Some(DeskItem::Ask { replaced, .. }) = items.find(|card| card.id() == item) {
+        *replaced = true;
+    }
+}
+
+/// `question` as the name of a question that waits, `#<thread>:<item>`, with
+/// the message it was listed with after it or not.
+fn named_question(question: &str) -> Option<(u64, u64)> {
+    let mut parts = question.strip_prefix('#')?.split(':').map(str::parse);
+    let name = (parts.next()?.ok()?, parts.next()?.ok()?);
+    let said: Option<Result<u64, _>> = parts.next();
+    (said.is_none_or(|said| said.is_ok()) && parts.next().is_none()).then_some(name)
 }
 
 /// Whose question a card is, when it is not the thread's own agent's.
@@ -1259,6 +1421,24 @@ mod tests {
     /// B18: the thread holds one question, the one its agent needs now: a
     /// new one takes the place of one still waiting, whose card waits no
     /// more, and the answer then answers the new one.
+    /// Only the whole name of a question is one: words that start with a
+    /// pull request's number are a question.
+    #[test]
+    fn a_question_is_named_by_its_name_alone() {
+        assert_eq!(super::named_question("#1:5"), Some((1, 5)));
+        assert_eq!(super::named_question("#1:5:12"), Some((1, 5)));
+        for words in [
+            "#4398: merge it?",
+            "#1:5 merge it?",
+            "#1",
+            "1:5",
+            "#1:5:",
+            "#1:5:2:3",
+        ] {
+            assert_eq!(super::named_question(words), None, "{words}");
+        }
+    }
+
     #[test]
     fn a_new_question_takes_the_place_of_one_still_waiting() {
         let root = tempfile::tempdir().unwrap();
@@ -1554,6 +1734,7 @@ mod tests {
                 agent: None,
                 detail: None,
                 bot: None,
+                limit: None,
             });
         }
         assert_eq!(card_of(&bot.items(), QUESTION), card, "the card stayed");

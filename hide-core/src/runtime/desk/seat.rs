@@ -34,6 +34,7 @@ use hide_desk::rpc::{CallError, Incoming, Sink};
 use hide_desk::session::{self, Choices, OpenError, Update};
 use serde_json::{Value, json};
 
+use super::limit;
 use super::worker::{OpenSessions, Report, Reporter, launch_for};
 use crate::desk::{DeskCredential, DeskPlatform};
 use crate::labels::worker::SightedMemoryReceipt;
@@ -668,11 +669,17 @@ pub(super) struct TurnEnd {
 
 pub(super) enum TurnOutcome {
     Done,
+    /// The agent ended it as done without a word to the person. Whether that
+    /// leaves a message unanswered is the runtime's to say.
+    Silent,
     Cancelled,
     /// The turn failed, with the agent's own one-line reason when it gave
     /// one (a provider's refusal, a model it cannot reach), which the
     /// operator can act on; the rest is in the diagnostic log.
     Failed(Option<String>),
+    /// The turn failed because the agent's account has no usage left, with
+    /// the agent's own words of it.
+    Limited(Option<String>, limit::Limit),
     /// The process ended under it.
     Ended,
 }
@@ -690,11 +697,43 @@ fn reason(error: &CallError) -> Option<String> {
     first_line(&rejected.message)
 }
 
-/// The first line of the agent's own words with any text in it, cut to
-/// [`MAX_REASON_CHARS`].
+/// How a turn `adapter` answered with `error` ended: past its account's
+/// limit when the refusal says so, with the agent's own words of it, else as
+/// a failure. `opens` is when the account opens, where the agent told that
+/// apart from the refusal.
+fn failure(adapter: AdapterId, error: &CallError, opens: Option<u64>) -> TurnOutcome {
+    let now_ms = crate::links::now_ms();
+    let CallError::Rejected(rejected) = error else {
+        return TurnOutcome::Failed(None);
+    };
+    let zone = jiff::tz::TimeZone::system();
+    let Some(refused) = limit::refused(adapter, rejected, now_ms, &zone) else {
+        return TurnOutcome::Failed(reason(error));
+    };
+    let words = limit::words(rejected)
+        .and_then(first_line)
+        .or_else(|| reason(error));
+    let opens_at_unix_ms = refused
+        .opens_at_unix_ms
+        .or(opens.filter(|opens| *opens > now_ms));
+    TurnOutcome::Limited(
+        words,
+        limit::Limit {
+            opens_at_unix_ms,
+            ..refused
+        },
+    )
+}
+
+/// The first line of the agent's own words with any text in it, at most
+/// [`MAX_REASON_CHARS`], ending with `…` when cut.
 fn first_line(words: &str) -> Option<String> {
     let line = words.lines().map(str::trim).find(|line| !line.is_empty())?;
-    Some(line.chars().take(MAX_REASON_CHARS).collect())
+    if line.chars().count() <= MAX_REASON_CHARS {
+        return Some(line.to_owned());
+    }
+    let kept: String = line.chars().take(MAX_REASON_CHARS - 1).collect();
+    Some(format!("{}…", kept.trim_end()))
 }
 
 /// The work of each kind a thread's row names at most; the rest it counts
@@ -806,6 +845,9 @@ struct Running {
     /// tells its context in a prompt's answer
     /// ([`AdapterId::context_in_reply`]).
     windows: Option<context::Windows>,
+    /// When the account it runs on opens again, as its adapter told it
+    /// ahead of the refusal ([`limit::told_opens`]).
+    opens_at_unix_ms: Option<u64>,
     /// The running turn, its reply and its tool calls; it owns only what
     /// arrived after its prompt went out, so a `session/load`'s replay still
     /// waiting in the channel is no turn's.
@@ -1317,6 +1359,7 @@ impl SeatWorker {
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
                 windows: adapter.context_in_reply().then_some(opened.windows),
+                opens_at_unix_ms: None,
                 // What arrived before the session opened, a load's replay,
                 // begins no turn of the agent's own.
                 turn: session::TurnReader::new(opened.prelude, adapter.failed_turn_mark())
@@ -1414,6 +1457,9 @@ impl SeatWorker {
                 // The agent writing puts the call it spoke of behind it.
                 let cleared = text.as_ref().is_some_and(|(tag, _)| running.wrote(*tag));
                 let adapter = running.adapter;
+                if let Some(opens) = limit::told_opens(&params) {
+                    running.opens_at_unix_ms = Some(opens);
+                }
                 let (grant, thread) = (running.grant, running.thread);
                 match update {
                     Update::Tool { id, call } => {
@@ -1514,6 +1560,7 @@ impl SeatWorker {
                     return;
                 };
                 let adapter = running.adapter;
+                let opens = running.opens_at_unix_ms;
                 let usage = running
                     .windows
                     .as_ref()
@@ -1530,6 +1577,7 @@ impl SeatWorker {
                 let failed = answered
                     .as_ref()
                     .and_then(|answered| answered.failed.clone());
+                let wrote = answered.as_ref().is_some_and(|answered| answered.wrote);
                 if let Some(answered) = answered {
                     // The reply's last words, an escape string that never
                     // ended, come before the turn closes.
@@ -1564,7 +1612,8 @@ impl SeatWorker {
                             }));
                             TurnOutcome::Failed(None)
                         }
-                        _ => TurnOutcome::Done,
+                        _ if wrote => TurnOutcome::Done,
+                        _ => TurnOutcome::Silent,
                     },
                     Err(error)
                         if current
@@ -1579,7 +1628,7 @@ impl SeatWorker {
                     }
                     Err(error) => {
                         self.turn_failed(adapter, &error);
-                        TurnOutcome::Failed(reason(&error))
+                        failure(adapter, &error, opens)
                     }
                 };
                 if current {
@@ -1588,7 +1637,7 @@ impl SeatWorker {
                     // a turn that did not end done leaves it owed for the
                     // next ordinary message on this process, as the core
                     // keeps the thread's instructions untold (ADR 0032).
-                    if matches!(outcome, TurnOutcome::Done)
+                    if matches!(outcome, TurnOutcome::Done | TurnOutcome::Silent)
                         && let Some(running) = &mut self.running
                     {
                         running.guide.told();
@@ -2161,6 +2210,7 @@ pub(super) mod tests {
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
                 windows: adapter.context_in_reply().then(Default::default),
+                opens_at_unix_ms: None,
                 turn,
                 unprompted_logged: false,
                 guide: hide_desk::Guide::resumed(),
@@ -2820,6 +2870,46 @@ pub(super) mod tests {
         worker.end_process();
     }
 
+    /// pi-acp 0.0.34 answers a turn its provider refused (a 401 for the key,
+    /// 2026-12-23) as `end_turn` with nothing but its own status around it:
+    /// the message is not answered, and the thread says so.
+    #[test]
+    fn a_turn_a_connector_ended_without_a_word_did_not_finish() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::PI);
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::PI, tag);
+        for (number, running) in [(100, true), (101, false)] {
+            let update = json!({"sessionUpdate": "session_info_update",
+                "_meta": {"piAcp": {"queueDepth": 0, "running": running}}});
+            worker.incoming(
+                number,
+                Incoming::Notification {
+                    method: "session/update".into(),
+                    params: json!({"sessionId": "s1", "update": update}),
+                },
+            );
+        }
+        worker.incoming(
+            102,
+            Incoming::Reply {
+                tag,
+                result: Ok(json!({"stopReason": "end_turn"})),
+            },
+        );
+        let items = items(&runtime.lock().unwrap());
+        assert!(items.iter().any(|item| matches!(
+            item,
+            DeskItem::Notice {
+                notice: DeskNotice::TurnFailed,
+                detail: None,
+                limit: None,
+                ..
+            }
+        )));
+        assert_eq!(sends(&received), ["two"], "what waited still goes");
+        worker.end_process();
+    }
+
     /// Review F4-R2: a loaded session told older instructions gets the
     /// current ones with every ordinary message on the same process until a
     /// turn carrying them ends done. A prompt the agent refused leaves them
@@ -2841,6 +2931,7 @@ pub(super) mod tests {
             result: Err(CallError::Rejected(hide_desk::rpc::RpcError {
                 code: -32603,
                 message: "Internal error".into(),
+                data: None,
             })),
         };
         let told = |runtime: &Arc<Mutex<Runtime>>| {
@@ -2910,7 +3001,13 @@ pub(super) mod tests {
 
         // Carried again, and told once its turn ends done.
         let four = next(&runtime, &mut worker, "four");
-        worker.incoming(104, done(four));
+        let said = Incoming::Notification {
+            method: "session/update".into(),
+            params: json!({"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "Four."}}}),
+        };
+        worker.incoming(104, said);
+        worker.incoming(105, done(four));
         assert_eq!(process(&worker), opened);
         assert_eq!(told(&runtime), Some(hide_desk::instructions_digest()));
 
@@ -3364,16 +3461,16 @@ pub(super) mod tests {
             CallError::Rejected(hide_desk::rpc::RpcError {
                 code: -32603,
                 message: message.into(),
+                data: None,
             })
         };
         assert_eq!(
             reason(&rejected("Rate limit reached\n  at provider.ts:12")),
             Some("Rate limit reached".into())
         );
-        assert_eq!(
-            reason(&rejected(&"x".repeat(500))).map(|line| line.chars().count()),
-            Some(MAX_REASON_CHARS)
-        );
+        let long = reason(&rejected(&"x".repeat(500))).unwrap();
+        assert_eq!(long.chars().count(), MAX_REASON_CHARS);
+        assert!(long.ends_with("x…"), "a cut reason says so: {long}");
         assert_eq!(reason(&rejected("  ")), None);
         for nothing_to_act_on in [
             CallError::Unanswered,
@@ -3393,6 +3490,7 @@ pub(super) mod tests {
             CallError::Rejected(hide_desk::rpc::RpcError {
                 code,
                 message: "Internal error".into(),
+                data: None,
             })
         };
         assert!(session::signs_in(&rejected(session::AUTH_REQUIRED), false));

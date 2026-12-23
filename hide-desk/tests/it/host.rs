@@ -368,7 +368,11 @@ fn a_loaded_session_s_replay_arrives_before_the_next_prompt_s_mark() {
                 reply.extend(turn.read(number, &update).map(|(_, text)| text));
             }
             Incoming::Reply { tag, .. } => {
-                assert_eq!(turn.end(tag), Some(session::Answered::default()));
+                let answered = session::Answered {
+                    wrote: true,
+                    ..Default::default()
+                };
+                assert_eq!(turn.end(tag), Some(answered));
                 break;
             }
             other => panic!("unexpected: {other:?}"),

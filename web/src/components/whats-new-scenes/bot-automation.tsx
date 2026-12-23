@@ -111,7 +111,7 @@ export function BotAutomationScene({ at }: SceneProps) {
     id: `desk:${thread.number}:${thread.ask.item}`, thread: thread.number, title: name, since_unix_ms: thread.ask.at_ms, automation: true, folds: true,
     what: { kind: "question", question: thread.ask.question, choices: thread.ask.choices ?? [], writes: false },
   } satisfies DeskCheck] : [])), [automations]);
-  const tray = useChecksTray({ checks, conversation: TALK, folded: false, onToggle: noop, answering: null, presses: NO_CHECK_PRESSES });
+  const tray = useChecksTray({ checks, conversation: TALK, folded: false, onToggle: noop, answering: null, agents: [], presses: NO_CHECK_PRESSES });
   const night = at >= NIGHT && at < MORNING;
   return (
     <div className="relative flex aspect-[2/1] flex-col overflow-hidden bg-background text-foreground" data-whats-new-scene="bot-automation" data-scene-beat={beatOf(at)} aria-hidden inert>
@@ -135,7 +135,7 @@ export function BotAutomationScene({ at }: SceneProps) {
 const noop = () => undefined;
 const NO_PRESSES: AutomationPresses = { onAction: noop, onChange: noop, onEditTask: noop, onCompose: noop };
 const taken = () => Promise.resolve({ ok: true } as const);
-const NO_CHECK_PRESSES: CheckPresses = { onAnswer: taken, onWrite: noop, onOpen: noop, onMission: noop, onRetry: taken, onResume: noop, onMore: taken };
+const NO_CHECK_PRESSES: CheckPresses = { onAnswer: taken, onWrite: noop, onOpen: noop, onMission: noop, onRetry: taken, onContinue: taken, onResume: noop, onMore: taken };
 /** A message, a card and a thread's line rise in as they come; the call pops in. */
 const ROOM_CSS = `[data-whats-new-scene="bot-automation"] :is([data-scroll-anchor], [data-desk-line], [data-auto-reply-cards]) { animation: wns-rise 0.4s cubic-bezier(0.2, 1, 0.3, 1) both; }
 [data-whats-new-scene="bot-automation"] [data-scene-checks] { animation: wns-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both; }

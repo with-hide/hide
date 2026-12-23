@@ -851,6 +851,7 @@ mod tests {
             agent: None,
             detail: None,
             bot: None,
+            limit: None,
         });
         let next = search_port(&mut runtime, first["next"].clone()).unwrap();
         assert_eq!(next["hits"].as_array().unwrap().len(), 1);

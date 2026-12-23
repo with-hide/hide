@@ -30,6 +30,8 @@ pub const MAX_PENDING: usize = 16;
 pub struct RpcError {
     pub code: i64,
     pub message: String,
+    /// What the agent adds to it, such as which refusal it is.
+    pub data: Option<Value>,
 }
 
 /// Why a request got no result.
@@ -284,6 +286,7 @@ fn read_loop(mut reader: impl BufRead, shared: &Shared, sink: &Sink) {
                             .and_then(Value::as_str)
                             .unwrap_or_default()
                             .to_owned(),
+                        data: error.get("data").cloned(),
                     })),
                     None => Ok(message.remove("result").unwrap_or(Value::Null)),
                 };

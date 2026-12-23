@@ -39,7 +39,7 @@ export function sceneThread(number: number, bot: string, title: string, at: numb
  * are the threads' questions, `held` what stands under a message before its lines (the room's automation cards), and
  * `days` the day caption over each day's first message. With `first` it is a thread's, headed by the post that opened it.
  */
-export function SceneTalk({ bot, items, threads, asks = [], working = null, first = null, held = null, days = false }: { bot: DeskBot; items: readonly DeskItem[]; threads: readonly DeskThreadRow[]; asks?: readonly DeskThreadAsk[]; /** The bot answers in the conversation now. */ working?: ThreadTurnLine | null; first?: ComponentProps<typeof DeskChat>["first"]; held?: ((item: number) => ReactNode) | null; days?: boolean }) {
+export function SceneTalk({ bot, items, threads, asks = [], working = null, first = null, held = null, days = false, talk = null, row = null, botWords }: { /** A thread two bots take part in: who writes each message, and the row that names them. */ talk?: ComponentProps<typeof DeskChat>["talk"]; row?: ComponentProps<typeof DeskChat>["row"]; /** The names whose `@` the words draw in the accent. */ botWords?: readonly string[]; bot: DeskBot; items: readonly DeskItem[]; threads: readonly DeskThreadRow[]; asks?: readonly DeskThreadAsk[]; /** The bot answers in the conversation now. */ working?: ThreadTurnLine | null; first?: ComponentProps<typeof DeskChat>["first"]; held?: ((item: number) => ReactNode) | null; days?: boolean }) {
   const lines = useMemo(() => ({
     over: (item: number) => {
       const said = items.find((one) => one.id === item);
@@ -52,7 +52,7 @@ export function SceneTalk({ bot, items, threads, asks = [], working = null, firs
       return (
         <>
           {cards}
-          <div className="mt-xxs flex min-w-0 flex-col">
+          <div className="mt-xxs flex max-w-full min-w-0 flex-col">
             {rows.map((row, index) => <ThreadLineView key={row.number} row={row} first={index === 0} last={index === rows.length - 1} jobs={NO_JOBS} facts={{ live: null, ask: asks.find((ask) => ask.thread === row.number) ?? null, resting: null }} actions={NO_PRESS} />)}
           </div>
         </>
@@ -60,5 +60,5 @@ export function SceneTalk({ bot, items, threads, asks = [], working = null, firs
     },
     tail: null,
   }), [items, threads, asks, held]);
-  return <DeskChat items={items} first={first} bot={{ face: bot, name: bot.name, agent: bot.agent }} days={days} lines={lines} live={working ? NOTHING_YET : null} working={working} jobs={NO_JOBS} agents={[]} {...SILENT} />;
+  return <DeskChat items={items} first={first} bot={{ face: bot, name: bot.name, agent: bot.agent }} days={days} lines={lines} live={working ? NOTHING_YET : null} working={working} talk={talk} row={row} botWords={botWords} jobs={NO_JOBS} agents={[]} {...SILENT} />;
 }

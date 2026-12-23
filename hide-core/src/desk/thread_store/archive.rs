@@ -457,6 +457,7 @@ fn gap(id: u64) -> DeskItem {
         agent: None,
         detail: None,
         bot: None,
+        limit: None,
     }
 }
 

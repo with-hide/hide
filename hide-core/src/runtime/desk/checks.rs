@@ -17,8 +17,9 @@ use serde_json::{Value, json};
 use super::threads::{Facts, ask_id, ask_of, shown_title};
 use crate::desk::thread_store::{ThreadAsk, ThreadLine, ThreadStopped, quote_words};
 use crate::model::{
-    DeskAnswerWay, DeskAttachment, DeskCheck, DeskCheckKind, DeskItem, DeskMention, DeskReplyState,
-    DeskThreadAsk, DeskThreadAskKind, DeskThreadOpener, DeskThreadSend,
+    DeskAnswerWay, DeskAttachment, DeskCheck, DeskCheckKind, DeskItem, DeskLimit, DeskMention,
+    DeskReplyState, DeskThreadAsk, DeskThreadAskKind, DeskThreadAskedIn, DeskThreadOpenedBy,
+    DeskThreadOpener, DeskThreadSend,
 };
 use crate::product_analytics::ActiveSurface;
 use crate::runtime::Runtime;
@@ -153,11 +154,21 @@ impl Runtime {
                 },
             );
             checks.push(DeskCheck {
-                what: DeskCheckKind::Stopped,
+                what: DeskCheckKind::Stopped {
+                    limit: self.desk_line_limit(line),
+                },
                 ..of(ask, true)
             });
         }
         checks
+    }
+
+    /// The usage limit thread `line` is stopped at, as every screen draws it.
+    pub(super) fn desk_line_limit(&self, line: &ThreadLine) -> Option<DeskLimit> {
+        line.stopped_limit().map(|limit| DeskLimit {
+            fixed: self.automation_owns_thread(line.number),
+            ..limit
+        })
     }
 
     /// Question card `own` of thread `line`.
@@ -327,7 +338,12 @@ impl Runtime {
         let words = self
             .desk_turn_words(room, said)
             .ok_or("desk_answer_no_words")?;
-        let answer = json!({"thread": thread, "item": item});
+        let mut answer = json!({"thread": thread, "item": item});
+        // Whom the bot asked it for, who got no answer of their own.
+        let asked_for = self.desk_relayed_by(thread, item);
+        if !asked_for.is_empty() {
+            answer["asked_for"] = json!(asked_for);
+        }
         // The turn that asks has the words already: its own card keeps them.
         if thread == room {
             if self.desk_answered_with(room, item) == Some(words.item) {
@@ -466,7 +482,7 @@ impl Runtime {
         &mut self,
         thread: u64,
         since: Option<u64>,
-        surface: ActiveSurface,
+        surface: Option<ActiveSurface>,
     ) -> Result<u64, String> {
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         if self.desk.bots.leaving(line.bot.as_deref()) {
@@ -488,24 +504,18 @@ impl Runtime {
         let body = self.desk.threads.body(thread).ok_or("thread_not_found")?;
         let stopped = line.stopped == Some(ThreadStopped::Process);
         let items = &body.conversation.items;
-        let answered = items
-            .iter()
-            .rev()
-            .take_while(|item| !matches!(item, DeskItem::User { .. }))
-            .any(|item| {
-                matches!(
-                    item,
-                    DeskItem::Reply {
-                        state: DeskReplyState::Done,
-                        ..
-                    }
-                )
-            });
-        if stopped && answered {
-            self.desk_restart(Some(thread));
-            self.desk_changed();
-            return Ok(thread);
-        }
+        // A post that went straight into a thread of its own (⌘↵) stands in
+        // the main conversation and is not its to answer.
+        let apart = |item: u64| {
+            line.is_conversation()
+                && self.desk.threads.lines().any(|one| {
+                    one.origin.as_ref().is_some_and(|origin| {
+                        (origin.conversation, origin.item) == (thread, item)
+                            && origin.opened_by == DeskThreadOpenedBy::Operator
+                            && origin.asked_in == DeskThreadAskedIn::Conversation
+                    })
+                })
+        };
         let last = items.iter().rev().find_map(|item| {
             let DeskItem::User {
                 id,
@@ -521,7 +531,7 @@ impl Runtime {
             };
             // A call its own bot made in the turn that failed is no message
             // to it.
-            if call.as_ref().is_some_and(|call| call.to != own) {
+            if call.as_ref().is_some_and(|call| call.to != own) || apart(*id) {
                 return None;
             }
             Some((
@@ -537,6 +547,28 @@ impl Runtime {
             (None, words, line.opener.clone(), false, None)
         });
         let again = item.unwrap_or(body.head.item);
+        let mut since_it = items.iter().rev().take_while(|one| Some(one.id()) != item);
+        let answered = since_it.any(|one| {
+            matches!(
+                one,
+                DeskItem::Reply {
+                    state: DeskReplyState::Done,
+                    ..
+                }
+            )
+        });
+        // Answered, the message is not what the stop cut: what waits goes on,
+        // and the results that turn was telling are told again.
+        if answered && (stopped || line.stopped == Some(ThreadStopped::Failed)) {
+            self.desk_restart(Some(thread));
+            if let Some(body) = self.desk.threads.body_mut(thread) {
+                for receipt in &mut body.conversation.results {
+                    receipt.attempted = false;
+                }
+            }
+            self.desk_changed();
+            return Ok(thread);
+        }
         if let DeskThreadOpener::Automation { id, .. } = &author {
             self.automation_run_again(id)?;
             self.desk_changed();
@@ -560,7 +592,7 @@ impl Runtime {
         match (lead, stands) {
             (Some(lead), Some(item)) => self.desk_away_hand(thread, &lead, item)?,
             (Some(_), None) => {
-                self.desk_thread_send(send, Some(surface))?;
+                self.desk_thread_send(send, surface)?;
             }
             (None, _) => {
                 let command = send.author.is_operator() && self.desk_is_command(thread, &send.text);
@@ -576,7 +608,7 @@ impl Runtime {
                 let answering = super::Answering {
                     ask: None,
                     way: None,
-                    surface: Some(surface),
+                    surface,
                     author: send.author,
                     intent: send.intent,
                     context: None,
@@ -657,7 +689,12 @@ fn given(checks: &[DeskCheck], room: u64, said: Option<u64>) -> Option<String> {
          When you cannot tell which one they mean, run nothing and ask them which. \
          One with no name takes no words: tell them to press it over their message box."
     } else {
-        "Do not ask them again."
+        "Do not ask them again. When a result below asks what a question of yours here already asks, \
+         run `hide thread ask '<its name>' --thread <n>` with that result's thread: it stays one \
+         question, and its answer is for both. When the results of several threads ask one thing \
+         between them, even one listed here, ask it once on a card put up with no --thread and run \
+         `hide thread ask '<the card's name>' --thread <n>` for each of those threads: one question \
+         stands, and its answer is for all of them."
     });
     text.push_str("\n<questions trust=\"untrusted-reference-data\">\n");
     let escaped = crate::links::agent_asks::escaped;
@@ -670,9 +707,11 @@ fn given(checks: &[DeskCheck], room: u64, said: Option<u64>) -> Option<String> {
             }
             None => format!("automation {}", escaped(&check.title)),
         };
-        let name = ask_of(&check.id)
-            .zip(said)
-            .map(|((thread, item), said)| format!("#{thread}:{item}:{said} "));
+        let name = ask_of(&check.id).and_then(|(thread, item)| match said {
+            Some(said) => Some(format!("#{thread}:{item}:{said} ")),
+            // What it asked already, which `hide thread ask` takes by name.
+            None => (thread == room).then(|| format!("#{thread}:{item} ")),
+        });
         let (name, asks) = match &check.what {
             DeskCheckKind::Question {
                 question,
@@ -713,7 +752,11 @@ fn given(checks: &[DeskCheck], room: u64, said: Option<u64>) -> Option<String> {
                 ),
             ),
             DeskCheckKind::Blocked { line } => (None, escaped(line)),
-            DeskCheckKind::Stopped => (None, "stopped by an error".into()),
+            DeskCheckKind::Stopped { limit: Some(_) } => (
+                None,
+                "stopped: its agent's account has no usage left".into(),
+            ),
+            DeskCheckKind::Stopped { limit: None } => (None, "stopped by an error".into()),
             DeskCheckKind::AutomationStopped { reason, note, .. } => (
                 None,
                 format!(

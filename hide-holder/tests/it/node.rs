@@ -1383,12 +1383,16 @@ fn a_node_works_a_holder_of_the_oldest_version_it_supports() {
     let logged = || std::fs::read_to_string(&log).unwrap_or_default();
     wait_until("the fixture to listen", || logged().contains("listening"));
     fixture_record(&folder, "f1", 1, fixture.0.id(), "v1-fixture");
+    // A bot's room of this build beside it changes nothing of that.
+    let house = crate::rooms::House::new(folder.home.path(), &folder.state);
+    let room = house.start(&[]).room;
 
     let node = Node::start(folder.home.path(), &folder.state);
     let told = Arc::new(Told::default());
     node.holders().watch_facts(told.sink());
     let recovered = node.holders().recover(node.owner(), &node.service);
     assert_eq!(recovered.running, vec!["f1".to_owned()], "{recovered:?}");
+    assert_eq!(house.found(), [(room, true)]);
     node.service.control(TerminalControl::Attach {
         pane: "f1".to_owned(),
         size: None,

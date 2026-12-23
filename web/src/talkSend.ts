@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { answeredElsewhere, withQuote } from "./components/desk/post-menu";
-import type { DeskAgentId, DeskMention } from "./desk";
+import type { DeskAgentId } from "./desk";
 import { botBox, EMPTY_BOX, givenBack, isStartBox, startBox, threadBox, type DeskBox, type DeskDraft, type DeskSend, type ThreadStart } from "./deskBoxes";
 import { dropTrayFiles, keepSent, moveTray, outgoing, trayFiles, type ComposerTray } from "./deskComposer";
 import { deskSendRefusal } from "./deskBox";
@@ -239,12 +239,12 @@ export function useTalkSend({ target, tray, agent, last = null, onSent }: { targ
     }
     void send(undefined, { agent: next });
   };
-  /** `다시 시도`: the thread's last message again, or the main conversation's `message`, its files and its 🎤 going with it, a refusal said under the box (B34). */
-  const again = (message: { id: number; text: string; mentions: readonly DeskMention[]; spoken?: boolean } | null) => {
+  /** `다시 시도`: the core picks the last message and sends it again, or goes on where it was answered (`Runtime::desk_thread_retry`), a refusal said under the box (B34). */
+  const again = () => {
     if (thread === null || sending) return;
     setNotice(null);
     setResending(true);
-    void (message ? sendAgain(thread, message) : retryThread(thread)).then((code) => {
+    void retryThread(thread).then((code) => {
       setResending(false);
       if (code !== null) setNotice(deskSendRefusal(code, agent, t));
     });
@@ -266,12 +266,6 @@ export function useTalkSend({ target, tray, agent, last = null, onSent }: { targ
   const keptTiles = kept.map((file) => ({ name: file.name, path: file.path, size: file.bytes, onRemove: () => set(key, { kept: boxNow(key).kept.filter((one) => one.path !== file.path) }) }));
   const refused = refusal === "uncertain" ? t("desk.queue.failure.uncertain") : refusal ? deskSendRefusal(refusal, agent, t) : null;
   return { send, talk, goOn, again, answer, notice: notice ?? refused, sending, kept: keptTiles };
-}
-
-/** A main conversation's message sent again as it was, its 🎤 too; the refusal's code, or null once taken. */
-function sendAgain(thread: number, message: { id: number; text: string; mentions: readonly DeskMention[]; spoken?: boolean }): Promise<string | null> {
-  const spoken = marksSpoken({ spoken: message.spoken === true });
-  return callDeskThreads({ send: { thread, text: message.text, mentions: message.mentions.map(({ kind, id, name }) => ({ kind, id, name })), again: message.id, ...(spoken ? { spoken: true } : {}) } }).then((answer) => (answer.ok ? null : answer.code));
 }
 
 /** `다시 시도` on a thread's line or its notice (contract B14): the core sends its last message again as whoever wrote it. The refusal's code, or null once taken. */

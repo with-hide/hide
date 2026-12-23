@@ -12,6 +12,7 @@ import { useAgentLogosShown } from "../../agentLogoMode";
 import { startBox, type ThreadStart } from "../../deskBoxes";
 import { useTrayNames, wireMentions } from "../../deskComposer";
 import { namedText } from "../../deskQuote";
+import { useLimitWords } from "../../deskLimit";
 import { lineWords, overWork, shownLines, type LineAsk } from "../../talkLines";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -165,7 +166,8 @@ export function ThreadLineView({ row, first = true, last, selected = false, slid
   const logos = source.useLogos();
   const { ask } = facts;
   const child = useSteady(actions.child)!;
-  const own = lineWords(row, { ...facts, agent: agentProductName(row.agent) ?? "", jobs, talk: { names, language: i18n.language } }, t);
+  const limit = useLimitWords(row.limit);
+  const own = lineWords(row, { ...facts, limit, agent: agentProductName(row.agent) ?? "", jobs, talk: { names, language: i18n.language } }, t);
   const words = overWork(own, facts.mission ?? null);
   const action = useFaceAction(row, actions);
   const pulls = actions.pulls.of(row) ?? NO_PULLS;

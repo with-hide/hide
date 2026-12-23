@@ -289,7 +289,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       <BotBoxComposer
         tray={<ThreadAsks over={checks} tucked={false} asks={tray.asks} onGo={tray.onGo} onSet={askFolds ? foldQuestion : undefined} onAnswer={main ? undefined : answerQuestion} answering={answered} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
         box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
-        context={contextShown(held?.context ?? null, lasting)} blocked={blocked} agents={agents} waiting={(held?.queued.length ?? 0) > 0} busy={answering}
+        context={contextShown(held?.context ?? null, lasting)} blocked={blocked} limit={blocked === null && bot.conversation !== undefined ? fresh?.limit : undefined} agents={agents} waiting={(held?.queued.length ?? 0) > 0} busy={answering}
         onStop={stops && turns && thread !== null ? () => stopBot(thread) : undefined} stopping={thread !== null && stopping}
       />
       <MessageSheet post={raised} box={key} onStart={onStart} onLift={setLift} onClose={() => setRaised(null)} />

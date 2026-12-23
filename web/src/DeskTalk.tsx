@@ -38,6 +38,8 @@ import { useThreadTray } from "./components/desk/thread-tray";
 import { outputTrayViews, type TrayViews } from "./components/desk/output-shelf";
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
 import { Button } from "./components/ui/button";
+import { useMinuteClock } from "./components/elapsed";
+import { limitStands, limitWords } from "./deskLimit";
 import { threadTurnLine, type DeskItem, type DeskJob, type DeskMention, type DeskOutput, type DeskQueuedMessage, type DeskRecord } from "./desk";
 import { keptScroll } from "./conversationScroll";
 import { deskBoxSends } from "./deskBox";
@@ -409,6 +411,9 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const next = agentContinues(blocked) ? picked : null;
   // A box held up with no agent to go on with; with one it writes and sends as any other.
   const stuck = blocked !== null && next === null;
+  // Its agent's account has no usage left: the box writes and sends as ever, and offers another agent before the retry.
+  const now = useMinuteClock();
+  const limit = blocked === null && limitStands(row?.limit, now) ? row!.limit! : null;
   useEffect(() => {
     if (picked !== null && row && !row.blocked) set(key, { next: null });
   }, [picked, row, key, set]);
@@ -444,17 +449,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
         if (which) actions.deskInstall(which);
         return;
       }
-      case "retry": {
-        // 다시 시도 sends the last message before it again, with its files (B34). In a thread the core picks it
-        // (`Runtime::desk_thread_retry`); in the main conversation it is the newest the operator wrote here, or the first
-        // one, which the page keeps as its head rather than among the items. One that went straight into a thread of its
-        // own is not this conversation's to send.
-        if (!centre) return send.again(null);
-        const at = items.findIndex((item) => item.id === notice.id);
-        const last = items.slice(0, at < 0 ? undefined : at).reverse().find((item) => item.kind === "user" && item.author?.kind !== "automation" && !ownThread(page.threads, item));
-        if (last?.kind === "user") return send.again(last);
-        return send.again({ id: page.head.item, text: page.head.text, mentions: page.head.mentions });
-      }
+      case "retry":
+        return send.again();
     }
   };
   const chatActions: DeskChatActions = {
@@ -491,7 +487,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // A refused send says why first, then the agent the next message goes with, then what holds the box up.
   // A new topic asked for while the answer runs stands once it ended; the box says so meanwhile (mission-163).
   const hint = nextLabel === null ? (page?.topic_due ? t("desk.topic.due") : null) : t("desk.talk.continuesNext", { agent: withParticle(nextLabel, "toward", i18n.language) });
-  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : send.notice ?? (blocked && !hint ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(runsOn) ?? "" }) : null);
+  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : send.notice ?? (blocked && !hint ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(runsOn) ?? "" }) : limit && !hint ? limitWords(limit, now, t, i18n.language) : null);
   // What it asks, read or not, stands over its box until answered or folded (final.html 4), as a session's does,
   // the one value its dot reads (with-hide/hide issue 3838); while a session's stands there, the box says the bot passes the
   // answer on (`desk.panel.replyAsk`).
@@ -667,6 +663,13 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               // The answer stays its turn's from its last written word until the page holds its post (`useAnswerTurn`).
               busy={turnLine !== null || answer !== null || preparing || send.sending}
             >
+              {/* The bar stays beside it, since another model of the same agent may still have usage. */}
+              {limit ? (
+                <span className="mr-auto flex min-w-0 flex-wrap items-center gap-x-md gap-y-xxs">
+                  {limit.fixed ? null : <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={limit.agent} onPick={(id) => { send.goOn(id, true); enter(); }} />}
+                  <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-retry="true" onClick={() => send.again()}>{t("desk.action.retry")}</Button>
+                </span>
+              ) : null}
               {blocked ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
                   <BlockedFix blocked={blocked} agent={runsOn} agents={desk?.agents ?? NO_AGENTS} profile={page?.switch?.agent ? (page.switch.profile ?? null) : (page?.profile ?? null)} actions={actions} />
@@ -694,11 +697,6 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
       )}
     </FileDropZone>
   );
-}
-
-/** Whether the operator's message `item` went straight into a thread of its own (⌘↵): the thread's first post is that message. */
-function ownThread(threads: readonly DeskThreadRow[] | undefined, item: Extract<DeskItem, { kind: "user" }>): boolean {
-  return (threads ?? []).some((row) => row.origin?.item === item.id && row.origin.opened_by === "operator" && row.origin.asked_in === "conversation");
 }
 
 /**

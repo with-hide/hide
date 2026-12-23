@@ -40,20 +40,22 @@ use std::time::{Duration, Instant};
 
 use hide_holder_protocol::{
     Ask, Capability, ClientMessage, CloseReason, Closed, Fragment, FrameError, HELLO_LIMIT, Hello,
-    HolderMessage, Notice, NoticeReason, Opening as FirstMessage, Size, SubmitPart, Unknown,
-    Watching, Welcome, agree, read_client, read_opening, write_holder,
+    HolderMessage, Notice, NoticeReason, Opening as FirstMessage, PROTOCOL_VERSION, Size,
+    SubmitPart, Unknown, Watching, Welcome, agree, read_client, read_opening, write_holder,
 };
 use hide_platform::ipc::{ListenerCloser, LocalListener, LocalStream, ShutdownHandle};
 use hide_platform::process::{Session, SessionEnd};
 use portable_pty::{CommandBuilder, MasterPty, PtySize};
 use serde_json::json;
 
-use crate::Config;
 use crate::encode::Encoder;
 use crate::log::Log;
+use crate::opening::{self, Opening, OpeningSlot, first_message, refuse};
 use crate::pane::{Pane, Wheel};
 use crate::record::Claim;
+use crate::spawn_named;
 use crate::watch::{FactsWriter, LineEditingRead, SharedRules, Wake, WatchConnection, WatchReader};
+use crate::{Config, PaneArgs};
 
 /// How long ending the pane's session may take before it is reported as
 /// unconfirmed.
@@ -102,14 +104,6 @@ const INPUT_QUEUE_CAP: usize = hide_holder_protocol::MAX_QUEUED_INPUT;
 /// holds the writer for its gap whatever its size, so at most 256 wait,
 /// and a connection that sends more is ended as one past the cap is.
 const SUBMIT_COST: usize = 4 * 1024;
-
-/// The most connections opening at once, from their accept until the run
-/// thread takes them; one past it is closed with `opening_full`.
-const MAX_OPENING: usize = 8;
-
-/// How long the listener gives one refusal of a connection past
-/// `MAX_OPENING`, so a burst of them never holds up the accept.
-const REFUSE_LIMIT: Duration = Duration::from_millis(250);
 
 /// Debug builds only: a holder started with this variable set panics on its
 /// PTY writer's thread at the first input, so a test sees what a panic does.
@@ -631,6 +625,7 @@ impl Holder {
     /// the program runs, the socket listening before it starts.
     pub fn start(
         config: &Config,
+        pane: &PaneArgs,
         log: Log,
         job: &str,
         record: Option<Claim>,
@@ -639,7 +634,7 @@ impl Holder {
         #[cfg(windows)]
         portable_pty::win::verify_runtime().map_err(|error| error.to_string())?;
         let mut session = Session::new().map_err(|error| format!("the pane's session: {error}"))?;
-        let size = config.size;
+        let size = pane.size;
         let pair = portable_pty::native_pty_system()
             .openpty(PtySize {
                 rows: size.rows,
@@ -653,7 +648,7 @@ impl Holder {
         // listens; a failure from here to the spawn leaves no program, and
         // the dropped listener takes its endpoint with it.
         #[cfg_attr(not(windows), allow(unused_mut))]
-        let mut pane = Pane::new(size, config.theme.as_ref())?;
+        let mut pane = Pane::new(size, pane.theme.as_ref())?;
         // ConPTY draws the console's screen again for the holder, placing
         // the rows of a wrapped line itself and does not reliably leave the
         // parser a soft wrap: the pane says nothing of wraps rather than that
@@ -802,9 +797,8 @@ impl Holder {
         });
         let ending = Arc::new(Mutex::new(None));
         let opening = Arc::new(Opening::default());
-        let accept = AcceptSide {
+        let asked = Asked {
             sender: sender.clone(),
-            opening: opening.clone(),
             ending: ending.clone(),
             log: log.clone(),
             pane: pane.clone(),
@@ -813,11 +807,21 @@ impl Holder {
             master: master.clone(),
         };
         let (gone, listener_gone) = mpsc::channel();
-        spawn_named("listener", move || {
-            accept.serve(&listener);
-            // Dropped here, once the accept has ended: its endpoint goes.
-            drop(listener);
-            let _ = gone.send(());
+        spawn_named("listener", {
+            let opening = opening.clone();
+            let log = log.clone();
+            move || {
+                opening::serve(
+                    &listener,
+                    &opening,
+                    PROTOCOL_VERSION,
+                    &log,
+                    move |stream, slot| asked.open(stream, slot),
+                );
+                // Dropped here, once the accept has ended: its endpoint goes.
+                drop(listener);
+                let _ = gone.send(());
+            }
         });
         log.event(
             "holder.started",
@@ -1559,13 +1563,6 @@ impl Drop for Started {
     }
 }
 
-fn spawn_named(name: &str, work: impl FnOnce() + Send + 'static) {
-    thread::Builder::new()
-        .name(name.to_owned())
-        .spawn(work)
-        .unwrap_or_else(|error| panic!("the holder could not start its {name} thread: {error}"));
-}
-
 /// Hands the program's answers to the PTY writer. Past their bound the
 /// answers of one parse (one read of the PTY, a resize or a theme) are
 /// refused whole, never in part, and every parse after it is too until the
@@ -2198,156 +2195,14 @@ fn read_connection(
     }
 }
 
-/// The listener's side: each connection reads its first message on a thread
-/// of its own, so a slow or wrong one never holds up another or the one that
-/// holds the pane, and an ask is answered there.
-struct AcceptSide {
-    sender: Sender<Event>,
-    opening: Arc<Opening>,
-    ending: Arc<Mutex<Option<Closed>>>,
-    log: Log,
-    pane: Arc<Mutex<Pane>>,
-    /// The screen of the connection that holds the pane, which a scroll ask
-    /// marks changed.
-    outbox: Arc<Mutex<Option<Arc<Outbox>>>>,
-    shell: u32,
-    master: PtyMaster,
-}
-
-/// The connections still opening: those reading their hello, which the
-/// pane's end waits to reach none, and the [`MAX_OPENING`] slots, which a
-/// connection holds from its accept until the run thread takes it
-/// ([`OpeningSlot`]), so a connection already welcomed holds none.
-#[derive(Default)]
-struct Opening {
-    count: Mutex<usize>,
-    idle: Condvar,
-    slots: Mutex<usize>,
-}
-
-/// One of the [`MAX_OPENING`] slots, given back when dropped.
-struct OpeningSlot(Arc<Opening>);
-
-impl Drop for OpeningSlot {
-    fn drop(&mut self) {
-        *self.0.slots.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
-    }
-}
-
-impl Opening {
-    /// A slot and one more reading its hello, unless `MAX_OPENING` slots
-    /// are held already.
-    fn enter(opening: &Arc<Self>) -> Option<OpeningSlot> {
-        let mut slots = opening.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        if *slots >= MAX_OPENING {
-            return None;
-        }
-        *slots += 1;
-        *opening.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        Some(OpeningSlot(opening.clone()))
-    }
-
-    /// One fewer reading its hello.
-    fn leave(&self) {
-        let mut count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
-        *count -= 1;
-        if *count == 0 {
-            self.idle.notify_all();
-        }
-    }
-
-    /// Waits until none is reading its hello, or `deadline` passes.
-    fn wait_idle(&self, deadline: Instant) -> bool {
-        let mut count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
-        while *count > 0 {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return false;
-            }
-            count = self
-                .idle
-                .wait_timeout(count, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
-        }
-        true
-    }
-}
-
-impl AcceptSide {
-    fn serve(&self, listener: &LocalListener) {
-        loop {
-            let stream = match listener.accept() {
-                Ok(stream) => stream,
-                // The closer ends the accept; any other failure ends taking
-                // connections too, and the pane runs on unreachable.
-                Err(error) => {
-                    if error.kind() != std::io::ErrorKind::Interrupted {
-                        self.log.event(
-                            "holder.accept_ended",
-                            &[("error", error.to_string().into())],
-                        );
-                    }
-                    return;
-                }
-            };
-            let Some(slot) = Opening::enter(&self.opening) else {
-                refuse(
-                    &stream,
-                    Closed::new(
-                        CloseReason::OpeningFull,
-                        format!("{MAX_OPENING} connections were opening already"),
-                    ),
-                    Instant::now() + REFUSE_LIMIT,
-                    &self.log,
-                );
-                continue;
-            };
-            let side = Asked {
-                sender: self.sender.clone(),
-                ending: self.ending.clone(),
-                log: self.log.clone(),
-                pane: self.pane.clone(),
-                outbox: self.outbox.clone(),
-                shell: self.shell,
-                master: self.master.clone(),
-            };
-            let opening = self.opening.clone();
-            spawn_named("connection-opening", move || {
-                side.open(stream, slot);
-                opening.leave();
-            });
-        }
-    }
-}
-
-/// Closes a connection that does not hold the pane with why, by `deadline`:
-/// a handle of its own, since the one that read the hello may be past its
-/// deadline, and a handle past its deadline writes nothing.
-fn refuse(stream: &LocalStream, closed: Closed, deadline: Instant, log: &Log) {
-    log.event(
-        "holder.connection_refused",
-        &[
-            ("reason", closed.reason.name().into()),
-            ("detail", closed.detail.clone().into()),
-        ],
-    );
-    let mut writer = stream.duplicate();
-    writer.set_deadline(deadline);
-    if let Err(error) = write_holder(&mut writer, &HolderMessage::Closed(closed)) {
-        log.event(
-            "holder.refusal_unsent",
-            &[("error", error.to_string().into())],
-        );
-    }
-}
-
-/// What an opening connection's thread needs.
+/// What an opening connection's thread needs: an ask is answered there.
 struct Asked {
     sender: Sender<Event>,
     ending: Arc<Mutex<Option<Closed>>>,
     log: Log,
     pane: Arc<Mutex<Pane>>,
+    /// The screen of the connection that holds the pane, which a scroll ask
+    /// marks changed.
     outbox: Arc<Mutex<Option<Arc<Outbox>>>>,
     shell: u32,
     master: PtyMaster,
@@ -2376,22 +2231,11 @@ impl Asked {
 
     fn open(&self, stream: LocalStream, slot: OpeningSlot) {
         let log = &self.log;
-        let mut bounded = stream.duplicate();
-        bounded.set_deadline(Instant::now() + HELLO_LIMIT);
-        if !stream.peer_is_this_account().unwrap_or(false) {
-            let closed = Closed::new(CloseReason::HelloInvalid, "the peer is not this account");
-            refuse(&stream, closed, Instant::now() + HELLO_LIMIT, log);
-            return;
-        }
-        let hello = match read_opening(&mut bounded) {
-            Ok(FirstMessage::Hello(hello)) => hello,
-            Ok(FirstMessage::Ask(ask)) => return self.answer(&stream, ask),
-            Ok(FirstMessage::Watch(hello)) => return self.watch(stream, &hello, slot),
-            Err(error) => {
-                let closed = Closed::new(hello_reason(&error), error.to_string());
-                refuse(&stream, closed, Instant::now() + HELLO_LIMIT, log);
-                return;
-            }
+        let hello = match first_message(&stream, PROTOCOL_VERSION, log, read_opening) {
+            Some(FirstMessage::Hello(hello)) => hello,
+            Some(FirstMessage::Ask(ask)) => return self.answer(&stream, ask),
+            Some(FirstMessage::Watch(hello)) => return self.watch(stream, &hello, slot),
+            None => return,
         };
         let (version, sends) = match agree(&hello, &SENDS) {
             Ok(agreed) => agreed,
@@ -2548,16 +2392,6 @@ impl Asked {
     }
 }
 
-fn hello_reason(error: &FrameError) -> CloseReason {
-    match error {
-        FrameError::Io(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-            CloseReason::HelloTimeout
-        }
-        FrameError::TooLarge(_) => CloseReason::FrameTooLarge,
-        _ => CloseReason::HelloInvalid,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2603,33 +2437,6 @@ mod tests {
         assert_eq!(held[1].count, 1001);
     }
 
-    /// A connection the run thread took gives its opening slot back at once,
-    /// however late its opening thread ends, while the pane's end still
-    /// waits for that thread; one still reading its hello keeps its slot.
-    #[test]
-    fn a_taken_connection_holds_no_opening_slot_while_its_thread_ends() {
-        let opening = Arc::new(Opening::default());
-        let mut slots: Vec<OpeningSlot> = (0..MAX_OPENING)
-            .map(|_| Opening::enter(&opening).unwrap())
-            .collect();
-        assert!(Opening::enter(&opening).is_none());
-        // The run thread takes one before its thread has ended.
-        drop(slots.pop());
-        let ninth = Opening::enter(&opening).expect("the taken connection's slot is free");
-        assert!(
-            !opening.wait_idle(Instant::now()),
-            "nine threads still read"
-        );
-        // Threads that end free no slot that is still held.
-        for _ in 0..MAX_OPENING + 1 {
-            opening.leave();
-        }
-        assert!(opening.wait_idle(Instant::now()));
-        assert!(Opening::enter(&opening).is_none());
-        drop(ninth);
-        assert!(Opening::enter(&opening).is_some());
-    }
-
     /// Once answers are refused, a parse whose few answers would fit beside
     /// what waits is refused too: the run ends only when the program has
     /// taken every answer that waits, so one run is logged and told once
@@ -2643,7 +2450,7 @@ mod tests {
             queued: Arc::new(AtomicUsize::new(0)),
             refused: Arc::new(Mutex::new(None)),
             events,
-            log: Log::open(None, "p").unwrap(),
+            log: Log::open(None, ("pane", "p")).unwrap(),
         };
         let told = || -> Vec<(NoticeReason, u64)> {
             told.try_iter()
