@@ -22,7 +22,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 
 use hide_ai::{AiRequest, AiResult, AiRouter, AiSettings, CancelToken, ProviderId};
 use serde_json::json;
@@ -30,6 +29,7 @@ use serde_json::json;
 use super::analysis::{Analysis, AnalysisFailure, AnalysisPhase};
 use super::context_label;
 use crate::ai::RouterFacts;
+use crate::recover::Resident;
 
 pub(crate) type AnalysisResult = Result<(ProviderId, Analysis), AnalysisFailure>;
 
@@ -68,7 +68,7 @@ pub(crate) struct LabelAnalyzer {
     cancel: CancelToken,
     /// The running job's own token, cancelled on shutdown too.
     running: Arc<Mutex<Option<CancelToken>>>,
-    worker: Mutex<Option<JoinHandle<()>>>,
+    worker: Mutex<Option<Resident>>,
 }
 
 impl LabelAnalyzer {
@@ -105,10 +105,10 @@ impl LabelAnalyzer {
             job: Arc::clone(&running),
             moved: Arc::clone(&moved),
         };
-        let worker = std::thread::Builder::new()
-            .name("hide-core-labels-analyzer".to_owned())
-            .spawn(move || run(receiver, settings, router, reach, standing, thread))
-            .map_err(|error| format!("label analyzer could not be started: {error}"))?;
+        let worker = Resident::spawn("hide-core-labels-analyzer", move || {
+            run(&receiver, &settings, &router, &reach, &standing, &thread);
+        })
+        .map_err(|error| format!("label analyzer could not be started: {error}"))?;
         Ok(Self {
             queue: Mutex::new(Some(sender)),
             moved,
@@ -220,12 +220,12 @@ struct Running {
 }
 
 fn run(
-    receiver: Receiver<Message>,
-    settings: SettingsSource,
-    build: RouterFactory,
-    reach: Reach,
-    standing: Arc<crate::ai::AiStanding>,
-    running: Running,
+    receiver: &Receiver<Message>,
+    settings: &SettingsSource,
+    build: &RouterFactory,
+    reach: &Reach,
+    standing: &crate::ai::AiStanding,
+    running: &Running,
 ) {
     let mut router: Option<(AiSettings, RouterFacts, Arc<AiRouter>)> = None;
     while let Ok(message) = receiver.recv() {

@@ -5,10 +5,11 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, ThreadId};
 
 use crate::model::CoreOptions;
+use crate::recover::lock as lock_recover;
 use crate::runtime::{Runtime, validate_options};
 use crate::{environment, live};
 
@@ -414,13 +415,6 @@ fn desk_event_threads(bytes: &[u8]) -> Vec<u64> {
 /// The command line waits longer, so this answer is the one it prints.
 pub const DESK_ASK_SAVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
-fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
 fn check_owner_thread(core: &Core, operation: &str) -> bool {
     if thread::current().id() == core.owner_thread {
         return true;
@@ -789,10 +783,8 @@ impl Core {
         // reach it.
         let links = match crate::runtime::links::spawn_worker(&runtime, notifier.clone()) {
             Ok(worker) => {
-                if let Some(labels) = labels.as_ref()
-                    && let Ok(mut client) = labels.ledger.lock()
-                {
-                    *client = Some(worker.client());
+                if let Some(labels) = labels.as_ref() {
+                    *lock_recover(&labels.ledger) = Some(worker.client());
                 }
                 Some(worker)
             }
@@ -812,10 +804,8 @@ impl Core {
                 // improvements, its failed tools and the sessions it saw)
                 // reaches the suggestion records through this client, as its
                 // record reaches the links worker above.
-                if let Some(labels) = labels.as_ref()
-                    && let Ok(mut client) = labels.suggestions.lock()
-                {
-                    *client = Some(worker.client());
+                if let Some(labels) = labels.as_ref() {
+                    *lock_recover(&labels.suggestions) = Some(worker.client());
                 }
                 Some(worker)
             }
@@ -2882,6 +2872,26 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use std::io::Read;
+
+    #[test]
+    fn the_pumps_go_on_after_a_panic_elsewhere_poisoned_the_core_lock() {
+        use crate::recover::tests::{panic_under, wait_for_recovery};
+        let runtime = std::sync::Arc::new(std::sync::Mutex::new(crate::runtime::tests::runtime()));
+        let weak = std::sync::Arc::downgrade(&runtime);
+        let changes =
+            crate::changes::ChangesPump::spawn(weak.clone(), super::ChangeNotifier::noop());
+        for _ in 0..2 {
+            panic_under(&runtime);
+            wait_for_recovery(&runtime, "the changes pump");
+        }
+        drop(changes);
+        let fetch = crate::fetch::FetchPump::spawn(weak, super::ChangeNotifier::noop());
+        for _ in 0..2 {
+            panic_under(&runtime);
+            wait_for_recovery(&runtime, "the fetch pump");
+        }
+        drop(fetch);
+    }
 
     /// Review S5, round 2: the phone's registration of a draft card names
     /// the card's thread, whose body is read in before the call, as a Hide

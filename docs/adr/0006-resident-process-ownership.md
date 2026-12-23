@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-04
-- Code: `desktop/src/main/spawn.ts`, `desktop/src/main/host.ts`, `hided/src/supervisor.rs`, `hide-node/src/terminal/holder.rs`, `hide-node/src/ssh/host.rs`, `hide-node/src/runtime.rs`, `hide-host/src/serve.rs`
+- Code: `desktop/src/main/spawn.ts`, `desktop/src/main/host.ts`, `hided/src/supervisor.rs`, `hide-core/src/recover.rs`, `hide-node/src/terminal/holder.rs`, `hide-node/src/ssh/host.rs`, `hide-node/src/runtime.rs`, `hide-host/src/serve.rs`
 
 ## Decision
 
@@ -41,3 +41,36 @@ hided's replacement checks the named daemon's health and process identity before
 The device helper admits 4 running requests and 32 queued requests on the core connection; revocation's drain bound is 250 s, while each call has its own deadline (`hide-node/src/ssh/host.rs`, `hide-host/src/serve.rs`).
 A device has one connection, the `ssh` child whose standard streams are the node's link, and the device's engine, files, Git, terminals and pages are that link's calls and streams; its pane service holds at most sixteen callers and eight streams, and at most four devices dial at once (`MAX_DIALING`, `hide-node/src/ssh/device.rs`).
 Desktop CLI children, attach streams, provider children and bridge helpers have narrower owners than these session services; their cleanup and budget belong to their existing feature sections and the [resident work ledger](../PERFORMANCE_TESTING.md#resident-ticks-timers-and-watchers).
+
+### A panic in the daemon
+
+The daemon goes on after a panic: the piece of work that panicked is given up alone, and neither a worker nor the process ends (`hide-core/src/recover.rs`).
+It never ends itself to be started again, because most daemons have nobody who would start them:
+
+| How the daemon was started | Who starts it again after it ends |
+| --- | --- |
+| By a window (`hide connect`), the usual start | Nobody. A window that lost its daemon only looks for a running one (`host.ts`, `lost`); it starts one on Retry, a second launch or a Dock click |
+| By a login item (a paired machine's core) | The login item, after ten seconds, while the keep-alive marker exists |
+| By a command, with no window | Nobody |
+
+The one way a daemon asks for its own restart, `holder_restart`, is admitted once in ten minutes, and a restart ends every running Hide Bot turn, screen and device connection, which one failed Git read is not worth.
+So nothing restarts in a loop after a panic, and the panes, which their holders run, are not touched.
+
+- Every panic of the process is one `core.panicked` record in the diagnostic log with the thread's name, the place (`file:line`) and how often that thread has panicked there, at its 1st, 2nd, 4th, 8th... time, so a repeating one cannot push the rest of the log out.
+  The panic's message can hold a person's words, so it stays on stderr alone, as before.
+- A lock that a panic poisoned is taken all the same (`recover::lock`), which also clears the poison, so a place that still reads it as a failure works again within the next pass of any worker.
+  `scripts/check-poisoned-locks.py` counts those places in every crate the daemon runs, per file, against a baseline that only goes down; a crate below `hide-core` takes the lock with `PoisonError::into_inner`, since it cannot call `recover`.
+- A worker that lives as long as the core runs again after its own panic (`recover::Resident`): after 1 s, then twice as long each time up to 60 s, and after 1 s again once a run lasted a minute.
+  What the next run cannot read again is kept outside the run: the doorbell's rings, the fetches under way, the facts handed to the links worker, the missions' histories.
+  Joining it, which its owner does at the core's stop, ends a rest at once and gives the work one last run, so a save that waited is still written.
+- The delivery store cannot tell what the pass that panicked kept, so its next run reads the file first, as after a save in doubt.
+- A write of a store's file that panics is a failed write: the value waits for the next save, and whoever waits for it is told.
+- The core's owner thread gives up the one command that panicked, whose caller hears that no reply came, and takes the next one.
+- A worker whose owner already notices its end keeps that rule: a Hide Bot seat's runner, the labels' saver and a machine's guardrails writer are started again by the next work for them.
+
+What this leaves, accepted:
+
+- An event that panics halfway leaves the runtime half changed, and nothing checks it as a whole before it is saved.
+  The letter ledger is safe: each change is made on a copy, checked and written before it is published.
+  The UI state, the missions and the Hide Bot stores are written from the runtime as it is, so the half of the event that ran is saved by their next save; their readers refuse or set aside only what does not decode.
+- Work started once for one answer that panics is recorded but not settled, so its "under way" mark stays until the core starts again: a memory read or a thread's activity look, and also work that carries the person's own, such as a waiting input line being typed, a file save or a mission's report letter.

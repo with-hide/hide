@@ -1091,7 +1091,7 @@
       }
     },
     "guestPaneCloseResult": {
-      "description": "Payload of a guest_pane_close_result frame: whether the `guest_pane_close` with this `request_id` ended its pane, or the code it was refused with (`pane_unavailable` for a pane the daemon does not list, `node_unavailable` when the node that runs it could not be told, `guest_close_invalid` for a call it cannot read), which the window words.",
+      "description": "Payload of a guest_pane_close_result frame: whether the `guest_pane_close` with this `request_id` ended its pane, or the code it was refused with (`pane_unavailable` for a pane the daemon does not list, `node_unavailable` when the node that runs it did not say the pane ended, so it may still run, `guest_close_invalid` for a call it cannot read), which the window words.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],

@@ -29,7 +29,7 @@ pub(super) fn core(root: &Path) -> (Runtime, std::sync::mpsc::Receiver<super::wo
 }
 
 /// Installs `stored` as the book, kept in a file of its own.
-fn book(runtime: &mut Runtime, root: &Path, stored: crate::automations::Stored) {
+pub(super) fn book(runtime: &mut Runtime, root: &Path, stored: crate::automations::Stored) {
     runtime.live = Some(crate::engine::fake::FakeEngine::absent().live());
     let file = root.join(format!("automations-{}.json", stored.automations.len()));
     let (store, _, _) = crate::runtime::automations::restore(file);
@@ -44,7 +44,7 @@ pub(super) fn automations(runtime: &mut Runtime, call: Value) -> Result<Value, S
 }
 
 /// The time twelve hours from now, so no time comes unless a tick is handed it.
-fn later() -> String {
+pub(super) fn later() -> String {
     let at = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(12);
     at.to_zoned(jiff::tz::TimeZone::UTC)
         .strftime("%H:%M")
@@ -106,7 +106,7 @@ fn room(runtime: &mut Runtime) -> Vec<Value> {
 }
 
 /// The bot's conversation, the main one of the default bot.
-const ROOM: u64 = hide_kit::layout::DESK_CONVERSATION_BASE;
+pub(super) const ROOM: u64 = hide_kit::layout::DESK_CONVERSATION_BASE;
 
 /// The run's turn in its thread: the session opens, the agent reports
 /// `report` from the thread's seat, says `words` and ends; then the clock
@@ -2077,7 +2077,7 @@ fn a_folded_call_ends_its_run_and_rings_no_more() {
 
 /// What waits over the default bot's main box, by its id and whether it is
 /// Hide's own call with its two answers.
-fn over_the_box(runtime: &mut Runtime) -> Vec<(String, bool)> {
+pub(super) fn over_the_box(runtime: &mut Runtime) -> Vec<(String, bool)> {
     use crate::model::DeskCheckKind;
     runtime.compose_desk_threads();
     let section = runtime.snapshot.desk_threads.as_deref().unwrap();

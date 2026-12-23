@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -722,13 +722,17 @@ enum Outcome {
 }
 
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
-pub(crate) fn run(runtime: Weak<Mutex<Runtime>>, client: Client, stop: Arc<AtomicBool>) {
-    let mut doorbell = Doorbell::default();
+pub(crate) fn run(
+    doorbell: &mut Doorbell,
+    runtime: &Weak<Mutex<Runtime>>,
+    client: &Client,
+    stop: &AtomicBool,
+) {
     while !stop.load(Ordering::Acquire) {
         let Some(owner) = runtime.upgrade() else {
             break;
         };
-        doorbell.pass(&owner, &client, &stop, now());
+        doorbell.pass(&owner, client, stop, now());
         drop(owner);
         thread::sleep(Duration::from_millis(250));
     }
@@ -2823,6 +2827,7 @@ mod tests {
     use crate::delivery::Actor;
     use hide_session::turns::Waiting;
     use serde_json::Value;
+    use std::sync::Arc;
 
     const NOW: u64 = 1_000_000;
     /// A letter whose wait is over, or that never had one: the bell's

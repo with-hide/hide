@@ -25,6 +25,7 @@ use std::time::Duration;
 use super::*;
 use crate::node_access::NodeLink;
 use crate::project_settings::{self as settings, BaseBranchChoice, WriteState};
+use crate::recover::lock;
 use hide_agent_hooks::guardrails::{Policy, ProjectPolicy};
 
 /// A policy write is one small file replaced in place.
@@ -269,7 +270,7 @@ impl Runtime {
             .name("hide-core-guardrails".into())
             .spawn(move || {
                 // A worker that ends any other way than by finding nothing to
-                // write (a panic, a poisoned lock) leaves its machine free for
+                // write (a panic) leaves its machine free for
                 // the next one.
                 let mut running = WorkerRunning {
                     runtime: runtime.clone(),
@@ -280,12 +281,7 @@ impl Runtime {
                     let Some(core) = runtime.upgrade() else {
                         return;
                     };
-                    let Ok(job) = core
-                        .lock()
-                        .map(|mut locked| locked.take_guardrail_publication(&worker_device))
-                    else {
-                        return;
-                    };
+                    let job = lock(&core).take_guardrail_publication(&worker_device);
                     drop(core);
                     let Some(job) = job else {
                         running.ended = true;
@@ -312,11 +308,8 @@ impl Runtime {
                     let Some(core) = runtime.upgrade() else {
                         return;
                     };
-                    let Ok(changed) = core.lock().map(|mut locked| {
-                        locked.guardrail_policy_answered(&worker_device, job, answer)
-                    }) else {
-                        return;
-                    };
+                    let changed =
+                        lock(&core).guardrail_policy_answered(&worker_device, job, answer);
                     drop(core);
                     if changed {
                         notifier.notify();

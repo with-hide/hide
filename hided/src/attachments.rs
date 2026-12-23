@@ -135,6 +135,9 @@ struct Staged {
     /// The connection that opened the stage; its stages are released when it
     /// goes, so a dead upload cannot hold a descriptor or a file.
     connection: u64,
+    /// The file's name as its sender gave it, which is what a person is
+    /// shown; `path` holds it as this system can store it.
+    name: String,
     path: PathBuf,
     bytes: u64,
     /// When the core was told about it; until the grace window passes, the
@@ -323,7 +326,9 @@ impl Attachments {
     }
 
     /// Opens one stage: a file of `size` bytes the client will upload. The
-    /// name is flattened to one component so it can never name another path.
+    /// name is flattened to one component so it can never name another path,
+    /// and stored as this system's disk can hold it, so a file another system
+    /// named `a:b?.png` attaches on Windows too.
     /// A clipboard image takes the path the core reads it from.
     pub fn begin(
         &self,
@@ -359,7 +364,7 @@ impl Attachments {
         let file_name = if clipboard {
             hide_node_link::attachments::clipboard_file_name(&request_id)
         } else {
-            format!("{request_id}-{name}")
+            hide_platform::path::storable_name(&format!("{request_id}-{name}"))
         };
         let path = root.join(&file_name);
         if path.parent() != Some(root.as_path()) || file_name.len() > 255 {
@@ -398,6 +403,7 @@ impl Attachments {
         state.staged.push_back(Staged {
             request_id: request_id.clone(),
             connection,
+            name,
             path: path.clone(),
             bytes: 0,
             committed_at: None,
@@ -600,7 +606,7 @@ impl Attachments {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let files = self.commit_files(stages, MAX_FILES, None)?;
         // The staging folder lets go of them: they are Desk's now.
-        {
+        let moved = {
             let mut state = self
                 .state
                 .lock()
@@ -611,7 +617,8 @@ impl Attachments {
             state.staged = kept;
             let freed: u64 = moved.iter().map(|entry| entry.bytes).sum();
             state.staged_bytes = state.staged_bytes.saturating_sub(freed);
-        }
+            moved
+        };
         recent.retain(|(_, at)| at.elapsed() < COMMIT_GRACE);
         let mut keep: HashSet<PathBuf> = in_use
             .iter()
@@ -645,6 +652,10 @@ impl Attachments {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            let name = moved
+                .iter()
+                .find(|entry| entry.request_id == *stage)
+                .map_or_else(|| staged.clone(), |entry| entry.name.clone());
             // A prompt quotes each path in `"`, so the kept name has none
             // (`hide-core/src/runtime/desk.rs`); the bubble keeps the file's name.
             let kept = self.desk_dir.join(staged.replace('"', "'"));
@@ -663,12 +674,6 @@ impl Attachments {
                 }
                 return Err("stage_failed");
             }
-            // `begin` names a stage's file `<stage>-<name>`.
-            let name = staged
-                .strip_prefix(stage.as_str())
-                .and_then(|rest| rest.strip_prefix('-'))
-                .unwrap_or(&staged)
-                .to_owned();
             committed.push(CommittedFile {
                 name,
                 bytes: *bytes,
@@ -1070,10 +1075,6 @@ mod tests {
     /// layout names for a window's attachments, with the operator's own
     /// file names and sizes beside their staged paths.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture's file name holds a quote, which no Windows file name may (#4377)"
-    )]
     fn a_desk_message_s_files_are_moved_to_desk_s_own_folder_with_their_names() {
         let (dir, service) = attachments();
         let id = "0b7a3c52-9a1e-4f7d-8c2b-1a2b3c4d5e6f";
@@ -1097,8 +1098,14 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("화면 a.png", 3), ("log\"1.txt", 1)]
         );
-        // The bubble keeps the file's name; the path a prompt quotes has no `"`.
-        assert!(files[1].path.ends_with("-1-log'1.txt"), "{}", files[1].path);
+        // The bubble keeps the file's name; the path a prompt quotes has no
+        // `"`, which Windows could not store either (with-hide/hide#4377).
+        let kept = if cfg!(windows) {
+            "-1-log＂1.txt"
+        } else {
+            "-1-log'1.txt"
+        };
+        assert!(files[1].path.ends_with(kept), "{}", files[1].path);
         let folder = hide_kit::layout::desk_attachments(dir.path());
         for file in &files {
             assert_eq!(
@@ -1123,6 +1130,39 @@ mod tests {
         drop(service);
         let _ = Attachments::new(dir.path());
         assert_eq!(std::fs::read(&files[1].path).unwrap(), [9]);
+    }
+
+    /// with-hide/hide#4377: names Windows refuses attach under names it can
+    /// store, two that would meet in one stay two files, and the longest
+    /// ordinary name of them keeps the shape a sent file is read back by.
+    #[test]
+    fn names_windows_refuses_attach_without_meeting_or_outgrowing_a_file_name() {
+        let (_dir, service) = attachments();
+        let long = format!("{}{}.png", "가".repeat(20), "?".repeat(32));
+        assert_eq!(long.len(), 96);
+        let names = [
+            "a:b.txt",
+            "a：b.txt",
+            "a:b.txt",
+            "NUL",
+            "end.",
+            long.as_str(),
+        ];
+        let stages: Vec<String> = (0..names.len())
+            .map(|index| format!("0b7a3c52-9a1e-4f7d-8c2b-1a2b3c4d5e6f-{index}"))
+            .collect();
+        for (stage, name) in stages.iter().zip(names) {
+            service.begin(0, stage, name, 1, false).unwrap();
+            let byte = stage.as_bytes()[37];
+            assert_eq!(service.write(stage, &[byte], true), Ok(true));
+        }
+        let files = service.commit_named(&stages, &[]).unwrap();
+        for ((file, stage), name) in files.iter().zip(&stages).zip(names) {
+            assert_eq!(file.name, name);
+            assert_eq!(std::fs::read(&file.path).unwrap(), [stage.as_bytes()[37]]);
+            let stored = Path::new(&file.path).file_name().unwrap().to_str().unwrap();
+            assert!(hide_node_link::attachments::sent_name(stored), "{stored}");
+        }
     }
 
     /// PRD desk-queue D-12, B21: a session input's files held for the
@@ -1290,10 +1330,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-    )]
     fn a_stage_id_that_names_a_path_is_refused() {
         let (_dir, service) = attachments();
         for id in ["../escape", "/tmp/absolute", "a/b", "", ".", ".."] {
@@ -1307,7 +1343,10 @@ mod tests {
         service.begin(0, "ok-id", "shot.png", 1, false).unwrap();
         assert_eq!(service.write("ok-id", &[1], true), Ok(true));
         let path = service.commit(&["ok-id".to_owned()], false).unwrap();
-        assert!(path[0].contains("/attachments/ok-id-shot.png"), "{path:?}");
+        assert!(
+            Path::new(&path[0]).ends_with("attachments/ok-id-shot.png"),
+            "{path:?}"
+        );
     }
 
     #[test]
@@ -1341,6 +1380,7 @@ mod tests {
         let mut state = State::default();
         state.staged.push_back(Staged {
             request_id: "keep".to_owned(),
+            name: String::new(),
             connection: 0,
             path: PathBuf::from("/nonexistent/keep"),
             bytes: 1,
@@ -1348,6 +1388,7 @@ mod tests {
         });
         state.staged.push_back(Staged {
             request_id: "old".to_owned(),
+            name: String::new(),
             connection: 0,
             path: PathBuf::from("/nonexistent/old"),
             bytes: MAX_STAGED_BYTES,
@@ -1368,6 +1409,7 @@ mod tests {
         for index in 0..2 {
             state.staged.push_back(Staged {
                 request_id: format!("c{index}"),
+                name: String::new(),
                 connection: 0,
                 path: PathBuf::from(format!("/nonexistent/c{index}")),
                 bytes: MAX_STAGED_BYTES,
@@ -1434,6 +1476,7 @@ mod tests {
             for index in 0..(STAGED_KEEP - 1) {
                 state.staged.push_back(Staged {
                     request_id: format!("old{index}"),
+                    name: String::new(),
                     connection: 0,
                     path: PathBuf::from(format!("/nonexistent/old{index}")),
                     bytes: 1,
@@ -1552,6 +1595,7 @@ mod tests {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             state.staged.push_back(Staged {
                 request_id: "fresh".to_owned(),
+                name: String::new(),
                 connection: 0,
                 path: PathBuf::from("/nonexistent/fresh"),
                 bytes: MAX_STAGED_BYTES,

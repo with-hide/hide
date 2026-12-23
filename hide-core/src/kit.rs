@@ -21,13 +21,13 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
 use crate::handle::ChangeNotifier;
 use crate::node_access::{NodeLink, call_as};
+use crate::recover::{Resident, lock};
 use crate::runtime::{
     DeviceKitAnswer, DeviceKitCall, DeviceKitWork, KitJob, ProfilesRead, Runtime, StoreJob,
 };
@@ -48,7 +48,7 @@ const HOOK_DIAGNOSIS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 pub(crate) struct KitPump {
     stop: mpsc::Sender<()>,
     stopping: Arc<AtomicBool>,
-    worker: Option<thread::JoinHandle<()>>,
+    worker: Option<Resident>,
 }
 
 impl KitPump {
@@ -61,140 +61,134 @@ impl KitPump {
         let (stop, receiver) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         let cancelled = Arc::clone(&stopping);
-        let worker = thread::Builder::new()
-            .name("kit-pump".into())
-            .spawn(move || {
-                // This worker is the sole local diagnosis owner. A read and
-                // an install cannot overtake each other, and a due refresh
-                // is one deadline, never a queue of elapsed ticks.
-                let mut next_diagnosis = None;
-                while matches!(
-                    receiver.recv_timeout(PUMP_TICK),
-                    Err(mpsc::RecvTimeoutError::Timeout)
-                ) {
-                    if cancelled.load(Ordering::Acquire) || link.closed_reason().is_some() {
-                        break;
-                    }
-                    let Some(core) = runtime.upgrade() else {
-                        break;
-                    };
-                    let now = Instant::now();
-                    let Ok((job, store, export, diagnosis_due)) = core.lock().map(|mut locked| {
-                        locked.schedule_store(now);
-                        let job = locked.take_local_kit_job(now).map(|job| {
-                            let profiles = locked.profiles_due(node.as_str(), &job);
-                            (job, locked.retirement_projects(node.as_str()), profiles)
-                        });
-                        // The store's work runs once no kit job waits, and a
-                        // copy another machine asked for once no store work
-                        // does.
-                        let store = job
-                            .is_none()
-                            .then(|| locked.take_local_store_job())
-                            .flatten();
-                        let export = (job.is_none() && store.is_none())
-                            .then(|| locked.take_store_export())
-                            .flatten();
-                        let due = next_diagnosis.is_none()
-                            || (locked.ui_attached()
-                                && locked.settings_observed()
-                                && next_diagnosis.is_some_and(|next| now >= next));
-                        (job, store, export, due)
-                    }) else {
-                        break;
-                    };
-                    drop(core);
-                    let stored =
-                        store.map(|store| call_store(link.as_ref(), &store, LOCAL_CLI_DIR));
-                    let exported = export.map(|key| {
-                        let read = export_store(link.as_ref());
-                        (key, read)
-                    });
-                    let mut applied = false;
-                    let mut profiles_due = false;
-                    let report = job.map(|(job, retirement_projects, profiles)| {
-                        profiles_due = profiles;
-                        let kit = hide_node_link::protocol::Call::Kit {
-                            action: action_of(&job),
-                            cli_dir: LOCAL_CLI_DIR.to_owned(),
-                            retirement_projects,
-                        };
-                        let report =
-                            call_as::<hide_kit::KitReport>(link.as_ref(), kit, KIT_TIMEOUT)
-                                .map_err(|error| (unavailable_cause(&error), error.to_string()));
-                        if let (Ok(report), KitJob::Apply(scope)) = (&report, &job) {
-                            completed(node.as_str(), scope, report);
-                            applied = true;
-                        }
-                        report
-                    });
-                    if cancelled.load(Ordering::Acquire) || link.closed_reason().is_some() {
-                        break;
-                    }
-                    let profiles = (profiles_due && matches!(report, Some(Ok(_))))
-                        .then(|| read_profiles(link.as_ref()));
-                    // The hook diagnosis reads the same files, so it is read
-                    // again here: Memory's "update hooks" and the agent rows
-                    // follow what the kit just wrote.
-                    let diagnosis = (diagnosis_due || applied)
-                        .then(|| hook_diagnosis(link.as_ref(), node.as_str()));
-                    if diagnosis_due || applied {
-                        next_diagnosis = Some(Instant::now() + HOOK_DIAGNOSIS_REFRESH_INTERVAL);
-                    }
-                    let Some(core) = runtime.upgrade() else {
-                        break;
-                    };
-                    let Ok((changed, codex_handoff)) = core.lock().map(|mut locked| {
-                        // Core stops this owner before closing its fixed node.
-                        // No reply from that retiring connection may publish.
-                        if cancelled.load(Ordering::Acquire) || link.closed_reason().is_some() {
-                            return (false, None);
-                        }
-                        let mut changed = match stored {
-                            Some(answered) => locked.ingest_store_answer(node.as_str(), answered),
-                            None => false,
-                        };
-                        if let Some((key, read)) = exported {
-                            locked.ingest_store_export(&key, read);
-                        }
-                        changed |= match &report {
-                            Some(Ok(report)) => locked.ingest_kit_report(node.as_str(), report),
-                            Some(Err((cause, detail))) => {
-                                // The node never ran the kit: a daemon
-                                // outside the app, or a node with no home.
-                                locked.set_local_kit_unavailable(*cause, detail);
-                                true
-                            }
-                            None => false,
-                        };
-                        let codex_handoff = report.is_some().then(|| {
-                            locked
-                                .engine_for_machine(node.as_str())
-                                .map(|engine| (engine, locked.codex_daemon(node.as_str())))
-                        });
-                        if let Some(profiles) = profiles {
-                            changed |= locked.ingest_profiles(node.as_str(), profiles);
-                        }
-                        match diagnosis {
-                            Some(Some(diagnosis)) => {
-                                changed |= locked.ingest_hook_diagnosis(diagnosis);
-                            }
-                            Some(None) => changed |= locked.hook_diagnosis_failed(),
-                            None => {}
-                        }
-                        (changed, codex_handoff.flatten())
-                    }) else {
-                        break;
-                    };
-                    drop(core);
-                    if let Some((engine, daemon)) = codex_handoff {
-                        engine.set_codex_daemon(daemon);
-                    }
-                    if changed {
-                        notifier.notify();
-                    }
+        let worker = Resident::spawn("kit-pump", move || {
+            // This worker is the sole local diagnosis owner. A read and
+            // an install cannot overtake each other, and a due refresh
+            // is one deadline, never a queue of elapsed ticks.
+            let mut next_diagnosis = None;
+            while matches!(
+                receiver.recv_timeout(PUMP_TICK),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                if cancelled.load(Ordering::Acquire) || link.closed_reason().is_some() {
+                    break;
                 }
-            })?;
+                let Some(core) = runtime.upgrade() else {
+                    break;
+                };
+                let now = Instant::now();
+                let (job, store, export, diagnosis_due) = {
+                    let mut locked = lock(&core);
+                    locked.schedule_store(now);
+                    let job = locked.take_local_kit_job(now).map(|job| {
+                        let profiles = locked.profiles_due(node.as_str(), &job);
+                        (job, locked.retirement_projects(node.as_str()), profiles)
+                    });
+                    // The store's work runs once no kit job waits, and a
+                    // copy another machine asked for once no store work
+                    // does.
+                    let store = job
+                        .is_none()
+                        .then(|| locked.take_local_store_job())
+                        .flatten();
+                    let export = (job.is_none() && store.is_none())
+                        .then(|| locked.take_store_export())
+                        .flatten();
+                    let due = next_diagnosis.is_none()
+                        || (locked.ui_attached()
+                            && locked.settings_observed()
+                            && next_diagnosis.is_some_and(|next| now >= next));
+                    (job, store, export, due)
+                };
+                drop(core);
+                let stored = store.map(|store| call_store(link.as_ref(), &store, LOCAL_CLI_DIR));
+                let exported = export.map(|key| {
+                    let read = export_store(link.as_ref());
+                    (key, read)
+                });
+                let mut applied = false;
+                let mut profiles_due = false;
+                let report = job.map(|(job, retirement_projects, profiles)| {
+                    profiles_due = profiles;
+                    let kit = hide_node_link::protocol::Call::Kit {
+                        action: action_of(&job),
+                        cli_dir: LOCAL_CLI_DIR.to_owned(),
+                        retirement_projects,
+                    };
+                    let report = call_as::<hide_kit::KitReport>(link.as_ref(), kit, KIT_TIMEOUT)
+                        .map_err(|error| (unavailable_cause(&error), error.to_string()));
+                    if let (Ok(report), KitJob::Apply(scope)) = (&report, &job) {
+                        completed(node.as_str(), scope, report);
+                        applied = true;
+                    }
+                    report
+                });
+                if cancelled.load(Ordering::Acquire) || link.closed_reason().is_some() {
+                    break;
+                }
+                let profiles = (profiles_due && matches!(report, Some(Ok(_))))
+                    .then(|| read_profiles(link.as_ref()));
+                // The hook diagnosis reads the same files, so it is read
+                // again here: Memory's "update hooks" and the agent rows
+                // follow what the kit just wrote.
+                let diagnosis = (diagnosis_due || applied)
+                    .then(|| hook_diagnosis(link.as_ref(), node.as_str()));
+                if diagnosis_due || applied {
+                    next_diagnosis = Some(Instant::now() + HOOK_DIAGNOSIS_REFRESH_INTERVAL);
+                }
+                let Some(core) = runtime.upgrade() else {
+                    break;
+                };
+                let (changed, codex_handoff) = {
+                    let mut locked = lock(&core);
+                    // Core stops this owner before closing its fixed node.
+                    // No reply from that retiring connection may publish.
+                    if cancelled.load(Ordering::Acquire) || link.closed_reason().is_some() {
+                        break;
+                    }
+                    let mut changed = match stored {
+                        Some(answered) => locked.ingest_store_answer(node.as_str(), answered),
+                        None => false,
+                    };
+                    if let Some((key, read)) = exported {
+                        locked.ingest_store_export(&key, read);
+                    }
+                    changed |= match &report {
+                        Some(Ok(report)) => locked.ingest_kit_report(node.as_str(), report),
+                        Some(Err((cause, detail))) => {
+                            // The node never ran the kit: a daemon
+                            // outside the app, or a node with no home.
+                            locked.set_local_kit_unavailable(*cause, detail);
+                            true
+                        }
+                        None => false,
+                    };
+                    let codex_handoff = report.is_some().then(|| {
+                        locked
+                            .engine_for_machine(node.as_str())
+                            .map(|engine| (engine, locked.codex_daemon(node.as_str())))
+                    });
+                    if let Some(profiles) = profiles {
+                        changed |= locked.ingest_profiles(node.as_str(), profiles);
+                    }
+                    match diagnosis {
+                        Some(Some(diagnosis)) => {
+                            changed |= locked.ingest_hook_diagnosis(diagnosis);
+                        }
+                        Some(None) => changed |= locked.hook_diagnosis_failed(),
+                        None => {}
+                    }
+                    (changed, codex_handoff.flatten())
+                };
+                drop(core);
+                if let Some((engine, daemon)) = codex_handoff {
+                    engine.set_codex_daemon(daemon);
+                }
+                if changed {
+                    notifier.notify();
+                }
+            }
+        })?;
         Ok(Self {
             stop,
             stopping,
@@ -277,8 +271,7 @@ fn read_device_diagnosis(
 ) -> Option<hide_agent_hooks::Diagnosis> {
     let link = {
         let runtime = runtime.upgrade()?;
-        let guard = runtime.lock().ok()?;
-        guard.linked_node(device_id).ok()?.1
+        lock(&runtime).linked_node(device_id).ok()?.1
     };
     hook_diagnosis(link.as_ref(), device_id)
 }
@@ -312,81 +305,71 @@ pub(crate) fn spawn_device_worker(
     notifier: ChangeNotifier,
     device_id: String,
 ) -> std::io::Result<()> {
-    thread::Builder::new()
-        .name("hide-core-device-kit".into())
-        .spawn(move || {
-            loop {
-                let Some(core) = runtime.upgrade() else {
-                    return;
-                };
-                let Ok(call) = core.lock().map(|mut locked| {
-                    locked.take_device_kit_call(&device_id).map(|call| {
-                        let profiles = match &call.work {
-                            DeviceKitWork::Job(job) => locked.profiles_due(&device_id, job),
-                            DeviceKitWork::Store(_) | DeviceKitWork::Remove => false,
-                        };
-                        (call, profiles)
-                    })
-                }) else {
-                    return;
-                };
-                drop(core);
-                let Some((call, profiles_due)) = call else {
-                    return;
-                };
-                let answer = call_device(&call);
-                let profiles = (profiles_due && matches!(answer, DeviceKitAnswer::Report(Ok(_))))
-                    .then(|| read_profiles(call.channel.as_ref()));
-                if let (
-                    DeviceKitAnswer::Report(Ok(report)),
-                    DeviceKitWork::Job(KitJob::Apply(scope)),
-                ) = (&answer, &call.work)
-                {
-                    completed(&device_id, scope, report);
-                }
-                // A removed device's helper connection was kept open only
-                // for this call.
-                if call.work == DeviceKitWork::Remove {
-                    call.channel.close("device removed");
-                }
-                let Some(core) = runtime.upgrade() else {
-                    return;
-                };
-                let Ok((changed, codex_handoff)) = core.lock().map(|mut locked| {
-                    if let DeviceKitAnswer::Report(report) = &answer {
-                        locked.complete_device_connect_kit(
-                            &device_id,
-                            call.connect_attempt,
-                            report,
-                        );
-                    }
-                    let answered_report = matches!(answer, DeviceKitAnswer::Report(_));
-                    let mut changed =
-                        locked.ingest_device_kit_answer(&device_id, answer, call.daemon_off_run);
-                    let codex_handoff = answered_report
-                        .then(|| {
-                            locked
-                                .engine_for_machine(&device_id)
-                                .map(|engine| (engine, locked.codex_daemon(&device_id)))
-                        })
-                        .flatten();
-                    if let Some(profiles) = profiles {
-                        changed |= locked.ingest_profiles(&device_id, profiles);
-                    }
-                    (changed, codex_handoff)
-                }) else {
-                    return;
-                };
-                drop(core);
-                if let Some((engine, daemon)) = codex_handoff {
-                    engine.set_codex_daemon(daemon);
-                }
-                if changed {
-                    notifier.notify();
-                }
+    Resident::spawn("hide-core-device-kit", move || {
+        loop {
+            let Some(core) = runtime.upgrade() else {
+                return;
+            };
+            let call = {
+                let mut locked = lock(&core);
+                locked.take_device_kit_call(&device_id).map(|call| {
+                    let profiles = match &call.work {
+                        DeviceKitWork::Job(job) => locked.profiles_due(&device_id, job),
+                        DeviceKitWork::Store(_) | DeviceKitWork::Remove => false,
+                    };
+                    (call, profiles)
+                })
+            };
+            drop(core);
+            let Some((call, profiles_due)) = call else {
+                return;
+            };
+            let answer = call_device(&call);
+            let profiles = (profiles_due && matches!(answer, DeviceKitAnswer::Report(Ok(_))))
+                .then(|| read_profiles(call.channel.as_ref()));
+            if let (DeviceKitAnswer::Report(Ok(report)), DeviceKitWork::Job(KitJob::Apply(scope))) =
+                (&answer, &call.work)
+            {
+                completed(&device_id, scope, report);
             }
-        })
-        .map(|_| ())
+            // A removed device's helper connection was kept open only
+            // for this call.
+            if call.work == DeviceKitWork::Remove {
+                call.channel.close("device removed");
+            }
+            let Some(core) = runtime.upgrade() else {
+                return;
+            };
+            let (changed, codex_handoff) = {
+                let mut locked = lock(&core);
+                if let DeviceKitAnswer::Report(report) = &answer {
+                    locked.complete_device_connect_kit(&device_id, call.connect_attempt, report);
+                }
+                let answered_report = matches!(answer, DeviceKitAnswer::Report(_));
+                let mut changed =
+                    locked.ingest_device_kit_answer(&device_id, answer, call.daemon_off_run);
+                let codex_handoff = answered_report
+                    .then(|| {
+                        locked
+                            .engine_for_machine(&device_id)
+                            .map(|engine| (engine, locked.codex_daemon(&device_id)))
+                    })
+                    .flatten();
+                if let Some(profiles) = profiles {
+                    changed |= locked.ingest_profiles(&device_id, profiles);
+                }
+                (changed, codex_handoff)
+            };
+            drop(core);
+            if let Some((engine, daemon)) = codex_handoff {
+                engine.set_codex_daemon(daemon);
+            }
+            if changed {
+                notifier.notify();
+            }
+        }
+    })
+    .map(|_| ())
 }
 
 fn call_device(call: &DeviceKitCall) -> DeviceKitAnswer {

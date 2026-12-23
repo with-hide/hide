@@ -3485,7 +3485,6 @@ mod tests {
                 bot: "hide".into(),
                 thread: None,
                 origin: None,
-                reporting: true,
                 task: "출시 전 점검".into(),
                 intent: "automation-a1-at1".into(),
                 selection: None,

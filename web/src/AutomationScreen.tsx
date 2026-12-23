@@ -380,7 +380,7 @@ const RECENT_MARKS = 5;
 
 /**
  * The newest results as marks, oldest first (✓ ✗ – ■, ● while one goes), then the newest one's words (B3). A bot automation's
- * mark is its thread's state and opens that thread in its bot's room (`actions`); a thread no longer kept dims and opens nothing
+ * mark is how that run ended and opens its thread in its bot's room (`actions`); a thread no longer kept dims and opens nothing
  * (PRD bot-automation B13).
  */
 function RecentRuns({ automation, words, actions = null }: { automation: Automation; words: Words; actions?: Actions | null }) {

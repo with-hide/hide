@@ -919,6 +919,12 @@ mod tests {
     use hide_node_link::terminal::TerminalReport;
     const ID: &str = "01234567-0123-0123-0123-0123456789ab";
     const OTHER_ID: &str = "01234567-0123-0123-0123-0123456789ac";
+    /// A staged file of this machine, absolute as this system judges it.
+    const STAGED: &str = if cfg!(windows) {
+        "C:/state/attachments/image.png"
+    } else {
+        "/state/attachments/image.png"
+    };
 
     fn runtime() -> Runtime {
         let folder = tempfile::tempdir().unwrap();
@@ -1020,10 +1026,6 @@ mod tests {
     /// (`hide-node` `a_paste_is_written_before_the_keys_typed_behind_it`);
     /// the core asks it to hold, and to write once the files are staged.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-    )]
     fn failed_attachment_holds_enter_and_success_releases_in_order_without_extra_publication() {
         let mut runtime = runtime();
         let terminals = controlled(&mut runtime);
@@ -1049,11 +1051,8 @@ mod tests {
                 .unwrap()
                 .contains("20 MiB")
         );
-        runtime.finish_attachment(ID, None, Ok(vec!["/remote/private/image.png".to_owned()]));
-        assert_eq!(
-            delivered(&terminals),
-            [["\"/remote/private/image.png\"".to_owned()]]
-        );
+        runtime.finish_attachment(ID, None, Ok(vec![STAGED.to_owned()]));
+        assert_eq!(delivered(&terminals), [[format!("\"{STAGED}\"")]]);
         assert!(written(&mut runtime, ID));
         assert!(runtime.attachment.is_none());
         // A written paste is released too, so the router forgets which node
@@ -1086,7 +1085,7 @@ mod tests {
                 .unwrap()
                 .contains("64 KiB")
         );
-        runtime.finish_attachment(ID, None, Ok(vec!["/remote/file.png".to_owned()]));
+        runtime.finish_attachment(ID, None, Ok(vec![STAGED.to_owned()]));
         assert!(delivered(&terminals).is_empty());
         assert!(!runtime.attachment.as_ref().unwrap().operation.retryable);
     }
@@ -1143,10 +1142,6 @@ mod tests {
     /// held behind it is not a send either is the node's
     /// (`a_paste_is_written_before_the_keys_typed_behind_it`).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-    )]
     fn a_pasted_attachment_is_a_draft_for_the_doorbell_even_with_an_enter_held_behind_it() {
         let mut runtime = runtime();
         let _terminals = controlled(&mut runtime);
@@ -1167,7 +1162,7 @@ mod tests {
         };
         clocks(&mut runtime);
         begin(&mut runtime, ID, "pane-one");
-        runtime.finish_attachment(ID, None, Ok(vec!["/remote/file.png".to_owned()]));
+        runtime.finish_attachment(ID, None, Ok(vec![STAGED.to_owned()]));
         assert!(written(&mut runtime, ID));
         let (input, submit) = clocks(&mut runtime);
         assert!(input > 0 && submit == 0, "pasted text is an unsent draft");
@@ -1256,18 +1251,12 @@ mod tests {
         (runtime, terminals)
     }
 
-    const STAGED: &str = "/state/attachments/image.png";
-
     /// Issue 735: a drop reached the core 3 ms before the pane's first
     /// session was requested, failed as unavailable, and nothing was pasted.
     /// The paste now waits for that session and is written to it, whichever
     /// of the files and the session is first; the input typed behind it
     /// follows it there at the node.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-    )]
     fn a_drop_before_the_panes_first_session_is_written_to_that_session() {
         for files_first in [true, false] {
             let (mut runtime, terminals) = live_pane();
@@ -1299,7 +1288,7 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(
                 deliveries,
-                [(3, vec!["\"/state/attachments/image.png\"".to_owned()])],
+                [(3, vec![format!("\"{STAGED}\"")])],
                 "files_first={files_first}"
             );
             assert!(written(&mut runtime, ID));
@@ -1311,10 +1300,6 @@ mod tests {
     /// whose terminal never attached once its staged files stop being kept,
     /// the slot is free for the next drop, and a late session gets nothing.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-    )]
     fn a_drop_whose_terminal_never_attaches_fails_at_the_commit_grace() {
         let (mut runtime, terminals) = live_pane();
         begin(&mut runtime, ID, "pane-one");

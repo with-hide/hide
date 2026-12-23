@@ -2560,15 +2560,33 @@ fn owner_loop(
         let _ = notify.send(());
     });
     let _ = ready.send(Ok(()));
-    let mut _held_roots = hide_node::HeldRoots::default();
+    // A command that panics is given up alone: its caller hears that no reply
+    // came, and the next command is taken at once (ADR 0006, A panic in the
+    // daemon).
+    let mut held_roots = hide_node::HeldRoots::default();
+    while hide_core::recover::caught(|| {
+        serve(&core, &commands, analytics.as_ref(), &mut held_roots);
+    })
+    .is_err()
+    {}
+    core.clear_on_change();
+}
+
+/// Answers the commands until the daemon's stop, or until every sender is gone.
+fn serve(
+    core: &Core,
+    commands: &Receiver<Command>,
+    analytics: Option<&crate::product_analytics::Worker>,
+    held_roots: &mut hide_node::HeldRoots,
+) {
     while let Ok(command) = commands.recv() {
         match command {
             Command::DeliveryHuman { reply } => {
                 let _ = reply.send(core.prepare_delivery_human());
             }
-            Command::OnOwner(ask) => ask(&core),
+            Command::OnOwner(ask) => ask(core),
             Command::ProductEvent(event) => {
-                if let Some(worker) = &analytics {
+                if let Some(worker) = analytics {
                     hide_core::product_analytics::Sink::capture(&*worker.client, event);
                 }
             }
@@ -2859,7 +2877,7 @@ fn owner_loop(
                 // identities; the previous set closes once it is replaced.
                 let (held, identities) = hide_node::hold_roots(roots);
                 core.set_file_roots(hide_core::FileRoots::from_identities(identities));
-                _held_roots = held;
+                *held_roots = held;
                 let _ = reply.send(Ok(()));
             }
             Command::Dispatch {
@@ -3120,7 +3138,6 @@ fn owner_loop(
             Command::Shutdown => break,
         }
     }
-    core.clear_on_change();
 }
 
 #[cfg(test)]
@@ -3289,6 +3306,19 @@ mod tests {
         assert!(catalog_pending(
             &json!({"models_read_pending": false, "acp_tests_pending": true})
         ));
+    }
+
+    #[test]
+    fn a_command_that_panics_is_given_up_alone_and_the_core_answers_the_next() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = CoreHandle::bare(directory.path());
+        for _ in 0..2 {
+            let answer = core.on_owner(|_| -> () { panic!("planted") });
+            assert!(answer.is_err(), "its caller hears that no reply came");
+        }
+        assert_eq!(core.registered_paths("nowhere"), Ok(Vec::new()));
+        core.dispatch(br#"{"schema_version":1,"kind":"unknown"}"#.to_vec())
+            .unwrap();
     }
 
     /// A core stopped in its process, as a Herdr move stops it before the
