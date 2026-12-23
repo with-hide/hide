@@ -1,6 +1,6 @@
 //! The one mark that a turn runs in a thread ([`ThreadTurn`]), kept on its
 //! line from before its prompt goes to the agent until the turn ended, and
-//! what a start makes of one it finds (ADR 0066, A turn under way).
+//! what a start makes of one it finds (ADR 0074).
 
 use serde::{Deserialize, Serialize};
 

@@ -65,7 +65,7 @@ A thread with parts recovers the full first post, reserved cards, part positions
 The missing live tail becomes a gap and the queue is cleared.
 If the recovery file is also missing or unreadable, the read fails without reusing any old part numbers.
 An unreadable body is always left in place.
-Numbers only grow and a removed number is never used again (D-17).
+Numbers only grow and a removed number is never used again.
 Past 1,000 threads the oldest without work goes, leaving its starting message in place.
 The room and hotkey conversations survive every sweep (D-18).
 The live tail keeps up to 500 items plus up to 2,048 child-session ends, 2 MiB of text, 1,000 tool lines and 1 MiB of those lines.
@@ -143,8 +143,8 @@ A thread waiting in line takes an empty seat while fewer seats than the cap hold
 A seat that takes another thread ends its process first (`idle_taken`), and the thread that gave it up loads its stored session on its next message (`session/load`); no session is deleted.
 The thread that takes it starts on a closed host, so its session is told of the other threads and carries its conversation as a new one does.
 A process runs in its thread's profile, resolved as a pane's start resolves one ([ADR 0019, A bot's seat](0019-agent-profiles-and-accounts.md#a-bots-seat)); a thread switched to another profile ends the process in the old one before its next turn.
-The turn, the waiting cards, the refusal still to tell the agent, and a session not yet told the guide belong to the seat and leave with its process.
-A thread's own facts stay on its line and outlive any seat: a stop (`Process`, `SignIn`, `Failed`, kept in the index), a paused line, its session, its verdict and what was read.
+The turn, the waiting cards, the refusal still to tell and a session not yet told the guide leave with the seat's process.
+A thread's own facts stay on its line and outlive any seat: a stop (`Process`, `SignIn`, `Failed`, kept in the index), a paused line, its session, its verdict, what was read and [a turn under way](0074-cut-turns.md).
 
 A conversation, a thread reply and a new post each prepare one process while the operator writes (mission-132, `preload.rs`).
 Opening and keeping it use the same bot brief (`desk_box_bot` in `threads.rs`), including the instructions specific to the conversation.

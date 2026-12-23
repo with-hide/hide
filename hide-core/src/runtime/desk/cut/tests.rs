@@ -171,6 +171,7 @@ fn a_cut_turn_is_asked_about_once_and_goes_on_once_ahead_of_what_waits() {
         "{}",
         goes_on.text
     );
+    assert_eq!(goes_on.resume.as_deref(), Some("claude-session"));
     let handed = goes_on.fresh_words(&hide.runtime).expect("a new session's");
     assert!(handed.contains("배포 스크립트를 고쳐 줘"), "{handed}");
     assert_eq!(hide.asks(), []);
@@ -216,7 +217,8 @@ fn told_to_go_on_it_goes_once_across_another_end_of_hide() {
 }
 
 /// `그만하기` sends nothing and leaves the thread at rest, over the next
-/// start too; what waited behind the turn goes on.
+/// start too; what waited behind the turn goes on, a full line of it too,
+/// which refuses no answer.
 #[test]
 fn left_it_sends_nothing_and_what_waited_goes() {
     for waits in [false, true] {
@@ -224,14 +226,25 @@ fn left_it_sends_nothing_and_what_waited_goes() {
         let mut hide = Hide::start(root.path());
         hide.says(json!({"text": "하나"})).unwrap();
         hide.works();
-        if waits {
-            hide.says(json!({"thread": 1, "text": "둘"})).unwrap();
+        let behind = if waits {
+            crate::model::DESK_QUEUED_MAX
+        } else {
+            0
+        };
+        for n in 0..behind {
+            hide.says(json!({"thread": 1, "text": format!("다음 {n}")}))
+                .unwrap();
         }
         let mut hide = hide.again();
         hide.press(1, 1);
-        if waits {
-            let next = hide.works();
-            assert_eq!(next.text, "둘");
+        for n in 0..behind {
+            let mut sent = hide.sent();
+            assert_eq!(sent.len(), 1);
+            let next = sent.remove(0);
+            assert_eq!(next.text, format!("다음 {n}"));
+            if n == 0 {
+                opened_in(&mut hide.runtime, 0, AdapterId::CLAUDE);
+            }
             hide.ends(&next, "했어요.");
         }
         assert_eq!(hide.sent().len(), 0);

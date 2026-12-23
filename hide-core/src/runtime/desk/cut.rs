@@ -1,4 +1,4 @@
-//! A turn an end of Hide cut (ADR 0066, A turn under way): Hide asks the
+//! A turn an end of Hide cut (ADR 0074): Hide asks the
 //! person once, as the thread's one question, whether its bot goes on with
 //! it, and never goes on by itself. It is the question about lost work of a
 //! bot of another device (`away.rs`), with the same two answers.

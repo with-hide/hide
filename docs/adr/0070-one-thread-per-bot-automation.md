@@ -22,7 +22,7 @@ A run lasts while its thread works or waits for the operator (`AutomationTurn`),
 The thread's body is kept while a run goes in it, so the run reads its turn's end from memory.
 A run's message that waits for a seat at the bot's cap longer than `SEAT_WAIT_MS` (5 minutes) is taken back and the time skipped as `seats_full`.
 
-A run's turn: several automations can wake one thread, and one thread is at one run at a time, so the thread's line records which (`ThreadLine::run`): the automation and the message of the run that last began a turn there, and how its last turn ended.
+A run's turn: several automations can wake one thread, and one thread is at one run at a time, so the thread's line records which (`ThreadLine::run`): the automation and the message of the run that last began a turn there, and how its last finished turn ended; whether one is under way is the line's one mark ([ADR 0074](0074-cut-turns.md#a-turn-under-way)).
 That run's message begins a new conversation of the agent, so every turn after it, the agent's own, a session's end and the operator's answer included, is that run's until the next run's message begins one.
 The operator's words given to a run's turn while it goes (`지금 전달`, `desk/deliver.rs`) are read in that turn and leave it that run's; a run's message is no words of theirs and begins its own turn.
 A run's report, its end and what the main bot is told of it are read from that record and never from the thread's state, which the next turn moves (with-hide/hide#4305): a turn that failed or was stopped ends its run whatever is answered after it, and the next run's turn first ends the run before by its own turn and returns what it found (`desk_run_starts`), though a session of its still works.

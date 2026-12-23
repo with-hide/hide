@@ -1025,7 +1025,7 @@ impl SeatWorker {
             return;
         }
         // The turn's mark is on disk before its agent hears of it, so an end
-        // of Hide from here on finds the turn (ADR 0066, A turn under way).
+        // of Hide from here on finds the turn (ADR 0074).
         // The write goes on while the session opens.
         if let Some(receipt) = &send.receipt
             && let Err(reason) = receipt.wait(crate::latest_file::DISK_WAIT)
