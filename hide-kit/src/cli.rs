@@ -96,6 +96,23 @@ fn install_at(destination: &Path) -> Option<String> {
     Some(hide_agent_hooks::route::install_of_root(folder.parent()?))
 }
 
+/// Whether the command at `destination` is `target`'s installation's own, by
+/// where it sits or by what that installation's record last installed.
+fn installs_own(target: &KitTarget, destination: &Path) -> bool {
+    install_at(destination).as_deref() == Some(target.install.as_str())
+        || crate::record::load(&target.home, &target.install)
+            .is_ok_and(|record| record.owns_cli(destination))
+}
+
+/// Whether the account's `hide` command is `target`'s installation's own.
+pub(crate) fn held_by(target: &KitTarget) -> bool {
+    #[cfg(windows)]
+    let destination = windows::reached(target);
+    #[cfg(not(windows))]
+    let destination = std::fs::read_link(link_path(target)).ok();
+    destination.is_some_and(|destination| installs_own(target, &destination))
+}
+
 /// Whether `destination` is the command of another installation on this
 /// account that is still there.
 fn held_by_another(target: &KitTarget, destination: &Path) -> bool {
