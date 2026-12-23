@@ -2939,6 +2939,16 @@ pub struct DeskThreadRow {
     pub rev: u64,
 }
 
+impl DeskThreadRow {
+    /// When its line to read stands by: its last reply, or the end of a
+    /// mission it has to read when that is later (mission-147).
+    pub(crate) fn read_since_unix_ms(&self) -> u64 {
+        self.last_reply_at_unix_ms
+            .unwrap_or(self.last_at_unix_ms)
+            .max(self.ended_at_unix_ms.unwrap_or_default())
+    }
+}
+
 /// The device a thread waits for ([`DeskThreadRow::reconnecting`]).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskReconnecting {

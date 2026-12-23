@@ -19,7 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::tally::phone::{AgentKey, PhoneAgent, PhoneAsk, PhoneBotAskKind, PhoneBots, Projection};
+use super::tally::phone::{
+    AgentKey, PhoneAgent, PhoneAsk, PhoneBotAsk, PhoneBotAskKind, PhoneBots, Projection,
+};
 use super::tally::scope::OWN_GROUPS;
 use super::turn::human_key;
 use crate::agent_state::AgentGroup;
@@ -201,8 +203,8 @@ impl TurnList {
             }
         }
         if OWN_GROUPS.desk_asks == AgentGroup::NeedsYou {
-            for row in bot_rows(bots) {
-                list.insert(row);
+            for ask in &bots.asks {
+                list.insert(bot_row(bots, ask));
             }
         }
         for row in &own.rows {
@@ -330,44 +332,40 @@ fn own_row(
 
 /// A Hide Bot thread that asks: its ask id is new for each question, so a
 /// new one is a new line (PRD Hide Bot 2 B37).
-fn bot_rows(bots: &PhoneBots) -> impl Iterator<Item = TurnRow> + '_ {
-    bots.asks.iter().map(|ask| {
-        let name = bots
-            .bot(&ask.bot)
-            .map_or(ask.bot.as_str(), |bot| bot.name.as_str());
-        let line = match &ask.ask {
-            PhoneBotAskKind::Question { line } | PhoneBotAskKind::Bot { line } => {
-                Some(line.clone())
-            }
-            // A session stopped on a screen only a person ends is said by
-            // its subject, which each window words in its language.
-            PhoneBotAskKind::Session {
-                subject: Some(_), ..
-            } => None,
-            PhoneBotAskKind::Session { line, .. } => Some(line.clone()),
-            PhoneBotAskKind::Approval { .. } => None,
-            // A thread's mission: its title, and its decision's words when
-            // it asks one (with-hide/hide#3802).
-            PhoneBotAskKind::Mission { title, line, .. } => Some(match line {
-                Some(line) => format!("{title} · {line}"),
-                None => title.clone(),
-            }),
-        };
-        let detail = line.map_or_else(|| name.to_owned(), |line| format!("{name} · {line}"));
-        let mut row = own_row(
-            LineKind::Bot,
-            OWN_BOT,
-            &ask.id,
-            &ask.title,
-            Some(detail),
-            [String::from("ask")],
-            Some(ask.since_unix_ms),
-        );
-        if let PhoneBotAskKind::Session { subject, .. } = &ask.ask {
-            row.notice.subject.clone_from(subject);
-        }
-        row
-    })
+pub(crate) fn bot_row(bots: &PhoneBots, ask: &PhoneBotAsk) -> TurnRow {
+    let name = bots
+        .bot(&ask.bot)
+        .map_or(ask.bot.as_str(), |bot| bot.name.as_str());
+    let line = match &ask.ask {
+        PhoneBotAskKind::Question { line } | PhoneBotAskKind::Bot { line } => Some(line.clone()),
+        // A session stopped on a screen only a person ends is said by
+        // its subject, which each window words in its language.
+        PhoneBotAskKind::Session {
+            subject: Some(_), ..
+        } => None,
+        PhoneBotAskKind::Session { line, .. } => Some(line.clone()),
+        PhoneBotAskKind::Approval { .. } => None,
+        // A thread's mission: its title, and its decision's words when
+        // it asks one (with-hide/hide#3802).
+        PhoneBotAskKind::Mission { title, line, .. } => Some(match line {
+            Some(line) => format!("{title} · {line}"),
+            None => title.clone(),
+        }),
+    };
+    let detail = line.map_or_else(|| name.to_owned(), |line| format!("{name} · {line}"));
+    let mut row = own_row(
+        LineKind::Bot,
+        OWN_BOT,
+        &ask.id,
+        &ask.title,
+        Some(detail),
+        [String::from("ask")],
+        Some(ask.since_unix_ms),
+    );
+    if let PhoneBotAskKind::Session { subject, .. } = &ask.ask {
+        row.notice.subject.clone_from(subject);
+    }
+    row
 }
 
 /// This machine's missions and automations that stand in 내 차례, read in
@@ -454,6 +452,13 @@ impl OwnAsks {
             }
         }
         Self { rows, places }
+    }
+
+    /// The asking mission `id`'s line.
+    pub(crate) fn mission(&self, id: &str) -> Option<&TurnRow> {
+        self.rows
+            .iter()
+            .find(|row| row.notice.kind == LineKind::Mission && row.notice.key.pane_id == id)
     }
 
     /// The project the asking mission `id` works in, when the catalog names it.

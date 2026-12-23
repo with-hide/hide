@@ -384,7 +384,9 @@
     "told": {
       "fields": [
         "done",
+        "done_lines",
         "lines",
+        "lines_done",
         "lines_needs_you",
         "needs_you",
         "rows"
@@ -398,8 +400,11 @@
         "detail",
         "id",
         "kind",
+        "mark",
         "mission",
         "place",
+        "reply",
+        "run",
         "title"
       ],
       "line_kinds": [
@@ -407,9 +412,10 @@
         "automation",
         "bot"
       ],
-      "line_missions_budget": 393216,
+      "line_missions_budget": 262144,
       "max_detail_chars": 400,
       "max_line_mission_bytes": 16384,
+      "max_line_reply_bytes": 4096,
       "max_name_chars": 160,
       "max_row_line_bytes": 1024,
       "max_rows": 64,

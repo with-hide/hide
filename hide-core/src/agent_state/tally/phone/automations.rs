@@ -280,7 +280,7 @@ fn phone_record(record: &RecordSnapshot) -> PhoneRecord {
     }
 }
 
-fn phone_run(run: &RunSnapshot) -> PhoneRun {
+pub(crate) fn phone_run(run: &RunSnapshot) -> PhoneRun {
     PhoneRun {
         number: run.number,
         trigger: run.trigger,
