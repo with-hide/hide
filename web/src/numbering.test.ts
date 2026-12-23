@@ -259,7 +259,7 @@ describe("⌥n over the 태스크 list (sidebar-task-lens)", () => {
     retired.ui_state = { ...retired.ui_state, sidebar_lens: "prs" as unknown as "tasks" };
     expect(numberedList(retired)).toBe("tasks");
     const withPr = rows.map((item) => item.pane_id === "works"
-      ? { ...item, pulls: { pulls: [{ number: 42, title: "Fix", url: "https://github.com/acme/repo/pull/42", state: "mergeable" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null }] } }
+      ? { ...item, pulls: { pulls: [{ number: 42, title: "Fix", url: "https://github.com/acme/repo/pull/42", state: "mergeable" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null }] } }
       : item);
     const filtered = rest("tasks");
     filtered.ui_state = { ...filtered.ui_state, task_pr_only: true };

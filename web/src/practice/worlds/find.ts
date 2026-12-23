@@ -146,7 +146,7 @@ function loginRecord(nowMs: number): SessionRecord {
     folded_asks: [],
     omitted_requests: 0,
     outputs: [output],
-    pr_groups: [{ child: null, name: LOGIN_TITLE, pulls: [{ url: PR_URL, number: PR_NUMBER, title: PR_TITLE, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: at(1) }] }],
+    pr_groups: [{ child: null, name: LOGIN_TITLE, pulls: [{ url: PR_URL, number: PR_NUMBER, title: PR_TITLE, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: at(1), reference: null }] }],
    
     children: [],
   };
@@ -159,8 +159,8 @@ function pullRequest(nowMs: number): PullRequest {
     work: {
       author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [{ kind: "user", name: "you" }], asked_of_me: "direct",
       failed_checks: [], pending_checks: 0, check_counts: { total: 3, passed: 3, failed: 0, running: 0, waiting: 0, skipped: 0, unknown: 0 },
-      queue: { state: "not_queued" }, review_requested_at_unix_ms: nowMs - 22 * HOUR_MS,
-    },
+      queue: { state: "not_queued" }, review_requested_at_unix_ms: nowMs - 22 * HOUR_MS, reviewers: null, reviewers_more: 0, required_approvals: null,
+    }, merged_at_unix_ms: null, reference: null,
   };
 }
 
@@ -169,7 +169,7 @@ function prCard(nowMs: number): PrCard {
     workspace_id: PLACE.project, number: PR_NUMBER, reading: false, head: "0000003",
     body: "Sessions now expire by the server's clock, so a laptop whose clock runs fast no longer logs people out.",
     files: [{ path: "src/auth/session.ts", additions: 18, deletions: 6, generated: false }, { path: "src/auth/session.test.ts", additions: 34, deletions: 0, generated: false }],
-    files_total: 2, threads: [], merge: { methods: ["squash"], queue: false, can_merge: true }, failed: [], checks_completed_at_unix_ms: nowMs - 22 * HOUR_MS, write: null,
+    files_total: 2, threads: [], merge: { methods: ["squash"], queue: false, can_merge: true }, failed: [], checks_completed_at_unix_ms: nowMs - 22 * HOUR_MS, write: null, host: null,
   };
 }
 
@@ -211,7 +211,7 @@ function restored(desk: DeskModel): DeskModel {
 function restoreOperation(requestId: string | null): TaskOperation {
   return {
     id: 1, kind: "agent_start", phase: "ready", repository_root: `/work/${PLACE.project}`, branch: PLACE.branch, base_branch: null, path: `/work/${PLACE.project}`,
-    pane_id: RESTORED_PANE, agent_kind: LOGIN_SESSION.agent, failure: null, agent_phase: "started", agent_reason: null, agent_line: null, request_id: requestId,
+    pane_id: RESTORED_PANE, agent_kind: LOGIN_SESSION.agent, failure: null, agent_phase: "started", agent_reason: null, agent_line: null, request_id: requestId ?? undefined, device_id: null,
   };
 }
 

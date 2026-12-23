@@ -6,15 +6,15 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // layout. Every selector is a lookup: the snapshot carries every tab's layout,
 // so a tab switch never draws a waiting state (PRD S2 B3).
 
-import type { AgentLogoMode, DeskMentionThread, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadsPage as WireThreadsPage, DeskThreadsRead, DeskOutsidePlace, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
+import type { AgentLogoMode, DeskMentionThread, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadsPage as WireThreadsPage, DeskThreadsRead, DeskOutsidePlace, LinkOpen, PaneTurnRowMode, UsagePreferences } from "./generated/hided-ws";
 import type {
   ChangeRequestRef, CodedFailure, DiskCleanup, GithubStatus, Issue, IssueReference, IssueSettings, IssueWork,
   OverviewGraphChoices, OverviewGraphMetadata, PrGroup, PrSettlement, PrState, PrWork, ProjectAddReceipt,
   ProjectDisk, ProjectIssues, ProjectTasks, PullRequest, RepoPr, RepositoryClone, SessionPull, SessionPulls,
-  StoreAnswer, StoreAsk, StoreReport, TaskOperation, TaskView, WorktreeDisk,
+  StoreAnswer, StoreAsk, StoreReport, TaskOperation, TaskView, ThreadSource, WorktreeDisk,
 } from "./generated/snapshot";
 
-export type { DeskOutsidePlace, DeskThreadHit, DeskThreadSpot, DeskThreadsRead, DeskThreadsSearch, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadStart, ThreadSource } from "./generated/hided-ws";
+export type { DeskOutsidePlace, DeskThreadHit, DeskThreadSpot, DeskThreadsRead, DeskThreadsSearch, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadStart } from "./generated/hided-ws";
 
 // Generated from the core's own types (contracts/README.md, Snapshot types).
 export type {
@@ -32,7 +32,8 @@ export type {
   StoreCell, StoreCellFailure, StoreCellState, StoreChange, StoreChangeOutcome, StoreColumn, StoreFile,
   StoreFoundCopy, StoreFoundSkill, StoreItem, StoreItemKind, StorePassRefusal, StorePreview, StoreRefusalCause,
   StoreReport, StoreSource, StoreSourceSpec, StoreTrash, StoreTrashCause, StoreUnmanaged, StoreUpdateDiff,
-  StoreVersion, Task, TaskOperation, TaskRef, TaskSource, TaskSubIssue, TaskSubIssues, TaskView, WorktreeDisk,
+  StoreVersion, Task, TaskOperation, TaskRef, TaskSource, TaskSubIssue, TaskSubIssues, TaskView, ThreadSource,
+  WorktreeDisk,
 } from "./generated/snapshot";
 
 /** The status codes the core sends in `status_code`; the catalogs name one word for each (agents.status.*). */

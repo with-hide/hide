@@ -18,7 +18,7 @@ const status = (patch: Partial<GithubStatus>): GithubStatus => ({
   loading: false,
   stale: false,
   last_success_at_unix_ms: null,
-  ...patch,
+  unread_queries: [], host: null, ...patch,
 });
 
 const source = (patch: Partial<TaskSource>): TaskSource => ({
@@ -84,7 +84,7 @@ describe("Issue settings", () => {
   });
 
   it("names what Auto resolves to only where the core has shown it, and offers GitHub only to a Git project", () => {
-    const onDefault = project({ tasks: { source: source({}), tasks: [], overflow: false } });
+    const onDefault = project({ tasks: { source: source({}), tasks: [], overflow: false, sources: [] } });
     expect(issueSourceChoices(onDefault, undefined)).toEqual({
       value: "auto",
       options: [
@@ -96,7 +96,7 @@ describe("Issue settings", () => {
 
     // Chosen Local: the core has not said what Auto would be, so it is not guessed; the repository still names GitHub.
     const chosenLocal = project({
-      tasks: { source: source({ kind: "local", label: "Local", name: null, chosen: true }), tasks: [], overflow: false },
+      tasks: { source: source({ kind: "local", label: "Local", name: null, chosen: true }), tasks: [], overflow: false, sources: [] },
       home_issues: { repository: "acme/app", issues: [], overflow: false },
     });
     const local = issueSourceChoices(chosenLocal, "local");
@@ -104,7 +104,7 @@ describe("Issue settings", () => {
     expect(local.options.map((option) => option.label)).toEqual(["자동", "GitHub · acme/app", "로컬"]);
 
     // A folder is always Local; a GitHub choice it cannot take reads as Auto.
-    const folder = project({ is_git: false, tasks: { source: source({ kind: "local", label: "Local", name: null, chosen: true }), tasks: [], overflow: false } });
+    const folder = project({ is_git: false, tasks: { source: source({ kind: "local", label: "Local", name: null, chosen: true }), tasks: [], overflow: false, sources: [] } });
     expect(issueSourceChoices(folder, "github")).toEqual({
       value: "auto",
       options: [
@@ -117,7 +117,7 @@ describe("Issue settings", () => {
   it("words the same choices and the gh state in English", () => {
     expect(githubAccessLineIn({ state: "failed", category: "not_logged_in" }, english).text).toBe("Not signed in to gh");
     expect(githubAccessLineIn({ state: "failed", category: "from a newer gh" as GithubFailureCategory }, english).text).toBe("from a newer gh");
-    const onDefault = project({ tasks: { source: source({}), tasks: [], overflow: false } });
+    const onDefault = project({ tasks: { source: source({}), tasks: [], overflow: false, sources: [] } });
     expect(issueSourceChoicesIn(onDefault, undefined, english).options.map((option) => option.label)).toEqual(["Automatic (GitHub)", "GitHub · acme/app", "Local"]);
   });
 });

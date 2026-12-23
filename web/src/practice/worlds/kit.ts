@@ -456,7 +456,7 @@ function deskCheckout(model: DeskModel, place: PracticePlace, scope: AgentScope,
       deletion_gate: { blocked: null, warnings: [], pane_count: model.panes.length, can_delete_branch: true, branch_loss: null, discard: null },
     },
     pull_request: null,
-    github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowMs },
+    github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowMs, unread_queries: [], host: null },
     tabs,
     active_tab_id: model.activeTab,
     // A tab holding only delegated children stays off the strip; the sidebar still reaches it.

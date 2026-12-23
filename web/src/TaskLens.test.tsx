@@ -742,7 +742,7 @@ it("draws a middle child's whole pull request list on its child row, its grandch
   // A -> B -> C: B made #41 and C made #42. The core lays one list on each
   // session (with-hide/hide-private docs/task-identity.md, One list per session); B's is both.
   const pull = (number: number, state: SessionPull["state"], holder: string, own: boolean): SessionPull => ({
-    url: `https://github.com/acme/app/pull/${number}`, number, title: `PR ${number}`, state, own, holders: [holder], stale: false, last_read_at_unix_ms: null,
+    url: `https://github.com/acme/app/pull/${number}`, number, title: `PR ${number}`, state, own, holders: [holder], stale: false, last_read_at_unix_ms: null, reference: null,
   });
   const agents = [
     row("a", { lineage_child_pane_ids: ["b"], pulls: { pulls: [pull(41, "mergeable", "작업 b", false), pull(42, "merged", "작업 c", false)] } }),
@@ -938,7 +938,7 @@ it("offers only 프로젝트 and 태스크 in the sidebar switch, maps a stored 
 });
 
 it("filters 태스크 rows by the PR 있는 것 chip across 내 차례, 작업 중 and 쉬는 중, clears on second press, and restores from ui_state", async () => {
-  const pull = (number: number): SessionPull => ({ number, title: `PR ${number}`, url: `https://github.com/acme/hide/pull/${number}`, state: "mergeable", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+  const pull = (number: number): SessionPull => ({ number, title: `PR ${number}`, url: `https://github.com/acme/hide/pull/${number}`, state: "mergeable", own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null });
   const agents = [
     row("turn-pr", { mark: "turn", group: "needs_you", pulls: { pulls: [pull(4179)] } }),
     row("turn-plain", { mark: "turn", group: "needs_you" }),

@@ -30,7 +30,7 @@ const PROJECT = { agent_scope: emptyScope(),
 const CHECKOUT = { id: "main", label: "main", branch: "main", tabs: [] } as unknown as Checkout;
 
 function task(number: number): Task {
-  return { key: `github:acme/project#${number}`, source: "github", id: `#${number}`, url: `https://github.com/acme/project/issues/${number}`, title: `Task ${number}`, open: true };
+  return { key: `github:acme/project#${number}`, source: "github", id: `#${number}`, url: `https://github.com/acme/project/issues/${number}`, title: `Task ${number}`, open: true, updated_at_unix_ms: null, created_at_unix_ms: null, closed_at_unix_ms: null, blocked_by: [], sub_issues: null, author: null, assignees: [] };
 }
 
 function block(verb: RequestVerb, extra: Partial<AgentRequest> = {}): AgentRequest {

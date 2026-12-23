@@ -40,13 +40,13 @@ async function mountCard(url: string, reference: ChangeRequestRef, reason: "revi
   const pr: PullRequest = {
     number: NUMBER, title: "Retry a payment at most three times", url, reference, badge: "open", state: "pending", is_draft: false, review: null, checks: "pending",
     head_branch: "feat/retry", base_branch: "main", closing_issues: [],
-    work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 1, queue: { state: "not_queued" }, review_requested_at_unix_ms: null },
-    ...over.pr,
+    work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 1, queue: { state: "not_queued" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null },
+    merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, ...over.pr,
   };
   const host = over.host ?? GITHUB;
   checkout.branch = "feat/retry";
   checkout.pull_request = pr;
-  checkout.github = { available: true, loading: false, stale: false, failure_category: null, last_success_at_unix_ms: Date.now(), host };
+  checkout.github = { available: true, loading: false, stale: false, failure_category: null, last_success_at_unix_ms: Date.now(), host, unread_queries: [] };
   project.pull_requests = [pr];
   project.agent_scope!.prs = { rows: [{ number: NUMBER, group: "needs_you", fold: null, reason: { kind: reason }, agents: [], agent_pane: null, checkout_id: checkout.id, checkout_ids: [checkout.id], issue: null }], groups: [{ group: "needs_you", numbers: [NUMBER] }], needs_you: 1 } as never;
   rest.pr_work = { link: null, feedback: null, cards: [{ workspace_id: project.id, number: NUMBER, host, reading: false, head: "a".repeat(40), body: null, files: [{ path: "src/retry.ts", additions: 3, deletions: 1, generated: false }], files_total: 1, threads: [], merge: { can_merge: true, methods: ["merge"], queue: false }, failed: [], write: null }] };

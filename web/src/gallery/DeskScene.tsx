@@ -239,7 +239,7 @@ function samplePicture(): Blob {
 
 /** A card's pull requests as the session's PR list draws them on the shelf. */
 function scenePulls(job: DeskJob): SessionPull[] {
-  return job.pull_requests.map((pull) => ({ url: `https://github.com/with-hide/hide/pull/${pull.number}`, number: pull.number, title: `${job.title} #${pull.number}`, state: pull.state, own: true, holders: [], stale: false, last_read_at_unix_ms: null }));
+  return job.pull_requests.map((pull) => ({ url: `https://github.com/with-hide/hide/pull/${pull.number}`, number: pull.number, title: `${job.title} #${pull.number}`, state: pull.state, own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null }));
 }
 
 /** A session open beside Desk: its head and outputs shelf, its conversation, and the question Hide found above the box when it asks. */
@@ -1198,7 +1198,7 @@ function ThreadLeftStates() {
   ];
   const outputs = [OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes, OUTPUTS.light1, OUTPUTS.light2, OUTPUTS.galleryPage];
   const pulls: SessionPull[] = mission.nodes.flatMap((node) => node.prs.map((pr) => ({
-    url: pr.url!, number: pr.number, title: pr.number === 12 ? "로그인" : node.title, state: pr.state!, own: true, holders: [], stale: false, last_read_at_unix_ms: null,
+    url: pr.url!, number: pr.number, title: pr.number === 12 ? "로그인" : node.title, state: pr.state!, own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null,
   })));
   pulls.push({ ...pulls[0]!, url: "https://github.com/o/r/pull/1", number: 1, title: "PR 1" });
   // The desk's tabs: two pages, and two files the operator opened, one of them in two areas.

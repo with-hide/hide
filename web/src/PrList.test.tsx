@@ -56,9 +56,9 @@ function pr(number: number, over: Partial<PullRequest> = {}): PullRequest {
       failed_checks: [],
       pending_checks: 0,
       queue: { state: "not_queued" },
-      review_requested_at_unix_ms: null,
+      review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null,
     },
-    ...over,
+    closing_issues: [], merged_at_unix_ms: null, created_at_unix_ms: null, reference: null, ...over,
   };
 }
 

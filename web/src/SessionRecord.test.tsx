@@ -447,7 +447,7 @@ it("holds one restore in flight and keeps a late launch failure on the record fo
     expect(restore().disabled).toBe(true);
     expect(text(restore())).toBe("Restoring…");
     const requestId = (starts()[0]!.payload as { request_id: string }).request_id;
-    const operation = { id: 42, kind: "agent_start" as const, phase: "ready" as const, repository_root: checkout.path, branch: null, base_branch: null, path: checkout.path, pane_id: "resumed", agent_kind: "claude", failure: null, agent_phase: "starting", agent_reason: null, agent_line: null, request_id: requestId };
+    const operation = { id: 42, device_id: null, kind: "agent_start" as const, phase: "ready" as const, repository_root: checkout.path, branch: null, base_branch: null, path: checkout.path, pane_id: "resumed", agent_kind: "claude", failure: null, agent_phase: "starting", agent_reason: null, agent_line: null, request_id: requestId };
     await act(async () => useShellStore.setState({ rest: { ...rest, task_operation: operation } }));
     expect(restore().disabled).toBe(true);
     const failed = { ...operation, agent_phase: "failed", agent_reason: "agent_not_found", agent_line: null };
@@ -464,7 +464,7 @@ it("holds one restore in flight and keeps a late launch failure on the record fo
     await act(async () => useShellStore.setState({ rest: { ...rest, task_operation: failed, status: { ...rest.status, last_error: { kind: "fixture_refusal", retryable: true, occurred_at: AT, request_id: "another-request", message: "Unrelated refusal" } } } }));
     expect(restore().disabled).toBe(true);
     expect(view.container.querySelector('[role="alert"]')).toBeNull();
-    await act(async () => useShellStore.setState({ rest: { ...rest, task_operation: { ...operation, agent_phase: "unknown" } } }));
+    await act(async () => useShellStore.setState({ rest: { ...rest, task_operation: { device_id: null, ...operation, agent_phase: "unknown" } } }));
     expect(restore().disabled).toBe(false);
     expect(text(restore())).toBe("Check start status");
     expect(useUiStore.getState().focusWhenListed).toBeNull();
@@ -472,7 +472,7 @@ it("holds one restore in flight and keeps a late launch failure on the record fo
     await act(async () => restore().click());
     expect(starts()[2]!.payload).toEqual({ ...(starts()[0]!.payload as object), confirm_only: true });
     expect(restore().disabled).toBe(true);
-    await act(async () => useShellStore.setState({ rest: { ...rest, task_operation: { ...operation, agent_phase: "started" } } }));
+    await act(async () => useShellStore.setState({ rest: { ...rest, task_operation: { device_id: null, ...operation, agent_phase: "started" } } }));
     expect(useUiStore.getState().focusWhenListed).toBe("resumed");
   } finally { await view.unmount(); }
 });

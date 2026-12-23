@@ -132,12 +132,12 @@ it("says there are no open pull requests, keeps the last list dimmed under one l
     await click('[data-phone-tab="prs"]');
     expect(container.querySelector('[data-phone-prs-state="empty"]')).not.toBeNull();
 
-    const stale = project({ github: [{ failure_category: "network_or_rate_limit", available: false, loading: false, stale: true, last_success_at_unix_ms: 1_000 }] });
+    const stale = project({ github: [{ failure_category: "network_or_rate_limit", available: false, loading: false, stale: true, last_success_at_unix_ms: 1_000, unread_queries: [], host: null }] });
     await prs([pr(1)], stale);
     expect(container.querySelector('[data-phone-prs-state="stale"]')).not.toBeNull();
     expect(container.querySelector(`[data-phone-pr="${keyOf(1)}"]`)).not.toBeNull();
 
-    const signedOut = project({ github: [{ failure_category: "not_logged_in", available: false, loading: false, stale: false, last_success_at_unix_ms: null }] });
+    const signedOut = project({ github: [{ failure_category: "not_logged_in", available: false, loading: false, stale: false, last_success_at_unix_ms: null, unread_queries: [], host: null }] });
     await prs([], signedOut);
     expect(container.querySelector('[data-phone-prs-state="blocked"]')!.getAttribute("data-phone-prs-gh")).toBe("not_logged_in");
   } finally {
@@ -146,7 +146,7 @@ it("says there are no open pull requests, keeps the last list dimmed under one l
 });
 
 it("opens a page that reads the card, shows its files and lines and GitHub's address, and blocks Merge with the desktop's reason", async () => {
-  const blocked = pr(7, { checks: "pending", state: "pending", work: { ...pr(7).work!, merge_state: "blocked", pending_checks: 2, check_counts: null } });
+  const blocked = pr(7, { checks: "pending", state: "pending", work: { ...pr(7).work!, merge_state: "blocked", pending_checks: 2, check_counts: undefined } });
   const { container, click, sent, q, unmount } = await connect([pr(1), blocked]);
   try {
     await click('[data-phone-tab="prs"]');

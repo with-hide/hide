@@ -59,7 +59,7 @@ export function landingPrCard(): PrCard {
       { path: "src/export/button.tsx", additions: 24, deletions: 3, generated: false },
       { path: "src/export/csv.test.ts", additions: 88, deletions: 0, generated: false },
     ],
-    files_total: 3, threads: [], merge: { methods: ["merge", "squash"], queue: false, can_merge: true }, failed: [], write: null,
+    files_total: 3, threads: [], merge: { methods: ["merge", "squash"], queue: false, can_merge: true }, failed: [], write: null, host: null,
   };
 }
 
@@ -67,7 +67,7 @@ export function landingPrCard(): PrCard {
 export function landingPrWork(pull: PullRequest): PullRequest {
   return {
     ...pull, review: "approved", checks: "passing",
-    work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 0, check_counts: { total: 12, passed: 12, failed: 0, running: 0, waiting: 0, skipped: 0, unknown: 0 }, queue: { state: "not_queued" }, review_requested_at_unix_ms: null },
+    work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 0, check_counts: { total: 12, passed: 12, failed: 0, running: 0, waiting: 0, skipped: 0, unknown: 0 }, queue: { state: "not_queued" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null },
   } as PullRequest;
 }
 

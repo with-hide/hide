@@ -77,14 +77,14 @@ function pullRequest(spec: Spec, nowMs: number): PullRequest {
   const counts = { total: 2, passed: 2 - spec.failed, failed: spec.failed, running: 0, waiting: 0, skipped: 0, unknown: 0 };
   return {
     number: spec.number, title: spec.title, url: ref.url, reference: ref, badge: spec.mine ? "open" : "review", review: spec.mine ? "approved" : "review_required", is_draft: false,
-    checks: spec.failed ? "failing" : "passing", state: spec.state,
+    checks: spec.failed ? "failed" : "passing", state: spec.state,
     created_at_unix_ms: nowMs - (spec.hoursAgo + 2) * HOUR_MS, updated_at_unix_ms: nowMs - spec.hoursAgo * HOUR_MS, head_branch: spec.branch, base_branch: "main", closing_issues: [],
     work: {
       author: spec.mine ? "you" : "teammate", author_is_bot: false, mine: spec.mine, merge_state: spec.failed ? "blocked" : "clean",
       review_requests: spec.mine ? [] : [{ kind: "user", name: "you" }], asked_of_me: spec.mine ? "none" : "direct",
-      failed_checks: spec.failed ? [{ name: "unit-test", url: `${ref.checks_url}` }] : [], pending_checks: 0, check_counts: counts, queue: { state: "not_queued" },
+      failed_checks: spec.failed ? [{ name: "unit-test", url: `${ref.checks_url}` }] : [], pending_checks: 0, check_counts: counts, queue: { state: "not_queued" }, reviewers: [], reviewers_more: 0, required_approvals: null,
       review_requested_at_unix_ms: spec.mine ? null : nowMs - spec.hoursAgo * HOUR_MS,
-    },
+    }, merged_at_unix_ms: null,
   } as PullRequest;
 }
 
@@ -112,7 +112,7 @@ function mrCard(): PrCard {
 /** A project as the core sends it once its host read it: the host and repository on its checkout, its pull requests and their board. */
 function read(project: Workspace, host: HostDeclaration, path: string, nowMs: number): Workspace {
   const specs = SPECS.filter((spec) => spec.path === path);
-  const github = { available: true, loading: false, stale: false, failure_category: null, last_success_at_unix_ms: nowMs - 30_000, host, repository: { name: host.key === "gitlab" ? `gitlab.com/${path}` : path, url: `https://example.com/${path}` } };
+  const github = { available: true, loading: false, stale: false, failure_category: null, last_success_at_unix_ms: nowMs - 30_000, unread_queries: [], host, repository: { name: host.key === "gitlab" ? `gitlab.com/${path}` : path, url: `https://example.com/${path}` } };
   return {
     ...project,
     checkouts: project.checkouts.map((checkout) => ({ ...checkout, github })),

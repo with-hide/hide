@@ -186,8 +186,8 @@ export function checkout(spec: CheckoutSpec, nowSeconds: number): Checkout {
           pane_count: panes.length,
           deletion_gate: { blocked: null, warnings: [], pane_count: 0, can_delete_branch: true, branch_loss: null, discard: null },
         },
-    pull_request: spec.pr ? { url: "", review: null, ...spec.pr } : null,
-    github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowSeconds * 1000 },
+    pull_request: spec.pr ? { url: "", review: null, closing_issues: [], checks: "unknown", head_branch: "", base_branch: "", merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "unknown" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, reference: null, ...spec.pr } : null,
+    github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowSeconds * 1000, unread_queries: [], host: null },
     tabs: panes.length ? [{ id: `${spec.id}:t1`, workspace_id: spec.workspace, checkout_id: spec.id, label: "1", sidebar: { manual_name: null, number: 1, named_by_operator: false }, empty: false, delegated: false, panes: panes.map(pane) }] : [],
     active_tab_id: panes.length ? `${spec.id}:t1` : null,
     // The tab strip names the one tab, as the core does, so the strip never draws a blank tab beside its +.
@@ -256,7 +256,7 @@ type PullState = "failed" | "pending" | "mergeable" | "merged";
 
 /** One PR of a row's list as the core lays it (`AgentRow.pulls`): its own when `holder` is null, else a descendant's. */
 export function listedPull(number: number, title: string, state: PrState, holder: string | null = null, url = `https://example.invalid/hide/pull/${number}`): SessionPull {
-  return { url, number, title, state, own: holder === null, holders: holder ? [holder] : [], stale: false, last_read_at_unix_ms: null };
+  return { url, number, title, state, own: holder === null, holders: holder ? [holder] : [], stale: false, last_read_at_unix_ms: null, reference: null };
 }
 
 /** One PR the row holds the duty of (D-39), and the row's list holding it alone. */

@@ -45,7 +45,7 @@ it("opens a GitHub project's repository page from its sidebar mark", async () =>
   const tokens = (JSON.parse(tokensText) as { tokens: Record<string, { value: number }> }).tokens;
   for (const name of ["--size-sidebar-ideal", "--size-sidebar-min", "--size-sidebar-max"]) document.documentElement.style.setProperty(name, `${tokens[name]?.value}px`);
   initializeInterfaceI18n("en");
-  const status: GithubStatus = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1, repository: { name: "acme/app", url: "https://github.com/acme/app" } };
+  const status: GithubStatus = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1, repository: { name: "acme/app", url: "https://github.com/acme/app" }, unread_queries: [], host: null };
   const app = project("app", "acme/app", status);
   useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: false });
   useShellStore.setState({ connection: "live", agents: [], rest: legacyRest({ navigator: { devices: [LOCAL], workspaces: [app], focused_device_id: "local", focused_checkout_id: app.checkouts[0]!.id } }, []) });

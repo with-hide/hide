@@ -27,7 +27,7 @@ const pr = (number: number, title: string, state: string, source: WorkSession, s
 /** An issue the session made, which the record's 결과물 lists after the Views. */
 const issue = (number: number, title: string, state: "open" | "closed"): WorkOutput => ({ ...pr(number, title, state, SESSION, "세션 기록 재설계 PRD"), kind: "issue", url: `https://example.invalid/issues/${number}` });
 /** One PR of a session's list as the core lays it: its own when `holder` is null, else a descendant's. */
-const listed = (number: number, title: string, state: PrState, holder: string | null = null): SessionPull => ({ url: `https://example.invalid/pull/${number}`, number, title, state, own: holder === null, holders: holder ? [holder] : [], stale: false, last_read_at_unix_ms: AT });
+const listed = (number: number, title: string, state: PrState, holder: string | null = null): SessionPull => ({ url: `https://example.invalid/pull/${number}`, number, title, state, own: holder === null, holders: holder ? [holder] : [], stale: false, last_read_at_unix_ms: AT, reference: null });
 const flow = (id: string, name: string, minutes: number, requests: WorkRequest[], result: WorkFlow["result"]): WorkFlow => ({ id, name, at_unix_ms: AT + minutes * MIN, requests, request_count: requests.filter((one) => !one.letter_from).length, result });
 const empty = { status: null, asks: [], folded_asks: [], flows: [], omitted_requests: 0, outputs: [], pr_groups: [], children: [] } satisfies Partial<RecordValue>;
 // Invented content matching the user-approved record design.
@@ -126,7 +126,7 @@ export function SessionWorkScene({ params }: { params: URLSearchParams }) {
     const base = sidebarScene("reference", REFERENCE_FOLDS, AT);
     const project = base.rest.navigator!.workspaces!.find((row) => row.id === "hide")!;
     const record = recordFor(BASE, params.get("case"));
-    project.tasks = { source: { kind: "local", label: "Local", name: null, reading: false, failure: null, last_read_at_unix_ms: AT }, tasks: [], overflow: false };
+    project.tasks = { source: { kind: "local", label: "Local", name: null, reading: false, failure: null, last_read_at_unix_ms: AT, chosen: false }, tasks: [], overflow: false, sources: [] };
     record.cwd = project.checkouts[0]!.path;
     if (params.get("content") === "long") record.title += " - 긴 한국어 제목과 요청의 줄바꿈 확인";
     base.rest.status = { ...base.rest.status, background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: state !== "off", chosen: true, agent_summary: true } };
@@ -158,7 +158,7 @@ export function SessionWorkScene({ params }: { params: URLSearchParams }) {
   const actions = useMemo(() => createActions((event) => {
     if (event.kind === "agent_start_in_checkout") {
       if (state === "restore-failed") useShellStore.setState(s => ({rest:{...s.rest,status:{...s.rest?.status,last_error:{kind:"fixture_refusal",retryable:true,occurred_at:AT,request_id:String(event.payload.request_id),message:"Fixture start refused"}}}}));
-      if (state === "restore-unknown") useShellStore.setState(s => ({ rest: { ...s.rest, task_operation: { id: 42, kind: "agent_start", phase: "ready", repository_root: fixture.record.cwd, branch: null, base_branch: null, path: fixture.record.cwd, pane_id: "resumed", agent_kind: "claude", failure: null, agent_phase: "unknown", agent_reason: null, agent_line: null, request_id: String(event.payload.request_id) } } }));
+      if (state === "restore-unknown") useShellStore.setState(s => ({ rest: { ...s.rest, task_operation: { id: 42, kind: "agent_start", phase: "ready", repository_root: fixture.record.cwd, branch: null, base_branch: null, path: fixture.record.cwd, pane_id: "resumed", agent_kind: "claude", failure: null, agent_phase: "unknown", agent_reason: null, agent_line: null, request_id: String(event.payload.request_id), device_id: null } } }));
     }
     if (event.kind === "session_work_search") useShellStore.setState({ sessionWorkSearch: { query: String(event.payload.query), loading: false, failure: null, results: [{ session: SESSION, title: fixture.record.title, matched: "세션 검색을 연결하고 좁은 칸에서도 읽기 좋게 해줘", at_unix_ms: AT, cwd: fixture.record.cwd }] } });
     return true;

@@ -86,7 +86,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     const failure = "agent_start.not_saved";
     for (const taskId of [42, 43]) {
       const rest = useShellStore.getState().rest!;
-      await act(async () => useShellStore.setState({ rest: { ...rest, task_operation: { id: taskId, kind: "agent_start", phase: "failed", repository_root: "/fixture", branch: null, base_branch: null, path: "/fixture", pane_id: null, agent_kind: provider === "terminal" ? null : provider, failure, agent_phase: null, agent_reason: null, agent_line: null, request_id: original.request_id } } }));
+      await act(async () => useShellStore.setState({ rest: { ...rest, task_operation: { id: taskId, kind: "agent_start", phase: "failed", repository_root: "/fixture", branch: null, base_branch: null, path: "/fixture", pane_id: null, agent_kind: provider === "terminal" ? null : provider, failure, agent_phase: null, agent_reason: null, agent_line: null, request_id: original.request_id, device_id: null } } }));
       expect(container.querySelector('[role="alert"]')?.textContent).toBe("The agent start could not be saved. Try again in this terminal.");
       const confirm = [...container.querySelectorAll("button")].find((row) => row.textContent === "Check start status")!;
       expect(confirm).toBeDefined();

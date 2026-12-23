@@ -25,7 +25,7 @@ function workspace(id: string, tasks: Task[], workedOn: string[] = []): Workspac
 }
 
 function item(intent: string, phase: BacklogItem["phase"], at: number, extra: Partial<BacklogItem> = {}): BacklogItem {
-  return { intent, workspace_id: "p", title: intent, phase, task_key: null, failure: null, retry: false, missed: null, at_unix_ms: at, ...extra };
+  return { intent, workspace_id: "p", title: intent, phase, task_key: null, failure: null, retry: false, at_unix_ms: at, ...extra };
 }
 
 describe("a project's backlog (B27, B28)", () => {
@@ -162,7 +162,7 @@ describe("the title the input keeps (B29, B42)", () => {
 });
 
 describe("where an item goes (B26, B39)", () => {
-  const source = (extra: Partial<TaskSource>): TaskSource => ({ kind: "github", label: "GitHub", name: "acme/app", reading: false, failure: null, last_read_at_unix_ms: null, ...extra });
+  const source = (extra: Partial<TaskSource>): TaskSource => ({ kind: "github", label: "GitHub", name: "acme/app", reading: false, failure: null, last_read_at_unix_ms: null, chosen: false, ...extra });
 
   it("says public, private, or may be public for GitHub, and this device only for a memo or no source", () => {
     expect(destinationOf(source({ public: true }))).toBe("public");

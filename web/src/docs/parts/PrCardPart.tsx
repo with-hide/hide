@@ -20,12 +20,12 @@ function fixture() {
     head_branch: "feat/orders-v2", base_branch: "main", closing_issues: [], created_at_unix_ms: minutesAgo(70), updated_at_unix_ms: minutesAgo(4),
     work: {
       author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 0,
-      check_counts: { total: 12, passed: 12, failed: 0, running: 0, waiting: 0, skipped: 0, unknown: 0 }, queue: { state: "not_queued" }, review_requested_at_unix_ms: null,
-    },
+      check_counts: { total: 12, passed: 12, failed: 0, running: 0, waiting: 0, skipped: 0, unknown: 0 }, queue: { state: "not_queued" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null,
+    }, merged_at_unix_ms: null, reference: null,
   };
   checkout.branch = pr.head_branch!;
   checkout.pull_request = pr;
-  checkout.github = { available: true, loading: false, stale: false, failure_category: null, last_success_at_unix_ms: minutesAgo(1) };
+  checkout.github = { available: true, loading: false, stale: false, failure_category: null, last_success_at_unix_ms: minutesAgo(1), unread_queries: [], host: null };
   project.pull_requests = [pr];
   project.agent_scope!.prs = { rows: [{ number: NUMBER, group: "needs_you", fold: null, reason: { kind: "merge" }, agents: [], agent_pane: null, checkout_id: checkout.id, checkout_ids: [checkout.id], issue: null }], groups: [{ group: "needs_you", numbers: [NUMBER] }], needs_you: 1 };
   rest.pr_work = {
@@ -34,7 +34,7 @@ function fixture() {
       workspace_id: project.id, number: NUMBER, reading: false, head: "a".repeat(40),
       body: "## Summary\nThe orders API now lives under `/v2`. Every caller moved to it, and the old endpoint answers for one more release.\n\n## Checks\nAll twelve checks pass.",
       files: [{ path: "api/orders/v2.ts", additions: 120, deletions: 18, generated: false }, { path: "api/orders/callers.ts", additions: 36, deletions: 31, generated: false }],
-      files_total: 2, threads: [], merge: { can_merge: true, methods: ["merge"], queue: false }, failed: [], write: null,
+      files_total: 2, threads: [], merge: { can_merge: true, methods: ["merge"], queue: false }, failed: [], write: null, host: null,
     }],
   };
   const session = (id: string, agent: string, started: number, ended: number | null, role: LinkedSession["role"], request: string): LinkedSession => ({

@@ -379,7 +379,7 @@ describe("issues and pull requests (PRD cmdk-navigation B11-B13, D-14)", () => {
 
   it("keeps every match, so a kind past the old 80 rows still counts all of them under its fold", () => {
     const many = structuredClone(RICH) as typeof RICH;
-    many.navigator!.workspaces![0]!.tasks!.tasks = Array.from({ length: 120 }, (_, index) => ({ key: `github:acme/hide#${index + 1000}`, source: "github", id: `#${index + 1000}`, url: null, title: `sandbox issue ${index}`, open: true }));
+    many.navigator!.workspaces![0]!.tasks!.tasks = Array.from({ length: 120 }, (_, index) => ({ key: `github:acme/hide#${index + 1000}`, source: "github", id: `#${index + 1000}`, url: null, title: `sandbox issue ${index}`, open: true, updated_at_unix_ms: null, created_at_unix_ms: null, closed_at_unix_ms: null, blocked_by: [], sub_issues: null, author: null, assignees: [] }));
     const found = filterEntries(searchEntries(many, t), "sandbox");
     expect(found.filter((entry) => entry.kind === "issue")).toHaveLength(120);
     const issues = foldTypedSections(groupEntries(found), new Set(), new Set(), t).find((section) => section.group.id === "issues");

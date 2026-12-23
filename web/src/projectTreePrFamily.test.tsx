@@ -166,8 +166,8 @@ const delegated = (stale = false) => [
   agent("pane:root", "릴리스 스킬과 로컬 검증 체계", [{ repo: "app", number: 1073, state: "pending", holders: ["검증 스크립트"], stale }], { lineage_child_pane_ids: ["pane:child"] }),
   agent("pane:child", "검증 스크립트", [{ repo: "app", number: 1073, state: "pending", stale }], { delegated: true, lineage_parent_pane_id: "pane:root" }),
 ];
-const PULL: PullRequest = { number: 1073, title: "릴리스 검증 스크립트", url: "https://github.com/acme/app/pull/1073", reference: ref("app", 1073), badge: "open", review: null, is_draft: false, checks: "pending", state: "pending", head_branch: "feat/verify" };
-const READ: GithubStatus = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: Date.UTC(2026, 9, 18, 9, 0) };
+const PULL: PullRequest = { number: 1073, title: "릴리스 검증 스크립트", url: "https://github.com/acme/app/pull/1073", reference: ref("app", 1073), badge: "open", review: null, is_draft: false, checks: "pending", state: "pending", head_branch: "feat/verify", closing_issues: [], base_branch: "", merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "unknown" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null } };
+const READ: GithubStatus = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: Date.UTC(2026, 9, 18, 9, 0), unread_queries: [], host: null };
 const hover = async (container: HTMLElement, pane: string) => {
   const trigger = container.querySelector<HTMLElement>(`[data-pr-hover="${pane}"]`)!;
   await act(async () => { trigger.dispatchEvent(new FocusEvent("focusin", { bubbles: true })); });

@@ -484,7 +484,7 @@ const WORKSPACE_MARKS: Readonly<Record<string, DeskJob["mark"]>> = { mention: "g
 
 /** A thread's pull request, as a session's row lists it. */
 function pull(number: number, state: SessionPull["state"], title: string): SessionPull {
-  return { url: `https://github.com/with-hide/hide/pull/${number}`, number, title, state, own: true, holders: [], stale: false, last_read_at_unix_ms: null };
+  return { url: `https://github.com/with-hide/hide/pull/${number}`, number, title, state, own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null };
 }
 
 /**

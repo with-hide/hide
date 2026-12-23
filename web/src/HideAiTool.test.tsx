@@ -492,7 +492,7 @@ describe("the Hide AI tool", () => {
     project.settings.signals = project.settings.signals.map((row) => (row.signal === "check_failed" || row.signal === "change_request" ? { ...row, enabled: false, unavailable: "no_github" as const } : row));
     await render(project);
     const onGitlab = structuredClone(rest);
-    onGitlab.navigator!.workspaces![0]!.checkouts[0]!.github = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1, host: GITLAB };
+    onGitlab.navigator!.workspaces![0]!.checkouts[0]!.github = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1, host: GITLAB, unread_queries: [] };
     await act(async () => useShellStore.setState({ rest: onGitlab }));
     expect(q('[data-suggestion="s3"] [data-suggestion-github-needed]')).toBeNull();
     expect(q('[data-suggestion="s3"] [data-suggestion-dismiss]')?.textContent).toBe("Skip");

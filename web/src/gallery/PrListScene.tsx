@@ -58,11 +58,11 @@ export function PrListScene({ params }: { params: URLSearchParams }) {
       last_success_at_unix_ms: AT - 180_000,
       unread_queries: params.get("unread") === "reviews" ? ["merge_queue", "reviews"] : [],
       repository: { name: gitlab ? "gitlab.com/example/hide" : "example/hide", url: gitlab ? "https://gitlab.com/example/hide" : "https://github.com/example/hide" },
-      ...(gitlab ? { host: GITLAB } : {}),
+      host: null, ...(gitlab ? { host: GITLAB } : {}),
     };
     const refusal = params.get("gh") as GithubFailureCategory | null;
     if (isGhRefusal(refusal)) {
-      for (const one of project.checkouts) one.github = { available: false, loading: false, stale: false, failure_category: refusal, last_success_at_unix_ms: null };
+      for (const one of project.checkouts) one.github = { available: false, loading: false, stale: false, failure_category: refusal, last_success_at_unix_ms: null, unread_queries: [], host: null };
     }
     const pulls: PullRequest[] = ROWS.map((row, index) => {
       const pr: PullRequest = {
@@ -89,8 +89,8 @@ export function PrListScene({ params }: { params: URLSearchParams }) {
           failed_checks: row.state === "failed" ? [{ name: "ci", url: null }] : [],
           pending_checks: row.checks === "pending" ? 1 : 0,
           queue: { state: "not_queued" },
-          review_requested_at_unix_ms: null,
-        },
+          review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null,
+        }, merged_at_unix_ms: null, reference: null,
       };
       if (gitlab) {
         pr.reference = gitlabReference(row.number);

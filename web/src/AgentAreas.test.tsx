@@ -52,7 +52,7 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 
-const unrelated: TaskOperation = { id: 9, request_id: "another-start", kind: "agent_start", phase: "ready", repository_root: null, branch: null, base_branch: null, path: "/fixture", pane_id: "p9", agent_kind: "codex", failure: null, agent_phase: "started", agent_reason: null, agent_line: null };
+const unrelated: TaskOperation = { id: 9, request_id: "another-start", kind: "agent_start", phase: "ready", repository_root: null, branch: null, base_branch: null, path: "/fixture", pane_id: "p9", agent_kind: "codex", failure: null, agent_phase: "started", agent_reason: null, agent_line: null, device_id: null };
 
 type Origin = "after a restart" | "beside another start's answer" | "on the page that sent it";
 const show = async (receipt: AgentStartReceipt, origin: Origin) => {

@@ -19,18 +19,18 @@ const HOUR = 3_600_000;
 function tasks(source: NodeIssueSource, nowMs: number): ProjectTasks {
   const at = (hours: number) => nowMs - hours * HOUR;
   if (source === "github") {
-    const issue = (number: number, title: string, hours: number, labels: Task["labels"] = []): Task => ({ key: `github:acme/web#${number}`, source: "github", id: `#${number}`, url: `https://github.com/acme/web/issues/${number}`, title, open: true, updated_at_unix_ms: at(hours), created_at_unix_ms: at(hours + 24), labels });
+    const issue = (number: number, title: string, hours: number, labels: Task["labels"] = []): Task => ({ key: `github:acme/web#${number}`, source: "github", id: `#${number}`, url: `https://github.com/acme/web/issues/${number}`, title, open: true, updated_at_unix_ms: at(hours), created_at_unix_ms: at(hours + 24), labels, closed_at_unix_ms: null, blocked_by: [], sub_issues: null, author: null, assignees: [] });
     return {
-      source: { kind: "github", label: "GitHub", name: "acme/web", reading: false, failure: null, last_read_at_unix_ms: at(0.1) },
+      source: { kind: "github", label: "GitHub", name: "acme/web", reading: false, failure: null, last_read_at_unix_ms: at(0.1), chosen: false },
       tasks: [issue(12, "Sidebar keeps the old project after a move", 30, [{ name: "bug", color: "d73a4a" }]), issue(9, "Show the machine each project runs on", 80)],
-      overflow: false,
+      overflow: false, sources: [],
     };
   }
-  const issue = (number: number, title: string, hours: number): Task => ({ key: `local:/srv/web#${number}`, source: "local", id: `L-${number}`, url: null, title, open: true, updated_at_unix_ms: at(hours), created_at_unix_ms: at(hours) });
+  const issue = (number: number, title: string, hours: number): Task => ({ key: `local:/srv/web#${number}`, source: "local", id: `L-${number}`, url: null, title, open: true, updated_at_unix_ms: at(hours), created_at_unix_ms: at(hours), closed_at_unix_ms: null, blocked_by: [], sub_issues: null, author: null, assignees: [] });
   return {
-    source: { kind: "local", label: "Local", name: null, reading: false, failure: null, last_read_at_unix_ms: null },
+    source: { kind: "local", label: "Local", name: null, reading: false, failure: null, last_read_at_unix_ms: null, chosen: false },
     tasks: [issue(2, "Keep Local issues when the core moves", 2), issue(1, "Write the move-back checklist", 26)],
-    overflow: false,
+    overflow: false, sources: [],
   };
 }
 
