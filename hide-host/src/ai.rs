@@ -4,7 +4,7 @@
 //! away, so its resident process ends with its owner.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use hide_agent_adapter::ProfileId;
 use hide_ai::{AiBackend, AiLogEvent, AiLogSink, CancelToken, ItemRun, ProviderId};
@@ -27,7 +27,11 @@ pub struct Backends {
 
 impl std::fmt::Debug for Backends {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let count = self.entries.lock().map_or(0, |entries| entries.len());
+        let count = self
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len();
         formatter
             .debug_struct("Backends")
             .field("count", &count)

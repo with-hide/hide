@@ -18,6 +18,7 @@ use crate::links::{
     IssueSource, LinkPanelSnapshot, LinkSummariesSnapshot, LinkTarget, LinkedPr, OutputFact,
     PaneFact, ParentFact, PrFact, ProjectFacts, ProjectLinkSummary, ReviewFact, WorktreeFact,
 };
+use crate::recover::lock;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
@@ -112,9 +113,9 @@ impl RuntimeSink {
         let Some(runtime) = self.runtime.upgrade() else {
             return;
         };
-        let changed = match runtime.lock() {
-            Ok(mut guard) => change(&mut guard),
-            Err(_) => return,
+        let changed = {
+            let mut guard = lock(&runtime);
+            change(&mut guard)
         };
         drop(runtime);
         if changed {
@@ -155,10 +156,9 @@ impl Sink for RuntimeSink {
         // the lock; the capture is the sink's own nonblocking enqueue and
         // publishes nothing.
         let found = self.runtime.upgrade().and_then(|runtime| {
-            runtime.lock().ok().and_then(|runtime| {
-                let sink = runtime.product_analytics.clone()?;
-                Some((sink, runtime.agent_start_source(session)))
-            })
+            let runtime = lock(&runtime);
+            let sink = runtime.product_analytics.clone()?;
+            Some((sink, runtime.agent_start_source(session)))
         });
         if let Some((sink, source)) = found {
             sink.capture(crate::product_analytics::Event::AgentStarted { agent, source });
@@ -168,12 +168,7 @@ impl Sink for RuntimeSink {
     fn devices(&self) -> Vec<(String, Arc<dyn crate::node_access::NodeLink>)> {
         self.runtime
             .upgrade()
-            .and_then(|runtime| {
-                runtime
-                    .lock()
-                    .ok()
-                    .map(|runtime| runtime.ready_device_channels())
-            })
+            .map(|runtime| lock(&runtime).ready_device_channels())
             .unwrap_or_default()
     }
 }
@@ -184,7 +179,7 @@ pub(crate) fn spawn_worker(
     notifier: ChangeNotifier,
 ) -> Result<LinkWorker, String> {
     let (state_path, node, own) = {
-        let runtime = runtime.lock().map_err(|_| "runtime lock poisoned")?;
+        let runtime = lock(runtime);
         (
             runtime.state_path.clone(),
             runtime.node.to_string(),
@@ -208,7 +203,7 @@ pub(crate) fn spawn_worker(
             notifier,
         },
     )?;
-    let mut guard = runtime.lock().map_err(|_| "runtime lock poisoned")?;
+    let mut guard = lock(runtime);
     guard.links_work.client = Some(worker.client());
     guard.feed_links();
     // The first panes are handed even when empty or unchanged: until the

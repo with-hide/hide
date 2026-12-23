@@ -1,6 +1,7 @@
 use super::worktree_command::{RemovalConsent, RemovalRefused, RemovalStart};
 use super::*;
 use crate::model::GithubReadOutcome;
+use crate::recover::lock;
 use crate::worktree_cleanup::{CleanupOutcome, DiskCleanupPhase};
 
 /// How old a good answer must be before the operator looking at its project
@@ -5766,11 +5767,9 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_row_registration(registration, generation, answer)
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    guard.ingest_row_registration(registration, generation, answer)
                 };
                 drop(runtime);
                 if changed {

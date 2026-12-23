@@ -13,6 +13,7 @@
 //! before this process saw the pane is judged by its envelope and lineage
 //! alone (B51).
 
+use crate::recover::lock;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
@@ -109,9 +110,7 @@ impl OperatorInput {
     /// under the target `device:<device>`.
     pub(crate) fn record(&self, pane_id: &str, at_unix_ms: u64, while_working: bool) {
         let key = label_key(&self.node, pane_id);
-        let Ok(mut record) = self.record.lock() else {
-            return;
-        };
+        let mut record = lock(&self.record);
         record.next_seq += 1;
         let submit = Submit {
             seq: record.next_seq,
@@ -144,9 +143,7 @@ impl OperatorInput {
         letter: Letter,
     ) {
         let key = label_key(&self.node, pane_id);
-        let Ok(mut record) = self.record.lock() else {
-            return;
-        };
+        let mut record = lock(&self.record);
         if let Some(position) = record.bell_order.iter().position(|known| *known == key) {
             record.bell_order.remove(position);
         } else if record.bell_order.len() >= PANES
@@ -169,9 +166,7 @@ impl OperatorInput {
 
     /// The bells recorded for a worker's pane, oldest first.
     pub(crate) fn bells(&self, target: &str, pane_id: &str) -> Vec<Bell> {
-        let Ok(record) = self.record.lock() else {
-            return Vec::new();
-        };
+        let record = lock(&self.record);
         record
             .bells
             .get(&(target.to_owned(), pane_id.to_owned()))
@@ -181,9 +176,7 @@ impl OperatorInput {
 
     /// The submits recorded for a worker's pane, oldest first.
     pub(crate) fn submits(&self, target: &str, pane_id: &str) -> Vec<Submit> {
-        let Ok(record) = self.record.lock() else {
-            return Vec::new();
-        };
+        let record = lock(&self.record);
         record
             .panes
             .get(&(target.to_owned(), pane_id.to_owned()))

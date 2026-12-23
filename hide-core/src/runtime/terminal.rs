@@ -3,6 +3,7 @@ use hide_node_link::terminal::{
 };
 
 use super::*;
+use crate::recover::lock;
 
 /// What the nodes were last told about the panes on screen, the agents
 /// asleep and the panes closing; each is sent again only when it changes.
@@ -1541,10 +1542,7 @@ impl Runtime {
                 let Some(runtime) = runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_failed_pane_retry(&scoped_pane_id, result),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_failed_pane_retry(&scoped_pane_id, result);
                 drop(runtime);
                 if changed {
                     notifier.notify();

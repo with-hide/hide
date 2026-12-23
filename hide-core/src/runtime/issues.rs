@@ -17,7 +17,7 @@ struct IssueDetailRead {
     after: Option<String>,
 }
 use crate::issues::{ISSUE_LIMIT, IssueCandidate, IssueLinkSnapshot, IssueReference};
-use crate::recover::Resident;
+use crate::recover::{Resident, lock};
 
 pub(super) struct UnconfirmedIssueToken {
     pub value: String,
@@ -887,9 +887,9 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => ingest(&mut guard, answer),
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    ingest(&mut guard, answer)
                 };
                 drop(runtime);
                 if changed {

@@ -12,6 +12,7 @@ use super::*;
 use crate::model::{
     MachineProfileRefusal, MachineProfileSnapshot, MachineProfilesSnapshot, MachineProfilesState,
 };
+use crate::recover::lock;
 use crate::remote::{SshHostListing, WslListing};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -72,10 +73,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = runtime
-                    .lock()
-                    .map(|mut guard| guard.settle_machine_profiles(id, hosts, &wsl))
-                    .unwrap_or(false);
+                let changed = lock(&runtime).settle_machine_profiles(id, hosts, &wsl);
                 if changed {
                     context.notifier.notify();
                 }

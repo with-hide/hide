@@ -14,6 +14,7 @@ use crate::model::{
     DeviceRegistration, DeviceTestSnapshot, DeviceTestStageSnapshot, RemoteFileListSnapshot,
     RemoteStatusSnapshot,
 };
+use crate::recover::lock;
 use crate::remote::{Arrived, CapabilityReport, CapabilityState, DeviceTransport, DialedTransport};
 
 /// Where a registration's link comes from.
@@ -610,10 +611,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_device_test(&worker_device_id, &report),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_device_test(&worker_device_id, &report);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();

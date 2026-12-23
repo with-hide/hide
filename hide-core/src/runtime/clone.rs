@@ -16,6 +16,7 @@
 //! carry credentials; the host is what the shell shows and the log records.
 
 use super::*;
+use crate::recover::lock;
 use hide_node_link::clone::{CloneAnswer, CloneFailure, CloneProgress, CloneReport, CloneSource};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -293,10 +294,7 @@ fn spawn_clone(
                 let Some(runtime) = runtime.upgrade() else {
                     return;
                 };
-                let changed = runtime
-                    .lock()
-                    .map(|mut guard| apply(&mut guard))
-                    .unwrap_or(false);
+                let changed = apply(&mut lock(&runtime));
                 if changed {
                     notifier.notify();
                 }

@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::Engine;
+use crate::recover::lock;
 
 use crate::checkout_owner::OwnerOpen;
 use crate::checkout_owner::open::ensure_owner;
@@ -250,7 +251,7 @@ pub fn spawn_reopen(context: LiveContext, mut request: ReopenRequest) -> Result<
             // (`launch::holds`), on this machine, whose node reopens it.
             let hold = |request: crate::launch::Request| {
                 let runtime = context.runtime.upgrade();
-                let guard = runtime.as_ref().and_then(|runtime| runtime.lock().ok());
+                let guard = runtime.as_ref().map(|runtime| lock(runtime));
                 match guard {
                     Some(mut guard) => {
                         let machine = guard.node().to_string();
@@ -279,10 +280,7 @@ pub fn spawn_reopen(context: LiveContext, mut request: ReopenRequest) -> Result<
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let changed = match runtime.lock() {
-                Ok(mut guard) => guard.ingest_reopen_result(&request, result),
-                Err(_) => return,
-            };
+            let changed = lock(&runtime).ingest_reopen_result(&request, result);
             drop(runtime);
             if changed {
                 context.notifier.notify();
@@ -309,10 +307,7 @@ pub fn spawn_file_reopen(
             let Some(runtime) = runtime.upgrade() else {
                 return;
             };
-            let changed = match runtime.lock() {
-                Ok(mut guard) => guard.ingest_reopen_result(&request, result),
-                Err(_) => return,
-            };
+            let changed = lock(&runtime).ingest_reopen_result(&request, result);
             drop(runtime);
             if changed {
                 notifier.notify();

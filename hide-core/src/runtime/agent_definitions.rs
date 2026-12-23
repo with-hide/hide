@@ -24,6 +24,7 @@ use crate::model::{
     AddedAgentSnapshot, AddedTalkSnapshot, AgentDefinitionsSnapshot, CopiedDefinitionSnapshot,
     RejectedDefinitionSnapshot,
 };
+use crate::recover::lock;
 use hide_agent_adapter::definition::{Catalog, Source};
 use hide_desk::AdapterId;
 
@@ -374,15 +375,12 @@ impl Runtime {
                     return;
                 };
                 let mut moved = false;
-                if let Some(changed) = changed
-                    && let Ok(mut guard) = runtime.lock()
-                {
+                if let Some(changed) = changed {
+                    let mut guard = lock(&runtime);
                     moved = guard.settle_folder_change(changed);
                 }
                 let settled = settle_and_hand_off(&runtime, home, read);
-                let asked = runtime
-                    .lock()
-                    .is_ok_and(|mut guard| guard.ask_untested_added());
+                let asked = lock(&runtime).ask_untested_added();
                 if settled || moved || asked {
                     context.notifier.notify();
                 }
@@ -432,9 +430,7 @@ pub(crate) fn settle_and_hand_off(
     // other test of its binary.
     #[cfg(test)]
     crate::test_tables::settling();
-    let Ok(mut guard) = runtime.lock() else {
-        return false;
-    };
+    let mut guard = lock(runtime);
     let changed = guard.settle_agent_definitions(home, read);
     // The whole table at once, from the read just settled: which kinds are
     // copies of a built-in agent here (`hide_agent_adapter::adapter`).

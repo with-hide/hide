@@ -31,6 +31,7 @@ use std::sync::{Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use crate::model::KitSnapshot;
+use crate::recover::lock;
 use crate::runtime::Runtime;
 
 pub(crate) const NO_DAEMON: &str = "--no-daemon";
@@ -138,9 +139,7 @@ pub(crate) fn refresh_for_pane(
             let Some(runtime_arc) = runtime.upgrade() else {
                 return known;
             };
-            let Ok(guard) = runtime_arc.lock() else {
-                return known;
-            };
+            let guard = lock(&runtime_arc);
             guard.node().as_str().to_owned()
         }
     };
@@ -159,10 +158,7 @@ pub(crate) fn refresh_local(
     let Some(runtime_arc) = runtime.upgrade() else {
         return known;
     };
-    let machine = match runtime_arc.lock() {
-        Ok(guard) => guard.node().as_str().to_owned(),
-        Err(_) => return known,
-    };
+    let machine = lock(&runtime_arc).node().as_str().to_owned();
     drop(runtime_arc);
     refresh_on_machine(runtime, &machine, kind, known)
 }
@@ -183,9 +179,7 @@ fn refresh_on_machine_within(
     };
     let started = Instant::now();
     let (asked, fallback) = {
-        let Ok(mut locked) = runtime.lock() else {
-            return known;
-        };
+        let mut locked = lock(&runtime);
         let current = locked.codex_daemon(machine);
         if current == CodexDaemon::Present {
             return CodexDaemon::Present;
@@ -201,9 +195,7 @@ fn refresh_on_machine_within(
     let deadline = started + wait;
     loop {
         {
-            let Ok(locked) = runtime.lock() else {
-                return fallback;
-            };
+            let locked = lock(&runtime);
             if locked.start_pass_answered(machine, asked) {
                 return locked.codex_daemon(machine);
             }

@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::node_access::{LinkError, NodeLink, call_as};
+use crate::recover::lock;
 
 /// A field the machine's node refused, with its words: the detail is
 /// `<field>: <text>` (`ProfileField`).
@@ -557,10 +558,7 @@ impl Prepared {
             self.settled = true;
             return Err(UNANSWERED.to_owned());
         };
-        let changed = runtime
-            .lock()
-            .map(|mut runtime| runtime.settle_agent_profiles(&self, &outcome))
-            .unwrap_or(false);
+        let changed = lock(&runtime).settle_agent_profiles(&self, &outcome);
         self.settled = true;
         if changed {
             self.notifier.notify();
@@ -693,7 +691,7 @@ impl Prepared {
             .runtime
             .upgrade()
             .ok_or_else(|| Refusal::code(UNANSWERED))?;
-        let mut runtime = runtime.lock().map_err(|_| Refusal::code(UNANSWERED))?;
+        let mut runtime = lock(&runtime);
         runtime.recheck_removal(&self.machine, id, version)
     }
 
@@ -823,9 +821,8 @@ impl Drop for Prepared {
         if self.settled {
             return;
         }
-        if let Some(runtime) = self.runtime.upgrade()
-            && let Ok(mut runtime) = runtime.lock()
-        {
+        if let Some(runtime) = self.runtime.upgrade() {
+            let mut runtime = lock(&runtime);
             runtime.abandon_agent_profiles(self.request.as_deref());
         }
         self.notifier.notify();

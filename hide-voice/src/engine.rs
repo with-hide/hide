@@ -15,7 +15,7 @@ use std::ffi::{CStr, c_char, c_uint, c_void};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// How long the loaded speech model stays in memory with no active session or
@@ -519,8 +519,10 @@ fn stop_at_exit() {
         extern "C" fn at_exit() {
             let slots: Vec<_> = SLOTS
                 .lock()
-                .map(|slots| slots.iter().filter_map(std::sync::Weak::upgrade).collect())
-                .unwrap_or_default();
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter_map(std::sync::Weak::upgrade)
+                .collect();
             for slot in slots {
                 stop(&slot, Duration::from_secs(2));
             }
@@ -630,9 +632,7 @@ unsafe extern "C" fn heard(_level: c_uint, text: *const c_char, _: *mut c_void) 
     }
     // SAFETY: whisper.cpp passes a NUL-terminated line, alive for this call.
     let line = unsafe { CStr::from_ptr(text) }.to_string_lossy();
-    let Ok(mut kept) = LOAD_LINES.lock() else {
-        return;
-    };
+    let mut kept = LOAD_LINES.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(lines) = kept.as_mut() else {
         return;
     };
@@ -648,9 +648,7 @@ impl Whisper {
     /// Loads the model at `path`: Metal on macOS, the processor elsewhere.
     /// The backend and device it started on are noted for the log.
     pub fn load(path: &Path) -> Result<Self, EngineFailed> {
-        if let Ok(mut kept) = LOAD_LINES.lock() {
-            *kept = Some(Vec::new());
-        }
+        *LOAD_LINES.lock().unwrap_or_else(PoisonError::into_inner) = Some(Vec::new());
         let mut ctx_params = whisper_rs::WhisperContextParameters::default();
         // Flash attention speeds up Metal GPU attention (~15% faster on M4/M4 Pro)
         // while whisper.cpp's CPU f16 flash-attention kernel is ~2.3x slower than
@@ -659,8 +657,8 @@ impl Whisper {
         let context = whisper_rs::WhisperContext::new_with_params(path, ctx_params);
         let lines = LOAD_LINES
             .lock()
-            .ok()
-            .and_then(|mut kept| kept.take())
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
             .unwrap_or_default();
         crate::note(crate::Note::Backend { lines });
         let context = context.map_err(|_| EngineFailed)?;

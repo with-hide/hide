@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::model::ProjectSuggestionsSnapshot;
+use crate::recover::lock;
 use crate::suggestions::policy::{EXCERPT_CHARS, EXCERPTS};
 use serde::Deserialize;
 use serde_json::json;
@@ -150,18 +151,16 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        let work = &mut guard.suggestions_work.evidence;
-                        work.running = false;
-                        if work.generation == generation {
-                            work.read = Some(read);
-                        }
-                        // A row opened while this ran is read now.
-                        guard.read_suggestion_evidence();
-                        guard.compose_suggestions()
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    let work = &mut guard.suggestions_work.evidence;
+                    work.running = false;
+                    if work.generation == generation {
+                        work.read = Some(read);
                     }
-                    Err(_) => return,
+                    // A row opened while this ran is read now.
+                    guard.read_suggestion_evidence();
+                    guard.compose_suggestions()
                 };
                 drop(runtime);
                 if changed {

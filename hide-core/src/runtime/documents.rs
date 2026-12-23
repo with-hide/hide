@@ -25,6 +25,7 @@ use crate::model::{
     EditorConflictSnapshot, EditorOpeningSnapshot, EditorSaveSnapshot, EditorSaveState,
 };
 use crate::node_access::{LinkError, NodeLink};
+use crate::recover::lock;
 use crate::workspace_views::Place;
 
 #[derive(Default)]
@@ -458,10 +459,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_document_open(&tab_id, generation, result),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_document_open(&tab_id, generation, result);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1111,10 +1109,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_document_save(&worker_tab, request, outcome),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_document_save(&worker_tab, request, outcome);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1287,10 +1282,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_save_settle(&worker_tab, unsettled, result),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_save_settle(&worker_tab, unsettled, result);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
