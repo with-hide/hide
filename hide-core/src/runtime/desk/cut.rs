@@ -307,7 +307,20 @@ impl Runtime {
             })?
             .id(),
         };
-        let prompt = self.desk_worded_after_cut(thread, there, guest, true)?;
+        // What reached the agent in place of its words, the window it was
+        // asked over among it, is kept with the turn: the item does not say.
+        let as_it_went = self
+            .desk
+            .threads
+            .body(guest.unwrap_or(thread))
+            .and_then(|body| body.kept_of(&turn))
+            .and_then(|kept| kept.message.clone())
+            .filter(|kept| kept.id == message && called.is_none());
+        let (worded, hotkey) = as_it_went.map_or((None, None), |kept| (kept.to_agent, kept.hotkey));
+        let prompt = match worded {
+            Some(worded) => worded,
+            None => self.desk_worded_after_cut(thread, there, guest, true)?,
+        };
         let DeskItem::User {
             id,
             text,
@@ -332,7 +345,7 @@ impl Runtime {
             to_agent: Some(prompt),
             author,
             intent,
-            hotkey: None,
+            hotkey,
             turn: None,
             spoken,
             call,
