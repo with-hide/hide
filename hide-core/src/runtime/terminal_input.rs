@@ -28,6 +28,7 @@ use hide_node_link::terminal::{HELD_INPUT_MAX_AGE_MS, INPUT_REQUEST_LIMIT, Termi
 use crate::engine::{Engine, PaneProcessGroup, Wait};
 use crate::model::{InputRequestSnapshot, InputRequestState as WireState};
 use crate::node_access::NodeLink;
+use crate::recover::lock;
 
 /// The longest request id a client may name. The shell's ids are about 50
 /// bytes; every row rides each snapshot to every client, so a longer one is
@@ -655,9 +656,9 @@ impl super::Runtime {
             .spawn(move || {
                 let still_waiting = || {
                     live.runtime.upgrade().is_some_and(|runtime| {
-                        runtime.lock().is_ok_and(|guard| {
-                            guard.input_requests.waits_for(&worker_origin, &pane)
-                        })
+                        lock(&runtime)
+                            .input_requests
+                            .waits_for(&worker_origin, &pane)
                     })
                 };
                 let Some(outcome) = wait_for_shell_reading(
@@ -672,11 +673,9 @@ impl super::Runtime {
                 let Some(runtime) = live.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_shell_wait(&worker_origin, &pane, outcome, started.elapsed())
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    guard.ingest_shell_wait(&worker_origin, &pane, outcome, started.elapsed())
                 };
                 drop(runtime);
                 if changed {

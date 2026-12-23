@@ -4,6 +4,7 @@ use crate::agent_sleep::{DormantRecord, SleepId};
 use crate::checkout_owner::OwnerOpen;
 use crate::engine::Gate;
 use crate::live::LiveContext;
+use crate::recover::lock;
 use crate::sidebar::SessionSnapshotPayload;
 
 #[derive(Clone)]
@@ -230,9 +231,7 @@ fn close_route_confirmed(context: &LiveContext, key: &str) -> Result<(), EngineE
         .runtime
         .upgrade()
         .and_then(|runtime| {
-            runtime
-                .lock()
-                .ok()?
+            lock(&runtime)
                 .snapshot()
                 .ui_state
                 .agent_sleep

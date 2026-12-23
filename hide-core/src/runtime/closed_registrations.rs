@@ -32,6 +32,7 @@
 
 use super::*;
 use crate::agent_sleep::DormantRegistration;
+use crate::recover::lock;
 
 /// A reopened agent's registration waiting for its new pane.
 #[derive(Clone, Debug)]
@@ -315,10 +316,7 @@ pub(crate) fn settle_reopen(runtime: &Mutex<Runtime>, item: &ClosedItem) -> Resu
     if closed.is_empty() {
         return Ok(());
     }
-    let unavailable = |_| "the letter store is unavailable".to_owned();
-    let client = runtime
-        .lock()
-        .map_err(unavailable)?
+    let client = lock(runtime)
         .delivery_client
         .clone()
         .ok_or_else(|| "the letter store is unavailable".to_owned())?;
@@ -328,9 +326,7 @@ pub(crate) fn settle_reopen(runtime: &Mutex<Runtime>, item: &ClosedItem) -> Resu
             SETTLE_TIMEOUT,
         )
         .map_err(|code| format!("the closed agents' letters could not be ended ({code})"))?;
-    runtime
-        .lock()
-        .map_err(unavailable)?
+    lock(runtime)
         .reopen_settled
         .extend(closed.into_iter().map(|registration| registration.id));
     Ok(())

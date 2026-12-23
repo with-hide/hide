@@ -20,6 +20,7 @@ use crate::model::{
     PullRequestSnapshot, ReviewDecision,
 };
 use crate::node::NodeId;
+use crate::recover::{lock, try_lock};
 use hide_memory::{MemoryLifecycle, MemoryStore, Promotion, PromotionState};
 use serde_json::json;
 
@@ -522,10 +523,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                match runtime.lock() {
-                    Ok(mut guard) => guard.finish_promotion_tracking(moved),
-                    Err(_) => return,
-                }
+                lock(&runtime).finish_promotion_tracking(moved);
                 drop(runtime);
                 context.notifier.notify();
             });
@@ -890,18 +888,15 @@ fn track_promotions(
     // This guard is never acquired while holding Mutex<Runtime>.
     let effects = {
         let runtime = context.runtime.upgrade().ok_or("runtime_gone")?;
-        let guard = runtime.lock().map_err(|_| "runtime_poisoned")?;
+        let guard = lock(&runtime);
         Arc::clone(&guard.project_memory.promotions.effects)
     };
-    let _permit = match effects.try_lock() {
-        Ok(permit) => permit,
-        Err(std::sync::TryLockError::WouldBlock) => {
+    let _permit = match try_lock(&effects) {
+        Some(permit) => permit,
+        None => {
             outcome.followed = true;
             outcome.running = true;
             return Ok(outcome);
-        }
-        Err(std::sync::TryLockError::Poisoned(_)) => {
-            return Err("promotion_effects_poisoned".into());
         }
     };
     if !MemoryStore::exists(database) {
@@ -980,7 +975,7 @@ fn track_promotions(
     let mut checks: HashMap<(String, String), super::memory_branch::BatchCheck> = HashMap::new();
     let (moves, mut asks, reach, held, carried, panes) = {
         let runtime = context.runtime.upgrade().ok_or("runtime_gone")?;
-        let mut guard = runtime.lock().map_err(|_| "runtime_poisoned")?;
+        let mut guard = lock(&runtime);
         let mut gone_now = HashSet::new();
         let mut asks = Vec::new();
         let moves = followed
@@ -1852,7 +1847,7 @@ pub(super) fn start_promotion(
     reserved: &dyn Fn(),
 ) -> Result<Option<(u32, PromotionStart)>, String> {
     let effects = Arc::clone(&start.effects);
-    let _permit = effects.try_lock().map_err(|_| {
+    let _permit = try_lock(&effects).ok_or_else(|| {
         "Memory promotion work is still being checked; try again when it finishes".to_owned()
     })?;
     // A batch commits on a local branch, so a repository with no GitHub

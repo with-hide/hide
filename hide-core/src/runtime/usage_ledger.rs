@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::Runtime;
+use crate::recover::lock;
 use crate::{
     handle::ChangeNotifier,
     usage::consumption::Publication,
@@ -14,7 +15,7 @@ pub(crate) fn spawn_worker(
     notifier: ChangeNotifier,
 ) -> Result<Worker, &'static str> {
     let (path, device, own, ai) = {
-        let guard = runtime.lock().map_err(|_| "usage_runtime_unavailable")?;
+        let guard = lock(runtime);
         let directory = guard
             .state_path
             .parent()
@@ -30,9 +31,8 @@ pub(crate) fn spawn_worker(
     let weak = Arc::downgrade(runtime);
     let worker = Worker::spawn(path, device, own, ai, move |report| {
         let value = Publication::prepare(report, crate::links::now_ms());
-        if let Some(runtime) = weak.upgrade()
-            && let Ok(mut guard) = runtime.lock()
-        {
+        if let Some(runtime) = weak.upgrade() {
+            let mut guard = lock(runtime);
             let changed = guard.ingest_ledger(value);
             drop(guard);
             if changed {
@@ -40,7 +40,7 @@ pub(crate) fn spawn_worker(
             }
         }
     })?;
-    let mut guard = runtime.lock().map_err(|_| "usage_runtime_unavailable")?;
+    let mut guard = lock(runtime);
     guard.usage_ledger_client = Some(worker.client());
     guard.feed_usage_ledger();
     guard.feed_usage_projects();

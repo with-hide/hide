@@ -29,6 +29,7 @@ use crate::model::{
     ThreadInputSnapshot, ThreadInputState, ThreadOlder, ThreadPageSnapshot, ThreadPane,
     ThreadSession, ThreadState,
 };
+use crate::recover::lock;
 use crate::terminal_attachments as ingress;
 use hide_node_link::protocol::Call;
 use hide_session::session_activity::{SessionActivity, SessionActivityRequest};
@@ -1384,7 +1385,7 @@ impl Runtime {
                 move || {
                     let still = || {
                         let runtime = context.runtime.upgrade().ok_or("closed")?;
-                        let runtime = runtime.lock().map_err(|_| "unavailable")?;
+                        let runtime = lock(&runtime);
                         runtime.thread_input_target(generation)
                     };
                     let sent = write(&still);
@@ -2150,9 +2151,9 @@ fn apply_in(context: &RuntimeWorkerContext, change: impl FnOnce(&mut Runtime) ->
     let Some(runtime) = context.runtime.upgrade() else {
         return;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => change(&mut guard),
-        Err(_) => return,
+    let changed = {
+        let mut guard = lock(&runtime);
+        change(&mut guard)
     };
     drop(runtime);
     if changed {

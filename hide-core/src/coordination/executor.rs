@@ -88,9 +88,8 @@ impl StartLine {
     /// but its own (the start line is only ever tried, never waited for);
     /// `released` names the machine of the run that let the line go.
     fn moved(&self, released: Option<&str>) {
-        if let Some(core) = self.core.as_ref().and_then(std::sync::Weak::upgrade)
-            && let Ok(mut core) = core.lock()
-        {
+        if let Some(core) = self.core.as_ref().and_then(std::sync::Weak::upgrade) {
+            let mut core = lock(&core);
             core.start_line_moved(released);
         }
     }
@@ -105,9 +104,7 @@ impl Drop for StartLine {
 }
 
 fn running_slot() -> std::sync::MutexGuard<'static, Option<String>> {
-    RUNNING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    lock(&RUNNING)
 }
 
 /// Holds the start line naming `spawn`, as a run that reserved it does,
@@ -215,13 +212,7 @@ thread_local! {
 #[cfg(test)]
 pub(crate) static SPAWN_TURN: Mutex<()> = Mutex::new(());
 fn state(client: &Client) -> Result<Arc<crate::delivery::ledger::Ledger>, String> {
-    client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .delivery_state()
+    lock(&client.runtime.upgrade().ok_or("delivery_unavailable")?).delivery_state()
 }
 /// The ledger with the registrations Hide holds asleep, read under one
 /// hold of the runtime's lock so the two agree.
@@ -235,7 +226,7 @@ pub(super) fn registrations(
     String,
 > {
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+    let runtime = lock(&runtime);
     let ledger = runtime.delivery_state()?;
     let sleeping = runtime.registration_facts(&ledger.agents);
     Ok((ledger, sleeping))
@@ -247,7 +238,7 @@ pub(super) fn registrations(
 /// engine; the facts are copied under the runtime's lock and joined after.
 fn show(client: &Client, actor: &Actor, key: &str) -> Result<Value, String> {
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+    let runtime = lock(&runtime);
     let shown = Shown::read(&runtime, actor, key)?;
     drop(runtime);
     Ok(shown.answer(actor.pane_reader()))
@@ -351,7 +342,7 @@ fn incomplete_spawn(client: &Client, actor: &Actor, command: &Command, code: Str
     }
     let (bare, cause) = (bare.to_owned(), cause.map(str::to_owned));
     let Some((ledger, node)) = client.runtime.upgrade().and_then(|runtime| {
-        let runtime = runtime.lock().ok()?;
+        let runtime = lock(&runtime);
         Some((
             runtime.delivery_state().ok()?,
             runtime.node().as_str().to_owned(),
@@ -438,24 +429,13 @@ fn hold_start(
     device: &str,
     request: crate::launch::Request,
 ) -> Result<crate::launch::Request, String> {
-    client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
+    lock(&client.runtime.upgrade().ok_or("delivery_unavailable")?)
         .hold_profile_start(device, request)
         .map_err(|refusal| super::refusal(refusal.code, &refusal.detail))
 }
 
 pub(super) fn context(client: &Client, device: &str) -> Result<CoordinationContext, String> {
-    client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .coordination_context(device)
+    lock(&client.runtime.upgrade().ok_or("delivery_unavailable")?).coordination_context(device)
 }
 fn agents(engine: &dyn Engine) -> Result<Vec<ProjectedAgent>, String> {
     agents_with_timeout(engine, Duration::from_secs(2))
@@ -689,12 +669,7 @@ fn hook_heard(client: &Client, device: &str, pane: &str) -> &'static str {
     client
         .runtime
         .upgrade()
-        .and_then(|runtime| {
-            runtime
-                .lock()
-                .ok()
-                .map(|runtime| runtime.hook_heard(device, pane).code())
-        })
+        .map(|runtime| lock(&runtime).hook_heard(device, pane).code())
         .unwrap_or("unknown")
 }
 
@@ -1107,7 +1082,7 @@ fn adopt(
 ) -> Result<Value, String> {
     let facts = {
         let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-        let runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let runtime = lock(&runtime);
         runtime.adopt_facts(actor, &authority.context, &id)?
     };
     let heir = if facts.already_registered {
@@ -1153,9 +1128,8 @@ fn adopt(
         }
     }
     // The adopt is made: a runtime that is gone has no session to read again.
-    if let Some(runtime) = client.runtime.upgrade()
-        && let Ok(mut runtime) = runtime.lock()
-    {
+    if let Some(runtime) = client.runtime.upgrade() {
+        let mut runtime = lock(&runtime);
         runtime.read_machine_again(&record.machine);
     }
     Ok(view(record, &ledger, &sleeping, actor.pane_reader()))
@@ -1398,7 +1372,7 @@ fn check_target(
     use hide_node_link::{cleanup::RepositoryDirs, protocol::Call};
     let (link, engine) = {
         let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-        let mut runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let mut runtime = lock(&runtime);
         runtime.spawn_target(&actor.device_id, device)?
     };
     // A node that did not answer says nothing about the repository or the
@@ -1515,12 +1489,7 @@ fn mission_folder(
         .and_then(|facts| facts.origin_url),
     }
     .map(|url| hide_node_link::catalog::without_credentials(&url));
-    let known = client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
+    let known = lock(&client.runtime.upgrade().ok_or("delivery_unavailable")?)
         .read_spawn_folder(device, &main, origin);
     expected.map_or(Ok(()), |expected| folder_verdict(folder, &known, expected))
 }
@@ -1575,7 +1544,7 @@ fn check_hook(
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
     let started = Instant::now();
     let (mut asked, mut reading) = {
-        let mut locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let mut locked = lock(&runtime);
         match locked.start_hook(machine, kind, profile) {
             StartHook::Ready if !locked.start_read_wanted(machine) => {
                 return locked
@@ -1590,7 +1559,7 @@ fn check_hook(
     let deadline = started + super::HOOK_PASS_WAIT;
     loop {
         {
-            let mut locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
+            let mut locked = lock(&runtime);
             if locked.start_pass_answered(machine, asked) {
                 if !reading {
                     return locked
@@ -1883,7 +1852,7 @@ fn spawn(
         Some((**request).clone())
     } else {
         let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-        let locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let locked = lock(&runtime);
         Some(locked.spawn_request(actor, machine.as_deref(), kind, profile.as_deref(), repo)?)
     };
     let mut hook_proof = None;
@@ -2750,17 +2719,14 @@ fn spawn(
             } else {
                 crate::address::scoped_pane_id(&child_device, pane)
             };
-            runtime
-                .lock()
-                .map_err(|_| "delivery_unavailable")?
-                .record_pane_launch(
-                    &pane_id,
-                    kind,
-                    name,
-                    &reserved.launch,
-                    reserved.started_profile.as_ref(),
-                    None,
-                );
+            lock(&runtime).record_pane_launch(
+                &pane_id,
+                kind,
+                name,
+                &reserved.launch,
+                reserved.started_profile.as_ref(),
+                None,
+            );
         }
         let native = match wait_native_identity(engine.as_ref(), pane, Some(name), kind, answer_by)
         {
@@ -2960,10 +2926,7 @@ fn beside_target(
     // the terminal menu's Split right is (`Runtime::split_right_floor`); a
     // local caller's turn judges it again (`beside_pane`).
     if let Some(runtime) = client.runtime.upgrade()
-        && let Err(refusal) = runtime
-            .lock()
-            .map_err(|_| "delivery_unavailable")?
-            .split_right_floor(&actor.pane_id)
+        && let Err(refusal) = lock(&runtime).split_right_floor(&actor.pane_id)
     {
         return Err(refused(
             &crate::runtime::BesideRefusal::Floor(refusal).code("beside_"),
@@ -3298,10 +3261,7 @@ pub(crate) fn link_fork(
     name: &str,
 ) -> Result<(), String> {
     let runtime = context.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let (client, authority, actor) = runtime
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .coordination_fork_context(source)?;
+    let (client, authority, actor) = lock(&runtime).coordination_fork_context(source)?;
     let CoordinationContext {
         engine,
         host_scope,
@@ -3376,13 +3336,7 @@ fn own_automation_folder(client: &Client, task: Option<&super::SpawnTask>) -> Re
     else {
         return Ok(false);
     };
-    Ok(client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .automation_in_own_folder(id))
+    Ok(lock(&client.runtime.upgrade().ok_or("delivery_unavailable")?).automation_in_own_folder(id))
 }
 
 /// Whether the existing worktree `existing` of `repo` is one this spawn

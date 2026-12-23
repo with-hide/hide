@@ -4,8 +4,9 @@ use super::{CheckoutKind, Runtime};
 use crate::coordination::FolderStart;
 use crate::core_calls::{ProjectAsk, ProjectReply, ProjectThere};
 use crate::node_access::{LinkError, NodeLink, call_as};
+use crate::recover::lock;
 use hide_node_link::{ErrorCode, protocol::Call, register::Registrable};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub(crate) struct Opening {
@@ -30,7 +31,7 @@ pub(crate) fn prepare(
 ) -> Result<Option<Opening>, String> {
     let open = start == FolderStart::Open;
     let (node, _slot, local) = {
-        let mut core = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let mut core = lock(runtime);
         if let Some(mut ask) = core.project_ask(device, folder)? {
             drop(core);
             return Ok(ask.run(open, None, within)?.map(|path| {
@@ -64,7 +65,7 @@ pub(crate) fn prepare(
             crate::coordination::folder_refusal(code, "ssh")
         }
     })?;
-    let core = runtime.lock().map_err(|_| "delivery_unavailable")?;
+    let core = lock(runtime);
     core.check_spawn_root(device, &path)?;
     Ok(Some(Opening {
         path,
@@ -86,7 +87,7 @@ pub(crate) fn resume(
         return Ok(None);
     }
     let path = record.path.clone().ok_or("spawn_incomplete")?;
-    let core = runtime.lock().map_err(|_| "delivery_unavailable")?;
+    let core = lock(runtime);
     let owner = match core.host_project_ask(device, &path)? {
         Some(ask) => Owner::There(ask),
         None => Owner::Here {
@@ -100,10 +101,7 @@ pub(crate) fn resume(
 impl Opening {
     pub(crate) fn finish(&self, pane: &str, within: Duration) -> Result<(), String> {
         match &self.owner {
-            Owner::Here { runtime, device } => runtime
-                .lock()
-                .map_err(|_| "delivery_unavailable")?
-                .keep_spawn_folder(device, &self.path),
+            Owner::Here { runtime, device } => lock(runtime).keep_spawn_folder(device, &self.path),
             Owner::There(ask) => ask.run(true, Some(pane), within).map(drop),
         }
     }
@@ -197,7 +195,7 @@ impl Runtime {
         key: &str,
         command: &serde_json::Value,
     ) -> Result<ProjectReply, String> {
-        let core = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let core = lock(runtime);
         crate::access::project_admit(core.peer_keyed(key)?)?;
         let path = command["path"]
             .as_str()
@@ -224,7 +222,7 @@ impl Runtime {
         let key = key.to_owned();
         Ok(ProjectReply(Box::new(move |within| {
             let _slot = {
-                let mut core = runtime.lock().map_err(|_| "delivery_unavailable")?;
+                let mut core = lock(runtime);
                 if let Some(pane) = &started {
                     // The guest can bind a child before the node reports its
                     // folder. Wait off the owner, before taking a read slot.
@@ -233,7 +231,7 @@ impl Runtime {
                         .wait_timeout_while(core, within, |core| {
                             core.guest_started(&key, pane, &path).is_err()
                         })
-                        .map_err(|_| "delivery_unavailable")?;
+                        .unwrap_or_else(PoisonError::into_inner);
                 }
                 crate::access::project_admit(core.peer_keyed(&key)?)?;
                 core.check_spawn_root(&device, &path)?;
@@ -249,7 +247,7 @@ impl Runtime {
                 &path,
                 super::device_catalog::REGISTRABLE_TIMEOUT,
             )?;
-            let mut core = runtime.lock().map_err(|_| "delivery_unavailable")?;
+            let mut core = lock(runtime);
             crate::access::project_admit(core.peer_keyed(&key)?)?;
             core.check_spawn_root(&device, &root)?;
             if let Some(pane) = started {
