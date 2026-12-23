@@ -6,7 +6,7 @@
 
 ## Context
 
-A Hide bot's agent ends with `hided` ([Desk](0032-desk.md#desk)), so an update, a crash or a reboot cuts the turn it was in.
+A Hide bot's agent runs in a room that outlives `hided`, and a start goes on with its turn ([A bot's room](0073-bot-room.md#the-takeover)); a reboot, and an end that takes the room too, cuts it.
 Nothing recorded that a turn ran: the thread read done after the start, with no answer and no mark, and a message that waited behind the turn went on as if the cut one had been answered (with-hide/hide#4110).
 The operator decided on 2026-12-23 that Hide asks the person, in the words and with the two answers of the question about lost work of a bot of another device ([ADR 0072](0072-bots-of-another-device.md#a-gap-and-a-restart)), and never goes on by itself.
 
@@ -14,14 +14,14 @@ The operator decided on 2026-12-23 that Hide asks the person, in the words and w
 
 ### A turn under way
 
-A thread's index line keeps one mark while a turn runs in its seat (`ThreadLine::turn`, `ThreadTurn`): the message the turn answers, or none; whether Hide started it on what the thread is owed (`woken`); the first number an item of its own can have (`from`); when it started; whether its prompt went into the agent's session (`prompted`); and whether the operator stopped it (`stopped`).
+A thread's index line keeps one mark while a turn runs in its seat (`ThreadLine::turn`, `ThreadTurn`): the message the turn answers, or none; whether Hide started it on what the thread is owed (`woken`); the first number an item of its own can have (`from`); when it started, which is its prompt's id in the room (`at_ms`); the room's line with which its agent began it by itself (`own`); whether its prompt went into the agent's session (`prompted`); and whether the operator stopped it (`stopped`).
 It is the one record that a turn runs.
 How an automation's run ended (`ThreadRun::ended`) is the end of its last finished turn, read together with the mark (`ThreadLine::run_end`), and a hidden seat's `AskedSeat::behind` names only work left running after a turn.
 
 The mark is written as the turn starts, and the seat's runner waits for the index holding it to reach the disk before it hands the agent the prompt; a write that fails or takes past ten seconds ends the turn as failed and prompts nothing (`desk.turn_unsaved`).
 It goes when the turn ends in any way, in the index write that follows the body holding what the turn left, so no stop between the two files finds neither.
 
-A start settles each mark it finds from the thread's own words (`ThreadLine::settle_turn`).
+A start leaves a mark whose turn goes on in a room it took over, and settles every other from the thread's own words (`ThreadLine::settle_turn`).
 
 | What the words say | What the turn was |
 | --- | --- |
@@ -47,6 +47,7 @@ In a main conversation, whose bot otherwise judges what typed words answer, the 
 - `그만하기` sends nothing, and as with ■ the thread owes its conversation no result; what waited goes on.
 - Words of their own go in its place, after one line of what happened.
 
+A message handed again goes as it went, with the screen it was asked over.
 The first message an agent may never have got stays on the line until a prompt reaches it (`ThreadLine::unheard`), and whatever goes to a session that goes on carries the messages from there, so another end of Hide before that loses none; `그만하기` drops them.
 
 What the person decided is written in the body beside the message that goes on (`cut_id` in `ThreadBody::heard`), before the index lets the mark go, so a stop between the two sends once and asks nothing again.
@@ -60,12 +61,12 @@ A bot another bot called has its question in the thread it was called in, a gues
 
 - A turn Hide started on a session's letter, a session's end, a mission's input or a thread's result (`woken`): nothing took what it was given, so it is given again, as before, with one line that part of it may be done already and nothing outside is to be done twice.
   Where that ends is marked, since a message that waited may follow it in the same prompt.
-  The word stays due on the line (`ThreadLine::given_again`) until an agent got what it is about, since what waited in the thread's line can go before the letters are read.
+  The word is due for what the cut turn had been given and its agent may have got (`ThreadBody::given`): a turn cut before its prompt went leaves none, and one letter it was about brings it, whichever turn reads that letter.
   Asking would stop a mission a bot conducts at every update until a person looked.
 - An automation's run: it failed, as its own report tells.
   A turn is the run's while the automations' book says that run goes (`desk_cut_runs`); a turn after it, in the thread the automation wakes, is the thread's own and is asked about.
   A run whose message waits behind a cut turn waits for the answer too.
-- Work a finished turn had left running in the background, on this machine; a hidden seat tells the device it works for, as before.
+- Work a finished turn had left running in the background, on this machine, when its room went; a hidden seat tells the device it works for, as before.
 
 ## Consequences
 
@@ -73,4 +74,3 @@ Every turn waits for one write of the thread's body and the index before its pro
 A thread file from before the mark asks about nothing it cut.
 An older Hide reads past the mark and loses no thread; the question it finds standing reads as the bot's own, whose answer goes to the bot, and where none stands yet a cut thread reads done there, and what waited behind the turn goes, as before the mark.
 A bot at work holds the daemon with no window open ([ADR 0007](0007-daemon-lives-with-its-panes.md#the-daemon-lives-with-its-panes)), so the idle exit cuts no turn; what holds it is logged as it changes (`idle.held`).
-A later Hide that takes a running bot over keeps what only it knows of the turn as optional fields of the mark, which this build reads past.

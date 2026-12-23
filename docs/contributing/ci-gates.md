@@ -97,7 +97,7 @@ Run the platform set after the web build with `bash scripts/verify-web.sh web e2
 Press an editor or clipboard chord in a spec with `ControlOrMeta`: Playwright binds its editing commands (copy, start of document) to the host system, so a `Meta` press only works on macOS.
 
 The remote mailbox crate-boundary lane is the `remote mailbox` job on a Linux runner, planned for a change to a crate it builds and tests, and the nightly's `remote mailbox (macOS)` job.
-Run it locally with `bash scripts/verify-cargo.sh cli && HIDE_TEST_HOLDER_BIN=$PWD/target/debug/hide-holder bash scripts/verify-cargo.sh nextest -p hided --test it -E 'test(/^(remote_delivery|node_contract|system_ssh|device_own_engine)::/) & !test(protocol24)' --run-ignored only`; it needs the system's `sshd` and runs every pane on the core's own engine.
+Run it locally with `bash scripts/verify-cargo.sh cli && HIDE_TEST_HOLDER_BIN=$PWD/target/debug/hide-holder bash scripts/verify-cargo.sh nextest -p hided --test it -E 'test(/^(remote_delivery|node_contract|system_ssh|device_own_engine|bot_at_work)::/) & !test(protocol24)' --run-ignored only`; it needs the system's `sshd` and runs every pane on the core's own engine.
 It starts only private daemons, pane holders and a loopback SSH account, with no external device.
 
 A Linux job gets the packages it needs from the Ubuntu archive (the shells, the virtual display, `rpm`, `openssh-server`) from `.github/actions/apt-install`, never from a bare `apt-get install` step: a slow Ubuntu mirror once held 5 MB of zsh for minutes and the job's timeout killed it.
