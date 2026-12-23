@@ -1089,11 +1089,11 @@ fn work_that_waits_for_a_save_finds_its_own_state_on_disk() {
         guard.after_saved(move |runtime, saved| {
             told(&tell, runtime, saved);
             // The save thread still runs, and wrote the state before this.
-            runtime.snapshot.ui_state.agent_sleep_after_hours = Some(3);
+            runtime.snapshot.ui_state.agent_sleep_after_hours = Some(4);
             runtime.after_saved(move |runtime, saved| told(&tell, runtime, saved));
         });
     }
     let next = || saves.recv_timeout(Duration::from_secs(10));
     assert_eq!(next(), Ok((true, Some(2))));
-    assert_eq!(next(), Ok((true, Some(3))));
+    assert_eq!(next(), Ok((true, Some(4))));
 }
