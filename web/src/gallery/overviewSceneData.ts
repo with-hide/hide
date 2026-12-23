@@ -121,7 +121,7 @@ function disk(bytes: number, buildCache: number, dependencies: number): ProjectD
 /** A merged worktree's layers, which a cleanup would empty. */
 function mergedDisk(path: string, buildCache: number, dependencies: number, now: number): WorktreeDisk {
   const cell = (bytes: number, name: string) => ({ bytes, folders: 3, largest_name: name });
-  return { path, total_bytes: buildCache + dependencies + 40 * MB, unavailable_reason: null, measured_at_unix_ms: now - 5 * MINUTE, layers: { build_cache: cell(buildCache, "target"), dependencies: cell(dependencies, "node_modules"), other: cell(12 * MB, "dist"), source_bytes: 28 * MB }, volume_free_bytes: VOLUME_FREE };
+  return { path, total_bytes: buildCache + dependencies + 40 * MB, unavailable_reason: null, largest_child_name: "target", largest_child_bytes: buildCache, measured_at_unix_ms: now - 5 * MINUTE, layers: { build_cache: cell(buildCache, "target"), dependencies: cell(dependencies, "node_modules"), other: cell(12 * MB, "dist"), source_bytes: 28 * MB }, volume_free_bytes: VOLUME_FREE };
 }
 
 function merged(row: Checkout, number: number, title: string, now: number, buildCache: number, dependencies: number): Checkout {

@@ -3633,7 +3633,7 @@ mod tests {
     /// which carries the last snapshot and frees the lane in one call.
     type Published = std::sync::Arc<std::sync::Mutex<Vec<(&'static str, CleanupSnapshot)>>>;
 
-    fn guard(terminal: &'static str) -> (WorkerGuard, Published) {
+    fn guard(terminal: DiskCleanupPhase) -> (WorkerGuard, Published) {
         let published = Published::default();
         let (steps, ends) = (published.clone(), published.clone());
         let guard = WorkerGuard::new(

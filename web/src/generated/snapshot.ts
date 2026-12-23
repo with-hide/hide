@@ -6,6 +6,71 @@
  */
 export type AgentProfileAnswerState = "pending" | "done" | "refused";
 /**
+ * A layer Hide will empty.
+ */
+export type CacheLayer = "build_cache" | "dependencies";
+/**
+ * What became of a chosen worktree or cell.
+ */
+export type CleanupOutcome = "removed" | "skipped" | "failed";
+/**
+ * Why a folder of a cell stayed.
+ */
+export type CleanupCellSkip =
+  ("in_use" | "changed" | "tracked_files" | "nested_repository" | "symlink" | "not_found" | "unverified") | "io";
+/**
+ * What a checkout is in use by.
+ */
+export type InUseCode = ("agent_working" | "process" | "port") | "agent_waiting" | "descendant_busy" | "unverified";
+/**
+ * Why a worktree may not be removed, or was not: what a review found, and
+ * from `Changed` on what a confirmation did.
+ */
+export type CleanupResultCode =
+  | (
+      | "main"
+      | "locked"
+      | "unavailable"
+      | "missing"
+      | "alias"
+      | "current"
+      | "contains_worktree"
+      | "in_use"
+      | "pane_open"
+      | "main_unavailable"
+      | "detached"
+      | "dirty"
+      | "not_merged"
+      | "merge_unverified"
+      | "nested_repository"
+      | "unverified"
+      | "changed"
+      | "not_found"
+    )
+  | "close_refused"
+  | "remove_refused";
+/**
+ * Where a review and its confirmation stand.
+ */
+export type DiskCleanupPhase = "loading" | "review" | "removing" | "complete" | "failed";
+/**
+ * Which map a place belongs to: one device's map of every project, or one
+ * project's own map (D-07). The filter and the hidden and folded projects
+ * are one choice for every map. A place kept for a tool's own map, which an
+ * outside connection no longer has (PRD external-connections B35), names a
+ * `tool` this scope does not read, so loading skips it as unreadable.
+ */
+export type GraphScope =
+  | {
+      kind: "all";
+      device_id: string;
+    }
+  | {
+      kind: "project";
+      device_id: string;
+      workspace_id: string;
+    };
+/**
  * How an agent reaches a server: by starting a program on this machine, or
  * at an address.
  */
@@ -34,6 +99,10 @@ export type McpReach =
  * The protocol a remote server speaks.
  */
 export type McpRemote = "http" | "sse";
+/**
+ * Which sessions the map lights.
+ */
+export type OverviewGraphFocus = "all" | "turn" | "working" | "results";
 /**
  * A value the operator typed or pasted, on its way from the screen or
  * another machine to a store: a key's value, or a paste that may hold one.
@@ -308,6 +377,26 @@ export type StoreTrashCause =
 
 export interface SnapshotTypes {
   AgentProfileAnswerState?: AgentProfileAnswerState;
+  CacheLayer?: CacheLayer;
+  CleanupCellResult?: CleanupCellResult;
+  CleanupCellSkip?: CleanupCellSkip;
+  CleanupInUse?: CleanupInUse;
+  CleanupOutcome?: CleanupOutcome;
+  CleanupProgress?: CleanupProgress;
+  CleanupResultCode?: CleanupResultCode;
+  CleanupRow?: CleanupRow;
+  DiskCell?: DiskCell;
+  DiskCleanup?: DiskCleanup;
+  DiskCleanupPhase?: DiskCleanupPhase;
+  DiskLayers?: DiskLayers;
+  GraphPlaceOfGraphProjectKey?: GraphPlaceOfGraphProjectKey;
+  GraphPlaceOfGraphSessionKey?: GraphPlaceOfGraphSessionKey;
+  GraphProjectKey?: GraphProjectKey;
+  GraphScope?: GraphScope;
+  GraphSession?: GraphSession;
+  GraphSessionKey?: GraphSessionKey;
+  GraphTeamFold?: GraphTeamFold;
+  InUseCode?: InUseCode;
   McpBody?: McpBody;
   McpPastedPick?: McpPastedPick;
   McpPastedServer?: McpPastedServer;
@@ -315,6 +404,13 @@ export interface SnapshotTypes {
   McpReach?: McpReach;
   McpRemote?: McpRemote;
   McpServer?: McpServer;
+  OverviewGraphChoices?: OverviewGraphChoices;
+  OverviewGraphFocus?: OverviewGraphFocus;
+  OverviewGraphLetter?: OverviewGraphLetter;
+  OverviewGraphMetadata?: OverviewGraphMetadata;
+  OverviewGraphParty?: OverviewGraphParty;
+  ProjectDisk?: ProjectDisk;
+  ProjectDiskLayers?: ProjectDiskLayers;
   Sealed?: Sealed;
   StoreAdoptConfirmation?: StoreAdoptConfirmation;
   StoreAnswer?: StoreAnswer;
@@ -346,6 +442,165 @@ export interface SnapshotTypes {
   StoreUnmanaged?: StoreUnmanaged;
   StoreUpdateDiff?: StoreUpdateDiff;
   StoreVersion?: StoreVersion;
+  WorktreeDisk?: WorktreeDisk;
+}
+/**
+ * What became of one chosen build-cache or dependency cell.
+ */
+export interface CleanupCellResult {
+  path: string;
+  layer: CacheLayer;
+  outcome: CleanupOutcome;
+  bytes: number;
+  folders: number;
+  reason_code: CleanupCellSkip | null;
+}
+/**
+ * Why a checkout cannot be emptied while it is being worked in.
+ */
+export interface CleanupInUse {
+  code: InUseCode;
+  name: string | null;
+  port: number | null;
+}
+export interface CleanupProgress {
+  done: number;
+  total: number;
+}
+export interface CleanupRow {
+  path: string;
+  branch: string | null;
+  head: string | null;
+  is_main: boolean;
+  exclusion_code: CleanupResultCode | null;
+  exclusion_count: number | null;
+  in_use: CleanupInUse | null;
+  /**
+   * How many live panes of the checkout close with it, which are the
+   * panes of finished agents and shells that nothing here is using.
+   */
+  pane_count: number;
+  /**
+   * What became of the row, once a confirmation has settled it.
+   */
+  result: CleanupOutcome | null;
+  /**
+   * Why a `skipped` or `failed` row was not removed.
+   */
+  result_code: CleanupResultCode | null;
+  /**
+   * The allocated bytes of the worktree this run removed.
+   */
+  bytes: number | null;
+}
+/**
+ * One cell of the table: what a checkout holds in one layer.
+ */
+export interface DiskCell {
+  bytes: number;
+  folders: number;
+  /**
+   * The biggest folder of the cell, relative to the checkout.
+   */
+  largest_name: string | null;
+}
+export interface DiskCleanup {
+  id: number;
+  workspace_id: string;
+  repository_root: string;
+  phase: DiskCleanupPhase;
+  /**
+   * The local head of the default branch the review judged merges
+   * against; a confirmation refuses when it moved.
+   */
+  main_head: string | null;
+  rows: CleanupRow[];
+  message: string | null;
+  /**
+   * Why "in use" could not be read (no engine connection, a pane or port
+   * read failed). While it stands nothing may be chosen.
+   */
+  usage_error: string | null;
+  /**
+   * The in-use reads are in, so build caches and dependencies may be chosen
+   * while worktree eligibility is still being checked.
+   */
+  usage_ready: boolean;
+  progress: CleanupProgress | null;
+  cell_results: CleanupCellResult[];
+  /**
+   * The project volume's free bytes when the review read them, before the
+   * removal started, and after the removed folders were deleted.
+   */
+  free_bytes: number | null;
+  free_before: number | null;
+  free_after: number | null;
+}
+/**
+ * A checkout's allocated bytes by layer.
+ */
+export interface DiskLayers {
+  build_cache: DiskCell;
+  dependencies: DiskCell;
+  /**
+   * Ignored folders no rule vouches for. Measured, never removed.
+   */
+  other: DiskCell;
+  /**
+   * Everything the ignore rules do not name.
+   */
+  source_bytes: number;
+}
+/**
+ * Where something was dropped, in map units at an interface scale of one
+ * (D-08).
+ */
+export interface GraphPlaceOfGraphProjectKey {
+  scope: GraphScope;
+  key: GraphProjectKey;
+  x: number;
+  y: number;
+}
+export interface GraphProjectKey {
+  device_id: string;
+  workspace_id: string;
+}
+/**
+ * Where something was dropped, in map units at an interface scale of one
+ * (D-08).
+ */
+export interface GraphPlaceOfGraphSessionKey {
+  scope: GraphScope;
+  key: GraphSessionKey;
+  x: number;
+  y: number;
+}
+/**
+ * A session as the map names it: its machine, its engine pane, and the
+ * digest of its native session (or the native id where no digest is known),
+ * so a pane that later hosts another session is not taken for this one.
+ */
+export interface GraphSessionKey {
+  device_id: string;
+  pane_id: string;
+  session: string | null;
+}
+export interface GraphSession {
+  device_id: string;
+  pane_id: string;
+  session_digest: string;
+  /**
+   * The explicit choice Hide launched, never a claim about a later native model switch.
+   */
+  launch_model: string | null;
+  /**
+   * The effort of that same launch choice, under the same proof.
+   */
+  launch_effort: string | null;
+}
+export interface GraphTeamFold {
+  session: GraphSessionKey;
+  folded: boolean;
 }
 /**
  * An MCP server as the store keeps it: its name, how it is reached and the
@@ -399,6 +654,84 @@ export interface McpPreview {
   id: string;
   servers: McpPastedServer[];
   at_unix_ms: number;
+}
+export interface OverviewGraphChoices {
+  focus: OverviewGraphFocus & string;
+  include_resting: boolean;
+  hidden_projects: GraphProjectKey[];
+  folded_projects: GraphProjectKey[];
+  /**
+   * Only the teams the operator folded or opened; one nobody chose for
+   * opens folded when every descendant sleeps.
+   */
+  team_folds: GraphTeamFold[];
+  project_places: GraphPlaceOfGraphProjectKey[];
+  session_places: GraphPlaceOfGraphSessionKey[];
+}
+export interface OverviewGraphLetter {
+  id: string;
+  sender: OverviewGraphParty;
+  recipient: OverviewGraphParty;
+  kind: string;
+  at_unix_ms: number;
+}
+export interface OverviewGraphParty {
+  device_id: string;
+  pane_id: string;
+  session: string;
+}
+export interface OverviewGraphMetadata {
+  available: boolean;
+  limit: number;
+  retained_count: number;
+  truncated: boolean;
+  retention_ms: number;
+  letters: OverviewGraphLetter[];
+  sessions: GraphSession[];
+}
+/**
+ * A Git project's allocated disk: every worktree and the shared Git
+ * directory, counted once, as the catalog sums them (`disk_total_bytes`).
+ * `total_bytes` is known only once every part is measured; `measuring`
+ * says the Projects tab's sweep is measuring it now and `queued` that it
+ * will (PRD overview-device-tasks B53), both drawn over the last size.
+ */
+export interface ProjectDisk {
+  total_bytes: number | null;
+  unavailable_reason: string | null;
+  measuring: boolean;
+  queued?: boolean;
+  /**
+   * Free space of the project's volume when it was measured; known
+   * whether or not every checkout could be measured.
+   */
+  free_bytes?: number;
+  /**
+   * The size of that volume.
+   */
+  volume_total_bytes?: number;
+  /**
+   * What the checkouts that could be measured add up to. `total_bytes`
+   * stays absent while any checkout is unavailable; this is the subtotal
+   * the entrance may show beside it.
+   */
+  confirmed_bytes?: number;
+  /**
+   * The layers of the checkouts that could be measured, summed; absent
+   * only while none was measured.
+   */
+  layers?: ProjectDiskLayers;
+}
+/**
+ * A project's allocated bytes by layer: the sum over its checkouts, and the
+ * shared Git directory on its own.
+ */
+export interface ProjectDiskLayers {
+  build_cache: number;
+  dependencies: number;
+  source: number;
+  other: number;
+  shared_git: number;
 }
 /**
  * What one store request came to (`status.store_answers`), as
@@ -757,4 +1090,34 @@ export interface StoreUpdateDiff {
    */
   summary: string[];
   at_unix_ms: number;
+}
+/**
+ * How much disk one checkout occupies, and which of its top-level folders is
+ * the biggest share of it.
+ */
+export interface WorktreeDisk {
+  measured_at_unix_ms: number | null;
+  /**
+   * The checkout this measurement describes. A card whose selection has
+   * moved on compares this against its own path and shows `measuring`
+   * rather than the previous checkout's size.
+   */
+  path: string | null;
+  total_bytes: number | null;
+  largest_child_name: string | null;
+  largest_child_bytes: number | null;
+  unavailable_reason: string | null;
+  /**
+   * What a checkout holds by layer, for a measured checkout row. Absent
+   * for the shared Git directory and for a measurement that failed.
+   */
+  layers?: DiskLayers;
+  /**
+   * Free space of the volume the measured path sits on, in bytes.
+   */
+  volume_free_bytes?: number;
+  /**
+   * The size of that volume.
+   */
+  volume_total_bytes?: number;
 }

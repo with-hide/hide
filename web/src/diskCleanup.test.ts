@@ -31,7 +31,7 @@ import {
   visibleRows,
   type SheetRow,
 } from "./diskCleanup";
-import type { Checkout, CleanupCellResult, CleanupExclusionCode, CleanupInUse, CleanupRow, DiskCleanup, DiskLayers, Workspace } from "./snapshot";
+import type { Checkout, CleanupCellResult, CleanupInUse, CleanupResultCode, CleanupRow, DiskCleanup, DiskLayers, Workspace } from "./snapshot";
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -421,7 +421,7 @@ describe("footer (B13, B16, B17, B18)", () => {
 });
 
 describe("the entrance (B1, B2, B6, D-29)", () => {
-  const measured = (free: number | null, checkouts: Checkout[]): Workspace => ({ ...workspace(checkouts, null), disk: { total_bytes: 50 * GB, unavailable_reason: null, measuring: false, free_bytes: free } });
+  const measured = (free: number | null, checkouts: Checkout[]): Workspace => ({ ...workspace(checkouts, null), disk: { total_bytes: 50 * GB, unavailable_reason: null, measuring: false, free_bytes: free ?? undefined } });
   const layerTotals = { build_cache: 30 * GB, dependencies: 5 * GB, source: 3 * GB, other: 2 * GB, shared_git: 1 * GB };
 
   it("counts the caches of finished linked checkouts no agent works in", () => {
@@ -463,7 +463,7 @@ describe("the entrance (B1, B2, B6, D-29)", () => {
 
 describe("reasons in the operator's words (B15, B22)", () => {
   it("words every exclusion code, and the count of changed files", () => {
-    const codes: [CleanupExclusionCode, string][] = [
+    const codes: [CleanupResultCode, string][] = [
       ["locked", "잠김"],
       ["current", "지금 보고 있는 체크아웃"],
       ["pane_open", "이 체크아웃에 속하지 않은 터미널이 열려 있음"],
@@ -493,7 +493,7 @@ describe("reasons in the operator's words (B15, B22)", () => {
     expect(reasonText("close_refused")).toBe("터미널을 닫지 못함");
     expect(reasonText("remove_refused")).toBe("Git이 워크트리를 지우지 못함");
     // A code this build does not know reads as a plain refusal, never as the raw code.
-    expect(reasonText("from_a_newer_core" as CleanupExclusionCode)).toBe("지울 수 없음");
+    expect(reasonText("from_a_newer_core" as CleanupResultCode)).toBe("지울 수 없음");
   });
 
   it("words every cell code the core sends and the in-use kinds", () => {

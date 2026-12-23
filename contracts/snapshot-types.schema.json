@@ -11,6 +11,680 @@
       ],
       "description": "Whether the request is still running (`contracts/snapshot-wire-enums.json`:\n`profile_answer_state`)."
     },
+    "CacheLayer": {
+      "type": "string",
+      "enum": [
+        "build_cache",
+        "dependencies"
+      ],
+      "description": "A layer Hide will empty."
+    },
+    "CleanupCellResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "layer": {
+          "$ref": "#/$defs/CacheLayer"
+        },
+        "outcome": {
+          "$ref": "#/$defs/CleanupOutcome"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "folders": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "reason_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CleanupCellSkip"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "layer",
+        "outcome",
+        "bytes",
+        "folders",
+        "reason_code"
+      ],
+      "description": "What became of one chosen build-cache or dependency cell."
+    },
+    "CleanupCellSkip": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "in_use",
+            "changed",
+            "tracked_files",
+            "nested_repository",
+            "symlink",
+            "not_found",
+            "unverified"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "io",
+          "description": "Moving the folder failed."
+        }
+      ],
+      "description": "Why a folder of a cell stayed."
+    },
+    "CleanupInUse": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/InUseCode"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "port"
+      ],
+      "description": "Why a checkout cannot be emptied while it is being worked in."
+    },
+    "CleanupOutcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "removed"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "skipped",
+          "description": "A recheck found it changed or busy."
+        },
+        {
+          "type": "string",
+          "const": "failed",
+          "description": "The removal itself was refused."
+        }
+      ],
+      "description": "What became of a chosen worktree or cell."
+    },
+    "CleanupProgress": {
+      "type": "object",
+      "properties": {
+        "done": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "done",
+        "total"
+      ]
+    },
+    "CleanupResultCode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "main",
+            "locked",
+            "unavailable",
+            "missing",
+            "alias",
+            "current",
+            "contains_worktree",
+            "in_use",
+            "pane_open",
+            "main_unavailable",
+            "detached",
+            "dirty",
+            "not_merged",
+            "merge_unverified",
+            "nested_repository",
+            "unverified",
+            "changed",
+            "not_found"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "close_refused",
+          "description": "A pane would not close."
+        },
+        {
+          "type": "string",
+          "const": "remove_refused",
+          "description": "Git refused the removal."
+        }
+      ],
+      "description": "Why a worktree may not be removed, or was not: what a review found, and\nfrom `Changed` on what a confirmation did."
+    },
+    "CleanupRow": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_main": {
+          "type": "boolean"
+        },
+        "exclusion_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CleanupResultCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exclusion_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "in_use": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CleanupInUse"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pane_count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many live panes of the checkout close with it, which are the\npanes of finished agents and shells that nothing here is using."
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CleanupOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What became of the row, once a confirmation has settled it."
+        },
+        "result_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CleanupResultCode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why a `skipped` or `failed` row was not removed."
+        },
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The allocated bytes of the worktree this run removed."
+        }
+      },
+      "required": [
+        "path",
+        "branch",
+        "head",
+        "is_main",
+        "exclusion_code",
+        "exclusion_count",
+        "in_use",
+        "pane_count",
+        "result",
+        "result_code",
+        "bytes"
+      ]
+    },
+    "DiskCell": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "folders": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "largest_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The biggest folder of the cell, relative to the checkout."
+        }
+      },
+      "required": [
+        "bytes",
+        "folders",
+        "largest_name"
+      ],
+      "description": "One cell of the table: what a checkout holds in one layer."
+    },
+    "DiskCleanup": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "repository_root": {
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/DiskCleanupPhase"
+        },
+        "main_head": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The local head of the default branch the review judged merges\nagainst; a confirmation refuses when it moved."
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CleanupRow"
+          }
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usage_error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why \"in use\" could not be read (no engine connection, a pane or port\nread failed). While it stands nothing may be chosen."
+        },
+        "usage_ready": {
+          "type": "boolean",
+          "description": "The in-use reads are in, so build caches and dependencies may be chosen\nwhile worktree eligibility is still being checked."
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CleanupProgress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cell_results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CleanupCellResult"
+          }
+        },
+        "free_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The project volume's free bytes when the review read them, before the\nremoval started, and after the removed folders were deleted."
+        },
+        "free_before": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "free_after": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "workspace_id",
+        "repository_root",
+        "phase",
+        "main_head",
+        "rows",
+        "message",
+        "usage_error",
+        "usage_ready",
+        "progress",
+        "cell_results",
+        "free_bytes",
+        "free_before",
+        "free_after"
+      ]
+    },
+    "DiskCleanupPhase": {
+      "type": "string",
+      "enum": [
+        "loading",
+        "review",
+        "removing",
+        "complete",
+        "failed"
+      ],
+      "description": "Where a review and its confirmation stand."
+    },
+    "DiskLayers": {
+      "type": "object",
+      "properties": {
+        "build_cache": {
+          "$ref": "#/$defs/DiskCell"
+        },
+        "dependencies": {
+          "$ref": "#/$defs/DiskCell"
+        },
+        "other": {
+          "description": "Ignored folders no rule vouches for. Measured, never removed.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/DiskCell"
+            }
+          ]
+        },
+        "source_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Everything the ignore rules do not name."
+        }
+      },
+      "required": [
+        "build_cache",
+        "dependencies",
+        "other",
+        "source_bytes"
+      ],
+      "description": "A checkout's allocated bytes by layer."
+    },
+    "GraphPlaceOfGraphProjectKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/GraphScope"
+        },
+        "key": {
+          "$ref": "#/$defs/GraphProjectKey"
+        },
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "scope",
+        "key",
+        "x",
+        "y"
+      ],
+      "description": "Where something was dropped, in map units at an interface scale of one\n(D-08)."
+    },
+    "GraphPlaceOfGraphSessionKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/GraphScope"
+        },
+        "key": {
+          "$ref": "#/$defs/GraphSessionKey"
+        },
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "scope",
+        "key",
+        "x",
+        "y"
+      ],
+      "description": "Where something was dropped, in map units at an interface scale of one\n(D-08)."
+    },
+    "GraphProjectKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device_id",
+        "workspace_id"
+      ]
+    },
+    "GraphScope": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "all"
+            },
+            "device_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "device_id"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "project"
+            },
+            "device_id": {
+              "type": "string"
+            },
+            "workspace_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "device_id",
+            "workspace_id"
+          ]
+        }
+      ],
+      "description": "Which map a place belongs to: one device's map of every project, or one\nproject's own map (D-07). The filter and the hidden and folded projects\nare one choice for every map. A place kept for a tool's own map, which an\noutside connection no longer has (PRD external-connections B35), names a\n`tool` this scope does not read, so loading skips it as unreadable."
+    },
+    "GraphSession": {
+      "type": "object",
+      "properties": {
+        "device_id": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "session_digest": {
+          "type": "string"
+        },
+        "launch_model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The explicit choice Hide launched, never a claim about a later native model switch."
+        },
+        "launch_effort": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The effort of that same launch choice, under the same proof."
+        }
+      },
+      "required": [
+        "device_id",
+        "pane_id",
+        "session_digest",
+        "launch_model",
+        "launch_effort"
+      ]
+    },
+    "GraphSessionKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "device_id",
+        "pane_id",
+        "session"
+      ],
+      "description": "A session as the map names it: its machine, its engine pane, and the\ndigest of its native session (or the native id where no digest is known),\nso a pane that later hosts another session is not taken for this one."
+    },
+    "GraphTeamFold": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/GraphSessionKey"
+        },
+        "folded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session",
+        "folded"
+      ]
+    },
+    "InUseCode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "agent_working",
+            "process",
+            "port"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "agent_waiting",
+          "description": "A question, an approval or a blocked prompt."
+        },
+        {
+          "type": "string",
+          "const": "descendant_busy",
+          "description": "An agent it delegated to is working or waiting, wherever that runs."
+        },
+        {
+          "type": "string",
+          "const": "unverified",
+          "description": "The runtime cannot vouch for the checkout, or for an agent of it,\nwhich is never read as idle."
+        }
+      ],
+      "description": "What a checkout is in use by."
+    },
     "McpBody": {
       "type": "object",
       "properties": {
@@ -188,6 +862,269 @@
         "reach"
       ],
       "description": "One MCP server as Hide keeps it: its name in the agents' files and how it\nis reached."
+    },
+    "OverviewGraphChoices": {
+      "type": "object",
+      "properties": {
+        "focus": {
+          "default": "all",
+          "allOf": [
+            {
+              "$ref": "#/$defs/OverviewGraphFocus"
+            }
+          ]
+        },
+        "include_resting": {
+          "type": "boolean",
+          "default": false
+        },
+        "hidden_projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphProjectKey"
+          },
+          "default": []
+        },
+        "folded_projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphProjectKey"
+          },
+          "default": []
+        },
+        "team_folds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphTeamFold"
+          },
+          "description": "Only the teams the operator folded or opened; one nobody chose for\nopens folded when every descendant sleeps.",
+          "default": []
+        },
+        "project_places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphPlaceOfGraphProjectKey"
+          },
+          "default": []
+        },
+        "session_places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphPlaceOfGraphSessionKey"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "focus",
+        "include_resting",
+        "hidden_projects",
+        "folded_projects",
+        "team_folds",
+        "project_places",
+        "session_places"
+      ]
+    },
+    "OverviewGraphFocus": {
+      "type": "string",
+      "enum": [
+        "all",
+        "turn",
+        "working",
+        "results"
+      ],
+      "description": "Which sessions the map lights."
+    },
+    "OverviewGraphLetter": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sender": {
+          "$ref": "#/$defs/OverviewGraphParty"
+        },
+        "recipient": {
+          "$ref": "#/$defs/OverviewGraphParty"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "sender",
+        "recipient",
+        "kind",
+        "at_unix_ms"
+      ]
+    },
+    "OverviewGraphMetadata": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "retained_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "retention_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "letters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OverviewGraphLetter"
+          }
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphSession"
+          }
+        }
+      },
+      "required": [
+        "available",
+        "limit",
+        "retained_count",
+        "truncated",
+        "retention_ms",
+        "letters",
+        "sessions"
+      ]
+    },
+    "OverviewGraphParty": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device_id",
+        "pane_id",
+        "session"
+      ]
+    },
+    "ProjectDisk": {
+      "type": "object",
+      "properties": {
+        "total_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unavailable_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "measuring": {
+          "type": "boolean"
+        },
+        "queued": {
+          "type": "boolean"
+        },
+        "free_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Free space of the project's volume when it was measured; known\nwhether or not every checkout could be measured."
+        },
+        "volume_total_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The size of that volume."
+        },
+        "confirmed_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "What the checkouts that could be measured add up to. `total_bytes`\nstays absent while any checkout is unavailable; this is the subtotal\nthe entrance may show beside it."
+        },
+        "layers": {
+          "description": "The layers of the checkouts that could be measured, summed; absent\nonly while none was measured.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/ProjectDiskLayers"
+            }
+          ]
+        }
+      },
+      "required": [
+        "total_bytes",
+        "unavailable_reason",
+        "measuring"
+      ],
+      "description": "A Git project's allocated disk: every worktree and the shared Git\ndirectory, counted once, as the catalog sums them (`disk_total_bytes`).\n`total_bytes` is known only once every part is measured; `measuring`\nsays the Projects tab's sweep is measuring it now and `queued` that it\nwill (PRD overview-device-tasks B53), both drawn over the last size."
+    },
+    "ProjectDiskLayers": {
+      "type": "object",
+      "properties": {
+        "build_cache": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "dependencies": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "other": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "shared_git": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "build_cache",
+        "dependencies",
+        "source",
+        "other",
+        "shared_git"
+      ],
+      "description": "A project's allocated bytes by layer: the sum over its checkouts, and the\nshared Git directory on its own."
     },
     "Sealed": {
       "type": "string",
@@ -1835,6 +2772,83 @@
         }
       ],
       "description": "The short version a row shows beside the name (B36)."
+    },
+    "WorktreeDisk": {
+      "type": "object",
+      "properties": {
+        "measured_at_unix_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The checkout this measurement describes. A card whose selection has\nmoved on compares this against its own path and shows `measuring`\nrather than the previous checkout's size."
+        },
+        "total_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "largest_child_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "largest_child_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unavailable_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layers": {
+          "description": "What a checkout holds by layer, for a measured checkout row. Absent\nfor the shared Git directory and for a measurement that failed.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/DiskLayers"
+            }
+          ]
+        },
+        "volume_free_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Free space of the volume the measured path sits on, in bytes."
+        },
+        "volume_total_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The size of that volume."
+        }
+      },
+      "required": [
+        "measured_at_unix_ms",
+        "path",
+        "total_bytes",
+        "largest_child_name",
+        "largest_child_bytes",
+        "unavailable_reason"
+      ],
+      "description": "How much disk one checkout occupies, and which of its top-level folders is\nthe biggest share of it."
     }
   }
 }

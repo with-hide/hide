@@ -7,9 +7,24 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // so a tab switch never draws a waiting state (PRD S2 B3).
 
 import type { AgentLogoMode, DeskMentionThread, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadsPage as WireThreadsPage, DeskThreadsRead, DeskOutsidePlace, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
-import type { StoreAnswer, StoreAsk, StoreReport } from "./generated/snapshot";
+import type {
+  DiskCleanup, OverviewGraphChoices, OverviewGraphMetadata, ProjectDisk, StoreAnswer, StoreAsk, StoreReport,
+  WorktreeDisk,
+} from "./generated/snapshot";
 
 export type { DeskOutsidePlace, DeskThreadHit, DeskThreadSpot, DeskThreadsRead, DeskThreadsSearch, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadStart, ThreadSource } from "./generated/hided-ws";
+
+// Generated from the core's own types (contracts/README.md, Snapshot types).
+export type {
+  CacheLayer, CleanupCellResult, CleanupCellSkip, CleanupInUse, CleanupResultCode, CleanupRow, DiskCell, DiskCleanup,
+  DiskCleanupPhase, DiskLayers, GraphProjectKey, GraphScope, GraphSessionKey, McpPastedServer, McpPreview, McpReach,
+  McpServer, OverviewGraphChoices, OverviewGraphFocus, OverviewGraphLetter, OverviewGraphMetadata,
+  OverviewGraphParty, ProjectDisk, ProjectDiskLayers, StoreAdoptConfirmation, StoreAnswer, StoreAsk, StoreCell,
+  StoreCellFailure, StoreCellState, StoreChange, StoreChangeOutcome, StoreColumn, StoreFile, StoreFoundCopy,
+  StoreFoundSkill, StoreItem, StoreItemKind, StorePassRefusal, StorePreview, StoreRefusalCause, StoreReport,
+  StoreSource, StoreSourceSpec, StoreTrash, StoreTrashCause, StoreUnmanaged, StoreUpdateDiff, StoreVersion,
+  WorktreeDisk,
+} from "./generated/snapshot";
 
 /** The status codes the core sends in `status_code`; the catalogs name one word for each (agents.status.*). */
 export type AgentStatusCode = "error" | "question" | "approval" | "working" | "done" | "idle" | "unknown" | "starting" | "waiting" | "unfinished" | "stopped" | "attached" | "sleeping" | "waking" | "sleep_failed";
@@ -1063,27 +1078,6 @@ export type WorktreeRow = {
   disk?: WorktreeDisk;
 };
 
-/** One layer's share of a checkout: allocated bytes, how many folders, the biggest one's name (never a path). */
-export type DiskCell = { bytes: number; folders: number; largest_name: string | null };
-
-/** A checkout's allocated bytes split into the layers cleanup names; Git-visible files are `source_bytes`. */
-export type DiskLayers = { build_cache: DiskCell; dependencies: DiskCell; other: DiskCell; source_bytes: number };
-
-/** The two layers a cleanup may empty; `other` is size only (PRD disk-layers D-10). */
-export type CacheLayer = "build_cache" | "dependencies";
-
-export type WorktreeDisk = {
-  path?: string | null;
-  /** Null until measured and when a part could not be read. */
-  total_bytes: number | null;
-  unavailable_reason: string | null;
-  measured_at_unix_ms?: number | null;
-  largest_child_name?: string | null;
-  largest_child_bytes?: number | null;
-  layers?: DiskLayers | null;
-  volume_free_bytes?: number | null;
-};
-
 export type Checkout = {
   agent_groups?: import("./agentLayout").CheckoutAgentGroups;
   agent_scope: AgentScope;
@@ -1169,101 +1163,6 @@ export type Workspace = {
   /** The project's disk cleanup: its review, its progress and its result, present on the project the last `cleanup_review` named. */
   cleanup?: DiskCleanup | null;
 };
-
-export type DiskCleanupPhase = "loading" | "review" | "removing" | "complete" | "failed";
-
-/** Why a worktree cannot be removed by the sheet; the shell words each code. */
-export type CleanupExclusionCode =
-  | "main"
-  | "locked"
-  | "unavailable"
-  | "missing"
-  | "alias"
-  | "current"
-  | "contains_worktree"
-  | "in_use"
-  | "pane_open"
-  | "main_unavailable"
-  | "detached"
-  | "dirty"
-  | "not_merged"
-  | "merge_unverified"
-  | "nested_repository"
-  | "unverified";
-
-/** `unverified` is a checkout the core has no facts about, which is never read as idle. */
-export type CleanupInUse = { code: "agent_working" | "agent_waiting" | "descendant_busy" | "process" | "port" | "unverified"; name: string | null; port: number | null };
-
-export type CleanupRow = {
-  path: string;
-  branch: string | null;
-  head: string | null;
-  is_main: boolean;
-  exclusion_code: CleanupExclusionCode | null;
-  exclusion_count: number | null;
-  in_use: CleanupInUse | null;
-  /** How many live panes of the checkout close with it: finished agents and shells nothing here is using. */
-  pane_count: number;
-  /** The worktree's own outcome once confirmed: `skipped` when a recheck found it changed or busy, `failed` when Git refused. */
-  result: "removed" | "skipped" | "failed" | null;
-  /** Why a skipped or failed worktree stayed: an exclusion code, `changed`, `not_found`, `unverified`, `close_refused` (a pane would not close) or `remove_refused`. */
-  result_code: CleanupResultCode | null;
-  /** The allocated size of the worktree this run removed. */
-  bytes: number | null;
-};
-
-export type CleanupResultCode = CleanupExclusionCode | "changed" | "not_found" | "unverified" | "close_refused" | "remove_refused";
-
-export type CleanupCellSkip = "in_use" | "changed" | "tracked_files" | "nested_repository" | "symlink" | "not_found" | "unverified";
-
-export type CleanupCellResult = {
-  path: string;
-  layer: CacheLayer;
-  outcome: "removed" | "skipped" | "failed";
-  bytes: number;
-  folders: number;
-  /** What kept a folder of the cell (or all of it): a recheck code, or `io` when a move failed. */
-  reason_code: CleanupCellSkip | "io" | null;
-};
-
-export type DiskCleanup = {
-  id: number;
-  workspace_id: string;
-  repository_root: string;
-  phase: DiskCleanupPhase;
-  main_head: string | null;
-  message: string | null;
-  /** Set when in-use could not be read (no engine connection, a failed process read): nothing is selectable. */
-  usage_error: string | null;
-  /** The in-use reads are in: cache cells may be ticked while worktree checks still run (phase `loading`). */
-  usage_ready: boolean;
-  free_bytes: number | null;
-  progress: { done: number; total: number } | null;
-  rows: CleanupRow[];
-  cell_results: CleanupCellResult[];
-  free_before: number | null;
-  free_after: number | null;
-};
-
-export type ProjectDisk = {
-  /** Known only once every part is measured. */
-  total_bytes: number | null;
-  unavailable_reason: string | null;
-  /** The Projects tab's sweep is measuring it now. */
-  measuring: boolean;
-  /** The sweep will measure it: what is shown is old or missing. */
-  queued?: boolean;
-  /** Free space on the volume the project sits on, as of the last measurement. */
-  free_bytes?: number | null;
-  /** The size of that volume. */
-  volume_total_bytes?: number | null;
-  /** What the checkouts that could be measured add up to; the entrance shows it as a subtotal while `total_bytes` is null. */
-  confirmed_bytes?: number | null;
-  /** The layers of the checkouts that could be measured, summed; absent only while none was. */
-  layers?: ProjectDiskLayers | null;
-};
-
-export type ProjectDiskLayers = { build_cache: number; dependencies: number; source: number; other: number; shared_git: number };
 
 export type InactiveProjectGroup = { device_id: string; expanded: boolean; project_ids: string[] };
 
@@ -2208,37 +2107,6 @@ export type ConductorCandidate = { agent: string; profile?: string | null; model
 export type MissionMapFlow = "down" | "across";
 export type ConductorSettings = { concurrency: number; default_scope: MissionScope; candidates: ConductorCandidate[]; default_strength: MissionStrength; clean_merged: boolean; map_flow?: MissionMapFlow };
 
-/** Which sessions the Overview map lights (`contracts/snapshot-wire-enums.json`: `overview_graph_focus`). */
-export type OverviewGraphFocus = "all" | "turn" | "working" | "results";
-export type GraphProjectKey = { device_id: string; workspace_id: string };
-/** A session by machine, engine pane and session digest (or native id), so a reused pane is never taken for it. */
-export type GraphSessionKey = { device_id: string; pane_id: string; session: string | null };
-/** One device's map of every project, or one project's own map (PRD overview-graph-remembered D-07). */
-export type GraphScope = { kind: "all"; device_id: string } | { kind: "project"; device_id: string; workspace_id: string };
-/** A dropped place in map units at interface scale one (D-08). */
-export type GraphPlace<K> = { scope: GraphScope; key: K; x: number; y: number };
-/** The Overview Work map's remembered choices (`ui_state.overview_graph`, D-05); each list keeps the most recently changed last. */
-export type OverviewGraphChoices = {
-  focus: OverviewGraphFocus;
-  include_resting: boolean;
-  hidden_projects: GraphProjectKey[];
-  folded_projects: GraphProjectKey[];
-  /** Only the teams the operator folded or opened by hand. */
-  team_folds: { session: GraphSessionKey; folded: boolean }[];
-  project_places: GraphPlace<GraphProjectKey>[];
-  session_places: GraphPlace<GraphSessionKey>[];
-};
-/** One operator action on the map, sent as one `overview_graph_change` event (D-10). */
-export type OverviewGraphChange =
-  /** A field left out keeps its value. */
-  | { kind: "focus"; focus?: OverviewGraphFocus; include_resting?: boolean }
-  | { kind: "project_hidden"; project: GraphProjectKey; hidden: boolean }
-  | { kind: "project_folded"; project: GraphProjectKey; folded: boolean }
-  | { kind: "fold_all"; projects: GraphProjectKey[] }
-  | { kind: "unfold_all"; projects: GraphProjectKey[]; teams: GraphSessionKey[] }
-  | { kind: "team_folded"; session: GraphSessionKey; folded: boolean }
-  | { kind: "place"; scope: GraphScope; projects: { key: GraphProjectKey; x: number; y: number }[]; sessions: { key: GraphSessionKey; x: number; y: number }[] }
-  | { kind: "reset_places"; scope: GraphScope };
 
 /** What a display shows now (S7 contract 3): its document, a read in flight, a root not readable yet, or a read that failed. */
 export type ViewDisplayState = "open" | "opening" | "waiting" | "unavailable";
@@ -2701,14 +2569,6 @@ export type Kit = {
   /** The cells whose change waits for a new agent session (B17). */
   store_new_session?: { item: string; column: string }[];
 };
-
-// The store of skills and MCP servers: `KitSnapshot::store`, `status.store_answers` and `status.store_asks`, generated from
-// the core's own types (contracts/README.md, Snapshot types).
-export type {
-  StoreItemKind, StoreSource, StoreVersion, StoreColumn, StoreFile, StoreCellState, StoreCellFailure, StoreCell, McpReach, McpServer, StoreItem,
-  StoreFoundCopy, StoreUnmanaged, StoreTrashCause, StoreTrash, StoreSourceSpec, StoreFoundSkill, StorePreview, StoreUpdateDiff, McpPastedServer,
-  McpPreview, StorePassRefusal, StoreReport, StoreRefusalCause, StoreAdoptConfirmation, StoreChange, StoreChangeOutcome, StoreAnswer, StoreAsk,
-} from "./generated/snapshot";
 
 /** Whether a machine's profiles could be read (`contracts/snapshot-wire-enums.json`: `profiles_state`). */
 export type AgentProfilesState = "listed" | "unsupported" | "unreadable";
@@ -4817,18 +4677,6 @@ export type ArchivedMember = {
   reason: string | null;
 };
 
-/** Retained letter and passive direct-input metadata with exact session proof. No bodies. */
-export type OverviewGraphParty = { device_id: string; pane_id: string; session: string };
-export type OverviewGraphLetter = { id: string; sender: OverviewGraphParty; recipient: OverviewGraphParty; kind: string; at_unix_ms: number };
-export type OverviewGraphMetadata = {
-  available: boolean;
-  limit: number;
-  retained_count: number;
-  truncated: boolean;
-  retention_ms: number;
-  letters: OverviewGraphLetter[];
-  sessions: { device_id: string; pane_id: string; session_digest: string; launch_model: string | null; launch_effort: string | null }[];
-};
 
 /**
  * One guest machine and its panes on this machine. A pane is drawn and typed

@@ -77,9 +77,13 @@ import {
   type EditorDocumentSnapshot,
   type EditorTabSnapshot,
   type ForkPlacement,
+  type GraphProjectKey,
+  type GraphScope,
+  type GraphSessionKey,
   type IssueSettings,
   type KitComponentId,
   type MemoryAction,
+  type OverviewGraphFocus,
   type SuggestionAction,
   type SuggestionSettingsPatch,
   type ScreenIntro,
@@ -152,6 +156,18 @@ import { frontCard, workspaceViewOf, type LaneView, type Tool } from "./workspac
 import { drawnPair, pairBesideDesk, pairModeOn } from "./pairView";
 import { startRequestId } from "./startAnswer";
 import type { ListColumnChange } from "./listColumn";
+
+/** One operator action on the map, sent as one `overview_graph_change` event (D-10). */
+export type OverviewGraphChange =
+  /** A field left out keeps its value. */
+  | { kind: "focus"; focus?: OverviewGraphFocus; include_resting?: boolean }
+  | { kind: "project_hidden"; project: GraphProjectKey; hidden: boolean }
+  | { kind: "project_folded"; project: GraphProjectKey; folded: boolean }
+  | { kind: "fold_all"; projects: GraphProjectKey[] }
+  | { kind: "unfold_all"; projects: GraphProjectKey[]; teams: GraphSessionKey[] }
+  | { kind: "team_folded"; session: GraphSessionKey; folded: boolean }
+  | { kind: "place"; scope: GraphScope; projects: { key: GraphProjectKey; x: number; y: number }[]; sessions: { key: GraphSessionKey; x: number; y: number }[] }
+  | { kind: "reset_places"; scope: GraphScope };
 
 /** The `device_id` an event carries: none for the core's own node, which the core takes as the default. */
 function deviceField(device: string, node: string): { device_id?: string } {
@@ -2893,7 +2909,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** One action on the Overview map: a filter, a hide, a fold, a drop or Reset layout (PRD overview-graph-remembered D-10). */
-    changeOverviewGraph(change: import("./snapshot").OverviewGraphChange) {
+    changeOverviewGraph(change: OverviewGraphChange) {
       dispatch({ schema_version: 2, kind: "overview_graph_change", payload: { change } });
     },
 
