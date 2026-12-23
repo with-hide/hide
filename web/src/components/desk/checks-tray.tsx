@@ -9,7 +9,9 @@ import { useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type React
 import { checkThread, checkWords, LOST_ANSWERS } from "../../checks";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import type { DeskCheck } from "../../snapshot";
+import { limitStands } from "../../deskLimit";
+import type { DeskAgent, DeskCheck } from "../../snapshot";
+import { useMinuteClock } from "../elapsed";
 import { useAwayAsks } from "../open-asks";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
@@ -17,6 +19,7 @@ import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { AutoLineMark } from "./auto-card";
 import { AskedWords, CardWaits } from "./bot-ask-card";
+import { ContinueWith, readyAgents } from "./continue-with";
 import { AskedAgo, TrayHead } from "./thread-asks";
 
 /** Whether a press was taken, else why not in the screen's own words. */
@@ -35,6 +38,8 @@ export type CheckPresses = {
   onMission: (mission: string) => void;
   /** `다시 시도` on a thread that stopped. */
   onRetry: (check: DeskCheck) => Promise<CheckAnswer>;
+  /** `다른 에이전트로 이어 가기` on a thread its agent's limit stopped: the message it was cut in goes to `agent`. */
+  onContinue: (check: DeskCheck, agent: DeskAgent["id"]) => Promise<CheckAnswer>;
   /** `다시 켜기` on an automation that stopped. */
   onResume: (automation: string) => void;
   /** `3번 더` on a talk's last question. */
@@ -50,7 +55,7 @@ const MOST = "max-h-[min(calc(12lh+var(--spacing-lg)),40dvh)]";
 const TOUCH = "min-h-(--size-touch-target)";
 
 /** The part as the tray over the box holds it (`ThreadAsks`' `over`); null with nothing waiting and nothing just put away. */
-export function useChecksTray({ checks, more = 0, conversation, folded, onToggle, answering, missionCard, presses, size = "desk" }: {
+export function useChecksTray({ checks, more = 0, conversation, folded, onToggle, answering, agents, missionCard, presses, size = "desk" }: {
   checks: readonly DeskCheck[];
   /** How many more wait, newer than these, that the computer did not send this phone. */
   more?: number;
@@ -60,13 +65,16 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   onToggle: () => void;
   /** The check the box answers now, by id. */
   answering: string | null;
+  /** The agents another can be picked from; none from a computer that takes no pick from this screen. */
+  agents: readonly DeskAgent[];
   /** Mission `mission`'s own card, whose choices answer it here, or `line`, its plain line, while it has none to draw; absent where the screen answers it on the mission's page. */
   missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode;
   presses: CheckPresses;
   size?: "desk" | "phone";
 }): ReactNode {
   const { t, i18n } = useInterfaceTranslation();
-  const named = useMemo(() => checks.map((check) => ({ id: check.id, text: checkWords(check, t, i18n.language).line, at_unix_ms: check.since_unix_ms })), [checks, t, i18n.language]);
+  const now = useMinuteClock();
+  const named = useMemo(() => checks.map((check) => ({ id: check.id, text: checkWords(check, t, i18n.language, now).line, at_unix_ms: check.since_unix_ms })), [checks, t, i18n.language, now]);
   const { lines, isAway, putAway, bringBack } = useAwayAsks(named, presses.onFold ?? (() => undefined));
   const [picked, setPicked] = useState<string | null>(null);
   const keyboard = useKeptKeyboard();
@@ -95,7 +103,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
             return (
               <li key={line.id} className="min-w-0 not-first:border-t not-first:border-hairline">
                 {isAway(line.id) ? <AwayCheck text={line.text} phone={phone} onBack={() => bringBack(line.id)} />
-                  : check && line === shown ? <OpenCheck check={check} own={check.thread === conversation} answering={answering === check.id} missionCard={missionCard} presses={presses} phone={phone} onAway={presses.onFold && check.folds ? () => putAway(line) : null} />
+                  : check && line === shown ? <OpenCheck check={check} own={check.thread === conversation} answering={answering === check.id} agents={agents} now={now} missionCard={missionCard} presses={presses} phone={phone} onAway={presses.onFold && check.folds ? () => putAway(line) : null} />
                     : check ? <CheckRow check={check} own={check.thread === conversation} text={line.text} phone={phone} onPress={() => setPicked(line.id)} /> : null}
               </li>
             );
@@ -150,7 +158,7 @@ function CheckRow({ check, own, text, phone, onPress }: { check: DeskCheck; own:
   );
 }
 
-function OpenCheck({ check, own, answering, missionCard, presses, phone, onAway }: { check: DeskCheck; own: boolean; answering: boolean; missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
+function OpenCheck({ check, own, answering, agents, now, missionCard, presses, phone, onAway }: { check: DeskCheck; own: boolean; answering: boolean; agents: readonly DeskAgent[]; now: number; missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
   const { t, i18n } = useInterfaceTranslation();
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -167,7 +175,7 @@ function OpenCheck({ check, own, answering, missionCard, presses, phone, onAway 
       if (!answer.ok) setRefused(answer.why);
     });
   };
-  const words = checkWords(check, t, i18n.language);
+  const words = checkWords(check, t, i18n.language, now);
   const touch = cn("max-w-full", phone && TOUCH);
   const act = (key: string, label: string, onClick: () => void, first = false, disabled = still) => (
     <Button key={key} variant={first ? "ask" : "secondary"} size="sm" className={touch} disabled={disabled} onClick={onClick} data-desk-check-act={key}><span className="min-w-0 truncate">{label}</span></Button>
@@ -189,8 +197,12 @@ function OpenCheck({ check, own, answering, missionCard, presses, phone, onAway 
       case "approval":
       case "blocked":
         return [act("thread", t("autoCard.stop.thread"), goes, true, false)];
-      case "stopped":
-        return [act("retry", t("common.retry"), () => press(presses.onRetry(check)), true)];
+      case "stopped": {
+        // Past its agent's limit a retry stops there again, so another agent comes first. An automation runs on its bot's own.
+        const others = limitStands(what.limit, now) && !check.automation && readyAgents(agents, what.limit.agent).length > 0;
+        const retry = act("retry", t("common.retry"), () => press(presses.onRetry(check)), !others);
+        return others ? [<ContinueWith key="continue" look="ask" size={phone ? "phone" : "desktop"} agents={agents} current={what.limit!.agent} disabled={still} onPick={(agent) => press(presses.onContinue(check, agent))} />, retry] : [retry];
+      }
       case "automation_stopped":
         return [act("resume", t("autoCard.stop.resume"), () => presses.onResume(what.id), true)];
     }

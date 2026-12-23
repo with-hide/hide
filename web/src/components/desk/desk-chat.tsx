@@ -11,7 +11,7 @@ import { EntryContextMenu } from "../entry-menu";
 import { fileEntries, PostMenu, PostTools, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { AskWay } from "../../deskThreadCall";
-import type { DeskAttachment, DeskAutomationMention, DeskSessionChip, InputQueueFailure } from "../../snapshot";
+import type { DeskAttachment, DeskAutomationMention, DeskLimit, DeskSessionChip, InputQueueFailure } from "../../snapshot";
 import { AutomationMentionChip, type MentionedAutomation } from "./glance-automations";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
@@ -35,6 +35,9 @@ import { Input } from "../ui/input";
 import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { agentProductName } from "../../agentAdapters";
+import { limitStands, limitWords } from "../../deskLimit";
+import { markdownPlainText } from "../../markdownPlain";
+import { useMinuteClock } from "../elapsed";
 import { StartTrail, type DeskJobCardActions } from "./desk-job-card";
 import { SessionChip, sessionTarget, useSessionChipBridge, useSessionFacts } from "./session-chip";
 import { SentAttachments } from "./desk-composer";
@@ -689,10 +692,13 @@ export function DeskNotice({ item, place = null, reason = failureReason(item.det
   // The failed colour is the failed turn's alone, as Doop's DeskNotice draws it; a stopped host is neutral words, as its `stopped`.
   const tone = turn ? "text-destructive" : item.notice === "install_failed" ? "text-warning" : item.notice === "preparing" ? cn("text-muted-foreground", !settled && "animate-pulse") : "text-subtle-foreground";
   const failed = turn || item.notice === "install_failed";
+  const now = useMinuteClock();
+  // While its agent's limit stands the box goes on with another agent and offers the retry after it (`LimitFix`).
+  const limited = !settled && limitStands(item.limit, now);
   // The notice that stopped a held line always offers the restart that frees it, whatever its kind.
-  const action = settled || !onAction ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
+  const action = settled || !onAction || limited ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
   const key = turn && reason ? "desk.notice.turn_failed_why" : NOTICE[item.notice];
-  const words = item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
+  const words = item.limit ? noticeLimit(item.limit, reason, now, t, i18n.language) : item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption" role={failed ? "alert" : "status"} data-desk-item="notice" data-desk-notice={item.notice}>
       <span className={cn("min-w-0 break-keep", tone)}>{words}</span>
@@ -708,6 +714,13 @@ export function DeskNotice({ item, place = null, reason = failureReason(item.det
       {action ? <Button variant="text-link" size="inline" className="text-caption" data-desk-notice-action={action} onClick={() => onAction!(action)}>{t((item.notice === "login_needed" || item.notice === "profile_login_needed") && action === "restart" ? "desk.action.signedIn" : ACTION_WORDS[action])}</Button> : null}
     </p>
   );
+}
+
+/** A turn its agent's limit cut: the limit and when it opens, and the agent's own line where it named no time Hide could read. */
+function noticeLimit(limit: DeskLimit, reason: string | null, now: number, t: TFunction<"translation">, language: string): string {
+  // The time passed since says nothing of the turn that stopped then.
+  const words = limitWords(limit, Math.min(now, (limit.opens_at_unix_ms ?? Infinity) - 1), t, language);
+  return reason && limit.opens_at_unix_ms === undefined && limit.rolling_hours === undefined ? `${words} · ${reason}` : words;
 }
 
 /** The answered line's mark: what the card asked to do. */
@@ -996,12 +1009,18 @@ function jobOf(jobs: Readonly<Record<string, DeskJob>>, id: string): DeskJob {
 
 /** A letter Desk sent, as its band draws it wherever it stands: its first line, the whole letter open. */
 function sentLetter(item: Extract<DeskItem, { kind: "handed" }>): Letter {
-  return { key: `h${item.id}`, direction: "sent", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: item.line, text: item.body || item.line, command: null };
+  return { key: `h${item.id}`, direction: "sent", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: letterLine(item), text: item.body || item.line, command: null };
 }
 
 /** A letter a session the thread started sent it (B16), as its band draws it: its first line, the whole letter open. */
 function receivedLetter(item: Extract<DeskItem, { kind: "letter" }>): Letter {
-  return { key: `l${item.id}`, direction: "received", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: item.line, text: item.body || item.line, command: null };
+  return { key: `l${item.id}`, direction: "received", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: letterLine(item), text: item.body || item.line, command: null };
+}
+
+/** A letter's first line as one line of words, its Markdown marks dropped: a bot writes its result as it writes a reply. */
+function letterLine({ line, body }: { line: string; body?: string }): string {
+  const first = (body ?? "").split("\n").find((one) => one.trim()) ?? line;
+  return markdownPlainText(first) || line;
 }
 
 /**

@@ -409,6 +409,9 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const next = agentContinues(blocked) ? picked : null;
   // A box held up with no agent to go on with; with one it writes and sends as any other.
   const stuck = blocked !== null && next === null;
+  // Its agent's account has no usage left: the box writes and sends as ever, and offers another agent before the retry.
+  const now = useMinuteClock();
+  const limit = blocked === null && limitStands(row?.limit, now) ? row!.limit! : null;
   useEffect(() => {
     if (picked !== null && row && !row.blocked) set(key, { next: null });
   }, [picked, row, key, set]);
@@ -491,7 +494,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // A refused send says why first, then the agent the next message goes with, then what holds the box up.
   // A new topic asked for while the answer runs stands once it ended; the box says so meanwhile (mission-163).
   const hint = nextLabel === null ? (page?.topic_due ? t("desk.topic.due") : null) : t("desk.talk.continuesNext", { agent: withParticle(nextLabel, "toward", i18n.language) });
-  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : send.notice ?? (blocked && !hint ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(runsOn) ?? "" }) : null);
+  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : send.notice ?? (blocked && !hint ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(runsOn) ?? "" }) : limit && !hint ? limitWords(limit, now, t, i18n.language) : null);
   // What it asks, read or not, stands over its box until answered or folded (final.html 4), as a session's does,
   // the one value its dot reads (with-hide/hide issue 3838); while a session's stands there, the box says the bot passes the
   // answer on (`desk.panel.replyAsk`).
@@ -671,6 +674,11 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
                   <BlockedFix blocked={blocked} agent={runsOn} agents={desk?.agents ?? NO_AGENTS} profile={page?.switch?.agent ? (page.switch.profile ?? null) : (page?.profile ?? null)} actions={actions} />
                   {agentContinues(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={runsOn} onPick={(id) => { send.goOn(id, queued.length > 0); enter(); }} /> : null}
+                </span>
+              ) : limit ? (
+                <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
+                  <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={limit.agent} onPick={(id) => { send.goOn(id, true); enter(); }} />
+                  <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-retry="true" onClick={retryLast}>{t("desk.action.retry")}</Button>
                 </span>
               ) : !row ? bar : lead?.device && desk ? (
                 // Its agent is its bot's, set on that device: the bar shows what it runs on and changes nothing.

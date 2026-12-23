@@ -18,7 +18,8 @@ use super::threads::{Facts, ask_id, ask_of, shown_title};
 use crate::desk::thread_store::{ThreadAsk, ThreadLine, ThreadStopped, quote_words};
 use crate::model::{
     DeskAnswerWay, DeskAttachment, DeskCheck, DeskCheckKind, DeskItem, DeskMention, DeskReplyState,
-    DeskThreadAsk, DeskThreadAskKind, DeskThreadOpener, DeskThreadSend,
+    DeskThreadAsk, DeskThreadAskKind, DeskThreadAskedIn, DeskThreadOpenedBy, DeskThreadOpener,
+    DeskThreadSend,
 };
 use crate::product_analytics::ActiveSurface;
 use crate::runtime::Runtime;
@@ -522,6 +523,18 @@ impl Runtime {
             self.desk_changed();
             return Ok(thread);
         }
+        // A post that went straight into a thread of its own (⌘↵) stands in
+        // the main conversation and is not its to answer.
+        let apart = |item: u64| {
+            line.is_conversation()
+                && self.desk.threads.lines().any(|one| {
+                    one.origin.as_ref().is_some_and(|origin| {
+                        (origin.conversation, origin.item) == (thread, item)
+                            && origin.opened_by == DeskThreadOpenedBy::Operator
+                            && origin.asked_in == DeskThreadAskedIn::Conversation
+                    })
+                })
+        };
         let last = items.iter().rev().find_map(|item| {
             let DeskItem::User {
                 id,
@@ -537,7 +550,7 @@ impl Runtime {
             };
             // A call its own bot made in the turn that failed is no message
             // to it.
-            if call.as_ref().is_some_and(|call| call.to != own) {
+            if call.as_ref().is_some_and(|call| call.to != own) || apart(*id) {
                 return None;
             }
             Some((
