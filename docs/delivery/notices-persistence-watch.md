@@ -13,7 +13,7 @@ A cell is standing (a warning, a failed CI, changes requested, a raise, a blocke
 
 The receiver is given only the cells that changed since it last looked: at its turn start, in the prompt hook's context beside the letters and the plan hint, under the heading `Hide status, changed since you last looked:`, at most 3 KiB of them with the rest waiting for the next turn, and in `hide inbox` as `status`, at most 64.
 An agent whose prompt hook cannot hand it context (Grok) takes nothing at its prompt, so no cell is used up unseen; it reads them with `hide inbox`.
-Both mark what they gave as seen, and what each registration saw is the one thing kept, in the delivery store (`status_seen`, the `seen` table: a subject and the revision seen, one row per agent); an agent with no parent is given no child cells, since no one is responsible for it.
+Both mark what they gave as seen, and what each registration saw is kept in the delivery store (`status_seen`, the `seen` table: a subject and the revision seen, one row per agent); an agent with no parent is given no child cells, since no one is responsible for it.
 Before the first successful store read, a prompt or `hide inbox` can still hand the recorded Conductor its pending repository notice in the same device, pane and session.
 The prompt says letters could not be read, and the inbox reports `letters_error` without an acknowledgement command.
 Without a notice to hand over, the read error stands.
@@ -31,7 +31,10 @@ An agent's own wait (`hide wait`, PRD core-wait) is a news cell of its own subje
 Whom the operator is told about follows from the cells: an observer that did not look at a watch's warning cell within the hour, and its target is the operator's (`observer_unconfirmed`, [Watch activity and completion](#watch-activity-and-completion)); a mission's safety net counts what only its Conductor moves and it left unresolved, a raise (a waiting node's failed wait among them) or a stopped worker's warning, never a failed CI its working worker answers, and only while the Conductor itself rests, one card per mission ([status-model.md](../status-model.md)).
 What the operator reads, the safety-net card's row and the phone, words the cell's typed fact in the operator's language; the English line is for agents only.
 
-Known limit: the cells of the notices judged in memory (a blocked child, an unconfirmed input, a spent bell, an unreadable session, a failed wake) are memory only, so a restart of hided loses their news, while the facts behind a standing one are judged again and stand again.
+A restart of hided, and a second one before the agent's next turn, loses no news of a registered agent: the news posted and not given yet, and what a heal still owes (an agent's line to go on, a parent's count of its children), are kept in the delivery store's one row (`Ledger::owed_notices`, `delivery/owed_notices.rs`, which owns their cap), written when they change and, for news an agent was given, in the same write that records what it saw.
+A core that dies between handing news over and that write gives it once more; what is owed to an agent that ended is dropped, when the store is read back too.
+A count taken over from the core before waits for this core's first read of the child's engine, so a child still being brought back is never said to be back.
+A standing cell is not kept, since the fact behind it is judged again and stands again, and neither is news for a pane with no registration, since nobody can say after a restart that the pane holds the same agent.
 
 ## A child that ends without a word
 

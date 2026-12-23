@@ -1365,12 +1365,14 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
         .find(|row| row.id == "claude")
         .unwrap();
     claude.model_labels = BTreeMap::from([("m-1".to_owned(), "Model One".to_owned())]);
+    claude.cli_default_model = Some("m-2".to_owned());
     claude.profile_models = vec![
         BackgroundAiProfileModels {
             profile: "p-work".to_owned(),
             version: 1,
             models: vec!["opus".to_owned()],
             model_labels: BTreeMap::from([("opus".to_owned(), "glm-4.6".to_owned())]),
+            cli_default_model: Some("opus".to_owned()),
             ..BackgroundAiProfileModels::default()
         },
         BackgroundAiProfileModels {
@@ -1425,11 +1427,13 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
     assert_eq!(default["models"], json!(["m-1", "m-2"]));
     assert_eq!(default["model_labels"], json!({"m-1": "Model One"}));
     assert_eq!(default["models_from_default"], false);
+    assert_eq!(default["cli_default_model"], "m-2");
 
     let work = row("claude-code", "work");
     assert_eq!(work["models"], json!(["opus"]), "a start passes the value");
     assert_eq!(work["model_labels"], json!({"opus": "glm-4.6"}));
     assert_eq!(work["models_from_default"], false);
+    assert_eq!(work["cli_default_model"], "opus", "its own account's");
     assert_eq!(work["signed_in"], true);
     assert_eq!(work["weekly_used_percent"], 95.0);
     assert!(work["weekly_resets_at_ms"].is_u64());
@@ -1442,6 +1446,10 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
         "a list that could not be read is the agent's"
     );
     assert_eq!(side["models_from_default"], true);
+    assert!(
+        side["cli_default_model"].is_null(),
+        "what an unread account runs is unknown"
+    );
     assert!(side["models_unavailable_reason"].is_null());
     assert_eq!(side["signed_in"], false);
     assert!(
@@ -1535,8 +1543,5 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
         late_gateway["models_unavailable_reason"],
         "models_read_timeout"
     );
-    assert_eq!(
-        late_gateway["cli_default_model"],
-        hide_ai::ProviderId::CLAUDE.default_model()
-    );
+    assert!(late_gateway["cli_default_model"].is_null());
 }

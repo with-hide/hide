@@ -9,6 +9,7 @@ gave the screens (`journey_composer`).
 """
 
 import hashlib
+import itertools
 import os.path
 
 PASS, FAIL, NOT_MEASURED, NA, EXCLUDED, PENDING = "pass", "fail", "not measured", "N/A", "excluded", "pending"
@@ -305,8 +306,10 @@ def rung_verdict(declared, records):
 
 
 def busy_letter_verdict(shown, read, session, held, token, *, declared, input_rungs,
-                        rungs, responses=None, sent_at=None, stops=None, observed_at=None):
-    """One declared delivery path and one held -> letter answer sequence.
+                        rungs, sent_at, activities, responses=None, stops=None, observed_at=None):
+    """One declared delivery path and one held -> letter answer sequence,
+    for a letter that existed (`sent_at`, Hide's own time for it) before the
+    held turn ended (`activities`, the row's since that turn's prompt).
 
     Stop can continue the same assistant event. Such an event alone cannot
     prove two responses: require Stop payloads or a fake provider trace.
@@ -316,6 +319,12 @@ def busy_letter_verdict(shown, read, session, held, token, *, declared, input_ru
         return FAIL, "hide letter show gave no letter"
     if shown.get("state") != "delivered" or shown.get("hook_confirmed") is not True:
         return FAIL, "the letter has no confirmed delivery"
+    # A letter to an agent already at rest is the `letter` cell's, however it
+    # went in, and proves nothing of one sent while the agent works.
+    worked = itertools.dropwhile(lambda seen: seen[0] != "working", activities)
+    ended = next((at for activity, at in worked if activity == "stopped"), None)
+    if ended is not None and ended < sent_at:
+        return FAIL, f"the held turn ended {sent_at - ended} ms before the letter was sent"
     bells, handovers = shown.get("bell_attempts"), shown.get("tool_handovers")
     if (bells, handovers) == (1, 0):
         route = "bell"

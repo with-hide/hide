@@ -587,11 +587,25 @@ impl AiBackend for CodexAppServerBackend {
         };
         match session.request("model/list", json!({}), CONTROL_TIMEOUT) {
             Ok(models) => match models.get("data").and_then(Value::as_array) {
-                Some(offered) => ModelCatalog::plain(
-                    offered
+                Some(offered) => {
+                    let id =
+                        |model: &Value| model.get("id").and_then(Value::as_str).map(str::to_owned);
+                    let recommended = offered
                         .iter()
-                        .filter_map(|model| model.get("id").and_then(Value::as_str)),
-                ),
+                        .find(|model| model.get("isDefault") == Some(&Value::Bool(true)))
+                        .and_then(id);
+                    // A session with no model named runs the one the account's
+                    // `config.toml` names, which this private home does not
+                    // carry, else the one Codex recommends. A configuration
+                    // that cannot be read may name another, so the list has
+                    // no default then.
+                    let run = &self.config.run;
+                    let default = codex_home::configured_model(&|name| run.variable(name))
+                        .ok()
+                        .and_then(|configured| configured.or(recommended));
+                    ModelCatalog::plain(offered.iter().filter_map(id))
+                        .with_default(default.as_deref())
+                }
                 // The field is the contract; without it the list is unknown
                 // rather than empty.
                 None => ModelCatalog::Unknown {

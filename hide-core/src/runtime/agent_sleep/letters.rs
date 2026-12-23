@@ -531,11 +531,19 @@ impl Runtime {
         // Read before the wake, which may take the record with it.
         let letters = self.route_letters(ledger, &route);
         let changed = match &route {
-            // No connection to wake it on, or a terminal the engine could not
-            // restore: no wake is tried, so its letters wait rather than
-            // fail with an earlier wake's reason.
+            // No connection to wake it on, a terminal the engine could not
+            // restore, or an end nobody could read yet: no wake is tried, so
+            // its letters wait rather than fail with an earlier wake's reason.
             Route::Pane(pane)
-                if self.failed_terminal_id(pane).is_some() || self.sleep_target(pane).is_none() =>
+                if self.failed_terminal_id(pane).is_some()
+                    || self.sleep_target(pane).is_none()
+                    || self
+                        .snapshot
+                        .ui_state
+                        .agent_sleep
+                        .records
+                        .get(pane)
+                        .is_some_and(|record| record.end_unread) =>
             {
                 self.letter_wakes.queue.push_back(route);
                 return false;

@@ -167,15 +167,30 @@ pub(crate) fn remove(
     before_write: impl FnOnce(&hide_agent_hooks::Taken) -> Result<(), String>,
 ) -> RemoveOutcome {
     use hide_agent_hooks::folder_trust::{self, Agent, Tools};
-    let removed =
-        match hide_agent_hooks::remove_with(runtime, at, Some(&target.install), before_write) {
-            Ok(outcome) => outcome.removed_entries,
-            Err(failure) => {
-                return RemoveOutcome::Failed {
-                    reason: failure.message(),
-                };
-            }
-        };
+    let install = Some(target.install.as_str());
+    let outcome = if target.hooks_only() {
+        hide_agent_hooks::install::remove_unedited(runtime, at, install, before_write)
+    } else {
+        hide_agent_hooks::remove_with(runtime, at, install, before_write)
+    };
+    let removed = match outcome {
+        Ok(outcome) if outcome.edited_entries > 0 => {
+            return RemoveOutcome::Kept {
+                reason: format!(
+                    "{} of Hide's entries in {} were changed by hand and stay; {} came off",
+                    outcome.edited_entries,
+                    runtime.config_path(at).display(),
+                    outcome.removed_entries
+                ),
+            };
+        }
+        Ok(outcome) => outcome.removed_entries,
+        Err(failure) => {
+            return RemoveOutcome::Failed {
+                reason: failure.message(),
+            };
+        }
+    };
     // The folder trust Hide recorded is the account's one record, kept by
     // the account's own Hide for the worktrees it made: a profile's account
     // is judged by its own pass, and an installation that keeps hook

@@ -145,7 +145,7 @@ test("a session opened from the room stands in 파일 under a strip naming it wi
   }
 });
 
-test("the width dragged on the panel's edge is kept for every tab, a session opened in 파일 included @platform", async ({ page }) => {
+test("the width dragged on the panel's edge is kept for every tab, a session opened in 파일 included", async ({ page }) => {
   test.setTimeout(120_000);
   const { engine, daemon } = await startGlance(page, "desk-glance-width");
   try {

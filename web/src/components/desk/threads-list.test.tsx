@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Actions } from "../../actions";
 import type { DeskThreadCall } from "../../deskThreadCall";
 import type { DeskBotFilter, DeskThreadRow, DeskThreadsOpened, DeskThreadsPage, DeskThreadsRead } from "../../snapshot";
@@ -149,28 +149,39 @@ it("keeps working time live across midnight while a finished thread turns to yes
   expect(times()).toEqual(["2m", "Yesterday"]);
 });
 
-it("reads the rest 50 at a time as the list nears its end, counting a group only once it is whole", async () => {
-  const everyone = Array.from({ length: 120 }, (_, at) => row(200 - at, at + 1));
+describe("a list longer than the section holds", () => {
+  const everyone = (count: number) => Array.from({ length: count }, (_, at) => row(200 - at, at + 1));
   // A thread opened long ago that moved just now is past the section's rows, so only the core can place it.
   const old = row(1, 0.2);
-  const order = [old, ...everyone];
-  calls.answer = (call) => {
-    const { from } = (call as { threads: DeskThreadsRead }).threads;
-    const start = from ? order.findIndex((one) => one.number === from.thread) + 1 : 0;
-    const rows = order.slice(start, start + 50);
-    return page(rows, { next: start + 50 < order.length ? spotOf(rows.at(-1)!) : null });
-  };
-  // jsdom lays nothing out: the list stands far from its end until a test moves it there.
-  Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 5_000 });
-  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 500 });
-  try {
-    await section(everyone.slice(0, 50), { more: true });
+  /** The list drawn over `order` in the core, whose newest fifty but `old` the section holds, and a scroll to its end. */
+  const longList = async (order: DeskThreadRow[]) => {
+    calls.answer = (call) => {
+      const { from } = (call as { threads: DeskThreadsRead }).threads;
+      const start = from ? order.findIndex((one) => one.number === from.thread) + 1 : 0;
+      const rows = order.slice(start, start + 50);
+      return page(rows, { next: start + 50 < order.length ? spotOf(rows.at(-1)!) : null });
+    };
+    await section(order.slice(1, 51), { more: true });
     await render();
     await settle();
+    const box = document.body.querySelector<HTMLElement>("[data-desk-glance-page-scroll]")!;
+    return async () => { await act(async () => { box.scrollTop = 4_400; box.dispatchEvent(new Event("scroll", { bubbles: true })); box.scrollTop = 0; }); await settle(); };
+  };
+  // jsdom lays nothing out: the list stands far from its end until a test moves it there.
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 5_000 });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 500 });
+  });
+  afterEach(() => {
+    delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+    delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+  });
+
+  it("reads the rest 50 at a time as the list nears its end, counting a group only once it is whole", async () => {
+    const order = [old, ...everyone(120)];
+    const toEnd = await longList(order);
     expect(listed()).toEqual(order.slice(0, 50).map((one) => one.number));
     expect(groups().at(-1)![1], "the group goes on past what was read").toBeNull();
-    const box = document.body.querySelector<HTMLElement>("[data-desk-glance-page-scroll]")!;
-    const toEnd = async () => { await act(async () => { box.scrollTop = 4_400; box.dispatchEvent(new Event("scroll", { bubbles: true })); box.scrollTop = 0; }); await settle(); };
     await toEnd();
     expect(listed()).toHaveLength(100);
     await toEnd();
@@ -178,18 +189,19 @@ it("reads the rest 50 at a time as the list nears its end, counting a group only
     expect(groups().every(([, count]) => count !== null)).toBe(true);
     await toEnd();
     expect(reads().map((read) => [read.bot, read.place, read.from?.thread ?? null])).toEqual([["b1", "all", null], ["b1", "all", order[49]!.number], ["b1", "all", order[99]!.number]]);
+  });
 
-    // A row the section holds moves at once; one only a page brought is read again once a thread of the bot moved.
-    order[110] = { ...order[110]!, title: "새 이름", rev: 2 };
-    await section([row(200, 0, { title: "방금 움직임", rev: 2 }), ...everyone.slice(1, 50)], { more: true, rev: 2 });
+  it("moves a row the section holds at once, and reads one only a page brought again once a thread of the bot moved", async () => {
+    const order = [old, ...everyone(60)];
+    await (await longList(order))();
+    expect(listed()).toHaveLength(61);
+    order[55] = { ...order[55]!, title: "새 이름", rev: 2 };
+    await section([row(200, 0, { title: "방금 움직임", rev: 2 }), ...order.slice(2, 51)], { more: true, rev: 2 });
     await settle();
     expect(document.body.querySelector("[data-desk-thread-row='200'] [data-desk-thread-row-title]")?.textContent).toBe("방금 움직임");
-    expect(document.body.querySelector(`[data-desk-thread-row='${order[110]!.number}'] [data-desk-thread-row-title]`)?.textContent).toBe("새 이름");
-    expect(listed()).toHaveLength(121);
-  } finally {
-    delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
-    delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
-  }
+    expect(document.body.querySelector(`[data-desk-thread-row='${order[55]!.number}'] [data-desk-thread-row-title]`)?.textContent).toBe("새 이름");
+    expect(listed()).toHaveLength(61);
+  });
 });
 
 it("finds a thread by the words written in it, asking on until the core read everything, and opens it at the message", async () => {

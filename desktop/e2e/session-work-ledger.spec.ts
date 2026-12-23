@@ -20,7 +20,7 @@ async function expectRecordPrs(record: Locator, child: string, total: number) {
 }
 
 // The repository and the fake gh exist before the daemon registers the checkout and starts with its PATH.
-test("@platform session records by goal flow, ended work and search render in both themes in a narrow native lane", async () => {
+test("session records by goal flow, ended work and search render in both themes in a narrow native lane", async () => {
   test.setTimeout(240_000);
   let github!: ReturnType<typeof workFixture>;
   const stack = await startStack("session-record", { family: true, prepare: (fixture, home) => { github = workFixture(fixture); Object.assign(home.env, github.env); } });

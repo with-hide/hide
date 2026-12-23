@@ -65,7 +65,7 @@ async function threadLeft(page: Page) {
   return { column, edge: column.locator("[data-desk-list-edge]"), sent, last, lands, openLeft, stop };
 }
 
-test("a thread's list column follows its edge live and stores its width once on release, stopping at its floor (operator decisions 2026-12-10, 2026-12-12) @platform", async ({ page }) => {
+test("a thread's list column follows its edge live and stores its width once on release, stopping at its floor (operator decisions 2026-12-10, 2026-12-12)", async ({ page }) => {
   test.setTimeout(150_000);
   const { column, edge, sent, last, lands, stop } = await threadLeft(page);
   try {
@@ -110,7 +110,7 @@ test("a thread's list column follows its edge live and stores its width once on 
   }
 });
 
-test("a thread's list column folds to its rail of one line per group past the floor, keeps it through a reload, unfolds on a double-click and from 작업's line, and folds and unfolds from its head (operator decisions 2026-12-10, 2026-12-12, 2026-12-19) @platform", async ({ page }) => {
+test("a thread's list column folds to its rail of one line per group past the floor, keeps it through a reload, unfolds on a double-click and from 작업's line, and folds and unfolds from its head (operator decisions 2026-12-10, 2026-12-12, 2026-12-19)", async ({ page }) => {
   test.setTimeout(150_000);
   const { column, edge, sent, last, lands, openLeft, stop } = await threadLeft(page);
   try {
