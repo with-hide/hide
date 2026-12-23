@@ -425,7 +425,8 @@ fn core(state: &Path) -> Box<crate::Core> {
 }
 
 /// The core starts over a core state it cannot read, saves the next change,
-/// and Settings › About lists where the original is.
+/// and tells the window that opens on it, with the original's place in the
+/// diagnostics.
 #[test]
 #[allow(clippy::disallowed_methods)] // polls for the file the core's save thread writes, bounded by a deadline
 fn a_core_that_cannot_read_its_state_keeps_it_and_says_where() {
@@ -434,12 +435,14 @@ fn a_core_that_cannot_read_its_state_keeps_it_and_says_where() {
         let path = core_state(state.path());
         let mut faulty = Faulty::plant(&path, fault).unwrap();
         let core = core(state.path());
+        let snapshot = String::from_utf8(core.snapshot_delta(0)).unwrap();
+        assert_eq!(told(&core), "ui_state.set_aside", "{fault:?}");
+        assert_eq!(told(&core), serde_json::Value::Null, "{fault:?}: once");
         let event = json!({
             "schema_version": crate::SCHEMA_VERSION, "kind": "practice_invite_close",
             "payload": null,
         });
         assert!(core.dispatch_bytes(event.to_string().as_bytes()));
-        let snapshot = String::from_utf8(core.snapshot_delta(0)).unwrap();
         let saved = || {
             std::fs::read(&path)
                 .ok()
@@ -459,6 +462,33 @@ fn a_core_that_cannot_read_its_state_keeps_it_and_says_where() {
             "{fault:?}: the diagnostics name {name}"
         );
     }
+}
+
+/// The failure a window that opens now is told.
+fn told(core: &crate::Core) -> serde_json::Value {
+    let attached = json!({
+        "schema_version": crate::SCHEMA_VERSION, "kind": "ui_attached",
+        "payload": {"attached": true},
+    });
+    // Answers whether the snapshot changed, which it need not.
+    core.dispatch_bytes(attached.to_string().as_bytes());
+    let snapshot: serde_json::Value = serde_json::from_slice(&core.snapshot_delta(0)).unwrap();
+    snapshot["rest"]["status"]["last_error"]["kind"].clone()
+}
+
+/// Only a state set aside is told: one left in its place is read by the next
+/// start, and nothing was there to lose without one.
+#[test]
+fn a_core_whose_state_stayed_in_its_place_or_was_never_there_tells_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    let start = || told(&core(state.path()));
+    assert_eq!(start(), serde_json::Value::Null);
+    let path = core_state(state.path());
+    let Some(mut locked) = Faulty::plant(&path, Fault::Locked) else {
+        return;
+    };
+    assert_eq!(start(), serde_json::Value::Null);
+    assert_eq!(locked.release(), std::slice::from_ref(&path));
 }
 
 /// A state folder with a finished mission, and a made bot with a thread that
@@ -576,24 +606,31 @@ fn a_folder_whose_index_a_start_cannot_read_is_left_whole() {
 }
 
 /// `desk.json` keeps a copy of the default bot's agent, which an older Hide
-/// may change there; losing the file is no such change.
+/// may change there; a file that is lost, or locked for one run, is no such
+/// change.
 #[test]
-fn the_default_bot_keeps_its_agent_when_the_file_with_its_copy_is_lost() {
-    let state = tempfile::tempdir().unwrap();
-    let path = hide_kit::layout::desk_bots_store(state.path());
+fn the_default_bot_keeps_its_agent_when_the_file_with_its_copy_cannot_be_read() {
     let claude = Some(crate::desk::AdapterId::CLAUDE);
-    let mut bots = crate::desk::bots::BotList::of(&Default::default());
-    bots.bots[0].agent = claude;
-    bots.bots[0].model = Some("the chosen one".into());
-    bots.copy = Some(crate::desk::bots::DefaultCopy {
-        copied: claude,
-        copying: None,
-    });
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, crate::desk::bots::encode_for_test(&bots)).unwrap();
-    let _faulty = Faulty::plant(&hide_kit::layout::desk_store(state.path()), Fault::Torn);
-    drop(core(state.path()));
-    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["bots"][0]["agent"], "claude");
-    assert_eq!(saved["bots"][0]["model"], "the chosen one");
+    for fault in [Fault::Torn, Fault::Locked] {
+        let state = tempfile::tempdir().unwrap();
+        let path = hide_kit::layout::desk_bots_store(state.path());
+        let desk = hide_kit::layout::desk_store(state.path());
+        let mut stored = crate::desk::Stored::default();
+        stored.settings.default_agent = claude;
+        let mut bots = crate::desk::bots::BotList::of(&stored);
+        bots.bots[0].model = Some("the chosen one".into());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, crate::desk::bots::encode_for_test(&bots)).unwrap();
+        std::fs::write(&desk, crate::desk::encode_for_test(&stored)).unwrap();
+        let Some(mut faulty) = Faulty::plant(&desk, fault) else {
+            continue;
+        };
+        drop(core(state.path()));
+        faulty.release();
+        drop(core(state.path()));
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["bots"][0]["agent"], "claude", "{fault:?}");
+        assert_eq!(saved["bots"][0]["model"], "the chosen one", "{fault:?}");
+    }
 }

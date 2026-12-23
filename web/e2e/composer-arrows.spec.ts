@@ -174,6 +174,8 @@ test("in a bot thread, a message with chips first and near its end walks the sam
     await page.locator("[data-desk-line='1'] [data-desk-line-open]").click();
     const side = page.locator('[data-desk-find-scope="side"]');
     await expect(side.locator("[data-hide-bot-thread='1']")).toBeVisible();
+    // The box calls back the messages of the thread it has read, so the newest one is on screen first.
+    await expect(side.getByText(inThread(LONG[1][1]).slice(0, 20)).first()).toBeVisible();
     const input = side.locator("[data-desk-composer-input]");
     await input.click();
     await page.keyboard.press("ArrowUp");

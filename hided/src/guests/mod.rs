@@ -2028,10 +2028,15 @@ mod tests {
         )
         .await
         .unwrap();
+        // The host answers a build it refuses as soon as it knows and stops
+        // reading, so the bytes still on their way are refused with it; its
+        // answer is what is read below.
         for bytes in bytes {
-            stream.send.write_all(bytes).await.unwrap();
+            if stream.send.write_all(bytes).await.is_err() {
+                break;
+            }
         }
-        stream.send.flush().await.unwrap();
+        let _ = stream.send.flush().await;
         let body = within(
             "the host's answer to the build",
             wire::read_message(&mut stream.recv, frame::MAX_MESSAGE),

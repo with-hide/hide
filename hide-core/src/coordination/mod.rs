@@ -4222,7 +4222,16 @@ fn hand_over(ledger: &mut Ledger, old: &AgentRecord, successor: &str, now: u64) 
         }
     }
     // A child's word to its old parent was not said to this one, unless
-    // its letter was handed on above.
+    // its letter was handed on above; nor is the old agent's the
+    // successor's, unless its letter was, as the store reads it at a start
+    // (`LedgerStore::open`).
+    if ledger
+        .agents
+        .iter()
+        .any(|record| record.id == successor && record.said_at.is_none())
+    {
+        adopted.insert(successor.to_owned());
+    }
     turn_end::said_from_letters(ledger, &adopted);
     for watch in &mut ledger.watches {
         let mut moved = false;

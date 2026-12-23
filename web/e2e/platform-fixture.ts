@@ -319,6 +319,14 @@ export async function prepareWindowsRun(packageDir: string): Promise<string[]> {
   return lines;
 }
 
+/**
+ * How a pane's holder is ended on this system, for `endPaneHolders`. On
+ * Windows its record's pid can already be another program's, so it is ended
+ * by that pid and start time together; elsewhere the holder's own command
+ * line tells it.
+ */
+export const holderEnding = process.platform === "win32" ? { endTree: (id: number, created: string) => endWindowsProcesses([{ id, created }]) } : {};
+
 /** Ends `owned` and what they started, and given `root` what runs from under it, with the fixtures' `hide-processes` (`endWindowsTree`). */
 export function endWindowsProcesses(owned: WindowsProcess[], root?: string): void {
   endWindowsTree(fixtureShimPath("hide-processes"), owned, root);

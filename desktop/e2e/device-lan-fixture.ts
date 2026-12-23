@@ -1,11 +1,11 @@
 // Isolated SSH and paired-candidate setup for the device network regression.
-import { expect, type ElectronApplication } from "@playwright/test";
+import { expect, type ElectronApplication, type Page } from "@playwright/test";
 import path from "node:path";
 import { connectControl, useControl } from "../../web/e2e/hided-control.mjs";
 import { enterWorkspace } from "../../web/e2e/wire";
 import { loopbackMachine, pairHides } from "../../web/e2e/pair-hides";
 import { deviceBridges, deviceHome, proveDeviceHome, resetDeviceHome, writeSshConfig } from "./device-home";
-import { connectHome, HIDE_CLI, isolate, launch, type Isolated } from "./fixture";
+import { connectHome, HIDE_CLI, isolate, launch, shellPage, type Isolated } from "./fixture";
 import { startSshPaneFixture } from "./ssh-pane-fixture";
 import { finishNative } from "./native-teardown";
 
@@ -66,11 +66,7 @@ export async function deviceLanFixture() {
       await pairCandidates(daemon, guest);
       const result = await launch(guest.env);
       apps.push(result.app);
-      await expect(result.page.locator('[data-rail-tile="lan-host"]')).toHaveAttribute("data-rail-connected", "true");
-      await result.page.locator('[data-rail-tile="lan-host"]').click();
-      await expect.poll(() => result.app.evaluate(({ webContents }) => webContents.getAllWebContents().map((web) => web.getURL()))).toContain("hide-remote://lan-host/");
-      await expect.poll(() => result.app.context().pages().some((page) => page.url() === "hide-remote://lan-host/")).toBe(true);
-      const screen = result.app.context().pages().find((page) => page.url() === "hide-remote://lan-host/")!;
+      const screen = await openComputer(result.app, "lan-host");
       await enterWorkspace(screen, "fixture");
       return { ...result, page: screen };
     };
@@ -84,4 +80,19 @@ export async function deviceLanFixture() {
 /** Pairs candidate `guest` with `host`, whose devices it opens from here on (`pairHides`). */
 export async function pairCandidates(host: { origin: string; token: string }, guest: Isolated): Promise<void> {
   await pairHides(host, HIDE_CLI, guest.env);
+}
+
+/**
+ * Opens the screen of the paired computer `machine` by its tile in the rail, as the operator does, and returns its page
+ * once its shell is drawn. The window draws its shell, the core lists the computer, it connects, and its screen's shell
+ * loads over that connection: each step is waited for on its own, so a failure names the one that did not happen, and
+ * both shells get the one wait a first draw has (`shellPage`), not a five-second look at one element
+ * (with-hide/hide#3350, #3369, #3380, #3482).
+ */
+export async function openComputer(app: ElectronApplication, machine: string): Promise<Page> {
+  const tile = (await shellPage(app)).locator(`[data-rail-tile="${machine}"]`);
+  await expect(tile).toBeVisible();
+  await expect(tile).toHaveAttribute("data-rail-connected", "true");
+  await tile.click();
+  return shellPage(app, `hide-remote://${machine}/`);
 }

@@ -714,7 +714,10 @@ fn a_session_from_before_a_project_opened_does_not_take_its_first_tab_away() {
         );
         runtime.ingest_session_with_catalog(Ok(session), Some(catalog));
     };
-    publish(&mut runtime, two_projects(old, None));
+    // Each session the engine publishes carries the tabs it moved to since
+    // the one before, which is what answers a press the core told it of.
+    let mut engine = EngineMoves::new();
+    publish(&mut runtime, engine.after(&[], two_projects(old, None)));
 
     let session = two_projects(old, Some(new));
     let catalog =
@@ -748,7 +751,7 @@ fn a_session_from_before_a_project_opened_does_not_take_its_first_tab_away() {
     );
     assert_eq!(in_front(&runtime), new_tab);
 
-    publish(&mut runtime, two_projects(old, None));
+    publish(&mut runtime, engine.after(&[], two_projects(old, None)));
     assert_eq!(in_front(&runtime), new_tab, "the earlier session");
     runtime.dispatch_json(
         &serde_json::to_vec(&serde_json::json!({
@@ -759,8 +762,10 @@ fn a_session_from_before_a_project_opened_does_not_take_its_first_tab_away() {
     );
     assert_eq!(runtime.snapshot.status.last_error, None);
 
-    publish(&mut runtime, two_projects(old, Some(new)));
+    let listed = engine.after(&["w-new:t1"], two_projects(old, Some(new)));
+    publish(&mut runtime, listed);
     assert_eq!(in_front(&runtime), new_tab);
-    publish(&mut runtime, two_projects(old, None));
+    let closed = engine.after(&["w-old:t1"], two_projects(old, None));
+    publish(&mut runtime, closed);
     assert_eq!(in_front(&runtime).1, None, "the engine closed the tab");
 }

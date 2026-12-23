@@ -88,12 +88,15 @@ pub fn place(source: &Path, at: &Path, environment: &Environment) -> Result<()> 
 }
 
 /// Writes at `making` a stripped copy of `source`, ad-hoc signed on macOS.
+/// `strip` writes the copy itself: stripping a copy made first wrote the
+/// whole debug program to the disk for nothing, and on a runner whose disk
+/// was busy `strip` then waited past `successful`'s bound for those bytes
+/// (with-hide/hide#3936).
 fn make(source: &Path, making: &Path, environment: &Environment) -> Result<()> {
-    byte_copy(source, making)?;
-    fs::set_permissions(making, fs::Permissions::from_mode(0o755))?;
     let mut strip = environment.command("/usr/bin/strip");
-    strip.arg(making);
+    strip.arg("-o").arg(making).arg(source);
     successful(strip)?;
+    fs::set_permissions(making, fs::Permissions::from_mode(0o755))?;
     #[cfg(target_os = "macos")]
     {
         let mut sign = environment.command("/usr/bin/codesign");

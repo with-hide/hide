@@ -8,6 +8,12 @@
 #   gh workflow run repeat.yml --ref <branch> -f units='web/src/searchDetail.test.ts'
 #   gh workflow run repeat.yml --ref <branch> \
 #     -f rust='hided:it:handshake hided:lib:mobile::clear_tests hide-kit:lib:process::tests'
+#   gh workflow run repeat.yml --ref <branch> -f runner=macos \
+#     -f desktop='restoration.spec.ts' -f repeat=20
+#
+# A pull request's changed desktop specs are not repeated, since the
+# organization runs five macOS jobs at once; `desktop` is one job of
+# `desktop-e2e.yml`, however many repeats it is asked for.
 #
 # A pull request's `repeat` lane is the same two workflows, called by
 # `pr.yml` with what `scripts/ci-plan.py` selected: `repeat-count.yml` chooses
@@ -26,6 +32,10 @@ on:
         default: linux
       web:
         description: Web spec files to repeat, space-separated (s3.spec.ts).
+        type: string
+        default: ''
+      desktop:
+        description: Desktop spec files to repeat, space-separated (restoration.spec.ts), all in one job.
         type: string
         default: ''
       units:
@@ -51,6 +61,8 @@ permissions:
 jobs:
   count:
     name: choose the repeat
+    # Skipped, with the run it plans, for a hand run of desktop specs alone.
+    if: ${{ inputs.desktop == '' || inputs.web != '' || inputs.units != '' || inputs.rust != '' }}
     uses: ./.github/workflows/repeat-count.yml
     permissions:
       contents: read
@@ -71,3 +83,19 @@ jobs:
     with:
       choice: ${{ toJSON(needs.count.outputs) }}
       grep: ${{ inputs.grep }}
+
+  # The desktop specs, which nothing counts: they run as many times as asked, on
+  # the system asked for.
+  desktop:
+    name: repeat desktop specs
+    if: ${{ inputs.desktop != '' }}
+    uses: ./.github/workflows/desktop-e2e.yml
+    permissions:
+      contents: read
+    with:
+      lane: repeat-${{ inputs.runner }}
+      runner: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-15","windows":"windows-latest"}')[inputs.runner] }}
+      shards: 1
+      grep: ${{ inputs.grep }}
+      specs: ${{ inputs.desktop }}
+      repeat: ${{ inputs.repeat }}

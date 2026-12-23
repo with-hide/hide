@@ -15,7 +15,7 @@ import path from "node:path";
 import { connectControl, useControl } from "../../web/e2e/hided-control.mjs";
 import { fixtureExecutable } from "../../web/e2e/platform-fixture";
 import { copyFixtureShim } from "../../web/e2e/shims/build";
-import { pairCandidates } from "./device-lan-fixture";
+import { openComputer, pairCandidates } from "./device-lan-fixture";
 import { connectHome, HIDE_CLI, isolate, launch, nodeOf, screenshot, test, type Isolated } from "./fixture";
 import { finishNative } from "./native-teardown";
 
@@ -64,12 +64,7 @@ test("the window's computer copies its settings onto the server whose Settings i
     await expect(launched.page.locator("[data-settings-copy-open]")).toHaveCount(0);
     await launched.page.keyboard.press("Escape");
 
-    const tile = launched.page.locator('[data-rail-tile="copy-server"]');
-    await expect(tile).toHaveAttribute("data-rail-connected", "true");
-    await tile.click();
-    await expect.poll(() => app!.context().pages().some((page) => page.url() === "hide-remote://copy-server/")).toBe(true);
-    const screen = app.context().pages().find((page) => page.url() === "hide-remote://copy-server/")!;
-    await expect(screen.locator("[data-sidebar]").first()).toBeVisible();
+    const screen = await openComputer(app, "copy-server");
 
     await screen.locator("[data-open-settings]").click();
     await screen.locator('[data-settings-tab="conductor"]').click();
@@ -203,14 +198,8 @@ test("the window's computer's skills and MCP servers arrive on the server as one
     await installSkill(windowDaemon, windowNode, { kind: "folder", path: folder }, "notes");
     await changeStore(windowDaemon, windowNode, [{ op: "add_mcp", server: { name: "github", reach: { kind: "local", command: "npx", args: ["-y", "@modelcontextprotocol/server-github"], env: ["GITHUB_TOKEN"] } }, keys: { GITHUB_TOKEN: KEY_VALUE } }]);
 
-    const launched = await launch(window.env);
-    app = launched.app;
-    const tile = launched.page.locator('[data-rail-tile="store-server"]');
-    await expect(tile).toHaveAttribute("data-rail-connected", "true");
-    await tile.click();
-    await expect.poll(() => app!.context().pages().some((page) => page.url() === "hide-remote://store-server/")).toBe(true);
-    const screen = app.context().pages().find((page) => page.url() === "hide-remote://store-server/")!;
-    await expect(screen.locator("[data-sidebar]").first()).toBeVisible();
+    ({ app } = await launch(window.env));
+    const screen = await openComputer(app, "store-server");
     await screen.locator("[data-open-settings]").click();
     await screen.locator("[data-settings-copy-open]").click();
 

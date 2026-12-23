@@ -27,7 +27,12 @@ fn isolated(home: &Path, state: &Path) -> Command {
         Path::new(env!("CARGO_BIN_EXE_hided")),
         &["node", "--version"],
     );
-    let mut command = Command::new(env!("CARGO_BIN_EXE_hide"));
+    isolated_program(env!("CARGO_BIN_EXE_hide"), home, state)
+}
+
+/// [`isolated`] for the build's `program`.
+fn isolated_program(program: &str, home: &Path, state: &Path) -> Command {
+    let mut command = Command::new(program);
     for (key, _) in std::env::vars_os() {
         let upper = key.to_string_lossy().to_uppercase();
         if upper.starts_with("HERDR_") || upper.starts_with("HIDE_") {
@@ -324,6 +329,26 @@ fn a_command_on_the_daemons_whole_configuration_still_refuses_any_invalid_key() 
             "{key} unreported: {err}"
         );
     }
+}
+
+/// What the core's login item runs, started with the folder's marker gone, as
+/// launchd does once more when the core ends right after `hide stop` took the
+/// marker (with-hide/hide#3284): it ends at once and no core runs.
+#[test]
+fn a_login_items_start_without_its_marker_ends_and_runs_no_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+
+    let mut login = isolated_program(env!("CARGO_BIN_EXE_hided"), &home, &state);
+    login.args(["core-login", "--state-dir"]).arg(&state);
+    let (code, _, err) = finished(&mut login);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        !state.join("hided.json").exists(),
+        "a core ran on a folder whose marker is gone"
+    );
 }
 
 /// Lets every account read `folder`, as a folder an earlier build made with

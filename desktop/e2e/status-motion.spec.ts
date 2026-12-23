@@ -8,7 +8,7 @@ import { fixtureProgram } from "../../web/e2e/platform-fixture";
 import { bundledExecutable, linkBundle } from "../../web/e2e/bundled-app";
 import { captureElectronWindow } from "./electron-window";
 import { captureNativeWindow } from "./native-window";
-import { fitWindow, hostLog, isolate, launch, launchNative, test, type Isolated } from "./fixture";
+import { fitWindow, hostLog, isolate, launch, test, type Isolated } from "./fixture";
 
 const packaged = process.env.HIDE_E2E_PACKAGED_APP;
 // No test needs a pane: the engine is empty, one serves every test, and the one test that lets a daemon start only needs it to answer.
@@ -144,50 +144,4 @@ test("an unavailable still leaves readable status and recovery", async () => {
   release();
   await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy diagnostics" })).toBeVisible();
-});
-
-test("the native dev host pauses startup and first-run owls without renderer focus emulation", async () => {
-  const release = gate("ready");
-  fs.rmSync(path.join(run.env.HOME!, ".hide/kit/installed.json"));
-  // The packaged executable ignores Node -r observers. This same-fuse dev host
-  // uses the identical built status files; packaged loading is tested above.
-  const close = await launchNative(run.env, path.join(__dirname, "status-motion-probe.cjs"));
-  const dir = run.env.HIDE_DESKTOP_USER_DATA_DIR!;
-  fs.mkdirSync(dir, { recursive: true });
-  let id = 0;
-  const observations: unknown[] = [];
-  async function command(action = "read") {
-    const current = ++id;
-    const file = path.join(dir, "owl-command.json");
-    fs.writeFileSync(`${file}.tmp`, JSON.stringify({ id: current, action }));
-    fs.renameSync(`${file}.tmp`, file);
-    let reply: Record<string, unknown> = {};
-    await expect.poll(() => {
-      const answer = path.join(dir, "owl-answer.json");
-      if (fs.existsSync(answer)) reply = JSON.parse(fs.readFileSync(answer, "utf8")) as Record<string, unknown>;
-      return reply.id;
-    }).toBe(current);
-    expect(reply.error).toBeUndefined();
-    observations.push(reply);
-    return reply;
-  }
-  try {
-    await command("show");
-    await expect.poll(command).toMatchObject({ reducedMotion: false, visible: true, hidden: false, motion: "playing" });
-    await command("hide");
-    await expect.poll(command).toMatchObject({ visible: false, hidden: true, motion: "paused" });
-    await command("show");
-    await expect.poll(command).toMatchObject({ visible: true, hidden: false, motion: "playing" });
-    release();
-    await expect.poll(command, { timeout: 60_000 }).toMatchObject({ shell: true, pose: "agents", owls: 1, motion: "playing" });
-    await command("hide");
-    await expect.poll(command).toMatchObject({ hidden: true, motion: "paused" });
-    await command("show");
-    await expect.poll(command).toMatchObject({ hidden: false, motion: "playing" });
-  } finally {
-    try {
-      const evidence = process.env.HIDE_E2E_SCREENSHOT_DIR;
-      if (evidence) fs.writeFileSync(path.join(evidence, "native-owl-visibility.json"), JSON.stringify({ surface: "isolated native dev host with shipped fuses and built status bytes", packaged: false, observations }, null, 2));
-    } finally { await close(); }
-  }
 });

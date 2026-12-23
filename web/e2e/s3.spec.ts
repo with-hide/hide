@@ -345,10 +345,13 @@ test("the Explorer copies, pastes, duplicates and cuts items inside one checkout
   const { repo, sent, lastSent } = fixture;
   try {
     const row = (name: string) => page.locator(`[data-explorer-row="${repo}/${name}"]`);
-    // Opening a file hands the keyboard to its View, so the tree takes it back as a Tab press from the row would.
+    // Opening a file hands the keyboard to its View once its editor stands, so the tree takes it back only then, as a Tab press would.
     const select = async (name: string, opens = true) => {
       await row(name).click();
-      if (opens && !name.endsWith("/src") && !name.endsWith("src")) await expect(page.locator('[data-tab-kind="file"]').filter({ hasText: name.split("/").pop()! })).toBeVisible();
+      if (opens && !name.endsWith("/src") && !name.endsWith("src")) {
+        await expect(page.locator('[data-tab-kind="file"][aria-selected="true"]').filter({ hasText: name.split("/").pop()! })).toBeVisible();
+        await expect(page.locator("[data-view-area-id] .cm-content")).toBeFocused();
+      }
       await page.locator("[data-explorer-tree]").focus();
     };
 

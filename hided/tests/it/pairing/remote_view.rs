@@ -817,8 +817,9 @@ async fn a_screen_page_request_comes_from_a_port_the_host_dialed() {
 
     let paused = host.run(&["device", "pause", GUEST, "--incoming"]);
     assert!(paused.ok, "{}", paused.text());
-    let (_, during) = post(port, &net, &token).await;
-    assert_eq!(during["state"], "paused_there", "{during}");
+    // The pause is answered once the host keeps it; the guest's listener
+    // reads it when the grant's change reaches it.
+    let during = net_becomes(port, &net, &token, "paused_there").await;
     assert_eq!(
         during["port"], listener["port"],
         "a pause keeps the listener"
@@ -843,19 +844,11 @@ async fn a_screen_page_request_comes_from_a_port_the_host_dialed() {
 
     let resumed = host.run(&["device", "resume", GUEST, "--incoming"]);
     assert!(resumed.ok, "{}", resumed.text());
-    let deadline = Instant::now() + WITHIN;
-    loop {
-        let (_, now) = post(port, &net, &token).await;
-        if now["state"] == "ready" {
-            assert_eq!(
-                (now["port"].clone(), now["secret"].clone()),
-                (listener["port"].clone(), listener["secret"].clone())
-            );
-            break;
-        }
-        assert!(Instant::now() < deadline, "the grant came back: {now}");
-        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the guest's listener reads ready once the resumed grant reaches it
-    }
+    let now = net_becomes(port, &net, &token, "ready").await;
+    assert_eq!(
+        (now["port"].clone(), now["secret"].clone()),
+        (listener["port"].clone(), listener["secret"].clone())
+    );
     let mut again = tokio::net::TcpStream::connect(("127.0.0.1", listen))
         .await
         .unwrap();
@@ -864,6 +857,20 @@ async fn a_screen_page_request_comes_from_a_port_the_host_dialed() {
         "HTTP/1.1 200 OK"
     );
     drop(running);
+}
+
+/// The guest's listener once its state is `state`, asked until a change of
+/// the host's grant has reached it.
+async fn net_becomes(port: u16, net: &str, token: &str, state: &str) -> Value {
+    let deadline = Instant::now() + WITHIN;
+    loop {
+        let (_, now) = post(port, net, token).await;
+        if now["state"] == state {
+            return now;
+        }
+        assert!(Instant::now() < deadline, "never read {state}: {now}");
+        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the guest's listener reads the state the host's grant was changed to
+    }
 }
 
 /// A POST of `body` on the guest daemon, with its token.
