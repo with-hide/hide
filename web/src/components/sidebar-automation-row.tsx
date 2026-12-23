@@ -9,7 +9,7 @@ import { frontDeviceId, tileDevices } from "../devices";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { AutomationMark } from "./automation-mark";
-import { automationAsks, frontLooks, pressOwnAsk, type AutomationAsk, type AutomationLook } from "../ownAsks";
+import { automationAsks, frontLooks, pressOwnAsk, quotedAnswer, type AutomationAsk, type AutomationLook } from "../ownAsks";
 import type { Digit } from "../shortcuts";
 import { Keycap } from "./ui/keycap";
 import { machineName } from "../screenMachine";
@@ -72,7 +72,7 @@ export function AutomationAskChoices({ ask, actions, className }: { ask: Automat
 export function AutomationLookAnswer({ look, className }: { look: AutomationLook; className?: string }) {
   const answer = look.run?.answer?.trim();
   if (!answer) return null;
-  return <span className={cn("min-w-0 truncate text-caption text-muted-foreground", className)} title={answer} data-automation-look-answer="true">{`"${answer}"`}</span>;
+  return <span className={cn("min-w-0 truncate text-caption text-muted-foreground", className)} title={answer} data-automation-look-answer="true">{quotedAnswer(answer)}</span>;
 }
 
 

@@ -171,6 +171,12 @@ describe("a connected machine's own Needs You and Done (PRD device-connect-iroh 
     expect(entries.map((entry) => ("row" in entry ? entry.row.id : `${entry.line.kind}:${entry.line.title}`))).toEqual(["w1:p1", "mission:Ship it"]);
     expect(peerRows(state, "needs_you").map(({ row }) => row.id)).toEqual(["w1:p1"]);
     expect(peerEntries(state, "done")).toEqual([]);
+    // Its lines to read come from their own told list, whatever id one shares with a line that asks (mission-181).
+    work.lines_done = 1;
+    work.done_lines = [{ kind: "bot", id: "ask-3", title: "#3 Merged" }];
+    state.navigator!.notices.items.push({ ...line("bot", "ask-3"), kind: "peer_done_line", group: "done" });
+    expect(peerEntries(state, "done").map((entry) => ("line" in entry ? [entry.group, entry.line.title] : null))).toEqual([["done", "#3 Merged"]]);
+    expect(peerEntries(state, "needs_you")).toHaveLength(2);
     // A machine of a build before the lines: its agent rows alone.
     delete work.lines;
     delete work.lines_needs_you;
