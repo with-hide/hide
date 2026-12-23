@@ -153,6 +153,8 @@ impl Runtime {
                     || line.last_reply_cut
                     || line.open_ask().is_some()
                     || self.desk_result_waits(line)
+                    // Its work was cut after that reply (`cut.rs`).
+                    || line.cut_turn().is_some()
                     // A talk between bots returns its conclusion, never a
                     // reply of a turn that called a bot (PRD bot-to-bot-talk 3).
                     || super::talk::awaits_conclusion(line)

@@ -11,6 +11,7 @@ mod always_on_update;
 mod answer_shape;
 mod arguments;
 mod automations;
+mod bot_at_work;
 mod bot_relay;
 mod bot_talk;
 mod browser_control;

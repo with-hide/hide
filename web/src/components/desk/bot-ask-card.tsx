@@ -21,7 +21,7 @@ import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 import { Input } from "../ui/input";
 import { cn } from "../../lib/utils";
-import { cardWords, deviceLine } from "../../deviceBots";
+import { deviceLine, lostWords } from "../../deviceBots";
 import { SessionChip } from "./session-chip";
 import { ClockWords, ThreadClock } from "./thread-clock";
 
@@ -150,7 +150,7 @@ export function DeskBotAskCard({ item, fold, who, place = null, waits = null, ta
   item: DeskBotAsk;
   /**
    * The bot of another device that asks, or whose work Hide asks about (`item.lost`): that question says what happened to
-   * its device and when, then offers its two answers alone (PRD bot-other-device, frame 5).
+   * its device, or with none to this Hide, and when, then offers its two answers alone (PRD bot-other-device, frame 5).
    */
   place?: { name: string; device: string } | null;
   /** The device the card waits for, which no answer reaches now: the card is dimmed and says so. */
@@ -174,7 +174,7 @@ export function DeskBotAskCard({ item, fold, who, place = null, waits = null, ta
   defaultOwn?: string;
 }) {
   const { t, i18n } = useInterfaceTranslation();
-  const lost = item.lost && place ? { at: item.lost.at_unix_ms, head: deviceLine("lost", place.device, t, i18n.language), question: cardWords("lost", place, t, i18n.language) } : null;
+  const lost = item.lost ? { at: item.lost.at_unix_ms, ...lostWords(place ?? (item.bot !== undefined && who ? { name: who } : null), t, i18n.language) } : null;
   // A card with no choices opens its own field at once, without taking the box's focus.
   const [own, setOwn] = useState<string | null>(defaultOwn ?? (item.choices.length === 0 ? "" : null));
   const [pressed, setPressed] = useState(false);

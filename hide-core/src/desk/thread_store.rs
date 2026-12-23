@@ -20,6 +20,7 @@
 pub(crate) mod archive;
 pub(crate) mod away;
 pub(crate) mod talk;
+pub(crate) mod turn;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -239,8 +240,9 @@ pub(crate) struct ThreadRun {
     /// The run's message in the thread, by which its book names it too
     /// (`automations::RunPost::item`).
     pub item: u64,
-    /// How its last turn ended; none while one is under way. One a stop of
-    /// Hide cut short failed, which the next start settles ([`restore`]).
+    /// How its last turn that ended did; none before one has. Whether one is
+    /// under way is the line's to say ([`turn::ThreadTurn`]), and both are
+    /// read together ([`ThreadLine::run_end`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<RunTurnEnd>,
 }
@@ -462,6 +464,21 @@ pub(crate) struct ThreadLine {
     /// an older Hide reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<ThreadRun>,
+    /// The turn under way in its seat, or the one an end of Hide cut that
+    /// the person has not decided on. An older Hide reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<turn::ThreadTurn>,
+    /// The first of the messages its agent may never have got, since an end
+    /// of Hide cut their turns before the prompt went, until a prompt does
+    /// (`Runtime::desk_with_unheard`). An older Hide reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unheard: Option<u64>,
+    /// An end of Hide cut a turn that had been given what its sessions and
+    /// its bot's threads owe it, which is given again with a word that part
+    /// of it may be done, until an agent got that (`cut.rs`). An older Hide
+    /// reads past it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub given_again: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ThreadVerdict>,
     /// The reply its bot told in the main conversation, and the card there
@@ -888,6 +905,9 @@ impl ThreadLine {
             seen: 0,
             run_read: 0,
             run: None,
+            turn: None,
+            unheard: None,
+            given_again: false,
             verdict: None,
             relayed: None,
             beside: None,
@@ -1257,41 +1277,6 @@ impl ThreadLine {
         }
     }
 
-    /// A turn starts in the thread, and goes on with the run it works for. A
-    /// run whose turn failed or was stopped is over, whatever comes after.
-    pub(crate) fn run_turn_starts(&mut self) {
-        if let Some(run) = &mut self.run
-            && run.ended == Some(RunTurnEnd::Done)
-        {
-            run.ended = None;
-        }
-    }
-
-    /// The agent never took message `item`, which began the turn under way:
-    /// the thread works for no run if that was the run's own, which begins
-    /// again with it, and else rests with its run as before the message.
-    pub(crate) fn run_turn_untaken(&mut self, item: u64) {
-        match &mut self.run {
-            Some(run) if run.item == item => {
-                self.run = None;
-                self.reporting = false;
-            }
-            Some(run) if run.ended.is_none() => run.ended = Some(RunTurnEnd::Done),
-            _ => {}
-        }
-    }
-
-    /// The turn under way in the thread ended. Whether it was a run's.
-    pub(crate) fn run_turn_ends(&mut self, ended: RunTurnEnd) -> bool {
-        match &mut self.run {
-            Some(run) if run.ended.is_none() => {
-                run.ended = Some(ended);
-                true
-            }
-            _ => false,
-        }
-    }
-
     /// Whether a message of the thread can go to its agent once a seat is
     /// its: nothing holds its line (a stop only the operator answers), and
     /// either the line runs or a message goes ahead of it. Dispatch's
@@ -1325,7 +1310,8 @@ impl ThreadLine {
     /// process stopped under it, its agent's account has no usage left, so
     /// each would only stop there in turn, or its agent refused it for the
     /// sign-in (`다시 시작` or a reply to it answers that, and for the sign-in a turn
-    /// of its agent answered in any thread, `desk_signed_in`).
+    /// of its agent answered in any thread, `desk_signed_in`), or an end of
+    /// Hide cut its turn and the person has not said whether its bot goes on.
     /// A stop is the old agent's: another agent chosen for the next turn
     /// (`switch`) is not held by it.
     pub(crate) fn held(&self) -> bool {
@@ -1335,6 +1321,7 @@ impl ThreadLine {
                 Some(ThreadStopped::Process | ThreadStopped::SignIn)
             )
             || self.stopped_limit().is_some()
+            || self.cut_turn().is_some()
     }
 
     /// The agent and profile the thread's next turn runs on: the one the
@@ -1349,15 +1336,16 @@ impl ThreadLine {
 
     /// What the line alone says is still to do: a message to go to its
     /// agent, a stop `다시 시작` answers, a wait for a seat, its agent's
-    /// question waiting for the operator. The runtime's `has_work` adds what
-    /// its seat and sessions hold; at a start, before any seat, this is the
-    /// whole rule.
+    /// question waiting for the operator, a turn under way or cut. The
+    /// runtime's `has_work` adds what its seat and sessions hold; at a start,
+    /// before any seat, this is the whole rule.
     pub(crate) fn has_own_work(&self) -> bool {
         (self.reporting && self.last_reply.is_some())
             || self.queued > 0
             || self.stopped.is_some()
             || self.line_since_ms.is_some()
             || self.ask.is_some()
+            || self.turn.is_some()
             // A hidden seat's turn a stop cut, and what a thread waits on a
             // bot of another device for (PRD bot-other-device).
             || self
@@ -2186,23 +2174,30 @@ pub(crate) fn restore(
     }
     for line in &mut index.lines {
         line.fold_projects();
-        // No turn is under way at a start: a run's that was went with Hide.
-        line.run_turn_ends(RunTurnEnd::Failed);
+        line.settle_run();
     }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();
+    // Hide asks about a guest's cut turn in the thread it takes part in.
+    let hosts: Vec<u64> = index
+        .lines
+        .iter()
+        .filter(|line| line.turn.is_some())
+        .filter_map(ThreadLine::host_here)
+        .collect();
     for line in index
         .lines
         .iter_mut()
-        .filter(|line| line.has_own_work() || line.reporting)
+        .filter(|line| line.has_own_work() || line.reporting || hosts.contains(&line.number))
     {
         match read_body(dir, line.number) {
             Ok(Some(mut body)) => {
+                let settled = line.settle_start(&mut body);
                 // A crash may leave the last reply on disk ahead of
                 // its index. Re-read it before deciding there is no work.
                 if line.reporting {
                     line.summarize(&body);
-                    if !line.has_own_work() {
+                    if !line.has_own_work() && !settled && !hosts.contains(&line.number) {
                         continue;
                     }
                 }
@@ -2211,19 +2206,16 @@ pub(crate) fn restore(
                 if let Some(item) = line.run.as_ref().map(|run| run.item)
                     && body.queued.iter().any(|message| message.id == item)
                 {
-                    line.run_turn_untaken(item);
+                    line.turn_untaken(item);
                 }
-                if line.settle_ask(&mut body)
-                    | line.settle_asked(&body, None)
-                    | line.settle_away(&body)
-                {
+                if settled {
                     rebuilt.push(line.number);
                 }
                 bodies.insert(line.number, body);
             }
             Ok(None) => {
-                let body = ThreadBody::lost(line);
-                line.settle_asked(&body, None);
+                let mut body = ThreadBody::lost(line);
+                line.settle_start(&mut body);
                 bodies.insert(line.number, body);
                 rebuilt.push(line.number);
             }

@@ -1111,7 +1111,7 @@ pub async fn start_node_role(env: Env, seat: seat::SeatParts) -> Result<RunningN
                 .live()
             }),
         },
-        || false,
+        || None,
     );
     let app = node_daemon::router(daemon.state.clone());
     seat.mount(app);

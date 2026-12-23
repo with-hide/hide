@@ -939,6 +939,139 @@ fn a_run_whose_message_still_waits_after_a_stop_of_hide_begins_once() {
     assert!(work.sent().is_none(), "its message goes once");
 }
 
+/// A run whose turn an end of Hide cut failed, as its report tells, and Hide
+/// asks no question about it.
+#[test]
+fn a_run_cut_by_an_end_of_hide_failed_and_is_asked_nothing_about() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, first) = Work::new(root.path());
+    let grant = work.open(&first);
+    let id = work.add(grant, "#1");
+    work.run(&id);
+    work.end(&first, "watching", TurnOutcome::Done);
+    let run = work.sent().expect("the run's turn");
+    work.open(&run);
+    work.start_again(root.path());
+    work.tick();
+    assert_eq!(work.state(&id), "failed");
+    let line = work.core().desk.threads.line(1).cloned().unwrap();
+    assert!(line.cut_turn().is_none() && line.waiting_asks().next().is_none());
+}
+
+/// Hide's questions about cut work that stand in the thread, each with its
+/// two answers.
+fn cut_asks(work: &Work) -> Vec<(u64, Vec<String>)> {
+    let core = work.core();
+    let Some((line, body)) = core.desk.threads.parts(1) else {
+        return Vec::new();
+    };
+    let standing: Vec<u64> = line
+        .waiting_asks()
+        .filter(|ask| ask.lost.is_some())
+        .map(|ask| ask.item)
+        .collect();
+    let items = body.conversation.items.iter();
+    items
+        .filter_map(|item| match item {
+            crate::model::DeskItem::Ask { id, choices, .. } if standing.contains(id) => {
+                Some((*id, choices.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A turn in an automation's thread is the run's only while the run goes:
+/// the operator's own turn after a run that ended is asked about as any
+/// thread's is, and one a run that still goes waits for fails it, asking
+/// nothing.
+#[test]
+fn a_cut_turn_is_the_run_s_only_while_its_run_goes() {
+    for goes in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (mut work, first) = Work::new(root.path());
+        let grant = work.open(&first);
+        let id = work.add(grant, "#1");
+        work.run(&id);
+        work.end(&first, "watching", TurnOutcome::Done);
+        let run = work.sent().expect("the run's turn");
+        let grant = work.open(&run);
+        if goes {
+            let caller = crate::workspace_control::desk_caller_id(grant);
+            let node = work.core().node.as_str().to_owned();
+            let choices = ["now".to_owned(), "later".to_owned()];
+            work.core()
+                .desk_thread_ask_command(&node, &caller, "merge it?", &choices, None)
+                .unwrap();
+            work.end(&run, "I asked", TurnOutcome::Done);
+        } else {
+            work.report(grant, Outcome::Found, "once").unwrap();
+            work.end(&run, "it is merged", TurnOutcome::Done);
+        }
+        work.tick();
+        let before = work.state(&id);
+        assert_eq!(before == "succeeded", !goes, "{before}");
+        work.write("now");
+        let own = work.sent().expect("the operator's turn");
+        work.open(&own);
+        work.start_again(root.path());
+        work.tick();
+        assert!(work.sent().is_none());
+        assert_eq!(cut_asks(&work).len(), usize::from(!goes));
+        assert_eq!(work.state(&id), if goes { "failed" } else { "succeeded" });
+    }
+}
+
+/// A run whose turn the operator stopped as Hide ended was stopped, not
+/// failed.
+#[test]
+fn a_run_stopped_as_hide_ended_was_stopped() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, first) = Work::new(root.path());
+    let grant = work.open(&first);
+    let id = work.add(grant, "#1");
+    work.run(&id);
+    work.end(&first, "watching", TurnOutcome::Done);
+    let run = work.sent().expect("the run's turn");
+    work.open(&run);
+    stop(&mut work.core(), Some(1));
+    work.start_again(root.path());
+    // The first look asks for the thread's words, which nothing else reads.
+    work.tick();
+    work.tick();
+    assert_eq!(work.state(&id), "stopped");
+    assert_eq!(cut_asks(&work), []);
+}
+
+/// A run whose message waits behind a turn an end of Hide cut goes on
+/// waiting while Hide asks about that turn, and runs after the answer.
+#[test]
+fn a_run_behind_a_cut_turn_waits_for_the_answer_and_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, first) = Work::new(root.path());
+    let grant = work.open(&first);
+    let id = work.add(grant, "#1");
+    work.run(&id);
+    work.tick();
+    let waits = work.state(&id);
+    work.start_again(root.path());
+    work.tick();
+    assert_eq!(work.state(&id), waits);
+    assert!(work.sent().is_none());
+    let asks = cut_asks(&work);
+    let [(ask, choices)] = &asks[..] else {
+        panic!("one question: {asks:?}");
+    };
+    let press = json!({"send": {"thread": 1, "text": choices[1], "ask": ask, "way": "choice"}});
+    thread_call(&mut work.core(), press).unwrap();
+    let run = work.sent().expect("the run's turn");
+    let grant = work.open(&run);
+    work.report(grant, Outcome::Found, "once").unwrap();
+    work.end(&run, "it is merged", TurnOutcome::Done);
+    work.tick();
+    assert_eq!(work.state(&id), "succeeded");
+}
+
 /// A run stopped or removed while its message waits behind another turn
 /// never runs, not even when the operator brings a cleared line back.
 #[test]
@@ -1403,13 +1536,19 @@ impl Machine<'_> {
     }
 
     /// The operator puts right what holds the thread: `다시 시작` for a
-    /// stopped one, `이어 보내기` for a stopped line.
+    /// stopped one, `이어 보내기` for a stopped line, and an answer to
+    /// Hide's question about a cut turn.
     fn goes_on(&mut self) {
         let thread = json!({"thread": self.work.thread});
         if self.turn.is_none() {
             event(&mut self.work.core(), "desk_restart", thread.clone());
         }
         event(&mut self.work.core(), "desk_queued_resume", thread);
+        if let Some((ask, choices)) = cut_asks(&self.work).pop() {
+            let text = &choices[self.pick(2)];
+            let press = json!({"thread": 1, "text": text, "ask": ask, "way": "choice"});
+            thread_call(&mut self.work.core(), json!({"send": press})).unwrap();
+        }
     }
 
     /// What ends a turn with no word of the agent's: a sign-in refused, a

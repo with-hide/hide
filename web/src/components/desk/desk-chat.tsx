@@ -64,7 +64,7 @@ import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, 
 import { drawnKey, useHandedTurns } from "./handed-turns";
 import { askedParts, BotAskOver, CardWaits, DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
 import { BotWordNames, DropLine, GuestLine, TalkBackLine, useTalkBots, type ChatTalk } from "./bot-talk";
-import { cardWaitsFor, cardWords, refusedWords, type DeviceRow } from "../../deviceBots";
+import { cardWaitsFor, cardWords, lostWords, refusedWords, type DeviceRow } from "../../deviceBots";
 import { BotMention, botMentionParts } from "./bot-mention";
 import { cardBot, guestNotice, tagWords, type MessageTag } from "../../botTalk";
 import { useOverflowing } from "./useOverflowing";
@@ -426,7 +426,7 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
    * A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요`, `지금 전달`
    * where the running turn takes it (`first`, the one ↵ in the empty box gives) and `취소`, or `전달하는 중` on its way.
    */
-  queued?: { onCancel?: () => void; onDeliver?: () => void; first?: boolean; delivering?: boolean; failure?: InputQueueFailure; /** `touch`: a finger's height, the phone's. */ size?: "compact" | "touch" };
+  queued?: { onCancel?: () => void; onDeliver?: () => void; first?: boolean; delivering?: boolean; /** It goes once Hide's question about cut work is answered (`waitsForAnswer`). */ asked?: boolean; failure?: InputQueueFailure; /** `touch`: a finger's height, the phone's. */ size?: "compact" | "touch" };
   onMention?: (mention: DeskMention) => void;
   /** The thread's post it is, whose right-click copies or quotes it and its files (PRD Hide Bot 2 B12). */
   menu?: { post: QuotedPost; actions: DeskPostMenu };
@@ -472,7 +472,7 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
       {queued ? (
         <p className="flex items-center gap-sm text-caption text-muted-foreground">
           {queued.failure ? null : <StatusMark mark="quiet" read />}
-          {queued.failure ? <span className="text-warning" data-desk-thread-queued-failure={queued.failure}>{t(QUEUE_FAILURE[queued.failure])}</span> : t(queued.delivering ? "desk.queue.delivering" : "desk.panel.queuedBubble")}
+          {queued.failure ? <span className="text-warning" data-desk-thread-queued-failure={queued.failure}>{t(QUEUE_FAILURE[queued.failure])}</span> : t(queued.delivering ? "desk.queue.delivering" : queued.asked ? "desk.panel.queuedAsked" : "desk.panel.queuedBubble")}
           {queued.onDeliver && !queued.delivering ? (
             <Button variant="text-link" size="inline" className={cn("gap-xxs text-caption text-foreground", queued.size === "touch" && "min-h-(--size-touch-target) px-xs")} data-desk-thread-queued-deliver="true" onClick={queued.onDeliver}>
               {t("desk.queue.deliver")}
@@ -1368,7 +1368,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   const spanned = useMemo(() => (firstRun ? [firstPost(firstRun), ...given] : given), [given, firstRun?.item, firstRun?.at_ms, firstRun?.author]);
   const runs = useMemo(() => runShow(spanned, sameDay), [spanned]);
   const items = useMemo(() => (runs.hidden.size === 0 ? given : given.filter((item) => !runs.hidden.has(item.id))), [given, runs]);
-  const { t } = useInterfaceTranslation();
+  const { t, i18n } = useInterfaceTranslation();
   const hover = useMessageHover();
   // Which runs and letters the operator unfolded, by key: the conversation's, so a fold outlives a redraw.
   const [open, setOpen] = useState<ReadonlySet<string>>(NO_OPEN);
@@ -1721,7 +1721,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         // A talk that used its count up asks in its starting bot's name, `3번 더` on its newest question (PRD bot-to-bot-talk 4).
       {
         if (asked.has(item.id) && !item.answer && !item.replaced && !questionFolded(item, actions.questionFold)) {
-          return <div className="py-xs"><BotAskOver question={item.screen === undefined ? item.question : askedParts(item.question).line} size={size === "phone" ? "touch" : "compact"} /></div>;
+          return <div className="py-xs"><BotAskOver question={item.lost ? lostWords(placeOf(item.bot), t, i18n.language).question : item.screen === undefined ? item.question : askedParts(item.question).line} size={size === "phone" ? "touch" : "compact"} /></div>;
         }
         const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={askedBy(item) || bot?.name || posts?.bot || undefined} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
         // Standing alone between messages, it takes the messages' inset.

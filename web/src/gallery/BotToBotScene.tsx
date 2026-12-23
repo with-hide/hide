@@ -36,6 +36,7 @@ export const BOT_TO_BOT_SCENES = [
   { state: "device-approval-away", label: "Another device 3 · The same card while the Mac mini is away: dimmed, `맥미니가 연결되면 답할 수 있어요`" },
   { state: "device-drop", label: "Another device 4 · A short drop: one grey line, the box waits, the `@` menu's 빌드 dimmed and last with why" },
   { state: "device-lost", label: "Another device 5 · The Mac mini restarted and the work went: `이어서 시키기` or `그만하기`" },
+  { state: "hide-lost", label: "This computer · Hide restarted and cut its own bot's work: the same question, `Hide가 꺼졌다 켜졌어요`" },
   { state: "device-refused", label: "Another device · A message its device refused, with why" },
   { state: "device-guest", label: "Another device · 빌드 as a guest in Hide's thread, its card under its own name" },
   { state: "device-question", label: "Another device · 빌드's question as a guest, read and not answered: its card and the thread's line name 빌드" },
@@ -168,6 +169,7 @@ function drawn(state: SceneState, now: number): Drawn {
     case "device-approval-away":
     case "device-drop":
     case "device-lost":
+    case "hide-lost":
     case "device-refused":
     case "device-guest":
     case "device-question": {

@@ -6,6 +6,7 @@
 //! state folder with no Herdr or Hide variables, so nothing reaches a live
 //! Herdr or daemon.
 
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -16,7 +17,7 @@ use serde_json::Value;
 
 /// `hide` with the account's places moved under `home`; on Windows the home
 /// and the folders the default pipe and the folder locks resolve from.
-fn isolated(home: &Path, state: &Path) -> Command {
+pub(crate) fn isolated(home: &Path, state: &Path) -> Command {
     // The daemon `hide connect` starts is the `hided` beside it, and its start
     // has 10 s to show progress. A Windows job's first starts of that new
     // debug build took 6 to 18 s before its seat answered, three tests
@@ -30,8 +31,8 @@ fn isolated(home: &Path, state: &Path) -> Command {
     isolated_program(env!("CARGO_BIN_EXE_hide"), home, state)
 }
 
-/// [`isolated`] for the build's `program`.
-fn isolated_program(program: &str, home: &Path, state: &Path) -> Command {
+/// [`isolated`] for the build's `program`, or a copy of it.
+pub(crate) fn isolated_program(program: impl AsRef<OsStr>, home: &Path, state: &Path) -> Command {
     let mut command = Command::new(program);
     for (key, _) in std::env::vars_os() {
         let upper = key.to_string_lossy().to_uppercase();
@@ -71,7 +72,7 @@ fn run(command: &mut Command) -> (bool, Vec<u8>) {
     (child.wait().expect("hide ends").success(), bytes)
 }
 
-fn json(command: &mut Command) -> (bool, Value) {
+pub(crate) fn json(command: &mut Command) -> (bool, Value) {
     let (ok, stdout) = run(command);
     let line = serde_json::from_slice(&stdout).unwrap_or_else(|error| {
         panic!(
@@ -94,9 +95,9 @@ fn still_running(pid: u32, started: u64) -> bool {
 }
 
 /// Stops whatever daemon the test started, however it ends.
-struct StopOnDrop<'a> {
-    home: &'a Path,
-    state: &'a Path,
+pub(crate) struct StopOnDrop<'a> {
+    pub(crate) home: &'a Path,
+    pub(crate) state: &'a Path,
 }
 
 impl Drop for StopOnDrop<'_> {

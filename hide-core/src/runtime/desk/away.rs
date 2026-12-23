@@ -1836,7 +1836,7 @@ fn card_heard(seat: &str, id: &str) -> String {
 /// Whether thread `line` has room for Hide's question about lost work: it
 /// holds one question, and one the person put away is not waited for, but for
 /// that question itself.
-fn asks_room(line: &ThreadLine) -> bool {
+pub(super) fn asks_room(line: &ThreadLine) -> bool {
     line.open_ask().is_none() && line.ask.as_ref().is_none_or(|ask| ask.lost.is_none())
 }
 
@@ -1879,9 +1879,12 @@ fn reply_of(
 }
 
 /// Hide's question about work of bot `name` that went with a stop of its
-/// device, and its two answers, in the core's interface language: a screen
+/// device or was cut by an end of this Hide, and its two answers, in the core's interface language: a screen
 /// that knows it words its own.
-fn lost_words(language: crate::model::InterfaceLanguage, name: &str) -> (String, [String; 2]) {
+pub(super) fn lost_words(
+    language: crate::model::InterfaceLanguage,
+    name: &str,
+) -> (String, [String; 2]) {
     use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
     let (question, go, stop) = match language {
         English => (

@@ -70,8 +70,8 @@ A gap changes nothing but what the thread says it waits for (`row.reconnecting`)
 What a seat asks while a stop is on its way to it is not answered, so what the stop did not close comes again.
 
 A start of the working Hide reads what the stop cut from the seat's own words (`ThreadLine::settle_asked`): a message that waited goes on by itself, one whose reply stands in them ended with it, and one whose turn went is `Lost`.
-The same is told of work a finished turn had left running, or of a turn the agent had begun by itself (`AskedSeat::behind`, written only when it moves, from the record of what the agent runs); while it goes on, the thread here reads at work.
-Hide then asks the person, once and as the thread's one question, after any that waits and was not put away: `이어서 시키기` hands the same message again under a new id, saying what became of it, so a call keeps its place in its talk; `그만하기` leaves it; and words of their own go in its place.
+The same is told of work a finished turn had left running (`AskedSeat::behind`, written only when it moves, from the record of what the agent runs), or of a turn the agent had begun by itself (the seat's mark of a turn under way, [ADR 0074](0074-cut-turns.md#a-turn-under-way)); while it goes on, the thread here reads at work.
+Hide then asks the person, once and as the thread's one question, after any that waits and was not put away: `이어서 시키기` hands the same message again under a new id, saying what became of it and to do nothing outside twice, so a call keeps its place in its talk; `그만하기` leaves it; and words of their own go in its place.
 Nothing is started again by itself.
 Lost work is kept on the thread's line alone, at most one a seat besides its messages, and the words keep that the person decided on it, so telling it again asks nothing twice and loses no question to a stop between the two files.
 A question the words say was answered, where that stop came before the line, is told answered at the next start, with the message that answered it (`ThreadLine::settle_away`).

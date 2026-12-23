@@ -79,6 +79,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0071. Bots talk to bots in a thread](adr/0071-bots-talk-in-a-thread.md) | `hide-core/src/desk/thread_store/talk.rs`, `hide-core/src/runtime/desk/talk.rs`, `hide-core/src/runtime/desk/delegate.rs`, `hide-core/src/runtime/desk/results.rs`, `hided/src/thread_cli.rs`, `hide-desk/src/lib.rs` |
 | [0072. A thread talks with a bot of another device](adr/0072-bots-of-another-device.md) | `hide-peer-protocol/src/bots.rs`, `hide-core/src/desk/thread_store/away.rs`, `hide-core/src/runtime/desk/away.rs`, `hide-core/src/runtime/desk/asked.rs`, `hided/src/peer_core.rs` |
 | [0073. A bot's room](adr/0073-bot-room.md) | `hide-holder/src/room.rs`, `hide-holder/src/kept.rs`, `hide-holder/src/opening.rs`, `hide-holder-protocol/src/room.rs`, `hide-kit/src/panes/rooms.rs` |
+| [0074. Work an end of Hide cut](adr/0074-cut-turns.md) | `hide-core/src/desk/thread_store/turn.rs`, `hide-core/src/runtime/desk/cut.rs` |
 
 ## Product usage statistics
 
