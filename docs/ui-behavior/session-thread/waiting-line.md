@@ -72,7 +72,7 @@ The next message answers that question, so an agent that asked several reads whi
 
 - In a session the question is typed first, `> [질문에 답함] <question>` and a blank line, then the words; the message is drawn as the question over the words, and copying it or calling it back with ↑ takes the words alone (`sessionAnswer`, `splitSessionAnswer`).
   The question is kept with the pane's words, goes with the send, and comes back with them when the pane refuses it.
-- In a Hide Bot thread it goes as `인용해 답글` does, headed `질문에 답함`; the bot's own question card is answered by it and keeps the words alone.
+- In a Hide Bot thread it goes as a message's `답하기` does, headed `질문에 답함`; the bot's own question card is answered by it and keeps the words alone.
 - From a bot's conversation it goes to the thread that asked, not to the conversation: the band says `#n 질문에 답하기`, the line under the box says where it goes, and ⌘↵ sends it there too.
   The answer is that thread's message; the conversation shows it at its foot, a press opening the thread, only until the conversation goes on (`answeredHere`).
 

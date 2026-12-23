@@ -10,7 +10,7 @@ import { useUiStore } from "./ui";
 
 /**
  * The menu and the hover tools of a conversation's messages (PRD Hide Bot 2 B12, B14, drawing ⑥), whose box is `box`:
- * `글 복사` puts the words on the clipboard, `인용해 답글` sets the message over that box and gives it the cursor, and a file
+ * `글 복사` puts the words on the clipboard, `답하기` sets the message over that box and gives it the cursor, and a file
  * opens in its default application, shows in the file manager, or gives its path; the files are on the core's machine.
  * `onStart` is there in a bot's lasting conversation alone, where a message starts a thread (contract B6).
  */

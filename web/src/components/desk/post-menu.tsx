@@ -24,7 +24,7 @@ export type QuotedPost = { item: number; who: string | null; at_ms: number; text
 export type PostAction = "start" | "copy" | "quote";
 
 /** What a Hide Bot thread's post offers: its words copied, or quoted over the thread's box. */
-const POST_ACTIONS: readonly PostAction[] = ["copy", "quote"];
+const POST_ACTIONS: readonly PostAction[] = ["quote", "copy"];
 export type FileAction = "open" | "reveal_external" | "copy_path";
 
 /** What a thread's conversation does with a post's menu; absent, its posts have none. */
@@ -47,9 +47,9 @@ export function postHead(t: Translate, language: string, who: string | null, at_
 
 function postEntries(t: Translate, starts = false): MenuEntry<PostAction | FileAction>[] {
   return [
-    ...(starts ? [{ id: "start" as const, label: t("deskBots.post.startHere"), unavailable: null }] : []),
-    { id: "copy", label: t("deskBots.post.copy"), unavailable: null },
     { id: "quote", label: t("deskBots.post.quote"), unavailable: null },
+    { id: "copy", label: t("deskBots.post.copy"), unavailable: null },
+    ...(starts ? [{ id: "start" as const, label: t("deskBots.post.startHere"), unavailable: null }] : []),
   ];
 }
 
@@ -77,10 +77,10 @@ export function PostMenu({ post, menu, children }: { post: QuotedPost; menu: Des
 
 /**
  * A message's tools over its top right while it is hovered, the keyboard is in it (`:focus-visible`, never after a
- * mouse press) or its `⋯` is open; at rest they are clear but stay in the tab order, so Tab reaches them and shows them (Doop page `가독성 (Slack처럼) 12-03`, HoverTools): icons only, each named in its
- * tooltip (operator 2026-12-04), `스레드 열기` first where a bot's conversation offers it (`starts`, contract B6; an icon
- * like the rest since operator 2026-12-18), then `글 복사`, `인용해 답글` where the box takes a quote (a Hide Bot thread's; a session's
- * box takes none), and `⋯`, the same as a menu. The message carries `group/message` and `relative` (`ThreadMessage`).
+ * mouse press) or its `⋯` is open; at rest they are clear but stay in the tab order, so Tab reaches them and shows them (Doop page `가독성 (Slack처럼) 12-03`, HoverTools): `답하기` first and
+ * with its word where the box takes a quote (a bot's; a session's box takes none), so a short word stays in the
+ * conversation it answers (operator 2026-12-24), then as icons named in their tooltips (operator 2026-12-04) `글 복사`,
+ * `스레드 열기` where a bot's conversation offers it (`starts`, contract B6), and `⋯`, the same as a menu. The message carries `group/message` and `relative` (`ThreadMessage`).
  */
 export function PostTools({ actions = POST_ACTIONS, starts = false, over = "message", onAction }: {
   actions?: readonly PostAction[];
@@ -95,17 +95,15 @@ export function PostTools({ actions = POST_ACTIONS, starts = false, over = "mess
   const { t } = useInterfaceTranslation();
   return (
     <span className={cn("pointer-events-none absolute z-10 flex", over === "bubble" ? "-top-xs right-lg" : "-top-xs right-md", "h-(--size-control) items-center gap-xxs rounded-md bg-popover px-xxs opacity-0 shadow-overlay ring-1 ring-border group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-has-[:focus-visible]/message:pointer-events-auto group-has-[:focus-visible]/message:opacity-100 group-has-[[data-state=open]]/message:pointer-events-auto group-has-[[data-state=open]]/message:opacity-100")} data-desk-post-tools={over}>
-      {starts ? (
-        <Hint label={t("deskBots.post.start")}>
-          <Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.start")} onClick={() => onAction("start")} data-desk-post-tool="start"><MessageSquarePlusIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>
-        </Hint>
+      {actions.includes("quote") ? (
+        <Button variant="ghost" size="sm" onClick={() => onAction("quote")} data-desk-post-tool="quote"><ReplyIcon aria-hidden="true" className="size-(--size-icon-sm)" />{t("deskBots.post.quote")}</Button>
       ) : null}
       <Hint label={t("deskBots.post.copy")}>
         <Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.copy")} onClick={() => onAction("copy")} data-desk-post-tool="copy"><CopyIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>
       </Hint>
-      {actions.includes("quote") ? (
-        <Hint label={t("deskBots.post.quote")}>
-          <Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.quote")} onClick={() => onAction("quote")} data-desk-post-tool="quote"><ReplyIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>
+      {starts ? (
+        <Hint label={t("deskBots.post.start")}>
+          <Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.start")} onClick={() => onAction("start")} data-desk-post-tool="start"><MessageSquarePlusIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>
         </Hint>
       ) : null}
       <EntryDropdown label={t("deskBots.post.menu")} hint={t("deskBots.post.menu")} items={() => postEntries(t, starts).filter((entry) => entry.id === "start" || actions.includes(entry.id as PostAction))} onSelect={(action) => onAction(action as PostAction)}

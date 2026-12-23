@@ -1504,7 +1504,7 @@ describe("Hide Bot's room", () => {
     Element.prototype.scrollIntoView = vi.fn();
     const reply: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "**6개 중 1개**가 빠졌어요.\n나머지는 있어요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     await render(desk(), undefined, thread([reply]));
-    expect(await menuItems("[data-desk-post-menu='3']")).toEqual(["copy", "quote"]);
+    expect(await menuItems("[data-desk-post-menu='3']")).toEqual(["quote", "copy"]);
     await press("[data-menu-item='quote']");
     expect(held(REPLY)?.quote).toEqual({ item: 3, who: "Hide", at_ms: 0, line: "6개 중 1개가 빠졌어요." });
     expect(document.body.querySelector("[data-desk-quote-band='3']")?.textContent).toContain("6개 중 1개가 빠졌어요.");
