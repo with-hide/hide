@@ -404,7 +404,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let log = match log::Log::open(config.log.as_deref(), &config.id) {
+    let subject = match config.holds {
+        Holds::Pane(_) => "pane",
+        Holds::Room(_) => "room",
+    };
+    let log = match log::Log::open(config.log.as_deref(), (subject, &config.id)) {
         Ok(log) => log,
         Err(reason) => {
             report(&format!("failed {reason}"));

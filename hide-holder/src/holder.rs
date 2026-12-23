@@ -2450,7 +2450,7 @@ mod tests {
             queued: Arc::new(AtomicUsize::new(0)),
             refused: Arc::new(Mutex::new(None)),
             events,
-            log: Log::open(None, "p").unwrap(),
+            log: Log::open(None, ("pane", "p")).unwrap(),
         };
         let told = || -> Vec<(NoticeReason, u64)> {
             told.try_iter()
