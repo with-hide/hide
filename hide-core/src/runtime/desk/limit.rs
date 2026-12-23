@@ -154,6 +154,13 @@ mod tests {
             json!({"errorKind": "rate_limit"}),
         );
         assert_eq!(read(AdapterId::CLAUDE, &claude), Some(Limit::default()));
+        // A spent credit balance opens at no time.
+        let credit = error(
+            -32603,
+            "Internal error: Credit balance is too low",
+            json!({"errorKind": "billing_error"}),
+        );
+        assert_eq!(read(AdapterId::CLAUDE, &credit), Some(Limit::default()));
     }
 
     /// Any other failure, and an agent that names no limit, is no limit: a

@@ -725,11 +725,15 @@ fn failure(adapter: AdapterId, error: &CallError, opens: Option<u64>) -> TurnOut
     )
 }
 
-/// The first line of the agent's own words with any text in it, cut to
-/// [`MAX_REASON_CHARS`].
+/// The first line of the agent's own words with any text in it, at most
+/// [`MAX_REASON_CHARS`], ending with `…` when cut.
 fn first_line(words: &str) -> Option<String> {
     let line = words.lines().map(str::trim).find(|line| !line.is_empty())?;
-    Some(line.chars().take(MAX_REASON_CHARS).collect())
+    if line.chars().count() <= MAX_REASON_CHARS {
+        return Some(line.to_owned());
+    }
+    let kept: String = line.chars().take(MAX_REASON_CHARS - 1).collect();
+    Some(format!("{}…", kept.trim_end()))
 }
 
 /// The work of each kind a thread's row names at most; the rest it counts
@@ -3464,10 +3468,9 @@ pub(super) mod tests {
             reason(&rejected("Rate limit reached\n  at provider.ts:12")),
             Some("Rate limit reached".into())
         );
-        assert_eq!(
-            reason(&rejected(&"x".repeat(500))).map(|line| line.chars().count()),
-            Some(MAX_REASON_CHARS)
-        );
+        let long = reason(&rejected(&"x".repeat(500))).unwrap();
+        assert_eq!(long.chars().count(), MAX_REASON_CHARS);
+        assert!(long.ends_with("x…"), "a cut reason says so: {long}");
         assert_eq!(reason(&rejected("  ")), None);
         for nothing_to_act_on in [
             CallError::Unanswered,

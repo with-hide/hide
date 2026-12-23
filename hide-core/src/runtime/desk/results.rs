@@ -37,6 +37,29 @@ pub(super) enum Collect {
     Run(u64),
 }
 
+/// Whether the finished reply before `reply` had a question card in its turn
+/// and was never returned ([`Runtime::desk_result_waits`]).
+fn beside_a_card_untold(items: &[DeskItem], reply: u64) -> bool {
+    let mut before = items.iter().rev().skip_while(|item| item.id() != reply);
+    before.next();
+    // The newest of a finished reply and a result handed on.
+    let untold = before.find_map(|item| match item {
+        DeskItem::Reply {
+            state: DeskReplyState::Done,
+            ..
+        } => Some(true),
+        DeskItem::Handed {
+            letter_id: Some(letter),
+            ..
+        } if letter.starts_with("thread-") => Some(false),
+        _ => None,
+    });
+    untold == Some(true)
+        && before
+            .take_while(|item| !matches!(item, DeskItem::Reply { .. }))
+            .any(|item| matches!(item, DeskItem::Ask { .. }))
+}
+
 impl Runtime {
     pub(super) fn desk_pending_result(&self, line: &ThreadLine) -> Option<u64> {
         if !line.is_conversation() {
@@ -237,6 +260,15 @@ impl Runtime {
             {
                 Some(quiet) => format!("{quiet} {text}"),
                 None => text.clone(),
+            };
+            // A reply beside a question is no result while that waits, so
+            // the bot hears of its work with the result after it.
+            let handed = if beside_a_card_untold(&body.conversation.items, reply) {
+                format!(
+                    "{handed}\n(Its reply before this one stood beside a question to the operator and was never told to you: read it with `hide thread read {thread}` and tell the operator what it found too.)"
+                )
+            } else {
+                handed
             };
             let Some(target) = self.desk.threads.body(room) else {
                 continue;

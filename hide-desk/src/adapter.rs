@@ -467,11 +467,13 @@ impl AdapterId {
         match self.key()? {
             AgentId::ClaudeCode => Some(UsageRefusal::Data {
                 field: "errorKind",
-                value: "rate_limit",
+                // A spent credit balance too, which the connector itself
+                // files under the same exhausted quota.
+                values: &["rate_limit", "billing_error"],
             }),
             AgentId::Codex => Some(UsageRefusal::Data {
                 field: "codexErrorInfo",
-                value: "usageLimitExceeded",
+                values: &["usageLimitExceeded"],
             }),
             AgentId::Grok => Some(UsageRefusal::Code(-32003)),
             _ => None,
@@ -579,10 +581,10 @@ impl FailedTurnMark {
 /// ([`AdapterId::usage_refusal`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UsageRefusal {
-    /// The error's `data` has the string `value` at `field`.
+    /// The error's `data` has one of the strings `values` at `field`.
     Data {
         field: &'static str,
-        value: &'static str,
+        values: &'static [&'static str],
     },
     /// The error's code.
     Code(i64),
@@ -591,10 +593,11 @@ pub enum UsageRefusal {
 impl UsageRefusal {
     pub fn is(self, error: &crate::rpc::RpcError) -> bool {
         match self {
-            Self::Data { field, value } => error
+            Self::Data { field, values } => error
                 .data
                 .as_ref()
-                .is_some_and(|data| data[field].as_str() == Some(value)),
+                .and_then(|data| data[field].as_str())
+                .is_some_and(|said| values.contains(&said)),
             Self::Code(code) => error.code == code,
         }
     }

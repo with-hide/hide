@@ -1219,6 +1219,26 @@ fn putting_a_question_away_tells_the_bot_nothing_and_a_later_result_does() {
     }
 }
 
+/// What a thread found in the turn it asked in returned as no result, so the
+/// result after it says where that is, once.
+#[test]
+fn the_result_after_an_answer_names_the_reply_that_stood_beside_the_question() {
+    let mut desk = Desk::new();
+    let (thread, card) = desk.asking("Which snack?", &["Tangerine", "Chestnut"]);
+    let note = format!("read it with `hide thread read {thread}`");
+    let press = json!({"thread": thread, "text": "Tangerine", "ask": card, "way": "choice"});
+    let (answered, _) = desk.turn(press);
+    desk.end(&answered, TurnOutcome::Done);
+    let (told, _) = desk.told();
+    assert!(told.text.contains(&note), "{}", told.text);
+    desk.end(&told, TurnOutcome::Done);
+
+    let (more, _) = desk.turn(json!({"thread": thread, "text": "and buy it"}));
+    desk.end(&more, TurnOutcome::Done);
+    let (told, _) = desk.told();
+    assert!(!told.text.contains(&note), "{}", told.text);
+}
+
 /// A reply Hide AI read as a question goes the same way when it is put away
 /// before its result returned.
 #[test]
