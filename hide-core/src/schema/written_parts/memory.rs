@@ -58,26 +58,26 @@ pub(super) fn written() -> Vec<Written> {
                 reason: Some(text("reason")),
             }),
         ),
-        ("MemoryChangeKind", value(MemoryChange::Stale)),
-        ("MemoryChangeKind", value(MemoryChange::Archive)),
-        ("MemoryChangeKind", value(MemoryChange::Revive)),
+        ("MemoryChange", value(changed(MemoryChange::Stale))),
+        ("MemoryChange", value(changed(MemoryChange::Archive))),
+        ("MemoryChange", value(changed(MemoryChange::Revive))),
         (
-            "MemoryChangeKind",
-            value(MemoryChange::Alias {
+            "MemoryChange",
+            value(changed(MemoryChange::Alias {
                 aliases: vec![text("aliases")],
-            }),
+            })),
         ),
         (
-            "MemoryChangeKind",
-            value(MemoryChange::Merge { cards: vec![1] }),
+            "MemoryChange",
+            value(changed(MemoryChange::Merge { cards: vec![1] })),
         ),
         (
-            "MemoryChangeKind",
-            value(MemoryChange::Recheck {
+            "MemoryChange",
+            value(changed(MemoryChange::Recheck {
                 by_agent: true,
                 letters: Some(1),
                 unreadable: Some(1),
-            }),
+            })),
         ),
     ]
 }
@@ -167,6 +167,13 @@ fn memory_previous_snapshot() -> MemoryPreviousSnapshot {
     MemoryPreviousSnapshot {
         body: text("body"),
         changed_at_unix_ms: 1,
+    }
+}
+
+fn changed(change: MemoryChange) -> MemoryChangeSnapshot {
+    MemoryChangeSnapshot {
+        change,
+        ..memory_change_snapshot()
     }
 }
 

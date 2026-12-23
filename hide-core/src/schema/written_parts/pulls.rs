@@ -40,7 +40,7 @@ fn every_value_is_what_the_contract_describes() {
 
 pub(super) fn written() -> Vec<Written> {
     vec![
-        ("PullRequestSnapshot", value(pull_request_snapshot())),
+        ("PullRequest", value(pull_request_snapshot())),
         ("GithubStatus", value(github_status_snapshot())),
         ("GithubStatus", value(GithubStatusSnapshot::default())),
         ("PrWork", value(pr_work_snapshot())),
@@ -80,14 +80,17 @@ pub(super) fn written() -> Vec<Written> {
             "DiffNotice",
             value(DiffNotice::Outside { root: text("root") }),
         ),
-        ("ProjectAddOutcome", value(ProjectAddOutcome::Pending)),
-        ("ProjectAddOutcome", value(ProjectAddOutcome::Added)),
         (
-            "ProjectAddOutcome",
-            value(ProjectAddOutcome::Refused {
+            "ProjectAddReceipt",
+            value(added(ProjectAddOutcome::Pending)),
+        ),
+        ("ProjectAddReceipt", value(added(ProjectAddOutcome::Added))),
+        (
+            "ProjectAddReceipt",
+            value(added(ProjectAddOutcome::Refused {
                 kind: text("kind"),
                 message: text("message"),
-            }),
+            })),
         ),
     ]
 }
@@ -678,6 +681,13 @@ pub(super) fn pr_settlement() -> PrSettlement {
         state: SettledState::Merged,
         numbers: vec![1],
         at_unix_ms: 1,
+    }
+}
+
+fn added(outcome: ProjectAddOutcome) -> ProjectAddReceiptSnapshot {
+    ProjectAddReceiptSnapshot {
+        outcome,
+        ..project_add_receipt_snapshot()
     }
 }
 

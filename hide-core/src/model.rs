@@ -5432,7 +5432,7 @@ pub struct MemoryChangeSnapshot {
     pub undo_blocked: Option<MemoryUndoBlocked>,
 }
 
-/// What one change did (`memory_change_kind`).
+/// What one change did.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[schemars(rename = "MemoryChangeKind")]
