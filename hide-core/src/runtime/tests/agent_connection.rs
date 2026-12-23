@@ -1024,16 +1024,22 @@ fn a_reopen_through_the_worker_waits_for_the_engine_to_release_the_name() {
     assert!(methods[..first_start].iter().all(|m| *m != "start_agent"));
 }
 
-/// Two Claude panes, the second not heard, ready to be reopened on `engine`
+/// Two Claude panes, the second with a conversation a reopen resumes.
+fn resumable() -> serde_json::Value {
+    let mut payload = session(&[("w1:p1", "claude", true), ("w1:p2", "claude", false)]);
+    payload["agents"][1]["agent_session"]["value"] = "11111111-1111-4111-8111-111111111111".into();
+    payload
+}
+
+/// [`resumable`] with neither pane heard, ready to be reopened on `engine`
 /// with its state saved on the save thread, as a running daemon does.
 fn unheard_on(engine: &Fake) -> SharedRuntime {
     let mut runtime = runtime();
     kit_rows(&mut runtime, None);
     runtime.ingest_hook_diagnosis(diagnosis(installed(), installed()));
-    feed(
-        &mut runtime,
-        &[("w1:p1", "claude", true), ("w1:p2", "claude", false)],
-    );
+    runtime.ingest_session(Ok(
+        crate::sidebar::owned_label_fixture(resumable()).expect("session payload")
+    ));
     for pane in runtime
         .snapshot
         .navigator
@@ -1120,7 +1126,7 @@ fn a_daemon_that_dies_at_any_moment_of_a_reopen_starts_again_with_the_row() {
             if let Some(disk) = &disk {
                 std::fs::write(&state, disk).unwrap();
             }
-            let mut payload = session(&[("w1:p1", "claude", true), ("w1:p2", "claude", false)]);
+            let mut payload = resumable();
             if !listed {
                 payload["agents"].as_array_mut().unwrap().truncate(1);
             }
