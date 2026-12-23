@@ -1005,7 +1005,7 @@ class NamedPaths(unittest.TestCase):
             "web/eslint-rules/hide-e2e.mjs": {"checks"},
             "web/scripts/check-e2e-test-size.mjs": {"checks"},
             "web/scripts/gen-types.mjs": {"checks", "web-e2e"},
-            "web/scripts/gen-types.test.mjs": {"checks"},
+            "web/scripts/gen-types.test.mjs": {"checks", "repeat"},
             # Every lane that builds the shell or runs its unit suite, and none that only builds Rust.
             "web/vite.config.ts": {"checks", "web-e2e", "windows-e2e", "desktop-e2e", "windows-desktop", "windows-check"},
             "desktop/eslint.config.mjs": {"checks"},
