@@ -10,8 +10,47 @@ use serde_json::{Value, json};
 
 pub const DNS: &str = "mac.tailnet-name.ts.net";
 
-/// A `tailscale` that answers from files under `state`: `status.json`, and
-/// one `entry-<https port>` per serve entry holding the address it proxies
+/// The CLI's text, the same for every test, so macOS checks it at its first
+/// start once and not inside a test's 15 s command deadline
+/// (`stand_ins::program`): it finds its state beside the name it was run by.
+const CLI: &str = r#"#!/bin/sh
+S="${0%/*}/tailscale-state"
+if [ "$TAILSCALE_BE_CLI" != 1 ]; then echo "started as the Tailscale app, not the CLI" >&2; exit 3; fi
+echo "$*" >> "$S/calls.log"
+case "$1" in
+  status)
+    n=0; while [ -e "$S/hold-status" ] && [ "$n" -lt 400 ]; do sleep 0.05; n=$((n+1)); done
+    if [ -e "$S/hold-pipes" ]; then sleep 20 & fi
+    case "$*" in *--peers=false*) cat "$S/status.json" ;; *) cat "$S/status-with-peers.json" 2>/dev/null || cat "$S/status.json" ;; esac ;;
+  serve)
+    shift
+    if [ "$1" = status ]; then
+      if [ -e "$S/serve.json" ]; then cat "$S/serve.json"; exit 0; fi
+      D=$(cat "$S/dns"); tcp=""; web=""; sep=""
+      for f in "$S"/entry-*; do
+        [ -e "$f" ] || continue
+        p=${f##*/entry-}; t=$(cat "$f")
+        tcp="$tcp$sep\"$p\":{\"HTTPS\":true}"
+        web="$web$sep\"$D:$p\":{\"Handlers\":{\"/\":{\"Proxy\":\"$t\"}}}"
+        sep=","
+      done
+      if [ -z "$tcp" ]; then echo '{}'; else echo "{\"TCP\":{$tcp},\"Web\":{$web}}"; fi
+      exit 0
+    fi
+    if [ -e "$S/fail-serve" ]; then echo "serve config denied: access denied" >&2; exit 1; fi
+    port=443; last=""
+    for a in "$@"; do case "$a" in --https=*) port=${a#--https=} ;; esac; last="$a"; done
+    if [ "$last" = off ] && [ -e "$S/fail-remove" ]; then echo "remove denied" >&2; exit 1; fi
+    if [ "$last" = off ]; then rm -f "$S/entry-$port"; exit 0; fi
+    printf '%s' "$last" > "$S/entry-$port"
+    if [ -e "$S/apply-then-fail" ]; then echo "timed out" >&2; exit 1; fi
+    ;;
+  *) exit 2 ;;
+esac
+"#;
+
+/// A `tailscale` that answers from files under `state`: `dns`, `status.json`,
+/// and one `entry-<https port>` per serve entry holding the address it proxies
 /// to, which `serve status` lists as the real CLI does, unless `serve.json`
 /// stands in for the whole answer (someone else's configuration);
 /// `fail-serve` makes every serve change fail, `fail-remove` only removals,
@@ -43,48 +82,9 @@ impl FakeTailscale {
     pub fn named(root: &Path, dns: &str) -> Self {
         let state = root.join("tailscale-state");
         std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("dns"), dns).unwrap();
         let bin = root.join("tailscale");
-        let script = format!(
-            r#"#!/bin/sh
-S='{state}'
-if [ "$TAILSCALE_BE_CLI" != 1 ]; then echo "started as the Tailscale app, not the CLI" >&2; exit 3; fi
-echo "$*" >> "$S/calls.log"
-case "$1" in
-  status)
-    n=0; while [ -e "$S/hold-status" ] && [ "$n" -lt 400 ]; do sleep 0.05; n=$((n+1)); done
-    if [ -e "$S/hold-pipes" ]; then sleep 20 & fi
-    case "$*" in *--peers=false*) cat "$S/status.json" ;; *) cat "$S/status-with-peers.json" 2>/dev/null || cat "$S/status.json" ;; esac ;;
-  serve)
-    shift
-    if [ "$1" = status ]; then
-      if [ -e "$S/serve.json" ]; then cat "$S/serve.json"; exit 0; fi
-      tcp=""; web=""; sep=""
-      for f in "$S"/entry-*; do
-        [ -e "$f" ] || continue
-        p=${{f##*/entry-}}; t=$(cat "$f")
-        tcp="$tcp$sep\"$p\":{{\"HTTPS\":true}}"
-        web="$web$sep\"{dns}:$p\":{{\"Handlers\":{{\"/\":{{\"Proxy\":\"$t\"}}}}}}"
-        sep=","
-      done
-      if [ -z "$tcp" ]; then echo '{{}}'; else echo "{{\"TCP\":{{$tcp}},\"Web\":{{$web}}}}"; fi
-      exit 0
-    fi
-    if [ -e "$S/fail-serve" ]; then echo "serve config denied: access denied" >&2; exit 1; fi
-    port=443; last=""
-    for a in "$@"; do case "$a" in --https=*) port=${{a#--https=}} ;; esac; last="$a"; done
-    if [ "$last" = off ] && [ -e "$S/fail-remove" ]; then echo "remove denied" >&2; exit 1; fi
-    if [ "$last" = off ]; then rm -f "$S/entry-$port"; exit 0; fi
-    printf '%s' "$last" > "$S/entry-$port"
-    if [ -e "$S/apply-then-fail" ]; then echo "timed out" >&2; exit 1; fi
-    ;;
-  *) exit 2 ;;
-esac
-"#,
-            state = state.display(),
-        );
-        std::fs::write(&bin, script).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::stand_ins::program(&bin, CLI);
         Self {
             state,
             bin,

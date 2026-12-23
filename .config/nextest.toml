@@ -82,3 +82,18 @@ success-output = "final"
 [[profile.ci.overrides]]
 filter = 'binary_id(hide-holder::it) & (test(/^memory::/) | test(/^idle::/) | test(/^meaning::a_color_question/))'
 success-output = "final"
+
+# macOS checks a new executable at its first start, one at a time for the
+# whole machine (docs/testing/rust-tests.md, rule 8), and a debug `hided` is
+# 499 MB, which took 8 s to check on the Mac mini (2026-12-24). Each of these
+# tests starts two or three fresh copies of it, so side by side they waited for
+# each other past the 30 s a core update gives a new core, and everything else
+# that started a new file waited behind all of them. The checks take turns
+# whatever the tests do, so running these one at a time costs little.
+[test-groups]
+macos-new-hided = { max-threads = 1 }
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'binary_id(hided::it) & test(/^(always_on_update|bot_at_work|connect_build)::/)'
+test-group = 'macos-new-hided'
