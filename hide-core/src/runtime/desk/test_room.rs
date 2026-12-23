@@ -113,13 +113,16 @@ impl TestRoom {
         Arc::new(Rooms::open(&self.state_dir, &self.state_dir, |_| {}).unwrap())
     }
 
-    /// The host that holds it, with everything said before heard already.
-    pub(super) fn host(&self) -> Host {
-        let rooms = self.rooms();
+    /// It, taken over with nothing read yet.
+    pub(super) fn joined(&self) -> Joined {
         let path = layout::bot_room_record(&self.state_dir, &self.id);
         let record = room::read_record(&path).unwrap().unwrap();
-        let joined = Joined::join(&rooms, record).unwrap();
-        let mut host = Host::take_over(rooms, joined);
+        Joined::join(&self.rooms(), record).unwrap()
+    }
+
+    /// The host that holds it, with everything said before heard already.
+    pub(super) fn host(&self) -> Host {
+        let mut host = Host::take_over(self.rooms(), self.joined());
         while host.old().unwrap().is_some() {}
         host.follow(Arc::new(|_, _| {})).unwrap();
         host
@@ -129,11 +132,6 @@ impl TestRoom {
     pub(super) fn say(&self, side: Side, message: &Value) {
         let mut talk = lock(&self.talk);
         talk.put(side, message.to_string().into_bytes());
-    }
-
-    /// The Hide before took every line through `through`.
-    pub(super) fn take(&self, through: u64) {
-        lock(&self.talk).taken = through;
     }
 
     /// Lines before `number` are not kept any more.

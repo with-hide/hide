@@ -84,6 +84,8 @@ impl Runtime {
             if note.session.is_some() {
                 self.desk_apply_seat_report(seat, opened);
             }
+            // Until the next process opens in the seat.
+            self.desk.seats.opened(seat).reopens = note.loads;
             let node = self.own_node();
             self.order(Order::Seat(
                 seat,
@@ -96,6 +98,29 @@ impl Runtime {
                     ends: 0,
                 })),
             ));
+        }
+    }
+
+    /// Gives each agent whose room this Hide took over its identity again. It
+    /// is done before hided answers anyone, so a `hide` command of such an
+    /// agent finds either no Hide or its own seat.
+    pub(super) fn desk_identities_again(&mut self, platform: &dyn crate::desk::DeskPlatform) {
+        for taken in &mut self.desk.taken.0 {
+            let (note, joined) = (&taken.note, &taken.joined);
+            let given =
+                platform.issue_again(note.grant, &note.nonce, joined.pid(), joined.started());
+            match given {
+                Ok(credential) => taken.credential = Some(credential),
+                // Its agent works on, and its `hide` is refused as an ended
+                // seat's is.
+                Err(error) => crate::diagnostic!(serde_json::json!({
+                    "component": "desk",
+                    "kind": "desk.identity_not_given_again",
+                    "thread": note.thread,
+                    "grant": note.grant,
+                    "error": error,
+                })),
+            }
         }
     }
 
@@ -121,7 +146,7 @@ impl Runtime {
             let tag = self.desk_next_tag();
             let seat = self.desk_seat_left(note, thread);
             self.desk.seats.opened(seat).opening = Some(tag);
-            let began = Began::Before(note.own_ended);
+            let began = Began::Before(note.over.unwrap_or(u64::MAX));
             return Some((seat, tag, crate::links::now_ms(), began));
         };
         if mark.cut.is_some() {
@@ -205,7 +230,6 @@ impl Runtime {
         held.profile = (!note.profile.is_default()).then(|| note.profile.0.clone());
         held.grant = Some(note.grant);
         held.host.state = Some(DeskHostState::Starting);
-        held.reopens = note.loads;
         held.running = note.running.clone();
         held.taking_over = Some(TakingOver::default());
         seat
@@ -500,7 +524,7 @@ impl Runtime {
         };
         let open: Vec<u64> = held.approvals.iter().map(|one| one.item).collect();
         let given = held.handing.is_some();
-        let runs = held.turn.as_ref().is_some_and(|turn| !turn.own);
+        let runs = held.turn.is_some();
         let refused = held.refusal.as_ref().is_some_and(|one| one.text.is_some());
         for item in open {
             self.desk_card_again(thread, item);
@@ -640,7 +664,10 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
-        if got {
+        // One the person stopped ends as stopped, whether or not its agent
+        // got it, and goes nowhere by itself.
+        let stopped = line.turn.is_some_and(|turn| turn.stopped);
+        if got || stopped {
             line.settle_start(body, &LeftRooms::default());
         } else if let Some(turn) = turn {
             for result in &mut body.conversation.results {

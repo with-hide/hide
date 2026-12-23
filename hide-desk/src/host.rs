@@ -172,6 +172,17 @@ impl Joined {
     }
 }
 
+impl Joined {
+    /// The process an identity is bound to: it runs as long as the tree.
+    pub fn pid(&self) -> u32 {
+        self.program.pid
+    }
+
+    pub fn started(&self) -> u64 {
+        self.program.started
+    }
+}
+
 pub struct Host {
     rooms: Arc<Rooms>,
     room: String,

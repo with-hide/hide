@@ -371,6 +371,7 @@ impl Runner {
             open,
             grants,
             tags,
+            at: 0,
             ends: Arc::new(AtomicU64::new(0)),
             leaving: Arc::new(AtomicBool::new(false)),
             measuring: Arc::new(AtomicBool::new(false)),
@@ -467,6 +468,8 @@ struct SeatWorker {
     /// this runner for a turn the agent starts on its own, so no two turns
     /// share one.
     tags: Arc<AtomicU64>,
+    /// The line of the room being read, or read last.
+    at: u64,
     /// Counts the ends asked of the runner, bumped as each is handed to it:
     /// a `Send` handed over before an end ([`Send::ends`] behind this count)
     /// is a turn the runtime gave up, so it opens nothing, and a process it
@@ -592,10 +595,9 @@ pub(super) enum Began {
     Prompt(u64),
     /// By its agent itself, with this line of the room.
     Own(u64),
-    /// None is under way: the room holds the finished turn of its prompt, and
-    /// after it the one its agent began itself with this line, if any. What
-    /// comes after those began with no Hide there.
-    Before(Option<u64>),
+    /// None is under way: every turn up to this line of the room is over and
+    /// kept. What comes after began with no Hide there.
+    Before(u64),
 }
 
 /// What a turn takes from its thread's bot.
@@ -920,8 +922,6 @@ struct Running {
     /// Work the agent did with no turn running, which its adapter tells no
     /// end of, was logged: once per process.
     unprompted_logged: bool,
-    /// The line with which its agent last began a turn itself.
-    own_from: Option<u64>,
     /// What this session has been told of Desk's guide and the work
     /// placement, which decides how each message goes to it.
     guide: hide_desk::Guide,
@@ -1422,7 +1422,7 @@ impl SeatWorker {
             loads: false,
             windows: None,
             running: Default::default(),
-            own_ended: None,
+            over: None,
         };
         let host = match Host::start(&house, &launch, note.written(), self.sink(grant)) {
             Ok(host) => host,
@@ -1506,7 +1506,6 @@ impl SeatWorker {
                 turn: session::TurnReader::new(opened.prelude, adapter.failed_turn_mark())
                     .own_turns(adapter.own_turn_end(), opened_at),
                 unprompted_logged: false,
-                own_from: None,
                 guide: hide_desk::Guide::resumed(),
                 memory: None,
                 note,
@@ -1621,6 +1620,7 @@ impl SeatWorker {
     }
 
     fn incoming(&mut self, number: u64, incoming: Incoming) {
+        self.at = number;
         // What was said before this Hide came has no time of its own.
         let seen = (!self.taking_over()).then(crate::links::now_ms);
         match incoming {
@@ -1854,7 +1854,6 @@ impl SeatWorker {
         }
         let tag = self.tags.fetch_add(1, Ordering::SeqCst) + 1;
         running.turn.start_own(tag, number);
-        running.own_from = Some(number);
         running.since_ms = crate::links::now_ms();
         let (grant, adapter) = (running.grant, running.adapter);
         self.tell(SeatReport::OwnTurn {
@@ -1887,9 +1886,6 @@ impl SeatWorker {
         let Some(answered) = running.turn.end(tag) else {
             return;
         };
-        // Before the runtime takes the thread's mark of it away.
-        running.note.own_ended = running.own_from;
-        running.noted(self.seat);
         if let Some(text) = answered.rest {
             self.tell(SeatReport::Text { tag, text });
         }
@@ -2027,6 +2023,15 @@ impl SeatWorker {
     /// and the next queued message waits for that rather than start
     /// another process.
     fn turn_ended(&mut self, tag: u64, outcome: TurnOutcome, past_cap: Option<String>) {
+        if let Some(running) = &mut self.running {
+            running.note.over = Some(self.at);
+            // Before the runtime takes the thread's mark of the turn away. A
+            // bot that runs nothing on is at rest, and its room is read no
+            // more.
+            if !running.note.running.is_empty() {
+                running.noted(self.seat);
+            }
+        }
         match past_cap {
             Some(detail) => self.end_process_with(
                 EndCause::CapCrossed,
@@ -2048,10 +2053,27 @@ impl SeatWorker {
     /// sides, and then hears the agent from here on. Nothing goes to the
     /// agent while it reads, but the answers it waited for go after.
     fn take_over(&mut self, over: TakeOver) {
+        let TakenRoom {
+            note,
+            joined,
+            credential,
+            ..
+        } = over.taken;
+        let credential = credential.unwrap_or_else(|| DeskCredential {
+            reference: PathBuf::new(),
+            nonce: note.nonce.clone(),
+        });
         if self.given_up(over.ends) {
+            // As hided ends, the next one takes it; else its owner is gone,
+            // and so is it.
+            if !self.leaving() {
+                self.platform.revoke(&credential);
+                if let Ok(house) = self.platform.house() {
+                    let _ = Host::take_over(house.rooms, joined).end();
+                }
+            }
             return;
         }
-        let TakenRoom { note, joined, .. } = over.taken;
         let welcome = joined.welcome.clone();
         let grant = note.grant;
         let lost = |worker: &Self, got: bool, why: &str| {
@@ -2070,11 +2092,13 @@ impl SeatWorker {
             Ok(house) => house,
             Err(error) => return lost(self, true, &error),
         };
-        let host = Host::take_over(house.rooms, joined);
+        let mut host = Host::take_over(house.rooms, joined);
         let Some(session_id) = note.session.clone() else {
-            // Its session was still opening, so nothing was asked of it.
+            // Its session was still opening as its note was written last. The
+            // room says whether the prompt went all the same.
+            let got = welcome.from > welcome.turn || holds_prompt(&mut host, over.prompt);
             drop(host);
-            return lost(self, false, "no session");
+            return lost(self, got, "no session");
         };
         let work = match self.work_dir(note.made.as_deref()) {
             Ok(work) => work,
@@ -2083,24 +2107,6 @@ impl SeatWorker {
                 return lost(self, true, &error);
             }
         };
-        let credential = self
-            .platform
-            .issue_again(grant, &note.nonce, host.pid(), host.started())
-            .unwrap_or_else(|error| {
-                // Its agent works on, and its `hide` is refused as an ended
-                // seat's is.
-                crate::diagnostic!(json!({
-                    "component": "desk",
-                    "kind": "desk.identity_not_given_again",
-                    "seat": self.seat,
-                    "grant": grant,
-                    "error": error,
-                }));
-                DeskCredential {
-                    reference: PathBuf::new(),
-                    nonce: note.nonce.clone(),
-                }
-            });
         let adapter = note.adapter;
         let mark = adapter.failed_turn_mark();
         self.running = Some(Running {
@@ -2119,7 +2125,6 @@ impl SeatWorker {
             turn: session::TurnReader::new(None, mark)
                 .own_turns(adapter.own_turn_end(), welcome.from),
             unprompted_logged: false,
-            own_from: None,
             guide: hide_desk::Guide::resumed(),
             memory: None,
             record: self.follow_record(adapter, &session_id, &work, note.account.clone(), grant),
@@ -2236,9 +2241,7 @@ impl SeatWorker {
     /// turn left, goes on in its room, and one at rest is ended below with the
     /// runner.
     fn leave(&mut self) {
-        let works = |running: &Running| {
-            running.turn.running().is_some() || !running.note.running.is_empty()
-        };
+        let works = |running: &Running| running.note.works(running.turn.running().is_some());
         if self.running.as_ref().is_some_and(works) {
             self.leave_room();
         }
@@ -2307,6 +2310,25 @@ impl SeatWorker {
             turn,
             grant,
         });
+    }
+}
+
+/// Whether the room `host` holds, of which nothing was read yet, has the
+/// prompt a turn began with; one that cannot be read may.
+fn holds_prompt(host: &mut Host, prompt: Began) -> bool {
+    loop {
+        match host.old() {
+            Ok(Some(old)) => {
+                if let Message::Request { id, method, .. } = &old.message
+                    && method == session::PROMPT
+                    && prompt == Began::Prompt(number_of(id))
+                {
+                    return true;
+                }
+            }
+            Ok(None) => return false,
+            Err(_) => return true,
+        }
     }
 }
 
@@ -2431,14 +2453,10 @@ struct Before {
     tag: u64,
     prompt: Began,
     /// The turn's first line was read, or its front is gone; with no turn
-    /// under way, the finished ones' last line.
+    /// under way, what is read is past the finished ones.
     began: bool,
-    /// The turn's first line.
+    /// The line of the turn's prompt.
     line: Option<u64>,
-    /// The id of the finished turn's prompt while its answer is to come, and
-    /// whether it came.
-    passing: Option<u64>,
-    passed: bool,
     /// The front of the turn may be gone.
     gone: bool,
     /// The message given to the turn whose answer has not come.
@@ -2455,8 +2473,6 @@ impl Before {
             prompt,
             began: false,
             line: None,
-            passing: None,
-            passed: false,
             gone: false,
             steered: None,
             unknown: Vec::new(),
@@ -2485,44 +2501,14 @@ impl Before {
         });
     }
 
-    /// Passes a line of the turns that finished before: the prompt's, until
-    /// its answer, and then the one that began with line `own`, if any, until
-    /// its end.
-    fn pass(&mut self, running: &mut Running, old: hide_desk::host::Old, own: Option<u64>) {
-        let own = own.filter(|line| *line >= old.number || running.own_from.is_some());
-        if own == Some(old.number) {
-            running.turn.start_own(self.tag, old.number);
-            running.own_from = own;
-        }
-        let ends = match old.message {
-            Message::Request { id, method, .. } => {
-                if old.side == Side::Hided && method == session::PROMPT {
-                    self.passing = Some(number_of(&id));
-                }
-                None
-            }
-            Message::Response { id, .. } => {
-                self.passed |= self.passing == Some(number_of(&id));
-                None
-            }
-            Message::Notification { method, .. } if old.side == Side::Hided => {
-                running.turn.own().filter(|_| method == session::CANCEL)
-            }
-            Message::Notification { method, params } => {
-                // The calls that name work still running.
-                if method == "session/update"
-                    && let Update::Tool { id, call } = session::read_update(&params)
-                {
-                    running.remember(id, call);
-                }
-                running.turn.ends_own(&method, &params)
-            }
-        };
-        let own_over = ends.is_some_and(|tag| running.turn.end(tag).is_some());
-        self.began = self.passed && (own.is_none() || own_over);
-    }
-
     fn read(&mut self, worker: &mut SeatWorker, old: hide_desk::host::Old) {
+        worker.at = old.number;
+        if let Message::Notification { method, params } = &old.message
+            && old.side == Side::Program
+            && let Some(signed_in) = session::sign_in_status(method, params)
+        {
+            worker.signed_out.store(!signed_in, Ordering::SeqCst);
+        }
         let Some(running) = &mut worker.running else {
             return;
         };
@@ -2530,16 +2516,12 @@ impl Before {
         let tell = |worker: &SeatWorker, heard: Heard| {
             worker.tell(SeatReport::Before { grant, heard });
         };
-        if let Began::Before(own) = self.prompt
-            && !self.began
-        {
-            return self.pass(running, old, own);
+        if let Began::Before(over) = self.prompt {
+            self.began = number > over;
         }
         if self.prompt == Began::Own(number) {
             running.turn.start_own(self.tag, number);
-            running.own_from = Some(number);
             self.began = true;
-            self.line = Some(number);
         }
         match (old.side, old.message) {
             (Side::Hided, Message::Request { id, method, .. }) => {
@@ -2777,6 +2759,7 @@ pub(super) mod tests {
             open: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
             grants: Arc::new(AtomicU64::new(grant)),
             tags: Arc::clone(&runtime.lock().unwrap().desk.tags),
+            at: 0,
             ends: Arc::new(AtomicU64::new(0)),
             leaving: Arc::new(AtomicBool::new(false)),
             measuring: Arc::new(AtomicBool::new(false)),
@@ -2799,7 +2782,6 @@ pub(super) mod tests {
                 opens_at_unix_ms: None,
                 turn,
                 unprompted_logged: false,
-                own_from: None,
                 guide: hide_desk::Guide::resumed(),
                 memory: None,
                 note: RoomNote {
@@ -2815,7 +2797,7 @@ pub(super) mod tests {
                     loads: true,
                     windows: None,
                     running: Default::default(),
-                    own_ended: None,
+                    over: None,
                 },
                 record: None,
                 node: None,
@@ -3130,6 +3112,64 @@ pub(super) mod tests {
         worker.handle(closed(grant));
         assert!(worker.running.is_none());
         assert_eq!(sends(&received), Vec::<String>::new());
+    }
+
+    /// The thread of a room taken over went before its runner came to the
+    /// room: nobody holds it any more, so it ends. hided's own end leaves it
+    /// to the next.
+    #[test]
+    fn a_room_whose_thread_went_before_it_was_read_ends() {
+        struct Rooms(PathBuf);
+        impl DeskPlatform for Rooms {
+            fn issue(&self, grant: u64) -> Result<DeskCredential, String> {
+                NoCapability.issue(grant)
+            }
+            fn bind(&self, _: &DeskCredential, _: u32, _: u64) -> Result<(), String> {
+                Ok(())
+            }
+            fn issue_again(
+                &self,
+                _: u64,
+                _: &str,
+                _: u32,
+                _: u64,
+            ) -> Result<DeskCredential, String> {
+                Err("not in this test".into())
+            }
+            fn revoke(&self, _: &DeskCredential) {}
+            fn places(&self) -> DeskPlaces {
+                NoCapability.places()
+            }
+            fn house(&self) -> Result<hide_desk::host::House, String> {
+                Ok(house_of(&self.0))
+            }
+        }
+        for leaving in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, _received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+            let node = runtime.lock().unwrap().own_node();
+            let mut worker = worker_running(&runtime, AdapterId::CLAUDE, one);
+            let note = worker.running.as_ref().unwrap().note.clone();
+            worker.running = None;
+            let room = TestRoom::play("");
+            worker.platform = Arc::new(Rooms(room.state_dir.clone()));
+            worker.ends.fetch_add(1, Ordering::SeqCst);
+            worker.leaving.store(leaving, Ordering::SeqCst);
+            worker.handle(SeatOrder::TakeOver(Box::new(TakeOver {
+                tag: one,
+                prompt: Began::Prompt(1),
+                since_ms: 0,
+                taken: TakenRoom {
+                    rests: false,
+                    note,
+                    joined: room.joined(),
+                    credential: None,
+                },
+                node,
+                ends: 0,
+            })));
+            assert_eq!(room.ended(), !leaving);
+        }
     }
 
     /// hided ends before a message handed over went: its agent never got it,

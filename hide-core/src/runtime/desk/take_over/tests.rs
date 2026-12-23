@@ -79,19 +79,31 @@ impl Beside {
         runtime: &Arc<Mutex<Runtime>>,
         state: &std::path::Path,
     ) -> Self {
-        let mut held = runtime.lock().unwrap();
-        let (taken, grant) = &held.desk.taken;
-        assert_eq!(taken.len(), 1, "one room was found at work");
-        let grant = *grant;
-        ask_permission(&mut held);
-        held.desk_take_over();
-        let tags = Arc::clone(&held.desk.tags);
-        drop(held);
+        Self::start_as(runtime, state, |_| ())
+    }
+
+    /// [`Self::start`], with `meanwhile` done before a line of the room is
+    /// read.
+    fn start_as(
+        runtime: &Arc<Mutex<Runtime>>,
+        state: &std::path::Path,
+        meanwhile: impl FnOnce(&mut Runtime),
+    ) -> Self {
         let identities = Arc::default();
         let platform = Platform {
             state: state.to_owned(),
             identities: Arc::clone(&identities),
         };
+        let mut held = runtime.lock().unwrap();
+        let (taken, grant) = &held.desk.taken;
+        assert_eq!(taken.len(), 1, "one room was found at work");
+        let grant = *grant;
+        ask_permission(&mut held);
+        held.desk_identities_again(&platform);
+        held.desk_take_over();
+        meanwhile(&mut held);
+        let tags = Arc::clone(&held.desk.tags);
+        drop(held);
         let runner = Runner::start(
             0,
             Arc::new(platform),
@@ -152,7 +164,7 @@ fn note(thread: u64, grant: u64) -> RoomNote {
         loads: true,
         windows: None,
         running: Default::default(),
-        own_ended: None,
+        over: None,
     }
 }
 
@@ -253,8 +265,37 @@ impl First {
         self.runtime.desk.seats.get(seat).unwrap().approvals[0].item
     }
 
+    /// The turn ended with a build left running, and its agent began one by
+    /// itself, which said `text` so far.
+    fn wakes(&mut self, text: &str) {
+        let (tag, grant) = (self.send.tag, self.grant);
+        self.writes("Started.");
+        self.room.say(Side::Program, &ended(self.send.prompt));
+        self.report(SeatReport::TurnEnded {
+            tag,
+            outcome: TurnOutcome::Done,
+        });
+        self.report(SeatReport::OwnTurn {
+            grant,
+            tag: tag + 100,
+            adapter: AdapterId::CLAUDE,
+            line: 9,
+        });
+        self.room.say(Side::Program, &words(text));
+        let mut note = note(self.send.thread, grant);
+        let build = json!({"background": 1, "background_rows": [{"id": "bg:b1", "task": "make"}]});
+        note.running = serde_json::from_value(build).unwrap();
+        note.over = Some(8);
+        self.room.rooms().note("r1", &note.written()).unwrap();
+    }
+
     /// This Hide ends, with what it wrote on disk, and the next one starts.
     fn again(self) -> Next {
+        self.again_as(|_| ())
+    }
+
+    /// [`Self::again`], with `meanwhile` done before the next one read a line.
+    fn again_as(self, meanwhile: impl FnOnce(&mut Runtime)) -> Next {
         let Self {
             folder,
             runtime,
@@ -264,7 +305,7 @@ impl First {
             ..
         } = self;
         drop((runtime, received));
-        Next::start(folder, room, send.thread)
+        Next::start_as(folder, room, send.thread, meanwhile)
     }
 }
 
@@ -280,10 +321,19 @@ struct Next {
 
 impl Next {
     fn start(folder: Arc<tempfile::TempDir>, room: TestRoom, thread: u64) -> Self {
+        Self::start_as(folder, room, thread, |_| ())
+    }
+
+    fn start_as(
+        folder: Arc<tempfile::TempDir>,
+        room: TestRoom,
+        thread: u64,
+        meanwhile: impl FnOnce(&mut Runtime),
+    ) -> Self {
         let (runtime, received) = started(folder.path());
         let runtime = Arc::new(Mutex::new(runtime));
         let next = Self {
-            beside: Beside::start(&runtime, &folder.path().join("state")),
+            beside: Beside::start_as(&runtime, &folder.path().join("state"), meanwhile),
             folder,
             runtime,
             received,
@@ -370,6 +420,14 @@ impl Next {
             let facts = runtime.desk_thread_facts_of(self.thread);
             super::super::threads::desk_thread_state(line, &facts)
         })
+    }
+
+    /// Waits until no turn is under way.
+    fn rests(&self) {
+        self.wait("the turn to end", |runtime| {
+            let line = runtime.desk.threads.line(self.thread).unwrap();
+            line.turn.is_none()
+        });
     }
 
     /// The agent ends the turn whose prompt went under `id`.
@@ -860,6 +918,7 @@ fn a_bot_over_work_it_left_running_is_taken_over() {
         let mut note = note(first.send.thread, grant);
         let build = json!({"background": 1, "background_rows": [{"id": "bg:b1", "task": "make"}]});
         note.running = serde_json::from_value(build).unwrap();
+        note.over = Some(8);
         let mut said = vec!["Started."];
         if woke_before {
             let own = tag + 100;
@@ -877,12 +936,10 @@ fn a_bot_over_work_it_left_running_is_taken_over() {
                 tag: own,
                 outcome: TurnOutcome::Done,
             });
-            note.own_ended = Some(9);
+            note.over = Some(10);
             said.push("Half of it.");
         }
         first.room.rooms().note("r1", &note.written()).unwrap();
-        // Everything before the prompt was taken as the prompt went.
-        first.room.take(5);
         first.room.say(Side::Program, &words("It is built."));
         let next = first.again().read();
         assert_eq!(next.written(), "It is built.");
@@ -970,6 +1027,160 @@ fn an_end_ordered_during_the_takeover_ends_the_agent() {
     );
 }
 
+/// ■ on a turn its agent began by itself reaches the agent once, pressed
+/// before Hide ended or while the next one reads the room.
+#[test]
+fn a_stop_reaches_a_turn_its_agent_began_itself() {
+    for before in [true, false] {
+        let mut first = First::works("build it");
+        first.wakes("Half of it.");
+        let thread = first.send.thread;
+        let press = |runtime: &mut Runtime| {
+            runtime.desk_stop(thread, false).expect("a turn to stop");
+        };
+        if before {
+            press(&mut first.runtime);
+        }
+        let next = first.again_as(|runtime| {
+            if !before {
+                press(runtime);
+            }
+        });
+        let next = next.read();
+        assert_eq!(next.room.wait_heard(Some("session/cancel"), 1).len(), 1);
+        next.rests();
+        let stopped = ("Half of it.".to_owned(), DeskReplyState::Stopped);
+        assert_eq!(next.replies().pop(), Some(stopped), "before: {before}");
+        assert!(!next.asked_about_cut_work());
+    }
+}
+
+/// ■ was pressed on a message that never reached its agent: it goes nowhere by
+/// itself, and nothing is asked.
+#[test]
+fn a_stopped_message_its_room_never_got_goes_nowhere() {
+    let folder = state_folder();
+    let (mut runtime, received) = started(folder.path());
+    call(&mut runtime, json!({"send": {"text": "first"}})).unwrap();
+    let mut first = First::asked(folder, runtime, received);
+    let (tag, thread) = (first.send.tag, first.send.thread);
+    let next = json!({"send": {"thread": thread, "text": "second"}});
+    call(&mut first.runtime, next).unwrap();
+    first.report(SeatReport::TurnEnded {
+        tag,
+        outcome: TurnOutcome::Done,
+    });
+    assert!(sent(&first.received).is_some(), "the second message goes");
+    first.runtime.desk_stop(thread, false).unwrap();
+    let next = first.again();
+    next.rests();
+    let queued = next.with(|runtime| {
+        let line = runtime.desk.threads.line(thread).unwrap();
+        (line.queued, line.stopped)
+    });
+    assert_eq!(queued.0, 0, "{queued:?}");
+    assert!(!next.asked_about_cut_work());
+    let none = next.with(|runtime| sent(&next.received).is_none() && !runtime.desk_dispatch());
+    assert!(none, "nothing goes");
+}
+
+/// A room noted before its session opened, and never after, says nothing of
+/// the prompt but in its lines: one that is there is not sent again.
+#[test]
+fn a_prompt_is_not_sent_again_for_a_note_that_was_never_written() {
+    let first = First::works("build it");
+    let bare = RoomNote {
+        session: None,
+        ..note(first.send.thread, first.grant)
+    };
+    first.room.rooms().note("r1", &bare.written()).unwrap();
+    let next = first.again();
+    next.wait("the person to be asked", |runtime| {
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        section.asks.iter().any(|ask| ask.lost.is_some())
+    });
+    assert_eq!(next.room.heard(Some("session/prompt")).len(), 2);
+}
+
+/// Its agent woke by itself under one Hide and again with none there: each
+/// turn is told once, and what the second asks is asked.
+#[test]
+fn a_turn_begun_with_no_hide_there_is_heard_after_one_taken_over() {
+    let mut first = First::works("build it");
+    first.wakes("Half of it.");
+    let next = first.again().read();
+    assert_eq!(next.written(), "Half of it.");
+    next.room.say(Side::Program, &own_end());
+    next.rests();
+    let Next {
+        folder,
+        runtime,
+        received,
+        beside,
+        room,
+        thread,
+    } = next;
+    beside.runner.leave();
+    drop(beside);
+    drop((runtime, received));
+    assert!(!room.ended(), "its build goes on");
+    room.say(Side::Program, &words("One more thing."));
+    room.say(Side::Program, &asks(8, "touch b"));
+    let next = Next::start(folder, room, thread).read();
+    assert_eq!(next.written(), "One more thing.");
+    assert_eq!(next.state(), DeskThreadState::Asking);
+    let replies: Vec<String> = next.replies().into_iter().map(|one| one.0).collect();
+    assert_eq!(replies, ["Started.", "Half of it."]);
+}
+
+/// The process opened for the message after a turn taken over is the
+/// thread's for the messages after it too: only the one an earlier Hide
+/// started is let go for a new one.
+#[test]
+fn only_the_process_of_before_is_let_go_for_a_new_one() {
+    let First {
+        folder,
+        runtime,
+        received,
+        send,
+        grant,
+        room: _room,
+    } = First::works("build it");
+    drop((runtime, received));
+    let (mut runtime, received) = started(folder.path());
+    runtime.desk_take_over();
+    let tell = |runtime: &mut Runtime, report| {
+        runtime.desk_report(Report::Seat(0, report));
+    };
+    let mut tag = {
+        let seat = runtime.desk.seats.get(0).unwrap();
+        seat.turn.as_ref().unwrap().tag
+    };
+    let heard = Heard::All;
+    tell(&mut runtime, SeatReport::Before { grant, heard });
+    received.try_iter().for_each(drop);
+    for expected in [&["end", "send"][..], &["send"], &["send"]] {
+        let outcome = TurnOutcome::Done;
+        tell(&mut runtime, SeatReport::TurnEnded { tag, outcome });
+        let next = json!({"send": {"thread": send.thread, "text": "and now?"}});
+        call(&mut runtime, next).unwrap();
+        let orders = received.try_iter().filter_map(|order| match order {
+            Order::Seat(_, SeatOrder::End) => Some("end"),
+            Order::Seat(_, SeatOrder::Send(send)) => {
+                tag = send.tag;
+                Some("send")
+            }
+            _ => None,
+        });
+        let orders: Vec<&str> = orders.collect();
+        assert_eq!(orders, expected);
+        if expected.len() == 2 {
+            opened_in(&mut runtime, 0, AdapterId::CLAUDE);
+        }
+        tell(&mut runtime, SeatReport::Prompted { tag });
+    }
+}
+
 /// A start keeps the room whose thread has a turn under way and closes the
 /// others: a bot's that rests, and one whose thread is gone.
 #[test]
@@ -982,15 +1193,19 @@ fn a_start_closes_the_rooms_of_bots_at_rest() {
     drop((first.runtime, first.received));
     let (runtime, _received) = started(first.folder.path());
     let runtime = Arc::new(Mutex::new(runtime));
+    let identities: Arc<Mutex<Vec<String>>> = Arc::default();
     let platform = Platform {
         state,
-        identities: Arc::default(),
+        identities: Arc::clone(&identities),
     };
     runtime.lock().unwrap().install_desk(
         Arc::new(platform),
         Arc::downgrade(&runtime),
         crate::handle::ChangeNotifier::new(),
     );
+    // Before hided answers anyone.
+    let again = format!("again {} {NONCE}", first.grant);
+    assert_eq!(*identities.lock().unwrap(), [again]);
     crate::runtime::tests::wait_for("the resting rooms to end", || {
         rests.ended() && no_seat.ended()
     });

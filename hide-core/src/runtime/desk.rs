@@ -1157,6 +1157,7 @@ impl Runtime {
         };
         self.desk_bots_start(handle.clone());
         self.desk.handle = Some(handle);
+        self.desk_identities_again(platform.as_ref());
         let (taken, grant) = &self.desk.taken;
         let left = worker::Left {
             grant: *grant,
@@ -4640,7 +4641,16 @@ impl Runtime {
     /// What the worker learned, applied under the lock; then the one place
     /// that decides what goes next.
     fn desk_report(&mut self, report: Report) -> bool {
+        let seat = match &report {
+            Report::Seat(seat, _) => Some(*seat),
+            _ => None,
+        };
         let changed = self.desk_apply_report(report);
+        // Nothing goes for what a room said before, one report a line of it;
+        // its reading's end looks.
+        if seat.is_some_and(|seat| self.desk_taking_over(seat)) {
+            return changed;
+        }
         if self.desk_dispatch() {
             self.save_desk();
             self.compose_desk();
@@ -4877,6 +4887,7 @@ impl Runtime {
                     return false;
                 };
                 held.steers = steers;
+                held.reopens = false;
                 if held.opening == Some(tag) {
                     held.opening = None;
                 }

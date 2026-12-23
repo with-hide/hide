@@ -186,7 +186,7 @@ pub(super) fn start(
     runtime: Weak<Mutex<Runtime>>,
     notifier: ChangeNotifier,
     tags: Arc<AtomicU64>,
-    left: Left,
+    mut left: Left,
 ) -> std::io::Result<Handle> {
     let (orders, received) = mpsc::channel();
     let (running, ended) = mpsc::channel::<()>();
@@ -206,8 +206,9 @@ pub(super) fn start(
     };
     Resident::spawn("hide-core-desk", move || {
         let _running = &running;
-        if let Some(taken) = &left.taken {
-            worker.end_left(taken);
+        // Once: a run after a panic would end the rooms started since.
+        if let Some(taken) = left.taken.take() {
+            worker.end_left(&taken);
         }
         worker.run(&received);
     })?;

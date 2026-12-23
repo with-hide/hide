@@ -22,6 +22,7 @@ use hide_kit::panes::rooms::Rooms;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::DeskCredential;
 use super::thread_store::ThreadLine;
 use crate::model::DeskRunningWork;
 
@@ -62,14 +63,21 @@ pub(crate) struct RoomNote {
     /// The work it runs in the background, each piece named by its start.
     #[serde(default, skip_serializing_if = "DeskRunningWork::is_empty")]
     pub running: DeskRunningWork,
-    /// The line of the room with which the last turn its agent began itself
-    /// and ended had started, written before the thread's mark of it goes: a
-    /// hided that finds the bot at rest reads what came after that turn.
+    /// The line of the room the last turn that ended did with, written before
+    /// the thread's mark of it goes: a hided that finds the bot at rest over
+    /// work it runs reads what came after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub own_ended: Option<u64>,
+    pub over: Option<u64>,
 }
 
 impl RoomNote {
+    /// Whether its bot is at work, by the rule that keeps a daemon up
+    /// (`Runtime::desk_at_work`): a `turn` is under way, or its agent runs on
+    /// work a finished one left.
+    pub(crate) fn works(&self, turn: bool) -> bool {
+        turn || self.running.named()
+    }
+
     pub(crate) fn written(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()
     }
@@ -88,6 +96,9 @@ pub(crate) struct TakenRoom {
     pub rests: bool,
     pub note: RoomNote,
     pub joined: Joined,
+    /// The identity its agent acts under, given again
+    /// (`Runtime::desk_identities_again`).
+    pub credential: Option<DeskCredential>,
 }
 
 /// The rooms an earlier hided left, as a start finds them.
@@ -143,11 +154,8 @@ impl LeftRooms {
             return;
         };
         let rests = line.turn.is_none();
-        let works = match line.turn {
-            Some(turn) => turn.cut.is_none(),
-            None => note.running.named() && note.session.is_some(),
-        };
-        if !works {
+        let cut = line.turn.is_some_and(|turn| turn.cut.is_some());
+        if cut || !note.works(!rests) || rests && note.session.is_none() {
             return;
         }
         let room = record.room.clone();
@@ -170,6 +178,7 @@ impl LeftRooms {
                 rests,
                 note,
                 joined,
+                credential: None,
             };
             self.taken.insert(line.number, taken);
         }
