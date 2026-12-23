@@ -118,8 +118,8 @@ jobs:
         run: python3 scripts/ci-repeat.py units-plan --units "$FILES" --system "$OS" --repeat "$REPEAT"
       - name: Repeat the unit tests
         # `--retry=0` over the suites' one retry, so one failed run fails the
-        # job. Each file runs `REPEAT` times, and the report below proves the
-        # completed runs.
+        # job. A package's files run together, as its suite runs them, `REPEAT`
+        # times, and the report below proves the completed runs.
         timeout-minutes: 30
         env:
           PLAN: ${{ steps.list.outputs.units-plan }}
@@ -130,9 +130,10 @@ jobs:
           python3 scripts/ci-repeat.py units-lines --plan "$PLAN" > "$RUNNER_TEMP/units.txt"
           rm -f "$RUNNER_TEMP"/junit-*.xml "$RUNNER_TEMP/units-failed.txt"
           # Vitest has no `--repeat-each`: repetition is a `test()` option, not
-          # a flag, so the file runs once per iteration and each run writes its
-          # own report. `--retry=0` over any configured retry, so one failed
-          # run fails.
+          # a flag, so each iteration is one run and writes its own report. One
+          # run holds all of a package's files: a run of each file apart spent
+          # seven seconds on starting, so 54 files took 19 minutes. `--retry=0`
+          # over any configured retry, so one failed run fails.
           #
           # A failed run does not end the loop: every iteration still runs, so
           # the report below sees the whole repeat and names each failure.
@@ -140,29 +141,25 @@ jobs:
           # and it reads the iterations that exited non-zero from a file, so
           # one that wrote no failing report (killed, or failing before any
           # test) still fails the job.
-          while IFS=$'\t' read -r package file; do
-            echo "::group::$file x $REPEAT"
-            report="$RUNNER_TEMP/junit-$package-$(echo "$file" | tr '/.' '--')"
-            # The package's Vitest matches a filter from its own folder, so the
-            # file is spelled without the package's name.
-            filter="${file#"$package"/}"
+          while IFS=$'\t' read -r -a line; do
+            package="${line[0]}"
+            files=("${line[@]:1}")
             for iteration in $(seq 1 "$REPEAT"); do
-              echo "::group::$file, iteration $iteration of $REPEAT"
+              echo "::group::$package, ${#files[@]} files, iteration $iteration of $REPEAT"
               # The package's own `test` script, which builds what the tests
-              # import (the relay WebAssembly) before the file runs.
-              bash scripts/verify-web.sh "$package" test --retry=0 "$filter" \
-                --reporter=junit "--outputFile=$report.$iteration.xml" \
-                || { echo "::error title=Failed run::$file failed on iteration $iteration of $REPEAT"
-                     echo "$file iteration $iteration" >> "$RUNNER_TEMP/units-failed.txt"; }
+              # import (the relay WebAssembly) before the files run.
+              bash scripts/verify-web.sh "$package" test --retry=0 "${files[@]}" \
+                --reporter=junit "--outputFile=$RUNNER_TEMP/junit-$package.$iteration.xml" \
+                || { echo "::error title=Failed run::the $package files failed on iteration $iteration of $REPEAT"
+                     echo "$package iteration $iteration" >> "$RUNNER_TEMP/units-failed.txt"; }
               echo "::endgroup::"
             done
-            echo "::endgroup::"
           done < "$RUNNER_TEMP/units.txt"
       - name: Report completed unit runs
         id: report
         timeout-minutes: 2
         # A run that failed fails here even when the loop above went on: the
-        # reports name it, and a file that failed every iteration reports no
+        # reports name it, and a package that failed every iteration reports no
         # completed run at all.
         env:
           OS: ${{ matrix.os }}

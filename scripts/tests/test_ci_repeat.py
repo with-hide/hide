@@ -1187,10 +1187,14 @@ class Command(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (0, "1/1 3\n"))
         result, _ = self.run_script("shard-share", "--shard", "2/3", "--parts", "2", "--repeat", "10")
         self.assertEqual(result.returncode, 1)
-        units = json.dumps([{"package": "web", "files": ["web/src/a.test.ts"], "tests": 2},
+        # One line, so one run and one report an iteration, however many files
+        # changed: a report of each file apart passed the cap of 128 reports.
+        units = json.dumps([{"package": "web", "files": ["web/src/a.test.ts", "web/src/b/c.test.tsx"], "tests": 2},
                             {"package": "desktop", "files": ["desktop/src/main/env.test.ts"], "tests": 5}])
         result, _ = self.run_script("units-lines", "--plan", units)
-        self.assertEqual(result.stdout, "web\tweb/src/a.test.ts\ndesktop\tdesktop/src/main/env.test.ts\n")
+        self.assertEqual(result.stdout, "web\tsrc/a.test.ts\tsrc/b/c.test.tsx\ndesktop\tsrc/main/env.test.ts\n")
+        result, _ = self.run_script("units-lines", "--plan", json.dumps([{"package": "web", "files": ["desktop/src/main/env.test.ts"], "tests": 5}]))
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
 
     def test_every_line_the_jobs_read_ends_with_lf_even_on_a_windows_runner(self):
         # A text-mode subprocess would normalize CRLF before we could see

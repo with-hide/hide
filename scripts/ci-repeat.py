@@ -15,7 +15,7 @@ tests, a fixture at the top of the file):
   `*.test.mjs` or `*.unit.ts` of the `web`, `desktop` or `mobile` package,
   whose tests the `checks` lane runs under Vitest; every test in the file,
   run with `vitest run --retry=0` once per iteration (Vitest has no
-  `--repeat-each`). The package is the file's
+  `--repeat-each`), the changed files of one package together. The package is the file's
   top folder, and a file the package's Vitest config does not collect is not
   selected. A file runs on Linux unless its tests all declare another system
   (`describe.runIf(process.platform === "win32")`), so Linux lists none:
@@ -1366,7 +1366,7 @@ def main():
     units_parser.add_argument("--elsewhere", choices=[UNITS_ELSEWHERE],
                               help="a pull request's count: the system a file that lists no test here goes to")
     units_parser.add_argument("--repeat", help="a units leg: the repeat the count chose, or 0 to choose it from this listing")
-    units_lines = sub.add_parser("units-lines", help="one `package<TAB>file` line per file of a units plan")
+    units_lines = sub.add_parser("units-lines", help="one line per package of a units plan: the package and its files as its Vitest names them, split by tabs")
     units_lines.add_argument("--plan", required=True, help="the JSON plan")
     choose_parser = sub.add_parser("choose", help="write an explicit run decision for every repeat leg")
     choose_parser.add_argument("--event", required=True)
@@ -1510,12 +1510,11 @@ def main():
         elif args.command == "units-lines":
             lines = []
             for entry in json.loads(args.plan):
-                if entry["package"] not in UNIT_PACKAGES:
+                named = [UNIT_TEST.match(path) for path in entry["files"]]
+                if entry["package"] not in UNIT_PACKAGES or not named or any(not found or found["package"] != entry["package"] for found in named):
                     raise ValueError(f"not a units plan entry: {entry!r}")
-                for path in entry["files"]:
-                    if not UNIT_TEST.match(path) or UNIT_TEST.match(path)["package"] != entry["package"]:
-                        raise ValueError(f"not a units plan entry: {entry!r}")
-                    lines.append(f"{entry['package']}\t{path}")
+                # The package's Vitest matches a filter from its own folder.
+                lines.append("\t".join([entry["package"], *(found["file"] for found in named)]))
             write_lines(lines)
         elif args.command == "plan-lines":
             lines = []
