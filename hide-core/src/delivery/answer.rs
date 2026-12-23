@@ -239,9 +239,9 @@ pub struct SpawnRef {
 
 // Where the registration's agent is in its life, which every answer reads
 // from one decision (`coordination::life`): running, put to sleep by Hide
-// (waking, or not reopened, included), closed while Reopen closed can bring
-// it back, in its agent's background session outside its pane (no letter
-// reaches it there), or ended.
+// (waking, or not reopened, included), closed while Reopen closed or its
+// pane's Retry can bring it back, in its agent's background session outside
+// its pane (no letter reaches it there), or ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Runtime {

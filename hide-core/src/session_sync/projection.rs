@@ -114,6 +114,21 @@ pub(crate) enum NoAgent {
     /// A restore did not bring its agent back and will not, until an agent
     /// shows in the pane.
     NotResumed(NotResumed),
+    /// A restore did not bring its agent back, and the pane still holds that
+    /// agent with no shell running: Retry or the next restore resumes the same
+    /// conversation in the same pane. It ends no registration
+    /// ([`NoAgent::kept`]).
+    Kept(NotResumed),
+}
+
+impl NoAgent {
+    /// The agent the pane holds for a Retry or the next restore.
+    pub(crate) fn kept(&self) -> Option<&NotResumed> {
+        match self {
+            Self::Kept(left) => Some(left),
+            Self::Exited | Self::NotResumed(_) => None,
+        }
+    }
 }
 
 /// An agent a restore did not bring back: its pane is a shell now, because
@@ -121,7 +136,8 @@ pub(crate) enum NoAgent {
 /// (its start's deadline passed with no program shown, or its program ended
 /// before the start settled). The pane says so ([`NoAgent::NotResumed`]),
 /// and the core ends the agent's registration, so the row reads ended,
-/// never running with nothing behind it.
+/// never running with nothing behind it; or its shell ended or never started
+/// and the pane keeps the agent ([`NoAgent::Kept`]).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(Default, serde::Deserialize))]
 #[cfg_attr(test, serde(default))]
@@ -203,6 +219,14 @@ impl ProjectionState {
                 Some(NoAgent::NotResumed(left)) => Some(left.clone()),
                 _ => None,
             })
+            .collect()
+    }
+
+    /// The agents their panes keep for a Retry or the next restore.
+    pub(crate) fn kept(&self) -> Vec<NotResumed> {
+        self.panes
+            .iter()
+            .filter_map(|pane| pane.no_agent.as_ref()?.kept().cloned())
             .collect()
     }
 }
