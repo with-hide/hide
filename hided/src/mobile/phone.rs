@@ -781,14 +781,13 @@ fn spawn_detail(
     key: AgentKey,
     (form, reads): (Form, looks::Reads),
     frames: mpsc::Sender<Value>,
-    asked: DetailAsks,
-    shown: tokio::sync::watch::Sender<Option<ask::Shown>>,
-) -> tokio::task::JoinHandle<()> {
-    let DetailAsks {
+    DetailAsks {
         ask: mut asks,
         mut older,
         find: mut finds,
-    } = asked;
+    }: DetailAsks,
+    shown: tokio::sync::watch::Sender<Option<ask::Shown>>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut rows = RowsReader::default();
         let mut transcript: Option<Transcript> = None;
