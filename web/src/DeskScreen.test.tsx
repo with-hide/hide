@@ -1652,7 +1652,7 @@ describe("Hide Bot's room", () => {
       { kind: "user", id: 1, text: "1.3.1 서명 확인해 줘", at_ms: 0, mentions: [] },
       { kind: "reply", id: 2, agent: "claude", text: "세션 하나를 띄웠어요", at_ms: minute, state: "done", thought_ms: null, mentions: [], missions: [] },
       { kind: "job", id: 3, job_id: "intent-1" },
-      { kind: "letter", id: 4, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", letter_kind: "report", line: "다시 빌드해 서명했어요", letter_id: "letter-1", at_ms: 2 * minute, agent_kind: "claude", mark: null },
+      { kind: "letter", id: 4, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", letter_kind: "report", line: "**다시 빌드해 서명했어요**", letter_id: "letter-1", at_ms: 2 * minute, agent_kind: "claude", mark: null },
       // What the bot answered in the session's prompts: the choice's words, what its keys did, and lines kept before
       // 2026-12-04 by their keys' names, of which keys that only moved the highlight are no line.
       { kind: "answered", id: 7, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[down]", at_ms: 2 * minute },
@@ -1686,7 +1686,7 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-note]')?.textContent).toBe("다시 빌드해 서명했어요");
     const press = document.body.querySelector<HTMLButtonElement>('[data-desk-item="letter"] button[aria-expanded]')!;
     await act(async () => press.click());
-    expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-text]')?.textContent).toBe("다시 빌드해 서명했어요");
+    expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-text]')?.textContent, "opened, as it was written").toBe("**다시 빌드해 서명했어요**");
   });
 
   // final.html ⑥ (operator 2026-12-05): in a thread's conversation a session's name, where the bot started it, a letter
@@ -2151,6 +2151,22 @@ describe("Hide Bot's room", () => {
     expect(notice()).toContain("· Rate limit reached");
     await show(desk(), thread([{ kind: "notice", id: 1, notice: "turn_failed", agent: "claude", detail: null }]));
     expect(notice()).not.toContain("·");
+  });
+
+  it("says a turn its agent's limit cut and when it opens, with no retry that would stop there again", async () => {
+    const shown = async (limit: { opens_at_unix_ms?: number; rolling_hours?: number; said?: string }, detail: string | null) => {
+      await show(desk(), thread([{ kind: "notice", id: 1, notice: "turn_failed", agent: "codex", detail, limit: { agent: "codex", ...limit } }]));
+      const notice = document.body.querySelector<HTMLElement>("[data-desk-notice='turn_failed']")!;
+      return [notice.querySelector("span")!.textContent, notice.querySelector("[data-desk-notice-action]") !== null];
+    };
+    await render(desk(), undefined, thread([]));
+    const [words, retries] = await shown({ opens_at_unix_ms: Date.now() + 3 * 86_400_000 }, "You've hit your usage limit.");
+    expect(words).toMatch(/^Codex has no usage left · it opens /);
+    expect(retries).toBe(false);
+    expect(await shown({ rolling_hours: 24 }, "x")).toEqual(["Codex has no usage left · it comes back bit by bit over 24 hours", false]);
+    // Its own line stays where it named no time Hide could read.
+    expect(await shown({ said: "Internal error: You've hit your session limit · resets 6pm" }, "x")).toEqual(["Codex has no usage left · You've hit your session limit · resets 6pm", false]);
+    expect((await shown({ opens_at_unix_ms: Date.now() - 60_000 }, null))[1], "its time passed").toBe(true);
   });
 
   const reply = (id: number, words: string): DeskItem => ({ kind: "reply", id, agent: "claude", text: words, at_ms: 0, state: "stopped", thought_ms: null, mentions: [], missions: [] });

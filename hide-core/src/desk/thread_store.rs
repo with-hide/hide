@@ -209,6 +209,13 @@ fn asked() -> bool {
     true
 }
 
+/// A reply and the question card that asks what it asks, each by its item.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ReplyCard {
+    pub reply: u64,
+    pub card: u64,
+}
+
 /// Why a thread stopped, until `다시 시작` or its next turn (D-11).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -457,6 +464,23 @@ pub(crate) struct ThreadLine {
     pub run: Option<ThreadRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ThreadVerdict>,
+    /// The reply its bot told in the main conversation, and the card there
+    /// that asks what it asks: Hide AI's read of that reply is no question
+    /// of the thread's, before the card is answered and after. A later reply
+    /// asks for itself. An older Hide reads past it and shows both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relayed: Option<ReplyCard>,
+    /// The last reply that came with a card of the thread's own: it is no
+    /// result while that card waits, put away or not
+    /// ([`ThreadLine::reply_waits`]). An older Hide reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<ReplyCard>,
+    /// The last reply when the operator last put away a question of one of
+    /// its sessions: it returns as no result while such a one still stands,
+    /// and a later reply does (`desk_result_waits`). An older Hide reads
+    /// past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub put_away_at: Option<u64>,
     /// Hide AI's short title of the thread, its conversation's goal, renamed
     /// as a session's when its flow changes (PRD bot-thread-analysis D-05);
     /// none before its first analysis, and for a line an older Hide wrote,
@@ -478,6 +502,10 @@ pub(crate) struct ThreadLine {
     pub paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<ThreadStopped>,
+    /// The usage limit its last failed turn ran into, read through
+    /// [`ThreadLine::stopped_limit`]. An older Hide reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<crate::model::DeskLimit>,
     /// Its agent's question to the operator still waiting (`hide thread
     /// ask`, PRD Hide Bot 2 B18), the whole card, kept on the line so Needs
     /// You reads it without the body and it lasts across restarts. It is the
@@ -855,12 +883,16 @@ impl ThreadLine {
             run_read: 0,
             run: None,
             verdict: None,
+            relayed: None,
+            beside: None,
+            put_away_at: None,
             ai_title: None,
             line_since_ms: None,
             queued: 0,
             once: 0,
             paused: false,
             stopped: None,
+            limit: None,
             ask: None,
             earlier_asks: Vec::new(),
             folded: Vec::new(),
@@ -1268,8 +1300,9 @@ impl ThreadLine {
     }
 
     /// Whether its waiting messages are held until the operator acts: its
-    /// process stopped under it or its agent refused it for the sign-in
-    /// (`다시 시작` or a reply to it answers that, and for the sign-in a turn
+    /// process stopped under it, its agent's account has no usage left, so
+    /// each would only stop there in turn, or its agent refused it for the
+    /// sign-in (`다시 시작` or a reply to it answers that, and for the sign-in a turn
     /// of its agent answered in any thread, `desk_signed_in`).
     /// A stop is the old agent's: another agent chosen for the next turn
     /// (`switch`) is not held by it.
@@ -1279,6 +1312,7 @@ impl ThreadLine {
                 self.stopped,
                 Some(ThreadStopped::Process | ThreadStopped::SignIn)
             )
+            || self.stopped_limit().is_some()
     }
 
     /// The agent and profile the thread's next turn runs on: the one the
@@ -1484,10 +1518,27 @@ impl ThreadLine {
     /// thread asks until its next turn starts (D-11).
     pub(crate) fn asks(&self) -> bool {
         !self.is_conversation()
-            && self
-                .verdict
-                .as_ref()
-                .is_some_and(|verdict| verdict.question)
+            && self.verdict.as_ref().is_some_and(|verdict| {
+                let relayed = self.relayed.map(|relayed| relayed.reply);
+                verdict.question && relayed != Some(verdict.reply)
+            })
+    }
+
+    /// Whether its last reply goes with a question that still waits for the
+    /// operator, put away or not: it returns to no conversation as a result,
+    /// which would make the bot speak of what they put away.
+    pub(crate) fn reply_waits(&self) -> bool {
+        self.asks()
+            || self.beside.is_some_and(|beside| {
+                Some(beside.reply) == self.last_reply && self.waiting_ask(beside.card).is_some()
+            })
+    }
+
+    /// The usage limit it is stopped at, until its next turn starts or
+    /// another agent is chosen for it.
+    pub(crate) fn stopped_limit(&self) -> Option<crate::model::DeskLimit> {
+        let stopped = self.stopped == Some(ThreadStopped::Failed) && self.switch.is_none();
+        self.limit.clone().filter(|_| stopped)
     }
 
     /// Hide AI's one line about the reply the preview shows (D-30): only

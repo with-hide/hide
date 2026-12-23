@@ -14662,6 +14662,7 @@
                 "desk_pane_not_own",
                 "desk_ask_unsaved",
                 "desk_ask_full",
+                "desk_ask_not_waiting",
                 "desk_ask_other_device",
                 "thread_not_found"
             ],
@@ -15487,7 +15488,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:36fd27cc5c8f3269a8520f976359116ebe4cf3ea17564cc022db57c3ff18ca84",
+    "digest": "sha256:8077bf091720dc4e2dc758c6f98687cc8d7120c95d34783a73cbad572dc470b5",
     "envelopes": {
         "access": {
             "answer": "value",

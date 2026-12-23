@@ -421,6 +421,13 @@ export function retryFromPhone(thread: number, since: number): Promise<TalkMoreA
   });
 }
 
+/** `다른 에이전트로 이어 가기` on thread `thread`, stopped at its agent's limit since `since`: `agent` goes on with the message that turn was cut in, once however often it is pressed. */
+export function continueFromPhone(thread: number, since: number, agent: DeskAgentId): Promise<TalkMoreAnswer> {
+  return new Promise((settle) => {
+    if (!call(requestId(), { send: { thread, text: "", intent: `limit:${since}:${agent}`, continue_with: agent } }, { kind: "more", settle })) settle({ ok: false, code: "offline" });
+  });
+}
+
 /**
  * `3번 더` on thread `thread`'s question once its talk between bots used its count up (PRD bot-to-bot-talk 4), the
  * desktop's own `talk_more`, to a computer whose hello says `bot_talk`; taken, or why not. The core refuses

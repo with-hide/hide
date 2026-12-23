@@ -209,6 +209,7 @@ function useChecks(botId: string, conversation: number | null, last: number | nu
   const { t, i18n } = useInterfaceTranslation();
   const checks = useShellStore((s) => botThreads(s.deskThreads, botId)?.checks ?? NO_CHECKS);
   const folded = useShellStore((s) => s.desk?.lane.bot_sides?.[botId]?.checks_folded ?? false);
+  const agents = useShellStore((s) => s.desk?.agents ?? NO_AGENTS);
   const key = botBox(botId);
   const answering = useUiStore((state) => state.deskBoxes[key]?.quote?.asks ?? null);
   const sent = useUiStore((state) => state.answeredHere);
@@ -230,6 +231,10 @@ function useChecks(botId: string, conversation: number | null, last: number | nu
       if (check.thread === undefined) throw new Error(`check ${check.id} has no thread to go on`);
       return taken(await callDeskThreads({ retry: { thread: check.thread, since: check.since_unix_ms } }));
     },
+    onContinue: async (check, agent) => {
+      if (check.thread === undefined) throw new Error(`check ${check.id} has no thread to go on`);
+      return taken(await callDeskThreads({ send: { thread: check.thread, text: "", mentions: [], intent: `limit:${check.since_unix_ms}:${agent}`, continue_with: agent } }));
+    },
     onResume: (id) => actions.automation("resume", id),
     onMore: async (thread) => taken(await talkMore(thread)),
     onFold: (id, status) => {
@@ -238,7 +243,7 @@ function useChecks(botId: string, conversation: number | null, last: number | nu
     },
   };
   const tray = useChecksTray({
-    checks, conversation, folded, onToggle: () => actions.deskChecksFold(botId, !folded), answering, presses,
+    checks, conversation, folded, onToggle: () => actions.deskChecksFold(botId, !folded), answering, agents, presses,
     missionCard: (mission, thread, line) => <MissionCheckCard id={mission} thread={thread} actions={room.parts} line={line} />,
   });
   return {

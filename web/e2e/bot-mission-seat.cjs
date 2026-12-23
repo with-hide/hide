@@ -101,8 +101,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     }
     if (next?.fails) {
       turn = null;
-      return send({ id, error: { code: -32603, message: next.fails } });
+      return send({ id, error: { code: -32603, message: next.fails, ...(next.data ? { data: next.data } : {}) } });
     }
+    // A connector that hides its agent's failure: the turn ends as done with nothing in it.
+    if (next?.nothing) return end("");
     // Work that goes on until the seat is stopped.
     if (next?.goesOn) return undefined;
     // Its process ends under the turn once the spec says so, as one killed does: the connection closes with no answer.

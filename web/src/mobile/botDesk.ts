@@ -84,6 +84,7 @@ export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
     mark: row.mark,
     mark_read: row.mark_read,
     blocked: row.blocked,
+    ...(row.limit ? { limit: row.limit } : {}),
     ...(row.lead ? { lead: row.lead } : {}),
     ...(row.participants ? { participants: row.participants } : {}),
     ...(row.talk ? { talk: row.talk } : {}),
@@ -231,7 +232,7 @@ export function deskItemsOf(items: readonly PhoneItem[]): { items: DeskItem[]; j
         if (GUEST_NOTICES.has(item.notice)) return item.detail ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: item.detail }] : [];
         // The computer names the bot and the code of a message that never reached it (PRD bot-other-device 5).
         if (item.notice === "bot_refused") return [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: item.detail ?? null, ...(item.bot ? { bot: item.bot } : {}) }];
-        return PHONE_NOTICES.has(item.notice) ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: null }] : [];
+        return PHONE_NOTICES.has(item.notice) ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: null, ...(item.limit ? { limit: item.limit } : {}) }] : [];
       case "switched":
         return [{ kind: "profile", id: item.id, name: null, agent: item.agent }];
       case "topic":
