@@ -1026,10 +1026,6 @@ mod tests {
     /// (`hide-node` `a_paste_is_written_before_the_keys_typed_behind_it`);
     /// the core asks it to hold, and to write once the files are staged.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-    )]
     fn failed_attachment_holds_enter_and_success_releases_in_order_without_extra_publication() {
         let mut runtime = runtime();
         let terminals = controlled(&mut runtime);
@@ -1146,10 +1142,6 @@ mod tests {
     /// held behind it is not a send either is the node's
     /// (`a_paste_is_written_before_the_keys_typed_behind_it`).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-    )]
     fn a_pasted_attachment_is_a_draft_for_the_doorbell_even_with_an_enter_held_behind_it() {
         let mut runtime = runtime();
         let _terminals = controlled(&mut runtime);
@@ -1265,10 +1257,6 @@ mod tests {
     /// of the files and the session is first; the input typed behind it
     /// follows it there at the node.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-    )]
     fn a_drop_before_the_panes_first_session_is_written_to_that_session() {
         for files_first in [true, false] {
             let (mut runtime, terminals) = live_pane();
@@ -1312,10 +1300,6 @@ mod tests {
     /// whose terminal never attached once its staged files stop being kept,
     /// the slot is free for the next drop, and a late session gets nothing.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-    )]
     fn a_drop_whose_terminal_never_attaches_fails_at_the_commit_grace() {
         let (mut runtime, terminals) = live_pane();
         begin(&mut runtime, ID, "pane-one");
