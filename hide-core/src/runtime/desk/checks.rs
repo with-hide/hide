@@ -504,31 +504,6 @@ impl Runtime {
         let body = self.desk.threads.body(thread).ok_or("thread_not_found")?;
         let stopped = line.stopped == Some(ThreadStopped::Process);
         let items = &body.conversation.items;
-        let answered = items
-            .iter()
-            .rev()
-            .take_while(|item| !matches!(item, DeskItem::User { .. }))
-            .any(|item| {
-                matches!(
-                    item,
-                    DeskItem::Reply {
-                        state: DeskReplyState::Done,
-                        ..
-                    }
-                )
-            });
-        // Answered, the message is not what the stop cut: what waits goes on,
-        // and the results that turn was telling are told again.
-        if answered && (stopped || line.stopped == Some(ThreadStopped::Failed)) {
-            self.desk_restart(Some(thread));
-            if let Some(body) = self.desk.threads.body_mut(thread) {
-                for receipt in &mut body.conversation.results {
-                    receipt.attempted = false;
-                }
-            }
-            self.desk_changed();
-            return Ok(thread);
-        }
         // A post that went straight into a thread of its own (⌘↵) stands in
         // the main conversation and is not its to answer.
         let apart = |item: u64| {
@@ -572,6 +547,28 @@ impl Runtime {
             (None, words, line.opener.clone(), false, None)
         });
         let again = item.unwrap_or(body.head.item);
+        let mut since_it = items.iter().rev().take_while(|one| Some(one.id()) != item);
+        let answered = since_it.any(|one| {
+            matches!(
+                one,
+                DeskItem::Reply {
+                    state: DeskReplyState::Done,
+                    ..
+                }
+            )
+        });
+        // Answered, the message is not what the stop cut: what waits goes on,
+        // and the results that turn was telling are told again.
+        if answered && (stopped || line.stopped == Some(ThreadStopped::Failed)) {
+            self.desk_restart(Some(thread));
+            if let Some(body) = self.desk.threads.body_mut(thread) {
+                for receipt in &mut body.conversation.results {
+                    receipt.attempted = false;
+                }
+            }
+            self.desk_changed();
+            return Ok(thread);
+        }
         if let DeskThreadOpener::Automation { id, .. } = &author {
             self.automation_run_again(id)?;
             self.desk_changed();
