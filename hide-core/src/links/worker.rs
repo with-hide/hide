@@ -2262,7 +2262,7 @@ mod tests {
         while !ready() {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             #[allow(clippy::disallowed_methods)] // a polling helper bounded by a deadline
-            thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 

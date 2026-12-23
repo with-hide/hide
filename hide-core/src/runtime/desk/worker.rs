@@ -718,6 +718,7 @@ mod tests {
         let (orders, _) = mpsc::channel();
         let platform: Arc<dyn DeskPlatform> = Arc::new(seat::tests::NoCapability);
         let mut worker = Worker {
+            ended: false,
             platform: Arc::clone(&platform),
             reporter: Reporter::for_test(&runtime),
             orders,
