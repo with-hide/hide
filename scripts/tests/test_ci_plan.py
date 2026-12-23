@@ -92,6 +92,10 @@ class Selection(unittest.TestCase):
                 self.assertEqual(set(result["lanes"]), {"policy", "checks", "web-e2e", "desktop-e2e", "repeat"})
                 self.assertEqual(result["rust_packages"], [])
                 self.assertEqual(result["repeat"]["units"], [path])
+        # What those tests share is read where a component is, not on every system.
+        shared = plan("web/test/legacyAgentRow.ts")
+        self.assertEqual(set(shared["lanes"]), set(plan("web/src/gallery/Scene.tsx")["lanes"]))
+        self.assertEqual(shared["rust_packages"], [])
         self.assertEqual(set(plan("web/e2e/platform-program.unit.ts")["lanes"]),
                          {"policy", "checks", "web-e2e", "windows-e2e", "desktop-e2e", "windows-desktop", "windows-check", "repeat"})
 
