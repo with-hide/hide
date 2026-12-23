@@ -12,6 +12,7 @@ import path from "node:path";
 import { linkFixtureTranscripts } from "../../web/e2e/pane-fixture";
 import { bundledExecutable, linkBundle } from "../../web/e2e/bundled-app";
 import { dumpOnFailure, pageSide } from "../../web/e2e/failure-dump";
+import { failOnPolicyRefusal } from "../../web/e2e/page-policy";
 import { startFixture, type AgentFixture } from "../../web/e2e/engine-fixture";
 import { aiSettingsFile, type Daemon } from "../../web/e2e/hided-fixture";
 import { endPaneHolders } from "../../web/e2e/pane-holders.mjs";
@@ -467,6 +468,7 @@ async function start(appDir: string, env: Record<string, string>, executablePath
       await exitOf(child, CANDIDATE_EXIT_MS, "after app.close() returned");
     };
     focusReports.apps.push({ close: () => app.close(), child });
+    failOnPolicyRefusal(app.context());
     return app;
   } finally {
     owner.launching--;
