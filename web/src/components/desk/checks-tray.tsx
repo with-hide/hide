@@ -7,6 +7,7 @@
 import { ChevronRightIcon, XIcon } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { checkThread, checkWords, LOST_ANSWERS } from "../../checks";
+import { firstLine } from "../conversation/rows";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { limitStands } from "../../deskLimit";
@@ -74,7 +75,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
 }): ReactNode {
   const { t, i18n } = useInterfaceTranslation();
   const now = useMinuteClock();
-  const named = useMemo(() => checks.map((check) => ({ id: check.id, text: checkWords(check, t, i18n.language, now).line, at_unix_ms: check.since_unix_ms })), [checks, t, i18n.language, now]);
+  const named = useMemo(() => checks.map((check) => ({ id: check.id, text: firstLine(checkWords(check, t, i18n.language, now).line), at_unix_ms: check.since_unix_ms })), [checks, t, i18n.language, now]);
   const { lines, isAway, putAway, bringBack } = useAwayAsks(named, presses.onFold ?? (() => undefined));
   const [picked, setPicked] = useState<string | null>(null);
   const keyboard = useKeptKeyboard();
