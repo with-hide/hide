@@ -143,7 +143,9 @@ One the person had stopped goes nowhere.
 
 The seat's runner reads the lines of before, both sides, and tells them by the reports of a live turn, so the half reply, its steps and its cards are built by the one path that builds them.
 While it reads, the seat sends, answers and opens nothing (`Seat::taking_over`), a press or a stop is kept or refused, and the cards that waited stand with the time they came, which is the ask every notice was rung for, so none rings twice or is withdrawn.
-What the agent asked with no Hide there is asked as the reading ends.
+An agent asks before a step its own settings do not allow, and Hide answers most of those by itself; with no Hide there nobody does, so the bot goes on to the first such step and waits at it.
+The room answers none in Hide's place, since what may run is decided by the rules and the settings of the Hide that is there.
+What the agent asked meanwhile is answered or asked as the reading ends.
 Where the room let the front of a long turn go (`Welcome::from` past `Welcome::turn`), the reply says so by beginning with `…`.
 
 The thread's words keep, with the turn, only what the room does not hold and they do not say already: the message as it left the line, with what went to the agent of its screen and shortcut, its place among the turns and when it was sent; whether it was a command; the instructions its prompt was given; the letters, ends, results and mission inputs it was handed, and whether a thread whose result it was handed asks something; the files it opened, the automation drafts and changes on its reply, the bots it called; the messages that went into it; and where the thread's own items stand in its reply, with each card's request and time.

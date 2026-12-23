@@ -67,7 +67,7 @@ An update from v1.1.1 or older to this version does not move the Herdr an earlie
 ## Uninstall
 
 Quit hide and move `/Applications/hide.app` to the Trash.
-A Hide Bot at work works on without Hide until its work is done, or until it has said nothing for a day; run `~/.local/bin/hide stop --bots` before you remove the app to end it at once, on macOS and Linux (the Windows uninstaller does it).
+A Hide Bot at work works on without Hide until its work is done or it comes to a step that needs leave, which it waits at, and ends once it has said nothing for a day; run `~/.local/bin/hide stop --bots` before you remove the app to end it at once, on macOS and Linux (the Windows uninstaller does it).
 This removes the application but keeps `~/.hide` and the desktop profile, `~/Library/Application Support/hide-desktop`.
 A machine that holds a core moved to it before 1.2.0, or that is connected to another computer, keeps its login item running until you remove it with `launchctl bootout gui/$(id -u)/dev.withhide.core` and delete `~/Library/LaunchAgents/dev.withhide.core.plist` on that machine.
 Delete both directories only when you deliberately want to reset hide's saved state.
