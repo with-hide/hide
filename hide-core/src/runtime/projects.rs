@@ -1,6 +1,7 @@
 use super::worktree_command::{RemovalConsent, RemovalRefused, RemovalStart};
 use super::*;
 use crate::model::GithubReadOutcome;
+use crate::worktree_cleanup::{CleanupOutcome, DiskCleanupPhase};
 
 /// How old a good answer must be before the operator looking at its project
 /// asks for another (`read_when_looked_at`): a burst of window focuses inside
@@ -877,15 +878,15 @@ impl Runtime {
         }
         // What was removed is news for the catalog and the sizes once the run
         // has finished, not on every progress step.
-        let removed = answer.phase == "complete"
+        let removed = answer.phase == DiskCleanupPhase::Complete
             && (answer
                 .rows
                 .iter()
-                .any(|row| row.result.as_deref() == Some("removed"))
+                .any(|row| row.result == Some(CleanupOutcome::Removed))
                 || answer
                     .cell_results
                     .iter()
-                    .any(|cell| cell.outcome == "removed"));
+                    .any(|cell| cell.outcome == CleanupOutcome::Removed));
         let node = self.cleanup_node(&answer.workspace_id);
         let proved = self.keep_review_merge_proofs(node.as_deref(), &answer);
         self.cleanup = Some(answer);
@@ -978,10 +979,12 @@ impl Runtime {
 
     pub(super) fn review_cleanup(&mut self, workspace_id: &str) -> bool {
         if self.cleanup_worker.is_some()
-            || self
-                .cleanup
-                .as_ref()
-                .is_some_and(|r| matches!(r.phase.as_str(), "loading" | "removing"))
+            || self.cleanup.as_ref().is_some_and(|r| {
+                matches!(
+                    r.phase,
+                    DiskCleanupPhase::Loading | DiskCleanupPhase::Removing
+                )
+            })
         {
             return false;
         }
@@ -998,7 +1001,7 @@ impl Runtime {
             id: self.next_cleanup_id,
             workspace_id: workspace_id.to_owned(),
             repository_root: input.repository_root.clone(),
-            phase: "loading".into(),
+            phase: DiskCleanupPhase::Loading,
             ..Default::default()
         };
         self.cleanup = Some(review.clone());
@@ -1013,7 +1016,7 @@ impl Runtime {
             self.cleanup_worker = Some(review.id);
         }
         if let Err(message) = started {
-            review.phase = "failed".into();
+            review.phase = DiskCleanupPhase::Failed;
             review.usage_error = Some(message.clone());
             review.message = Some(message);
             self.cleanup = Some(review);
@@ -1031,7 +1034,10 @@ impl Runtime {
             return false;
         }
         let Some(review) = self.cleanup.clone().filter(|r| {
-            r.id == payload.id && r.phase == "review" && r.usage_error.is_none() && r.usage_ready
+            r.id == payload.id
+                && r.phase == DiskCleanupPhase::Review
+                && r.usage_error.is_none()
+                && r.usage_ready
         }) else {
             return false;
         };
@@ -1079,7 +1085,7 @@ impl Runtime {
         let Some((node, input)) = self.cleanup_input(&review.workspace_id) else {
             return false;
         };
-        self.cleanup.as_mut().unwrap().phase = "removing".into();
+        self.cleanup.as_mut().unwrap().phase = DiskCleanupPhase::Removing;
         let started = self
             .cleanup_place(node.as_deref(), &review.repository_root)
             .and_then(|place| {
@@ -1090,7 +1096,7 @@ impl Runtime {
         }
         if let Err(message) = started {
             let active = self.cleanup.as_mut().unwrap();
-            active.phase = "failed".into();
+            active.phase = DiskCleanupPhase::Failed;
             active.message = Some(message);
         }
         self.publish_cleanup(node.as_deref());

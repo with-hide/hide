@@ -2,6 +2,7 @@
 //! top-level folder, and the share by layer (source, the build caches and
 //! dependencies a tool makes again, and the rest).
 
+use schemars::JsonSchema;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -14,8 +15,9 @@ use serde::{Deserialize, Serialize};
 pub const HOME_FOLDER_CODE: &str = "home_folder";
 
 /// A layer Hide will empty.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "CacheLayer")]
 pub enum Layer {
     BuildCache,
     Dependencies,
@@ -59,7 +61,8 @@ impl FolderRefusal {
 }
 
 /// One cell of the table: what a checkout holds in one layer.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "DiskCell")]
 pub struct LayerCell {
     pub bytes: u64,
     pub folders: usize,
@@ -68,7 +71,7 @@ pub struct LayerCell {
 }
 
 /// A checkout's allocated bytes by layer.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DiskLayers {
     pub build_cache: LayerCell,
     pub dependencies: LayerCell,

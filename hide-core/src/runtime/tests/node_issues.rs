@@ -13,6 +13,7 @@ use super::device_worktrees::git;
 use super::documents::FakeDevice;
 use super::*;
 use crate::node_access::{LinkAnswer, LinkError, NodeLink};
+use crate::worktree_cleanup::{CleanupOutcome, CleanupResultCode, DiskCleanupPhase};
 use hide_node_link::protocol::Call;
 
 const NODE: &str = "macbook-node";
@@ -1956,7 +1957,7 @@ fn a_node_s_merged_worktree_is_removed_on_the_node_and_a_changed_one_is_refused(
                 let Some(review) = runtime
                     .cleanup
                     .clone()
-                    .filter(|review| record.is_none() && review.phase == "review")
+                    .filter(|review| record.is_none() && review.phase == DiskCleanupPhase::Review)
                 else {
                     return;
                 };
@@ -1980,7 +1981,7 @@ fn a_node_s_merged_worktree_is_removed_on_the_node_and_a_changed_one_is_refused(
     );
     wait_for("the review's answer", || pressed.lock().unwrap().is_some());
     let (review, shown, accepted) = pressed.lock().unwrap().take().unwrap();
-    assert_eq!(review.phase, "review", "{review:?}");
+    assert_eq!(review.phase, DiskCleanupPhase::Review, "{review:?}");
     // Named as the node's rows spell the project, the key its facts are under.
     assert_eq!(review.repository_root, repo.root);
     let eligible = |path: &str| {
@@ -2004,16 +2005,22 @@ fn a_node_s_merged_worktree_is_removed_on_the_node_and_a_changed_one_is_refused(
         runtime
             .cleanup
             .as_ref()
-            .is_some_and(|run| run.phase == "complete")
+            .is_some_and(|run| run.phase == DiskCleanupPhase::Complete)
     });
     let run = shared.lock().unwrap().cleanup.clone().unwrap();
     let result = |path: &str| {
         let row = run.rows.iter().find(|row| row.path == path).unwrap();
-        (row.result.as_deref(), row.result_code)
+        (row.result, row.result_code)
     };
-    assert_eq!(result(&repo.linked), (Some("removed"), None));
+    assert_eq!(result(&repo.linked), (Some(CleanupOutcome::Removed), None));
     assert!(!Path::new(&repo.linked).exists());
-    assert_eq!(result(&changed), (Some("skipped"), Some("dirty")));
+    assert_eq!(
+        result(&changed),
+        (
+            Some(CleanupOutcome::Skipped),
+            Some(CleanupResultCode::Dirty)
+        )
+    );
     assert!(Path::new(&changed).join("notes.txt").exists());
     assert!(
         own.calls.lock().unwrap().is_empty(),

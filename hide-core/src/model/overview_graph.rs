@@ -1,17 +1,20 @@
 //! Read-only facts for the Overview graph. No letter body or guessed model crosses this boundary.
+use schemars::JsonSchema;
 use serde::Serialize;
 
 pub const GRAPH_LETTER_LIMIT: usize = 2_000;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "OverviewGraphParty")]
 pub struct GraphParty {
     pub device_id: String,
     pub pane_id: String,
     pub session: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[schemars(rename = "OverviewGraphLetter")]
 pub struct GraphLetter {
     pub id: String,
     pub sender: GraphParty,
@@ -20,7 +23,7 @@ pub struct GraphLetter {
     pub at_unix_ms: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct GraphSession {
     pub device_id: String,
     pub pane_id: String,
@@ -31,7 +34,8 @@ pub struct GraphSession {
     pub launch_effort: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[schemars(rename = "OverviewGraphMetadata")]
 pub struct OverviewGraphSnapshot {
     pub available: bool,
     pub limit: usize,

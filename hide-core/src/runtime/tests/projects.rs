@@ -1,4 +1,5 @@
 use super::*;
+use crate::worktree_cleanup::DiskCleanupPhase;
 
 #[test]
 fn worktree_refresh_keeps_derived_checkout_purpose_with_its_agent() {
@@ -2029,11 +2030,17 @@ fn a_cleanup_confirmation_only_selects_what_the_review_allows_and_runs_once() {
     );
     runtime.cleanup = Some(review(None));
     assert!(!runtime.dispatch_json(&confirm(&["/w/blocked", "/w/busy", "/w/elsewhere"])));
-    assert_eq!(runtime.cleanup.as_ref().unwrap().phase, "review");
+    assert_eq!(
+        runtime.cleanup.as_ref().unwrap().phase,
+        DiskCleanupPhase::Review
+    );
     // No engine here, so the worker cannot start; what matters is that the
     // accepted confirmation moved the phase away from `review` at once.
     assert!(runtime.dispatch_json(&confirm(&["/w/free", "/w/free"])));
-    assert_ne!(runtime.cleanup.as_ref().unwrap().phase, "review");
+    assert_ne!(
+        runtime.cleanup.as_ref().unwrap().phase,
+        DiskCleanupPhase::Review
+    );
     assert!(
         !runtime.dispatch_json(&confirm(&["/w/free"])),
         "the same intent does not run twice"
@@ -2091,7 +2098,10 @@ fn a_cleanup_in_flight_takes_no_dismissal_and_no_second_review() {
         "cleanup_confirm",
         serde_json::json!({"id": 3, "paths": ["/w/free"]}),
     )));
-    assert_eq!(runtime.cleanup.as_ref().unwrap().phase, "review");
+    assert_eq!(
+        runtime.cleanup.as_ref().unwrap().phase,
+        DiskCleanupPhase::Review
+    );
     runtime.cleanup_worker_finished(3);
     assert!(runtime.dispatch_json(&event("cleanup_dismiss", serde_json::json!({}))));
     assert!(runtime.cleanup.is_none());

@@ -3258,7 +3258,8 @@ pub struct ProjectAsleepSnapshot {
 /// `total_bytes` is known only once every part is measured; `measuring`
 /// says the Projects tab's sweep is measuring it now and `queued` that it
 /// will (PRD overview-device-tasks B53), both drawn over the last size.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ProjectDisk")]
 pub struct ProjectDiskSnapshot {
     pub total_bytes: Option<u64>,
     pub unavailable_reason: Option<String>,
@@ -3285,7 +3286,8 @@ pub struct ProjectDiskSnapshot {
 
 /// A project's allocated bytes by layer: the sum over its checkouts, and the
 /// shared Git directory on its own.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ProjectDiskLayers")]
 pub struct ProjectDiskLayersSnapshot {
     pub build_cache: u64,
     pub dependencies: u64,
@@ -9096,7 +9098,8 @@ impl WorktreeCatalogSnapshot {
 
 /// How much disk one checkout occupies, and which of its top-level folders is
 /// the biggest share of it.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "WorktreeDisk")]
 pub struct DiskUsageSnapshot {
     pub measured_at_unix_ms: Option<u64>,
     /// The checkout this measurement describes. A card whose selection has
@@ -10189,7 +10192,7 @@ impl Snapshot {
 
 mod access;
 mod desk;
-mod overview_graph;
+pub(crate) mod overview_graph;
 pub(crate) mod overview_graph_choices;
 /// The sections of [`Snapshot`] that ride the revisioned `rest` channel of
 /// the delta wire: everything except the editor and the changes view (each
