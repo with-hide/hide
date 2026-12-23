@@ -34,6 +34,10 @@ fn native_document(
 /// route they promise. Plugin hosts exercise first/later prompt context in
 /// `every_installed_plugin_runs_its_host_contract` below.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the fixture holds the POSIX entries; windows_hook_command.rs runs the Windows ones"
+)]
 fn declared_native_context_has_installed_start_and_prompt_commands() {
     use hide_agent_adapter::{ContextRoute, usage::Support};
     let fixtures: Value =

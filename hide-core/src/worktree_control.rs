@@ -4,6 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::{Engine, EngineError, SharedEngine, Wait};
+use crate::recover::Resident;
 use serde_json::json;
 
 use crate::checkout_owner::open::{OwnedTab, create_tab_in, open_owner_tab, replace_tab};
@@ -555,6 +556,21 @@ impl From<String> for TaskFailure {
     }
 }
 
+/// A call the engine refused keeps the engine's own code, so whoever asked
+/// for the start hears why its terminal did not run (`holder_start_failed`).
+impl From<ControlFailure> for TaskFailure {
+    fn from(failure: ControlFailure) -> Self {
+        let detail = failure.message().to_owned();
+        match failure.code() {
+            Some(code) => Self {
+                code: code.to_owned(),
+                detail,
+            },
+            None => detail.into(),
+        }
+    }
+}
+
 impl From<&str> for TaskFailure {
     fn from(text: &str) -> Self {
         text.to_owned().into()
@@ -648,7 +664,7 @@ enum PurposeMirrorMessage {
 /// later token change makes a new intent.
 pub struct PurposeMirror {
     sender: SyncSender<PurposeMirrorMessage>,
-    worker: Option<thread::JoinHandle<()>>,
+    worker: Option<Resident>,
     observed: BTreeMap<(String, String, String), Option<String>>,
     issue_worktrees: BTreeSet<(String, String, String)>,
 }
@@ -662,9 +678,7 @@ impl PurposeMirror {
         node: Arc<dyn crate::node_access::NodeLink>,
     ) -> Result<Self, String> {
         let (sender, receiver) = sync_channel(Self::QUEUE_CAPACITY);
-        let worker = thread::Builder::new()
-            .name("hide-core-purpose-mirror".to_owned())
-            .spawn(move || {
+        let worker = Resident::spawn("hide-core-purpose-mirror", move || {
                 let git = NodeGit(node.as_ref());
                 while let Ok(message) = receiver.recv() {
                     let request = match message {
@@ -2019,10 +2033,7 @@ fn open_tab_and_start_agent(target: &TabTarget, request: &CheckoutTabRequest) {
                             .is_some_and(|start| start.recovery_only)),
             );
         }
-        guard.ingest_task_operation_result(
-            request.id,
-            result.map_err(|failure| TaskFailure::from(failure.message().to_owned())),
-        );
+        guard.ingest_task_operation_result(request.id, result.map_err(TaskFailure::from));
         if request
             .start
             .as_ref()
@@ -3110,6 +3121,21 @@ mod tests {
     use std::collections::VecDeque;
     use std::process::Command;
 
+    /// A start whose terminal the engine refused answers with the engine's
+    /// code and keeps its sentence for the log (with-hide/hide#3847).
+    #[test]
+    fn a_refused_start_answers_the_engines_code() {
+        let refused = crate::live::mutation_failure("layout.apply")(EngineError::Refused {
+            code: "holder_start_failed".to_owned(),
+            message: "no terminal".to_owned(),
+        });
+        let failure = TaskFailure::from(refused);
+        assert_eq!(failure.code, "holder_start_failed");
+        assert!(failure.detail.ends_with("no terminal"), "{failure:?}");
+        let other = TaskFailure::from(ControlFailure::Definite("The folder moved.".to_owned()));
+        assert_eq!(other.code, "task_operation.failed");
+    }
+
     #[test]
     fn a_tab_whose_saved_folder_is_gone_is_refused_with_that_reason() {
         let checkout = tempfile::tempdir().unwrap();
@@ -4154,6 +4180,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture works in /tmp")]
     fn created_path_mismatch_is_rolled_back() {
         let missing = "/private/tmp/hide-created-path-missing";
         let server = server(vec![
@@ -4224,6 +4251,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture works in /tmp")]
     fn created_path_alias_is_not_a_mismatch() {
         let folder = tempfile::Builder::new()
             .prefix("hide-created-path-alias-")
@@ -4711,9 +4739,7 @@ mod tests {
             ("agy", &[][..], &["--dangerously-skip-permissions"]),
             ("omp", &["--", "-fix the tests"][..], &["--auto-approve"]),
         ] {
-            // No Windows journey cell proves a launch, so there every first
-            // prompt is typed.
-            let typed = prompt.is_empty() || cfg!(windows);
+            let typed = prompt.is_empty();
             let mut replies = vec![shell_ready(), started()];
             if typed {
                 replies.extend(typed_replies(kind));

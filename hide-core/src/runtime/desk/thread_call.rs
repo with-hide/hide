@@ -219,6 +219,7 @@ impl Runtime {
             | DeskThreadCall::Gone(_)
             | DeskThreadCall::List(_)
             | DeskThreadCall::Threads(_)
+            | DeskThreadCall::Find(_)
             | DeskThreadCall::ThreadsStop(_)
             | DeskThreadCall::BotCreate(_)
             | DeskThreadCall::BotEdit(_)
@@ -286,7 +287,7 @@ impl Runtime {
             }
             // Answered by `Core::desk_thread_call`, whose caller's thread
             // reads the records a find needs.
-            DeskThreadCall::Threads(_) => Err("invalid_request".into()),
+            DeskThreadCall::Threads(_) | DeskThreadCall::Find(_) => Err("invalid_request".into()),
             DeskThreadCall::ThreadsStop(stop) => {
                 self.desk.threads.finds.stop(&stop);
                 Ok((json!({}), false, Vec::new()))
@@ -843,7 +844,7 @@ impl Runtime {
     }
 
     /// What follows a change a call made: what goes next, and the room.
-    pub(super) fn desk_changed(&mut self) {
+    pub(in crate::runtime) fn desk_changed(&mut self) {
         self.desk_dispatch();
         self.save_desk();
         self.compose_desk();
@@ -4778,6 +4779,33 @@ pub(super) mod tests {
             .wait(Duration::from_secs(10))
             .unwrap();
         (head, ids)
+    }
+
+    /// A phone steps through the hits itself: the search reads the parts a
+    /// long thread was cut into, and stands on no window's screen.
+    #[test]
+    fn a_phones_find_answers_a_threads_hits_newest_first_and_moves_no_windows_find() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"text": "Port 8080이 왜 막혀?", "start": "new"}}),
+        )
+        .unwrap();
+        sent(&received);
+        let n = hide_kit::layout::DESK_CONVERSATION_BASE;
+        let (_, ids) = save_long_thread(&mut runtime, n);
+        let found =
+            |term: &str| serde_json::to_value(runtime.desk_find_words(n, term)().unwrap()).unwrap();
+        let hits = found("PORT")["hits"].as_array().unwrap().clone();
+        assert!(hits.contains(&json!(ids[0])), "{hits:?}");
+        assert!(hits.windows(2).all(|two| two[0].as_u64() > two[1].as_u64()));
+        assert_eq!(found(" ")["hits"], json!([]));
+        assert_eq!(
+            serde_json::to_value(runtime.desk_find_words(9_999, "port")().unwrap()).unwrap(),
+            json!({"hits": [], "truncated": false, "unavailable": "unavailable"})
+        );
+        assert!(runtime.snapshot.session_thread_find.is_none());
     }
 
     #[test]

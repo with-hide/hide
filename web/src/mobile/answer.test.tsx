@@ -250,6 +250,25 @@ it("sends the operator to the terminal when the computer refuses a choice becaus
   }
 });
 
+it("takes an earlier refusal's line away once a choice is sent", async () => {
+  const { container, serve, type, submit, inputs, unmount } = await openDetail({ answer: true }, agent({ demand: "approval", status_code: "approval", changed_at_unix_ms: 100 }));
+  const line = () => container.querySelector("[data-phone-input-error]");
+  try {
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "지울게요.", truncated: false, at_ms: 1 }], before: null, running: null });
+    await type("wait");
+    await submit();
+    await serve({ type: "input_result", request_id: String(inputs()[0]!.request_id), ok: false, reason: "in_flight" });
+    expect(line()).not.toBeNull();
+    await serve({ type: "ask", device_id: "local", pane_id: "w1:p1", ask: { kind: "permission", turn: "100", since_ms: 100, command: "rm -rf build", command_truncated: false, answerable: true, choices: [{ id: "allow" }, { id: "deny" }] } });
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-ask-choice="allow"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>("[data-phone-ask-send]")!.click());
+    await serve({ type: "input_result", request_id: String(inputs()[1]!.request_id), ok: true, reason: null });
+    expect(line()).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
 it("keeps an answered permission while its call stays open under new turns, and answers the next one afresh", async () => {
   const { container, serve, inputs, unmount } = await openDetail({ answer: true }, agent({ demand: "approval", status_code: "approval", changed_at_unix_ms: 100 }));
   try {

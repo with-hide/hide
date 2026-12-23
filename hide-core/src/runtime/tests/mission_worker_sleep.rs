@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::agent_sleep::{SleepPhase, SleepRecord, WakeMode};
-use crate::agent_sleep_engine::WakeOutcome;
+use crate::agent_sleep_engine::{EndError, WakeOutcome};
 use crate::coordination::AgentRecord;
 use crate::delivery::Actor;
 use crate::delivery::ledger::{Ledger, Letter, State};
@@ -948,7 +948,7 @@ fn a_refused_mission_sleep_is_tried_again_the_next_minute() {
     let mut runtime = mission_runtime();
     set_node(&mut runtime, crate::missions::NodeStatus::Dropped);
     runtime.sleep_finished_mission_agents(unix_milliseconds());
-    runtime.ingest_agent_sleep_end(WORKER, Err("busy".into()));
+    runtime.ingest_agent_sleep_end(WORKER, Err(EndError::Busy("busy".into())));
     assert_eq!(phase(&runtime, WORKER), None);
     assert!(marks(&runtime).contains(&"agent-2".to_owned()));
     runtime.sleep_finished_mission_agents(unix_milliseconds());

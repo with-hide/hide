@@ -129,7 +129,10 @@ fn home_itself_is_asked_about_once_and_registered_only_when_confirmed() {
     assert!(!check(outside.path(), None, &home).unwrap_err().home);
 
     // A folder holding home is never a project, confirmed or not.
-    for holder in [parent.as_path(), Path::new(std::path::MAIN_SEPARATOR_STR)] {
+    // The root is this system's: Windows has one for each drive, and `\` alone
+    // names none.
+    let root = parent.ancestors().last().unwrap();
+    for holder in [parent.as_path(), root] {
         for confirmed in [None, Some(holder)] {
             assert_eq!(
                 check(holder, confirmed, &home).unwrap_err().code,

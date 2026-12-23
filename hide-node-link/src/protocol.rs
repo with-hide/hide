@@ -1743,8 +1743,8 @@ impl Call {
 /// What a `kit` request does. `apply` and `reinstall` answer a
 /// `hide_kit::KitReport`, `status` answers one without changing anything,
 /// `store` answers a `hide_kit::store::StoreReport`, `follow_store` one or
-/// `null`, `store_export` a `hide_kit::store::StoreExport`, and `remove`
-/// answers a [`KitRemoved`].
+/// `null`, `store_export` a `hide_kit::store::StoreExport`, `app`
+/// an [`AppBeside`], and `remove` answers a [`KitRemoved`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum KitAction {
@@ -1785,9 +1785,34 @@ pub enum KitAction {
     /// none of it.
     StoreExport,
     Status,
+    /// What the desktop app's installation beside this one left on the
+    /// account (`hide_kit::app_pieces`), taken off when `remove` says so,
+    /// the person having said the app is gone (`hide_kit::remove_app`);
+    /// answered with an [`AppBeside`].
+    App {
+        remove: bool,
+    },
     /// The device is being removed from Hide: Hide's parts come off, then
     /// the helper root.
     Remove,
+}
+
+/// The desktop app beside this installation, as [`KitAction::App`] found it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "app", rename_all = "snake_case")]
+pub enum AppBeside {
+    /// What it left, whether its Hide still runs here, while which nothing
+    /// is taken off, and whether its programs are still here (`present`): an
+    /// app that is only closed, which puts its hooks back when it opens.
+    Left {
+        running: bool,
+        present: bool,
+        pieces: Vec<hide_kit::AppPiece>,
+    },
+    Removed(hide_kit::RemoveReport),
+    /// This installation is the app's own, or keeps nothing of its own on
+    /// the account, so it has no other app beside it.
+    Own,
 }
 
 /// What removing the kit from a device did.

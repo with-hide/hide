@@ -270,6 +270,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows' lock keeps other handles from reading the file, so a standby names no holder"
+    )]
     fn a_second_core_for_the_same_server_stands_by_until_the_first_ends() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("herdr.sock");

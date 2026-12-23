@@ -44,6 +44,7 @@ pub(crate) use desk::labels::ThreadRead;
 pub(crate) use desk::{PeerBots, SeatGone, bot_message_passes};
 pub(crate) use input_queue::ThreadInterruptPayload;
 pub use session_thread::page_parts as thread_page_parts;
+pub use session_thread::{FoundWords, RecordHit, RecordUnread, find_in_record};
 pub(crate) use session_thread::{
     ThreadInputPayload, ThreadInputReply, ThreadReference, ThreadSwitchPayload, address_replies,
     page_sessions,
@@ -1424,7 +1425,7 @@ pub struct Runtime {
     pane_header_derivations: usize,
     state_save_pending: bool,
     state_save_active: bool,
-    state_save_worker: Option<thread::JoinHandle<()>>,
+    state_save_worker: Option<crate::recover::Resident>,
     project_settings_pending: BTreeMap<String, project_settings::Pending>,
     guardrails: guardrails::GuardrailsWork,
     /// This machine's primary language as an interface language, read once
@@ -3068,6 +3069,7 @@ impl Runtime {
         runtime.refresh_agent_scopes();
         // A sleep saved before this start is as closed as it was.
         runtime.sync_input_gate();
+        runtime.take_up_owed_notices();
         if shortcuts_imported {
             runtime.persist_ui_state();
         }
@@ -3122,7 +3124,7 @@ impl Runtime {
         }
     }
 
-    pub(crate) fn take_state_save_worker(&mut self) -> Option<thread::JoinHandle<()>> {
+    pub(crate) fn take_state_save_worker(&mut self) -> Option<crate::recover::Resident> {
         self.state_save_worker.take()
     }
 
@@ -3277,6 +3279,7 @@ impl Runtime {
             request_id: None,
             confirm: None,
             home: false,
+            pane_id: None,
         });
     }
 

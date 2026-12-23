@@ -8,6 +8,7 @@ mod human;
 pub(crate) mod ladder;
 pub mod ledger;
 pub mod mailbox;
+pub mod owed_notices;
 pub mod store;
 pub mod typed;
 pub mod watch;

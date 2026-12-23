@@ -580,7 +580,7 @@ export function keepSent(stage: string, name: string, image: Blob | string | nul
  * when it kept one, and the name Hide gave the file when its path has one, by which a picture is read back
  * (`useSentPictures`).
  */
-export type SentAttachment = { name: string; size: number | null; preview: string | null; stored: string | null };
+export type SentAttachment = { name: string; size: number | null; preview: string | null; stored: string | null; /** What a picture only the session's record holds, such as one pasted into the agent's own input, is read back by (`recordPicture`); a phone's alone, which is sent no bytes with the message. */ record?: string };
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** The staged file name hided makes: `<stage>-<name>`, the stage a UUID and, from a composer, the file's place in its send. */
@@ -598,17 +598,29 @@ export function sentAttachment(path: string, size: number | null = null): SentAt
 }
 
 /**
- * The files an operator's message attached, read from the front of its words: each a path in double quotes, as the computer types an
+ * One path in quotes at the front of `text`, as `typed_path` (`hide-shell/src/quote.rs`) writes it: a Windows path as it is in
+ * double quotes, or in single quotes with each quote PowerShell reads doubled; any other with its escapes. A record from before
+ * with-hide/hide issue 4376 holds a Windows path with each `\` doubled, which its first ones tell.
+ */
+const TYPED_PATH = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[A-Za-z]:|\/\/|\\\\)(?:[^'\u2018-\u201B]|(['\u2018-\u201B])\3)*)')(?: |$)/;
+
+function typedPath(double: string | undefined, single: string | undefined): string {
+  if (double === undefined) return single!.replace(/(['\u2018-\u201B])\1/g, "$1");
+  return /^(?:[A-Za-z]:\\|\\\\)(?!\\)/.test(double) ? double : double.replace(/\\(.)/g, "$1");
+}
+
+/**
+ * The files an operator's message attached, read from the front of its words: each a path in quotes, as the computer types an
  * attached file, then the words, with each file's path as written. A message that does not start with one is all words.
  */
 export function attachedOf(text: string): { paths: string[]; words: string } {
   const paths: string[] = [];
   let rest = text;
   for (;;) {
-    const match = /^"((?:[^"\\]|\\.)*)"(?: |$)/.exec(rest);
+    const match = TYPED_PATH.exec(rest);
     if (!match) break;
-    const path = match[1]!.replace(/\\(.)/g, "$1");
-    if (!/^(?:\/|[A-Za-z]:[\\/])/.test(path)) break;
+    const path = typedPath(match[1], match[2]);
+    if (!/^(?:\/|\\\\|[A-Za-z]:[\\/])/.test(path)) break;
     paths.push(path);
     rest = rest.slice(match[0].length);
   }
@@ -625,13 +637,14 @@ export function sentWords(text: string): { files: SentAttachment[]; words: strin
  * The files an operator's line sent: the quoted paths a composer typed before its words, then each file the record names by its
  * path with no picture in it (what a phone is sent of a picture its agent recorded beside the words, as Codex does); where it
  * names none, one `photo` for each picture the record holds that this page was not sent the bytes of (a phone is sent a
- * picture's type alone), a picture the record left out for its size drawing nothing.
+ * picture's type and, from a computer that reads it back, its name in the record), a picture the record left out for its size
+ * drawing nothing.
  */
 export function lineFiles(line: { text: string; images: readonly AcpContentBlock[] }, photo: string): { files: SentAttachment[]; words: string } {
   const typed = sentWords(line.text);
   const named = line.images.flatMap((block) => (block.type === "image" && !block.data && block.uri ? [sentAttachment(block.uri)] : []));
   const files = [...typed.files, ...named];
   // A picture the record left out for its size is no one's to draw, here or anywhere (`_meta.hide.truncated`).
-  const unsent = files.length > 0 ? [] : line.images.flatMap((block) => (block.type === "image" && !block.data && !block.uri && !block._meta?.hide?.truncated ? [{ name: photo, size: null, preview: null, stored: null }] : []));
+  const unsent = files.length > 0 ? [] : line.images.flatMap((block) => (block.type === "image" && !block.data && !block.uri && !block._meta?.hide?.truncated ? [{ name: photo, size: null, preview: null, stored: null, ...(block._meta?.hide?.picture ? { record: block._meta.hide.picture } : {}) }] : []));
   return { files: [...files, ...unsent], words: typed.words };
 }

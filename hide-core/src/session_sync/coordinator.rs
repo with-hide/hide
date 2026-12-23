@@ -14,18 +14,16 @@ pub(crate) fn spawn(
     let worker_sender = sender.clone();
     let republish = Arc::new(RepublishFlags::default());
     let worker_republish = Arc::clone(&republish);
-    let worker = thread::Builder::new()
-        .name("hide-core-session-sync".to_owned())
-        .spawn(move || {
-            run_coordinator(
-                context,
-                usage_paths,
-                receiver,
-                worker_sender,
-                worker_republish,
-            )
-        })
-        .map_err(|error| format!("session sync worker could not be started: {error}"))?;
+    let worker = Resident::spawn("hide-core-session-sync", move || {
+        run_coordinator(
+            context.clone(),
+            usage_paths.clone(),
+            &receiver,
+            worker_sender.clone(),
+            Arc::clone(&worker_republish),
+        )
+    })
+    .map_err(|error| format!("session sync worker could not be started: {error}"))?;
     Ok(SessionSyncHandle {
         sender,
         republish,
@@ -33,13 +31,18 @@ pub(crate) fn spawn(
     })
 }
 
+/// Everything it holds is read again from the engine and the runtime, so a
+/// run after a panic starts as the first one does.
 fn run_coordinator(
     context: SessionSyncContext,
     usage_paths: Option<crate::usage::UsagePaths>,
-    receiver: Receiver<CoordinatorMessage>,
+    receiver: &Receiver<CoordinatorMessage>,
     sender: Sender<CoordinatorMessage>,
     republish: Arc<RepublishFlags>,
 ) {
+    // The first read answers every wake before it; one a panic took without an
+    // answer would leave its mark set, and no later wake would send another.
+    republish.take();
     let home_path = usage_paths.as_ref().and_then(|paths| paths.home.clone());
     let mut lineage_writer = match context.ledger_machine().and_then(|machine| {
         crate::coordination::lineage::Writer::new(
@@ -149,7 +152,7 @@ fn run_coordinator(
     let code_hosts = context
         .runtime
         .upgrade()
-        .and_then(|runtime| runtime.lock().ok().map(|guard| guard.code_hosts))
+        .map(|runtime| lock(&runtime).code_hosts)
         .unwrap_or(crate::code_host::CodeHosts::STANDARD);
     let mut github_reader = context
         .login()
@@ -199,9 +202,7 @@ fn run_coordinator(
                     profiles: context
                         .runtime
                         .upgrade()
-                        .and_then(|runtime| {
-                            runtime.lock().ok().map(|runtime| runtime.ai_profiles())
-                        })
+                        .map(|runtime| lock(&runtime).ai_profiles())
                         .unwrap_or_default(),
                 })
             })
@@ -284,23 +285,23 @@ fn run_coordinator(
                 .unwrap_or(0);
             if let Some(runtime) = context.runtime.upgrade() {
                 let mut runs = crate::runtime::wait_runs::RunWork::default();
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        let changed = guard.tick_async_operations(now_unix_ms);
-                        // The runs due on this machine start on its workers,
-                        // and the runs let go of are stopped, once the lock
-                        // is let go (mission-151).
-                        if run_workers.is_some() {
-                            runs = guard.take_wait_runs(context.read_target(), now_unix_ms);
-                        }
-                        // Each machine decides its own agents' sleep: this
-                        // core's, or a node's that dials it.
-                        changed
-                            | match &context.target {
-                                // Automations run on this core's own machine
-                                // (PRD automations D-21).
-                                SessionSyncTarget::Local { .. } => {
-                                    guard.tick_agent_sleep(now_unix_ms)
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    let changed = guard.tick_async_operations(now_unix_ms);
+                    // The runs due on this machine start on its workers,
+                    // and the runs let go of are stopped, once the lock
+                    // is let go (mission-151).
+                    if run_workers.is_some() {
+                        runs = guard.take_wait_runs(context.read_target(), now_unix_ms);
+                    }
+                    // Each machine decides its own agents' sleep: this
+                    // core's, or a node's that dials it.
+                    changed
+                        | match &context.target {
+                            // Automations run on this core's own machine
+                            // (PRD automations D-21).
+                            SessionSyncTarget::Local { .. } => {
+                                guard.tick_agent_sleep(now_unix_ms)
                                         | guard.tick_desk_mission_inputs()
                                         | guard.tick_desk_results(now_unix_ms)
                                         | guard.tick_automations(now_unix_ms)
@@ -312,13 +313,11 @@ fn run_coordinator(
                                         // Every machine's waits are this
                                         // core's (PRD core-wait D-10).
                                         | guard.tick_waits(now_unix_ms)
-                                }
-                                SessionSyncTarget::Remote { target_id, .. } => {
-                                    guard.tick_node_agent_sleep(target_id, now_unix_ms)
-                                }
                             }
-                    }
-                    Err(_) => false,
+                            SessionSyncTarget::Remote { target_id, .. } => {
+                                guard.tick_node_agent_sleep(target_id, now_unix_ms)
+                            }
+                        }
                 };
                 drop(runtime);
                 if let Some(workers) = run_workers.as_mut() {
@@ -357,7 +356,11 @@ fn run_coordinator(
         // machine nobody has a window open on too (PRD device-connect-iroh
         // D-72). Its Git watch still rests then (`window_reads`).
         let read_worktrees = connected && !defer_background_reads;
-        let probe = provider_probe_reads(connected, window_attached, defer_background_reads);
+        let probe = provider_probe_reads(
+            connected,
+            window_attached || catalog_read_asked(&context),
+            defer_background_reads,
+        );
         let read_usage = connected
             && !defer_background_reads
             && (run_background_reads || reads_usage_headless(&context));
@@ -493,13 +496,13 @@ fn run_coordinator(
             }
         }
 
-        if let Some(for_window) = probe
+        if let Some(wanted) = probe
             && let Some(reader) = ai_reader.as_mut()
         {
             let Some((request, queued_settings, standing_moved)) = read_ai_request(&context) else {
                 return;
             };
-            let request = if for_window {
+            let request = if wanted {
                 request
             } else {
                 crate::ai::AiRequest::default()
@@ -534,10 +537,10 @@ fn run_coordinator(
                     return;
                 }
             }
-            // With no window the answer is not published: `hide agent
-            // catalog` keeps the lists the last window read.
+            // With nobody reading the answer is not published: `hide agent
+            // catalog` keeps the lists last read.
             if let Some(background_ai) = reader.read_if_due(request)
-                && for_window
+                && wanted
                 && !publish_background_ai(&context, background_ai)
             {
                 return;
@@ -709,22 +712,20 @@ fn publish_session(
         let Some(runtime) = context.runtime.upgrade() else {
             return false;
         };
-        let hook_tokens = match runtime.lock() {
-            Ok(mut guard) => {
-                if !guard.remote_coordinator_is_current(target_id, &context.engine) {
-                    return false;
-                }
-                guard.device_session_pass(
-                    target_id,
-                    context.engine.as_ref(),
-                    &mut payload,
-                    overlay.as_ref(),
-                    healing,
-                    session.published_state().not_carried.as_deref(),
-                    crate::links::now_ms(),
-                )
+        let hook_tokens = {
+            let mut guard = lock(&runtime);
+            if !guard.remote_coordinator_is_current(target_id, &context.engine) {
+                return false;
             }
-            Err(_) => return false,
+            guard.device_session_pass(
+                target_id,
+                context.engine.as_ref(),
+                &mut payload,
+                overlay.as_ref(),
+                healing,
+                session.published_state().not_carried.as_deref(),
+                crate::links::now_ms(),
+            )
         };
         drop(runtime);
         let projection = session.published_state().project_remote(target_id, payload);
@@ -753,14 +754,12 @@ fn publish_session(
         let Some(runtime) = context.runtime.upgrade() else {
             return false;
         };
-        let changed = match runtime.lock() {
-            Ok(mut guard) => {
-                if !guard.remote_coordinator_is_current(target_id, &context.engine) {
-                    return false;
-                }
-                guard.ingest_remote_session(target_id, fetched)
+        let changed = {
+            let mut guard = lock(&runtime);
+            if !guard.remote_coordinator_is_current(target_id, &context.engine) {
+                return false;
             }
-            Err(_) => return false,
+            guard.ingest_remote_session(target_id, fetched)
         };
         drop(runtime);
         if changed {
@@ -780,32 +779,30 @@ fn publish_session(
         created_tab_clamps,
         runtime_paths,
         accepted_tabs,
-    ) = match runtime.lock() {
-        Ok(mut guard) => {
-            guard.begin_catalog_coordinator();
-            (
-                guard.node().clone(),
-                guard.snapshot().ui_state.workspace_registrations.clone(),
-                guard.worktree_catalog(),
-                guard.unconfirmed_created_purpose_values(),
-                guard.created_tab_clamps(),
-                guard.catalog_paths(),
-                guard
-                    .snapshot()
-                    .navigator
-                    .workspaces
-                    .iter()
-                    .flat_map(|workspace| &workspace.checkouts)
-                    .flat_map(|checkout| {
-                        checkout
-                            .tabs
-                            .iter()
-                            .filter_map(|tab| Some((tab.id.clone()?, checkout.path.clone())))
-                    })
-                    .collect::<HashMap<_, _>>(),
-            )
-        }
-        Err(_) => return false,
+    ) = {
+        let mut guard = lock(&runtime);
+        guard.begin_catalog_coordinator();
+        (
+            guard.node().clone(),
+            guard.snapshot().ui_state.workspace_registrations.clone(),
+            guard.worktree_catalog(),
+            guard.unconfirmed_created_purpose_values(),
+            guard.created_tab_clamps(),
+            guard.catalog_paths(),
+            guard
+                .snapshot()
+                .navigator
+                .workspaces
+                .iter()
+                .flat_map(|workspace| &workspace.checkouts)
+                .flat_map(|checkout| {
+                    checkout
+                        .tabs
+                        .iter()
+                        .filter_map(|tab| Some((tab.id.clone()?, checkout.path.clone())))
+                })
+                .collect::<HashMap<_, _>>(),
+        )
     };
     drop(runtime);
 
@@ -940,16 +937,14 @@ fn publish_session(
         SessionSyncTarget::Local { socket_path } => socket_path.to_str(),
         SessionSyncTarget::Remote { .. } => None,
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => {
-            let device = guard.node().to_string();
-            guard.take_heal(&device, context.engine.as_ref(), crate::links::now_ms());
-            guard.note_healing(&device, healing, crate::links::now_ms());
-            // The ingest observes this payload for delivery and lays the
-            // turns its observations wait on, with this pass's overlay.
-            guard.ingest_observed_session(payload, Some(precomputed), host_scope, overlay)
-        }
-        Err(_) => return false,
+    let changed = {
+        let mut guard = lock(&runtime);
+        let device = guard.node().to_string();
+        guard.take_heal(&device, context.engine.as_ref(), crate::links::now_ms());
+        guard.note_healing(&device, healing, crate::links::now_ms());
+        // The ingest observes this payload for delivery and lays the
+        // turns its observations wait on, with this pass's overlay.
+        guard.ingest_observed_session(payload, Some(precomputed), host_scope, overlay)
     };
     drop(runtime);
     if changed {
@@ -992,7 +987,7 @@ fn start_label_worker(
 ) -> Option<LabelWorker> {
     let (services, language) = {
         let runtime = context.runtime.upgrade()?;
-        let guard = runtime.lock().ok()?;
+        let guard = lock(&runtime);
         (guard.label_services()?, guard.output_language())
     };
     let wake_sender = sender.clone();
@@ -1043,13 +1038,12 @@ fn exchange_pull_requests(context: &SessionSyncContext, worker: &mut LabelWorker
     }
     let sighted = worker.take_sighted();
     let now = (!sighted.is_empty()).then(|| (Instant::now(), unix_now_ms()));
-    let times = context.runtime.upgrade().and_then(|runtime| {
-        runtime.lock().ok().map(|mut guard| {
-            if let Some(now) = now {
-                guard.read_sighted_pull_requests(&sighted, now);
-            }
-            guard.pull_request_times()
-        })
+    let times = context.runtime.upgrade().map(|runtime| {
+        let mut guard = lock(&runtime);
+        if let Some(now) = now {
+            guard.read_sighted_pull_requests(&sighted, now);
+        }
+        guard.pull_request_times()
     });
     times.is_some_and(|times| worker.set_pull_request_times(times))
 }
@@ -1067,9 +1061,8 @@ fn hand_memory_receipts(context: &SessionSyncContext, worker: &mut LabelWorker) 
         SessionSyncTarget::Local { .. } => None,
         SessionSyncTarget::Remote { target_id, .. } => Some(target_id.as_str()),
     };
-    if let Some(runtime) = context.runtime.upgrade()
-        && let Ok(mut guard) = runtime.lock()
-    {
+    if let Some(runtime) = context.runtime.upgrade() {
+        let mut guard = lock(&runtime);
         let device = device.map_or_else(|| guard.node().as_str().to_owned(), str::to_owned);
         guard.take_memory_handoff(&device, handoff);
     }
@@ -1096,15 +1089,14 @@ fn take_label_switch(context: &SessionSyncContext, worker: &mut LabelWorker) -> 
         SessionSyncTarget::Remote { target_id, .. } => Some(target_id.as_str()),
     };
     let edit = worker.account_launches_edit();
-    let taken = context.runtime.upgrade().and_then(|runtime| {
-        runtime.lock().ok().map(|guard| {
-            (
-                guard.agent_summary(),
-                guard.labels_paused(),
-                guard.output_language(),
-                guard.account_launches(device, edit),
-            )
-        })
+    let taken = context.runtime.upgrade().map(|runtime| {
+        let guard = lock(&runtime);
+        (
+            guard.agent_summary(),
+            guard.labels_paused(),
+            guard.output_language(),
+            guard.account_launches(device, edit),
+        )
     });
     taken.is_some_and(|(on, paused, language, launches)| {
         if let Some(launches) = launches {
@@ -1128,9 +1120,7 @@ fn exchange_threads(context: &SessionSyncContext, worker: &mut LabelWorker) {
     let Some(runtime) = context.runtime.upgrade() else {
         return;
     };
-    let Ok(mut guard) = runtime.lock() else {
-        return;
-    };
+    let mut guard = lock(&runtime);
     let moved = !labels.is_empty() && guard.desk_thread_labels(labels);
     let news = guard.take_thread_news();
     drop(guard);
@@ -1153,12 +1143,7 @@ fn take_session_rereads(context: &SessionSyncContext, worker: &mut LabelWorker) 
     let panes = context
         .runtime
         .upgrade()
-        .and_then(|runtime| {
-            runtime
-                .lock()
-                .ok()
-                .map(|mut guard| guard.take_session_rereads())
-        })
+        .map(|runtime| lock(&runtime).take_session_rereads())
         .unwrap_or_default();
     !panes.is_empty() && worker.read_again(&panes)
 }
@@ -1214,9 +1199,7 @@ fn begin_read_connection(context: &SessionSyncContext, snapshot_started_at: Inst
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let Ok(mut guard) = runtime.lock() else {
-        return false;
-    };
+    let mut guard = lock(&runtime);
     guard.begin_read_connection(context.read_target());
     guard.release_join_barriers(context.read_target(), snapshot_started_at);
     let changed =
@@ -1263,7 +1246,7 @@ fn lineage_inputs(
     BTreeMap<String, String>,
 )> {
     let runtime = context.runtime.upgrade()?;
-    let guard = runtime.lock().ok()?;
+    let guard = lock(&runtime);
     let ledger = guard.delivery_state().ok()?;
     Some((ledger, guard.wanted_server_marks(context.read_target())))
 }
@@ -1274,9 +1257,7 @@ fn begin_delivery_pane_read(context: &SessionSyncContext) -> bool {
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let Ok(mut guard) = runtime.lock() else {
-        return false;
-    };
+    let mut guard = lock(&runtime);
     let device = match &context.target {
         SessionSyncTarget::Local { .. } => guard.node().to_string(),
         SessionSyncTarget::Remote { target_id, .. } => {
@@ -1294,8 +1275,9 @@ fn publish_failure(context: &SessionSyncContext, error: SessionFetchError) -> bo
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => match &context.target {
+    let changed = {
+        let mut guard = lock(&runtime);
+        match &context.target {
             SessionSyncTarget::Local { .. } => guard.ingest_session_with_catalog(Err(error), None),
             SessionSyncTarget::Remote { target_id, .. } => {
                 if !guard.remote_coordinator_is_current(target_id, &context.engine) {
@@ -1303,8 +1285,7 @@ fn publish_failure(context: &SessionSyncContext, error: SessionFetchError) -> bo
                 }
                 guard.ingest_remote_session(target_id, Err(error))
             }
-        },
-        Err(_) => return false,
+        }
     };
     drop(runtime);
     if changed {
@@ -1320,10 +1301,7 @@ fn publish_usage(
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => guard.ingest_usage(usage),
-        Err(_) => return false,
-    };
+    let changed = lock(&runtime).ingest_usage(usage);
     drop(runtime);
     if changed {
         context.notifier.notify();
@@ -1333,7 +1311,7 @@ fn publish_usage(
 
 fn read_usage_activity(context: &SessionSyncContext) -> Option<crate::usage::UsageActivity> {
     let runtime = context.runtime.upgrade()?;
-    runtime.lock().ok().map(|guard| guard.usage_activity())
+    Some(lock(&runtime).usage_activity())
 }
 
 /// Whether the usage read runs with no window attached
@@ -1342,12 +1320,7 @@ fn reads_usage_headless(context: &SessionSyncContext) -> bool {
     context
         .runtime
         .upgrade()
-        .and_then(|runtime| {
-            runtime
-                .lock()
-                .ok()
-                .map(|guard| guard.reads_usage_headless())
-        })
+        .map(|runtime| lock(&runtime).reads_usage_headless())
         .unwrap_or(false)
 }
 
@@ -1370,11 +1343,12 @@ fn window_reads(
 
 /// What the provider probe is asked on a wake: `None` leaves it as it is,
 /// on a wake that defers the reads; `Some(true)` the runtime's request,
-/// while a window reads for a connected engine; `Some(false)` nothing, which
+/// while a window reads for a connected engine, or `hide agent catalog` waits
+/// for one read; `Some(false)` nothing, which
 /// ends its routers and item backends on its worker, so their app-servers
 /// end with the window rather than at their idle exit (engineering 14).
-fn provider_probe_reads(connected: bool, window_attached: bool, deferred: bool) -> Option<bool> {
-    if !(connected && window_attached) {
+fn provider_probe_reads(connected: bool, reader: bool, deferred: bool) -> Option<bool> {
+    if !(connected && reader) {
         Some(false)
     } else if deferred {
         None
@@ -1383,11 +1357,21 @@ fn provider_probe_reads(connected: bool, window_attached: bool, deferred: bool) 
     }
 }
 
+/// Whether `hide agent catalog` waits for one read of the model lists: it is
+/// answered with no window attached too, as on a computer other computers
+/// open (with-hide/hide#3846).
+fn catalog_read_asked(context: &SessionSyncContext) -> bool {
+    context
+        .runtime
+        .upgrade()
+        .is_some_and(|runtime| lock(&runtime).ai_catalog_read_pending())
+}
+
 fn read_ui_attached(context: &SessionSyncContext) -> bool {
     context
         .runtime
         .upgrade()
-        .and_then(|runtime| runtime.lock().ok().map(|guard| guard.ui_attached()))
+        .map(|runtime| lock(&runtime).ui_attached())
         .unwrap_or(true)
 }
 
@@ -1397,7 +1381,7 @@ fn read_worktrees_request(
     context: &SessionSyncContext,
 ) -> Option<crate::worktrees::WorktreeRequest> {
     let runtime = context.runtime.upgrade()?;
-    let request = runtime.lock().ok()?.worktrees_request();
+    let request = lock(&runtime).worktrees_request();
     drop(runtime);
     Some(request)
 }
@@ -1409,7 +1393,7 @@ fn read_github_request(
     window_attached: bool,
 ) -> Option<Option<crate::code_host::read::GithubRequest>> {
     let runtime = context.runtime.upgrade()?;
-    let mut guard = runtime.lock().ok()?;
+    let mut guard = lock(&runtime);
     let now = Instant::now();
     let target = context.read_target();
     if !window_attached {
@@ -1435,7 +1419,7 @@ fn read_github_poll_request(
 ) -> Option<crate::code_host::WatchRequest> {
     let runtime = context.runtime.upgrade()?;
     let request = {
-        let mut guard = runtime.lock().ok()?;
+        let mut guard = lock(&runtime);
         guard.github_poll_request(host)
     };
     drop(runtime);
@@ -1452,9 +1436,7 @@ fn ingest_github_poll(
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let Ok(mut guard) = runtime.lock() else {
-        return false;
-    };
+    let mut guard = lock(&runtime);
     guard.note_polled_changes(poll.changed);
     guard.note_host_resting(host, poll.resting_until);
     let held = guard.note_poll_held(poll.held);
@@ -1469,9 +1451,9 @@ fn ingest_github_poll(
 fn read_disk_request(context: &SessionSyncContext) -> Option<crate::disk::DiskRequest> {
     let runtime = context.runtime.upgrade()?;
     let request = match &context.target {
-        SessionSyncTarget::Local { .. } => runtime.lock().ok()?.disk_request(),
+        SessionSyncTarget::Local { .. } => lock(&runtime).disk_request(),
         SessionSyncTarget::Remote { target_id, .. } => {
-            runtime.lock().ok()?.device_disk_request(target_id)
+            lock(&runtime).device_disk_request(target_id)
         }
     };
     drop(runtime);
@@ -1480,7 +1462,7 @@ fn read_disk_request(context: &SessionSyncContext) -> Option<crate::disk::DiskRe
 
 fn read_sweep_request(context: &SessionSyncContext) -> Option<crate::disk::DiskRequest> {
     let runtime = context.runtime.upgrade()?;
-    let request = runtime.lock().ok()?.disk_sweep_request(sweep_node(context));
+    let request = lock(&runtime).disk_sweep_request(sweep_node(context));
     drop(runtime);
     Some(request)
 }
@@ -1501,10 +1483,7 @@ fn publish_swept_disk(
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => guard.ingest_swept_disk(sweep_node(context), disk, whole),
-        Err(_) => return false,
-    };
+    let changed = lock(&runtime).ingest_swept_disk(sweep_node(context), disk, whole);
     drop(runtime);
     if changed {
         context.notifier.notify();
@@ -1522,7 +1501,7 @@ fn read_ai_request(
 ) -> Option<(crate::ai::AiRequest, Option<hide_ai::AiSettings>, bool)> {
     let runtime = context.runtime.upgrade()?;
     let read = {
-        let mut guard = runtime.lock().ok()?;
+        let mut guard = lock(&runtime);
         let standing_moved = guard.refresh_ai_standing();
         (
             guard.ai_request(),
@@ -1560,10 +1539,7 @@ fn publish_ai_settings(context: &SessionSyncContext, home: &std::path::Path) {
     let Some(runtime) = context.runtime.upgrade() else {
         return;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => guard.ingest_ai_settings(settings, reason),
-        Err(_) => return,
-    };
+    let changed = lock(&runtime).ingest_ai_settings(settings, reason);
     drop(runtime);
     if changed {
         context.notifier.notify();
@@ -1582,10 +1558,7 @@ fn save_ai_settings(
         let Some(runtime) = context.runtime.upgrade() else {
             return false;
         };
-        let changed = match runtime.lock() {
-            Ok(mut guard) => guard.ingest_ai_settings(settings.clone(), None),
-            Err(_) => return false,
-        };
+        let changed = lock(&runtime).ingest_ai_settings(settings.clone(), None);
         drop(runtime);
         if changed {
             context.notifier.notify();
@@ -1611,10 +1584,7 @@ fn report_ai_settings_failure(context: &SessionSyncContext, message: String) -> 
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => guard.report_ai_settings_failure(message),
-        Err(_) => return false,
-    };
+    let changed = lock(&runtime).report_ai_settings_failure(message);
     drop(runtime);
     if changed {
         context.notifier.notify();
@@ -1629,7 +1599,7 @@ fn publish_worktrees(
     answer: crate::worktrees::WorktreeAnswer,
 ) -> Option<bool> {
     let runtime = context.runtime.upgrade()?;
-    let mut guard = runtime.lock().ok()?;
+    let mut guard = lock(&runtime);
     let current = answer.observations_current && guard.worktrees_request() == answer.request;
     let changed = guard.ingest_worktrees_answer(answer.catalog, answer.removals, current);
     drop(guard);
@@ -1648,8 +1618,9 @@ fn publish_github(
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => match &context.target {
+    let changed = {
+        let mut guard = lock(&runtime);
+        match &context.target {
             SessionSyncTarget::Local { .. } if !window_attached => {
                 guard.ingest_github_part(answer.snapshot, &answer.request)
             }
@@ -1660,8 +1631,7 @@ fn publish_github(
             SessionSyncTarget::Remote { target_id, .. } => {
                 guard.ingest_device_github(target_id, &answer.request, answer.snapshot)
             }
-        },
-        Err(_) => return false,
+        }
     };
     drop(runtime);
     if changed {
@@ -1677,14 +1647,14 @@ fn publish_disk_usage(
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => match &context.target {
+    let changed = {
+        let mut guard = lock(&runtime);
+        match &context.target {
             SessionSyncTarget::Local { .. } => guard.ingest_disk_usage(disk),
             SessionSyncTarget::Remote { target_id, .. } => {
                 guard.ingest_device_disk_usage(target_id, disk)
             }
-        },
-        Err(_) => return false,
+        }
     };
     drop(runtime);
     if changed {
@@ -1700,10 +1670,7 @@ fn publish_background_ai(
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => guard.ingest_background_ai(background_ai),
-        Err(_) => return false,
-    };
+    let changed = lock(&runtime).ingest_background_ai(background_ai);
     drop(runtime);
     if changed {
         context.notifier.notify();
@@ -1724,13 +1691,8 @@ fn publish_device_agents(
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    match runtime.lock() {
-        Ok(mut guard) => {
-            guard.ingest_device_hook_diagnosis(target_id, diagnosis);
-            true
-        }
-        Err(_) => false,
-    }
+    lock(&runtime).ingest_device_hook_diagnosis(target_id, diagnosis);
+    true
 }
 
 fn publish_ports(
@@ -1740,12 +1702,11 @@ fn publish_ports(
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let changed = match (runtime.lock(), &context.target) {
-        (Ok(mut guard), SessionSyncTarget::Local { .. }) => guard.ingest_listening_ports(ports),
-        (Ok(mut guard), SessionSyncTarget::Remote { target_id, .. }) => {
-            guard.ingest_device_listening_ports(target_id, ports)
+    let changed = match &context.target {
+        SessionSyncTarget::Local { .. } => lock(&runtime).ingest_listening_ports(ports),
+        SessionSyncTarget::Remote { target_id, .. } => {
+            lock(&runtime).ingest_device_listening_ports(target_id, ports)
         }
-        (Err(_), _) => return false,
     };
     drop(runtime);
     if changed {
@@ -1763,9 +1724,7 @@ fn publish_wait_runs(context: &SessionSyncContext, ended: crate::wait_runner::En
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let Ok(mut guard) = runtime.lock() else {
-        return false;
-    };
+    let mut guard = lock(&runtime);
     let now = crate::runtime::unix_milliseconds();
     for (token, answer) in ended.stops {
         guard.ingest_wait_run_stop(token, answer, now);
@@ -1789,9 +1748,7 @@ fn publish_memory_pressure(
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
-    let Ok(mut guard) = runtime.lock() else {
-        return false;
-    };
+    let mut guard = lock(&runtime);
     let moved = guard.ingest_memory_pressure(context.read_target(), reading);
     drop(guard);
     drop(runtime);
@@ -1977,6 +1934,7 @@ mod worktree_observer_tests {
         CoreOptions, ProjectWorktreesSnapshot, WorktreeCatalogSnapshot, WorktreeSnapshot,
     };
     use crate::worktrees::WorktreeAnswer;
+    use std::sync::PoisonError;
     use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
     struct ObserverFixture {
@@ -2128,6 +2086,43 @@ mod worktree_observer_tests {
         fn expect_silence(&self) {
             assert_eq!(self.observations.try_recv(), Err(TryRecvError::Empty));
         }
+    }
+
+    /// The fixture's pane is gone from the session the engine answers after the
+    /// panic, so the core lets go of it only once that read is made and kept.
+    #[test]
+    fn a_session_read_that_panics_is_made_again_and_the_core_follows_it() {
+        use crate::engine::fake::{self, FakeEngine, reply, unanswered};
+        let fixture = ObserverFixture::new();
+        let selected = || {
+            let runtime = fixture
+                .runtime
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            runtime.snapshot().terminal.pane_id.clone()
+        };
+        assert_eq!(selected().as_deref(), Some("w1:p1"));
+        let mut planted = true;
+        let engine = FakeEngine::start(move |method, _| match method {
+            "session" if std::mem::take(&mut planted) => panic!("planted"),
+            "session" => reply(fake::session(json!({}))),
+            _ => unanswered("no other session work"),
+        });
+        let context = SessionSyncContext {
+            engine: engine.engine(),
+            ..fixture.context.clone()
+        };
+        let coordinator = spawn(context, None).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while selected().is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "the session was never read again: {:?}",
+                engine.methods()
+            );
+            std::thread::yield_now();
+        }
+        drop(coordinator);
     }
 
     #[test]
@@ -2282,12 +2277,13 @@ mod window_reads_tests {
         }
     }
 
-    /// Engineering 14: the provider probe is asked for nothing once no
-    /// window reads, the last renderer gone or the engine link lost, even
-    /// on a wake that defers the other reads, so its app-servers end with
-    /// the window; a deferring wake with a window leaves it as it is.
+    /// Engineering 14: the provider probe is asked for nothing once nobody
+    /// reads, the last renderer gone with no catalog waiting or the engine
+    /// link lost, even on a wake that defers the other reads, so its
+    /// app-servers end with the reader; a deferring wake with a reader
+    /// leaves it as it is.
     #[test]
-    fn the_provider_probe_is_asked_for_nothing_without_a_window_or_an_engine() {
+    fn the_provider_probe_is_asked_for_nothing_without_a_reader_or_an_engine() {
         assert_eq!(provider_probe_reads(true, true, false), Some(true));
         assert_eq!(provider_probe_reads(true, true, true), None);
         assert_eq!(provider_probe_reads(true, false, false), Some(false));
@@ -2503,6 +2499,10 @@ mod catalog_path_tests {
     use crate::node::test_node;
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_pending_answer_builds_from_the_paths_that_place_every_registration() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("fixture");

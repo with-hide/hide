@@ -31,7 +31,13 @@ const READ_TIMEOUT_MS = 30_000;
  * Reads a sent picture back by the name Hide kept it under, from `device`'s folder of sent files (this machine's when null), up to
  * `cap` bytes: its bytes and the file's whole size. A refusal names why (`not_found`, `too_large`, ...), as the daemon answers it.
  */
-export type SentPictureReader = (name: string, device: string | null, cap: number) => Promise<{ bytes: Uint8Array; total: number }>;
+export type SentPictureReader = (name: string, device: string | null, cap: number) => Promise<{ bytes: Uint8Array; total: number; /** The type its bytes say, where its name says none. */ mime?: string }>;
+
+const RECORD = "record/";
+/** What reads back a picture only a session's record holds (`SentAttachment.record`), beside the names of sent files, which hold no `/`. */
+export const recordName = (name: string): string | null => (name.startsWith(RECORD) ? name.slice(RECORD.length) : null);
+/** The name a file with no thumbnail here is read back by; null for one that is no picture or that nothing names. */
+const readName = (file: SentAttachment): string | null => (file.preview ? null : file.stored ? (pictureType(file.stored) ? file.stored : null) : file.record ? `${RECORD}${file.record}` : null);
 
 /** The pages' own reader: the `file_bytes` read with `sent` on the shell's socket. */
 export const shellSentPictures: SentPictureReader = requestSentFileBytes;
@@ -108,7 +114,7 @@ function makeRoom(count: number, bytes: number, later: boolean): boolean {
   return fits();
 }
 
-type Job = { key: string; name: string; device: string | null; type: string; reading: Read; later: boolean; read: SentPictureReader };
+type Job = { key: string; name: string; device: string | null; reading: Read; later: boolean; read: SentPictureReader };
 /**
  * One read at a time: a hided client holds two device reads and a view four, and a newer read ends an older one. A
  * `later` read (a Hide Bot row's) waits behind every other, so a conversation's pictures come first.
@@ -120,15 +126,14 @@ let active: string | null = null;
 
 /** Asks for one sent picture, once per machine and name, again after a failure that may pass, and never past the bound. */
 function readBack(name: string, device: string | null, later: boolean, read: SentPictureReader): void {
-  const type = pictureType(name);
   const key = keyOf(device, name);
   const known = reads.get(key);
   if (known?.state === "reading" && !later) promote(key);
-  if (!type || (known && (known.state !== "waiting" || Date.now() < known.until))) return;
+  if (known && (known.state !== "waiting" || Date.now() < known.until)) return;
   if (!known && !makeRoom(1, 0, later)) return;
   const reading: Read = { state: "reading", tries: known?.state === "waiting" ? known.tries : 0 };
   reads.set(key, reading);
-  queue({ key, name, device, type, reading, later, read });
+  queue({ key, name, device, reading, later, read });
   next();
 }
 
@@ -170,7 +175,10 @@ function next(): void {
   const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), READ_TIMEOUT_MS); });
   void Promise.race([job.read(job.name, job.device, MAX_PICTURE_BYTES), late])
     .then(
-      ({ bytes, total }) => settle(job, total > bytes.byteLength || bytes.byteLength === 0 ? { state: "gone" } : { state: "drawn", url: blobUrl(bytes, job.type), bytes: bytes.byteLength }),
+      ({ bytes, total, mime }) => {
+        const type = mime ?? pictureType(job.name);
+        settle(job, !type || total > bytes.byteLength || bytes.byteLength === 0 ? { state: "gone" } : { state: "drawn", url: blobUrl(bytes, type), bytes: bytes.byteLength });
+      },
       (error: unknown) => settle(job, failed(job, error instanceof Error ? error.message : "")),
     )
     .finally(() => {
@@ -228,7 +236,7 @@ export function useSentPictures(files: readonly SentAttachment[], device: string
   const reader = useContext(SentPictureReaderContext);
   useEffect(() => {
     if (!read || !reader) return;
-    const wanted = files.flatMap((file) => (!file.preview && file.stored && pictureType(file.stored) ? [file.stored] : []));
+    const wanted = files.flatMap((file) => readName(file) ?? []);
     const releases = wanted.map((name) => hold(keyOf(device, name), later));
     for (const name of wanted) readBack(name, device, later, reader);
     return () => { for (const release of releases) release(); };
@@ -236,7 +244,8 @@ export function useSentPictures(files: readonly SentAttachment[], device: string
   return useMemo(() => {
     void seen;
     return files.map((file) => {
-      const read = !file.preview && file.stored ? reads.get(keyOf(device, file.stored)) : undefined;
+      const name = readName(file);
+      const read = name ? reads.get(keyOf(device, name)) : undefined;
       return read?.state === "drawn" ? { ...file, preview: read.url } : file;
     });
   }, [files, device, seen]);

@@ -70,8 +70,12 @@ fn origin(outer: &Path) -> PathBuf {
     bare
 }
 
+fn file_url(path: &Path) -> String {
+    hide_platform::path::to_file_url(&hide_platform::path::to_wire(path).unwrap(), "")
+}
+
 fn source(bare: &Path) -> CloneSource {
-    CloneSource::parse(&format!("file://{}", bare.display())).unwrap()
+    CloneSource::parse(&file_url(bare)).unwrap()
 }
 
 /// Names under `parent`, sorted, so a leftover folder shows too.
@@ -201,8 +205,7 @@ fn a_missing_repository_fails_in_plain_words_and_leaves_nothing() {
     let home = hide_platform::fs::identity::canonical(outer.path()).unwrap();
     let parent = home.join("projects");
     fs::create_dir_all(&parent).unwrap();
-    let source =
-        CloneSource::parse(&format!("file://{}/absent.git", outer.path().display())).unwrap();
+    let source = CloneSource::parse(&file_url(&outer.path().join("absent.git"))).unwrap();
     let result = clone_repository(&source, &parent, &home, STALL_LIMIT, &|| false, &mut |_| {});
     assert_eq!(result, Err(CloneFailure::NotFound), "{result:?}");
     assert!(

@@ -17,7 +17,7 @@
 
 import { BytesUnsent } from "../fileBytes";
 import type { StillSource } from "../pageStills";
-import { sentPicture, type SentPictureReader } from "../sentPictures";
+import { recordName, sentPicture, type SentPictureReader } from "../sentPictures";
 import { addChunk, assemblyPicture, beginAssembly, finishAssembly, resultContent, type Assembly, type LookContent } from "./lookContent";
 import type { PhoneMessage, ServerFrame } from "./protocol";
 import { lookOn, usePhone } from "./store";
@@ -39,8 +39,8 @@ type Picture = { bytes: Uint8Array; mime: string };
 type Settle =
   | { wants: "picture"; resolve: (picture: Picture) => void; reject: (error: Error) => void }
   | { wants: "content"; resolve: (content: LookContent) => void; reject: (error: Error) => void };
-/** What a `still_open` names: a kept picture or a sent one, by its name alone. */
-type Named = { still: string } | { sent: string };
+/** What a `still_open` names: a kept picture, a sent one, or one the open conversation's record holds, by its name alone. */
+type Named = { still: string } | { sent: string } | { picture: string };
 /** A picture or a sent file asked for: `name` is what it is known by in line, one asker each. */
 type Asked = { name: string; named: Named; settle: Settle };
 type Reading = Asked & { requestId: string; assembly: Assembly | null };
@@ -61,9 +61,10 @@ export function readPhoneStill(still: string): Promise<Blob> {
   return new Promise<Picture>((resolve, reject) => readNamed(`still\n${still}`, { still }, { wants: "picture", resolve, reject })).then(({ bytes, mime }) => new Blob([bytes as BlobPart], { type: mime }));
 }
 
-/** Reads the picture the operator sent that the computer's Hide kept as `name`; rejects as `readPhoneStill` does. */
+/** Reads the picture the operator sent that the computer's Hide kept as `name`, or that the open conversation's record holds (`recordName`); rejects as `readPhoneStill` does. */
 export function readPhoneSent(name: string): Promise<Picture> {
-  return new Promise((resolve, reject) => readNamed(`sent\n${name}`, { sent: name }, { wants: "picture", resolve, reject }));
+  const record = recordName(name);
+  return new Promise((resolve, reject) => readNamed(`sent\n${name}`, record === null ? { sent: name } : { picture: record }, { wants: "picture", resolve, reject }));
 }
 
 /**
@@ -234,7 +235,7 @@ export const phoneStillSource: StillSource = { read: readPhoneStill, useLive: us
  */
 export const phoneSentPictures: SentPictureReader = (name, device) =>
   (device === null ? readPhoneSent(name) : Promise.reject(new Error("not_found"))).then(
-    ({ bytes }) => ({ bytes, total: bytes.byteLength }),
+    ({ bytes, mime }) => ({ bytes, total: bytes.byteLength, mime }),
     (error: unknown) => {
       throw error instanceof BytesUnsent ? error : new Error("not_found");
     },

@@ -29,7 +29,8 @@ async function hostMobile(host: { origin: string; token: string }): Promise<{ qr
   return { qr: () => last?.qr, close: () => ws.terminate() };
 }
 
-test("another computer's screen shows its QR, and the code ends when it leaves the page", async () => {
+// @platform: another computer's screen is a sandboxed view the app draws in its own window, from a page and a socket that come over the peer link.
+test("another computer's screen shows its QR, and the code ends when it leaves the page", { tag: "@platform" }, async () => {
   const relay: LoopbackRelay = await startLoopbackRelay();
   const host = onLoopback(isolate({}, "phones-host"), "phones-host");
   host.env.HIDE_RELAY_URL = relay.url;

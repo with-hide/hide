@@ -9650,6 +9650,12 @@ pub struct BackgroundAiProviderSnapshot {
     /// name (with-hide/hide#3823).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_runs: BTreeMap<String, String>,
+    /// The listed model the agent runs with when a start names none, as its
+    /// CLI resolves the account's settings on the row's machine; `None`
+    /// where the CLI does not say or runs one it does not list. Only
+    /// `hide agent catalog` reads it, so no frame carries it.
+    #[serde(skip)]
+    pub cli_default_model: Option<String>,
     /// The list came from documented aliases rather than an account query,
     /// as an older peer may report, so the shell labels it (B36).
     pub models_fixed: bool,
@@ -9688,6 +9694,10 @@ pub struct BackgroundAiProfileModels {
     pub model_labels: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_runs: BTreeMap<String, String>,
+    /// [`BackgroundAiProviderSnapshot::cli_default_model`] in the profile's
+    /// own account.
+    #[serde(skip)]
+    pub cli_default_model: Option<String>,
     pub models_fixed: bool,
     pub models_unavailable_reason: Option<String>,
     /// The profile's sign-in as its agent's row says it
@@ -9994,6 +10004,11 @@ pub struct LastErrorSnapshot {
     /// device's home itself, which the shell asks about in its own words.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub home: bool,
+    /// The pane a terminal's failure is about, as its row names it, so a
+    /// phone tells keys typed there that did not arrive only on that pane's
+    /// screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
 }
 
 impl Snapshot {

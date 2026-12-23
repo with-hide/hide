@@ -48,6 +48,7 @@ use serde_json::{Value, json};
 
 use super::seat::SeatOrder;
 use crate::node_access::NodeLink;
+use crate::recover::Resident;
 
 /// How long one page of a read may take; a read takes at most
 /// [`MAX_PAGES`] of them.
@@ -481,9 +482,10 @@ impl Follow {
     ) -> std::io::Result<Self> {
         let shared = Shared::default();
         let thread = Arc::clone(&shared);
-        std::thread::Builder::new()
-            .name("hide-core-desk-record".into())
-            .spawn(move || follow(record, &thread, &orders, grant, every))?;
+        let mut record = record;
+        Resident::spawn("hide-core-desk-record", move || {
+            follow(&mut record, &thread, &orders, grant, every);
+        })?;
         Ok(Self { shared })
     }
 
@@ -508,7 +510,7 @@ impl Drop for Follow {
 /// again every `every` through the node the last ask named, forward from
 /// where the last read ended, until nothing runs or the seat lets it go.
 fn follow(
-    mut record: Record,
+    record: &mut Record,
     shared: &Shared,
     orders: &Sender<SeatOrder>,
     grant: u64,

@@ -34,6 +34,13 @@ pub enum DeviceCommand {
     Retry {
         device_id: String,
     },
+    /// What a desktop app that once ran on the machine left on its account,
+    /// its `hide` command and hook entries, taken off with `remove`. `None`
+    /// is the machine that runs Hide.
+    Leftover {
+        device_id: Option<String>,
+        remove: bool,
+    },
     /// The name the device is shown under from now on: its rail tile, its
     /// tabs and its row.
     Rename {
@@ -57,6 +64,7 @@ impl DeviceCommand {
                 ssh_alias, name, ..
             } => valid_value(ssh_alias) && name.as_deref().is_none_or(valid_value),
             Self::Remove { device_id } | Self::Retry { device_id } => valid_value(device_id),
+            Self::Leftover { device_id, .. } => device_id.as_deref().is_none_or(valid_value),
             Self::Rename { device_id, name } => {
                 valid_value(device_id) && device_name(name).is_some()
             }
@@ -134,6 +142,18 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "device_paired" => {
             "A paired machine is renamed by its pairing: run hide device list and name it by the id or name shown there"
+        }
+        "device_app_running" => {
+            "Hide's app still runs on that machine: quit it and run hide stop there, then run the command again"
+        }
+        "device_app_own" => {
+            "The Hide that runs there is that app's own; there is no other app to take off"
+        }
+        "device_keeps_its_own" => {
+            "That machine runs its own Hide: run hide device leftover show in a terminal there"
+        }
+        "machine_unavailable" => {
+            "Run hide device retry <device> --wait, then run the command again"
         }
         "device_files_open" => {
             "Ask the operator to close the device's file tabs, or to remove it in Settings > Devices, which stores their drafts first"

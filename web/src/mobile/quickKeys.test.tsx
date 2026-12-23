@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// The keys over the terminal's reply (with-hide/hide issue 3978): the two rows of a computer whose hello says `terminal_keys`, the five
-// keys of one before it, and keys tapped faster than the computer answers.
+// The keys over the terminal's reply (with-hide/hide issue 3978): the rows of a computer whose hello says `terminal_keys`, the five
+// keys of one before it, keys held for the next one and the choice of keys on one that says `terminal_chords`, and keys tapped faster
+// than the computer answers.
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
@@ -39,7 +40,7 @@ const listing = (working = false): ServerFrame => ({ type: "agents", groups: [{ 
 let end: (() => Promise<void>) | null = null;
 
 /** A phone connected to a computer that says `terminal_keys` or does not, on the terminal of the first of its two agents. */
-async function onTerminal(terminalKeys: boolean, hello: { answer?: boolean; queue?: boolean } = {}) {
+async function onTerminal(terminalKeys: boolean, hello: { answer?: boolean; queue?: boolean; terminal_chords?: boolean } = {}) {
   await freshPage();
   FakeSocket.instances = [];
   const { App } = await import("./App");
@@ -275,4 +276,153 @@ it("never sends a ■ that waited to another pane or after its detail closed, an
   expect(pressed().slice(2)).toEqual(["w1:p1 down"]);
   await serve(listing(true));
   expect(stop().getAttribute("aria-pressed")).toBeNull();
+});
+
+// The desktop's input-lost notice on the phone: a pane can refuse a key after the computer took it.
+it("says under the reply that keys typed here were lost, in the desktop's words, until the next key goes", async () => {
+  const { container, serve, tap, answer, pressed } = await onTerminal(true);
+  const said = () => container.querySelector("[data-phone-input-error]")?.textContent ?? null;
+  const lost = (pane: string, kind: string) => serve({ type: "input_lost", device_id: "local", pane_id: pane, kind });
+  await tap("tab", "down");
+  await lost("w1:p1", "terminal.input_unconfirmed");
+  expect(said()).toBe("The connection ended before anything came back after your last keys, so they may not have arrived. Check the terminal before typing them again.");
+  // The key behind it was tapped over a screen the lost one never changed, and the lost one's own answer takes no line away.
+  await answer();
+  expect(pressed()).toEqual(["w1:p1 tab"]);
+  expect(said()).toContain("may not have arrived");
+  await tap("down");
+  expect(said()).toBeNull();
+  await answer();
+  await lost("w1:p2", "terminal.input_discarded");
+  expect(said()).toBeNull();
+  await lost("w1:p1", "terminal.input_discarded");
+  expect(said()).toBe("Queued input could not be delivered. Type it again once the terminal is ready.");
+  await lost("w1:p1", "terminal.input_overflow");
+  expect(said()).toContain("more than the terminal can take at once");
+});
+
+const CHORDS = { answer: true, terminal_chords: true };
+/** Puts `text` in the field the keyboard is up for, as the phone's keyboard does. */
+const write = (container: HTMLElement, text: string) => act(async () => {
+  const field = document.activeElement as HTMLTextAreaElement;
+  expect(container.contains(field)).toBe(true);
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
+it("holds Ctrl, Alt and ⇧ for the next key alone, tapped or typed, and types nothing into the reply", async () => {
+  const { container, key, tap, answer, pressed, names } = await onTerminal(true, CHORDS);
+  const reply = () => container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  const field = () => document.activeElement as HTMLTextAreaElement;
+  expect(names()).toEqual(["Ctrl", "Alt", ...ARROWS, ...ROW]);
+  await tap("ctrl");
+  expect([key("ctrl").getAttribute("aria-pressed"), field().placeholder]).toEqual(["true", "Character to press with Ctrl"]);
+  await write(container, "r");
+  await answer();
+  expect([reply().value, key("ctrl").getAttribute("aria-pressed"), field() === reply()]).toEqual(["", "false", true]);
+  await tap("ctrl", "alt", "left");
+  await answer();
+  // Pressed again it is let go, and a key with no such chord sends nothing.
+  await tap("alt", "alt", "tab");
+  await answer();
+  await tap("ctrl");
+  await write(container, "1");
+  expect([field().value, reply().value]).toEqual(["", ""]);
+  await tap("ctrl");
+  await write(container, "1");
+  expect(reply().value).toBe("1");
+  expect(pressed()).toEqual(["w1:p1 ctrl+r", "w1:p1 ctrl+alt+left", "w1:p1 tab"]);
+});
+
+// A Korean keyboard joins a letter to the syllable before the cursor, so "아" and ㅊ are "앛" with nothing added.
+it("sends a held key's Korean letter and leaves the words written in the reply as they were", async () => {
+  const { container, tap, answer, pressed } = await onTerminal(true, CHORDS);
+  const reply = container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  const joined = (letter: string, over: Record<string, string>) => { const { value } = document.activeElement as HTMLTextAreaElement; return write(container, over[value] ?? value + letter); };
+  reply.focus();
+  await write(container, "아");
+  await tap("ctrl");
+  await joined("ㅊ", { 아: "앛" });
+  await answer();
+  expect([pressed(), reply.value, document.activeElement === reply]).toEqual([["w1:p1 ctrl_c"], "아", true]);
+  // The letter that went is no part of the next one.
+  await joined("ㅏ", { ㅊ: "차" });
+  expect(reply.value).toBe("아ㅏ");
+});
+
+it("sends nothing for several characters that come at once with a key held, and keeps it held", async () => {
+  const { container, key, tap, pressed } = await onTerminal(true, CHORDS);
+  await tap("ctrl");
+  // Pasted, dictated or a suggested word: its last letter would be Ctrl-D, which ends a shell.
+  await write(container, "hello world");
+  expect([pressed(), key("ctrl").getAttribute("aria-pressed")]).toEqual([[], "true"]);
+  await write(container, "r");
+  expect(pressed()).toEqual(["w1:p1 ctrl+r"]);
+});
+
+it("shows a screen reader one field at a time, the held key's while one is held", async () => {
+  const { container, tap } = await onTerminal(true, CHORDS);
+  const reply = container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  const shown = () => [reply.hasAttribute("inert"), container.querySelector("[data-phone-held-key]")!.getAttribute("aria-hidden")];
+  await tap("ctrl");
+  expect(shown()).toEqual([true, "false"]);
+  await tap("ctrl");
+  expect(shown()).toEqual([false, "true"]);
+});
+
+it("leaves the field a held key is typed in once the reply is switched off, so nothing is typed unseen", async () => {
+  const { container, serve, tap, pressed } = await onTerminal(true, CHORDS);
+  const reply = container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  await tap("ctrl");
+  await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null });
+  expect([reply.disabled, document.activeElement, pressed()]).toEqual([true, document.body, []]);
+});
+
+it("keeps a modifier held when its key cannot go yet, and lets it go when another agent's terminal opens", async () => {
+  const { container, key, tap, open, serve, connection, pressed } = await onTerminal(true, CHORDS);
+  const held = () => key("ctrl").getAttribute("aria-pressed");
+  await tap("ctrl");
+  await act(async () => { connection.sendReply("go on"); });
+  await write(container, "r");
+  expect([pressed(), held()]).toEqual([["w1:p1 undefined"], "true"]);
+  await serve({ type: "input_result", request_id: String(FakeSocket.instances.at(-1)!.sent.findLast((message) => message.type === "input")!.request_id), ok: true, reason: null });
+  // The reply that was taken moves no cursor, on the next frame either: the held key's character would go into the words.
+  await act(async () => { await new Promise(requestAnimationFrame); });
+  await write(container, "r");
+  expect([pressed().slice(1), held()]).toEqual([["w1:p1 ctrl+r"], "false"]);
+  await tap("ctrl");
+  await open("w1:p2");
+  expect(held()).toBe("false");
+});
+
+it("chooses the keys and their order from a held key, makes one of its own, and keeps them for the next load", async () => {
+  const phone = await onTerminal(true, CHORDS);
+  const sheet = (selector: string) => document.body.querySelector<HTMLButtonElement>(`[data-phone-key-chooser] ${selector}`)!;
+  const click = (selector: string) => act(async () => sheet(selector).click());
+  await act(async () => phone.key("ctrl_c").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+  expect(sheet('[data-phone-chosen-key="ctrl_c"]').getAttribute("aria-pressed")).toBe("true");
+  await click('[data-phone-key-move="forward"]');
+  await click('[data-phone-key-remove]');
+  await click('[data-phone-offered-key="pageup"]');
+  await act(async () => {
+    const field = sheet("[data-phone-make-key]") as unknown as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "ㄱ");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(sheet("[data-phone-make-add]").textContent).toBe("Add Ctrl-R");
+  await click("[data-phone-make-add]");
+  const chosen = ["Ctrl", "Alt", ...ARROWS, "Escape", "Tab", "Shift+Tab", "Arrow keys", "Enter", "Page Up", "Ctrl+R"];
+  expect(phone.names()).toEqual(chosen);
+  expect(phone.pressed()).toEqual([]);
+  await end!();
+  const next = await onTerminal(true, CHORDS);
+  expect(next.names()).toEqual(chosen);
+  await next.tap("ctrl+r");
+  expect(next.pressed()).toEqual(["w1:p1 ctrl+r"]);
+  await end!();
+  // A computer that takes no chords is drawn the keys it takes, and holding one opens nothing.
+  const older = await onTerminal(true);
+  expect(older.names()).toEqual([...ARROWS, "Escape", "Tab", "Shift+Tab", "Arrow keys", "Enter"]);
+  await act(async () => older.key("tab").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+  expect(document.body.querySelector("[data-phone-key-chooser]")).toBeNull();
 });
