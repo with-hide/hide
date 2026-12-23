@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-09-13
-- Code: `hide-core/src/runtime.rs`, `hide-core/src/handle.rs`, `hide-core/src/engine/contract.rs`, `hide-core/src/session_sync/`
+- Code: `hide-core/src/runtime.rs`, `hide-core/src/schema.rs`, `hide-core/src/handle.rs`, `hide-core/src/engine/contract.rs`, `hide-core/src/session_sync/`
 
 ## Decision
 
@@ -68,6 +68,16 @@ The background fetch (PRD git-freshness) is the core's too: `runtime/fetch.rs` d
 The Explorer tree (`web/src/ExplorerTree.tsx`) derives file and ancestor-folder decorations from that snapshot in memory; it never starts Git from a row, scroll, hover, or paint.
 Pane output never enters the runtime; it goes from the pane's node to the screen (see The terminal path).
 Everything the shell renders comes from that one snapshot pull.
-The shell decodes it strictly: one string value it does not know fails the whole decode, the bridge keeps its last good frame, and every later notification repeats the failure until the two sides agree, so an unknown value is a stalled shell, not a blank field.
-The string enums the core serializes into the snapshot are therefore pinned in `contracts/snapshot-wire-enums.json`; `model.rs` tests that each variant emits the listed value and `SnapshotWireEnumTests` that each listed value decodes, so a variant added on one side fails a suite before it can reach a running shell (a `PullRequestTitle` origin once shipped as `pull_request_title` against a shell that read `pr_title`).
+The web shell checks no value of it: `ws.ts` parses a frame and calls it a `Snapshot`, so a word or a field the two sides disagree on is a blank or wrong place on the screen and no error (a `PullRequestTitle` origin once shipped as `pull_request_title` against a shell that read `pr_title`).
+What holds the two sides together is therefore the shell's compiler, and only where its types come from the core's.
+
+**The screen's types are generated from the Rust types that are serialized**, one part of the snapshot at a time; [contracts/README.md](../../contracts/README.md#snapshot-types) says which parts are, how one is moved and the commands.
+The core writes `contracts/snapshot-types.schema.json` from its own types (`hide-core/src/schema.rs`), and `web/scripts/gen-types.mjs`, which already made the WebSocket frames' types, writes `web/src/generated/snapshot.ts` from it; nobody edits either file, and `web/src/snapshot.ts` exports the generated names, so nothing that imports them moves.
+Two tests hold the chain, each in a lane that already has what it needs: hide-core's own (a Rust type that changed without the contract fails) and `web/scripts/gen-types.test.mjs` (a contract that changed without the types fails).
+
+- schemars 1.x writes the schema, because the screen branches on `null` against a field that is not there and only its serialize contract says which one a field is.
+  schemars 0.8 describes what reading would accept, so every `Option` came out as both; about 670 of the model's are always written and about 380 fields can be left out, and the CLI contract carried a hand list of the second kind.
+- ts-rs was tried on the same types and not taken: it writes TypeScript with no contract between, but calls a field left out by `skip_serializing_if` always there unless it also has `serde(default)`, which most of the model's, written and never read back, do not.
+- A part still written by hand keeps its string enums in `contracts/snapshot-wire-enums.json`, which `wire_enum_tests` in `model.rs` holds to the variants; a part that is generated needs neither.
+
 The bridge publishes `bridgeError` only on change and names the coding path in it, because a repeated failure republished every notification rebuilt every view observing the bridge at the notification rate.

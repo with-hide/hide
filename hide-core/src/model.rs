@@ -10535,9 +10535,9 @@ mod pull_request_state_tests {
 
 #[cfg(test)]
 mod wire_enum_tests {
-    //! The shell decodes these strings strictly, so the values the core emits
-    //! are a contract, pinned in `contracts/snapshot-wire-enums.json` and
-    //! decoded by the shell's `SnapshotWireEnumTests`. Each list below is
+    //! The string enums of the parts of the snapshot whose screen types are
+    //! still written by hand, pinned in `contracts/snapshot-wire-enums.json`
+    //! (`contracts/README.md`, Snapshot wire enums). Each list below is
     //! matched exhaustively: a new variant fails to compile here until it is
     //! listed, and then fails this test until it is in the contract file.
     use super::*;
