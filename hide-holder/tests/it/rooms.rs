@@ -383,9 +383,9 @@ fn a_hided_killed_while_the_bot_talks_leaves_the_next_every_line_once_and_in_ord
     let taken_in = || -> Vec<(u64, String)> {
         let text = std::fs::read_to_string(&took).unwrap_or_default();
         text.split_inclusive('\n')
-            .filter(|line| line.ends_with('\n'))
+            .filter_map(|line| line.strip_suffix('\n'))
             .map(|line| {
-                let (number, said) = line.trim_end().split_once(' ').unwrap();
+                let (number, said) = line.split_once(' ').unwrap();
                 (number.parse().unwrap(), said.to_owned())
             })
             .collect()
