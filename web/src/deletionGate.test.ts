@@ -24,8 +24,8 @@ describe("the Delete worktree confirmation words the core's deletion gate", () =
   });
 
   it("reads a code this build does not know as its group's general line", () => {
-    expect(warningText({ code: "from_a_newer_core" }, english)).toBe("Check before deleting");
-    expect(blockedText({ code: "from_a_newer_core" }, english)).toBe("This worktree cannot be deleted right now.");
-    expect(branchLossText({ code: "from_a_newer_core" }, english)).toBe("Commits on this branch may be lost with it.");
+    expect(warningText({ code: "from_a_newer_core" as never }, english)).toBe("Check before deleting");
+    expect(blockedText({ code: "from_a_newer_core" as never }, english)).toBe("This worktree cannot be deleted right now.");
+    expect(branchLossText({ code: "from_a_newer_core" as never }, english)).toBe("Commits on this branch may be lost with it.");
   });
 });

@@ -1901,6 +1901,7 @@ name = "hide-screen-rules"
 version = "0.1.0"
 dependencies = [
  "regex",
+ "schemars 1.2.3",
  "serde",
  "toml",
 ]
@@ -1921,6 +1922,7 @@ dependencies = [
  "percent-encoding",
  "prost",
  "rusqlite",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -7,7 +7,7 @@ import type { TabFit } from "./areaLayout";
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 
 function op(kind: string, target_id: string, phase: string): AsyncOperation {
-  return { id: `${kind}:${target_id}`, kind, target_id, scope_id: "c1", phase, stage: "", message: null, retryable: false };
+  return { id: `${kind}:${target_id}`, kind, target_id, scope_id: "c1", phase, stage: "", message: null, retryable: false, started_at_unix_ms: 0, deadline_at_unix_ms: null };
 }
 
 describe("closingSuffix", () => {

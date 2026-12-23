@@ -7,6 +7,7 @@
 //! rebuilt only with the scope cache's compared input. The shell draws the
 //! rows, titles and PR marks from the agent rows it already holds.
 use crate::model::{PrState, SidebarAgentSnapshot, WorkspaceSnapshot};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -15,7 +16,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// Where a task stands, in the order the 태스크 list draws it (B4, B9):
 /// Needs You, 막힘, 일하는 중 (working, then waiting), 끝남, 다시 볼 것 (PRD
 /// revisit-group D-01), then the folded 쉬는 중 and 정리할 것.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskState {
     NeedsYou,
@@ -40,7 +43,9 @@ pub enum TaskState {
 /// The one rule every list of tasks is cut by: the desktop's 태스크 list reads
 /// it off each card (`web/src/taskList.ts`) and the phone's list off the same
 /// cards (`phone::project`), so the two never place a task apart.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskGroup {
     NeedsYou,
@@ -207,7 +212,8 @@ fn newest_first(left: Option<u64>, right: Option<u64>) -> Ordering {
 }
 
 /// A device another one delegated part of the task to (`→ mini`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "TaskOutDevice")]
 pub struct OutDevice {
     pub device_id: String,
     /// The registered name; `None` names the core's own machine.
@@ -217,13 +223,15 @@ pub struct OutDevice {
 }
 
 /// Another project of the same device the task delegated to (`→ sasu`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "TaskOutProject")]
 pub struct OutProject {
     pub project_id: String,
     pub label: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "TaskCardScope")]
 pub struct Card {
     /// The root agent's pane.
     pub root: String,
@@ -259,7 +267,8 @@ pub struct Card {
 
 /// Work a root on another device delegated into this project, drawn dashed
 /// on this device's Overview and never counted in it (B14, D-18).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "IncomingTaskScope")]
 pub struct Incoming {
     pub root: String,
     pub root_device_id: String,
@@ -269,7 +278,8 @@ pub struct Incoming {
     pub pane_ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ProjectTasksScope")]
 pub struct Tasks {
     pub cards: Vec<Card>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

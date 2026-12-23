@@ -8,16 +8,17 @@
 //! session is still writing, `session_thread_history` the whole pages
 //! before it, which change only when one is read or the live page fills.
 
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use hide_session::thread::{Field, HideCall, SessionChoice};
 use serde::{Deserialize, Serialize};
 
-/// Where the thread's read stands (`contracts/snapshot-wire-enums.json`:
-/// `session_thread_state`).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+/// Where the thread's read stands.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SessionThreadState")]
 pub enum ThreadState {
     /// No thread is open.
     #[default]
@@ -31,8 +32,9 @@ pub enum ThreadState {
 
 /// Why a thread's record could not be read, the one line the screen words
 /// beside `터미널로` (B27; `session_thread_failure`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SessionThreadFailure")]
 pub enum ThreadFailure {
     /// The session has no record Hide can read: none was reported, its file
     /// is gone, or its agent has no thread reader.
@@ -43,8 +45,9 @@ pub enum ThreadFailure {
 
 /// Whether the pane still runs the session the thread was opened for
 /// (`session_thread_pane`). Input goes only to the same session.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SessionThreadPane")]
 pub enum ThreadPane {
     #[default]
     Same,
@@ -56,8 +59,9 @@ pub enum ThreadPane {
 
 /// Where the read of the page before the oldest one stands
 /// (`session_thread_older`).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SessionThreadOlder")]
 pub enum ThreadOlder {
     #[default]
     Idle,
@@ -67,7 +71,7 @@ pub enum ThreadOlder {
 
 /// What became of the words the thread's input box sent
 /// (`session_thread_input_state`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadInputState {
     Sending,
@@ -80,7 +84,8 @@ pub enum ThreadInputState {
     Refused,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "SessionThreadInput")]
 pub struct ThreadInputSnapshot {
     pub request_id: String,
     pub state: ThreadInputState,
@@ -89,11 +94,21 @@ pub struct ThreadInputSnapshot {
     pub reason: Option<String>,
 }
 
+/// The shape of one ACP session update: `sessionUpdate` names the variant,
+/// and its other fields are the protocol's, in camelCase.
+#[derive(JsonSchema)]
+#[schemars(rename_all = "camelCase", extend("additionalProperties" = true))]
+#[allow(dead_code, reason = "only its schema is used")]
+struct ThreadUpdate {
+    session_update: String,
+}
+
 /// One page of the thread: ACP session updates as the reader wrote them
 /// (`sessionUpdate` names the variant, fields in camelCase), each `hide`
 /// call on it by the tool call id it replaces, and where the sessions the
 /// page names run.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ThreadPage")]
 pub struct ThreadPageSnapshot {
     /// The record file the page was read from (its incarnation), and where
     /// the page begins in it, a byte offset: together the page's name, which
@@ -103,6 +118,7 @@ pub struct ThreadPageSnapshot {
     /// by them and the line's place in the page.
     pub record: String,
     pub start: u64,
+    #[schemars(with = "Vec<ThreadUpdate>")]
     pub updates: Vec<serde_json::Value>,
     pub parts: BTreeMap<String, HideCall>,
     /// Each session a letter or a spawn on the page names (its registration
@@ -114,7 +130,7 @@ pub struct ThreadPageSnapshot {
 
 /// Where a session a thread names runs: its pane as the agent rows key it,
 /// on its machine.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ThreadSession {
     pub pane_id: String,
     pub machine: String,
@@ -127,7 +143,8 @@ pub struct ThreadSession {
     pub desk_thread: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "SessionThreadSection")]
 pub struct SessionThreadSnapshot {
     /// Advances with every open, so a screen tells a new thread from the
     /// one it drew and an older page or input answers only this one.
@@ -175,7 +192,7 @@ pub struct SessionThreadSnapshot {
 /// in Hide, else what the session's records name; each absent where neither
 /// says, which a screen shows as the agent's default. A pane's session and a
 /// Hide Bot thread's both carry it, made by [`ThreadChoice::of`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadChoice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ChoiceValue>,
@@ -217,7 +234,8 @@ impl ThreadChoice {
 }
 
 /// One field of a [`ThreadChoice`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "ThreadChoiceValue")]
 pub struct ChoiceValue {
     pub value: String,
     pub from: ChoiceFrom,
@@ -227,7 +245,7 @@ pub struct ChoiceValue {
 /// session's, a replied one beside the default it ran as, and a recorded one
 /// as the default alone: the session wrote it down, and no reply has shown
 /// it ran yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChoiceFrom {
     /// The operator picked it in Hide: at the start, or in the bar since,
@@ -242,7 +260,7 @@ pub enum ChoiceFrom {
 /// Words left in a pane's terminal input, as the strip above every
 /// conversation box shows them (`docs/delivery.md`, Words left in the
 /// terminal's input).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct ThreadLeftover {
     /// What the terminal's input shows, line by line as the agent drew it.
     pub text: String,
@@ -252,7 +270,7 @@ pub struct ThreadLeftover {
 
 /// Whether a pane's waiting words go at its agent's rests
 /// (`input_queue_state`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum InputQueueState {
     /// `대기 중`: one goes each time the agent rests.
@@ -263,7 +281,8 @@ pub enum InputQueueState {
 
 /// A pane's waiting words, as every screen draws them above its input
 /// (PRD desk-queue D-05).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "InputQueue")]
 pub struct InputQueueSnapshot {
     pub state: InputQueueState,
     /// Oldest first, the order they go in.
@@ -281,7 +300,7 @@ pub struct InputQueueSnapshot {
     pub cleared: Option<InputQueueCleared>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct InputQueueLine {
     pub id: u64,
     pub text: String,
@@ -294,18 +313,18 @@ pub struct InputQueueLine {
     pub failure: Option<crate::input_queue::Failure>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct InputQueueCleared {
     pub count: usize,
     /// When `되돌리기` stops being offered.
     pub until_unix_ms: u64,
-    /// Why the last `되돌리기` could not bring them back now (`queue_full`,
-    /// `queue_files_full`).
+    /// Why the last `되돌리기` could not bring them back now.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub refused: Option<&'static str>,
+    pub refused: Option<crate::input_queue::QueueRefusal>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "SessionThreadHistorySection")]
 pub struct SessionThreadHistorySnapshot {
     pub generation: u64,
     /// The whole pages before the tail, oldest first.
@@ -315,17 +334,28 @@ pub struct SessionThreadHistorySnapshot {
 /// A Hide Bot conversation a find reads in place of the open session's
 /// (`session_thread_find` with `bot`): one thread's replies, `{"thread": n}`,
 /// or one bot's room of posts, `{"room": "<bot>"}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum BotConversation {
     Thread(u64),
     Room(String),
 }
 
+/// Why a find stopped short.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FindUnavailable {
+    /// A part of the record could not be read.
+    Unavailable,
+    /// The record was replaced, so the hits named pages it no longer holds.
+    RecordChanged,
+}
+
 /// A find over the open thread's whole record (`session_thread_find`), or
 /// over a Hide Bot conversation's (`bot`): what it found, counted from the
 /// newest hit, and which one the screen shows. An empty `term` is no find.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "SessionThreadFindSection")]
 pub struct SessionThreadFindSnapshot {
     pub generation: u64,
     pub term: String,
@@ -336,10 +366,9 @@ pub struct SessionThreadFindSnapshot {
     /// part (at most 1000 hits from at most 64 pages).
     pub truncated: bool,
     pub searching: bool,
-    /// Why the search stopped short (`unavailable`, `record_changed`),
-    /// with the hits it found before.
+    /// Why the search stopped short, with the hits it found before.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub unavailable_reason: Option<&'static str>,
+    pub unavailable_reason: Option<FindUnavailable>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current: Option<ThreadFindHit>,
     /// The bot conversation searched; none for the open session's.
@@ -353,7 +382,7 @@ pub struct SessionThreadFindSnapshot {
 
 /// Where a hit stands: the page it is on, named as the screen names a page
 /// (`ThreadPageSnapshot::record` and `start`), and its update's place there.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ThreadFindHit {
     pub record: String,
     pub start: u64,

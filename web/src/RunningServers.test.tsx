@@ -10,6 +10,7 @@ import type { Checkout, SnapshotRest, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import type { WorkspaceView } from "./workspace";
 import type { DispatchFn } from "./ws";
+import { blankCheckout, blankPane, blankWorkspace } from "./blankRows";
 
 // This flow does not render a terminal. Keep the real actions import while
 // answering xterm's canvas capability probe at the browser boundary.
@@ -24,22 +25,22 @@ const view: WorkspaceView = {
   device_id: "local", path: "/projects/studio", open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
 };
 function checkout(servers: { host: string; port: number }[]): Checkout {
-  return { agent_scope: emptyScope(),
+  return { ...blankCheckout(), agent_scope: emptyScope(),
     id: "checkout:studio", workspace_id: "project:studio", label: "Studio", path: view.path,
     branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true,
     pull_request: null, active_tab_id: "tab:studio", strip: [], next_tab_label: "2",
     tabs: [{
       id: "tab:studio", workspace_id: "project:studio", checkout_id: "checkout:studio", label: "1", empty: false, delegated: false,
-      panes: [{
+      panes: [{ ...blankPane(),
         id: "pane:studio", device_id: "studio", device_pane_id: "pane:studio", engine_label: null, terminal_title: null, cwd: view.path,
         status_code: "unknown", requires_close_confirmation: false, requires_close_status_check: false,
         identity_label: null, servers,
-      }],
+      }], sidebar: { focused_pane_id: "", manual_name: null, number: 0, named_by_operator: false, program: null }, agent: null,
     }],
   };
 }
 function project(device: string, rows: Checkout[]): Workspace {
-  return { agent_scope: emptyScope(),
+  return { ...blankWorkspace(), agent_scope: emptyScope(),
     id: "project:studio", label: "Studio", path: view.path, device_id: device,
     registered: true, temporary: false, pinned: false, checkouts: rows,
     inactive_checkouts: { expanded: false, checkout_ids: [] },

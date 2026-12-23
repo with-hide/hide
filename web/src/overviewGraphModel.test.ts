@@ -7,13 +7,14 @@ import { legacyAgentRow } from "../test/legacyAgentRow";
 import { ADD_PROJECT, checkoutChip, graphProjectId, overviewGraphModel, overviewGraphTeam, overviewProjectGraphCounts } from "./overviewGraphModel";
 import type { BoardProject } from "./projectBoard";
 import type { AgentRow, Checkout, OverviewGraphMetadata, OverviewGraphParty, Workspace } from "./snapshot";
+import { blankCheckout, blankWorkspace } from "./blankRows";
 
 function agent(pane: string, extra: Partial<AgentRow> = {}) {
   return legacyAgentRow({ id: pane, pane_id: pane, identity_label: pane, agent_kind: "claude", session_id: `native-${pane}`, group: "working", activity: "working", ...extra });
 }
 function project(id: string, agents: AgentRow[], device = "local"): BoardProject {
-  const checkout: Checkout = { id: `${id}-main`, workspace_id: id, label: "main", path: `/fixture/${id}`, branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: agents.length > 0, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
-  const workspace: Workspace = { id, label: id, device_id: device, path: `/fixture/${id}`, registered: true, temporary: false, pinned: false, checkouts: [checkout], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: agents.map((row) => ({ pane_id: row.pane_id, project_id: id, checkout_id: checkout.id })) } };
+  const checkout: Checkout = { ...blankCheckout(), id: `${id}-main`, workspace_id: id, label: "main", path: `/fixture/${id}`, branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: agents.length > 0, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
+  const workspace: Workspace = { ...blankWorkspace(), id, label: id, device_id: device, path: `/fixture/${id}`, registered: true, temporary: false, pinned: false, checkouts: [checkout], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members: agents.map((row) => ({ pane_id: row.pane_id, project_id: id, checkout_id: checkout.id })) } };
   return { workspace, agents, device: device === "local" ? null : "same display name" };
 }
 const party = (pane: string, session = `digest-${pane}`, device = "local"): OverviewGraphParty => ({ device_id: device, pane_id: pane, session });

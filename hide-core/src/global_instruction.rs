@@ -12,6 +12,7 @@
 //! each write is the editor's checked save, so an edit saved meanwhile is
 //! never overwritten.
 
+use schemars::JsonSchema;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -35,8 +36,9 @@ pub struct Instruction {
 }
 
 /// Why the file cannot be given (B5, B29).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "GlobalInstructionUnusable")]
 pub enum Unusable {
     /// Over [`LIMIT_BYTES`] or [`LIMIT_TOKENS`].
     TooLarge,

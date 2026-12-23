@@ -106,7 +106,7 @@ function pullRequests(nowMs: number): PullRequest[] {
 /** The core's board for them: both in Needs You, one to review and one to merge. */
 function board(nowMs: number): Workspace["agent_scope"]["prs"] {
   const row = (number: number, kind: "review" | "merge", since: number) => ({
-    number, group: "needs_you" as const, fold: null, reason: { kind, since_unix_ms: since }, agents: [], agent_pane: null, checkout_id: null, checkout_ids: [], issue: null,
+    number, group: "needs_you" as const, fold: null, reason: { kind, since_unix_ms: since }, agents: [], agent_pane: null, checkout_id: null, checkout_ids: [], by_agent: false, issue: null,
   });
   return { rows: [row(REVIEW, "review", nowMs - 2 * HOUR_MS), row(MERGE, "merge", nowMs - HOUR_MS)], groups: [{ group: "needs_you", numbers: [REVIEW, MERGE] }], needs_you: 2 };
 }
@@ -182,10 +182,10 @@ function snapshot(model: ProjectModel, nowMs: number): WorldSnapshot {
     rest: {
       ...base.rest,
       navigator: { ...navigator, workspaces, changes_root_path: ROOT },
-      ui_state: { ...base.rest.ui_state!, expanded_paths: model.expanded, workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: row.pinned })) },
+      ui_state: { ...base.rest.ui_state!, expanded_paths: model.expanded, workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: row.pinned, primary_checkout_id: null })) },
       workspace_view: { ...base.rest.workspace_view!, open: model.open, tool: model.tool, explorer: model.explorer, tray: { ...base.rest.workspace_view!.tray, shown: model.explorer } },
       // Hide AI on, so the Memory tool reads as it does for an operator who keeps one.
-      status: { ...base.rest.status, background_ai: { enabled: true, provider: "claude", chosen: true, agent_summary: true, providers: [], unavailable_reason: null } },
+      status: { ...base.rest.status, background_ai: { enabled: true, provider: "claude", chosen: true, agent_summary: true, providers: [], unavailable_reason: null, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } },
     },
     usage: usage(nowMs),
     frames: { listings: listings(), changes: changes(), memory: memory(nowMs), suggestions: hideAiOn(PLACE.project) },

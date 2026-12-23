@@ -11,6 +11,7 @@ import { useUiStore } from "./ui";
 import { noteKeyboardOwner } from "./viewFocus";
 import { frontCheckout } from "./snapshot";
 import type { WorkspaceView } from "./workspace";
+import { blankCheckout, blankPane, blankWorkspace } from "./blankRows";
 
 const english = initializeInterfaceI18n("en").getFixedT(null, "translation");
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
@@ -28,6 +29,7 @@ function tab(id: string, paneIds: string[], working: string[] = [], device = "st
     empty: false,
     delegated: false,
     panes: paneIds.map((paneId) => ({
+      ...blankPane(),
       id: paneId,
       device_id: device,
       device_pane_id: paneId,
@@ -38,12 +40,12 @@ function tab(id: string, paneIds: string[], working: string[] = [], device = "st
       requires_close_confirmation: working.includes(paneId),
       requires_close_status_check: false,
       identity_label: null,
-    })),
+    })), sidebar: { focused_pane_id: "", manual_name: null, number: 0, named_by_operator: false, program: null }, agent: null,
   };
 }
 
 function session(overrides: Partial<RemoteSession> = {}): RemoteSession {
-  const workspace: Workspace = { agent_scope: emptyScope(),
+  const workspace: Workspace = { ...blankWorkspace(), agent_scope: emptyScope(),
     id: "remote:studio:workspace:w9",
     label: "app",
     path: "/home/remote/app",
@@ -53,7 +55,7 @@ function session(overrides: Partial<RemoteSession> = {}): RemoteSession {
     temporary: false,
     pinned: false,
     checkouts: [
-      { agent_scope: emptyScope(),
+      { ...blankCheckout(), agent_scope: emptyScope(),
         id: "remote:studio:checkout:w9",
         workspace_id: "remote:studio:workspace:w9",
         label: "app",
@@ -105,7 +107,7 @@ function rest(focusedDevice: string, state = "connected"): SnapshotRest {
       focused_checkout_id: "c-local",
       devices: [{ ...STUDIO, id: "local", label: "This Mac", kind: "local", state: "local", ssh_alias: null }, STUDIO],
       workspaces: [
-        { agent_scope: emptyScope(),
+        { ...blankWorkspace(), agent_scope: emptyScope(),
           id: "p-local",
           label: "local",
           path: "/Users/example/app",
@@ -115,7 +117,7 @@ function rest(focusedDevice: string, state = "connected"): SnapshotRest {
           pinned: false,
           inactive_checkouts: { expanded: false, checkout_ids: [] },
           checkouts: [
-            { agent_scope: emptyScope(),
+            { ...blankCheckout(), agent_scope: emptyScope(),
               id: "c-local",
               workspace_id: "p-local",
               label: "app",

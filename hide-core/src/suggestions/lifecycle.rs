@@ -5,6 +5,7 @@
 //! (`Line::stage`) and cannot move it.
 
 use super::ledger::{PrRef, SessionRef};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -75,8 +76,9 @@ pub enum LocalWrite {
 
 /// Why a press on a global instruction line wrote nothing (B5, B8-B10,
 /// B29), as the row says it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SuggestionLocalFailure")]
 pub enum LocalFailure {
     /// The line would take the file past its cap (`자리 없음`, B10).
     NoRoom,
@@ -187,8 +189,9 @@ impl AttemptPhase {
 
 /// What an attempt's agent is asked to do on its branch (PRD
 /// hide-ai-branch-first-apply D-01, D-06, B12).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SuggestionAttemptPurpose")]
 pub enum AttemptPurpose {
     /// Commit the fix on the branch and stop.
     Branch,

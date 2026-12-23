@@ -11,7 +11,9 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
-import type { Automation, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationRecord, AutomationRun, AutomationSchedule, AutomationUntil, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, InputQueueFailure, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
+import type { DrawnSleep } from "../sleep";
+import type { Automation, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationRecord, AutomationRun, AutomationSchedule, AutomationUntil, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, InputQueueFailure, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
+import type { QueueAction } from "../actions";
 import type { AcpSessionUpdate, DeskSelection, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
@@ -19,7 +21,7 @@ import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { AgentUsage, LimitCell, UsagePreferences, DeskOutsidePlace, DeskThreadHeadFlags, DeskThreadHit, DeskThreadOpener, DeskThreadSpot, DeskThreadStart } from "../generated/hided-ws";
 import type { DeskStepKind, DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskCheck, DeskDeviceBot, DeskLostWork, DeskMention, DeskMissionMention, DeskLimit, DeskNotice, DeskOption, DeskOptionKind, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
-import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
+import type { AgentCopy, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -85,7 +87,7 @@ export type PhoneAgent = {
   /** The agent works and asks nothing: the value the desktop's conversation reads from the session's row; absent from a Mac that predates it. */
   working?: boolean;
   /** Present while the agent's process is ended and its pane holds a bare shell: nothing may be sent to it, and the detail says so (`AgentSleepSnapshot`). */
-  sleep?: AgentSleep;
+  sleep?: DrawnSleep;
   emphasized: boolean;
   holds_notification: boolean;
   /** Its live descendants by state, for a parent's pills; absent when it has none. */

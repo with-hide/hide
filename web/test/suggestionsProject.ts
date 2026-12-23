@@ -18,7 +18,7 @@ export function suggestionsProject(overrides: Partial<ProjectSuggestions> = {}):
     settings: { suggestions_enabled: true, quantity: "normal", apply_mode: "confirm", signals: SIGNALS.map((signal) => ({ signal, enabled: true, unavailable: null })), dismissed: [] },
     rows: [],
     counts: { suggestions: 0, rail: 0 },
-    ...overrides,
+    global: null, ...overrides,
   };
 }
 
@@ -40,6 +40,6 @@ export function suggestionRow(id: string, overrides: Partial<SuggestionRow> = {}
     evidence: [],
     attempt: null,
     watch: null,
-    ...overrides,
+    plan: null, local: null, evidence_unconfirmed: false, memory_cards: [], memory: null, ...overrides,
   };
 }

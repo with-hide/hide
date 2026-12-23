@@ -484,7 +484,7 @@ pub const KEPT_LABEL_LIMIT: usize = 256;
 /// (`missions::ViewLink::kept`) and a result of an automation's run
 /// (`automations::RunResult`) are the same record, its kind, name and
 /// address. The address limit is the owner's: what it is willing to keep.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct KeptView {
     pub kind: DisplayKind,
     pub label: String,

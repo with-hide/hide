@@ -4,12 +4,14 @@
 // is invented for the practice screen; nothing names a person, a machine or a
 // path of anyone's.
 
-import type { AgentGroup, AgentLayout } from "../../agentLayout";
+import type { AgentLayout } from "../../agentLayout";
+import type { AgentGroupSnapshot } from "../../generated/snapshot";
 import type { BotWeek } from "../../generated/hided-ws";
 import type { AgentScope, AgentTreeScope, ProjectTasksScope } from "../../agentScope";
 import type { PaneMoveIntent } from "../../paneMove";
 import type { AgentRequest, AgentRow, AgentState, AsyncOperation, Checkout, DeskAgent, DeskBot, DeskThreadPage, DetailItem, EditorDocumentSnapshot, EditorTabSnapshot, LayoutNode, SnapshotRest, StatusTone, SuggestionsSection, ViewDisplaySnapshot, Workspace } from "../../snapshot";
 import type { CoreEvent, WorldFrames, WorldSnapshot } from "../world";
+import { blankCheckout, blankPane, blankWorkspace } from "../../blankRows";
 
 export type PracticeTab = { id: string; name: string | null; root: LayoutNode; focused: string; zoomed: boolean };
 /** A pane, and the agent running in it; a pane with no agent is a plain shell. */
@@ -19,7 +21,7 @@ export type PracticePane = { id: string; agent: AgentRow | null; title: string }
 export type DeskModel = {
   panes: PracticePane[];
   tabs: PracticeTab[];
-  groups: AgentGroup[];
+  groups: AgentGroupSnapshot[];
   selectedGroup: string | null;
   activeTab: string;
   nextId: number;
@@ -80,7 +82,7 @@ function tabOfPane(model: DeskModel, paneId: string): PracticeTab | undefined {
   return model.tabs.find((tab) => panesOf(tab.root).includes(paneId));
 }
 
-function groupOfTab(model: DeskModel, tabId: string): AgentGroup {
+function groupOfTab(model: DeskModel, tabId: string): AgentGroupSnapshot {
   const group = model.groups.find((row) => row.tabs.includes(tabId));
   if (!group) throw new Error(`Practice tab ${tabId} belongs to no group`);
   return group;
@@ -218,7 +220,7 @@ function movePane(model: DeskModel, intent: PaneMoveIntent): DeskModel | null {
     tabs = tabs.filter((tab) => tab.id !== from.id);
     groups = groups.map((group) => ({ ...group, tabs: group.tabs.filter((tab) => tab !== from.id) }));
   }
-  const done: AsyncOperation = { id: intent.request_id, kind: "pane.move", target_id: "local", scope_id: source.tab_id, phase: "completed", stage: "completed", message: null, retryable: false };
+  const done: AsyncOperation = { id: intent.request_id, kind: "pane.move", target_id: "local", scope_id: source.tab_id, phase: "completed", stage: "completed", message: null, retryable: false, started_at_unix_ms: 0, deadline_at_unix_ms: null };
   return { ...model, tabs, groups, activeTab, nextId, operations: [...model.operations, done] };
 }
 
@@ -349,7 +351,7 @@ function rootScope(members: { pane_id: string; place: PracticePlace }[]): AgentS
   return {
     overview_needs_you: 0,
     needs_you_lines: 0,
-    own_groups: { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" },
+    own_groups: { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you", desk_reads: "seen", connection_requests: "seen", peer_updates: "seen" },
     has_working: ids.length > 0,
     relations: {},
     listed: ids.map((pane_id, index) => ({ pane_id, device_id: "local", device_label: null, remote: false, index })),
@@ -377,7 +379,7 @@ function rootScope(members: { pane_id: string; place: PracticePlace }[]): AgentS
     tree: tree(ids),
     sidebar_tree: tree(ids),
     global_tree: tree(ids),
-    requests: { rows: [], groups: [], counts: { answer: 0, fix: 0, review: 0, blocked: 0, stopped: 0, result: 0, working: 0, waiting: 0, idle: 0 }, todo: 0, answer: 0 },
+    requests: { rows: [], groups: [], counts: { answer: 0, fix: 0, review: 0, blocked: 0, stopped: 0, result: 0, working: 0, waiting: 0, idle: 0 }, todo: 0, answer: 0 }, connection_requests: [],
   };
 }
 
@@ -424,16 +426,17 @@ function deskCheckout(model: DeskModel, place: PracticePlace, scope: AgentScope,
   const pane = (paneId: string) => {
     const row = model.panes.find((one) => one.id === paneId)!;
     return {
-      id: paneId, device_id: "local", device_pane_id: paneId, engine_label: null, terminal_title: row.agent ? null : row.title, cwd: path, status_code: "idle" as const,
+      ...blankPane(), id: paneId, device_id: "local", device_pane_id: paneId, engine_label: null, terminal_title: row.agent ? null : row.title, cwd: path, status_code: "idle" as const,
       requires_close_confirmation: false, requires_close_status_check: false, identity_label: row.title,
     };
   };
   const tabs = model.tabs.map((tab, index) => ({
     id: tab.id, workspace_id: place.project, checkout_id: id, label: String(index + 1),
-    sidebar: { number: index + 1, manual_name: tab.name, named_by_operator: tab.name !== null },
+    sidebar: { number: index + 1, manual_name: tab.name, named_by_operator: tab.name !== null, focused_pane_id: tab.focused, program: null },
+    agent: null,
     empty: false, delegated: tabIsDelegated(model, tab), panes: panesOf(tab.root).map(pane),
   }));
-  return {
+  return { ...blankCheckout(),
     agent_scope: scope,
     id,
     workspace_id: place.project,
@@ -453,21 +456,21 @@ function deskCheckout(model: DeskModel, place: PracticePlace, scope: AgentScope,
     worktree: {
       path, branch: place.branch, head_sha: "0000000", last_commit_unix_seconds: nowMs / 1000 - 600, is_main: true, missing: false, dirty: false,
       changed_file_count: 0, merged: false, behind_upstream: null, pane_count: model.panes.length,
-      deletion_gate: { blocked: null, warnings: [], pane_count: model.panes.length, can_delete_branch: true, branch_loss: null, discard: null },
+      deletion_gate: { blocked: null, warnings: [], pane_count: model.panes.length, can_delete_branch: true, branch_loss: null, discard: null }, lock_reason: null, ignored_repositories: [], ignored_scan_unavailable: null, last_commit_subject: null, nested: false, upstream_state: "", created_at_unix_ms: null, unavailable_reason: null, last_fetch_at_unix_ms: null, measured_at_unix_ms: null, agent_line: { agents: [], uninstrumented_reason: null, uninstrumented_label: null, uninstrumented_code: null }, disk: { measured_at_unix_ms: null, path: null, total_bytes: null, largest_child_name: null, largest_child_bytes: null, unavailable_reason: null }, pull_request: null, github: { failure_category: null, available: false, loading: false, stale: false, last_success_at_unix_ms: null, unread_queries: [], host: null }, open_error: null, base_branch: null, ahead: 0, behind: 0, added_lines: 0, removed_lines: 0, unpushed: null,
     },
     pull_request: null,
     github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowMs, unread_queries: [], host: null },
     tabs,
     active_tab_id: model.activeTab,
     // A tab holding only delegated children stays off the strip; the sidebar still reaches it.
-    strip: tabs.filter((tab) => !tab.delegated).map((tab) => ({ id: `strip:${tab.id}`, kind: "engine", source_id: tab.id, label: tab.sidebar.manual_name ?? `Tab ${tab.sidebar.number}`, preview: false })),
+    strip: tabs.filter((tab) => !tab.delegated).map((tab) => ({ id: `strip:${tab.id}`, kind: "engine", source_id: tab.id, label: tab.sidebar.manual_name ?? `Tab ${tab.sidebar.number}`, preview: false, agent_identity: null })),
     next_tab_label: String(model.tabs.length + 1),
-    agent_groups: { selected: model.selectedGroup, groups: model.groups, drafts: [] },
+    agent_groups: { selected: model.selectedGroup, groups: model.groups, drafts: [], start_receipts: [] },
   };
 }
 
 function project(place: PracticePlace, checkouts: Checkout[], scope: AgentScope): Workspace {
-  return {
+  return { ...blankWorkspace(),
     agent_scope: scope,
     label: place.label,
     path: projectPath(place),
@@ -533,7 +536,7 @@ export function deskSnapshot(desks: readonly PracticeDesk[], front: string, nowM
       left_sidebar_visible: true,
       collapsed_workspace_ids: [],
       session_collapsed_checkout_ids: [],
-      workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: false })),
+      workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: false, primary_checkout_id: null })),
       sidebar_lens: "projects",
       sidebar_width: 280,
       device_rail_visible: false,
@@ -546,7 +549,7 @@ export function deskSnapshot(desks: readonly PracticeDesk[], front: string, nowM
       layout: { root: { area: { id: "v1", active: null, displays: [] } }, active_area: "v1", display_count: 0, limits: { areas: 4, depth: 3, displays: 32 } },
       agent_layout: agentLayout,
     },
-    terminal: { headers: Object.fromEntries(agents.map((row) => [row.pane_id, { working: true, notice: null, band: null }])) },
+    terminal: { headers: Object.fromEntries(agents.map((row) => [row.pane_id, { working: true, notice: null, band: null, progress: null }])) },
   };
   return { rest, agents, focused, usage: null };
 }
@@ -692,7 +695,7 @@ export function hideAiOn(workspaceId: string): SuggestionsSection {
     project: {
       workspace_id: workspaceId, loading: false, unavailable: null, enabled: true, intro_seen: true, status: "idle", ai: "ready", github: "connected",
       settings: { suggestions_enabled: true, quantity: "normal", apply_mode: "confirm", signals: [], dismissed: [] },
-      rows: [], counts: { suggestions: 0, rail: 0 },
+      rows: [], counts: { suggestions: 0, rail: 0 }, global: null,
     },
   };
 }

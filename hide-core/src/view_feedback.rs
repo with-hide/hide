@@ -67,7 +67,7 @@ impl From<Option<Opener>> for OpenedBy {
 
 /// The agent that last opened a View (D-03), by what survives an engine
 /// restart: the machine, the engine terminal and the native session.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct Opener {
     /// The machine whose engine runs the agent.
     pub device_id: String,

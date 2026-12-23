@@ -36,7 +36,7 @@ export function addCandidate(settings: ConductorSettings): ConductorSettings {
   const used = new Set(settings.candidates.map((candidate) => candidateAgent(candidate.agent)));
   const agent = PROVIDER_KINDS.find((kind) => !used.has(kind)) ?? PROVIDER_KINDS[0];
   if (!agent) throw new Error("No agent kind Hide can start");
-  return { ...settings, candidates: [...settings.candidates, { agent, purpose: "" }] };
+  return { ...settings, candidates: [...settings.candidates, { agent, model: null, effort: null, purpose: "" }] };
 }
 
 /** The value with candidate `index` replaced, or taken out for null. */
@@ -52,7 +52,7 @@ export function candidateProfile(candidate: ConductorCandidate): string {
 
 /** The row an item picked in its agent cell makes: that agent and profile, with the model and effort cleared since they were the other item's, and no profile sent for the built-in one, so it is kept as a row was before profiles. */
 export function pickItem(candidate: ConductorCandidate, item: Pick<AgentItem, "kind" | "profile">): ConductorCandidate {
-  return { agent: item.kind, ...(item.profile === BUILT_IN_PROFILE ? {} : { profile: item.profile }), purpose: candidate.purpose };
+  return { agent: item.kind, ...(item.profile === BUILT_IN_PROFILE ? {} : { profile: item.profile }), model: null, effort: null, purpose: candidate.purpose };
 }
 
 /**

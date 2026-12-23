@@ -17058,8 +17058,8 @@ fn operators_raise() -> Expected {
 
 /// The table every raise reason joins (hide-private docs/missions.md, the
 /// principle of 2026-11-11, question 2): an `AttentionReason` added without
-/// a row here fails to compile, and the contract's list of reasons
-/// (`contracts/snapshot-wire-enums.json`) is what the test walks.
+/// a row here fails to compile, and the contract's list of reasons is what
+/// the test walks.
 fn expected_for(reason: crate::missions::AttentionReason) -> Expected {
     use crate::missions::AttentionReason;
     match reason {
@@ -17130,11 +17130,7 @@ fn five_raised(
 fn one_cause_on_five_nodes_shows_the_operator_one_card_at_most() {
     use crate::missions::AttentionReason;
     const MINUTE: u64 = 60_000;
-    let contract: Value = serde_json::from_str(include_str!(
-        "../../../../contracts/snapshot-wire-enums.json"
-    ))
-    .unwrap();
-    let reasons = contract["mission_attention_reason"].as_array().unwrap();
+    let reasons = crate::schema::words("MissionAttentionReason");
     assert!(!reasons.is_empty());
     // Every row is judged before the test answers, so a defect shows each
     // row it breaks.

@@ -13,7 +13,7 @@ export const conversationThread = (model: ConversationModel): SessionThreadSecti
     { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Read the project and list the next steps." } },
     { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I read the project. The next step is to check the sign-in flow." } },
     ...(model.sent ? [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: model.sent } }, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I will check that next." } }] : []),
-  ], parts: {}, sessions: {} },
+  ], parts: {}, sessions: {} }, newer: "loading", leftover: null,
 });
 function initial(): ConversationModel {
   return { ...oneTabDesk({ id: CONVERSATION_PANE, title: "Check the sign-in flow", agent: agent({ pane_id: CONVERSATION_PANE, identity_label: "Check the sign-in flow", agent_kind: "claude", group: "done", mark: "done", status_code: "done", elapsed: "1m", thread_capability: "ready", thread_identity: "practice-conversation", session_id: "practice-conversation" }) }), opened: false, generation: 0, sent: null, request: null };

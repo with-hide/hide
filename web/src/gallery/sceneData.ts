@@ -9,9 +9,10 @@ import { EMPTY_GALLERY_SCOPE, galleryScopes } from "./agentScopes";
 // a machine. The folds are this scene's own ui state, applied by `applyEvent`
 // the way the core applies the same events, so a chevron really folds.
 
-import { SIDEBAR_SECTIONS, type AgentRow, type Checkout, type MarkCounts, type PrState, type PullRequest, type SessionPull, type SidebarSection, type SidebarSections, type SleepingSession, type SnapshotRest, type Workspace } from "../snapshot";
+import { SIDEBAR_SECTIONS, type AgentRow, type Checkout, type MarkCounts, type PaneRow, type PrState, type PullRequest, type SessionPull, type SidebarSection, type SidebarSections, type SleepingSession, type SnapshotRest, type Workspace } from "../snapshot";
 import { canHideSidebarSection } from "../sidebarSections";
 import { galleryAgentState } from "./agentStates";
+import { blankCheckout, blankPane, blankWorkspace } from "../blankRows";
 
 /** Which titles the scene carries: the Pen frame's, or long Korean ones for truncation. */
 export type SceneContent = "reference" | "long";
@@ -147,14 +148,14 @@ export function checkout(spec: CheckoutSpec, nowSeconds: number): Checkout {
   const path = spec.primary || spec.folder ? base : `${base}.worktrees/${spec.branch}`;
   const panes = spec.panes ?? [];
   const counted = spec.marks ? marks(spec.marks) : null;
-  return {
+  return { ...blankCheckout(),
     agent_scope: EMPTY_GALLERY_SCOPE,
     id: spec.id,
     workspace_id: spec.workspace,
     label: spec.branch ?? spec.workspace,
     path,
     branch: spec.branch,
-    purpose: spec.purpose ? { text: spec.purpose, origin: "operator" } : null,
+    purpose: spec.purpose ? { text: spec.purpose, origin: "token" } : null,
     is_worktree: !spec.primary && !spec.folder,
     is_primary: spec.primary === true,
     exists: spec.exists ?? true,
@@ -169,7 +170,7 @@ export function checkout(spec: CheckoutSpec, nowSeconds: number): Checkout {
           unknown: 0,
           marks: counted,
         }
-      : undefined,
+      : blankCheckout().agent_summary,
     worktree: spec.folder
       ? null
       : {
@@ -184,14 +185,14 @@ export function checkout(spec: CheckoutSpec, nowSeconds: number): Checkout {
           merged: false,
           behind_upstream: null,
           pane_count: panes.length,
-          deletion_gate: { blocked: null, warnings: [], pane_count: 0, can_delete_branch: true, branch_loss: null, discard: null },
+          deletion_gate: { blocked: null, warnings: [], pane_count: 0, can_delete_branch: true, branch_loss: null, discard: null }, lock_reason: null, ignored_repositories: [], ignored_scan_unavailable: null, last_commit_subject: null, nested: false, upstream_state: "", created_at_unix_ms: null, unavailable_reason: null, last_fetch_at_unix_ms: null, measured_at_unix_ms: null, agent_line: { agents: [], uninstrumented_reason: null, uninstrumented_label: null, uninstrumented_code: null }, disk: { measured_at_unix_ms: null, path: null, total_bytes: null, largest_child_name: null, largest_child_bytes: null, unavailable_reason: null }, pull_request: null, github: { failure_category: null, available: false, loading: false, stale: false, last_success_at_unix_ms: null, unread_queries: [], host: null }, open_error: null, base_branch: null, ahead: 0, behind: 0, added_lines: 0, removed_lines: 0, unpushed: null,
         },
     pull_request: spec.pr ? { url: "", review: null, closing_issues: [], checks: "unknown", head_branch: "", base_branch: "", merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "unknown" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, reference: null, ...spec.pr } : null,
     github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowSeconds * 1000, unread_queries: [], host: null },
-    tabs: panes.length ? [{ id: `${spec.id}:t1`, workspace_id: spec.workspace, checkout_id: spec.id, label: "1", sidebar: { manual_name: null, number: 1, named_by_operator: false }, empty: false, delegated: false, panes: panes.map(pane) }] : [],
+    tabs: panes.length ? [{ id: `${spec.id}:t1`, workspace_id: spec.workspace, checkout_id: spec.id, label: "1", sidebar: { manual_name: null, number: 1, named_by_operator: false, focused_pane_id: "", program: null }, empty: false, delegated: false, panes: panes.map(pane), agent: null }] : [],
     active_tab_id: panes.length ? `${spec.id}:t1` : null,
     // The tab strip names the one tab, as the core does, so the strip never draws a blank tab beside its +.
-    strip: panes.length ? [{ id: `strip:${spec.id}:t1`, kind: "engine", source_id: `${spec.id}:t1`, label: "1", preview: false }] : [],
+    strip: panes.length ? [{ id: `strip:${spec.id}:t1`, kind: "engine", source_id: `${spec.id}:t1`, label: "1", preview: false, agent_identity: null }] : [],
     next_tab_label: "2",
   };
 }
@@ -201,8 +202,9 @@ function onMini(checkout: Checkout): Checkout {
   return { ...checkout, tabs: checkout.tabs.map((tab) => ({ ...tab, panes: tab.panes.map((row) => ({ ...row, device_id: "mini" })) })) };
 }
 
-function pane(id: string) {
+function pane(id: string): PaneRow {
   return {
+    ...blankPane(),
     id,
     device_id: "local",
     device_pane_id: id,
@@ -217,7 +219,7 @@ function pane(id: string) {
 }
 
 export function workspace(id: string, extra: Partial<Workspace> & Pick<Workspace, "checkouts">, folds: SceneFolds): Workspace {
-  return {
+  return { ...blankWorkspace(),
     agent_scope: EMPTY_GALLERY_SCOPE,
     label: id,
     path: `${ROOT}/${id}`,
@@ -464,7 +466,7 @@ export function sidebarScene(content: SceneContent, folds: SceneFolds, nowMs: nu
     wake_available: true,
     checking: false,
     // One sleeps on its own wait and says what it waits on under its title, with the hours left under a day (PRD core-wait B18).
-    ...(id === "codex-daemon-apply-spec" ? { wait: { target: { ci: 1232 }, until_unix_ms: nowMs + 5 * 3_600_000 - 60_000, reference: { label: `#${1232}`, url: "https://github.com/with-hide/hide/pull/1232" } } } : {}),
+    ...(id === "codex-daemon-apply-spec" ? { wait: { target: { ci: 1232 }, until_unix_ms: nowMs + 5 * 3_600_000 - 60_000, reference: { repository: { host: "github", authority: "github.com", path: "with-hide/hide" }, number: 1232, key: `github.com/with-hide/hide#${1232}`, label: `#${1232}`, url: "https://github.com/with-hide/hide/pull/1232", checks_url: "https://github.com/with-hide/hide/pull/1232/checks", files_url: "https://github.com/with-hide/hide/pull/1232/files" } } } : {}),
     // The other holds its build until the machine has free memory (mission-151).
     ...(id === "sticky-notes" ? { wait: { target: { memory: "4GB" }, until_unix_ms: nowMs + 2 * 86_400_000 } } : {}),
   }));
@@ -506,7 +508,7 @@ export function sidebarStatusAxisScene(content: SceneContent, folds: SceneFolds,
   const ids = ["a1", "a2", "a3", "q1", "e1"];
   const agents = ids.map((id, index) => agent({ pane_id: id, identity_label: content === "long" ? `${labels[index]} · 여러 프로젝트의 한국어 작업 기록과 진행 상황을 확인합니다` : labels[index], agent_kind: index > 0 && index < 4 ? "codex" : "claude", group: index === 4 ? "seen" : "working", mark: index === 4 ? "quiet" : "going", status_code: index === 4 ? "idle" : "working", elapsed: ages[index]!, state: galleryAgentState(index === 4 ? "h2" : "e1", null, nowMs) }));
   const main = checkout({ id: "hide:main", workspace: "hide", branch: "main", primary: true, age: 480, panes: ids, marks: { going: 4, quiet: 1 } }, nowMs / 1000);
-  main.tabs = [["a1", "a2"], ["a3"], ["q1", "e1"]].map((panes, index) => ({ ...main.tabs[0]!, id: `hide:main:t${index + 1}`, sidebar: { number: index + 1, manual_name: index === 0 ? "아주 긴 한국어 탭 이름과 작업 묶음의 경계 확인 · Sidebar tab groups" : null, named_by_operator: index === 0 }, panes: panes.map(pane) }));
+  main.tabs = [["a1", "a2"], ["a3"], ["q1", "e1"]].map((panes, index) => ({ ...main.tabs[0]!, id: `hide:main:t${index + 1}`, sidebar: { ...main.tabs[0]!.sidebar, number: index + 1, manual_name: index === 0 ? "아주 긴 한국어 탭 이름과 작업 묶음의 경계 확인 · Sidebar tab groups" : null, named_by_operator: index === 0 }, panes: panes.map(pane) }));
   const scope = statusAxisScope as unknown as AgentScope;
   main.agent_scope = scope;
   const project = workspace("hide", { checkouts: [main], agent_scope: scope, agent_presence: { working: true } }, folds);
@@ -547,7 +549,7 @@ const BUSY_AGENTS: AgentRow[] = [
 
 /** The registration the core keeps for a project on `deviceId`. */
 function registrationOf(workspace: Workspace, deviceId: string) {
-  return { id: workspace.id, label: workspace.label, path: workspace.path, device_id: deviceId, pinned: workspace.pinned };
+  return { id: workspace.id, label: workspace.label, path: workspace.path, device_id: deviceId, pinned: workspace.pinned, primary_checkout_id: null };
 }
 
 /**

@@ -7,7 +7,7 @@ import { branchLine, branchLineWords, lineNode, resultLine, resultLineWords, wai
 import type { MissionNode } from "./snapshot";
 
 function node(extra: Partial<LineNode> = {}): LineNode {
-  return { kind: "change", status: "working", pr: null, pr_state: null, landing: null, delivery: "pr", base_pr: null, branch: "feat/refund-db", ...extra };
+  return { kind: "change", status: "working", pr: null, pr_state: null, landing: null, delivery: "pr", base_pr: null, branch: "feat/refund-db", pr_reference: null, ...extra };
 }
 
 const t = () => initializeInterfaceI18n("ko").t;
@@ -24,7 +24,7 @@ it("draws a change by pull request as its PR list mark, number, branch and desti
 it("ends in another base, or in the pull request it is stacked on with that pull request's state as the mission's nodes know it (B55, D-57)", () => {
   expect(branchLine(node({ pr: 3106, pr_state: "pending", base_pr: 3105 }), "main")?.to).toEqual({ kind: "stack", pr: 3105, reference: null, state: null });
   // The desktop reads the base's state from whichever node of the mission holds that pull request; none holds it, none is named.
-  const held = (number: number, state: MissionNode["prs"][number]["state"]) => ({ prs: [{ number, state, url: null }] });
+  const held = (number: number, state: MissionNode["prs"][number]["state"]) => ({ prs: [{ number, state, url: null, repo: "", reference: null }], repos: [] });
   const stacked = { kind: "change", status: "working", pr: 3106, pr_state: "pending", landing: null, merge: null, delivery: "pr", base_pr: 3105, branch: "feat/screen", prs: [{ number: 3106, state: "pending", url: null }] } as unknown as MissionNode;
   expect(branchLine(lineNode(stacked, [held(3104, "merged"), held(3105, "mergeable")]), "main")?.to).toEqual({ kind: "stack", pr: 3105, reference: null, state: "mergeable" });
   expect(branchLine(lineNode(stacked, [held(3104, "merged")]), "main")?.to).toEqual({ kind: "stack", pr: 3105, reference: null, state: null });
@@ -33,7 +33,7 @@ it("ends in another base, or in the pull request it is stacked on with that pull
 });
 
 it("says the plan before a node starts: a faint mark and `PR` or `PR 없이` to the destination, the operator's merge already on it (D-55, B55, B58)", () => {
-  expect(branchLine(node({ status: "planned", branch: null, merge: { by: "operator", state: "ahead" } }), "main")).toEqual({ repo: null, mark: "plan_pr", pr: null, branch: null, plan: "pr", direct: false, to: { kind: "branch", name: "main", elsewhere: false }, person: "ahead" });
+  expect(branchLine(node({ status: "planned", branch: null, merge: { by: "operator", state: "ahead", prs: [], pulls: [] } }), "main")).toEqual({ repo: null, mark: "plan_pr", pr: null, branch: null, plan: "pr", direct: false, to: { kind: "branch", name: "main", elsewhere: false }, person: "ahead" });
   expect(branchLine(node({ status: "planned", delivery: "direct", branch: null }), "main")).toMatchObject({ mark: "plan_direct", plan: "direct", direct: false });
   // A node replanned after it opened a pull request keeps the pull request it has.
   expect(branchLine(node({ status: "planned", pr: 7, pr_state: "pending" }), "main")).toMatchObject({ mark: "pending", plan: null });
@@ -47,8 +47,8 @@ it("draws a direct change as its branch ending in `PR 없이`, the merge mark on
 
 it("puts the operator's merge before the destination as where it stands, and nothing for the Conductor's (D-53, B56)", () => {
   const pr = { pr: 3105, pr_state: "mergeable" as const };
-  expect(["ahead", "due", "merged"].map((state) => branchLine(node({ ...pr, merge: { by: "operator", state: state as "ahead" } }), "main")?.person)).toEqual(["ahead", "due", "merged"]);
-  expect(branchLine(node({ ...pr, merge: { by: "conductor", state: "ahead" } }), "main")?.person).toBeNull();
+  expect(["ahead", "due", "merged"].map((state) => branchLine(node({ ...pr, merge: { by: "operator", state: state as "ahead", prs: [], pulls: [] } }), "main")?.person)).toEqual(["ahead", "due", "merged"]);
+  expect(branchLine(node({ ...pr, merge: { by: "conductor", state: "ahead", prs: [], pulls: [] } }), "main")?.person).toBeNull();
 });
 
 it("draws no branch line for a waiting node, which draws what it waits for instead (option A, PRD core-wait D-15)", () => {
@@ -69,14 +69,14 @@ it("names no branch or destination it was not sent: no branch, no `→` without 
 
 it("says the line in words, its pull request's state and the operator's merge included, so no state is only a colour (B55, B56)", () => {
   const words = t();
-  expect(branchLineWords(branchLine(node({ pr: 3105, pr_state: "mergeable", pr_more: 1, merge: { by: "operator", state: "due" } }), "main")!, words)).toBe("#3105 +1 feat/refund-db → main · 머지 가능 · 머지는 내가 · 머지할 차례");
+  expect(branchLineWords(branchLine(node({ pr: 3105, pr_state: "mergeable", pr_more: 1, merge: { by: "operator", state: "due", prs: [], pulls: [] } }), "main")!, words)).toBe("#3105 +1 feat/refund-db → main · 머지 가능 · 머지는 내가 · 머지할 차례");
   expect(branchLineWords(branchLine(node({ pr: 3106, pr_state: "pending", base_pr: 3105 }), "main")!, words)).toBe("#3106 feat/refund-db → PR 3105 · CI 실행 중이거나 리뷰 대기");
   expect(branchLineWords(branchLine(node({ status: "planned", delivery: "direct", branch: null }), "main")!, words)).toBe("PR 없이 → main");
   expect(branchLineWords(branchLine(node({ delivery: "direct" }), "main")!, words)).toBe("feat/refund-db → main · PR 없이");
 });
 
 it("gives every general node its preset's line: the name until done, then the result line or a verdict of any preset, the icon by where it stands (PRD node-presets D-08, B1, B2, B5)", () => {
-  const general = (preset: "research" | "verify" | "deploy" | null) => node({ kind: "general", preset, delivery: null, branch: null });
+  const general = (preset: "research" | "verify" | "deploy" | null) => node({ kind: "general", preset: preset ?? undefined, delivery: null, branch: null });
   const [research, verify, deploy, none] = [general("research"), general("verify"), general("deploy"), general(null)];
   expect([research, verify, deploy, none].map((one) => branchLine(one, "main"))).toEqual([null, null, null, null]);
   expect(resultLine(node())).toBeNull();

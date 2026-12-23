@@ -129,7 +129,7 @@ export function SessionWorkScene({ params }: { params: URLSearchParams }) {
     project.tasks = { source: { kind: "local", label: "Local", name: null, reading: false, failure: null, last_read_at_unix_ms: AT, chosen: false }, tasks: [], overflow: false, sources: [] };
     record.cwd = project.checkouts[0]!.path;
     if (params.get("content") === "long") record.title += " - 긴 한국어 제목과 요청의 줄바꿈 확인";
-    base.rest.status = { ...base.rest.status, background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: state !== "off", chosen: true, agent_summary: true } };
+    base.rest.status = { ...base.rest.status, background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: state !== "off", chosen: true, agent_summary: true, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } };
     base.rest.navigator!.focused_workspace_id = project.id;
     base.rest.navigator!.focused_checkout_id = project.checkouts[0]!.id;
     const asking = params.get("case") === "now-ask";

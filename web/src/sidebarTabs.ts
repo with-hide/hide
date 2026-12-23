@@ -1,6 +1,6 @@
 import type { BoardRow } from "./projectBoard";
 import type { AgentRow, Checkout, Tab } from "./snapshot";
-import type { AgentGroup } from "./agentLayout";
+import type { AgentGroupSnapshot } from "./generated/snapshot";
 import { isBotGroup, threadTabOf } from "./threadTabs";
 
 /**
@@ -10,7 +10,7 @@ import { isBotGroup, threadTabOf } from "./threadTabs";
 export type SidebarTabGroup = { tab: Tab | null; rows: BoardRow[]; count: number; glyph: boolean; line: boolean };
 
 /** One collection of a checkout's agent tree: the core's own group, its drawn tab segments and its draft ids. */
-export type SidebarCollection = { group: AgentGroup; segments: SidebarTabGroup[]; drafts: string[] };
+export type SidebarCollection = { group: AgentGroupSnapshot; segments: SidebarTabGroup[]; drafts: string[] };
 
 /** A tab on the strip the operator named through Rename is kept when its last agent leaves, so it stays a segment of its checkout with no rows; a spawn's name does not keep it. */
 function namedOnStrip(tab: Tab): boolean {

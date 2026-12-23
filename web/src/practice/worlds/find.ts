@@ -255,7 +255,7 @@ function snapshot(model: FindModel, nowMs: number) {
       // A card opened onto the desk opens the lane, as the core does on `detail_open`.
       workspace_view: cardDesk({ ...base.rest.workspace_view!, open: model.detail.length > 0 }, model.detail),
       // Hide AI's summaries on, so the record reads each flow's result as the operator's would.
-      status: { ...base.rest.status, background_ai: { enabled: true, provider: "claude", chosen: true, agent_summary: true, providers: [], unavailable_reason: null } },
+      status: { ...base.rest.status, background_ai: { enabled: true, provider: "claude", chosen: true, agent_summary: true, providers: [], unavailable_reason: null, profile: null, profile_missing: false, device: null, model: "", usage_limit: null, fallback: [], refusal: null } },
     },
     agents,
     focused: base.focused,

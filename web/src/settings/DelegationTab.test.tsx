@@ -60,7 +60,7 @@ async function mount(settings: ConductorSettings, rest: Record<string, unknown> 
 }
 
 it("says Hide Bot, missions and agents all read the list, titles it, and draws a row for each entry", async () => {
-  const group = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "claude", model: "opus", purpose: "General" }, { agent: "codex", purpose: "Review and verification only" }] });
+  const group = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "claude", model: "opus", purpose: "General", effort: null }, { agent: "codex", purpose: "Review and verification only", model: null, effort: null }] });
   try {
     const root = group.container.querySelector("[data-conductor-candidates]")!;
     expect(root.getAttribute("data-conductor-candidates")).toBe("2");
@@ -71,7 +71,7 @@ it("says Hide Bot, missions and agents all read the list, titles it, and draws a
 });
 
 it("fills a row's purpose from the suggested wording and sends only that candidate list, leaving the field free text", async () => {
-  const group = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "claude", purpose: "" }] });
+  const group = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "claude", purpose: "", model: null, effort: null }] });
   try {
     const presets = group.container.querySelector<HTMLElement>("[data-candidate-purpose-presets]")!;
     presets.focus();
@@ -79,13 +79,13 @@ it("fills a row's purpose from the suggested wording and sends only that candida
     const options = [...document.querySelectorAll<HTMLElement>("[data-candidate-purpose-preset]")];
     expect(options.map((option) => option.textContent)).toEqual(["General", "Harder work", "Quick, small work", "Review and verification only"]);
     await act(async () => options[3]!.click());
-    expect(group.sent).toEqual([{ candidates: [{ agent: "claude", purpose: "Review and verification only" }] }]);
+    expect(group.sent).toEqual([{ candidates: [{ agent: "claude", model: null, effort: null, purpose: "Review and verification only" }] }]);
     expect(group.container.querySelector<HTMLInputElement>("[data-candidate-purpose]")?.value).toBe("Review and verification only");
   } finally { await group.unmount(); }
 });
 
 it("leaves a purpose field focused on the Enter that confirms an input method's syllable, so the syllable is not committed twice, and the next Enter saves it", async () => {
-  const tab = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "claude", purpose: "" }] });
+  const tab = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "claude", purpose: "", model: null, effort: null }] });
   try {
     const field = document.querySelector<HTMLInputElement>("[data-candidate-purpose]")!;
     await act(async () => field.focus());
@@ -119,9 +119,9 @@ it("lists this machine's agent items in a candidate's agent cell, offers the pic
     }] } },
   };
   const tab = await mount({ ...DEFAULT_CONDUCTOR, candidates: [
-    { agent: "claude", profile: "p-gate", purpose: "gateway" },
-    { agent: "claude", purpose: "changes" },
-    { agent: "claude", profile: "p-old", model: "opus", purpose: "old" },
+    { agent: "claude", profile: "p-gate", purpose: "gateway", model: null, effort: null },
+    { agent: "claude", purpose: "changes", model: null, effort: null },
+    { agent: "claude", profile: "p-old", model: "opus", purpose: "old", effort: null },
   ] }, rest);
   try {
     const rows = [...document.querySelectorAll<HTMLElement>("[data-conductor-candidate]")];
@@ -144,12 +144,12 @@ it("lists this machine's agent items in a candidate's agent cell, offers the pic
 it("sends a picked item as its agent and profile, and the built-in item with no profile, as a row before profiles was kept", async () => {
   forgetCatalogs();
   const rest = { navigator: { devices: [{ id: "mac", kind: "local", kit: { agents: [], profiles: { state: "listed", version: 1, profiles: [{ id: "p-work", kind: "claude-code", name: "work", account: "/a", program: null, env_keys: [], version: 1, install: "own", startable: true }], defaults: {} } } }] } };
-  const tab = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "claude", model: "opus", purpose: "changes" }] }, rest);
+  const tab = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "claude", model: "opus", purpose: "changes", effort: null }] }, rest);
   try {
     const cell = document.querySelector<HTMLElement>("[data-candidate-item]")!;
     await openMenu(cell);
     await act(async () => [...document.querySelectorAll<HTMLElement>("[role=option]")].find((option) => option.textContent === "Claude Code · work")!.click());
-    expect(tab.sent.at(-1)).toEqual({ candidates: [{ agent: "claude", profile: "p-work", purpose: "changes" }] });
+    expect(tab.sent.at(-1)).toEqual({ candidates: [{ agent: "claude", profile: "p-work", model: null, effort: null, purpose: "changes" }] });
   } finally { await tab.unmount(); }
 });
 

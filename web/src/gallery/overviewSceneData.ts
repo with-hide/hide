@@ -268,11 +268,11 @@ export function overviewWorld(now: number): OverviewWorld {
       left_sidebar_visible: false,
       collapsed_workspace_ids: [],
       session_collapsed_checkout_ids: [],
-      workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: row.pinned })),
+      workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: row.pinned, primary_checkout_id: null })),
     },
     issue_work: issueWork,
     // Summaries on, so a record draws its flows and summaries rather than the plain request list.
-    status: { background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true } },
+    status: { background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true, profile: null, profile_missing: false, device: null, model: "", usage_limit: null, fallback: [], refusal: null } },
   } as SnapshotRest;
 
   const request = (offset: number, text: string, ago: number, summary: string | null = null) => ({ offset, text, at_unix_ms: now - ago, author: "operator" as const, images: 0, summary, answers: null, letter_from: null, count: 1, goal_command: false });

@@ -6,6 +6,7 @@
 // and the paired machines in the snapshot's `navigator.peers`. This only
 // words them, so each rule is tested without a browser.
 
+import type { PeerUpdate } from "./generated/snapshot";
 import type { MessageKey } from "./i18n/catalogs";
 import type { SnapshotRest } from "./snapshot";
 
@@ -117,7 +118,7 @@ export type Peer = {
    * update of the Hide there stands: the one it started there (B23), or the
    * one it asked of that computer's app (issue 3786).
    */
-  update?: PeerUpdateState | null;
+  update?: PeerUpdate | null;
   /** Its Hide while the two are connected (hide-core `PeerMachine::hide`); absent from an older daemon. */
   hide?: PeerHide | null;
   /**
@@ -138,24 +139,6 @@ export type Peer = {
    */
   settings_copy?: boolean;
 };
-
-/** Where an update between the two stands (`contracts/snapshot-wire-enums.json`: `peer_update`). */
-export type PeerUpdateState =
-  | "here"
-  | "there"
-  | "here_asked"
-  | "there_asked"
-  | "updating"
-  | "update_not_reached"
-  | "update_rolled_back"
-  | "update_busy"
-  | "update_failed"
-  | "update_none_newer"
-  | "update_check_failed"
-  | "update_download_failed"
-  | "update_not_installed"
-  | "update_install_failed"
-  | "update_unconfirmed";
 
 /**
  * A connected computer's Hide (hide-core `PeerHide`): the version its hello

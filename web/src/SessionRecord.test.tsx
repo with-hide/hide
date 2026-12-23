@@ -611,7 +611,7 @@ const view = (id: string, patch: Partial<RecordView> = {}): RecordView => ({ dev
 
 it("draws an image as a thumbnail and every View with no picture as a compact row, then the issues, with +N for the rest (D-40)", async () => {
   const scene = sidebarScene("reference", REFERENCE_FOLDS, AT).rest;
-  const rest = { ...scene, status: { ...scene.status, background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true } } } as SnapshotRest;
+  const rest = { ...scene, status: { ...scene.status, background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } } } as SnapshotRest;
   const checkout = rest.navigator!.workspaces!.find((row) => row.id === "hide")!.checkouts[0]!;
   const views = [
     view("doc", { checkout_path: checkout.path, path: `${checkout.path}/docs/doc.md`, lines: ["", "# Menu PRD", "body"] }),

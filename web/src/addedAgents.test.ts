@@ -5,7 +5,7 @@ import { initializeInterfaceI18n } from "./i18n/instance";
 import type { AddedAgent } from "./snapshot";
 
 const t = initializeInterfaceI18n("en").getFixedT(null, "translation");
-const added = (id: string, over: Partial<AddedAgent> = {}): AddedAgent => ({ id, name: id.toUpperCase(), file: `${id}.toml`, path: `/h/${id}.toml`, talk: { test: "passed", reason: null }, on: true, ...over });
+const added = (id: string, over: Partial<AddedAgent> = {}): AddedAgent => ({ id, name: id.toUpperCase(), file: `${id}.toml`, path: `/h/${id}.toml`, talk: { test: "passed", reason: null, cause: null }, on: true, ...over });
 
 afterEach(() => setAddedLogos(undefined));
 
@@ -15,9 +15,9 @@ it("dims in a bot's agent menu only an added agent that is on and cannot talk: n
     unreadable: null,
     added: [
       added("ok"),
-      added("slow", { talk: { test: "pending", reason: null } }),
+      added("slow", { talk: { test: "pending", reason: null, cause: null } }),
       added("mute", { talk: null }),
-      added("broken", { talk: { test: "failed", reason: "it did not answer initialize" } }),
+      added("broken", { talk: { test: "failed", reason: "it did not answer initialize", cause: null } }),
       added("gone", { talk: { test: "untested", reason: "gone-cli", cause: "program_missing" } }),
       added("off", { talk: { test: "untested", reason: null, cause: "switched_off" }, on: false }),
     ],

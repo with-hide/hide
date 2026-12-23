@@ -7,6 +7,7 @@
 //! and `hide device list` read who opens this machine, whom it opens and
 //! whether the two are connected from the snapshot like everything else.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The most machines a list holds: every guest a host grants and every
@@ -242,7 +243,7 @@ pub enum PeerReason {
     RelayMonthlyLimit,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PeerUpdate {
     /// This machine's Hide is the older one.

@@ -22,7 +22,7 @@ use super::desk::AcpTest;
 use super::*;
 use crate::model::{
     AddedAgentSnapshot, AddedTalkSnapshot, AgentDefinitionsSnapshot, CopiedDefinitionSnapshot,
-    RejectedDefinitionSnapshot,
+    RejectedDefinitionSnapshot, TalkTest,
 };
 use crate::recover::lock;
 use hide_agent_adapter::definition::{Catalog, Source};
@@ -197,16 +197,16 @@ impl Runtime {
                 };
                 let talk = definition.acp_run.as_ref().map(|_| {
                     let (test, reason, cause) = match agent.map(|agent| self.acp_test(agent)) {
-                        Some(AcpTest::Passed) => ("passed", None, None),
-                        Some(AcpTest::Failed(why)) => ("failed", Some(why), None),
+                        Some(AcpTest::Passed) => (TalkTest::Passed, None, None),
+                        Some(AcpTest::Failed(why)) => (TalkTest::Failed, Some(why), None),
                         Some(AcpTest::Untested(why)) => (
-                            "untested",
+                            TalkTest::Untested,
                             Some(why.program().unwrap_or_default().to_owned()),
-                            Some(why.code()),
+                            Some(why.cause()),
                         ),
                         // A file just read is not Hide Bot's until the
                         // read is handed to it.
-                        Some(AcpTest::Pending) | None => ("pending", None, None),
+                        Some(AcpTest::Pending) | None => (TalkTest::Pending, None, None),
                     };
                     AddedTalkSnapshot {
                         test,

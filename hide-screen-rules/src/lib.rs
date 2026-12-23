@@ -25,6 +25,7 @@
 //! work a rule set can ask for, so a rule set from the operator's own file is
 //! as safe to evaluate as a built-in one.
 
+use schemars::JsonSchema;
 use std::cmp::Ordering;
 use std::fmt;
 
@@ -186,8 +187,9 @@ pub struct Manifest {
 /// Hide alone, and a value it does not know is refused. A start that has
 /// not registered names the folder trust question and the sign-in screen,
 /// and a row stopped on any of them says which, in the operator's language.
-#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "ScreenAsks")]
 pub enum Asks {
     /// The agent's question whether to trust the folder it starts in, which
     /// Hide answers from the trust file the agent's definition declares

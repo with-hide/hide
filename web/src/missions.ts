@@ -15,7 +15,7 @@ import { orderByDependencies } from "./projectBoard";
 import { humanTurnText } from "./humanTurn";
 import { resumeProvider } from "./linkPanel";
 import { lineNode, nodeKindWord, nodeRepo, resultLine, waitCard, waitCardWords } from "./missionLine";
-import type { AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionExternal, MissionOutside, MissionWaitTarget } from "./snapshot";
+import type { BriefPull, AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, OlderHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionOutside, MissionWaitTarget, BriefAttention, BriefGate } from "./snapshot";
 import { pullLabel, pullName } from "./codeHost";
 
 export function missionOf(rest: SnapshotRest | null | undefined, id: string): Mission | null {
@@ -177,7 +177,7 @@ export const DECISION_VIEWS_SHOWN = 3;
  * listed, so a node reads as its agent does everywhere; else the node's
  * state, a node that waits on another dashed.
  */
-export function nodeMark(node: Pick<MissionNode, "status" | "blocked" | "agent_runtime">, worker: RowMark | null): RowMark {
+export function nodeMark(node: Pick<MissionNodeBrief, "status" | "blocked" | "agent_runtime">, worker: RowMark | null): RowMark {
   // A working node whose worker Hide put to sleep is not at work, row or none.
   if (workerAsleep(node)) return "asleep";
   if (worker && node.status === "working") return worker;
@@ -418,7 +418,7 @@ export function liveNodes<N extends MissionNodeBrief>(mission: { nodes: readonly
  * causes; a person's turn says what and where, PRD ask-human B25), or the working step the open
  * decision stopped. Null for a step nobody has to look at.
  */
-export type HoldReason = { kind: "attention"; attention: Omit<MissionAttention, "choices"> } | { kind: "worker"; escalation: WorkerEscalation } | { kind: "decision" };
+export type HoldReason = { kind: "attention"; attention: BriefAttention } | { kind: "worker"; escalation: WorkerEscalation } | { kind: "decision" };
 
 /** What `holdReason` reads of a mission: its state, and the decision with the node it stopped. */
 export type HoldMission = Pick<Mission, "status" | "decision"> & { question?: Pick<NonNullable<Mission["question"]>, "node" | "nodes"> | null; conductor_letters?: MissionHeldLetters | null };
@@ -561,7 +561,7 @@ export type NodeLook = "waiting" | "working" | "done" | "external" | "cancelled"
  * answer of an agent's life (`agent_runtime`, as `hide agent show` gives
  * it): nothing works it until a letter wakes it.
  */
-export function workerAsleep(node: Pick<MissionNode, "status" | "agent_runtime">): boolean {
+export function workerAsleep(node: Pick<MissionNodeBrief, "status" | "agent_runtime">): boolean {
   return node.status === "working" && node.agent_runtime === "asleep";
 }
 
@@ -1100,6 +1100,9 @@ function waitingOnWord(on: Extract<MissionNodeWork, { state: "waiting" }>["on"],
       return on.keys.join(", ");
     case "below":
       return t("mission.work.on.below", { node: on.node });
+    // The core names a wait's target only on a waiting node, which has no worker to rest (`node_work`).
+    case "target":
+      return t("mission.kind.external");
     default:
       return t(`mission.work.on.${on.kind}`);
   }
@@ -1208,13 +1211,13 @@ export function eventWords(event: MissionEvent, t: TFunction<"translation">, pul
  * left out. They are never the operator's turn: only the eye strip, the plan's
  * `내가 볼 곳 N` and the list row's grey eye count show them.
  */
-export function gatesAhead<N extends { status: MissionNode["status"]; gate?: MissionGate | null }>(mission: { status: Mission["status"]; nodes: readonly N[] }): N[] {
+export function gatesAhead<N extends { status: MissionNode["status"]; gate?: BriefGate | null }>(mission: { status: Mission["status"]; nodes: readonly N[] }): N[] {
   if (!missionOpen(mission)) return [];
   return mission.nodes.filter((node) => node.gate?.state === "ahead" && node.status !== "dropped");
 }
 
 /** The gate a card draws (PRD node-presets D-09): a start gate once passed has done its work before the node began, so only the panel keeps it; any other gate as it stands. */
-export function cardGate<G extends Pick<MissionGate, "state" | "when">>(gate: G | null | undefined): G | null {
+export function cardGate<G extends Pick<BriefGate, "state" | "when">>(gate: G | null | undefined): G | null {
   return gate && !(gate.state === "passed" && gate.when === "start") ? gate : null;
 }
 
@@ -1314,7 +1317,7 @@ function pullWords(number: number, pulls: MissionPulls | undefined, repo: string
 }
 
 /** What `pullRefs` reads of a node: the desktop's node, or the phone's as `phoneLineNode` reads it. */
-type PulledNode = { key?: string; repos?: readonly ({ key: string } | string)[]; pr?: number | null; pr_reference?: ChangeRequestRef | null; prs?: readonly MissionNodePr[]; base_pr?: number | null; base_reference?: ChangeRequestRef | null; external?: MissionExternal | null; wait_target?: MissionWaitTarget | null; outside?: MissionOutside | null; attention?: { pr?: number | null; repo?: string | null; reference?: ChangeRequestRef | null } | null };
+type PulledNode = { key?: string; repos?: readonly ({ key: string } | string)[]; pr?: number | null; pr_reference?: ChangeRequestRef | null; prs?: readonly MissionNodePr[]; base_pr?: number | null; base_reference?: ChangeRequestRef | null; external?: MissionWaitTarget | null; wait_target?: MissionWaitTarget | null; outside?: MissionOutside | null; attention?: { pr?: number | null; repo?: string | null; reference?: ChangeRequestRef | null } | null };
 
 /**
  * Where one of a mission's pull requests opens, the one rule every screen that presses one shares (review S2, B-27): by
@@ -1322,7 +1325,7 @@ type PulledNode = { key?: string; repos?: readonly ({ key: string } | string)[];
  * no address, by its number only in its own repository's project row (an older core's numbers are the home's), and
  * nowhere for a repository no project row holds: never another repository's `#12` in its place.
  */
-export function missionPullCard(mission: Pick<Mission, "repos" | "workspace_id">, node: { repos?: readonly ({ key: string } | string)[] }, pr: Pick<MissionNodePr, "number" | "repo" | "url" | "reference">): { url: { workspace_id: string | null; url: string; number: number; reference: ChangeRequestRef | null } } | { number: { workspace_id: string; number: number } } | null {
+export function missionPullCard(mission: Pick<Mission, "repos" | "workspace_id">, node: { repos?: readonly ({ key: string } | string)[] }, pr: Omit<BriefPull, "state">): { url: { workspace_id: string | null; url: string; number: number; reference: ChangeRequestRef | null } } | { number: { workspace_id: string; number: number } } | null {
   const repo = pr.repo ?? nodeRepo(node);
   const workspace = repoWorkspace(mission, repo);
   const url = pr.url ?? pr.reference?.url ?? null;
@@ -1346,7 +1349,7 @@ function prWords(pr: number | null, t: TFunction<"translation">, pulls?: Mission
 }
 
 /** Why a node waits on someone to look, in one line (PRD mission-node-simple B2): its hover, its panel and its 내 차례 item say the same. `repo` is the key of the repository `pr` is in. */
-export function attentionReasonText(reason: MissionAttentionReason | MissionHeldCellReason, pr: number | null, t: TFunction<"translation">, unmet = 0, pulls?: MissionPulls, repo = ""): string {
+export function attentionReasonText(reason: MissionAttentionReason | MissionHeldCellReason | OlderHeldCellReason, pr: number | null, t: TFunction<"translation">, unmet = 0, pulls?: MissionPulls, repo = ""): string {
   // A refused close says how many finished nodes have a line empty when the core counted them.
   if (reason === "close_refused" && unmet > 0) return t("mission.attention.reason.close_refused_unmet", { count: unmet });
   return t(`mission.attention.reason.${reason}`, { pr: prWords(pr, t, pulls, repo) });
@@ -1357,7 +1360,7 @@ export function attentionReasonText(reason: MissionAttentionReason | MissionHeld
  * none for a dropped node or in a cancelled mission, whose work stays as it
  * was left.
  */
-export function openAttention<A extends Omit<MissionAttention, "choices">>(mission: Pick<Mission, "status">, node: Pick<MissionNode, "status"> & { attention: A | null }): A | null {
+export function openAttention<A extends BriefAttention>(mission: Pick<Mission, "status">, node: Pick<MissionNode, "status"> & { attention: A | null }): A | null {
   return mission.status === "cancelled" || node.status === "dropped" ? null : node.attention;
 }
 
@@ -1378,7 +1381,7 @@ export type MissionAskOf<M extends MissionBrief> = { mission: M; since_unix_ms: 
 
 /** The last still-open held PR and the other open PRs, from the core's
  * merge reading. Older cores omit `prs` and keep their previous PR display. */
-export function mergePull(node: Pick<MissionNode, "merge" | "pr" | "pr_state" | "pr_reference"> & { prs?: readonly MissionNodePr[]; repos?: readonly ({ key: string } | string)[] }): { number: number | null; repo: string; state: PrState | null; reference: ChangeRequestRef | null; more: number } {
+export function mergePull(node: Pick<MissionNodeBrief, "merge" | "pr" | "pr_state" | "pr_reference"> & { prs?: readonly MissionNodePr[]; repos?: readonly ({ key: string } | string)[] }): { number: number | null; repo: string; state: PrState | null; reference: ChangeRequestRef | null; more: number } {
   // The pull requests with their repositories are the authority; the numbers alone are an older core's (PRD mission-multi-repo D-7).
   const home = nodeRepo(node);
   const open = node.merge?.pulls ?? node.merge?.prs?.map((number) => ({ repo: home, number }));
@@ -1393,7 +1396,7 @@ export function mergePull(node: Pick<MissionNode, "merge" | "pr" | "pr_state" | 
 }
 
 /** When a mission began to ask, which its own Needs You row stands by: its first ask's time, else its start. */
-export function missionAskSince(mission: Pick<Mission, "asks" | "created_at_unix_ms">): number {
+export function missionAskSince(mission: Pick<MissionBrief, "asks" | "created_at_unix_ms">): number {
   return mission.asks?.[0]?.since_unix_ms ?? mission.created_at_unix_ms;
 }
 

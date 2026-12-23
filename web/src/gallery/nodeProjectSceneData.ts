@@ -6,6 +6,7 @@
 // scene draws it. Every name is example data.
 
 import type { DiskCleanup, ProjectTasks, SnapshotRest, Task, Workspace } from "../snapshot";
+import { blankCheckout } from "../blankRows";
 import { coreLinkRest, NODE_DEVICE } from "./coreLinkSceneData";
 import type { SceneContent } from "./sceneData";
 
@@ -70,7 +71,7 @@ function nodeProject(project: Workspace, source: NodeIssueSource, reviewed: bool
     landed: true,
     tabs: [],
     strip: [],
-    agent_summary: undefined,
+    agent_summary: blankCheckout().agent_summary,
     worktree: main.worktree ? { ...main.worktree, path: `${project.path}.worktrees/fix-sidebar`, branch: "fix-sidebar", is_main: false } : main.worktree,
   };
   return {
@@ -79,7 +80,7 @@ function nodeProject(project: Workspace, source: NodeIssueSource, reviewed: bool
     is_git: true,
     tasks: tasks(source, nowMs),
     checkouts: [main, merged],
-    cleanup: reviewed ? nodeCleanup(project) : null,
+    cleanup: reviewed ? nodeCleanup(project) : undefined,
     disk: { total_bytes: 2_400_000_000, unavailable_reason: null, measuring: false, free_bytes: 180_000_000_000, confirmed_bytes: 2_400_000_000, layers: { build_cache: 1_300_000_000, dependencies: 700_000_000, source: 300_000_000, other: 60_000_000, shared_git: 40_000_000 } },
   };
 }

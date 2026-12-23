@@ -377,7 +377,7 @@ fn row_8_a_long_rest_leaves_the_thread_resting() {
     let root = tempfile::tempdir().unwrap();
     let mut asleep = session_row("p0", "s-b0", false, false);
     asleep.sleep = Some(AgentSleepSnapshot {
-        state: "sleeping".into(),
+        state: crate::model::SleepState::Sleeping,
         reason: None,
         since_unix_ms: 1,
         progress: None,

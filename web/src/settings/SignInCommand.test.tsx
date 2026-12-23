@@ -24,7 +24,7 @@ vi.hoisted(() => {
 
 const ok: KitPiece = { state: "installed", why: null, location: null, repairs: false };
 const codexAgent: KitAgent = { id: "codex", label: "Codex", availability: "available", enabled: true, chosen: true, skill: ok, hook: ok, doc_url: "", partial: false, features: [], sessions: null, update: null };
-const codexSignedOut = { id: "codex", label: "Codex", agent: "codex", state: "needs_login", headline: "", message: null, installed: true, selectable: false, retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: false, models_unavailable_reason: null } as AiProvider;
+const codexSignedOut = { id: "codex", label: "Codex", agent: "codex", state: "needs_login", headline: "", message: null, installed: true, selectable: false, retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: false, models_unavailable_reason: null, device_id: null, login_checked: true, weekly: null, past_limit: false } as AiProvider;
 
 const state = () => ({
   connection: "live" as const,

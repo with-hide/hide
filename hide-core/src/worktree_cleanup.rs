@@ -117,16 +117,6 @@ pub enum CleanupOutcome {
     Failed,
 }
 
-impl CleanupOutcome {
-    fn code(self) -> &'static str {
-        match self {
-            Self::Removed => "removed",
-            Self::Skipped => "skipped",
-            Self::Failed => "failed",
-        }
-    }
-}
-
 /// Why a worktree may not be removed, or was not: what a review found, and
 /// from `Changed` on what a confirmation did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
@@ -1414,7 +1404,7 @@ fn empty_cells(
     let mut record = |result: CellResult| {
         crate::diagnostic!(serde_json::json!({
             "component": "cleanup",
-            "kind": format!("cell.{}", result.outcome.code()),
+            "kind": format!("cell.{}", crate::schema::word(result.outcome)),
             "cleanup_id": run.id,
             "workspace_id": run.workspace_id,
             "checkout": result.path,
@@ -1841,10 +1831,10 @@ pub(crate) fn spawn_gone_checkout_close(
                 },
             );
             let (kind, outcome, code, reason) = match &result {
-                Ok(()) => ("gone_worktree.closed", "closed", None, None),
+                Ok(()) => ("gone_worktree.closed", "closed".to_owned(), None, None),
                 Err(refusal) => (
                     "gone_worktree.kept",
-                    refusal.outcome.code(),
+                    crate::schema::word(refusal.outcome),
                     Some(refusal.code),
                     Some(refusal.message.as_str()),
                 ),
@@ -1947,7 +1937,7 @@ pub fn spawn_confirm(
                         .flatten();
                     crate::diagnostic!(serde_json::json!({
                         "component": "cleanup",
-                        "kind": format!("worktree.{}", row.result.map_or("unknown", CleanupOutcome::code)),
+                        "kind": format!("worktree.{}", row.result.map_or_else(|| "unknown".to_owned(), crate::schema::word)),
                         "cleanup_id": id,
                         "workspace_id": review.workspace_id,
                         "checkout": row.path,

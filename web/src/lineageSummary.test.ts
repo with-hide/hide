@@ -4,6 +4,7 @@ import { legacyAgentRow } from "../test/legacyAgentRow";
 import { describe, expect, it } from "vitest";
 
 import type { AgentRow, Workspace } from "./snapshot";
+import { blankCheckout, blankTab, blankWorkspace } from "./blankRows";
 
 function agent(pane: string, patch: Partial<AgentRow> = {}): AgentRow {
   return legacyAgentRow({
@@ -27,7 +28,7 @@ function agent(pane: string, patch: Partial<AgentRow> = {}): AgentRow {
 }
 
 function workspace(device: string, rows: { id: string; branch: string; panes: string[]; pr?: number }[]): Workspace {
-  return { agent_scope: emptyScope(),
+  return { ...blankWorkspace(), agent_scope: emptyScope(),
     id: `${device}-project`,
     label: "hide",
     path: `/${device}/hide`,
@@ -36,7 +37,7 @@ function workspace(device: string, rows: { id: string; branch: string; panes: st
     temporary: false,
     pinned: false,
     inactive_checkouts: { expanded: false, checkout_ids: [] },
-    checkouts: rows.map((row) => ({ agent_scope: emptyScope(),
+    checkouts: rows.map((row) => ({ ...blankCheckout(), agent_scope: emptyScope(),
       id: row.id,
       workspace_id: `${device}-workspace`,
       label: row.branch,
@@ -46,13 +47,13 @@ function workspace(device: string, rows: { id: string; branch: string; panes: st
       is_worktree: row.branch !== "main",
       exists: true,
       has_panes: true,
-      pull_request: row.pr ? { number: row.pr, title: "PR", url: "https://example.test", badge: "open", review: null, is_draft: false } : null,
-      tabs: [{ id: "tab", workspace_id: null, checkout_id: row.id, label: null, empty: false, delegated: false, panes: row.panes.map((id) => ({ id }) as never) }],
+      pull_request: row.pr ? { number: row.pr, title: "PR", url: "https://example.test", badge: "open", review: null, is_draft: false } as never : null,
+      tabs: [{ ...blankTab(), id: "tab", workspace_id: null, checkout_id: row.id, label: null, empty: false, delegated: false, panes: row.panes.map((id) => ({ id }) as never) }],
       active_tab_id: null,
       strip: [],
       next_tab_label: "2",
     })),
-  } as Workspace;
+  };
 }
 
 describe("folded checkout lineage", () => {

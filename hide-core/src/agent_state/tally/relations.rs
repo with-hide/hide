@@ -1,29 +1,40 @@
 //! The command palette's lineage groups, independent of translated labels.
 use super::scope::{RowRef, row_references};
 use crate::model::{SidebarAgentSnapshot, WorkspaceSnapshot};
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "AgentRelation")]
 pub struct Group {
     pub issues: Vec<String>,
     pub project_id: String,
     pub checkout_id: String,
     pub rows: Vec<Row>,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// What a row of a relation is to the pull request's checkout.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RelationTag {
+    Here,
+    Parent,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "AgentRelationRow")]
 pub struct Row {
     pub pane_id: String,
     pub occurrence: usize,
     pub depth: usize,
-    pub tag: Option<&'static str>,
+    pub tag: Option<RelationTag>,
     pub caption_parent: Option<String>,
 }
 
 fn row(
     agent: &SidebarAgentSnapshot,
     depth: usize,
-    tag: Option<&'static str>,
+    tag: Option<RelationTag>,
     references: &HashMap<*const SidebarAgentSnapshot, RowRef>,
 ) -> Row {
     Row {
@@ -111,14 +122,19 @@ pub(super) fn project(
             .enumerate()
             .map(|(d, a)| row(a, d, None, &references))
             .collect();
-        rows.push(row(agent, depth, Some("here"), &references));
+        rows.push(row(agent, depth, Some(RelationTag::Here), &references));
         if let Some(parent) = top
             .lineage_parent_pane_id
             .as_deref()
             .and_then(|p| by_pane.get(p))
             && !inside.contains(parent.pane_id.as_str())
         {
-            rows.push(row(parent, depth + 1, Some("parent"), &references));
+            rows.push(row(
+                parent,
+                depth + 1,
+                Some(RelationTag::Parent),
+                &references,
+            ));
         }
         walk(
             agent,

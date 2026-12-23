@@ -19,11 +19,15 @@ mod disk;
 mod kit;
 mod links;
 mod memory;
+mod missions;
 mod overview_graph;
 mod plans;
 mod pulls;
+mod session_threads;
 mod store;
+mod suggestions;
 mod views;
+mod workspaces;
 
 /// A value beside the name of its type in the contract.
 type Written = (&'static str, Value);
@@ -34,11 +38,15 @@ fn all() -> Vec<Written> {
         kit::written(),
         links::written(),
         memory::written(),
+        missions::written(),
         overview_graph::written(),
         plans::written(),
         pulls::written(),
+        session_threads::written(),
         store::written(),
+        suggestions::written(),
         views::written(),
+        workspaces::written(),
     ]
     .concat()
 }

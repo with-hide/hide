@@ -9,6 +9,7 @@
 //! Needs You number, the sidebar's row, the Missions tool and the phone all
 //! read this list and work none of it out again.
 
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::missions::{AnswerState, MissionView, NodeView};
@@ -19,7 +20,7 @@ use crate::missions::{AttentionReason, AttentionTo, MissionStatus, NodeStatus};
 use crate::model::SidebarAgentSnapshot;
 
 /// The kind of one ask, which says what the operator does about it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MissionAskKind {
     /// The open decision the Conductor asked, whether it works or rests.
@@ -42,14 +43,15 @@ pub enum MissionAskKind {
 }
 
 /// A worker's person's turn as the row says it: what kind of step, where.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
 pub struct AskHuman {
     pub kind: HumanKind,
     pub place: String,
 }
 
 /// One thing a mission asks of the operator now.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionTurnAsk")]
 pub struct MissionAskView {
     pub kind: MissionAskKind,
     /// The node it is about: a raise's, a worker's.

@@ -12,6 +12,7 @@
 //! log, which it extends, encodes and writes off the lock
 //! (docs/PERFORMANCE_TESTING.md). The thread is joined when the store drops.
 
+use schemars::JsonSchema;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -35,8 +36,9 @@ const LINE_LIMIT: usize = 600;
 const READ_CAP: u64 = 2 * 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionEventKind")]
 pub enum EventKind {
     /// The first plan.
     Planned,
@@ -84,14 +86,14 @@ pub enum EventKind {
 }
 
 /// Where an answer came from (B31).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AnswerSource {
     Banner,
     Conversation,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct MissionEvent {
     pub at_unix_ms: u64,
     pub kind: EventKind,

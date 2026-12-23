@@ -12,6 +12,7 @@ pnpm --dir web gen:types
 ```
 
 `the_committed_snapshot_types_are_what_the_core_writes` (hide-core) fails while the contract is not what the types say, and `web/scripts/gen-types.test.mjs` while the TypeScript is not what the contract says.
+A merge conflict in either file is settled by writing both again, never by hand.
 
 To move a part:
 

@@ -21,7 +21,7 @@ import { configureFileBytes, receiveBytes } from "./fileBytes";
 import type { SnapshotRest, TerminalPane } from "./snapshot";
 
 function pane(pane_id: string, transport_generation = 1): TerminalPane {
-  return { pane_id, closed: false, exit_code: null, transport_state: "controlling", transport_message: null, transport_generation };
+  return { pane_id, closed: false, exit_code: null, transport_state: "controlling", transport_message: null, transport_generation, transport_attempt: 0, transport_last_attempt_at_unix_ms: null, transport_exit_category: null, transport_retry_decision: "" };
 }
 
 function capture() {
@@ -131,7 +131,7 @@ describe("attachment upload", () => {
   it.each([
     { panes: [] },
     { panes: [{ ...pane("pane-1"), closed: true }] },
-    { panes: [{ ...pane("pane-1"), transport_generation: undefined }] },
+    { panes: [{ ...pane("pane-1"), transport_generation: undefined as never }] },
     { panes: [pane("pane-1", -1)] },
   ])("refuses an Explorer image before reading when its target is unavailable (%j)", async ({ panes }) => {
     const { events } = capture();

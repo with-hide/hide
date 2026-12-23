@@ -42,12 +42,12 @@ function provider(id: string, over: Partial<AiProvider> = {}): AiProvider {
     models_fixed: false,
     cli_default: false,
     models_unavailable_reason: null,
-    ...over,
+    device_id: null, login_checked: true, weekly: null, past_limit: false, ...over,
   };
 }
 
 function ai(providers: AiProvider[], over: Partial<BackgroundAi> = {}): BackgroundAi {
-  return { enabled: true, provider: "claude", chosen: true, providers, fallback: [], refusal: null, unavailable_reason: null, ...over };
+  return { enabled: true, provider: "claude", chosen: true, providers, fallback: [], refusal: null, unavailable_reason: null, profile: null, profile_missing: false, device: null, model: "", agent_summary: false, usage_limit: null, ...over };
 }
 
 describe("the model menu (B36)", () => {
@@ -101,7 +101,7 @@ describe("who can be chosen (B34, B35, B38)", () => {
 
   it("adds only selectable agents that are neither Runs on nor already listed", () => {
     expect(addableItems(ai(rows), none).map((row) => row.id)).toEqual(["codex"]);
-    expect(addableItems(ai(rows, { fallback: [{ provider: "codex", model: "" }] }), none)).toEqual([]);
+    expect(addableItems(ai(rows, { fallback: [{ provider: "codex", model: "", profile: null, profile_missing: false, device: null }] }), none)).toEqual([]);
   });
 
   it("dims the installed agents it cannot use, and leaves out the uninstalled and the unread", () => {
@@ -120,7 +120,7 @@ describe("an agent on a connected device (PRD wsl-device B11)", () => {
   const rows = [provider("claude"), provider("codex", { state: "needs_login", selectable: false }), provider("codex", { device_id: "wsl" }), provider("claude", { device_id: "wsl" })];
 
   it("finds the row on the machine the order runs each agent on", () => {
-    const placed = ai(rows, { provider: "codex", device: "wsl", fallback: [{ provider: "claude", model: "" }] });
+    const placed = ai(rows, { provider: "codex", device: "wsl", fallback: [{ provider: "claude", model: "", profile: null, profile_missing: false, device: null }] });
     expect(runsOnItem(placed, none)?.device_id).toBe("wsl");
     expect(orderItem(placed, none, "claude")?.device_id ?? null).toBeNull();
   });
@@ -151,7 +151,7 @@ describe("an agent's profiles as items (PRD agent-profiles-phase2 D-07, B16, B21
   const profile = (id: string, name: string, version = 1) => ({ id, kind: "claude-code", name, account: null, program: null, env_keys: [], version, install: null, folder: null, hook: null, skill: null });
   const machine = { state: "listed", version: 3, profiles: [profile("p-work", "work"), profile("p-gw", "opengateway", 2)], defaults: {} } as unknown as MachineAgentProfiles;
   const lists = (device: string | null) => (device === null ? machine : null);
-  const read = (id: string, version: number, over: Partial<AiProfileModels> = {}): AiProfileModels => ({ profile: id, version, models: ["opus"], model_labels: { opus: "glm-4.6" }, models_fixed: false, models_unavailable_reason: null, state: "ready", message: null, selectable: true, ...over });
+  const read = (id: string, version: number, over: Partial<AiProfileModels> = {}): AiProfileModels => ({ profile: id, version, models: ["opus"], model_labels: { opus: "glm-4.6" }, models_fixed: false, models_unavailable_reason: null, state: "ready", message: null, selectable: true, weekly: null, past_limit: false, ...over });
   const claude = provider("claude", { label: "Claude Code", models: ["sonnet"], profile_models: [read("p-work", 1, { models: [] }), read("p-gw", 2)] });
 
   it("offers each profile beside its agent with the profile's own list, the agent's where its read failed", () => {
@@ -168,21 +168,21 @@ describe("an agent's profiles as items (PRD agent-profiles-phase2 D-07, B16, B21
   });
 
   it("lists another item of the Runs on agent as a fallback, never the same item", () => {
-    const order = ai([claude], { profile: "p-work", fallback: [{ provider: "claude", profile: "p-gw", model: "opus" }] });
+    const order = ai([claude], { profile: "p-work", fallback: [{ provider: "claude", profile: "p-gw", model: "opus", profile_missing: false, device: null }] });
     expect(runsOnItem(order, lists)?.profileName).toBe("work");
     expect(fallbackItems(order, lists).map((entry) => itemKey(entry.item))).toEqual(["claude#p-gw"]);
     expect(addableItems(order, lists).map(itemKey)).toEqual(["claude"]);
   });
 
   it("keeps an item whose profile is gone in the order as missing, never offered and never answering", () => {
-    const gone = ai([claude], { profile: "p-old", profile_missing: true, fallback: [{ provider: "claude", profile: "p-older", profile_missing: true, model: "" }] });
+    const gone = ai([claude], { profile: "p-old", profile_missing: true, fallback: [{ provider: "claude", profile: "p-older", profile_missing: true, model: "", device: null }] });
     const chosen = runsOnItem(gone, lists);
     expect(chosen?.missing).toBe(true);
     expect(chosen?.selectable).toBe(false);
     expect(runsOnChoices(gone, lists).map(itemKey).at(-1)).toBe("claude#p-old");
     expect(fallbackItems(gone, lists)[0]?.item.missing).toBe(true);
     expect(hideAiCanAnswer(gone)).toBe(false);
-    expect(hideAiCanAnswer(ai([claude], { profile: "p-old", profile_missing: true, fallback: [{ provider: "claude", profile: "p-gw", model: "" }] }))).toBe(true);
+    expect(hideAiCanAnswer(ai([claude], { profile: "p-old", profile_missing: true, fallback: [{ provider: "claude", profile: "p-gw", model: "", profile_missing: false, device: null }] }))).toBe(true);
   });
 });
 
@@ -240,12 +240,12 @@ describe("whether Hide AI would answer now (B7, B66)", () => {
     expect(hideAiCanAnswer(ai([ready], { provider: null, chosen: false }))).toBe(false);
     expect(hideAiCanAnswer(ai([needsLogin], { provider: "codex" }))).toBe(false);
     // A listed agent that can answer keeps it answering.
-    expect(hideAiCanAnswer(ai([needsLogin, ready], { provider: "codex", fallback: [{ provider: "claude", model: "" }] }))).toBe(true);
-    expect(hideAiCanAnswer(ai([needsLogin, provider("pi", { state: "unavailable", selectable: false })], { provider: "codex", fallback: [{ provider: "pi", model: "" }] }))).toBe(false);
+    expect(hideAiCanAnswer(ai([needsLogin, ready], { provider: "codex", fallback: [{ provider: "claude", model: "", profile: null, profile_missing: false, device: null }] }))).toBe(true);
+    expect(hideAiCanAnswer(ai([needsLogin, provider("pi", { state: "unavailable", selectable: false })], { provider: "codex", fallback: [{ provider: "pi", model: "", profile: null, profile_missing: false, device: null }] }))).toBe(false);
     // An older daemon that sends no `enabled` is on.
-    const older = ai([ready]);
+    const older: Partial<BackgroundAi> = ai([ready]);
     delete older.enabled;
-    expect(hideAiCanAnswer(older)).toBe(true);
+    expect(hideAiCanAnswer(older as BackgroundAi)).toBe(true);
   });
 });
 
@@ -258,7 +258,7 @@ describe("the usage limit menu (PRD hide-ai-usage-limit D-01)", () => {
 
   it("reads an older daemon's missing limit as 90 and null as No limit, and round-trips the select value", () => {
     expect(usageLimitOf(undefined)).toBe(90);
-    expect(usageLimitOf(ai([]))).toBe(90);
+    expect(usageLimitOf(ai([], { usage_limit: undefined as never }))).toBe(90);
     expect(usageLimitOf(ai([], { usage_limit: 95 }))).toBe(95);
     expect(usageLimitOf(ai([], { usage_limit: null }))).toBeNull();
     expect(usageLimitToValue(null)).toBe("none");

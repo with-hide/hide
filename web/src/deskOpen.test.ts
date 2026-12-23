@@ -9,6 +9,7 @@ import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { workspaceKey } from "./viewLayout";
 import type { DispatchFn } from "./ws";
+import { blankCheckout, blankPane } from "./blankRows";
 
 // Expected answers are PRD desk-own-desk D-03, D-12, D-15, B10, B11, B14,
 // B16, B17, B34, B37-B39 and PRD desk-2-ui B7, B26: what a press in Desk
@@ -16,9 +17,9 @@ import type { DispatchFn } from "./ws";
 // desk, and the desk shows, beside the session open beside Desk or at the
 // window's right edge, with no checkout brought in front.
 
-const checkout = (id: string, path: string, pane: string): Checkout => ({
+const checkout = (id: string, path: string, pane: string): Checkout => ({ ...blankCheckout(),
   id, workspace_id: `w-${id}`, path, label: id, branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, agent_scope: undefined as never, next_tab_label: "Tab 2",
-  tabs: [{ id: `t-${id}`, workspace_id: `w-${id}`, checkout_id: id, label: "Tab 1", empty: false, delegated: false, panes: [{ id: pane, device_id: "local", device_pane_id: pane, cwd: path, engine_label: null, terminal_title: null, identity_label: null, status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false }] }], active_tab_id: `t-${id}`, strip: [],
+  tabs: [{ id: `t-${id}`, workspace_id: `w-${id}`, checkout_id: id, label: "Tab 1", empty: false, delegated: false, panes: [{ ...blankPane(), id: pane, device_id: "local", device_pane_id: pane, cwd: path, engine_label: null, terminal_title: null, identity_label: null, status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false }], sidebar: { focused_pane_id: "", manual_name: null, number: 0, named_by_operator: false, program: null }, agent: null }], active_tab_id: `t-${id}`, strip: [],
 });
 const workspace = (one: Checkout, pulls: { number: number; url: string }[] = []) => ({ id: one.workspace_id, label: one.label, device_id: "local", path: one.path, registered: true, temporary: false, pinned: false, inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: undefined as never, checkouts: [one], pull_requests: pulls });
 const layout = { root: { area: { id: "a1", active: "d1", displays: [{ id: "d1" }] } }, active_area: "a1", display_count: 1, limits: { areas: 6, depth: 3, displays: 32 } };

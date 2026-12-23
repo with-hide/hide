@@ -36,7 +36,7 @@ async function card(from: Parameters<typeof conversationSleep>[1]) {
 const inPane = (sleep: AgentSleep) => ({ row: { sleep } });
 
 it("says Sleeping with the last progress line and wakes the agent in its pane", async () => {
-  const { container, actions, button } = await card(inPane({ state: "sleeping", since_unix_ms: 0, progress: "e2e 기다리는 방식 바꾸는 중" }));
+  const { container, actions, button } = await card(inPane({ state: "sleeping", since_unix_ms: 0, progress: "e2e 기다리는 방식 바꾸는 중", reason: null }));
   expect(container.querySelector("[data-pane-sleep]")?.getAttribute("data-pane-sleep")).toBe("sleeping");
   expect(container.textContent).toContain("Sleeping");
   expect(container.querySelector("[data-pane-sleep-progress]")?.textContent).toBe("e2e 기다리는 방식 바꾸는 중");
@@ -46,14 +46,14 @@ it("says Sleeping with the last progress line and wakes the agent in its pane", 
 });
 
 it("says a wake is under way, how old the conversation is, and offers nothing to press", async () => {
-  const { container } = await card(inPane({ state: "waking", since_unix_ms: Date.now() - 3 * 24 * 60 * 60 * 1000 }));
+  const { container } = await card(inPane({ state: "waking", since_unix_ms: Date.now() - 3 * 24 * 60 * 60 * 1000, reason: null, progress: null }));
   expect(container.querySelector('[role="status"]')?.textContent).toBe("Waking…");
   expect(container.textContent).toContain("Resuming the conversation from 3d ago");
   expect(container.querySelector("button")).toBeNull();
 });
 
 it("says a failed wake and why, and offers Retry and a new session", async () => {
-  const { container, actions, button } = await card(inPane({ state: "failed", since_unix_ms: 0, reason: "The conversation file is gone" }));
+  const { container, actions, button } = await card(inPane({ state: "failed", since_unix_ms: 0, reason: "The conversation file is gone", progress: null }));
   expect(container.textContent).toContain("Couldn’t resume this conversation");
   expect(container.querySelector('[role="alert"]')?.textContent).toBe("The conversation file is gone");
   await act(async () => button("[data-agent-wake-retry]")!.click());

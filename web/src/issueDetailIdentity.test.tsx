@@ -33,7 +33,7 @@ const task = (title: string): Task => ({ key, source: "local", id: "L-1", url: n
 const project = (id: string, device: string, title: string): Workspace & { tasks: NonNullable<Workspace["tasks"]> } => ({
   id, device_id: device, path: "/repo", label: id, is_git: true, branches: ["main"], default_branch: "main",
   registered: true, temporary: false, pinned: false, inactive_checkouts: { expanded: false, checkout_ids: [] },
-  checkouts: [], agent_scope: emptyScope(), tasks: { source: null, tasks: [task(title)], overflow: false, sources: [] },
+  checkouts: [], agent_scope: emptyScope(), tasks: { source: null, tasks: [task(title)], overflow: false, sources: [] }, home_issues: { repository: null, issues: [], overflow: false }, remote_target_id: null, expanded: false, repo_name: "", session_workspace_ids: [], last_activity_unix_ms: null, session_folds: { empty: [], child_only: [], cleanup: [], empty_open: false, cleanup_open: false, open_prs: 0 }, agent_presence: { working: false }, removal: { pane_count: 0, running_agent_count: 0 },
 });
 const a = project("project-a", "device-a", "Memo on A");
 const b = project("project-b", "device-b", "Memo on B");
@@ -48,7 +48,7 @@ const origin = (workspace: Workspace, request: string, response: string): Backlo
 });
 const background = {
   enabled: true, provider: "claude", chosen: true, fallback: [], refusal: null, unavailable_reason: null,
-  providers: [{ id: "claude", label: "Claude Code", agent: "claude-code", state: "ready", headline: "", message: null, installed: true, selectable: true, retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: false, models_unavailable_reason: null }],
+  providers: [{ id: "claude", label: "Claude Code", agent: "claude-code", state: "ready", headline: "", message: null, installed: true, selectable: true, retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: false, models_unavailable_reason: null, device_id: null, login_checked: true, weekly: null, past_limit: false }], profile: null, profile_missing: false, device: null, model: "", agent_summary: false, usage_limit: null,
 } as BackgroundAi;
 
 // S1: two device project snapshots can share a path and L-1 without sharing content.

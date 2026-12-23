@@ -23,6 +23,7 @@
 //! looks before it is done (PRD mission-human-gate D-02); a schema 3 book
 //! has none and reads as it was.
 
+use schemars::JsonSchema;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -117,7 +118,7 @@ const WRITE_BUDGET: usize = 7 * 1024 * 1024;
 /// Where a mission stands. A cancelled mission is an end that nothing
 /// reopens (D-51); a done one reopens on a further instruction or a change
 /// to one of its pull requests (D-12, D-39).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MissionStatus {
     Planning,
@@ -156,7 +157,7 @@ impl MissionStatus {
 
 /// How far the mission goes (D-04, D-05): up to ready pull requests or
 /// branches, or through the merge into main.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MissionScope {
     #[default]
@@ -175,8 +176,9 @@ pub enum MissionScope {
 /// A book or a plan written before general nodes names `research` or
 /// `verify` here: a book is read as a general node with that preset
 /// (`convert_old_kinds`), a plan as `PlanKind` names it.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionNodeKind")]
 pub enum NodeKind {
     Change,
     General,
@@ -185,8 +187,11 @@ pub enum NodeKind {
 
 /// What a general node's work is (PRD node-presets D-02), the defaults it
 /// starts with read from its row of `PRESETS`.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionNodePreset")]
 pub enum Preset {
     Research,
     Verify,
@@ -198,8 +203,9 @@ pub enum Preset {
 /// CI and checkers (`end`, the gate of PRD mission-human-gate, as the
 /// operator decided 2026-11-14), or before its work starts, once every node
 /// it depends on is done (`start`).
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionGateWhen")]
 pub enum GateWhen {
     Start,
     #[default]
@@ -339,8 +345,9 @@ impl From<NodeKind> for PlanKind {
 }
 
 /// How a change node reaches main (D-16).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionDelivery")]
 pub enum Delivery {
     Pr,
     Direct,
@@ -350,8 +357,9 @@ pub enum Delivery {
 /// D-01, D-16): waiting to start, in progress (writing code, CI, review and
 /// the merge wait alike), done; and left out by a replan. What waits on
 /// someone is the node's `attention`, never a state of its own.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionNodeStatus")]
 pub enum NodeStatus {
     Planned,
     Working,
@@ -391,15 +399,17 @@ impl NodeStatus {
 }
 
 /// Why a node cannot start, derived from its dependencies (D-46, B51).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionBlocked")]
 pub enum Blocked {
     UpstreamDropped,
 }
 
 /// Who a node waits on (D-02, D-05).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionAttentionTo")]
 pub enum AttentionTo {
     Conductor,
     Operator,
@@ -408,8 +418,9 @@ pub enum AttentionTo {
 /// Who or what a mission node waits on now, decided once by the
 /// mission's view (`runtime::missions`) so `hide mission show`'s list, its
 /// node and the map's card read the same answer.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "MissionWaitingOn")]
 pub enum WaitingOn {
     /// Its raise, on whom it reached and why.
     Attention {
@@ -452,8 +463,11 @@ pub enum WaitingOn {
 /// Why a node waits on someone to look (PRD mission-node-simple D-04): the
 /// one `!` its card carries, and the line its hover and the operator's
 /// item say.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionAttentionReason")]
 pub enum AttentionReason {
     /// Every pull request is merged but a finish line is missing or failed
     /// (B6, B13).
@@ -651,8 +665,9 @@ pub(crate) fn cause_key_in(
 }
 
 /// Why Hide woke a sleeping worker (D-13).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionFixReason")]
 pub enum FixReason {
     CiFailed,
     Conflict,
@@ -686,8 +701,9 @@ pub struct Woken {
 /// its worker is stuck, for its Conductor to judge whether to hand the node
 /// to a fresh worker. A warning goes to the Conductor alone, never to the
 /// operator, and is no attention: it waits on no one's choice.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionWarningKind")]
 pub enum WarningKind {
     /// The review or verification round at the strength's limit failed
     /// (`NodeState::round_hold`): no round opens until the Conductor
@@ -725,8 +741,11 @@ impl WarningKind {
 /// refused it otherwise (an API error). `line` is the agent's own first line
 /// for it, a limit's reset time included when the agent gave one. A stop
 /// with no cause has none of these.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
+)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "MissionStopCause")]
 pub enum StopCause {
     Limit { line: String },
     Error { line: String },
@@ -745,7 +764,8 @@ impl StopCause {
 /// A warning a node carries now: raised once with one letter to its
 /// Conductor, and gone when its fact goes (the review passes, the worker
 /// moves, the node finishes or waits, `Mission::wait_of`).
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionNodeWarning")]
 pub struct NodeWarning {
     pub kind: WarningKind,
     /// The fact it stands on, which keys its letter: for failed reviews when
@@ -766,8 +786,9 @@ pub struct NodeWarning {
 
 /// What Hide itself did to a node last (D-07, D-15): the card's small Hide
 /// mark and the panel's line.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionHideAction")]
 pub enum HideAction {
     /// Finished the node: its pull requests and lines met.
     Done,
@@ -777,7 +798,8 @@ pub enum HideAction {
     Woke,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionHideMark")]
 pub struct HideMark {
     pub action: HideAction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -788,8 +810,9 @@ pub struct HideMark {
 }
 
 /// What the operator chose for a node that waits on them (B15, B16).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionOperatorAction")]
 pub enum OperatorAction {
     /// 끝으로: past the lines left open, as the operator's decision; for a
     /// refused close, 완료로 닫기, which does it for every finished node and
@@ -826,8 +849,9 @@ impl OperatorAction {
 
 /// The agent item the plan assigns to a node or to one of its checkers
 /// (D-08, D-34): the agent, its profile, its model and its effort.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "MissionWorker")]
 pub struct Worker {
     pub agent: String,
     /// The profile, by its id on the mission's machine, as a candidate names
@@ -1203,16 +1227,18 @@ impl WakeEvent {
 }
 
 /// A verify node's result (PRD mission-plan-visibility B33).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionVerdict")]
 pub enum Verdict {
     Pass,
     Fail,
 }
 
 /// How many of a verify node's checks passed.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "MissionChecks")]
 pub struct Checks {
     pub passed: u32,
     pub total: u32,
@@ -1221,7 +1247,8 @@ pub struct Checks {
 /// What the Conductor asks the operator beside its question (PRD
 /// mission-plan-visibility D-13, B25, B32). `key` names this question, so an
 /// answer to one the Conductor has since changed is refused (B26).
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionQuestion")]
 pub struct Question {
     pub key: u64,
     #[serde(default)]
@@ -1270,7 +1297,7 @@ pub(crate) const SHOW_LIMIT: usize = 4096;
 /// A View a decision shows the operator to look at, by the checkout that
 /// holds it: a link is a fact recorded when the View was opened or named,
 /// never a guess from its name or its time.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct ViewLink {
     pub device_id: String,
     pub checkout_path: String,
@@ -1304,7 +1331,7 @@ pub struct ViewLink {
 
 /// A picture of a page, kept in the page stills folder under `name`
 /// (`hide_kit::layout::page_stills_dir`), which says no path.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct PageStill {
     pub name: String,
     /// When it was taken, which orders the oldest out at a cap.
@@ -1390,8 +1417,9 @@ pub(crate) struct TurnAnswer {
 
 /// Why the operator's last answer from the banner did not reach the
 /// Conductor (B28, B39).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionAnswerFailure")]
 pub enum AnswerFailure {
     /// No Conductor runs the mission to read it.
     ConductorGone,
@@ -1619,7 +1647,8 @@ pub struct NodeHold {
 /// A node's wait as every screen draws it (`Mission::wait_of`): why, until
 /// when, and whether it is the mission's delay rather than the node's own
 /// hold.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionNodeWait")]
 pub struct NodeWait {
     pub why: String,
     pub until_unix_ms: u64,
@@ -1637,7 +1666,8 @@ pub struct HoldInput {
 /// The agent item, model and effort Hide started a node's worker with,
 /// proven for one registration: its pane's launch record named the
 /// registration's own conversation.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionNodeLaunch")]
 pub struct NodeLaunch {
     /// The worker's registration the launch was proven for.
     pub agent_id: String,
@@ -1658,7 +1688,7 @@ pub struct NodeLaunch {
 /// by which the map names it as it is called now, and its name then, which
 /// the map shows once the profile is gone (B23) and `hide mission show`
 /// prints. Never its account.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct NodeProfile {
     pub id: hide_agent_adapter::ProfileId,
     pub name: String,
@@ -2126,7 +2156,8 @@ pub enum OriginReport {
 /// (`runtime/mission_net.rs`, mission-144 D1-D3): who, when, and what became
 /// of the letter. The letter's intent names `told_at_unix_ms`, so the same
 /// notice sent again after a restart is the same letter.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionNetParent")]
 pub struct NetParent {
     /// The registration told: a pane agent's, or a Hide Bot thread's.
     pub agent_id: String,
@@ -2145,7 +2176,7 @@ pub struct NetParent {
 
 /// What became of the letter that tells a Conductor's parent of the safety
 /// net.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum NetLetter {
     /// Not kept yet: it is sent, or sent again after a restart. It never
@@ -2710,8 +2741,9 @@ pub(crate) struct LinesNow {
 /// `<node>:<line>`, met once that line is met, or the node is done
 /// (`Mission::dependency_met`). A node key has no `:`, so each text reads one
 /// way, and a plan of plain keys reads and writes as it did.
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
 #[serde(from = "String", into = "String")]
+#[schemars(rename = "MissionDependency")]
 pub struct Dependency {
     pub node: String,
     pub line: Option<String>,
@@ -2757,7 +2789,7 @@ impl std::fmt::Display for Dependency {
 /// changed in conversation keeps its own values (B3, B48); the agent list,
 /// the cleanup of merged worktrees and the way every mission's map is drawn
 /// apply to every mission at once.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConductorSettings {
     #[serde(default = "default_cap")]
@@ -2784,8 +2816,9 @@ pub struct ConductorSettings {
 /// Which way a mission's map runs: the work a node waits on above it
 /// (`down`), or to its left (`across`), for a mission whose many
 /// independent nodes would draw one row too wide to read.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionMapFlow")]
 pub enum MapFlow {
     #[default]
     Down,
@@ -2816,8 +2849,9 @@ impl Default for ConductorSettings {
 /// mission help`, and how many review rounds a node gets
 /// (`Strength::review_rounds`), which Hide counts. A mission from before it
 /// counts as `Normal`.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionStrength")]
 pub enum Strength {
     Fast,
     #[default]
@@ -2862,8 +2896,9 @@ fn default_cap() -> u8 {
 /// its profiles on the mission's machine, PRD agent-profiles-phase2 D-08),
 /// its model or the CLI's default, a fixed effort or none for the Conductor
 /// to choose, and what it is for.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "ConductorCandidate")]
 pub struct Candidate {
     pub agent: String,
     /// The profile, by its id on the core's machine, where Settings ›
@@ -5734,6 +5769,18 @@ impl MissionParties<'_> {
 #[cfg(test)]
 pub(crate) mod tests {
     use crate::mission_store::{MissionStore, Restored};
+
+    /// The card, the panel and the phone find a node's row of the table by
+    /// the preset's name on the wire, and a general node with no preset by a
+    /// row of its own.
+    #[test]
+    fn the_preset_table_has_one_row_for_each_preset_by_its_wire_name() {
+        let keys: Vec<serde_json::Value> =
+            super::PRESETS.iter().map(|row| row.key.into()).collect();
+        let mut named = crate::schema::words("MissionNodePreset");
+        named.push("general".into());
+        assert_eq!(keys, named);
+    }
 
     /// What its worker's row raises is its mission's ask only while a node is
     /// in progress, the one rule `mission_worker_panes` and `asks_of` share;
