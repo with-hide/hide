@@ -1301,7 +1301,7 @@ fn a_finished_reply_reaches_the_bot_once_while_its_thread_asks() {
         let (told, _) = desk.told();
         let result = format!("[Result #{thread}] Done with that.");
         assert!(told.text.contains(&result), "{asks:?}: {}", told.text);
-        let waits = format!("A question of thread #{thread} is on the operator's list");
+        let waits = format!("a question of thread #{thread} is on the operator's list");
         assert!(told.text.contains(&waits), "{asks:?}: {}", told.text);
         assert!(!told.text.contains("stands for what this result asks too"));
         desk.end_silent(&told);
@@ -1344,7 +1344,7 @@ fn a_result_says_that_its_threads_question_was_put_away() {
         let (thread, id) = desk.worked_and_asks(asks);
         desk.fold(&id, "dismissed");
         let (told, _) = desk.told();
-        let away = format!("The operator put away a question of thread #{thread}.");
+        let away = format!("the operator put away a question of thread #{thread}.");
         assert!(told.text.contains(&away), "{asks:?}: {}", told.text);
         assert!(
             !told.text.contains("on the operator's list"),
@@ -1481,10 +1481,29 @@ fn a_reply_beside_a_card_that_says_nothing_was_finished_is_no_result() {
     assert!(desk.quiet(), "put away");
     desk.fold(&id, "open");
     let press = json!({"thread": job.thread, "text": "Friday", "ask": card, "way": "direct"});
-    let (on, _) = desk.turn(press);
+    let (on, grant) = desk.turn(press);
+    let next = desk.ask(grant, "Which room?", &[]);
     desk.end(&on, TurnOutcome::Done);
+    // The bot never heard of the question, so it is told that it is settled.
     let (told, _) = desk.told();
     assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
+    let settled = format!(
+        "The operator answered the question of thread #{}",
+        job.thread
+    );
+    assert!(told.text.contains(&settled), "{}", told.text);
+    desk.end(&told, TurnOutcome::Done);
+    desk.fold(&format!("desk:{}:{next}", job.thread), "dismissed");
+    desk.session_asks(job.thread, 9, false);
+    let (woke, _) = desk.next();
+    assert_eq!(woke.thread, job.thread);
+    desk.end(&woke, TurnOutcome::Done);
+    let (told, _) = desk.told();
+    assert!(
+        !told.text.contains(&settled),
+        "of its own turn alone: {}",
+        told.text
+    );
     desk.end(&told, TurnOutcome::Done);
 
     let (_, grant) = desk.say("plan the launch");

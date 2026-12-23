@@ -1029,6 +1029,26 @@ impl Conversation {
             .any(|item| matches!(item, DeskItem::Ask { no_result, .. } if silent || *no_result))
     }
 
+    /// Whether the operator's answer to a question card began the turn that
+    /// left `reply`.
+    pub(crate) fn follows_answer(&self, reply: u64) -> bool {
+        let turn = self
+            .items
+            .iter()
+            .rev()
+            .skip_while(|item| item.id() != reply)
+            .skip(1)
+            .take_while(|item| !matches!(item, DeskItem::Reply { .. }));
+        let messages: Vec<u64> = turn
+            .filter(|item| matches!(item, DeskItem::User { .. }))
+            .map(DeskItem::id)
+            .collect();
+        self.items.iter().any(|item| {
+            matches!(item, DeskItem::Ask { answer: Some(answer), .. }
+                if messages.contains(&answer.message))
+        })
+    }
+
     /// A card after the last reply is of a turn that left none, silent or cut
     /// by an end of Hide: what it said of that reply (`no_result`) says
     /// nothing of the next one's.

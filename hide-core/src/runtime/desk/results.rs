@@ -272,6 +272,14 @@ impl Runtime {
                 Some(quiet) => format!("{quiet} {text}"),
                 None => text.clone(),
             };
+            let handed = if body.conversation.follows_answer(reply) {
+                format!(
+                    "{handed}\n(The operator answered the question of thread #{thread}, and this \
+                     result came after it. What they answered is settled: do not ask it again.)"
+                )
+            } else {
+                handed
+            };
             let Some(target) = self.desk.threads.body(room) else {
                 continue;
             };
@@ -566,7 +574,7 @@ impl Runtime {
                     text.push_str(if many {
                         "When a question card you put up asks what one of them asks, run `hide thread ask '<the card's name>' --thread <n>` for each such thread, so nothing is asked twice.\n"
                     } else if unanswered.is_empty() {
-                        "A question card you put up now stands for what this result asks too, so ask that on it.\n"
+                        "When this result asks something, a question card you put up now stands for what this result asks too, so ask that on it.\n"
                     } else {
                         ""
                     });
@@ -575,11 +583,13 @@ impl Runtime {
                 let _ = writeln!(text, "[Result #{thread}] {result}");
                 let question = match unanswered.get(&thread) {
                     Some(Unanswered::Waits) => format!(
-                        "(A question of thread #{thread} is on the operator's list already. \
-                         Say nothing of it, not even that it waits.)\n"
+                        "(For you alone: a question of thread #{thread} is on the operator's list \
+                         already. Your words hold the result and nothing of that question, not \
+                         even that it waits.)\n"
                     ),
                     Some(Unanswered::PutAway) => format!(
-                        "(The operator put away a question of thread #{thread}. Say nothing of it.)\n"
+                        "(For you alone: the operator put away a question of thread #{thread}. \
+                         Your words hold the result and nothing of that question.)\n"
                     ),
                     None => String::new(),
                 };
