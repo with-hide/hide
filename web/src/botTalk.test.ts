@@ -140,4 +140,8 @@ describe("what a refused call says", () => {
     expect(words("desk_full", null, t)).toBe(t("panes.attachment.deskFull"));
     expect(words("attachments", null, t)).toBe("첨부가 거절됐어요.");
   });
+
+  it("says on the phone that files the computer lost go up again", () => {
+    expect(botRefusalText("attachment_lost", null, t)).toBe("파일을 다시 올리는 중이에요. 다 올라가면 다시 보내세요.");
+  });
 });
