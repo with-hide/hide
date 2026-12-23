@@ -1133,10 +1133,13 @@ pub fn memory_need(command: &crate::memory_command::MemoryCommand) -> Need {
 pub fn device_need(command: &crate::device_command::DeviceCommand) -> Need {
     use crate::device_command::DeviceCommand;
     match command {
-        DeviceCommand::List | DeviceCommand::Retry { .. } => Need::Work,
-        DeviceCommand::Add { .. } | DeviceCommand::Remove { .. } | DeviceCommand::Rename { .. } => {
-            Need::Operator
-        }
+        DeviceCommand::List
+        | DeviceCommand::Retry { .. }
+        | DeviceCommand::Leftover { remove: false, .. } => Need::Work,
+        DeviceCommand::Add { .. }
+        | DeviceCommand::Remove { .. }
+        | DeviceCommand::Leftover { remove: true, .. }
+        | DeviceCommand::Rename { .. } => Need::Operator,
     }
 }
 

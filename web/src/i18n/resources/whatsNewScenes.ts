@@ -5,6 +5,20 @@ import type { Catalog, Catalogs } from "../schema";
 // shares with the screen it shows (the automation screen's title, an example
 // automation) come from that screen's own catalog.
 export const whatsNewScenesEnglish = {
+  "whatsNewScene.botCall.marketingRole": "Writes notices and posts",
+  "whatsNewScene.botCall.investRole": "Watches the market",
+  "whatsNewScene.botCall.mini": "Mac mini",
+  "whatsNewScene.botCall.build": "Build",
+  "whatsNewScene.botCall.buildRole": "Builds every night",
+  "whatsNewScene.botCall.oldPost": "Sum up what changes in this release",
+  "whatsNewScene.botCall.oldReply": "Three things changed.",
+  "whatsNewScene.botCall.expect": "whether Windows goes out",
+  "whatsNewScene.botCall.ask": "draft the launch post",
+  "whatsNewScene.botCall.title": "Launch post",
+  "whatsNewScene.botCall.reading": "Reading the notes",
+  "whatsNewScene.botCall.toBuild": "Does the Windows version go out today too?",
+  "whatsNewScene.botCall.fromBuild": "Yes. Last night's build passed.",
+  "whatsNewScene.botCall.conclusion": "The draft is ready. It says Windows goes out today too.",
   "whatsNewScene.missionRepos.title": "Show payment failures",
   "whatsNewScene.missionRepos.api": "Return the failure code",
   "whatsNewScene.missionRepos.apiNow": "Adding the error code",
@@ -185,6 +199,20 @@ export const whatsNewScenesEnglish = {
 };
 
 const ko: Catalog<typeof whatsNewScenesEnglish> = {
+  "whatsNewScene.botCall.marketingRole": "공지와 글을 맡아요",
+  "whatsNewScene.botCall.investRole": "시장을 지켜봐요",
+  "whatsNewScene.botCall.mini": "맥미니",
+  "whatsNewScene.botCall.build": "빌드",
+  "whatsNewScene.botCall.buildRole": "밤마다 빌드해요",
+  "whatsNewScene.botCall.oldPost": "이번 출시에서 바뀐 점 정리해 줘",
+  "whatsNewScene.botCall.oldReply": "세 가지가 바뀌었어요.",
+  "whatsNewScene.botCall.expect": "윈도우 판이 나가는지",
+  "whatsNewScene.botCall.ask": "출시 글 써 줘",
+  "whatsNewScene.botCall.title": "출시 글",
+  "whatsNewScene.botCall.reading": "메모 읽는 중",
+  "whatsNewScene.botCall.toBuild": "윈도우 판도 오늘 같이 나가?",
+  "whatsNewScene.botCall.fromBuild": "네. 어젯밤 빌드가 통과했어요.",
+  "whatsNewScene.botCall.conclusion": "초안을 다 썼어요. 윈도우도 오늘 나간다고 넣었어요.",
   "whatsNewScene.missionRepos.title": "결제 실패 안내 보이기",
   "whatsNewScene.missionRepos.api": "API 실패 코드 내려 주기",
   "whatsNewScene.missionRepos.apiNow": "오류 코드 추가하는 중",
@@ -365,6 +393,20 @@ const ko: Catalog<typeof whatsNewScenesEnglish> = {
 };
 
 const zh: Catalog<typeof whatsNewScenesEnglish> = {
+  "whatsNewScene.botCall.marketingRole": "负责公告和文章",
+  "whatsNewScene.botCall.investRole": "关注市场动态",
+  "whatsNewScene.botCall.mini": "Mac mini",
+  "whatsNewScene.botCall.build": "构建",
+  "whatsNewScene.botCall.buildRole": "每晚构建",
+  "whatsNewScene.botCall.oldPost": "整理一下这次发布的变化",
+  "whatsNewScene.botCall.oldReply": "有三处变化。",
+  "whatsNewScene.botCall.expect": "Windows 版是否发布",
+  "whatsNewScene.botCall.ask": "写一篇发布文案",
+  "whatsNewScene.botCall.title": "发布文案",
+  "whatsNewScene.botCall.reading": "正在读笔记",
+  "whatsNewScene.botCall.toBuild": "Windows 版今天也一起发布吗？",
+  "whatsNewScene.botCall.fromBuild": "是的，昨晚的构建通过了。",
+  "whatsNewScene.botCall.conclusion": "初稿写好了，也写上了 Windows 版今天发布。",
   "whatsNewScene.missionRepos.title": "显示支付失败提示",
   "whatsNewScene.missionRepos.api": "API 返回失败代码",
   "whatsNewScene.missionRepos.apiNow": "正在添加错误代码",
@@ -545,6 +587,20 @@ const zh: Catalog<typeof whatsNewScenesEnglish> = {
 };
 
 const ja: Catalog<typeof whatsNewScenesEnglish> = {
+  "whatsNewScene.botCall.marketingRole": "お知らせと記事を担当します",
+  "whatsNewScene.botCall.investRole": "市場を見守ります",
+  "whatsNewScene.botCall.mini": "Mac mini",
+  "whatsNewScene.botCall.build": "ビルド",
+  "whatsNewScene.botCall.buildRole": "毎晩ビルドします",
+  "whatsNewScene.botCall.oldPost": "今回のリリースの変更点をまとめて",
+  "whatsNewScene.botCall.oldReply": "変更点は 3 つです。",
+  "whatsNewScene.botCall.expect": "Windows 版が出るかどうか",
+  "whatsNewScene.botCall.ask": "公開のお知らせを書いて",
+  "whatsNewScene.botCall.title": "公開のお知らせ",
+  "whatsNewScene.botCall.reading": "メモを読んでいます",
+  "whatsNewScene.botCall.toBuild": "Windows 版も今日いっしょに出る？",
+  "whatsNewScene.botCall.fromBuild": "はい。昨夜のビルドは通りました。",
+  "whatsNewScene.botCall.conclusion": "下書きができました。Windows 版も今日出ると書きました。",
   "whatsNewScene.missionRepos.title": "決済失敗の案内を表示",
   "whatsNewScene.missionRepos.api": "API で失敗コードを返す",
   "whatsNewScene.missionRepos.apiNow": "エラーコードを追加中",

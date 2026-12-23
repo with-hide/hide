@@ -23,7 +23,7 @@
   Choose `high` by default; choose the agent's highest effort (`xhigh`, `max`) only for a node the plan says is hard in one line (a stored format, a concurrency rule, code many places depend on), because it runs the worker slower on every turn of a node that takes hours.
   Send no effort to an agent that takes none (`hide agent catalog` lists `efforts`).
   A worker or checker of another profile than its agent's built-in default names it as `profile`, the `--profile` value `hide agent catalog` lists; leaving it out, or `default`, is the built-in default, and the map shows each worker as that item with its model's name on that item.
-  Hide refuses a plan whose node not yet started names a profile the machine does not have for that agent (`mission_profile_unknown`); a model a row keeps as the CLI's default is planned as the catalog's `cli_default_model`.
+  Hide refuses a plan whose node not yet started names a profile the machine does not have for that agent (`mission_profile_unknown`); a model a row keeps as the CLI's default is planned as the catalog's `cli_default_model`, or your choice from its `models` where that is null.
   A node's worker spawned without `--profile` starts as its plan names it, the built-in default included, rather than with your own profile; a checker, and any other spawn, without `--profile` runs with your own profile when it is your kind of agent, else the project's choice, so start each with `--profile` set to the profile you planned, `default` included.
   A node that started keeps the profiles it was planned with, so a profile renamed or removed since does not refuse your replan, and the same spawn command asked again answers the same worker.
   A `--profile` or `--model` other than the plan's is followed.
