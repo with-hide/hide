@@ -315,7 +315,9 @@ export type FirstRunWay = "terminal" | "bot";
  * session-record-fact-status D-01, D-02, D-04).
  */
 export type FlowResult =
-  | TurnOutcome
+  | (TurnOutcome & {
+      kind: "turn";
+    })
   | {
       kind: "closing";
       line: string;
@@ -326,7 +328,9 @@ export type FlowResult =
       line: string;
       at_unix_ms: number;
     }
-  | PrSettlement;
+  | (PrSettlement & {
+      kind: "settled";
+    });
 /**
  * How the turn stands by the agent's last word (D-08). Only a question, a
  * block, an unfinished turn and a wait on something other than a pull

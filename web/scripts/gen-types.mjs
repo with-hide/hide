@@ -13,6 +13,15 @@ const root = path.resolve(import.meta.dirname, '../..');
 const read = (contract) => JSON.parse(fs.readFileSync(path.join(root, 'contracts', contract), 'utf8'));
 const options = { ignoreMinAndMaxItems: true };
 
+/** `schema` with the fields that stand beside an `allOf` as one more of its halves: the compiler writes the `allOf` alone and drops them, as a union case's `kind`. */
+export function wholeAllOf(schema) {
+  if (Array.isArray(schema)) return schema.map(wholeAllOf);
+  if (schema === null || typeof schema !== 'object') return schema;
+  const { type, properties, required, allOf, ...rest } = Object.fromEntries(Object.entries(schema).map(([key, value]) => [key, wholeAllOf(value)]));
+  const own = { ...(type && { type }), ...(properties && { properties }), ...(required && { required }) };
+  return allOf && properties ? { ...rest, allOf: [...allOf, own] } : { ...rest, ...own, ...(allOf && { allOf }) };
+}
+
 /** The screen's types that are generated, by their file in `src/generated`. */
 export async function generated() {
   const schema = read('hided-ws.schema.json');
@@ -30,7 +39,7 @@ export async function generated() {
 
   // The core writes this contract from its own types, and an object of it
   // holds the fields it names and no other.
-  const types = read('snapshot-types.schema.json');
+  const types = wholeAllOf(read('snapshot-types.schema.json'));
   const snapshot = await compile({
     type: 'object',
     properties: Object.fromEntries(Object.keys(types.$defs).map((name) => [name, { $ref: `#/$defs/${name}` }])),

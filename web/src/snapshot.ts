@@ -8,22 +8,31 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 
 import type { AgentLogoMode, DeskMentionThread, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadsPage as WireThreadsPage, DeskThreadsRead, DeskOutsidePlace, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
 import type {
-  DiskCleanup, OverviewGraphChoices, OverviewGraphMetadata, ProjectDisk, StoreAnswer, StoreAsk, StoreReport,
-  WorktreeDisk,
+  ChangeRequestRef, CodedFailure, DiskCleanup, GithubStatus, Issue, IssueReference, IssueSettings, IssueWork,
+  OverviewGraphChoices, OverviewGraphMetadata, PrGroup, PrSettlement, PrState, PrWork, ProjectAddReceipt,
+  ProjectDisk, ProjectIssues, ProjectTasks, PullRequest, RepoPr, RepositoryClone, SessionPull, SessionPulls,
+  StoreAnswer, StoreAsk, StoreReport, TaskOperation, TaskView, WorktreeDisk,
 } from "./generated/snapshot";
 
 export type { DeskOutsidePlace, DeskThreadHit, DeskThreadSpot, DeskThreadsRead, DeskThreadsSearch, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadStart, ThreadSource } from "./generated/hided-ws";
 
 // Generated from the core's own types (contracts/README.md, Snapshot types).
 export type {
-  CacheLayer, CleanupCellResult, CleanupCellSkip, CleanupInUse, CleanupResultCode, CleanupRow, DiskCell, DiskCleanup,
-  DiskCleanupPhase, DiskLayers, GraphProjectKey, GraphScope, GraphSessionKey, McpPastedServer, McpPreview, McpReach,
-  McpServer, OverviewGraphChoices, OverviewGraphFocus, OverviewGraphLetter, OverviewGraphMetadata,
-  OverviewGraphParty, ProjectDisk, ProjectDiskLayers, StoreAdoptConfirmation, StoreAnswer, StoreAsk, StoreCell,
-  StoreCellFailure, StoreCellState, StoreChange, StoreChangeOutcome, StoreColumn, StoreFile, StoreFoundCopy,
-  StoreFoundSkill, StoreItem, StoreItemKind, StorePassRefusal, StorePreview, StoreRefusalCause, StoreReport,
-  StoreSource, StoreSourceSpec, StoreTrash, StoreTrashCause, StoreUnmanaged, StoreUpdateDiff, StoreVersion,
-  WorktreeDisk,
+  BacklogFailure, BacklogItem, BacklogOrigin, BacklogUndo, BranchDiff, CacheLayer, ChangeRequestRef,
+  CleanupCellResult, CleanupCellSkip, CleanupInUse, CleanupResultCode, CleanupRow, CodedFailure, DiskCell,
+  DiskCleanup, DiskCleanupPhase, DiskLayers, ExtraQuery, GithubFailureCategory, GithubSearch, GithubSearchResult,
+  GithubStatus, GraphProjectKey, GraphScope, GraphSessionKey, Issue, IssueComment, IssueDetail, IssueLabel,
+  IssueReference, IssueSettings, IssueWork, McpPastedServer, McpPreview, McpReach, McpServer, MemoryAction,
+  MemoryCard, MemoryCardKind, MemoryChange, MemoryDocument, MemoryDocumentComparison, MemoryPromotionState,
+  MemoryQuestion, MemoryRow, MemorySection, MemoryStartFailure, MemoryUndoBlocked, MergeState, OverviewGraphChoices,
+  OverviewGraphFocus, OverviewGraphLetter, OverviewGraphMetadata, OverviewGraphParty, PrCard, PrFeedback, PrGroup,
+  PrLink, PrMergeMethod, PrReviewer, PrReviewerState, PrSettlement, PrState, PrWork, PrWrite, ProjectAddReceipt,
+  ProjectDisk, ProjectDiskLayers, ProjectIssues, ProjectMemory, ProjectTasks, PullRequest, PullRequestWork, RepoPr,
+  RepositoryClone, RepositoryRef, SessionPull, SessionPulls, StoreAdoptConfirmation, StoreAnswer, StoreAsk,
+  StoreCell, StoreCellFailure, StoreCellState, StoreChange, StoreChangeOutcome, StoreColumn, StoreFile,
+  StoreFoundCopy, StoreFoundSkill, StoreItem, StoreItemKind, StorePassRefusal, StorePreview, StoreRefusalCause,
+  StoreReport, StoreSource, StoreSourceSpec, StoreTrash, StoreTrashCause, StoreUnmanaged, StoreUpdateDiff,
+  StoreVersion, Task, TaskOperation, TaskRef, TaskSource, TaskSubIssue, TaskSubIssues, TaskView, WorktreeDisk,
 } from "./generated/snapshot";
 
 /** The status codes the core sends in `status_code`; the catalogs name one word for each (agents.status.*). */
@@ -79,23 +88,6 @@ export type AgentState = {
 
 /** What the operator does about a raised descendant, in lead order (`escalation::Verb`). */
 export type RaiseVerb = "approval" | "answer" | "confirm" | "draft";
-/** The one state every PR mark draws, worst first (`model::PrState`, docs/status-model.md, Pull request visual states). */
-export type PrState = "failed" | "pending" | "mergeable" | "draft" | "merged" | "closed";
-/**
- * One pull request of a session's list (`family::SessionPull`): `own` when the session itself holds or made it,
- * `holders` naming who does, `stale` when GitHub could not be read again or its list no longer holds it.
- */
-export type SessionPull = { url: string; number: number; title: string; state: PrState; own: boolean; holders: string[]; stale: boolean; last_read_at_unix_ms: number | null; reference?: ChangeRequestRef | null };
-/** A repository as its code host's unit names it (`code_host::RepositoryRef`): the host's key, its server and its path there. */
-export type RepositoryRef = { host: string; authority: string; path: string };
-/**
- * A change request as its host's unit named it (`code_host::ChangeRequestRef`): the screen compares two by `key`, writes the
- * number as `label` (`#12`, `!12`) and opens the pages the unit made; it never reads an address again to find these. Absent
- * beside an address no registered host reads, and from a core older than references.
- */
-export type ChangeRequestRef = { repository: RepositoryRef; number: number; key: string; label: string; url: string; checks_url: string; files_url: string };
-/** A session's pull requests and every descendant's, worst first; `omitted` counts those past the core's cap. */
-export type SessionPulls = { pulls: SessionPull[]; omitted?: number };
 
 /** One raised descendant as its lineage root shows it (`escalation::RaisedAsk`). */
 export type RaisedAsk = {
@@ -562,118 +554,6 @@ export type PaneFocusRequest = {
   retryable: boolean;
 };
 
-export type PullRequest = {
-  number: number;
-  title: string;
-  url: string;
-  /** `url` as its host's unit names it, with the label and the pages the screen opens. */
-  reference?: ChangeRequestRef | null;
-  badge: "merged" | "closed" | "review" | "open";
-  review: "review_required" | "changes_requested" | "approved" | null;
-  is_draft: boolean;
-  /** The CI rollup; unknown and absent checks never read as a pass (`PullRequestChecks`). */
-  checks?: "unknown" | "none" | "pending" | "failed" | "passing";
-  merged_at_unix_ms?: number | null;
-  updated_at_unix_ms?: number | null;
-  /** When GitHub made it: the timeline's `PR 열림` row (PRD pr-card-and-session-record-redesign B5). */
-  created_at_unix_ms?: number | null;
-  /** The branch the pull request comes from. */
-  head_branch?: string;
-  /** The issues its body closes when it merges, as GitHub reads the body. */
-  closing_issues?: IssueReference[];
-  /** The one state its mark draws, decided by the core (`PrState::of`). */
-  state: PrState;
-  /** The branch it merges into. */
-  base_branch?: string;
-  /** The GitHub values the PRs tool's list and the card read (`PullRequestWork`). */
-  work?: PullRequestWork;
-};
-
-export type MergeState = "unknown" | "clean" | "has_hooks" | "unstable" | "dirty" | "behind" | "blocked" | "draft";
-
-/** The values `gh` gave beyond badge, checks and review (`PullRequestWork`). */
-export type PullRequestWork = {
-  author: string | null;
-  author_is_bot: boolean;
-  /** The signed-in account wrote it; null while the account could not be read. */
-  mine: boolean | null;
-  merge_state: MergeState;
-  review_requests: { kind: "user" | "team"; name: string }[];
-  /** `unknown` while the question that tells could not be answered. */
-  asked_of_me: "unknown" | "none" | "direct" | "team";
-  failed_checks: { name: string | null; url: string | null }[];
-  pending_checks: number;
-  /** Disjoint counts from the open head's GitHub rollup; absent until read. */
-  check_counts?: { total: number; passed: number; failed: number; running: number; waiting: number; skipped: number; unknown: number } | null;
-  /** Its place in the base branch's merge queue; `unknown` while the queue could not be read. */
-  queue: { state: "unknown" | "not_queued" | "unsupported" } | { state: "at"; position: number };
-  review_requested_at_unix_ms: number | null;
-  /** Each reviewer and where they stand, approvals and change requests first; null while unknown (never "nobody"). Settled pull requests have none (PRD pr-review-status). */
-  reviewers?: PrReviewer[] | null;
-  /** Reviewers past the list's cap, counted only (`+N`). */
-  reviewers_more?: number;
-  /** The approvals the base requires; null when review is not required or the count could not be read (no `n/m` then). */
-  required_approvals?: number | null;
-};
-
-/** Where one reviewer stands (`PrReviewerState`): a pending request wins over an earlier review. */
-export type PrReviewerState = "changes_requested" | "approved" | "requested" | "commented" | "dismissed";
-
-/** One person or team a pull request's review involves (`PrReviewer`). */
-export type PrReviewer = { login: string; team: boolean; state: PrReviewerState; at_unix_ms: number | null };
-
-/** What a pull request's card reads beyond the list, per head commit (`PrCardSnapshot`). */
-export type PrCard = {
-  workspace_id: string;
-  number: number;
-  /** The pull request's host and the operations it offers (`HostDeclaration`); absent until a card read placed the project, and from a core older than hosts, which read GitHub alone. */
-  host?: HostDeclaration | null;
-  reading: boolean;
-  head: string | null;
-  body: string | null;
-  files: { path: string; additions: number; deletions: number; generated: boolean }[] | null;
-  files_total: number;
-  threads: { reviewer: string | null; path: string; line: number | null; text: string }[] | null;
-  /** `host_sets_method`: the host merges by its own settings' method and applies none Hide sends, so the confirm line names none; absent from GitHub and an older core. */
-  merge: { methods: PrMergeMethod[]; queue: boolean; can_merge: boolean; host_sets_method?: boolean } | null;
-  /** Parts the last read could not get. */
-  failed: ("body" | "files" | "threads")[];
-  /** When the head's last check run finished, for the timeline's check row (PRD pr-card-and-session-record-redesign D-15); absent until the card read it or when no check ran. */
-  checks_completed_at_unix_ms?: number;
-  /** When the latest approval or change request was submitted, for the timeline's review row; absent until read or without one. */
-  review_at_unix_ms?: number;
-  write: PrWrite | null;
-};
-
-export type PrMergeMethod = "merge" | "squash" | "rebase";
-
-/** The Merge or branch update asked for from a card, and how it went (`PrWriteSnapshot`). */
-export type PrWrite = {
-  action: "merge" | "update_branch";
-  head: string;
-  method: PrMergeMethod | null;
-  phase: "working" | "done" | "failed";
-  reason: "head_moved" | "denied" | "conflict" | "not_mergeable" | "unreachable" | "unsupported" | "auto_merge" | "budget_spent" | "failed" | null;
-};
-
-/** Why a `gh` lookup failed, as the core names it; the catalogs word each (issueSettings.gh*). */
-export type GithubFailureCategory = "not_installed" | "outdated" | "not_logged_in" | "no_github_remote" | "network_or_rate_limit";
-
-/** How a repository's `gh` lookup is doing, apart from what it found (`GithubStatusSnapshot`). */
-export type GithubStatus = {
-  failure_category: GithubFailureCategory | null;
-  available: boolean;
-  loading: boolean;
-  stale: boolean;
-  last_success_at_unix_ms: number | null;
-  /** The extra questions of the last read that went unanswered while the pull request list was read (`ExtraQuery`). */
-  unread_queries?: ExtraQuery[];
-  /** The host whose read this is; absent before any host answered, for a project no host reads, and from a core older than hosts, which read GitHub alone. */
-  host?: HostDeclaration | null;
-  /** The repository the read named, as its host stores it (`owner/name`, `gitlab.com/group/project`), with its own page; absent before a read named it or while its server is not known. */
-  repository?: { name: string; url: string } | null;
-};
-
 /** A code host as the core declares it (`code_host::HostDeclaration`): its key, the optional operations it offers (an action not named here is refused by the core), and how it is reached. */
 export type HostDeclaration = {
   key: string;
@@ -697,97 +577,9 @@ export type HostOperation =
   | "search"
   | "watch";
 
-/** A question the pull request read asks beside the list: the signed-in account, the review requests, the merge queue, each reviewer's latest review. */
-export type ExtraQuery = "account" | "review_requests" | "merge_queue" | "reviews";
-
-export type IssueReference = { repository: string; number: number };
-
-/** One GitHub issue as `gh` reported it (`IssueSnapshot`); `state` is `OPEN` or `CLOSED`. */
-export type Issue = {
-  reference: IssueReference;
-  title: string;
-  url: string;
-  state: string;
-  project_status: string | null;
-  updated_at_unix_ms: number | null;
-  created_at_unix_ms: number | null;
-  /** Absent when the issue has none; the web reads a task's labels, not these. */
-  labels?: IssueLabel[];
-};
-
 /** The issue a checkout is linked to and where the link came from (`IssueLinkSnapshot`). */
 /** `source` is where the link came from, as a code (`manual`, `pane_token`, `branch_setting`, `pr_body`, `branch_name`). */
 export type IssueLink = { issue: Issue; source: string };
-
-/** A project's open issues, capped by the core (`ProjectIssuesSnapshot`). */
-export type ProjectIssues = { repository: string | null; issues: Issue[]; overflow: boolean };
-
-/**
- * One task of a project's source, in the core's source-neutral shape
- * (`TaskSnapshot`, PRD task-agents-views D-14). The web reads no source's own
- * shape: `source` is `github` or `local`, and a later source is drawn the same way.
- */
-export type Task = {
-  key: string;
-  source: string;
-  /** The id the source shows (`#N`, `owner/repo#N` for another repository, `L-N` for a local issue), or null when it has none. */
-  id: string | null;
-  url: string | null;
-  title: string;
-  open: boolean;
-  /** When the source last changed it, for the backlog's order and age. */
-  updated_at_unix_ms?: number | null;
-  created_at_unix_ms?: number | null;
-  /** Actual closure time; editing a closed issue does not reset it. */
-  closed_at_unix_ms?: number | null;
-  /** The open tasks this one waits on, possibly of another project (`TaskRefSnapshot`). */
-  blocked_by?: TaskRef[];
-  /** GitHub's sub-issues of this task with its own progress count; absent when it has none (`TaskSubIssuesSnapshot`). */
-  sub_issues?: TaskSubIssues | null;
-  /** The source's labels in its order, read with the list; absent when it has none, as every Local issue (`TaskLabel`). */
-  labels?: IssueLabel[];
-  author?: string | null;
-  assignees?: string[];
-};
-
-/** GitHub's `completed` of `total` sub-issues, and the sub-issues themselves. */
-export type TaskSubIssues = { total: number; completed: number; items: TaskSubIssue[] };
-
-/** One sub-issue, by the key a pull request's closing reference names it with. */
-export type TaskSubIssue = { key: string; id: string | null; title: string; open: boolean };
-
-/** Another task, by its key and the id this task's source shows for it. */
-export type TaskRef = { key: string; id: string | null };
-
-/** Where a project's tasks come from and how the last read went (`TaskSourceSnapshot`). */
-export type TaskSource = {
-  kind: string;
-  label: string;
-  name: string | null;
-  /** No read has answered yet. */
-  reading: boolean;
-  /** The last read failed; the tasks are the answer before it. */
-  failure: string | null;
-  last_read_at_unix_ms: number | null;
-  /** The operator chose this source from the project's Issue source menu rather than the default. */
-  chosen?: boolean;
-  /** A GitHub source's repository is public; absent when GitHub has not said (`공개일 수 있음`) and for Local. */
-  public?: boolean;
-};
-
-/** A project's tasks (`ProjectTasksSnapshot`); `source` is null only for a device's project. */
-export type ProjectTasks = {
-  source: TaskSource | null;
-  sources?: TaskSource[];
-  tasks: Task[];
-  overflow: boolean;
-};
-
-/** How starting work from an issue behaves (`IssueSettingsSnapshot`, Settings › Issues). */
-export type IssueSettings = {
-  ai_worktree_name: boolean;
-  closes_instruction: boolean;
-};
 
 /**
  * The agent kind and each kind's model the last start chose (`ui_state.agent_start`,
@@ -798,154 +590,6 @@ export type AgentStartChoice = {
   kind: string | null;
   models: Partial<Record<string, string>>;
 };
-
-/** A label as the issue's source colours it (`TaskLabel`); `color` is six hex digits. */
-export type IssueLabel = { name: string; color: string | null };
-
-export type IssueComment = { author: string | null; created_at_unix_ms: number | null; body: string };
-
-/**
- * One issue as its panel and the Start dialog read it (`IssueDetailSnapshot`):
- * the body, and for a GitHub issue its labels, author, assignees and latest
- * comments. The fields past `message` are empty until `ready`.
- */
-export type IssueDetail = {
-  workspace_id: string;
-  device_id: string;
-  task_key: string;
-  phase: "reading" | "ready" | "failed";
-  body: string | null;
-  /** A `local_issue.*` code, or `issue_detail.read_failed` for a GitHub read; `gh`'s words stay in the core's log. */
-  failure: string | null;
-  labels: IssueLabel[];
-  author: string | null;
-  created_at_unix_ms: number | null;
-  assignees: string[];
-  /** Absent for a source with no comments (Local). */
-  comment_count: number | null;
-  comments: IssueComment[];
-  comments_cursor?: string | null;
-  comments_has_more?: boolean;
-  comments_limited?: boolean;
-  comments_loading?: boolean;
-};
-
-/** The Overview's issue work in flight (`IssueWorkSnapshot`), one slot each. */
-export type IssueWork = {
-  /** Items the backlog added this run, by the web's intent key (PRD overview-device-tasks D-10, D-34). */
-  backlog?: BacklogItem[];
-  /** The last `되돌리기`. */
-  undo?: BacklogUndo | null;
-  /** Where each selected workspace/device/item came from (`backlog_origin`); kept while any window shows that owner. */
-  origins?: BacklogOrigin[];
-  /** Local flags belong to their device; GitHub repository/number flags have a null device (B27). */
-  missed_keys?: { task_key: string; device_id: string | null }[];
-  /** Every GitHub issue key Hide made for the backlog: only these and memos show `되돌리기` (D-21, B31). */
-  made_keys?: string[];
-  detail: IssueDetail | null;
-  name: { request_id: string; phase: "working" | "ready" | "failed"; name: string | null; message: string | null } | null;
-  /** The answer to a Local issue's edit, by the web's request id. */
-  update?: { request_id: string; task_key: string; phase: "ready" | "failed"; failure: CodedFailure | null } | null;
-  /** ⌘K's explicit GitHub search, by the web's request id (`github_search`). */
-  search?: GithubSearch | null;
-};
-
-/** Why a backlog item was not made or not undone (`BacklogFailure`). */
-export type BacklogFailure = "not_installed" | "outdated" | "not_logged_in" | "no_github_remote" | "network_or_rate_limit" | "queue_full" | "unconfirmed" | "repository_changed" | "unavailable" | "refused";
-
-/** One item the backlog add made or is making (`BacklogItemSnapshot`). */
-export type BacklogItem = {
-  intent: string;
-  workspace_id: string;
-  title: string;
-  phase: "waiting" | "creating" | "created" | "failed";
-  /** The item's task key once it exists. */
-  task_key: string | null;
-  failure: BacklogFailure | null;
-  /** Whether `backlog_retry` can act on this failed row; a refusal, or a repository that changed, cannot. */
-  retry: boolean;
-  /** The missed line it came from. */
-  missed: { session: WorkSession; id: string } | null;
-  at_unix_ms: number;
-};
-
-export type BacklogUndo = { workspace_id: string; device_id: string; task_key: string; phase: "working" | "done" | "failed"; failure: BacklogFailure | null };
-
-export type BacklogOrigin = {
-  workspace_id: string;
-  device_id: string;
-  task_key: string;
-  phase: "reading" | "ready" | "failed";
-  session: WorkSession | null;
-  session_title: string | null;
-  missed_text: string | null;
-  flow_name: string | null;
-  request: string | null;
-  answer: string | null;
-  /** The Hide Bot thread the missed line came from, with its item, named by a thread chip in place of the session (PRD bot-thread-analysis B11). Absent for a session's line and from an older core. */
-  thread?: ThreadSource;
-};
-
-/** One pull request or issue the core found on GitHub for ⌘K's search (`GithubSearchResultSnapshot`). */
-export type GithubSearchResult = {
-  kind: "pr" | "issue";
-  repository: string;
-  number: number;
-  title: string;
-  state: string;
-  url: string;
-  /** A pull request's one state, decided by the core with no checks or review read; null for an issue. */
-  pr_state?: PrState | null;
-};
-
-/** The answer to the latest `github_search`: working while it runs, then ready with its results or failed. */
-export type GithubSearch = {
-  request_id: string;
-  query: string;
-  phase: "working" | "ready" | "failed";
-  results: GithubSearchResult[];
-  message: string | null;
-};
-
-/** Why an operation failed (`CodedFailure`): a code the web words (`local_issue.*`, `pr_link.*`, `explorer.*`, `host.*`, `link.*`) and the limit its sentence names. */
-export type CodedFailure = { code: string; limit?: number };
-
-/** A pull request linked to an issue (`PrLinkSnapshot`): the issue made, Hide's link, then `Closes #N` in the body. */
-export type PrLink = {
-  request_id: string;
-  workspace_id: string;
-  pr_number: number;
-  /** The step working now, or the one that failed. */
-  step: "create" | "link" | "body";
-  phase: "working" | "ready" | "failed";
-  issue_key: string | null;
-  /** The id the source shows for the issue (`#12`, `L-3`). */
-  issue_id: string | null;
-  /** This request made the issue. */
-  created: boolean;
-  /** Why it failed, as a code the web words (`issueFailure.ts`). */
-  failure: CodedFailure | null;
-};
-
-/** A pull request's body, failed checks and standing change requests, read for a new issue made from it or an agent's first prompt (`PrFeedbackSnapshot`). */
-export type PrFeedback = {
-  request_id: string;
-  pr_number: number;
-  phase: "reading" | "ready" | "failed";
-  /** The body once read. */
-  body: string | null;
-  failed_checks: { name: string | null; url: string | null }[];
-  change_requests: { author: string | null; body: string }[];
-  /** `project_settings_repository_changed` or `pr_feedback.read_failed`. */
-  failure: string | null;
-};
-
-/** The Overview's pull-request work in flight (`PrWorkSnapshot`), one slot each. */
-/** `branch_diffs`: the Hide AI branch files read now, a card tab's and the open 제안 row's, at most two. */
-export type PrWork = { link: PrLink | null; feedback: PrFeedback | null; cards?: PrCard[]; branch_diffs?: BranchDiff[] };
-
-/** One file's committed diff on a Hide AI branch against its base, read on the Project's machine (PRD hide-ai-branch-first-apply B4). */
-export type BranchDiff = { workspace_id: string; row: string; path: string; reading: boolean; failed: boolean; text: string | null; notice: DiffNotice | null };
 
 export type Purpose = { text: string; origin: string };
 
@@ -1431,17 +1075,10 @@ export function nextSidebarLens(lens: SidebarLens | string | undefined): Sidebar
   const current = sidebarLensOf(lens);
   return SIDEBAR_LENSES[(SIDEBAR_LENSES.indexOf(current) + 1) % SIDEBAR_LENSES.length]!;
 }
-export type TaskView = "status" | "project";
 
 /** The one project the sidebar's 태스크 list shows, on its machine. */
 export type SidebarProject = { device_id: string; workspace_id: string };
 
-/** One 마무리 맡기기 and where it stands (`status.stray_hand_offs`). */
-/** One add's receipt: `refused` carries the core's error kind and message. */
-export type ProjectAddReceipt = { request_id: string; device_id: string; path: string } & (
-  | { state: "pending" | "added" }
-  | { state: "refused"; kind: string; message: string }
-);
 export type StrayHandOff = { request_id: string; checkout_id: string; state: "sending" | "sent" | "failed" };
 
 /** One card a desk tab shows (`DetailItem`, PRD sidebar-task-lens D-50; lane-desk-pair-view D-13). */
@@ -1532,9 +1169,6 @@ export type MissionHideMark = { action: MissionHideAction; pr?: number; why?: Mi
 export type MissionOperatorAction = "done" | "drop" | "attach" | "leave" | "resume" | "hand_back";
 /** One of a node's pull requests (`NodePrView`), the current one last: `base` is the branch it merges into as GitHub last answered, absent until it answered and from a core before it. */
 export type MissionNodePr = { number: number; /** The key of the repository it is in (`Mission.repos`); absent from an older core. */ repo?: string; state: PrState | null; url: string | null; base?: string; reference?: ChangeRequestRef | null };
-
-/** A pull request with its repository (`RepoPr`, PRD mission-multi-repo D-7): two repositories of a mission may each have a `#12`. */
-export type RepoPr = { repo: string; number: number };
 
 /** One repository of a mission (`MissionRepoView`): its home first, then the ones its plan names (PRD mission-multi-repo D-1). `label` is its folder's name; `workspace_id` the project row its pull request cards open in, absent for one no row holds; `worked`, a node works in it. */
 export type MissionRepo = { key: string; label: string; root: string; git: boolean; destination?: string; workspace_id?: string; worked: boolean };
@@ -2928,54 +2562,6 @@ export type AgentHooks = {
   last_report_failure: string | null;
 };
 
-/** The core's one task slot: a worktree creation, an agent start, a purpose write. */
-export type TaskOperation = {
-  id: number;
-  /** The device the task runs on; null is the daemon's own machine. */
-  device_id?: string | null;
-  kind: string;
-  /** `working`, `ready` or `failed`. */
-  phase: string;
-  repository_root: string | null;
-  branch: string | null;
-  base_branch: string | null;
-  path: string | null;
-  pane_id: string | null;
-  agent_kind: string | null;
-  /** Why the task failed, as a code (`task_operation.*`, `agent_start.*`, `checkout_purpose.*`, a start reason), worded by `coreErrorText` or `startFailure`. */
-  failure: string | null;
-  /** `starting`, `started`, `failed` or `unknown`; null when no agent was chosen. */
-  agent_phase: string | null;
-  /** Why the agent did not start: a code (`agent_start.*`, or a session check's), worded by `agentFailure`. */
-  agent_reason: string | null;
-  /** The pane screen's last line for `agent_start.shell_starting`, quoted as the terminal showed it. */
-  agent_line: string | null;
-  /** The id the start surface sent (`agent_start_in_checkout.request_id`), so each surface reads only its own answer. */
-  request_id?: string | null;
-};
-
-/**
- * The core's one repository clone, from Add a project's Clone from URL. The
- * URL is never here (it can carry credentials); `host` is what is shown.
- */
-export type RepositoryClone = {
-  id: number;
-  /** The machine the clone runs on and registers its project on; absent from an older daemon, whose clones ran on the core's machine. */
-  device_id?: string;
-  host: string;
-  /** The folder the clone creates, canonical; the registration carries the same path. */
-  path: string;
-  /** `cloning`, `cancelling`, then `finished`, `failed` or `cancelled`. */
-  phase: string;
-  /** Git's own stage, `Receiving objects` and the like. */
-  stage: string | null;
-  percent: number | null;
-  /** Why a `failed` clone failed (`authentication`, `not_found`, `git`, ...), worded by the shell. */
-  failure: string | null;
-  /** Git's own last `fatal:` line when `failure` is `git`, quoted as what Git said. */
-  git_line: string | null;
-};
-
 /** One worktree deletion: `checking` before any close, `closing` panes, `removing` on the core's worker, then `finished` or `failed`. */
 export type WorktreeRemoval = {
   id: number;
@@ -3014,141 +2600,6 @@ export type RemovalNotice = {
   reason?: string | null;
 };
 
-/** A card's kind. */
-export type MemoryCardKind = "rule" | "decision" | "lesson" | "fact" | "preference";
-
-/** Where a card's promotion into the repository stands (`memory_promotion_state`). */
-/**
- * `building`: the card's decision is not built yet and another branch builds it; that branch's pull request carries the card in.
- * `unbuilt`: nothing builds it, and `물어볼 것` asks once.
- */
-export type MemoryPromotionState = "running" | "pr_open" | "merged" | "failed" | "unconfirmed" | "building" | "unbuilt";
-
-/** What the Memory tab's operator asks for (`memory_action`). */
-export type MemoryAction = "enable" | "disable" | "delete" | "forget" | "undo" | "promote" | "dismiss" | "card_right" | "doc_right" | "revive" | "recheck" | "undo_change";
-
-/** Why a history row cannot be taken back (`memory_undo_blocked`). */
-export type MemoryUndoBlocked = "later_change" | "merged_card_changed" | "merged_card_gone" | "recheck_finished";
-
-/** One row of a card's change history (`memory_change_kind`, PRD memory-self-improve B34); `id` is what `undo_change` names. */
-export type MemoryChange = { id: number; at_unix_ms: number; undone: boolean; undo_blocked: MemoryUndoBlocked | null } & (
-  | { kind: "stale" | "archive" | "revive" }
-  | { kind: "alias"; aliases: string[] }
-  | { kind: "merge"; cards: number[] }
-  /** `letters` and `unreadable` are counted once the sources were read again. */
-  | { kind: "recheck"; by_agent: boolean; letters: number | null; unreadable: number | null }
-);
-
-/** One card of the opened Project, as its two-line row shows it. */
-export type MemoryRow = {
-  number: number;
-  title: string;
-  kind: MemoryCardKind;
-  /** At most 512 characters, only for cards in an active promotion. */
-  body_preview?: string;
-  human_source_count: number;
-  /** Sessions the card was given to in full. */
-  provided_session_count: number;
-  /** Times an agent read it with `hide memory show`. */
-  pull_count: number;
-  updated_at_unix_ms: number;
-  /** Waiting to be checked against the repository again; agents are not given it meanwhile (`확인 중`). */
-  verifying: boolean;
-  /** Neither given nor said for 30 days; still given (`30일 안 씀`). Absent on older daemons. */
-  stale?: boolean;
-  /** Null for an ordinary card, a dismissed one, or one whose pull request closed unmerged. */
-  document_comparison?: MemoryDocument | null;
-  promotion: {
-    state: MemoryPromotionState;
-    /** The durable promotion attempt's start; absent on older daemons. */
-    started_at_unix_ms?: number;
-    /** The agent putting it in the repository, while it runs, or the one at work on the branch that builds a `building` card; `pane_id` is null once the agent ended. */
-    agent: { name: string; pane_id: string | null } | null;
-    pr_number: number | null;
-    /** Original repository-qualified target; unknown on legacy attempts. */
-    pr_url?: string | null;
-    /** `pr_url` as its host's unit names it. */
-    pr_reference?: ChangeRequestRef | null;
-    target_path: string | null;
-    /** Why GitHub could not say whether an `unconfirmed` attempt's pull request came, when it said. */
-    github_failure: GithubFailureCategory | null;
-  } | null;
-};
-
-/** What `물어볼 것` asks: a card to promote (with its reasons) or a promotion that ended with no pull request. */
-export type MemoryQuestion =
-  | { kind: "promote"; number: number; title: string; human_session_count: number; pulled_session_count: number }
-  | { kind: "docs_disagree"; number: number; title: string; document: MemoryDocument }
-  | { kind: "failed"; number: number; title: string; start_failure: MemoryStartFailure | null }
-  /** The card's decision is not built and nothing builds it; `reason` is what the agent placing it saw. */
-  | { kind: "unbuilt"; number: number; title: string; reason: string | null };
-
-/**
- * Why a failed promotion's agent never started (`memory_start_failure_code`):
- * `detail` is the line its new pane's shell stopped at, for `shell_starting`.
- */
-export type MemoryStartFailure = { code: "shell_starting" | "agent_not_started" | "agent_hook_not_ready" | "card_not_processed" | "other"; detail: string | null };
-
-export type MemoryDocument = {
-  authority: "outdated" | "card_newer" | "ask";
-  document: string;
-  document_at_unix_ms: number | null;
-  operator_at_unix_ms: number | null;
-  /** The first line of the operator's words behind the comparison; null when the conversation cannot be read. Absent on older daemons. */
-  operator_line?: string | null;
-  /** The document's current sentence the correction replaces; null until a comparison answer carried the pair. Absent on older daemons. */
-  document_sentence?: string | null;
-  /** The sentence that replaces `document_sentence`; set and cleared with it. */
-  replacement?: string | null;
-};
-export type MemoryDocumentComparison = MemoryDocument & { document_text: string; operator_text: string; source_session: string | null };
-
-/** The card shown in full (`memory_expand`). */
-export type MemoryCard = {
-  document_comparison?: MemoryDocumentComparison | null;
-  number: number;
-  body: string;
-  cited_paths: string[];
-  sources: { provider_label: string; at_unix_ms: number | null; human: boolean }[];
-  /** The text the current one replaced, which Undo brings back. */
-  previous: { body: string; changed_at_unix_ms: number } | null;
-  /** What Hide changed by itself or on a recheck, newest first. Absent on older daemons. */
-  changes?: MemoryChange[];
-};
-
-/** One opened Project's Memory (`memory.project`), keyed by the catalog Project a shell opened. */
-export type ProjectMemory = {
-  workspace_id: string;
-  /** Why this Project has no Memory here; null when it has. */
-  unavailable: { reason: "unregistered" } | { reason: "unreadable" } | null;
-  loading: boolean;
-  enabled: boolean;
-  capacity_reached: boolean;
-  /** Cards forgotten automatically to make room for new ones since the tab last said so. */
-  evicted_cards: number;
-  /** When the newest of those was forgotten; the tab names it back once it said so. */
-  evicted_through_unix_ms: number | null;
-  rows: MemoryRow[];
-  questions: MemoryQuestion[];
-  /** `memory_analysis_state`. */
-  analysis: "idle" | "analyzing" | "ai_not_ready" | "checking" | "check_budget_exhausted";
-  consent_required: boolean;
-  usable_cards: number;
-  checking_card: number | null;
-  check_resume_at_unix_ms: number | null;
-  /** The card just forgotten, offered back with Undo. */
-  forgotten: number | null;
-  pending_action: MemoryAction | null;
-  preparing_hooks?: boolean;
-  action_failure?: MemoryAction | null;
-  expanded: MemoryCard | null;
-  search: { query: string; numbers: number[] } | null;
-  /** Cards out of the hooks after 60 quiet days, newest first. Absent on older daemons. */
-  archived?: { number: number; title: string; archived_at_unix_ms: number }[];
-};
-
-/** The `memory` section: absent until a shell opens a Project's Memory. */
-export type MemorySection = { project: ProjectMemory | null };
 
 /** What a suggestion rests on (`contracts/snapshot-wire-enums.json`: `suggestion_signal`). */
 export type SuggestionSignal = "failed_tool" | "agent_wait" | "correction" | "label_missed" | "improvement" | "check_failed" | "change_request" | "repeated_request" | "memory_ignored";
@@ -4454,8 +3905,6 @@ export type WorkEnd = "working" | "question" | "blocked" | "done" | "waiting" | 
 export type MissedWork = { id: string; kind: "leftover" | "problem" | "follow_up" | "ask"; text: string; status: "open" | "resolved" | "issue" | "dismissed" | "backlog" | "folded"; at_unix_ms: number; turn_offset: number; issue_repository: string | null; issue_number: number | null; backlog_key: string | null; creating: boolean; /** Why Hide AI folded it; only on a folded question. */ reason?: string };
 export type WorkOutput = { kind: "pr" | "issue"; repository: string; number: number; title: string; url: string; state: string; stale: boolean; last_read_at_unix_ms: number | null; created_at_unix_ms: number; source: WorkSession; source_name: string };
 export type TurnOutcome = { end: WorkEnd; line: string; at_unix_ms: number };
-/** Every pull request a flow made, merged or closed, from Hide's stored PR facts (PRD session-record-fact-status D-01). */
-export type PrSettlement = { state: "merged" | "closed"; numbers: number[]; at_unix_ms: number };
 /**
  * The last turn not stopped by a usage limit, and that limit's line when the newest turn was one (D-10);
  * `settled` stands for the line once the current flow's pull requests all settled after it (fact-status B2).
@@ -4472,8 +3921,6 @@ export type FlowResult =
   | ({ kind: "settled" } & PrSettlement);
 /** One goal flow, oldest first in the record; the last is the current one (D-03, D-05, D-11). */
 export type WorkFlow = { id: string; name: string; at_unix_ms: number; requests: WorkRequest[]; request_count: number; result: FlowResult | null };
-/** Pull requests of this session (`child` null) or of one direct child's whole subtree (D-14), from the list its row draws. */
-export type PrGroup = { child: WorkSession | null; name: string; pulls: SessionPull[] };
 export type SessionRecord = {
   session: WorkSession; title: string; fallback_title: string; native_title: string | null; manual_title: string | null; state: string | null;
   cwd: string | null; project?: string | null; repository?: string | null; path: string | null; started_at_unix_ms: number | null; ended_at_unix_ms: number | null;
