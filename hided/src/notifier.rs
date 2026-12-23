@@ -82,10 +82,9 @@ pub struct Ring {
     pub lead: Notice,
     /// How long the oldest of its lines has waited, when the core knows.
     pub age: Option<Duration>,
-    /// Until when the first of its lines may wait for a place.
-    pub wait: Wait,
-    /// The asks it is the first to ring for.
-    pub asks: Vec<String>,
+    /// The asks it is the first to ring for, by line, with until when each
+    /// may wait for a place.
+    pub asks: Vec<(AgentKey, Waits)>,
 }
 
 /// One notifier pass: what rings now and the notices to withdraw, by key.
@@ -162,7 +161,7 @@ struct Gone {
     asks: Vec<String>,
 }
 
-/// Until when a line that entered may wait for a place that can take it, on
+/// Until when an ask that entered may wait for a place that can take it, on
 /// this run's clock and as the file keeps it for the next Hide, which counts
 /// on from there.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -184,10 +183,13 @@ impl Wait {
     }
 }
 
+/// A line's asks that never rang, each with until when it may wait.
+type Waits = BTreeMap<String, Wait>;
+
 #[derive(Debug)]
 struct Batch {
     due: Instant,
-    rows: Vec<(AgentKey, Wait)>,
+    rows: Vec<(AgentKey, Waits)>,
 }
 
 /// The notifier's state between passes. The rung ledger and the notices
@@ -221,20 +223,12 @@ struct Left {
 }
 
 impl Left {
-    /// Until when `row` may wait for a place, where it waited for one.
-    fn until(&self, row: &TurnRow) -> Option<u64> {
-        let waited = row.asks.iter().filter_map(|ask| self.waits.get(ask));
-        waited.min().copied()
-    }
-
-    /// Whether `row` rings though the first pass lists it at `unix_ms`: it
-    /// waited for a place and may still, or it began to wait after this Hide
-    /// started, so none before can have rung it.
+    /// Whether `row` rings though the first pass lists it at `unix_ms`: an
+    /// ask of it waited for a place and may still, or it began to wait after
+    /// this Hide started, so none before can have rung it.
     fn rings(&self, row: &TurnRow, unix_ms: u64) -> bool {
-        self.until(row).map_or_else(
-            || row.since_unix_ms >= Some(self.at_unix_ms),
-            |until| until > unix_ms,
-        )
+        let mut waited = row.asks.iter().filter_map(|ask| self.waits.get(ask));
+        waited.any(|until| *until > unix_ms) || row.since_unix_ms >= Some(self.at_unix_ms)
     }
 }
 
@@ -280,17 +274,19 @@ impl Notifier {
     /// `ring` found no place after all: its lines wait again, as if they had
     /// not rung, for the rest of their time.
     pub fn not_placed(&mut self, ring: &Ring, at: Instant) {
-        self.rung.forget(&ring.asks);
+        let asks = ring.asks.iter().flat_map(|(_, asks)| asks.keys());
+        self.rung.forget(asks);
         let batch = self.pending.get_or_insert_with(|| Batch {
             due: at + SETTLE,
             rows: Vec::new(),
         });
-        for key in &ring.rows {
-            if !batch.rows.iter().any(|(row, _)| row == key) {
-                batch.rows.push((key.clone(), ring.wait));
+        for (key, asks) in &ring.asks {
+            match batch.rows.iter_mut().find(|(row, _)| row == key) {
+                Some((_, waits)) => waits.extend(asks.clone()),
+                None => batch.rows.push((key.clone(), asks.clone())),
             }
         }
-        record_waits(ring.rows.len());
+        record_waits(ring.asks.iter().map(|(_, asks)| asks.len()).sum());
     }
 
     /// No one could be told anything (no phone and no computer that shows a
@@ -463,10 +459,8 @@ impl Notifier {
         let lines = self.pending.iter().filter(|_| !self.reached);
         lines
             .flat_map(|batch| &batch.rows)
-            .filter_map(|(key, wait)| Some((self.listed.as_ref()?.get(key)?, wait)))
-            .flat_map(|(row, wait)| row.asks.iter().map(|ask| (ask, wait.until_unix_ms)))
-            .filter(|(ask, _)| !self.rung.contains(ask))
-            .map(|(ask, until)| (ask.clone(), until))
+            .flat_map(|(_, asks)| asks)
+            .map(|(ask, wait)| (ask.clone(), wait.until_unix_ms))
             .collect()
     }
 
@@ -567,30 +561,36 @@ impl Notifier {
     }
 
     /// Lines that ring: new to the list, or standing with an ask never rung.
-    /// Each joins the pending batch, whose window opens with the first.
-    /// One that waited for a place as the Hide before this one ended has the
+    /// Each joins the pending batch, whose window opens with the first. An
+    /// ask that waited for a place as the Hide before this one ended has the
     /// rest of its time.
     fn enter(&mut self, list: &TurnList, at: Instant, unix_ms: u64) {
         let mut entered = 0;
         for row in list.rows() {
-            let key = row.key();
-            let waiting = self
-                .pending
-                .as_ref()
-                .is_some_and(|batch| batch.rows.iter().any(|(row, _)| row == key));
-            if waiting || !row.rings(|ask| self.rung.contains(ask)) {
+            if !row.rings(|ask| self.rung.contains(ask)) {
                 continue;
             }
-            entered += 1;
-            let until = self.left.as_ref().and_then(|left| left.until(row));
-            let wait = Wait::from(at, unix_ms, until);
-            self.pending
+            let rows = &mut self
+                .pending
                 .get_or_insert_with(|| Batch {
                     due: at + SETTLE,
                     rows: Vec::new(),
                 })
-                .rows
-                .push((key.clone(), wait));
+                .rows;
+            let place = rows.iter().position(|(key, _)| key == row.key());
+            let place = place.unwrap_or_else(|| {
+                rows.push((row.key().clone(), Waits::new()));
+                rows.len() - 1
+            });
+            let waits = &mut rows[place].1;
+            waits.retain(|ask, _| row.asks.contains(ask));
+            for ask in row.asks.iter().filter(|ask| !self.rung.contains(ask)) {
+                waits.entry(ask.clone()).or_insert_with(|| {
+                    entered += 1;
+                    let until = self.left.as_ref().and_then(|left| left.waits.get(ask));
+                    Wait::from(at, unix_ms, until.copied())
+                });
+            }
         }
         if entered > 0 && !self.reached {
             self.rung.touch();
@@ -665,16 +665,16 @@ impl Notifier {
 
     /// The pending batch's moment is up: each of its lines is read again
     /// from the list as it is now (rule 2), and the ones still listed that
-    /// still stand for an ask never rung ring as one notice. One that waited
-    /// for a place past [`VANISHED_TTL`] is old news, kept rung unsaid.
+    /// still stand for an ask never rung ring as one notice. An ask that
+    /// waited for a place past [`VANISHED_TTL`] is old news, kept rung unsaid.
     fn ring(&mut self, list: &TurnList, at: Instant, unix_ms: u64, pass: &mut Pass) {
         let Some(batch) = self.pending.take() else {
             return;
         };
-        let ringing: Vec<(&TurnRow, Wait)> = batch
+        let ringing: Vec<(&TurnRow, &Waits)> = batch
             .rows
             .iter()
-            .filter_map(|(key, wait)| Some((list.get(key)?, *wait)))
+            .filter_map(|(key, waits)| Some((list.get(key)?, waits)))
             .filter(|(row, _)| row.rings(|ask| self.rung.contains(ask)))
             .collect();
         let dropped = batch.rows.len() - ringing.len();
@@ -693,41 +693,37 @@ impl Notifier {
         // refused when the ledger has no room for them.
         let mut lines = Vec::new();
         let mut asks = Vec::new();
-        let mut first: Option<Wait> = None;
         let mut old = 0;
-        for (row, wait) in ringing {
-            let word = row.worded(|ask| self.rung.contains(ask));
-            let new = row.asks.iter().filter(|ask| !self.rung.contains(ask));
-            let new: Vec<String> = new.cloned().collect();
+        for (row, waits) in ringing {
+            let new = |ask: &str| waits.get(ask).is_some_and(|wait| wait.until > at);
             if !self.admit(&row.asks) {
                 continue;
             }
-            if wait.until <= at {
+            if !row.asks.iter().any(|ask| new(ask)) {
                 old += 1;
                 continue;
             }
-            first = first
-                .filter(|first| first.until <= wait.until)
-                .or(Some(wait));
-            asks.extend(new);
-            lines.push((row, word));
+            lines.push((row, row.worded(|ask| !new(ask))));
+            let news = waits.iter().filter(|(ask, _)| new(ask));
+            let news = news.map(|(ask, wait)| (ask.clone(), *wait)).collect();
+            asks.push((row.key().clone(), news));
         }
         if old > 0 {
             hide_core::diagnostic!(json!({
                 "component": "notices", "kind": "notice.too_late", "rows": old,
             }));
         }
-        if let Some(first) = first {
-            self.send(lines, (first, asks), unix_ms, pass);
+        if !lines.is_empty() {
+            self.send(lines, asks, unix_ms, pass);
         }
     }
 
     /// One notice for `lines`, each already kept rung: a line's own, or a
-    /// batch of them, with how long the first may wait and the asks new with it.
+    /// batch of them, with the asks new with it.
     fn send(
         &mut self,
         lines: Vec<(&TurnRow, Notice)>,
-        (wait, asks): (Wait, Vec<String>),
+        asks: Vec<(AgentKey, Waits)>,
         unix_ms: u64,
         pass: &mut Pass,
     ) {
@@ -774,7 +770,6 @@ impl Notifier {
             rows: keys,
             lead,
             age,
-            wait,
             asks,
         });
     }
@@ -822,7 +817,6 @@ pub(crate) fn ringing(notice: &Notice, lead: &Notice) -> Ring {
         rows: vec![notice.key.clone(); notice.count.max(1)],
         lead: lead.clone(),
         age: Some(Duration::ZERO),
-        wait: Wait::from(Instant::now(), 0, None),
         asks: Vec::new(),
     }
 }
@@ -861,11 +855,11 @@ fn sent_record(channel: &str, ring: &Ring) -> serde_json::Value {
     })
 }
 
-/// The one record of `rows` lines that rang nowhere yet, since no place can
-/// take a notice.
-fn record_waits(rows: usize) {
+/// The one record of `asks` that rang nowhere yet, since no place can take a
+/// notice.
+fn record_waits(asks: usize) {
     hide_core::diagnostic!(json!({
-        "component": "notices", "kind": "notice.waits", "rows": rows,
+        "component": "notices", "kind": "notice.waits", "asks": asks,
     }));
 }
 
@@ -1026,7 +1020,7 @@ impl Rung {
     }
 
     /// `asks` were not rung after all.
-    fn forget(&mut self, asks: &[String]) {
+    fn forget<'a>(&mut self, asks: impl Iterator<Item = &'a String>) {
         for ask in asks {
             self.set.remove(ask);
         }

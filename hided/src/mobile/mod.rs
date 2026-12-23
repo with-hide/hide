@@ -4413,16 +4413,17 @@ mod tests {
         told.pass(None, &rows(&[]), at);
         let old = rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5)), ("w1:p3", None)]);
         told.pass(None, &old, at);
-        let all = rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5)), ("w1:p3", Some(9))]);
+        // A line that waits asks something new: that ask has a time of its own.
+        let all = rows(&[("w1:p1", Some(5)), ("w1:p2", Some(9)), ("w1:p3", Some(9))]);
         told.pass(None, &all, at + long);
 
         let phone = comes(&told.desktop, "phone");
         let settle = crate::notifier::SETTLE;
         assert_eq!(told.pass(phone, &all, at + long), []);
         let rang = told.pass(phone, &all, at + long + settle);
-        assert_eq!(rang, [("phone".to_owned(), 1)], "the new line alone");
+        assert_eq!(rang, [("phone".to_owned(), 2)], "what is new alone");
         assert_eq!(told.pass(phone, &all, at + long + settle * 2), []);
-        let asked_again = rows(&[("w1:p1", Some(12)), ("w1:p2", Some(5)), ("w1:p3", Some(9))]);
+        let asked_again = rows(&[("w1:p1", Some(12)), ("w1:p2", Some(9)), ("w1:p3", Some(9))]);
         told.pass(phone, &asked_again, at + long + settle * 3);
         let rang = told.pass(phone, &asked_again, at + long + settle * 4);
         assert_eq!(rang, [("phone".to_owned(), 1)], "a new ask is news");
