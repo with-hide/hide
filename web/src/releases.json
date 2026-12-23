@@ -282,10 +282,10 @@
         {
           "kind": "fix",
           "text": {
-            "en": "A bot asks you one thing once, and no longer brings back a question you put away.",
-            "ko": "봇이 같은 것을 여러 번 묻지 않고, 치워 둔 질문을 다시 꺼내지 않아요.",
-            "zh-CN": "机器人不会就同一件事反复询问，也不会再提起你已收起的问题。",
-            "ja": "ボットが同じことを何度も聞かず、片付けた質問をまた持ち出さなくなりました。"
+            "en": "A bot that passes on a thread's question no longer asks it a second time, and no longer brings back a question you put away.",
+            "ko": "봇이 스레드의 질문을 전하면서 같은 것을 또 묻지 않고, 치워 둔 질문을 다시 꺼내지 않아요.",
+            "zh-CN": "机器人转达线程的问题时不会再重复提问，也不会再提起你已收起的问题。",
+            "ja": "ボットがスレッドの質問を伝えるときに同じことをもう一度聞かず、片付けた質問をまた持ち出さなくなりました。"
           }
         },
         {
