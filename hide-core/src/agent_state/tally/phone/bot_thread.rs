@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::bots::{PhoneBotAskKind, PhoneThreadRow, phone_ask_kind};
+use super::bots::{PhoneBotAskKind, PhoneThreadRow, phone_ask_kind, phone_limit};
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
@@ -1383,7 +1383,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 )
             }),
             bot,
-            limit,
+            limit: limit.map(phone_limit),
         },
         ItemIn::Job { id, job_id } => {
             let card = cards.iter().find(|card| card.id == job_id);

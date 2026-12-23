@@ -1522,7 +1522,7 @@ impl ThreadLine {
     /// another agent is chosen for it.
     pub(crate) fn stopped_limit(&self) -> Option<crate::model::DeskLimit> {
         let stopped = self.stopped == Some(ThreadStopped::Failed) && self.switch.is_none();
-        self.limit.filter(|_| stopped)
+        self.limit.clone().filter(|_| stopped)
     }
 
     /// Hide AI's one line about the reply the preview shows (D-30): only

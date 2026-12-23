@@ -224,6 +224,14 @@ pub enum PhoneCheckKind {
     },
 }
 
+/// `limit` as a phone reads it: the agent's own line may name a path.
+pub(super) fn phone_limit(limit: DeskLimit) -> DeskLimit {
+    DeskLimit {
+        said: limit.said.as_deref().map(pathless),
+        ..limit
+    }
+}
+
 impl PhoneCheck {
     fn of(check: &DeskCheck) -> Self {
         let what = match &check.what {
@@ -264,7 +272,9 @@ impl PhoneCheck {
                 line: line.as_deref().map(cut),
             },
             DeskCheckKind::Blocked { line } => PhoneCheckKind::Blocked { line: cut(line) },
-            DeskCheckKind::Stopped { limit } => PhoneCheckKind::Stopped { limit: *limit },
+            DeskCheckKind::Stopped { limit } => PhoneCheckKind::Stopped {
+                limit: limit.clone().map(phone_limit),
+            },
             DeskCheckKind::AutomationStopped { id, reason, note } => {
                 PhoneCheckKind::AutomationStopped {
                     id: id.clone(),
@@ -815,7 +825,7 @@ impl PhoneThreadRow {
             mark: row.mark,
             mark_read: row.mark_read,
             blocked: row.blocked,
-            limit: row.limit,
+            limit: row.limit.clone().map(phone_limit),
             made: PhoneThreadMade::of(&row.made),
             missions: row.row_missions.clone(),
             work: row.work.clone(),

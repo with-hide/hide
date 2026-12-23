@@ -1,6 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, LockIcon, MicIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type LiHTMLAttributes, type ReactNode, type Ref, type RefObject } from "react";
-import type { TFunction } from "i18next";
 import { sameData, useSteady } from "../../steady";
 import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
 import { AuthorFace, AuthorName, authorKey, authorMine, postName, type PostAuthor } from "./post-author";
@@ -12,7 +11,7 @@ import { EntryContextMenu } from "../entry-menu";
 import { fileEntries, PostMenu, PostTools, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { AskWay } from "../../deskThreadCall";
-import type { DeskAttachment, DeskAutomationMention, DeskLimit, DeskSessionChip, InputQueueFailure } from "../../snapshot";
+import type { DeskAttachment, DeskAutomationMention, DeskSessionChip, InputQueueFailure } from "../../snapshot";
 import { AutomationMentionChip, type MentionedAutomation } from "./glance-automations";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
@@ -699,7 +698,8 @@ export function DeskNotice({ item, place = null, reason = failureReason(item.det
   // The notice that stopped a held line always offers the restart that frees it, whatever its kind.
   const action = settled || !onAction || limited ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
   const key = turn && reason ? "desk.notice.turn_failed_why" : NOTICE[item.notice];
-  const words = item.limit ? noticeLimit(item.limit, reason, now, t, i18n.language) : item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
+  // A time passed since says nothing of the turn that stopped then.
+  const words = item.limit ? limitWords(item.limit, Math.min(now, (item.limit.opens_at_unix_ms ?? Infinity) - 1), t, i18n.language) : item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption" role={failed ? "alert" : "status"} data-desk-item="notice" data-desk-notice={item.notice}>
       <span className={cn("min-w-0 break-keep", tone)}>{words}</span>
@@ -715,13 +715,6 @@ export function DeskNotice({ item, place = null, reason = failureReason(item.det
       {action ? <Button variant="text-link" size="inline" className="text-caption" data-desk-notice-action={action} onClick={() => onAction!(action)}>{t((item.notice === "login_needed" || item.notice === "profile_login_needed") && action === "restart" ? "desk.action.signedIn" : ACTION_WORDS[action])}</Button> : null}
     </p>
   );
-}
-
-/** A turn its agent's limit cut: the limit and when it opens, and the agent's own line where it named no time Hide could read. */
-function noticeLimit(limit: DeskLimit, reason: string | null, now: number, t: TFunction<"translation">, language: string): string {
-  // The time passed since says nothing of the turn that stopped then.
-  const words = limitWords(limit, Math.min(now, (limit.opens_at_unix_ms ?? Infinity) - 1), t, language);
-  return reason && limit.opens_at_unix_ms === undefined && limit.rolling_hours === undefined ? `${words} · ${reason}` : words;
 }
 
 /** The answered line's mark: what the card asked to do. */

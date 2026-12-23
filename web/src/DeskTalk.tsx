@@ -675,15 +675,17 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               // The answer stays its turn's from its last written word until the page holds its post (`useAnswerTurn`).
               busy={turnLine !== null || answer !== null || preparing || send.sending}
             >
+              {/* The bar stays beside it, since another model of the same agent may still have usage. */}
+              {limit ? (
+                <span className="mr-auto flex min-w-0 flex-wrap items-center gap-x-md gap-y-xxs">
+                  <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={limit.agent} onPick={(id) => { send.goOn(id, true); enter(); }} />
+                  <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-retry="true" onClick={() => retryBefore(null)}>{t("desk.action.retry")}</Button>
+                </span>
+              ) : null}
               {blocked ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
                   <BlockedFix blocked={blocked} agent={runsOn} agents={desk?.agents ?? NO_AGENTS} profile={page?.switch?.agent ? (page.switch.profile ?? null) : (page?.profile ?? null)} actions={actions} />
                   {agentContinues(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={runsOn} onPick={(id) => { send.goOn(id, queued.length > 0); enter(); }} /> : null}
-                </span>
-              ) : limit ? (
-                <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
-                  <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={limit.agent} onPick={(id) => { send.goOn(id, true); enter(); }} />
-                  <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-retry="true" onClick={() => retryBefore(null)}>{t("desk.action.retry")}</Button>
                 </span>
               ) : !row ? bar : lead?.device && desk ? (
                 // Its agent is its bot's, set on that device: the bar shows what it runs on and changes nothing.

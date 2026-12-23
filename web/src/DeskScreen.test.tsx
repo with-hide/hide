@@ -2118,7 +2118,7 @@ describe("Hide Bot's room", () => {
   });
 
   it("says a turn its agent's limit cut and when it opens, with no retry that would stop there again", async () => {
-    const shown = async (limit: { opens_at_unix_ms?: number; rolling_hours?: number }, detail: string | null) => {
+    const shown = async (limit: { opens_at_unix_ms?: number; rolling_hours?: number; said?: string }, detail: string | null) => {
       await show(desk(), thread([{ kind: "notice", id: 1, notice: "turn_failed", agent: "codex", detail, limit: { agent: "codex", ...limit } }]));
       const notice = document.body.querySelector<HTMLElement>("[data-desk-notice='turn_failed']")!;
       return [notice.querySelector("span")!.textContent, notice.querySelector("[data-desk-notice-action]") !== null];
@@ -2129,7 +2129,7 @@ describe("Hide Bot's room", () => {
     expect(retries).toBe(false);
     expect(await shown({ rolling_hours: 24 }, "x")).toEqual(["Codex has no usage left · it comes back bit by bit over 24 hours", false]);
     // Its own line stays where it named no time Hide could read.
-    expect(await shown({}, "You've hit your session limit · resets 6pm")).toEqual(["Codex has no usage left · You've hit your session limit · resets 6pm", false]);
+    expect(await shown({ said: "Internal error: You've hit your session limit · resets 6pm" }, "x")).toEqual(["Codex has no usage left · You've hit your session limit · resets 6pm", false]);
     expect((await shown({ opens_at_unix_ms: Date.now() - 60_000 }, null))[1], "its time passed").toBe(true);
   });
 

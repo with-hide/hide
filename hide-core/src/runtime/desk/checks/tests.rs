@@ -1068,17 +1068,26 @@ fn a_thread_stopped_at_a_limit_says_when_it_opens_and_goes_on_with_another_agent
         agent: job.adapter,
         opens_at_unix_ms: told.opens_at_unix_ms,
         rolling_hours: None,
+        said: None,
     };
     let [stopped] = desk.checks() else {
         panic!("{:?}", desk.checks());
     };
-    assert_eq!(stopped.what, DeskCheckKind::Stopped { limit: Some(limit) });
+    assert_eq!(
+        stopped.what,
+        DeskCheckKind::Stopped {
+            limit: Some(limit.clone())
+        }
+    );
     let row = |desk: &Desk| {
         let section = desk.runtime.snapshot.desk_threads.as_deref().unwrap();
         let mut rows = section.live_rows.iter().chain(&section.rows);
-        rows.find(|row| row.number == job.thread).unwrap().limit
+        rows.find(|row| row.number == job.thread)
+            .unwrap()
+            .limit
+            .clone()
     };
-    assert_eq!(row(&desk), Some(limit));
+    assert_eq!(row(&desk), Some(limit.clone()));
     let body = desk.runtime.desk.threads.body(job.thread).unwrap();
     assert!(matches!(
         body.conversation.items.last(),
@@ -1101,6 +1110,48 @@ fn a_thread_stopped_at_a_limit_says_when_it_opens_and_goes_on_with_another_agent
         "sent again once"
     );
     assert!(desk.checks().is_empty() && row(&desk).is_none());
+}
+
+/// With no time in the refusal, the usage Hide reads of that account names it
+/// while a window of it is used up; else the agent's own line stands.
+#[test]
+fn a_limit_with_no_time_takes_the_one_hide_reads_else_the_agents_own_line() {
+    use crate::usage::model::{
+        Cell, Freshness, LimitReading, Scope, WindowKind, WindowOutcome, WindowReading,
+    };
+    let opens = crate::links::now_ms() / 1000 + 3600;
+    for read in [None, Some(opens)] {
+        let mut desk = Desk::new();
+        if let Some(resets_at_s) = read {
+            let agents = &mut desk.runtime.snapshot.usage.nodes[0].agents;
+            let claude = agents.iter_mut().find(|row| row.agent == "claude").unwrap();
+            claude.limits = Cell::Reading {
+                value: LimitReading {
+                    windows: vec![WindowReading {
+                        kind: WindowKind::FiveHour,
+                        scope: Scope::All,
+                        outcome: WindowOutcome::Open {
+                            used_percent: 100.0,
+                            resets_at_s,
+                        },
+                    }],
+                },
+                freshness: Freshness::Fresh,
+                observed_at_ms: 0,
+            };
+        }
+        let (job, _) = desk.thread("sort the pull requests");
+        let said = "You've hit your session limit";
+        desk.end(
+            &job,
+            TurnOutcome::Limited(Some(said.into()), Limit::default()),
+        );
+        let DeskCheckKind::Stopped { limit: Some(limit) } = &desk.checks()[0].what else {
+            panic!("{:?}", desk.checks());
+        };
+        assert_eq!(limit.opens_at_unix_ms, read.map(|at| at * 1000));
+        assert_eq!(limit.said.as_deref(), read.is_none().then_some(said));
+    }
 }
 
 /// An agent whose connector hides a failure ends the turn as done with

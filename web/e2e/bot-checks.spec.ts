@@ -347,12 +347,13 @@ test("a thread at its agent's limit says so and goes on with another agent, and 
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await page.locator('[data-sidebar-bot="hide"]').click();
     const refusal = "Internal error: You've hit your session limit \u00b7 resets 6:42pm (Asia/Seoul)";
+    const words = "Claude Code 사용 한도를 다 썼어요 · You've hit your session limit \u00b7 resets 6:42pm (Asia/Seoul)";
     const limited = await thread(held, "PR 정리해 줘", { fails: refusal, data: { errorKind: "rate_limit" } });
-    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("Claude Code 사용 한도를 다 썼어요");
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText(words);
     await screenshot(page, "checks-limit");
     await page.locator(`${CHECKS} [data-desk-check-open="${limited}"]`).click();
     const notice = page.locator('[data-desk-find-scope="side"] [data-desk-notice="turn_failed"]');
-    await expect(notice).toHaveText("Claude Code 사용 한도를 다 썼어요 · You've hit your session limit \u00b7 resets 6:42pm (Asia/Seoul)");
+    await expect(notice).toHaveText(words);
     await expect(page.locator("[data-desk-talk-retry]")).toBeVisible();
     await screenshot(page, "thread-limit");
     // Another agent comes before the retry, and goes on with the very message the turn was cut in.

@@ -1795,7 +1795,7 @@ pub enum DeskItem {
 }
 
 /// The usage limit a turn ran into, as far as its agent says it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskLimit {
     /// The agent whose account it is.
     pub agent: AdapterId,
@@ -1804,6 +1804,10 @@ pub struct DeskLimit {
     /// It opens bit by bit over a rolling window this long.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rolling_hours: Option<u32>,
+    /// The agent's own line of it, where nothing Hide could read says when it
+    /// opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 /// The work of a bot of another device that went when its device stopped

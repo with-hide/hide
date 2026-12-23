@@ -6,6 +6,7 @@ import { agentProductName } from "./agentAdapters";
 import { useMinuteClock } from "./components/elapsed";
 import { useInterfaceTranslation } from "./i18n/client";
 import { requireInterfaceLanguage } from "./i18n/locale";
+import { failureReason } from "./desk";
 import type { DeskLimit } from "./snapshot";
 import { resetTime } from "./usage";
 
@@ -20,7 +21,8 @@ export function limitWords(limit: DeskLimit, now: number, t: TFunction<"translat
   if (!limitStands(limit, now)) return t("desk.limit.over", { agent });
   if (limit.opens_at_unix_ms !== undefined) return t("desk.limit.until", { agent, time: resetTime(requireInterfaceLanguage(language), limit.opens_at_unix_ms, new Date(now)) });
   if (limit.rolling_hours !== undefined) return t("desk.limit.rolling", { agent, hours: limit.rolling_hours });
-  return t("desk.limit.plain", { agent });
+  const said = failureReason(limit.said ?? null, null);
+  return said ? `${t("desk.limit.plain", { agent })} · ${said}` : t("desk.limit.plain", { agent });
 }
 
 /** A stopped thread's limit in words for its one line, where it has one. */

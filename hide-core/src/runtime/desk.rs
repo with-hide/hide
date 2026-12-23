@@ -2618,27 +2618,34 @@ impl Runtime {
             return;
         };
         let profile = held.and_then(|seat| seat.profile.clone());
-        let limit = limit.map(|told| DeskLimit {
-            agent,
+        let limit = limit.map(|told| {
             // The usage Hide reads of that account names the time where the
             // agent's refusal does not.
-            opens_at_unix_ms: told.opens_at_unix_ms.or_else(|| {
+            let read = || {
                 let now_s = crate::links::now_ms() / 1000;
                 let kind = agent.catalog()?.engine_kind;
                 let usage = &self.snapshot.usage;
                 let opens = usage.exhausted_until(kind, profile.as_deref(), now_s)?;
-                told.rolling_hours
-                    .is_none()
-                    .then_some(opens.saturating_mul(1000))
-            }),
-            rolling_hours: told.rolling_hours,
+                Some(opens.saturating_mul(1000))
+            };
+            let opens_at_unix_ms = match told.rolling_hours {
+                Some(_) => None,
+                None => told.opens_at_unix_ms.or_else(read),
+            };
+            let timed = opens_at_unix_ms.is_some() || told.rolling_hours.is_some();
+            DeskLimit {
+                agent,
+                opens_at_unix_ms,
+                rolling_hours: told.rolling_hours,
+                said: reason.clone().filter(|_| !timed),
+            }
         });
         self.finish_turn(seat, DeskReplyState::Stopped, None);
         self.desk_asked_failed(thread, reason.as_deref());
         self.push_notice(thread, DeskNotice::TurnFailed, Some(agent), reason);
         if let Some((line, body)) = self.desk.threads.parts_mut(thread) {
             line.stopped = Some(ThreadStopped::Failed);
-            line.limit = limit;
+            line.limit.clone_from(&limit);
             if let Some(DeskItem::Notice { limit: said, .. }) = body.conversation.items.last_mut() {
                 *said = limit;
             }
