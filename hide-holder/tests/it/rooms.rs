@@ -922,6 +922,8 @@ fn measure_a_line_through_a_room_beside_a_plain_pipe() {
 
         let record = house.start(&[]);
         let mut client = house.connect(&record.room, None);
+        // As hided reads it: a bounded read is a poll on Windows.
+        client.stream.set_read_timeout(None).unwrap();
         client.say(&asks);
         let mut through = Vec::new();
         while through.len() < LINES {

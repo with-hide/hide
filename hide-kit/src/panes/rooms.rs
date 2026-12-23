@@ -298,6 +298,10 @@ impl Rooms {
     /// start, and the live ones after them ([`Welcome`]). Read it with
     /// [`read_from_room`] and write it with [`write_to_room`]. A room that is
     /// ending by itself refuses it, and is found over a moment later.
+    ///
+    /// Read the stream with no timeout, as it comes: Windows reads one with a
+    /// timeout by looking again every millisecond or two, which each line of
+    /// the live talk would wait for. A room that ends closes the stream.
     pub fn connect(
         &self,
         room: &str,
