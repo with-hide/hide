@@ -286,7 +286,7 @@ mod tests {
     /// from a process table it can fail to read).
     #[test]
     fn a_foreground_the_system_cannot_name_is_unread_not_the_shell() {
-        let log = crate::log::Log::open(None, "p").unwrap();
+        let log = crate::log::Log::open(None, ("pane", "p")).unwrap();
         let mut foreground = Foreground::default();
         for unknown in [Unknown::Unreadable, Unknown::NoGroup] {
             assert_eq!(

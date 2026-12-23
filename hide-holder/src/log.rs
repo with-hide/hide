@@ -1,5 +1,5 @@
-//! The holder's diagnostic log: one JSON line per event, with the pane it
-//! holds as the subject, in a file its starter names. The holder has no
+//! The holder's diagnostic log: one JSON line per event, with the pane or the
+//! bot's room it holds as the subject, in a file its starter names. The holder has no
 //! standard streams, so a holder started without a file logs nothing, and a
 //! file it cannot open fails its start.
 
@@ -25,7 +25,8 @@ struct Sink {
     path: PathBuf,
     file: std::fs::File,
     written: u64,
-    pane: String,
+    /// What is held, `pane` or `room`, and its id.
+    subject: (&'static str, String),
     /// Lines that could not be written since the last one that was; the
     /// next line written says how many.
     dropped: u64,
@@ -34,7 +35,7 @@ struct Sink {
 impl Log {
     /// The log at `path`, or none when no path is given. A file that cannot
     /// be opened is an error, which fails the holder's start.
-    pub fn open(path: Option<&Path>, pane: &str) -> Result<Self, String> {
+    pub fn open(path: Option<&Path>, subject: (&'static str, &str)) -> Result<Self, String> {
         let Some(path) = path else {
             return Ok(Self(None));
         };
@@ -48,7 +49,7 @@ impl Log {
             path: path.to_owned(),
             file,
             written,
-            pane: pane.to_owned(),
+            subject: (subject.0, subject.1.to_owned()),
             dropped: 0,
         })))))
     }
@@ -82,7 +83,7 @@ impl Sink {
     fn line(&self, event: &str, fields: &[(&str, serde_json::Value)]) -> String {
         let mut line = serde_json::Map::new();
         line.insert("event".to_owned(), event.into());
-        line.insert("pane".to_owned(), self.pane.clone().into());
+        line.insert(self.subject.0.to_owned(), self.subject.1.clone().into());
         line.insert("holder".to_owned(), std::process::id().into());
         line.insert(
             "at_unix_ms".to_owned(),
