@@ -24,10 +24,12 @@ name=gh_${version}_${asset}
 mkdir -p "$out"
 archive=$out/$name
 bash "$(dirname "${BASH_SOURCE[0]}")/download.sh" "https://github.com/cli/cli/releases/download/v$version/$name" "$archive"
+# Read from standard input: given a name with a backslash in it, as a Windows
+# path has, sha256sum writes one ahead of the digest.
 if command -v sha256sum >/dev/null; then
-    actual=$(sha256sum "$archive" | cut -d' ' -f1)
+    actual=$(sha256sum <"$archive" | cut -d' ' -f1)
 else
-    actual=$(shasum -a 256 "$archive" | cut -d' ' -f1)
+    actual=$(shasum -a 256 <"$archive" | cut -d' ' -f1)
 fi
 [[ "$actual" == "$digest" ]] || { printf '%s has digest %s, not %s\n' "$name" "$actual" "$digest" >&2; exit 1; }
 case "$asset" in
