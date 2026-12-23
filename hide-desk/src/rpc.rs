@@ -413,12 +413,19 @@ fn read_loop(mut reader: impl Read, shared: &Shared, sink: &Sink) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use hide_holder_protocol::CloseReason;
     use hide_holder_protocol::room::{Line, closed, read_to_room, write_from_room};
 
-    struct Pipe(mpsc::Receiver<Vec<u8>>, Vec<u8>);
+    /// A stream of what the sender puts in, ending with it.
+    pub(crate) struct Pipe(mpsc::Receiver<Vec<u8>>, Vec<u8>);
+
+    impl Pipe {
+        pub(crate) fn of(bytes: mpsc::Receiver<Vec<u8>>) -> Self {
+            Self(bytes, Vec::new())
+        }
+    }
 
     impl Read for Pipe {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -435,7 +442,7 @@ mod tests {
         }
     }
 
-    struct Written(mpsc::Sender<Vec<u8>>);
+    pub(crate) struct Written(pub(crate) mpsc::Sender<Vec<u8>>);
 
     impl Write for Written {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -447,7 +454,8 @@ mod tests {
         }
     }
 
-    fn line(number: u64, side: Side, bytes: &[u8]) -> Vec<u8> {
+    /// The room sends line `number` that `side` wrote.
+    pub(crate) fn line(number: u64, side: Side, bytes: &[u8]) -> Vec<u8> {
         let mut frame = Vec::new();
         let bytes = bytes.to_vec();
         write_from_room(
@@ -480,14 +488,14 @@ mod tests {
                 .push(format!("{number} {incoming:?}"));
         });
         let connection = Connection::new(Written(written), 41, 41);
-        let thread = connection.follow(Pipe(ours, Vec::new()), sink).unwrap();
+        let thread = connection.follow(Pipe::of(ours), sink).unwrap();
         let caller = {
             let connection = connection.clone();
             std::thread::spawn(move || {
                 connection.call("initialize", json!({}), Duration::from_secs(30))
             })
         };
-        let mut sent = Pipe(sent, Vec::new());
+        let mut sent = Pipe::of(sent);
         let ToRoom::Line(asked) = read_to_room(&mut sent).unwrap() else {
             panic!("no request");
         };

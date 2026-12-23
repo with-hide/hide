@@ -848,42 +848,27 @@ mod tests {
     /// without `idleBehavior` a turn that just ended would start another.
     #[test]
     fn a_message_mid_turn_asks_the_agent_to_start_no_turn_of_its_own() {
-        use std::io::{Read, Write};
+        use crate::rpc::tests::{Pipe, Written, line};
+        use hide_holder_protocol::room::{Side, ToRoom, read_to_room};
         use std::sync::{Arc, mpsc};
-        struct Out(mpsc::Sender<Vec<u8>>);
-        impl Write for Out {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                let _ = self.0.send(bytes.to_vec());
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        /// One answer, then the stream's end.
-        struct In(mpsc::Receiver<Vec<u8>>);
-        impl Read for In {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                let Ok(bytes) = self.0.recv() else {
-                    return Ok(0);
-                };
-                buf[..bytes.len()].copy_from_slice(&bytes);
-                Ok(bytes.len())
-            }
-        }
         let (written, asked) = mpsc::channel();
         let (answers, reads) = mpsc::channel();
-        let (connection, _reader) =
-            Connection::start(In(reads), Out(written), Arc::new(|_| {})).unwrap();
-        let steering = std::thread::spawn(move || steer(&connection, "s-1", "둘째"));
-        let line = asked.recv().unwrap();
+        let connection = Connection::new(Written(written), 1, 1);
+        connection
+            .follow(Pipe::of(reads), Arc::new(|_, _| {}))
+            .unwrap();
+        let steering = std::thread::spawn(move || steer(&connection, "s-1", 9, "둘째"));
+        let ToRoom::Line(request) = read_to_room(&mut Pipe::of(asked)).unwrap() else {
+            panic!("no request");
+        };
+        let request: Value = serde_json::from_slice(&request).unwrap();
+        let answer =
+            json!({"jsonrpc": "2.0", "id": request["id"], "result": {"outcome": "injected"}});
         answers
-            .send(
-                b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"outcome\":\"injected\"}}\n".to_vec(),
-            )
+            .send(line(1, Side::Program, answer.to_string().as_bytes()))
             .unwrap();
         assert_eq!(steering.join().unwrap(), Steered::Taken);
-        let request: Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(steered_message(&request["id"]), Some(9));
         assert_eq!(request["method"], "_session/steering");
         assert_eq!(
             request["params"],
