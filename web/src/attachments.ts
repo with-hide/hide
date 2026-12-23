@@ -190,6 +190,9 @@ export function fileRefusal(reason: string, t: TFunction<"translation">): string
       return t("panes.attachment.noPane");
     case "source_device":
       return t("panes.attachment.sourceDevice");
+    // A send whose files the core did not take (a path it cannot quote, a kept file gone).
+    case "attachments":
+      return t("panes.attachment.refused");
     default:
       return null;
   }

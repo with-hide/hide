@@ -138,5 +138,6 @@ describe("what a refused call says", () => {
     expect(words("agent_not_ready", null, t)).toBe("에이전트가 아직 준비되지 않아 보내지 못했어요");
     expect(words("a_code_a_later_core_sends", null, t)).toBe("보내지 못했어요 · 다시 보내 주세요");
     expect(words("desk_full", null, t)).toBe(t("panes.attachment.deskFull"));
+    expect(words("attachments", null, t)).toBe("첨부가 거절됐어요.");
   });
 });
