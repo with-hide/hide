@@ -90,11 +90,14 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         toolCall: { toolCallId: "card-" + id, title: next.run, kind: "execute", rawInput: { command: next.run } }, options: next.options } });
     }
     if (next?.ask) {
+      // An agent reports the command it asks with.
+      const call = { toolCallId: "ask-" + id, title: "hide thread ask", kind: "execute", status: "completed" };
+      send({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "tool_call", ...call } } });
       const asked = spawnSync(cli, ["thread", "ask", next.ask, ...next.choices.flatMap((choice) => ["--option", choice])], { encoding: "utf8", timeout: 60_000 });
       if (asked.status !== 0) return end("ask failed: " + asked.stderr);
     }
-    // An agent writes on after it asked, once its question is out.
-    if (next?.ask) return void setTimeout(() => end("Done"), 1500);
+    // An agent told nothing else ends its turn there; one with more to say writes on once its question is out.
+    if (next?.ask) return next.only ? end("") : void setTimeout(() => end("Done"), 1500);
     if (next?.hide) {
       const refused = next.hide.map((args) => spawnSync(cli, args, { encoding: "utf8", timeout: 60_000 })).find((run) => run.status !== 0);
       return end(refused ? "refused: " + refused.stderr : next.says);

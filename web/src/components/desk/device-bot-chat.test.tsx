@@ -34,10 +34,10 @@ const noop = () => undefined;
 const onApproval = vi.fn();
 const onAsk = vi.fn(async () => true);
 
-function Thread({ row, items }: { row: DeskThreadRow; items: ReturnType<typeof deviceMoment>["items"] }) {
+function Thread({ row, items, over }: { row: DeskThreadRow; items: ReturnType<typeof deviceMoment>["items"]; over?: ReadonlySet<number> }) {
   const bots = useTalkBots(row);
   const lead = bots.find((bot) => bot.id === (row.lead ?? "hide"))!;
-  return <DeskChat items={items} row={row} talk={chatTalkOf(row, items, bots, "Hide", null)} bot={{ face: lead, name: lead.name, agent: "claude", device: lead.device }} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={onApproval} onAsk={onAsk} onCopy={async () => true} onMention={noop} />;
+  return <DeskChat items={items} row={row} talk={chatTalkOf(row, items, bots, "Hide", null)} bot={{ face: lead, name: lead.name, agent: "claude", device: lead.device }} jobs={{}} agents={[]} asked={over} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={onApproval} onAsk={onAsk} onCopy={async () => true} onMention={noop} />;
 }
 
 /** Draws moment `moment` in a window whose own bots hold Hide alone and whose menu lists no bot of a device: the thread's row names them. */
@@ -113,6 +113,17 @@ it("asks about the lost work in the frame's words with its two answers alone, an
   expect([...card.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["이어서 시키기", "그만하기"]);
   await press('[data-desk-ask-choice="1"]');
   expect(onAsk).toHaveBeenCalledWith(9, "그만하기", "choice");
+});
+
+/** jsdom lays nothing out, so this holds the one inset the card and its line both take; a screen shows where it puts them. */
+it("gives the line of lost work that stands over the box the inset its card has between messages", async () => {
+  const held = deviceMoment("hide-lost", Date.UTC(2026, 11, 21, 7, 0));
+  const row = { number: held.number, bot: "hide", ...held.row } as DeskThreadRow;
+  await draw("hide-lost");
+  const card = q('[data-desk-ask-card="waiting"]')!.closest(".px-lg");
+  expect(card).not.toBeNull();
+  await act(async () => root.render(<TooltipProvider><Thread row={row} items={held.items} over={new Set([9])} /></TooltipProvider>));
+  expect(q('[data-desk-ask-card="over"]')!.closest(".px-lg")).not.toBeNull();
 });
 
 it("asks about work an end of this Hide cut in the same card, by a guest's name and by none for the thread's own bot", async () => {

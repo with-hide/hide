@@ -14651,6 +14651,12 @@
                     }
                 },
                 {
+                    "name": "--no-result",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--json",
                     "required": false,
                     "requires": [],
@@ -14662,6 +14668,7 @@
                 "desk_pane_not_own",
                 "desk_ask_unsaved",
                 "desk_ask_full",
+                "desk_ask_stands",
                 "desk_ask_not_waiting",
                 "desk_ask_other_device",
                 "thread_not_found"
@@ -15488,7 +15495,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:ed3603117abd106006c794e6eb04286eb65cd8403366862c452a4991eb648435",
+    "digest": "sha256:0de82ea14c6a53cc3be678fa1bead0f67210a438fde8332cab22644215d46b36",
     "envelopes": {
         "access": {
             "answer": "value",

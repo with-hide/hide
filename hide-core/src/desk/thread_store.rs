@@ -293,8 +293,10 @@ pub(crate) struct ThreadLine {
     pub continued: Option<(String, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<crate::model::DeskThreadOrigin>,
-    /// Only new work requested in the conversation owes it one result.
-    /// Old posts and later requests within the thread never acquire this.
+    /// Only new work requested in the conversation owes it a result: the
+    /// next finished reply, and the one after it while that work asks what
+    /// the operator has not answered. Old posts and later requests within
+    /// the thread never acquire this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reporting: bool,
     /// Kept beside the origin, even when an older host rewrites the post.
@@ -487,17 +489,6 @@ pub(crate) struct ThreadLine {
     /// asks for itself. An older Hide reads past it and shows both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relayed: Option<ReplyCard>,
-    /// The last reply that came with a card of the thread's own: it is no
-    /// result while that card waits, put away or not
-    /// ([`ThreadLine::reply_waits`]). An older Hide reads past it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub beside: Option<ReplyCard>,
-    /// The last reply when the operator last put away a question of one of
-    /// its sessions: it returns as no result while such a one still stands,
-    /// and a later reply does (`desk_result_waits`). An older Hide reads
-    /// past it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub put_away_at: Option<u64>,
     /// Hide AI's short title of the thread, its conversation's goal, renamed
     /// as a session's when its flow changes (PRD bot-thread-analysis D-05);
     /// none before its first analysis, and for a line an older Hide wrote,
@@ -755,6 +746,8 @@ impl ThreadAsk {
             screen: self.screen.clone(),
             bot: self.by.clone(),
             lost: self.lost,
+            // The words of its turn went with the card this one replaces.
+            no_result: false,
         }
     }
 }
@@ -910,8 +903,6 @@ impl ThreadLine {
             given_again: false,
             verdict: None,
             relayed: None,
-            beside: None,
-            put_away_at: None,
             ai_title: None,
             line_since_ms: None,
             queued: 0,
@@ -1531,16 +1522,6 @@ impl ThreadLine {
             && self.verdict.as_ref().is_some_and(|verdict| {
                 let relayed = self.relayed.map(|relayed| relayed.reply);
                 verdict.question && relayed != Some(verdict.reply)
-            })
-    }
-
-    /// Whether its last reply goes with a question that still waits for the
-    /// operator, put away or not: it returns to no conversation as a result,
-    /// which would make the bot speak of what they put away.
-    pub(crate) fn reply_waits(&self) -> bool {
-        self.asks()
-            || self.beside.is_some_and(|beside| {
-                Some(beside.reply) == self.last_reply && self.waiting_ask(beside.card).is_some()
             })
     }
 

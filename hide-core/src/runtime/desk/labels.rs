@@ -265,6 +265,10 @@ impl Runtime {
             self.desk.threads.moved(thread);
             changed = true;
         }
+        let threads = &self.desk.threads;
+        let returned = threads
+            .line(thread)
+            .is_some_and(|line| threads.returned(line));
         let held = self.desk.threads.line_mut(thread).expect("checked above");
         let mut line_moved = false;
         if label.title.is_some() && held.ai_title != label.title {
@@ -283,6 +287,9 @@ impl Runtime {
             };
             if held.verdict.as_ref() != Some(&verdict) {
                 held.verdict = Some(verdict);
+                // Read after its reply went back: the answer goes on with the
+                // work that reply was of.
+                held.reporting |= returned && held.asks();
                 line_moved = true;
             }
         }

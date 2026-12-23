@@ -215,6 +215,10 @@ pub struct Question {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
+    /// The bot said that the turn that asks finished nothing, so its reply is
+    /// no result. A Hide from before it reads past it and returns the reply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_result: bool,
 }
 
 /// The id the [`Reply`] that ends message `said` goes under. A reply under
@@ -834,6 +838,7 @@ mod tests {
                     id: "q".into(),
                     text: String::new(),
                     choices: Vec::new(),
+                    no_result: false,
                 });
             }),
         ] {

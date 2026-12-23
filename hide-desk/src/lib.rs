@@ -102,7 +102,7 @@ pub enum Place {
 /// number: part of what names the guide ([`instructions_digest`]), so a
 /// change of them is told to a loaded session again.
 const PLACE_WORDS: [&str; 2] = [
-    "Where you are, as Hide knows it: this bot's lasting conversation. Answer questions and quick lookups here; for file edits or work taking more than a few minutes, open a work thread and return promptly.",
+    "Where you are, as Hide knows it: this bot's lasting conversation. Do the work here by default, research and small edits too; open a work thread only for a code change carried to its merge, work over days, several agents or a mission, or when the operator asks for one.",
     "Where you are, as Hide knows it: work thread #{n} of this bot, not its lasting conversation, whatever the conversation below says. Do the work here yourself: write the files or the draft, run the commands, or start sessions from here. `hide thread open` is the lasting conversation's alone and is refused here (`desk_conversation_only`), so never run it here.",
 ];
 

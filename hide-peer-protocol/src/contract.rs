@@ -455,6 +455,7 @@ fn sample_question() -> bots::Question {
         id: String::new(),
         text: String::new(),
         choices: vec![String::new()],
+        no_result: true,
     }
 }
 

@@ -313,6 +313,24 @@ impl Threads {
         self.line(number).is_some_and(ThreadLine::is_conversation)
     }
 
+    /// Whether the last reply of `line` went back to its bot's conversation,
+    /// which keeps its receipt.
+    pub(super) fn returned(&self, line: &ThreadLine) -> bool {
+        super::conversation::number(line.bot.as_deref())
+            .ok()
+            .and_then(|room| self.body(room))
+            .is_some_and(|room| {
+                room.conversation.results.iter().any(|result| {
+                    result.thread == line.number && Some(result.reply) == line.last_reply
+                })
+            })
+    }
+
+    /// Whether the last reply of `line` is still to go back.
+    pub(super) fn owes_result(&self, line: &ThreadLine) -> bool {
+        line.reporting && line.last_reply.is_some() && !self.returned(line)
+    }
+
     pub(super) fn unreadable(&self) -> bool {
         self.unreadable.is_some()
     }
@@ -1396,9 +1414,11 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
 }
 
 /// Whether thread `line` rests with its result to return: nothing of it goes
-/// on but what a bot of another device left running ([`Facts::behind`]).
+/// on but what a bot of another device left running ([`Facts::behind`]),
+/// whatever it asks the operator.
 pub(super) fn result_returns(line: &ThreadLine, facts: &Facts) -> bool {
     let facts = Facts {
+        asks: false,
         behind: false,
         ..*facts
     };
@@ -2470,24 +2490,17 @@ impl Runtime {
         // Arm a deadline only on the transition to a finished row. A
         // child's work may last much longer than its parent's last words.
         let now = crate::links::now_ms();
-        let waits: BTreeSet<u64> = self
-            .desk
-            .threads
-            .lines()
-            .filter(|line| line.reporting && self.desk_result_waits(line))
-            .map(|line| line.number)
-            .collect();
         let threads = &mut self.desk.threads;
-        for &(number, state) in &states {
-            if matches!(state, DeskThreadState::Done | DeskThreadState::Working)
-                && threads.line(number).is_some_and(|line| {
-                    line.reporting
-                        && line.last_reply.is_some()
-                        && !line.last_reply_cut
-                        && result_returns(line, facts.get(&number).unwrap_or(&none))
-                })
-                && !waits.contains(&number)
-            {
+        for &(number, _) in &states {
+            if threads.line(number).is_some_and(|line| {
+                threads.owes_result(line)
+                    && !line.last_reply_cut
+                    && result_returns(line, facts.get(&number).unwrap_or(&none))
+                    && !threads.body(number).is_some_and(|body| {
+                        let reply = line.last_reply.unwrap_or_default();
+                        body.conversation.only_asked(reply)
+                    })
+            }) {
                 threads
                     .results_due
                     .entry(number)
@@ -2520,7 +2533,7 @@ impl Runtime {
                 .holds(&super::preload::DeskBox::Thread(number))
                 || self.desk.threads.line(number).is_some_and(|line| {
                     line.is_conversation()
-                        || (line.reporting && line.last_reply.is_some())
+                        || self.desk.threads.owes_result(line)
                         || has_work(line, fact(number))
                         || super::talk::owes(line)
                 })
@@ -3617,8 +3630,15 @@ impl Runtime {
             .map(|line| (line.number, super::away::seats_of(line)))
             .filter(|(_, seats)| !seats.is_empty())
             .collect();
+        let owing: BTreeSet<u64> = self
+            .desk
+            .threads
+            .listed()
+            .filter(|line| self.desk.threads.owes_result(line))
+            .map(|line| line.number)
+            .collect();
         self.desk.threads.sweep(|line| {
-            (line.reporting && line.last_reply.is_some())
+            owing.contains(&line.number)
                 || has_work(line, facts.get(&line.number).unwrap_or(&none))
                 || woken.contains(&line.number)
         });
@@ -3986,8 +4006,6 @@ mod tests {
             given_again: false,
             verdict: None,
             relayed: None,
-            beside: None,
-            put_away_at: None,
             ai_title: None,
             line_since_ms: None,
             queued: 0,
