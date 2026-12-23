@@ -61,6 +61,7 @@ A card gone from the seat's next telling is over here too.
 
 A question of `hide thread ask` stands on the seat's line and crosses the same way, as the thread's one question, with its rules: another that takes its place, `3번 더`, or the answer ends it, and `bot_answer` closes it there and wakes no one.
 The person's words go to the bot as a message, so they are worded, counted and kept as every message is.
+Its question outlives the turn that asked it: with no message under way there the turn is over, and its reply returns while the question stands.
 It crosses before the end of the turn that asked it, also when both waited out a gap, since a question past a used-up count keeps that turn from concluding the talk.
 
 ### A gap and a restart

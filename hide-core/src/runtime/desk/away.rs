@@ -1777,15 +1777,22 @@ impl Runtime {
             let Some(seat) = &bot.seat else {
                 continue;
             };
-            let asks = line
-                .open_ask()
-                .is_some_and(|ask| ask.by.as_deref() == Some(bot.id.as_str()))
-                || self
-                    .desk_away_approval(line)
-                    .is_some_and(|(asker, ..)| asker == bot.id);
+            let approval = self
+                .desk_away_approval(line)
+                .is_some_and(|(asker, ..)| asker == bot.id);
+            let asks = approval
+                || line
+                    .open_ask()
+                    .is_some_and(|ask| ask.by.as_deref() == Some(bot.id.as_str()));
+            // Its question outlives the turn that asked it, which is over
+            // once no message is under way there; an approval holds a turn.
+            let runs = match seat.state {
+                Some(bots::SeatState::Asking) if !approval => seat.works(),
+                _ => seat.runs(),
+            };
             let state = if asks {
                 DeskThreadState::Asking
-            } else if seat.runs() {
+            } else if runs {
                 DeskThreadState::Thinking
             } else if seat.works() {
                 DeskThreadState::Waiting
@@ -1794,7 +1801,7 @@ impl Runtime {
             } else {
                 DeskThreadState::Done
             };
-            facts.turn |= seat.runs();
+            facts.turn |= runs;
             facts.guest_waits |= state == DeskThreadState::Waiting;
             facts.behind |= state == DeskThreadState::Working;
             facts.guest_work |= !seat.said.is_empty() || seat.runs() || !seat.cards.is_empty();
