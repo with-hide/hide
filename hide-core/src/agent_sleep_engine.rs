@@ -30,6 +30,7 @@ use crate::engine::{AgentLaunch, Engine, EngineError, PaneProcessGroup, SharedEn
 use crate::handle::ChangeNotifier;
 use crate::input_gate::Drain;
 use crate::live::failed;
+use crate::recover::lock;
 use crate::runtime::Runtime;
 
 mod dormant;
@@ -677,10 +678,7 @@ fn spawn_end_within(
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let changed = match runtime.lock() {
-                Ok(mut guard) => guard.ingest_agent_sleep_end(&pane_id, result),
-                Err(_) => return,
-            };
+            let changed = lock(&runtime).ingest_agent_sleep_end(&pane_id, result);
             drop(runtime);
             if changed {
                 context.notifier.notify();
@@ -712,10 +710,7 @@ pub(crate) fn spawn_wake(context: SleepTarget, request: WakeRequest) -> Result<(
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let changed = match runtime.lock() {
-                Ok(mut guard) => guard.ingest_agent_wake(&request.pane_id, request.mode, outcome),
-                Err(_) => return,
-            };
+            let changed = lock(&runtime).ingest_agent_wake(&request.pane_id, request.mode, outcome);
             drop(runtime);
             if changed {
                 context.notifier.notify();

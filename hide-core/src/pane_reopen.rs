@@ -21,6 +21,7 @@ use crate::agent_sleep_engine::{self, EndError, WakeOutcome, WakeRequest};
 use crate::live::LiveContext;
 use crate::model::PaneReopenFailure;
 use crate::recent_closed::ClosedAgent;
+use crate::recover::lock;
 
 /// What a reopen needs, gathered under the lock before the worker starts.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -154,10 +155,7 @@ pub(crate) fn spawn_reopen(context: LiveContext, mut request: ReopenRequest) -> 
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let changed = match runtime.lock() {
-                Ok(mut guard) => guard.ingest_pane_reopen(&request.pane_id, result),
-                Err(_) => return,
-            };
+            let changed = lock(&runtime).ingest_pane_reopen(&request.pane_id, result);
             drop(runtime);
             if changed {
                 context.notifier.notify();
