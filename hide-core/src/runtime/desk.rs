@@ -2549,14 +2549,15 @@ impl Runtime {
             {
                 TurnOutcome::Cancelled
             }
-            TurnOutcome::Done if self.desk_left_unanswered(seat) => TurnOutcome::Failed(None),
+            TurnOutcome::Silent if self.desk_left_unanswered(seat) => TurnOutcome::Failed(None),
+            TurnOutcome::Silent => TurnOutcome::Done,
             outcome => outcome,
         };
         if matches!(outcome, TurnOutcome::Done) && !own {
             self.desk_session_told(seat);
         }
         match outcome {
-            TurnOutcome::Done => {
+            TurnOutcome::Done | TurnOutcome::Silent => {
                 // A message the agent answered went through its sign-in; a
                 // command may be answered by the adapter alone.
                 let answered = self.desk.seats.get(seat).and_then(|seat| {
@@ -2645,7 +2646,7 @@ impl Runtime {
         self.desk.threads.changed(thread);
     }
 
-    /// Whether the turn of `seat`, which its agent ended as done, left the
+    /// Whether the turn of `seat`, which its agent ended without a word, left the
     /// operator's own message, or the task a bot opened its thread with,
     /// with nothing: no words, no question, no work it opened or handed on.
     /// An agent whose connector hides a failure ends so (Pi's, with a
@@ -2664,7 +2665,6 @@ impl Runtime {
             || turn.passed
             || turn.kind != hide_desk::commands::Kind::Message
             || held.refusal.is_some()
-            || !turn.answer.text().trim().is_empty()
             || turn.anchor.is_some()
             || !turn.called.is_empty()
             || !(turn.files.is_empty() && turn.drafts.is_empty() && turn.changed.is_empty())
@@ -5268,12 +5268,14 @@ impl Runtime {
                 // without a word after it, cancelled or answered as its ACP
                 // adapter tells it (Antigravity's ends answered), while an
                 // agent that went on said so itself.
-                let silent = matches!(outcome, TurnOutcome::Done | TurnOutcome::Cancelled)
-                    && held.turn.as_ref().is_some_and(|turn| {
-                        held.refusal.as_ref().is_some_and(|refusal| {
-                            !turn.cut && turn.answer.written() == refusal.said
-                        })
-                    });
+                let silent = matches!(
+                    outcome,
+                    TurnOutcome::Done | TurnOutcome::Silent | TurnOutcome::Cancelled
+                ) && held.turn.as_ref().is_some_and(|turn| {
+                    held.refusal
+                        .as_ref()
+                        .is_some_and(|refusal| !turn.cut && turn.answer.written() == refusal.said)
+                });
                 let asked = self.desk_asked_under_way(thread);
                 self.desk_close_turn(seat, outcome);
                 let Some(held) = self.desk.seats.get_mut(seat) else {

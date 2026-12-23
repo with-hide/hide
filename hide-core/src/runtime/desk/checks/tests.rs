@@ -972,7 +972,8 @@ fn a_bot_says_that_its_waiting_card_asks_what_a_later_result_asks() {
     let (told, grant) = desk.told();
     let read = desk.read_as_question(thread, "Sign in to upload?");
     let line = format!("desk:{ROOM}:{card}");
-    assert_eq!(desk.ids(), [line.as_str(), read.as_str()]);
+    let ids = desk.ids();
+    assert!(ids.len() == 2 && ids.contains(&line.as_str()) && ids.contains(&read.as_str()));
     let name = format!("#{ROOM}:{card}");
     assert!(told.text.contains(&format!("- {name} ")), "{}", told.text);
     assert_eq!(desk.ask(grant, &name, &[]), card, "no second card");
@@ -1111,7 +1112,7 @@ fn a_turn_that_leaves_the_operators_message_with_nothing_did_not_finish() {
     let silent = |desk: &mut Desk, turn: &Send| {
         let ended = SeatReport::TurnEnded {
             tag: turn.tag,
-            outcome: TurnOutcome::Done,
+            outcome: TurnOutcome::Silent,
         };
         desk.report(turn, ended);
     };

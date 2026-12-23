@@ -669,6 +669,9 @@ pub(super) struct TurnEnd {
 
 pub(super) enum TurnOutcome {
     Done,
+    /// The agent ended it as done without a word to the person. Whether that
+    /// leaves a message unanswered is the runtime's to say.
+    Silent,
     Cancelled,
     /// The turn failed, with the agent's own one-line reason when it gave
     /// one (a provider's refusal, a model it cannot reach), which the
@@ -1572,6 +1575,7 @@ impl SeatWorker {
                 let failed = answered
                     .as_ref()
                     .and_then(|answered| answered.failed.clone());
+                let wrote = answered.as_ref().is_some_and(|answered| answered.wrote);
                 if let Some(answered) = answered {
                     // The reply's last words, an escape string that never
                     // ended, come before the turn closes.
@@ -1606,7 +1610,8 @@ impl SeatWorker {
                             }));
                             TurnOutcome::Failed(None)
                         }
-                        _ => TurnOutcome::Done,
+                        _ if wrote => TurnOutcome::Done,
+                        _ => TurnOutcome::Silent,
                     },
                     Err(error)
                         if current
@@ -1630,7 +1635,7 @@ impl SeatWorker {
                     // a turn that did not end done leaves it owed for the
                     // next ordinary message on this process, as the core
                     // keeps the thread's instructions untold (ADR 0032).
-                    if matches!(outcome, TurnOutcome::Done)
+                    if matches!(outcome, TurnOutcome::Done | TurnOutcome::Silent)
                         && let Some(running) = &mut self.running
                     {
                         running.guide.told();
@@ -2863,6 +2868,46 @@ pub(super) mod tests {
         worker.end_process();
     }
 
+    /// pi-acp 0.0.34 answers a turn its provider refused (a 401 for the key,
+    /// 2026-12-23) as `end_turn` with nothing but its own status around it:
+    /// the message is not answered, and the thread says so.
+    #[test]
+    fn a_turn_a_connector_ended_without_a_word_did_not_finish() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::PI);
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::PI, tag);
+        for (number, running) in [(100, true), (101, false)] {
+            let update = json!({"sessionUpdate": "session_info_update",
+                "_meta": {"piAcp": {"queueDepth": 0, "running": running}}});
+            worker.incoming(
+                number,
+                Incoming::Notification {
+                    method: "session/update".into(),
+                    params: json!({"sessionId": "s1", "update": update}),
+                },
+            );
+        }
+        worker.incoming(
+            102,
+            Incoming::Reply {
+                tag,
+                result: Ok(json!({"stopReason": "end_turn"})),
+            },
+        );
+        let items = items(&runtime.lock().unwrap());
+        assert!(items.iter().any(|item| matches!(
+            item,
+            DeskItem::Notice {
+                notice: DeskNotice::TurnFailed,
+                detail: None,
+                limit: None,
+                ..
+            }
+        )));
+        assert_eq!(sends(&received), ["two"], "what waited still goes");
+        worker.end_process();
+    }
+
     /// Review F4-R2: a loaded session told older instructions gets the
     /// current ones with every ordinary message on the same process until a
     /// turn carrying them ends done. A prompt the agent refused leaves them
@@ -2954,7 +2999,13 @@ pub(super) mod tests {
 
         // Carried again, and told once its turn ends done.
         let four = next(&runtime, &mut worker, "four");
-        worker.incoming(104, done(four));
+        let said = Incoming::Notification {
+            method: "session/update".into(),
+            params: json!({"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "Four."}}}),
+        };
+        worker.incoming(104, said);
+        worker.incoming(105, done(four));
         assert_eq!(process(&worker), opened);
         assert_eq!(told(&runtime), Some(hide_desk::instructions_digest()));
 
