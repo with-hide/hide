@@ -1547,6 +1547,20 @@ fn a_card_that_says_nothing_was_finished_says_nothing_of_a_later_turn() {
     }
 }
 
+/// Said wrongly and then asked again without it, as the command's answer says
+/// to: the later card stands for the turn, and its result goes back.
+#[test]
+fn a_card_asked_again_without_the_word_takes_it_back() {
+    let mut desk = Desk::new();
+    let (job, grant) = desk.thread("fix the list, then ask me the day");
+    desk.ask_no_result(grant).unwrap();
+    let card = desk.ask(grant, "Which day?", &[]);
+    desk.end(&job, TurnOutcome::Done);
+    assert_eq!(desk.ids(), [format!("desk:{}:{card}", job.thread)]);
+    let (told, _) = desk.told();
+    assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
+}
+
 /// Said wrongly, it hides nothing the turn left on its reply: an automation
 /// it changed goes back with the reply.
 #[test]

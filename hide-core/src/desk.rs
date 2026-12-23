@@ -1025,8 +1025,14 @@ impl Conversation {
             return false;
         }
         let silent = text.trim().is_empty();
+        // The turn's last card says it: one asked again without the word takes
+        // back what the first said.
         turn.take_while(|item| !matches!(item, DeskItem::Reply { .. } | DeskItem::User { .. }))
-            .any(|item| matches!(item, DeskItem::Ask { no_result, .. } if silent || *no_result))
+            .find_map(|item| match item {
+                DeskItem::Ask { no_result, .. } => Some(silent || *no_result),
+                _ => None,
+            })
+            .unwrap_or(false)
     }
 
     /// Whether the operator's answer to a question card began the turn that
