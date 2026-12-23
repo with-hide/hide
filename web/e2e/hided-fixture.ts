@@ -90,6 +90,20 @@ function stopDaemon(child: ChildProcess, binary: string, env: NodeJS.ProcessEnv,
 }
 
 /**
+ * Appends what each pane holder of `stateDir` logged to `file`, beside the
+ * daemon's own log. Only the holder logs a read of its terminal that failed,
+ * and its log goes with the state folder: an agent that stayed starting while
+ * its daemon ran at normal speed could not be explained (with-hide/hide#3680).
+ */
+function keepHolderLogs(stateDir: string, file: string): void {
+  const holders = path.join(stateDir, "holders");
+  if (!fs.existsSync(holders)) return;
+  for (const name of fs.readdirSync(holders).filter((entry) => entry.endsWith(".log"))) {
+    fs.appendFileSync(file, `== ${name}\n${fs.readFileSync(path.join(holders, name), "utf8")}`);
+  }
+}
+
+/**
  * `extraEnv` is laid over the daemon's environment; an undefined value leaves that variable unset.
  * `bundled` runs the daemon from the worker's app bundle of the debug binaries (`bundled-app.ts`),
  * the one place a daemon installs the kit (`hide_kit::bundled_kit_dir`); the kit then writes into
@@ -276,6 +290,7 @@ async function launch(engine: DaemonEngine, label: string, dir: string, home: st
   // ends them, after the daemon and before its folders go.
   const { stop, disown } = ownUntilWorkerExit(() => {
     end();
+    if (logDir) keepHolderLogs(path.join(dir, "hide"), path.join(logDir, `holders-${label}-${path.basename(dir)}.log`));
     endPaneHolders(path.join(dir, "hide"), holderEnding);
     engine.afterStop(removeDir);
   });
