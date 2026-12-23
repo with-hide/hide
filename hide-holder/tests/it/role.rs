@@ -152,6 +152,9 @@ fn stubborn_child() {
         }
         ignore_hangup_and_terminate(count);
     }
+    // Ends the line the test harness began, in the output it may share with
+    // an agent that writes whole lines there.
+    let _ = writeln!(std::io::stdout());
     record(std::process::id());
     #[cfg(windows)]
     ASKED.store(1, Ordering::SeqCst);
@@ -456,10 +459,13 @@ fn agent() {
                 out.write_all(&long)
             }
             "child" => {
+                // Said first: the child's test harness writes to the same
+                // output, and ends its line only as the child records itself.
+                let said = writeln!(out, "{{\"child\":true}}").and_then(|()| out.flush());
                 let mut child = command("stubborn_child");
                 child.stdout(Stdio::inherit());
                 std::mem::forget(child.spawn().unwrap());
-                writeln!(out, "{{\"child\":true}}")
+                said
             }
             "error" => {
                 #[allow(clippy::disallowed_methods)] // the role's own error output

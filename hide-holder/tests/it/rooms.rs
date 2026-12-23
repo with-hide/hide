@@ -152,6 +152,8 @@ struct Client {
     stream: LocalStream,
     welcome: Welcome,
     next: u64,
+    /// The last thing heard, for a test that waits in vain.
+    last: String,
 }
 
 impl Client {
@@ -161,6 +163,7 @@ impl Client {
             stream,
             next: welcome.from,
             welcome,
+            last: String::new(),
         }
     }
 
@@ -173,10 +176,13 @@ impl Client {
     }
 
     fn hear(&mut self) -> FromRoom {
-        let heard = read_from_room(&mut self.stream).unwrap();
+        let heard = read_from_room(&mut self.stream)
+            .unwrap_or_else(|error| panic!("{error}, after hearing {}", self.last));
         if let FromRoom::Line(line) = &heard {
             assert_eq!(line.number, self.next, "a line was missed or repeated");
             self.next += 1;
+            let start = &line.bytes[..line.bytes.len().min(200)];
+            self.last = format!("{:?} {:?}", line.side, String::from_utf8_lossy(start));
         }
         heard
     }
