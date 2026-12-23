@@ -69,6 +69,20 @@ fn agent_split_shows_both_tabs_retains_their_attaches_and_preserves_engine_order
         ["w-order:t1", "w-order:t3"]
     );
 }
+/// with-hide/hide#3442. The split tab comes in front, so the engine is told of
+/// it: left on the first tab, it would put that tab in front after a restart.
+#[test]
+fn a_split_tells_the_engine_which_tab_is_in_front() {
+    let (runtime, _) = live_tab_order_runtime("/agent-groups");
+    let mut runtime = with_new_views(runtime, "agent-groups");
+    ingest(&mut runtime, &["w-order:t1", "w-order:t2", "w-order:t3"]);
+    assert!(sent_tab_moves(&runtime).is_empty());
+    action(
+        &mut runtime,
+        serde_json::json!({"action":"split","tab_id":"w-order:t2","area_id":"a1","edge":"right","request_id":"split-1"}),
+    );
+    assert_eq!(sent_tab_moves(&runtime), ["w-order:t2"]);
+}
 #[test]
 fn agent_last_member_departure_collapses_its_area_and_stale_workspace_does_nothing() {
     let (mut runtime, _) = setup();

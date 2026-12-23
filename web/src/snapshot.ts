@@ -4121,7 +4121,7 @@ export type AutomationsSection = {
   zone?: string;
   /** `~/hide/automations` on this machine, which the form names under its default folder (B5). */
   own_folder_root?: string;
-  /** The saved automations could not be read and were set aside as `file`; gone once an automation is made. */
+  /** The saved automations could not be read and are kept as `file`, set aside or in its place; gone once an automation is made. */
   unreadable?: { file: string; at_unix_ms: number };
 };
 

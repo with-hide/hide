@@ -48,6 +48,9 @@ test("clipboard: the native copy and paste roles copy a file under a copy name, 
   // The native roles: what the Edit menu's Copy and Paste do to the focused page.
   await row("notes.md").click();
   await expect(page.locator('[data-tab-kind="file"]').filter({ hasText: "notes.md" })).toBeVisible();
+  // The opened file's editor takes the keyboard once it has read the file. Moved to the tree before then, the keyboard
+  // went on to the editor and the second paste into the document (with-hide/hide#3935).
+  await expect(page.locator("[data-view-area-id] .cm-content")).toBeFocused();
   await page.locator("[data-explorer-tree]").focus();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.copy());
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.paste());

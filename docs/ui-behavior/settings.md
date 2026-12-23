@@ -223,7 +223,7 @@ An update opens with the old and new version and the commits' subjects, and take
 An agent's `hide skill add`, `hide skill update`, `hide mcp add` or `hide mcp edit` stands as that agent's person's turn, `Install confirm · <name>` ([status-model.md](../status-model.md#a-persons-turn-an-agent-declares)), and 확인하기 opens this page on that machine with the same confirm, whose Install or Cancel the command waits for; the page also lists the confirms waiting on it at its head.
 Each such confirm also stands in the window's lower right corner as an important notice with its line (`스킬 설치 요청: <name>`) and 확인하기, which opens the same confirm and takes the notice away; the notice stays until the confirm is answered or gone, so an operator who is in another screen is not left to find it in 내 차례 (`web/src/storeAskNotice.ts`).
 Before the machine's first report the page shows three quiet rows, and a machine with nothing yet says `Nothing on <machine> yet` with Add.
-A machine that is not connected shows its last tables dimmed with no control and one line saying so; a store whose MCP keys' secret was lost says that nothing can change and links the start-over by hand ([agent-hooks.md](../agent-hooks.md#when-the-mcp-keys-secret-is-lost)).
+A machine that is not connected shows its last tables dimmed with no control and one line saying so; a store whose MCP keys' secret was lost keeps its last tables read only, says that nothing can change and links the start-over by hand ([agent-hooks.md](../agent-hooks.md#when-the-mcp-keys-secret-is-lost)).
 Test owners: `web/e2e/skills-mcp.spec.ts`, `web/e2e/skills-mcp-cli.spec.ts`, `web/src/settings/SkillsTab.test.tsx`, `web/src/settings/skillsMcp.test.ts` and `hide-kit/src/store/avatar.rs`.
 
 ### Mission

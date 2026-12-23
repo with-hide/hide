@@ -11,7 +11,7 @@ import { afterCleanup, ownUntilWorkerExit } from "./worker-owned";
 import { bundledExecutable, linkBundle } from "./bundled-app";
 import { endPaneHolders } from "./pane-holders.mjs";
 import { connectControl } from "./hided-control.mjs";
-import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, inheritedFixtureEnv, windowsProcessTree, type WindowsProcess } from "./platform-fixture";
+import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, holderEnding, inheritedFixtureEnv, windowsProcessTree, type WindowsProcess } from "./platform-fixture";
 
 /**
  * What a fixture daemon runs its panes on: the core's own engine over pane
@@ -87,6 +87,20 @@ function stopDaemon(child: ChildProcess, binary: string, env: NodeJS.ProcessEnv,
     throw new Error(`hided ${child.pid} did not stop; preserve ${root}: ${stopped.error?.message ?? (stopped.stderr || stopped.stdout || `exit ${stopped.status}`)}`);
   }
   return true;
+}
+
+/**
+ * Appends what each pane holder of `stateDir` logged to `file`, beside the
+ * daemon's own log. Only the holder logs a read of its terminal that failed,
+ * and its log goes with the state folder: an agent that stayed starting while
+ * its daemon ran at normal speed could not be explained (with-hide/hide#3680).
+ */
+function keepHolderLogs(stateDir: string, file: string): void {
+  const holders = path.join(stateDir, "holders");
+  if (!fs.existsSync(holders)) return;
+  for (const name of fs.readdirSync(holders).filter((entry) => entry.endsWith(".log"))) {
+    fs.appendFileSync(file, `== ${name}\n${fs.readFileSync(path.join(holders, name), "utf8")}`);
+  }
 }
 
 /**
@@ -276,7 +290,8 @@ async function launch(engine: DaemonEngine, label: string, dir: string, home: st
   // ends them, after the daemon and before its folders go.
   const { stop, disown } = ownUntilWorkerExit(() => {
     end();
-    endPaneHolders(path.join(dir, "hide"), process.platform === "win32" ? { endTree: (pid) => endWindowsProcesses(windowsProcessTree(pid)) } : {});
+    if (logDir) keepHolderLogs(path.join(dir, "hide"), path.join(logDir, `holders-${label}-${path.basename(dir)}.log`));
+    endPaneHolders(path.join(dir, "hide"), holderEnding);
     engine.afterStop(removeDir);
   });
   // The product itself gives a started daemon `HEALTHY_WITHIN` (10 s, `hided/src/cli.rs`) to answer

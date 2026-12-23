@@ -562,6 +562,9 @@ impl Letter {
         let attempt = self.attempts() + 1;
         self.bell_attempts = Some(attempt);
         self.bell_line = Some(line);
+        // The turn an earlier bell opened is not this one's, though the line
+        // may be the same.
+        self.bell_turn = None;
         Ok(attempt)
     }
 
@@ -920,6 +923,27 @@ impl Ledger {
     /// (`Runtime::closed_target`). Returns whether it ended.
     pub(crate) fn end_letter(&mut self, id: &str, now: u64) -> bool {
         self.end_letters_where(|letter| letter.id == id, now)
+    }
+
+    /// Ends the letter `id` as [`Self::end_letter`] does and keeps `reason`
+    /// for its sender; one that ended already stays as it is. Returns the
+    /// letter as it then stands.
+    pub(crate) fn return_letter(
+        &mut self,
+        id: &str,
+        reason: &str,
+        now: u64,
+    ) -> Result<Letter, String> {
+        let ended = self.end_letter(id, now);
+        let letter = self
+            .letters
+            .iter_mut()
+            .find(|letter| letter.id == id)
+            .ok_or("letter_unavailable")?;
+        if ended && super::valid_key(reason) {
+            letter.note_failure(reason, false, now);
+        }
+        Ok(letter.clone())
     }
 
     fn end_letters_where(&mut self, ends: impl Fn(&Letter) -> bool, now: u64) -> bool {
