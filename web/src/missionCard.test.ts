@@ -6,12 +6,13 @@ import table from "../../contracts/fixtures/mission-card.json";
 import { nodeRun } from "./missionParts";
 import { itemNames, nodeSteps } from "./missions";
 import type { BackgroundAi, Device, MissionNode } from "./snapshot";
+import { blankMissionNode } from "./blankRows";
 
 const devices = [table.device] as unknown as Device[];
 const ai = table.background_ai as unknown as BackgroundAi;
 
 function node(extra: Record<string, unknown>): MissionNode {
-  return { key: "a", title: "a", kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, prs: [], ...extra } as MissionNode;
+  return { ...blankMissionNode(), key: "a", title: "a", kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, prs: [], ...extra } as MissionNode;
 }
 
 describe("a step's card facts, as the core sends them to the phone", () => {

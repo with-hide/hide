@@ -31,6 +31,7 @@
 //! row builder and one reopen serve both, by the links' owner
 //! ([`LinkOwner`]).
 
+use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::json;
 
@@ -167,7 +168,7 @@ fn owner_links<'a>(mission: &'a Mission, owner: &LinkOwner) -> Option<Vec<&'a Vi
 /// What became of a press that asked a row's View to open again, by its
 /// request id: open again when the row is no longer closed, refused when
 /// nothing will open, still waiting otherwise.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct ViewReopen {
     pub request_id: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -175,7 +176,7 @@ pub struct ViewReopen {
 }
 
 /// Who linked a View to the decision, as its row names it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkedViewBy {
     Conductor,
@@ -184,7 +185,7 @@ pub enum LinkedViewBy {
 
 /// A View linked to a mission's open decision, open or closed, as the
 /// decision's card lists it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct LinkedView {
     pub device_id: String,
     /// The checkout whose View list holds it.

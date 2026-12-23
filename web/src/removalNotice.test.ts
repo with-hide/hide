@@ -12,7 +12,7 @@ describe("a worktree removal's answer, worded from the core's codes", () => {
   });
 
   it("names why the host stopped it and whether panes were already closed", () => {
-    const locked = { code: "stopped", stop: { code: "locked", name: "feature", reason: "release review" }, panes_closed: false };
+    const locked = { code: "stopped", stop: { code: "locked", name: "feature", reason: "release review" }, panes_closed: false } as const;
     expect(removalNoticeText(locked, "failed", english)).toBe(
       "No panes were closed, and the worktree is kept. Worktree feature is locked: release review. Unlock it, then refresh its Git state before deleting: git worktree unlock",
     );
@@ -25,7 +25,7 @@ describe("a worktree removal's answer, worded from the core's codes", () => {
   });
 
   it("reads a code this build does not know as the general line", () => {
-    expect(removalNoticeText({ code: "from_a_newer_core" }, "failed", english)).toBe("Worktree removal failed.");
-    expect(removalNoticeText({ code: "stopped", stop: { code: "from_a_newer_host" }, panes_closed: true }, "failed", english)).toContain("Hide could not finish the removal.");
+    expect(removalNoticeText({ code: "from_a_newer_core" as never }, "failed", english)).toBe("Worktree removal failed.");
+    expect(removalNoticeText({ code: "stopped", stop: { code: "from_a_newer_host" as never }, panes_closed: true }, "failed", english)).toContain("Hide could not finish the removal.");
   });
 });

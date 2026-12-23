@@ -2,7 +2,7 @@
 // Invented snapshot data only; starting an agent requires the real daemon.
 import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
-import type { AgentGroup } from "../agentLayout";
+import type { AgentGroupSnapshot } from "../generated/snapshot";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { Sidebar } from "../sidebar";
 import type { Tab } from "../snapshot";
@@ -29,7 +29,7 @@ export function GroupTabsScene({ params }: { params: URLSearchParams }) {
     const project = navigator.workspaces![0]!;
     const checkout = project.checkouts[0]!;
     const review = checkout.tabs[2]!;
-    const ungrouped = { ...review, id: "hide:main:t4", sidebar: { number: 4, manual_name: null, named_by_operator: false }, panes: review.panes.slice(1) };
+    const ungrouped = { ...review, id: "hide:main:t4", sidebar: { ...review.sidebar, number: 4, manual_name: null, named_by_operator: false }, panes: review.panes.slice(1) };
     review.panes = review.panes.slice(0, 1);
     checkout.tabs.push(ungrouped);
     // Three tabs holding only terminals: two whose shells wait, numbered from the second, and one running a server (docs/ui-behavior/sidebar.md, the terminal tab line).
@@ -40,22 +40,22 @@ export function GroupTabsScene({ params }: { params: URLSearchParams }) {
     const plain = state === "plain" || state === "plain-start" || state === "terminal";
     const draft = state === "tab" || state === "narrow" || state === "plain-start";
     const empty = state === "group";
-    const groups: AgentGroup[] = [{ id: null, name: null, tabs: plain ? checkout.tabs.map(tabId) : [ungrouped.id] }];
+    const groups: AgentGroupSnapshot[] = [{ id: null, name: null, tabs: plain ? checkout.tabs.map(tabId) : [ungrouped.id] }];
     const names = ["구현", "테스트", "리뷰"];
     checkout.tabs.slice(0, 3).forEach((tab, index) => {
-      tab.sidebar = { number: index + 1, manual_name: names[index]!, named_by_operator: true };
+      tab.sidebar = { number: index + 1, manual_name: names[index]!, named_by_operator: true, focused_pane_id: "", program: null };
     });
     // The second tab has one physical agent inside a named collection.
     // Its row stands alone, as the ungrouped fourth tab already does.
-    if (state === "single") checkout.tabs[1]!.sidebar = { number: 2, manual_name: null, named_by_operator: false };
-    checkout.strip = checkout.tabs.map(tab => ({ id: `strip:${tabId(tab)}`, kind: "engine", source_id: tabId(tab), label: tab.sidebar?.manual_name ?? `탭 ${tab.sidebar?.number}`, preview: false }));
+    if (state === "single") checkout.tabs[1]!.sidebar = { number: 2, manual_name: null, named_by_operator: false, focused_pane_id: "", program: null };
+    checkout.strip = checkout.tabs.map(tab => ({ id: `strip:${tabId(tab)}`, kind: "engine", source_id: tabId(tab), label: tab.sidebar?.manual_name ?? `탭 ${tab.sidebar?.number}`, preview: false, agent_identity: null }));
     if (!plain) groups.push({ id: "login", name: content === "long" ? "로그인 개편과 여러 작업의 진행 상황을 함께 확인하는 긴 그룹 이름" : "로그인 개편", tabs: checkout.tabs.slice(0, 3).map(tabId) }, { id: "release", name: "릴리스 준비", tabs: [] });
     const selected = plain ? null : empty ? "release" : "login";
     const selectedGroup = groups.find(group => group.id === selected)!;
     if (draft) selectedGroup.tabs.push("draft-example");
     const active = draft ? "draft-example" : selectedGroup.tabs[0] ?? null;
     const drafts = draft ? ["draft-example"] : [];
-    checkout.agent_groups = { selected, groups, drafts };
+    checkout.agent_groups = { selected, groups, drafts, start_receipts: [] };
     checkout.active_tab_id = active;
     const titles = ["로그인 화면 구현", "인증 API 구현", "로그인 예외 상황 점검", "변경 사항 검토", "프로젝트 구조 살펴보기"];
     fixture.agents.forEach((agent, index) => { agent.identity_label = content === "long" ? `${titles[index]} · 긴 한국어 작업 설명과 진행 상태를 확인합니다` : titles[index]!; });

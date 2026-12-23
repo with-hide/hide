@@ -181,7 +181,7 @@ pub(super) fn change_request_ref() -> ChangeRequestRef {
     }
 }
 
-fn pull_request_snapshot() -> PullRequestSnapshot {
+pub(super) fn pull_request_snapshot() -> PullRequestSnapshot {
     PullRequestSnapshot {
         closing_issues: vec![issue_reference()],
         title: text("title"),
@@ -228,7 +228,7 @@ fn repository_on_screen() -> RepositoryOnScreen {
     }
 }
 
-fn github_status_snapshot() -> GithubStatusSnapshot {
+pub(super) fn github_status_snapshot() -> GithubStatusSnapshot {
     GithubStatusSnapshot {
         failure_category: Some(GithubFailureCategory::NotInstalled),
         available: true,
@@ -547,7 +547,7 @@ fn sub_issues_snapshot() -> SubIssuesSnapshot {
     }
 }
 
-fn issue_snapshot() -> IssueSnapshot {
+pub(super) fn issue_snapshot() -> IssueSnapshot {
     IssueSnapshot {
         reference: issue_reference(),
         title: text("title"),
@@ -565,7 +565,7 @@ fn issue_snapshot() -> IssueSnapshot {
     }
 }
 
-fn project_issues_snapshot() -> ProjectIssuesSnapshot {
+pub(super) fn project_issues_snapshot() -> ProjectIssuesSnapshot {
     ProjectIssuesSnapshot {
         repository: Some(text("repository")),
         issues: vec![issue_snapshot()],
@@ -630,7 +630,7 @@ fn task_snapshot() -> TaskSnapshot {
     }
 }
 
-fn project_tasks_snapshot() -> ProjectTasksSnapshot {
+pub(super) fn project_tasks_snapshot() -> ProjectTasksSnapshot {
     ProjectTasksSnapshot {
         source: Some(task_source_snapshot()),
         sources: vec![task_source_snapshot()],
@@ -669,7 +669,7 @@ pub(super) fn pr_group() -> PrGroup {
     }
 }
 
-fn repo_pr() -> RepoPr {
+pub(super) fn repo_pr() -> RepoPr {
     RepoPr {
         repo: text("repo"),
         number: 1,

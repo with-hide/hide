@@ -1,5 +1,5 @@
 import { BriefcaseBusinessIcon } from "lucide-react";
-import type { AgentGroup } from "../agentLayout";
+import type { AgentGroupSnapshot } from "../generated/snapshot";
 import type { MenuSymbol } from "./menu-symbols";
 import { cn } from "../lib/utils";
 import { isBotGroup, useBotOf } from "../threadTabs";
@@ -12,7 +12,7 @@ import { BotFace, HideBotFace } from "./bot-mark";
  * group, and for a bot's group its bot's face (Hide's for a core before one
  * group per bot, whose one such group was Hide Bot's), the diamond in a menu.
  */
-export function GroupMark({ group, className }: { group: Pick<AgentGroup, "role" | "bot"> | null | undefined; className?: string }) {
+export function GroupMark({ group, className }: { group: Pick<AgentGroupSnapshot, "role" | "bot"> | null | undefined; className?: string }) {
   const botGroup = group && isBotGroup(group) ? group : null;
   const bot = useBotOf(botGroup?.bot ?? null);
   if (botGroup) return <span className={cn("flex shrink-0", className)} data-group-mark="desk" data-group-bot={botGroup.bot ?? undefined}>{bot ? <BotFace bot={bot} size="line" className="size-(--size-icon-sm)" /> : <HideBotFace className="size-(--size-icon-sm)" />}</span>;
@@ -20,6 +20,6 @@ export function GroupMark({ group, className }: { group: Pick<AgentGroup, "role"
 }
 
 /** The same mark as a menu entry draws it, for the group lists in menus. */
-export function groupSymbol(group: Pick<AgentGroup, "role">): MenuSymbol {
+export function groupSymbol(group: Pick<AgentGroupSnapshot, "role">): MenuSymbol {
   return isBotGroup(group) ? "desk" : "group";
 }

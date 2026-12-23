@@ -6,7 +6,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
-import type { AgentSleep } from "../snapshot";
+import type { DrawnSleep } from "../sleep";
 import type { PhoneAgent, ServerFrame } from "./protocol";
 import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
@@ -39,7 +39,7 @@ function agent(over: Partial<PhoneAgent>): PhoneAgent {
   return { device_id: "local", pane_id: "w1:p1", root_pane_id: "w1:p1", group: "seen", mark: "asleep", wait: null, descendants_working: 0, agent_kind: "claude", title: "파서 나누기", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "sleeping", demand: "none", emphasized: false, holds_notification: false, ...over };
 }
 
-const sleeping: AgentSleep = { state: "sleeping", since_unix_ms: 1, progress: "파서를 나눴어요" };
+const sleeping: DrawnSleep = { state: "sleeping", since_unix_ms: 1, progress: "파서를 나눴어요" };
 
 /** A phone paired and connected to a fake hided, with one agent listed and its detail open. */
 async function openDetail(listed: PhoneAgent) {
@@ -144,7 +144,7 @@ it("offers the Views a sleeping agent left open beside its sleep state, and no c
 });
 
 it("says why a resume failed and offers Retry and Start new session in the same pane", async () => {
-  const failed: AgentSleep = { state: "failed", reason: "The conversation file is gone", since_unix_ms: 1 };
+  const failed: DrawnSleep = { state: "failed", reason: "The conversation file is gone", since_unix_ms: 1 };
   const { container, socket, unmount } = await openDetail(agent({ status_code: "sleep_failed", sleep: failed }));
   try {
     const state = container.querySelector('[data-phone-sleep="failed"]')!;

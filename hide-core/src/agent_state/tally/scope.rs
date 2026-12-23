@@ -2,6 +2,7 @@
 //! and request rows deliberately have different membership.
 use crate::agent_state::{AgentGroup, RequestVerb};
 use crate::model::{MarkCountsSnapshot, SidebarAgentSnapshot, WorkspaceSnapshot};
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -9,7 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// happen (with-hide/hide#3786): its own Needs You line on the scope of the
 /// core's machine, the one way an update of another machine reaches 내 차례.
 /// It stands until that machine updates or is asked again.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct PeerUpdateLine {
     /// The paired machine, by its device id.
     pub device_id: String,
@@ -20,7 +21,8 @@ pub struct PeerUpdateLine {
     pub since_unix_ms: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeGroupCounts")]
 pub struct GroupCounts {
     pub needs_you: usize,
     pub done: usize,
@@ -45,7 +47,7 @@ impl GroupCounts {
 /// publishes the table (`Scope::own_groups`, the phone's automations frame
 /// for an automation's lines), so the desktop and the phone place each line
 /// where its count stands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct OwnGroups {
     /// A mission's own item: a node waits on the operator.
     pub mission_asks: AgentGroup,
@@ -80,20 +82,23 @@ impl Default for OwnGroups {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeGroupRows")]
 pub struct GroupRows {
     pub group: String,
     pub rows: Vec<RowRef>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeMember")]
 pub struct Member {
     pub pane_id: String,
     pub project_id: String,
     pub checkout_id: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeSectionRow")]
 pub struct TreeRow {
     pub pane_id: String,
     pub occurrence: usize,
@@ -101,28 +106,32 @@ pub struct TreeRow {
     pub descendants: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeSection")]
 pub struct Section {
     pub group: String,
     pub rows: Vec<TreeRow>,
     pub count: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeRequestRow")]
 pub struct RequestRow {
     /// Index into this scope's members; a pane can belong to two projects.
     pub member: usize,
     pub children: Vec<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeRequestGroup")]
 pub struct RequestGroup {
     pub verb: RequestVerb,
     /// Index into this scope's request rows, already in display order.
     pub rows: Vec<usize>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeRequests")]
 pub struct Requests {
     pub rows: Vec<RequestRow>,
     pub groups: Vec<RequestGroup>,
@@ -143,7 +152,8 @@ impl Default for Requests {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeBuckets")]
 pub struct Buckets {
     pub turn: usize,
     pub working: usize,
@@ -151,7 +161,8 @@ pub struct Buckets {
     pub resting: usize,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeTurns")]
 pub struct TurnCounts {
     pub question: usize,
     pub approval: usize,
@@ -162,11 +173,13 @@ pub struct TurnCounts {
 /// The raised sections and how many rows each lists before its "N more": the
 /// sidebar's Needs You and Done, and the phone's 내 차례 and 읽을 것, which
 /// stop at the same counts.
-pub const RAISED_SHOWN: [(&str, usize); 2] = [("needs_you", 5), ("done", 3)];
+pub const RAISED_SHOWN: [(AgentGroup, usize); 2] =
+    [(AgentGroup::NeedsYou, 5), (AgentGroup::Done, 3)];
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeRaised")]
 pub struct Raised {
-    pub group: String,
+    pub group: AgentGroup,
     pub shown: Vec<RowRef>,
     pub more: Vec<RowRef>,
 }
@@ -174,7 +187,8 @@ pub struct Raised {
 /// A scope carries both physical totals and Overview membership. The latter
 /// uses the first checkout owner and deduplicates inside each project, as the
 /// former web scope did; the checkout badge still uses its last-owner tally.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "AgentScope")]
 pub struct Scope {
     pub overview_needs_you: usize,
     pub has_working: bool,
@@ -192,7 +206,7 @@ pub struct Scope {
     /// A Git checkout's mark, the one its project's dots use (B30); absent
     /// on a project's or device's scope and while the worktree is unread.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub git_mark: Option<&'static str>,
+    pub git_mark: Option<super::project_status::CheckoutMark>,
     pub raised: Vec<Raised>,
     /// The missions that are their own Needs You item on a device's scope:
     /// a node waits on the operator and no Conductor or worker row carries
@@ -266,7 +280,8 @@ pub struct Scope {
     pub global_tree: super::lineage::Tree,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopeListed")]
 pub struct Listed {
     pub pane_id: String,
     pub device_id: String,
@@ -274,11 +289,20 @@ pub struct Listed {
     pub remote: bool,
     pub index: usize,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// A whole folder, or one checkout of a project.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceKind {
+    Folder,
+    Checkout,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ScopePlace")]
 pub struct Place {
     pub project_id: String,
     pub checkout_id: String,
-    pub kind: &'static str,
+    pub kind: PlaceKind,
 }
 
 const GROUPS: [&str; 4] = ["needs_you", "done", "working", "seen"];
@@ -713,7 +737,7 @@ pub(crate) struct Cache {
     output: Output,
     /// Where each pull request stood on the last projection, by project: a
     /// pull request GitHub has not judged yet keeps its place (B12).
-    placements: HashMap<(String, String), HashMap<u32, &'static str>>,
+    placements: HashMap<(String, String), HashMap<u32, crate::agent_state::work::board::PrGroupId>>,
     /// The projects whose 흘린 것 was past its cap on the last projection,
     /// so a crossing is logged once.
     strays_over: HashSet<(String, String)>,
@@ -1231,7 +1255,7 @@ impl Cache {
                         .iter()
                         .filter(|a| {
                             a.resolved.is_none()
-                                && a.group == group
+                                && a.group == group.name()
                                 && !a.delegated
                                 && drawn.contains(a.pane_id.as_str())
                         })
@@ -1241,7 +1265,7 @@ impl Cache {
                         None
                     } else {
                         Some(Raised {
-                            group: group.into(),
+                            group,
                             shown: ids.iter().take(cap).cloned().collect(),
                             more: ids.into_iter().skip(cap).collect(),
                         })
@@ -1281,7 +1305,11 @@ impl Cache {
                             .or_insert_with(|| Place {
                                 project_id: project.id.clone(),
                                 checkout_id: checkout.id.clone(),
-                                kind: if folder { "folder" } else { "checkout" },
+                                kind: if folder {
+                                    PlaceKind::Folder
+                                } else {
+                                    PlaceKind::Checkout
+                                },
                             });
                     }
                 }
@@ -1490,7 +1518,7 @@ impl Cache {
             next.needs_you_lines = next
                 .raised
                 .iter()
-                .filter(|raised| raised.group == "needs_you")
+                .filter(|raised| raised.group == AgentGroup::NeedsYou)
                 .map(|raised| raised.shown.len() + raised.more.len())
                 .sum::<usize>()
                 + next.own_lines_in(AgentGroup::NeedsYou);
@@ -1614,7 +1642,8 @@ impl Scope {
 
 /// A physical source occurrence. Pane identity alone cannot distinguish
 /// duplicate reported rows that intentionally remain on physical lists.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "AgentRef")]
 pub struct RowRef {
     pub pane_id: String,
     pub occurrence: usize,

@@ -241,7 +241,7 @@ function kitAgents(state: OnboardingState, system: OnboardingSystem): KitAgent[]
 
 /** Claude Code signed in, Codex signed out, Pi not read yet: the three lines a tile can say (B8). */
 function providers(): AiProvider[] {
-  const provider = (id: string, label: string, agent: string, state: string): AiProvider => ({ id, label, agent, state, headline: "", message: null, installed: true, selectable: state === "ready", retry_at_ms: null, model: "", models: id === "claude" ? ["opus", "sonnet"] : ["gpt-6-astra"], models_fixed: false, cli_default: true, models_unavailable_reason: null });
+  const provider = (id: string, label: string, agent: string, state: string): AiProvider => ({ id, label, agent, state, headline: "", message: null, installed: true, selectable: state === "ready", retry_at_ms: null, model: "", models: id === "claude" ? ["opus", "sonnet"] : ["gpt-6-astra"], models_fixed: false, cli_default: true, models_unavailable_reason: null, device_id: null, login_checked: true, weekly: null, past_limit: false });
   return [provider("claude", "Claude Code", "claude-code", "ready"), provider("codex", "Codex", "codex", "needs_login")];
 }
 

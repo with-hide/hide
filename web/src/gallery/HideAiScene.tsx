@@ -34,7 +34,7 @@ const SIGNALS: SuggestionSignal[] = ["failed_tool", "agent_wait", "correction", 
 
 const row = (id: string, fields: Partial<SuggestionRow>): SuggestionRow => ({
   id, source: "notebook", group: "choose", state: "new", discomfort: null, cause: null, fix: null, outcome: "pr", basis: null,
-  auto: false, hold: null, escalated: null, returned_after_skip: false, evidence: [], attempt: null, watch: null, ...fields,
+  auto: false, hold: null, escalated: null, returned_after_skip: false, evidence: [], attempt: null, watch: null, plan: null, local: null, evidence_unconfirmed: false, memory_cards: [], memory: null, ...fields,
 });
 
 const NEW_ROWS: SuggestionRow[] = [
@@ -44,9 +44,9 @@ const NEW_ROWS: SuggestionRow[] = [
     fix: null,
     plan: { title: "Rust 검증은 verify-cargo.sh로만 돌리게 하기", path: "AGENTS.md", new_file: false, draft: "## Build Output Belongs To Its Worktree\n+ - Rust를 검증할 때는 cargo test 대신 scripts/verify-cargo.sh를 쓴다." },
     evidence: [
-      { kind: "session", signal: "failed_tool", improvement: null, agent: "claude", session_id: "c1", pr_number: null, url: null, at_unix_ms: Date.now() - 40 * MINUTE, gone: false },
-      { kind: "session", signal: "correction", improvement: null, agent: "codex", session_id: "c2", pr_number: null, url: null, at_unix_ms: Date.now() - 1440 * MINUTE, gone: false },
-      { kind: "pr", signal: "change_request", improvement: null, agent: null, session_id: null, pr_number: 1688, url: "https://github.com/hide/hide/pull/1688", at_unix_ms: Date.now() - 3 * 1440 * MINUTE, gone: true },
+      { kind: "session", signal: "failed_tool", improvement: null, agent: "claude", session_id: "c1", pr_number: null, url: null, at_unix_ms: Date.now() - 40 * MINUTE, gone: false, reference: null, given: null, excerpt: null, unreadable: false },
+      { kind: "session", signal: "correction", improvement: null, agent: "codex", session_id: "c2", pr_number: null, url: null, at_unix_ms: Date.now() - 1440 * MINUTE, gone: false, reference: null, given: null, excerpt: null, unreadable: false },
+      { kind: "pr", signal: "change_request", improvement: null, agent: null, session_id: null, pr_number: 1688, url: "https://github.com/hide/hide/pull/1688", at_unix_ms: Date.now() - 3 * 1440 * MINUTE, gone: true, reference: null, given: null, excerpt: null, unreadable: false },
     ],
   }),
   row("s14", { basis: { signal: "failed_tool", tag: "pnpm lint" }, cause: "lint가 무엇을 막는지 문서에 없어요", outcome: "issue" }),
@@ -60,32 +60,32 @@ const IMPROVEMENT_ROW: SuggestionRow = row("s18", {
   cause: "dev 서버는 5173, e2e는 5174라는 규칙이 어디에도 없어요",
   fix: "AGENTS.md의 Repository Layout 아래에 한 줄을 넣어요: \"web dev 서버는 5173, Playwright e2e는 5174를 쓴다. 바꾸려면 web/playwright.config.ts의 PORT 하나만 고친다.\"",
   evidence: [
-    { kind: "session", signal: "improvement", improvement: "no_doc", agent: "claude", session_id: "i1", pr_number: null, url: null, at_unix_ms: Date.now() - 2 * 1440 * MINUTE, gone: false },
-    { kind: "session", signal: "improvement", improvement: "searched_again", agent: "codex", session_id: "i2", pr_number: null, url: null, at_unix_ms: Date.now() - 1440 * MINUTE, gone: false },
-    { kind: "session", signal: "improvement", improvement: "wrong_guess", agent: "claude", session_id: "i3", pr_number: null, url: null, at_unix_ms: Date.now() - 90 * MINUTE, gone: false },
+    { kind: "session", signal: "improvement", improvement: "no_doc", agent: "claude", session_id: "i1", pr_number: null, url: null, at_unix_ms: Date.now() - 2 * 1440 * MINUTE, gone: false, reference: null, given: null, excerpt: null, unreadable: false },
+    { kind: "session", signal: "improvement", improvement: "searched_again", agent: "codex", session_id: "i2", pr_number: null, url: null, at_unix_ms: Date.now() - 1440 * MINUTE, gone: false, reference: null, given: null, excerpt: null, unreadable: false },
+    { kind: "session", signal: "improvement", improvement: "wrong_guess", agent: "claude", session_id: "i3", pr_number: null, url: null, at_unix_ms: Date.now() - 90 * MINUTE, gone: false, reference: null, given: null, excerpt: null, unreadable: false },
   ],
 });
 
 const APPLYING_ROWS: SuggestionRow[] = [
   row("s9", {
     group: "applying", state: "hide_ai_working", discomfort: "에이전트가 같은 파일을 두 번 고쳐요", cause: "작업 트리를 나누라는 말이 없어요",
-    attempt: { phase: "working", started_at_unix_ms: Date.now() - 4 * MINUTE, pr_number: null, url: null, agent_pane: "hide-ai-s9", failure: null },
+    attempt: { phase: "working", started_at_unix_ms: Date.now() - 4 * MINUTE, pr_number: null, url: null, agent_pane: "hide-ai-s9", failure: null, reference: null, branch: null, purpose: "pr" },
   }),
   row("s7", {
     group: "applying", state: "my_turn", discomfort: "리뷰 요청이 늦게 와요", cause: "PR을 열면 운영자에게 알리라는 말이 없어요", auto: true,
-    attempt: { phase: "pr_open", started_at_unix_ms: Date.now() - 50 * MINUTE, pr_number: 1712, url: "https://github.com/hide/hide/pull/1712", agent_pane: null, failure: null },
+    attempt: { phase: "pr_open", started_at_unix_ms: Date.now() - 50 * MINUTE, pr_number: 1712, url: "https://github.com/hide/hide/pull/1712", agent_pane: null, failure: null, reference: null, branch: null, purpose: "pr" },
   }),
 ];
 
 /** Failed checks wait for the operator's choice, so the core puts them under 고를 것, ahead of new suggestions. */
 const CI_FAILED_ROW: SuggestionRow = row("m72", {
   source: "memory", group: "choose", state: "my_turn", discomfort: "앱 교체는 운영자가 요청할 때만 한다", cause: "이 기억이 아직 문서에 없어요",
-  attempt: { phase: "ci_failed", started_at_unix_ms: Date.now() - 3 * 60 * MINUTE, pr_number: 1709, url: "https://github.com/hide/hide/pull/1709", agent_pane: null, failure: null },
+  attempt: { phase: "ci_failed", started_at_unix_ms: Date.now() - 3 * 60 * MINUTE, pr_number: 1709, url: "https://github.com/hide/hide/pull/1709", agent_pane: null, failure: null, reference: null, branch: null, purpose: "pr" },
 });
 
 const APPLIED_ROWS: SuggestionRow[] = [
-  row("s3", { group: "applied", state: "watching", discomfort: "에이전트가 앱을 마음대로 교체해요", attempt: { phase: "merged", started_at_unix_ms: Date.now() - 2 * 1440 * MINUTE, pr_number: 1690, url: "https://github.com/hide/hide/pull/1690", agent_pane: null, failure: null }, watch: { sessions_seen: 2, sessions_needed: 5 } }),
-  row("s2", { group: "applied", state: "effective", discomfort: "커밋 메시지에 도구 이름이 들어가요", attempt: { phase: "merged", started_at_unix_ms: Date.now() - 6 * 1440 * MINUTE, pr_number: 1661, url: "https://github.com/hide/hide/pull/1661", agent_pane: null, failure: null } }),
+  row("s3", { group: "applied", state: "watching", discomfort: "에이전트가 앱을 마음대로 교체해요", attempt: { phase: "merged", started_at_unix_ms: Date.now() - 2 * 1440 * MINUTE, pr_number: 1690, url: "https://github.com/hide/hide/pull/1690", agent_pane: null, failure: null, reference: null, branch: null, purpose: "pr" }, watch: { sessions_seen: 2, sessions_needed: 5 } }),
+  row("s2", { group: "applied", state: "effective", discomfort: "커밋 메시지에 도구 이름이 들어가요", attempt: { phase: "merged", started_at_unix_ms: Date.now() - 6 * 1440 * MINUTE, pr_number: 1661, url: "https://github.com/hide/hide/pull/1661", agent_pane: null, failure: null, reference: null, branch: null, purpose: "pr" } }),
 ];
 
 /** A Memory card offered for the documents, opened to its text and evidence. */
@@ -98,11 +98,11 @@ const MEMORY_OFFER: SuggestionRow = row("m569", {
 const MEMORY_PRESSED: SuggestionRow[] = [
   row("m400", {
     source: "memory", group: "choose", state: "my_turn", discomfort: "빠르고 되돌릴 수 있는 배포 경로", cause: "Wait for the pending Memory change to finish",
-    attempt: { phase: "failed", started_at_unix_ms: Date.now() - MINUTE, pr_number: null, url: null, agent_pane: null, failure: "action_busy", purpose: "branch" },
+    attempt: { phase: "failed", started_at_unix_ms: Date.now() - MINUTE, pr_number: null, url: null, agent_pane: null, failure: "action_busy", purpose: "branch", reference: null, branch: null },
   }),
   row("m146", {
     source: "memory", group: "applying", state: "hide_ai_working", discomfort: "외부 PR은 승인 기여자만 열고 나머지는 자동 닫기",
-    attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch" },
+    attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch", reference: null, branch: null },
   }),
 ];
 
@@ -114,7 +114,7 @@ const READY_ROW: SuggestionRow = row("s12", {
   ...NEW_ROWS[0]!, group: "choose", state: "my_turn",
   attempt: {
     phase: "ready", started_at_unix_ms: Date.now() - 6 * MINUTE, pr_number: null, url: null, agent_pane: "hide-ai-s12", failure: null, purpose: "branch",
-    branch: { name: "hide-suggestion-s12-verify", base: "main", checkout: "/projects/herdr-ide-s12", files: [{ path: "AGENTS.md", added: 1, removed: 0, binary: false }, { path: "docs/BUILD.md", added: 16, removed: 0, binary: false }], files_total: 2, added: 17, removed: 0, push: "allowed", base_unpushed: null, moved_to: null, base_unsaved: [] },
+    branch: { name: "hide-suggestion-s12-verify", base: "main", checkout: "/projects/herdr-ide-s12", files: [{ path: "AGENTS.md", added: 1, removed: 0, binary: false }, { path: "docs/BUILD.md", added: 16, removed: 0, binary: false }], files_total: 2, added: 17, removed: 0, push: "allowed", base_unpushed: null, moved_to: null, base_unsaved: [] }, reference: null,
   },
 });
 
@@ -137,12 +137,12 @@ const REMAKING_ROW: SuggestionRow = row("s16", {
   ...NEW_ROWS[2]!, group: "applying", state: "hide_ai_working", returned_after_skip: false,
   attempt: {
     phase: "working", started_at_unix_ms: Date.now() - 1 * MINUTE, pr_number: null, url: null, agent_pane: "hide-ai-s16", failure: null, purpose: "rebase",
-    branch: { ...READY_ROW.attempt!.branch!, name: "hide-suggestion-s16-merge-main" },
+    branch: { ...READY_ROW.attempt!.branch!, name: "hide-suggestion-s16-merge-main" }, reference: null,
   },
 });
 
 /** Six branches already wait, and a new suggestion still offers `문서 고치기`. */
-const waitingBranch = (id: string, discomfort: string): SuggestionRow => ({ ...READY_ROW, id, discomfort, plan: undefined, attempt: { ...READY_ROW.attempt!, branch: { ...READY_ROW.attempt!.branch!, name: `hide-suggestion-${id}` } } });
+const waitingBranch = (id: string, discomfort: string): SuggestionRow => ({ ...READY_ROW, id, discomfort, plan: null, attempt: { ...READY_ROW.attempt!, branch: { ...READY_ROW.attempt!.branch!, name: `hide-suggestion-${id}` } } });
 const REMAKING_ROWS: SuggestionRow[] = [
   READY_ROW,
   waitingBranch("s30", "릴리스 노트 형식을 매번 물어봐요"),
@@ -182,9 +182,9 @@ const LOCAL_NEW: SuggestionRow = row("s21", {
   outcome: "local",
   local: { line: "운영자가 한국어로 물으면 한국어로 답한다.", preview: "p1", present: false, applied_at_unix_ms: null, recurred: false, failure: null },
   evidence: [
-    { kind: "session", signal: "repeated_request", improvement: null, agent: "claude", session_id: "r1", pr_number: null, url: null, at_unix_ms: Date.now() - 50 * MINUTE, gone: false, excerpt: "한국어로 답해 줘. 앞에서도 말했는데 영어로 왔어.", unreadable: false },
-    { kind: "session", signal: "repeated_request", improvement: null, agent: "codex", session_id: "r2", pr_number: null, url: null, at_unix_ms: Date.now() - 1440 * MINUTE, gone: false, excerpt: "답은 한국어로 부탁해", unreadable: false },
-    { kind: "session", signal: "repeated_request", improvement: null, agent: "claude", session_id: "r3", pr_number: null, url: null, at_unix_ms: Date.now() - 3 * 1440 * MINUTE, gone: false, excerpt: null, unreadable: true },
+    { kind: "session", signal: "repeated_request", improvement: null, agent: "claude", session_id: "r1", pr_number: null, url: null, at_unix_ms: Date.now() - 50 * MINUTE, gone: false, excerpt: "한국어로 답해 줘. 앞에서도 말했는데 영어로 왔어.", unreadable: false, reference: null, given: null },
+    { kind: "session", signal: "repeated_request", improvement: null, agent: "codex", session_id: "r2", pr_number: null, url: null, at_unix_ms: Date.now() - 1440 * MINUTE, gone: false, excerpt: "답은 한국어로 부탁해", unreadable: false, reference: null, given: null },
+    { kind: "session", signal: "repeated_request", improvement: null, agent: "claude", session_id: "r3", pr_number: null, url: null, at_unix_ms: Date.now() - 3 * 1440 * MINUTE, gone: false, excerpt: null, unreadable: true, reference: null, given: null },
   ],
 });
 
@@ -217,7 +217,7 @@ export function hideAiSceneProject(state: HideAiSceneState, workspaceId = "herdr
       ],
     },
     rows: [CI_FAILED_ROW, ...NEW_ROWS, ...APPLYING_ROWS, ...APPLIED_ROWS],
-    counts: { suggestions: 6, rail: 7 },
+    counts: { suggestions: 6, rail: 7 }, global: null,
   };
   switch (state) {
     case "new":

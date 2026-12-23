@@ -387,7 +387,7 @@ fn add_device_lists_distributions_with_what_keeps_one_from_connecting() {
                 row.name.as_str(),
                 row.default,
                 row.added_as.as_deref(),
-                row.problem.as_deref(),
+                row.problem,
             )
         })
         .collect();
@@ -395,8 +395,13 @@ fn add_device_lists_distributions_with_what_keeps_one_from_connecting() {
         listed,
         [
             ("Ubuntu", true, Some("WSL Ubuntu"), None),
-            ("Fresh", false, None, Some("setup_unfinished")),
-            ("Legacy", false, None, Some("wsl1")),
+            (
+                "Fresh",
+                false,
+                None,
+                Some(crate::model::WslProblem::SetupUnfinished)
+            ),
+            ("Legacy", false, None, Some(crate::model::WslProblem::Wsl1)),
         ]
     );
 }

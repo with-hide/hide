@@ -83,7 +83,7 @@ fn kit_feature_snapshot() -> KitFeatureSnapshot {
     }
 }
 
-fn agent_update() -> AgentUpdate {
+pub(super) fn agent_update() -> AgentUpdate {
     AgentUpdate {
         installed: text("installed"),
         minimum: text("minimum"),

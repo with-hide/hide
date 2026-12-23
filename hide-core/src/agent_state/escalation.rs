@@ -1,5 +1,6 @@
 //! The operator only receives delegated work that its parent cannot handle.
 //! Doorbell and watch workers own the clocks; this reads their decisions.
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -9,7 +10,7 @@ use crate::delivery::held::{HeldFor, held_for};
 use crate::delivery::ledger::{Ledger, State};
 use crate::model::SidebarAgentSnapshot;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Cause {
     ParentBlocked,
@@ -215,8 +216,9 @@ impl RaisedAsk {
 
 /// What the operator does about one raised descendant, in the order a root
 /// shows them: an approval first, then an answer, a confirmation, a draft.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "RaiseVerb")]
 pub enum Verb {
     Approval,
     Answer,
@@ -242,7 +244,7 @@ impl Cause {
 /// docs/task-identity.md, Delegated escalation): the verb, what to do, who asks, where Open goes and
 /// since when. `what` is absent when no label line or letter says it; the
 /// shell then words the verb's own fallback.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct RaisedAsk {
     pub verb: Verb,
     pub what: Option<String>,
@@ -1487,8 +1489,12 @@ mod tests {
         .expect("the middle pane's head says it");
         let raised = band.raised.expect("as the root's does");
         assert_eq!(
-            (band.kind.as_str(), band.more, raised.subject),
-            ("raised", 1, Some(human_turn("agent-4.10")))
+            (band.kind, band.more, raised.subject),
+            (
+                crate::agent_state::header::BandKind::Raised,
+                1,
+                Some(human_turn("agent-4.10"))
+            )
         );
         assert!(
             rows[0].human_below.is_empty(),
@@ -1634,7 +1640,10 @@ mod tests {
         assert_eq!(rows[0].mark, super::super::tally::RowMark::Turn);
         let state = super::super::turn::row_state(&rows[0]);
         assert_eq!(state.ask.map(|ask| ask.verb), Some(Verb::Approval));
-        assert_eq!(state.mark_tone.kind, "warning");
+        assert_eq!(
+            state.mark_tone.kind,
+            crate::agent_state::turn::ToneKind::Warning
+        );
     }
 
     // B3, B6: a blocked menu stays an approval; a draft names and opens the

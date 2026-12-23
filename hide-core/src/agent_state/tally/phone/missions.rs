@@ -434,7 +434,7 @@ pub struct PhoneNode {
     /// The progress of the mission it waits on, `끝 2/7` (D-16).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_progress: Option<crate::waits::WaitProgress>,
-    /// How its wait failed (`wait_outcome` in snapshot-wire-enums.json, D-17).
+    /// How its wait failed (`WaitFailure`, D-17).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_outcome: Option<String>,
     /// The checks a failed CI wait named (`NodeView::wait_checks`), the

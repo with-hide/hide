@@ -29,7 +29,7 @@ const provider = (id: string, label: string, over: Partial<AiProvider> = {}): Ai
   models_fixed: false,
   cli_default: false,
   models_unavailable_reason: null,
-  ...over,
+  device_id: null, login_checked: true, weekly: null, past_limit: false, ...over,
 });
 
 const snapshot = (ai: Partial<BackgroundAi>, kitAgents: unknown[] = [], others: unknown[] = []) => ({
@@ -63,7 +63,7 @@ async function mount(next: ReturnType<typeof snapshot>) {
 
 it("names who is answering and why while another agent stands in (B41), and says nothing once Runs on answers again", async () => {
   const retry = new Date(2026, 9, 6, 15, 10).getTime();
-  const standing = await mount(snapshot({ refusal: { provider: "claude", reason: "usage_limited", retry_at_ms: retry, using: "codex" } }));
+  const standing = await mount(snapshot({ refusal: { provider: "claude", reason: "usage_limited", retry_at_ms: retry, using: "codex", profile: null, using_profile: null, used_percent: null, limit: null } }));
   expect(standing.q("[data-ai-using='codex']")?.textContent).toMatch(/^.*Using Codex · Claude Code is out of usage until .*3:10.*PM/);
   // The consequence line is for the case nothing answers; here Codex does.
   expect(standing.q("[data-ai-paused]")).toBeNull();
@@ -75,7 +75,7 @@ it("names who is answering and why while another agent stands in (B41), and says
 });
 
 it("puts the reason on the Runs on row, and no banner, when the chosen agent cannot answer and nobody is listed (B42)", async () => {
-  const { q, text, unmount } = await mount(snapshot({ refusal: { provider: "claude", reason: "needs_login", retry_at_ms: null, using: null }, providers: [provider("claude", "Claude Code", { state: "needs_login", selectable: false }), provider("codex", "Codex")] }));
+  const { q, text, unmount } = await mount(snapshot({ refusal: { provider: "claude", reason: "needs_login", retry_at_ms: null, using: null, profile: null, using_profile: null, used_percent: null, limit: null }, providers: [provider("claude", "Claude Code", { state: "needs_login", selectable: false }), provider("codex", "Codex")] }));
   expect(q("[data-ai-paused]")?.textContent).toBe("Claude Code is signed out · Hide AI is paused until Claude Code can answer.");
   // The chosen agent stays in the list with its state instead of vanishing (B34).
   expect(q("[data-ai-state='claude:needs_login']")?.textContent).toContain("Not signed in");
@@ -85,7 +85,7 @@ it("puts the reason on the Runs on row, and no banner, when the chosen agent can
 });
 
 it("names the core's machine where a sign-in lapsed on it, from a window on another machine, and only there (B15, B1)", async () => {
-  const signedOut = { refusal: { provider: "claude", reason: "needs_login" as const, retry_at_ms: null, using: null }, providers: [provider("claude", "Claude Code", { state: "needs_login", selectable: false }), provider("codex", "Codex")] };
+  const signedOut = { refusal: { provider: "claude", reason: "needs_login" as const, retry_at_ms: null, using: null, profile: null, using_profile: null, used_percent: null, limit: null }, providers: [provider("claude", "Claude Code", { state: "needs_login", selectable: false }), provider("codex", "Codex")] };
   const node = [{ id: "mbp", kind: "remote", label: "MacBook Pro", dials_in: true }];
   window.location.hash = "#token=t&node=mbp";
   const away = await mount(snapshot(signedOut, [], node));
@@ -191,7 +191,7 @@ it("writes a weekly percent after a state on the Runs on and fallback rows, and 
   const { q, unmount } = await mount(
     snapshot({
       providers: [provider("claude", "Claude Code", { weekly: weekly(86) }), provider("codex", "Codex", { weekly: null }), provider("pi", "Pi")],
-      fallback: [{ provider: "codex", model: "" }, { provider: "pi", model: "" }],
+      fallback: [{ provider: "codex", model: "", profile: null, profile_missing: false, device: null }, { provider: "pi", model: "", profile: null, profile_missing: false, device: null }],
     }),
   );
   expect(q("[data-ai-state='claude:ready']")?.textContent).toContain("Signed in · 86% this week");
@@ -205,8 +205,8 @@ it("says Past your limit with the reset time on an agent the core marks past the
   const { q, unmount } = await mount(
     snapshot({
       providers: [provider("claude", "Claude Code", { weekly: weekly(93.4, reset), past_limit: true }), provider("codex", "Codex", { weekly: weekly(40) })],
-      fallback: [{ provider: "codex", model: "" }],
-      refusal: { provider: "claude", reason: "past_limit", retry_at_ms: reset, using: "codex", used_percent: 93.4, limit: 90 },
+      fallback: [{ provider: "codex", model: "", profile: null, profile_missing: false, device: null }],
+      refusal: { provider: "claude", reason: "past_limit", retry_at_ms: reset, using: "codex", used_percent: 93.4, limit: 90, profile: null, using_profile: null },
     }),
   );
   expect(q("[data-ai-state='claude:ready']")?.textContent).toMatch(/Past your limit · 93% this week · resets .*9:00/);
@@ -220,8 +220,8 @@ it("says Hide AI is paused when every agent in the list is past the limit (B5)",
   const { q, unmount } = await mount(
     snapshot({
       providers: [provider("claude", "Claude Code", { weekly: weekly(93), past_limit: true }), provider("codex", "Codex", { weekly: weekly(96), past_limit: true })],
-      fallback: [{ provider: "codex", model: "" }],
-      refusal: { provider: "claude", reason: "past_limit", retry_at_ms: null, using: null, used_percent: 93, limit: 90 },
+      fallback: [{ provider: "codex", model: "", profile: null, profile_missing: false, device: null }],
+      refusal: { provider: "claude", reason: "past_limit", retry_at_ms: null, using: null, used_percent: 93, limit: 90, profile: null, using_profile: null },
     }),
   );
   expect(q("[data-ai-paused]")?.textContent).toBe("Hide AI is paused · every agent is past your 90% limit this week");
@@ -231,7 +231,7 @@ it("says Hide AI is paused when every agent in the list is past the limit (B5)",
   const single = await mount(
     snapshot({
       providers: [provider("claude", "Claude Code", { weekly: weekly(93), past_limit: true })],
-      refusal: { provider: "claude", reason: "past_limit", retry_at_ms: null, using: null, used_percent: 93, limit: 90 },
+      refusal: { provider: "claude", reason: "past_limit", retry_at_ms: null, using: null, used_percent: 93, limit: 90, profile: null, using_profile: null },
     }),
   );
   expect(single.q("[data-ai-paused]")?.textContent).toBe("Claude Code is past your 90% limit this week · Hide AI is paused until Claude Code can answer.");
@@ -270,7 +270,7 @@ it("names a device's agent with its device, chooses it with its device, and show
 
 // The explanation follows the configured list, including its empty state (issue 1035).
 it("shows the waiting guidance only for an empty fallback list", async () => {
-  for (const fallback of [[], [{ provider: "codex", model: "" }]]) {
+  for (const fallback of [[], [{ provider: "codex", model: "", profile: null, profile_missing: false, device: null }]]) {
     const view = await mount(snapshot({ fallback }));
     try {
       const text = view.q('[data-settings-group="hide-ai-fallback"]')?.textContent ?? "";
@@ -285,7 +285,7 @@ it("shows the waiting guidance only for an empty fallback list", async () => {
 // panel names them; the line says which item answers and why Runs on stepped aside, and a gone profile stays dimmed.
 it("names profile items, says which answers while Runs on steps aside, and dims a gone profile", async () => {
   const profile = (id: string, name: string) => ({ id, kind: "claude-code", name, account: null, program: null, env_keys: [], version: 1, install: null, folder: null, hook: null, skill: null });
-  const read = (id: string) => ({ profile: id, version: 1, models: ["opus"], model_labels: { opus: "glm-4.6" }, models_fixed: false, models_unavailable_reason: null, state: "ready", message: null, selectable: true });
+  const read = (id: string) => ({ profile: id, version: 1, models: ["opus"], model_labels: { opus: "glm-4.6" }, models_fixed: false, models_unavailable_reason: null, state: "ready", message: null, selectable: true, weekly: null, past_limit: false });
   const claude = provider("claude", "Claude Code", { profile_models: [{ ...read("p-work"), state: "needs_login", selectable: false }, read("p-gw")] });
   const profiles = { state: "listed", version: 2, profiles: [profile("p-work", "work"), profile("p-gw", "opengateway")], defaults: {} };
   const next = snapshot({
@@ -293,10 +293,10 @@ it("names profile items, says which answers while Runs on steps aside, and dims 
     model: "sonnet",
     providers: [claude, provider("codex", "Codex")],
     fallback: [
-      { provider: "claude", profile: "p-gw", model: "opus" },
-      { provider: "claude", profile: "p-old", profile_missing: true, model: "" },
+      { provider: "claude", profile: "p-gw", model: "opus", profile_missing: false, device: null },
+      { provider: "claude", profile: "p-old", profile_missing: true, model: "", device: null },
     ],
-    refusal: { provider: "claude", profile: "p-work", reason: "needs_login", retry_at_ms: null, using: "claude", using_profile: "p-gw" },
+    refusal: { provider: "claude", profile: "p-work", reason: "needs_login", retry_at_ms: null, using: "claude", using_profile: "p-gw", used_percent: null, limit: null },
   });
   next.rest.navigator.devices[0] = { id: "local", machine_name: "Mac mini", kit: { agents: [], profiles } };
   const view = await mount(next);

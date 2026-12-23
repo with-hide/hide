@@ -16,6 +16,7 @@ import { WorkspaceScreen } from "./WorkspaceScreen";
 import { attachTerminal, terminalFor } from "./terminals";
 import { installKeyboardOwner, keyboardCommandOwner, noteCommandDelivered, noteKeyboardOwner, type KeyboardOwner } from "./viewFocus";
 import { emptyScope } from "../test/legacyAgentScope";
+import { blankCheckout, blankPane, blankWorkspace } from "./blankRows";
 
 // jsdom has no canvas. Keep real actions and terminals while answering
 // xterm's canvas capability probe at the browser boundary.
@@ -44,12 +45,12 @@ it.each([
   const workspace = { device_id: "local", path: "/repo" };
   const scope = emptyScope();
   scope.closes["p"] = { decision: { action: "close" }, subtree: null, subtree_all: null, stop_work: { rows: [], unknown: null } };
-  const checkout: Checkout = {
+  const checkout: Checkout = { ...blankCheckout(),
     id: "c", workspace_id: "w", path: "/repo", label: "repo", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, agent_scope: scope, next_tab_label: "Tab 2",
-    tabs: [{ id: "t", workspace_id: "w", checkout_id: "c", label: "Tab 1", empty: false, delegated: false, panes: [{ id: "p", device_id: "local", device_pane_id: "p", cwd: "/repo", engine_label: null, terminal_title: null, identity_label: null, status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false }] }], active_tab_id: "t", strip: [],
+    tabs: [{ id: "t", workspace_id: "w", checkout_id: "c", label: "Tab 1", empty: false, delegated: false, panes: [{ ...blankPane(), id: "p", device_id: "local", device_pane_id: "p", cwd: "/repo", engine_label: null, terminal_title: null, identity_label: null, status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false }], sidebar: { focused_pane_id: "", manual_name: null, number: 0, named_by_operator: false, program: null }, agent: null }], active_tab_id: "t", strip: [],
   };
   const rest: SnapshotRest = {
-    navigator: { focused_device_id: "local", focused_checkout_id: "c", focused_workspace_id: "w", agent_scope: scope, devices: [], workspaces: [{ id: "w", label: "repo", device_id: "local", path: "/repo", registered: true, temporary: false, pinned: false, inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: scope, checkouts: [checkout] }] },
+    navigator: { focused_device_id: "local", focused_checkout_id: "c", focused_workspace_id: "w", agent_scope: scope, devices: [], workspaces: [{ ...blankWorkspace(), id: "w", label: "repo", device_id: "local", path: "/repo", registered: true, temporary: false, pinned: false, inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: scope, checkouts: [checkout] }] },
     workspace_view: { ...workspace, open: true, tray: { tab_id: "t1", shown: true, count: 0 }, tool: folded ? "changes" : null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view", layout: { active_area: "a1", limits: { areas: 8, depth: 4, displays: 32 }, display_count: 1, root: { area: { id: "a1", active: "b", displays: [{ id: "b", tab_id: null, path: "", committed: null, preview: false, reason: null, kind: "browser", state: "open", label: "page", url: "https://page.test/" }] } } } },
     ui_state: {},
   };

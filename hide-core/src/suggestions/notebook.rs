@@ -10,6 +10,7 @@
 
 use super::ledger::{RecordId, RecordIndex, Signal};
 use super::policy;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -21,8 +22,9 @@ pub struct LineId(pub u64);
 /// What a line's fix is delivered as (D-15, D-50): a pull request when the
 /// place to fix is a file in the repository, an issue when the cause is
 /// outside it or a CI problem's place is not known yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SuggestionOutcome")]
 pub enum Outcome {
     Pr,
     Issue,
@@ -113,7 +115,8 @@ pub struct Line {
 
 /// What a document fix changes, written by the investigation once it has
 /// looked: the result in a few words, the file and the draft.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "SuggestionPlan")]
 pub struct FixPlan {
     /// What changes, as a result (`머지 절차를 문서에 적어 두기`).
     pub title: String,

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { hostAccessRows, githubAccessLine as githubAccessLineIn, issueSourceChoices as issueSourceChoicesIn } from "./settings";
 import type { Checkout, Device, GithubFailureCategory, GithubStatus, HostDeclaration, TaskSource, Workspace } from "./snapshot";
+import { blankCheckout, blankWorkspace } from "./blankRows";
 
 // Korean is the wording the Settings Issues tab shipped with; the rules read the same under it.
 const t = initializeInterfaceI18n("ko").getFixedT(null, "translation");
@@ -34,7 +35,7 @@ const source = (patch: Partial<TaskSource>): TaskSource => ({
 
 const project = (patch: Partial<Workspace> & { github?: GithubStatus }): Workspace => {
   const { github, ...rest } = patch;
-  return { agent_scope: emptyScope(),
+  return { ...blankWorkspace(), agent_scope: emptyScope(),
     id: "w1",
     label: "app",
     path: "/p/app",
@@ -44,7 +45,7 @@ const project = (patch: Partial<Workspace> & { github?: GithubStatus }): Workspa
     registered: true,
     temporary: false,
     pinned: false,
-    checkouts: github ? [{ id: "c1", github } as Checkout] : [],
+    checkouts: github ? [{ ...blankCheckout(), id: "c1", github } as Checkout] : [],
     inactive_checkouts: { expanded: false, checkout_ids: [] },
     ...rest,
   };

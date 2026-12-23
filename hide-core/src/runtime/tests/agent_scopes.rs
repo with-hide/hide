@@ -609,12 +609,12 @@ fn close_consequences_keep_unknown_priority_and_outside_descendant_counts() {
     let mut neighbour = agents[0].clone();
     neighbour.pane_id = "neighbour".into();
     neighbour.requires_close_status_check = true;
-    neighbour.state.subtree = "unknown";
+    neighbour.state.subtree = crate::agent_state::turn::SubtreeState::Unknown;
     agents[0].close_descendant_pane_ids = vec!["child".into(), "gone".into()];
     agents[0].lineage_child_pane_ids = vec!["child".into()];
     agents[1].lineage_parent_pane_id = Some("root".into());
     agents[1].lineage_depth = 2;
-    agents[1].state.subtree = "waiting";
+    agents[1].state.subtree = crate::agent_state::turn::SubtreeState::Waiting;
     agents.push(neighbour);
     runtime.snapshot.navigator.agents = agents;
     let mut root = pane("root", "/fixture");
@@ -1072,7 +1072,10 @@ fn pr_board_follows_the_record_s_live_session_and_tracks_github_and_issue_change
             .collect::<Vec<_>>(),
         vec!["root"]
     );
-    assert_eq!(board.rows[0].group, "working");
+    assert_eq!(
+        board.rows[0].group,
+        crate::agent_state::work::board::PrGroupId::Working
+    );
     assert_eq!(board.rows[0].issue.as_ref().unwrap().label, "#7");
     assert_eq!(board.groups[0].numbers, vec![42]);
     assert_eq!(board.needs_you, 0);
@@ -1087,7 +1090,7 @@ fn pr_board_follows_the_record_s_live_session_and_tracks_github_and_issue_change
             .prs
             .rows[0]
             .group,
-        "blocked",
+        crate::agent_state::work::board::PrGroupId::Blocked,
         "no live working agent: the failed checks decide"
     );
     runtime.snapshot.navigator.workspaces[0].pull_requests[0].checks = PullRequestChecks::Passing;
@@ -1099,8 +1102,14 @@ fn pr_board_follows_the_record_s_live_session_and_tracks_github_and_issue_change
         "GitHub changes invalidate work scope even when agents stay still"
     );
     let board = &runtime.snapshot.navigator.workspaces[0].agent_scope.prs;
-    assert_eq!(board.rows[0].group, "needs_you");
-    assert_eq!(board.rows[0].reason.kind, "merge");
+    assert_eq!(
+        board.rows[0].group,
+        crate::agent_state::work::board::PrGroupId::NeedsYou
+    );
+    assert_eq!(
+        board.rows[0].reason.kind,
+        crate::agent_state::work::board::PrReasonKind::Merge
+    );
     assert_eq!(board.needs_you, 1);
     assert!(!runtime.refresh_agent_scopes());
 }
@@ -1143,7 +1152,10 @@ fn a_working_agent_turns_stalled_and_a_quiet_pull_request_old_with_the_clock_alo
     }
     assert_eq!(
         (row(&runtime).group, row(&runtime).reason.kind),
-        ("working", "working")
+        (
+            crate::agent_state::work::board::PrGroupId::Working,
+            crate::agent_state::work::board::PrReasonKind::Working
+        )
     );
     assert!(
         !runtime.tick_work_clock(1_000_000 + 60_000 + 1_000),
@@ -1152,10 +1164,16 @@ fn a_working_agent_turns_stalled_and_a_quiet_pull_request_old_with_the_clock_alo
     assert!(runtime.tick_work_clock(1_000_000 + quiet + 60_000));
     assert_eq!(
         (row(&runtime).group, row(&runtime).reason.kind),
-        ("needs_you", "check")
+        (
+            crate::agent_state::work::board::PrGroupId::NeedsYou,
+            crate::agent_state::work::board::PrReasonKind::Check
+        )
     );
     assert!(runtime.tick_work_clock(1_000_000 + crate::agent_state::work::board::OLD_MS + 120_000));
-    assert_eq!(row(&runtime).fold, Some("old"));
+    assert_eq!(
+        row(&runtime).fold,
+        Some(crate::agent_state::work::board::PrFold::Old)
+    );
 }
 
 /// A node's project lists its pull requests as this machine's does (PRD
@@ -1211,12 +1229,18 @@ fn the_clock_judges_a_nodes_pull_requests_while_this_machine_lists_none() {
     assert!(runtime.tick_work_clock(1_000_000 + 60_000));
     assert_eq!(
         (row(&runtime).group, row(&runtime).reason.kind),
-        ("working", "working")
+        (
+            crate::agent_state::work::board::PrGroupId::Working,
+            crate::agent_state::work::board::PrReasonKind::Working
+        )
     );
     assert!(runtime.tick_work_clock(1_000_000 + crate::delivery::INACTIVITY_MS + 60_000));
     assert_eq!(
         (row(&runtime).group, row(&runtime).reason.kind),
-        ("needs_you", "check")
+        (
+            crate::agent_state::work::board::PrGroupId::NeedsYou,
+            crate::agent_state::work::board::PrReasonKind::Check
+        )
     );
 }
 
@@ -1338,7 +1362,18 @@ fn palette_lineage_keeps_first_anchor_and_last_ancestor_occurrences() {
             .iter()
             .map(|r| (r.pane_id.as_str(), r.occurrence, r.tag))
             .collect::<Vec<_>>(),
-        [("child", 0, Some("here")), ("root", 1, Some("parent"))]
+        [
+            (
+                "child",
+                0,
+                Some(crate::agent_state::tally::relations::RelationTag::Here)
+            ),
+            (
+                "root",
+                1,
+                Some(crate::agent_state::tally::relations::RelationTag::Parent)
+            )
+        ]
     );
     assert!(!runtime.refresh_agent_scopes());
 }
@@ -1511,10 +1546,22 @@ fn the_project_git_counts_mark_each_worktree() {
             .map(|dot| (dot.checkout_id.as_str(), dot.state))
             .collect::<Vec<_>>(),
         [
-            ("dirty", "changed"),
-            ("unpushed", "unpushed"),
-            ("landed", "removable"),
-            ("main", "clean"),
+            (
+                "dirty",
+                crate::agent_state::tally::project_status::CheckoutMark::Changed
+            ),
+            (
+                "unpushed",
+                crate::agent_state::tally::project_status::CheckoutMark::Unpushed
+            ),
+            (
+                "landed",
+                crate::agent_state::tally::project_status::CheckoutMark::Removable
+            ),
+            (
+                "main",
+                crate::agent_state::tally::project_status::CheckoutMark::Clean
+            ),
         ]
     );
     let marks: Vec<_> = runtime.snapshot.navigator.workspaces[0]
@@ -1563,12 +1610,8 @@ fn every_worktree_keeps_its_mark_past_the_tile_s_dot_cap() {
     let project = &runtime.snapshot.navigator.workspaces[0];
     assert_eq!(project.agent_scope.status.git.dots.len(), limit);
     assert_eq!(project.agent_scope.status.git.worktrees, limit + 4);
-    assert!(
-        project
-            .checkouts
-            .iter()
-            .all(|c| c.agent_scope.git_mark == Some("changed"))
-    );
+    assert!(project.checkouts.iter().all(|c| c.agent_scope.git_mark
+        == Some(crate::agent_state::tally::project_status::CheckoutMark::Changed)));
 }
 
 /// A parent on this machine whose delegated child works in a project of a

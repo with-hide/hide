@@ -46,8 +46,8 @@ export type SceneParams = {
   bots?: "off" | "on";
   /** `shown` seeds the core's `ui_state.agent_logo_mode`, so the rows draw their logos. */
   logos?: "hidden" | "shown";
-  /** `on`: a paired Mac-mini and a Windows PC tell rows of their own, after this computer's, each ending in its machine's chip (operator review 2026-11-23). */
-  peers?: "off" | "on";
+  /** `on`: a paired Mac-mini and a Windows PC tell rows of their own, after this computer's, each ending in its machine's chip (operator review 2026-11-23); `long`: the Mac-mini alone counts more to read than it tells. */
+  peers?: "off" | "on" | "long";
   /** The interface language, seeded as the core's `ui_state.interface_language`. */
   lang?: "en" | "ko";
   /** `on`: a paired MacBook Pro and Windows PC run terminals on this computer, in this computer's projects' folders and outside them (B10). */
@@ -80,7 +80,7 @@ export function sceneParams(params: URLSearchParams): SceneParams {
   const logos = params.get("logos") ?? "hidden";
   if (logos !== "hidden" && logos !== "shown") throw new Error(`Unknown scene logos ${logos}`);
   const peers = params.get("peers") ?? "off";
-  if (peers !== "off" && peers !== "on") throw new Error(`Unknown scene peers ${peers}`);
+  if (peers !== "off" && peers !== "on" && peers !== "long") throw new Error(`Unknown scene peers ${peers}`);
   const lang = params.get("lang") ?? "en";
   if (lang !== "en" && lang !== "ko") throw new Error(`Unknown scene lang ${lang}`);
   const guests = params.get("guests") ?? "off";
@@ -133,12 +133,12 @@ export function SidebarScene({ theme, width, scale, content, devices, front, rai
     // `mission-net`, `mission-net-parent`: a Conductor's safety net with the core's `Conductor에게 다시 맡기기`, before and after its parent got it first (mission-144 E3).
     const asked = { "mission-ask": "no-conductor", "mission-gate": "gate-nocond", "mission-close-refused": "close-refused", "mission-net": "net-hand-back", "mission-net-parent": "net-parent" }[state ?? ""];
     const rest = asked ? withMissionAsk(shown, "local", Date.now(), asked) : shown;
-    const told = withGuestWork(peers === "on" ? withPeerWork(rest, Date.now()) : rest, guests === "on");
+    const told = withGuestWork(peers === "on" ? withPeerWork(rest, Date.now()) : peers === "long" ? withLongPeerWork(rest, Date.now()) : rest, guests === "on");
     const desk: DeskSection | null = bots === "on"
       ? ({ bots: SCENE_TILES.slice(0, 4).map((tile) => tile.bot), settings: { enabled: true }, lane: {} } as unknown as DeskSection)
       : null;
     // This computer's own window, the only one that lists another computer's rows.
-    useShellStore.setState({ rest: told, agents: scene.agents, desk, connection: "live", pairing: peers === "on" ? NOTHING_UNDER_WAY : null, ...(axis ? { focusedPaneId: "a1" } : {}) });
+    useShellStore.setState({ rest: told, agents: scene.agents, desk, connection: "live", pairing: peers === "off" ? null : NOTHING_UNDER_WAY, ...(axis ? { focusedPaneId: "a1" } : {}) });
   }, [scene, width, rail, axis, state, lens, activeLens, prOnly, sidebarSections, bots, logos, peers, lang, guests]);
 
   useLayoutEffect(() => {
@@ -215,6 +215,29 @@ function withPeerWork(rest: SnapshotRest, now: number): SnapshotRest {
       ],
     },
   } as SnapshotRest;
+}
+
+/**
+ * With `peers=long`, a Mac-mini that counts 73 to read and tells 64 of its lines and two agent rows, the lines oldest first
+ * as a build before the told order sends them: once automations, whose runs say how they ended, and its bot's replies.
+ */
+function withLongPeerWork(rest: SnapshotRest, now: number): SnapshotRest {
+  const mini = "m".repeat(64);
+  const device = "mac-mini";
+  const at = (minutes: number) => now - minutes * 60_000;
+  const rows = [
+    { id: "w1:p1", group: "done", title: "로그인 오류 재현", agent_kind: "codex", place: "web-app · main", mark: "unread", status_code: "done", changed_at_unix_ms: at(4), request_since_unix_ms: at(4), standing: "02|a" },
+    { id: "w1:p2", group: "done", title: "배포 스크립트 정리", agent_kind: "claude", place: "infra · main", mark: "unread", status_code: "done", changed_at_unix_ms: at(11), request_since_unix_ms: at(11), standing: "02|b" },
+  ];
+  const run = (minutes: number, seconds: number) => ({ state: "succeeded" as const, attempt: 1, started_at_unix_ms: at(minutes) - seconds * 1000, ended_at_unix_ms: at(minutes) });
+  const lines = [
+    { kind: "automation", id: "photos:1", title: "사진 옮기기", detail: "사진 1,204장을 모두 옮겼어요.", run: run(7, 4), changed_at_unix_ms: at(7) },
+    ...Array.from({ length: 62 }, (_, index) => ({ kind: "bot", id: `desk:${20 + index}`, title: `#${20 + index} 댓글에 답할 말 고르기`, place: "Hide", mark: "done", reply: { summary: `${index + 1}번째 답을 골랐어요.`, preview: { kind: "text" as const, text: "" } }, changed_at_unix_ms: at(2 * (62 - index)) })),
+    { kind: "automation", id: "notes:1", title: "회의록 정리", detail: "회의록 세 개를 한 장으로 줄였어요.", run: run(1, 4), changed_at_unix_ms: at(1) },
+  ];
+  const peers = [{ key: mini, device_id: device, name: "Mac-mini", opens: "active", opened_by: "active", connected: true, path: "direct" }];
+  const work = { device_id: device, key: mini, needs_you: 0, done: rows.length, rows, lines_done: 71, done_lines: lines };
+  return { ...rest, navigator: { ...rest.navigator!, peers, peer_work: [work] } } as SnapshotRest;
 }
 
 /**

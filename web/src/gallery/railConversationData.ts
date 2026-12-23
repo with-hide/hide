@@ -37,7 +37,7 @@ export function railConversation(now: number, minutes = 8): Conversation {
     updates,
     parts: {
       h1: { kind: "spawn", name: "login-review", intent: "login-review", agent_id: "agent-412" },
-      h2: { kind: "letter", to: "login-review", body: "auth.ts 만료 계산 고친 거 리뷰해 줘. 테스트는 통과했어요.", letter_kind: "request" },
+      h2: { kind: "letter", to: "login-review", body: "auth.ts 만료 계산 고친 거 리뷰해 줘. 테스트는 통과했어요.", letter_kind: "request", reply_to: null },
     },
     sessions: {
       "agent-412": { pane_id: "p-review", machine: "gallery-mac", name: "login-review" },

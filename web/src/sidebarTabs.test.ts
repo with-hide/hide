@@ -11,8 +11,8 @@ const row = (id: string, depth = 0): BoardRow => ({ agent: agent(id), depth });
 
 describe("Projects sidebar tab groups", () => {
   it("draws a guide for every tab in both unnamed and named collections, and a tab line only for a tab holding no agent", () => {
-    const tabs = [tab("t1", ["a"]), tab("t2", ["b", "child"]), tab("t3", ["shell"]), { ...tab("t4", ["c"]), sidebar: { number: 4, manual_name: "Review", named_by_operator: true } }];
-    const base = { ...checkout(tabs), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["t1", "t2"] }, { id: "review", name: "Review", tabs: ["t3", "t4"] }] } };
+    const tabs = [tab("t1", ["a"]), tab("t2", ["b", "child"]), tab("t3", ["shell"]), { ...tab("t4", ["c"]), sidebar: { number: 4, manual_name: "Review", named_by_operator: true, focused_pane_id: "", program: null } }];
+    const base = { ...checkout(tabs), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["t1", "t2"] }, { id: "review", name: "Review", tabs: ["t3", "t4"] }], start_receipts: [] } };
     const agents = [agent("a"), agent("b"), agent("child"), agent("c")];
     const groups = sidebarNamedGroups(base, sidebarTabGroups(base, "local", [row("a"), row("b"), row("child", 1), row("c")], agents));
     expect(groups.flatMap((group) => group.segments.map((segment) => [segment.tab?.id, segment.count, segment.glyph, segment.line]))).toEqual([["t1", 1, true, false], ["t2", 2, true, false], ["t3", 0, true, true], ["t4", 1, true, false]]);
@@ -37,7 +37,7 @@ describe("Projects sidebar tab groups", () => {
     // A second tab, a draft, the operator's name or the operator's own group gives the line something to tell apart.
     expect(lines([shell, tab("t2", ["a"])], [{ id: null, name: null, tabs: ["t1", "t2"] }])).toEqual(["t1"]);
     expect(lines([shell], [{ id: null, name: null, tabs: ["t1", "draft"] }], ["draft"])).toEqual(["t1"]);
-    expect(lines([{ ...shell, sidebar: { manual_name: "서버 로그", number: 1, named_by_operator: true } }], [{ id: null, name: null, tabs: ["t1"] }])).toEqual(["t1"]);
+    expect(lines([{ ...shell, sidebar: { manual_name: "서버 로그", number: 1, named_by_operator: true, focused_pane_id: "", program: null } }], [{ id: null, name: null, tabs: ["t1"] }])).toEqual(["t1"]);
     expect(lines([shell], [{ id: null, name: null, tabs: [] }, { id: "work", name: "작업", tabs: ["t1"] }])).toEqual(["t1"]);
   });
 
@@ -61,14 +61,14 @@ describe("Projects sidebar tab groups", () => {
     expect(at(unnamed, ["a", "b"])).toMatchObject({ glyph: true, line: false });
     expect(at(unnamed, ["a"])).toMatchObject({ count: 1, glyph: true, line: false });
     expect(at(unnamed, ["a", "b"])).toMatchObject({ count: 2, glyph: true, line: false });
-    const named = { ...unnamed, sidebar: { manual_name: "긴 한국어 탭 이름", number: 1, named_by_operator: true } };
+    const named = { ...unnamed, sidebar: { manual_name: "긴 한국어 탭 이름", number: 1, named_by_operator: true, focused_pane_id: "", program: null } };
     expect(at(named, ["a", "b"])).toMatchObject({ glyph: true, line: false });
     expect(at(named, ["a"])).toMatchObject({ count: 1, glyph: true, line: false, tab: { sidebar: { manual_name: "긴 한국어 탭 이름" } } });
     expect(at(named, ["a", "b"])).toMatchObject({ count: 2, glyph: true });
   });
 
   it("keeps the segment of a tab the operator named when its last agent is gone, and drops an unnamed, spawn-named or delegated one", () => {
-    const named = (id: string, { delegated = false, byOperator = true } = {}): Tab => ({ ...tab(id, [`${id}-shell`]), sidebar: { manual_name: `name ${id}`, number: 1, named_by_operator: byOperator }, delegated });
+    const named = (id: string, { delegated = false, byOperator = true } = {}): Tab => ({ ...tab(id, [`${id}-shell`]), sidebar: { manual_name: `name ${id}`, number: 1, named_by_operator: byOperator, focused_pane_id: "", program: null }, delegated });
     const tabs = [tab("t1", ["a"]), named("t2"), tab("t3", ["t3-shell"]), named("t4", { delegated: true }), named("t5", { byOperator: false })];
     const groups = sidebarTabGroups(checkout(tabs), "local", [row("a")], [agent("a")]);
     expect(groups.map((group) => [group.tab?.id, group.rows.length, group.count, group.glyph])).toEqual([["t1", 1, 1, true], ["t2", 0, 0, true]]);
@@ -78,12 +78,12 @@ describe("Projects sidebar tab groups", () => {
     const tabs = [tab("t1", ["a"]), { ...tab("t2", ["run"]), automation: true }];
     const segments = sidebarTabGroups(checkout(tabs), "local", [row("a"), row("run")], [agent("a"), agent("run")]);
     expect(segments.map((group) => group.tab?.id)).toEqual(["t1"]);
-    const listed = { ...checkout(tabs), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["t1", "t2"] }] } } as Checkout;
+    const listed = { ...checkout(tabs), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["t1", "t2"] }], start_receipts: [] } } as Checkout;
     expect(sidebarNamedGroups(listed, segments)[0]!.segments.map((group) => group.tab?.id)).toEqual(["t1"]);
   });
 
   it("leaves partial legacy snapshots readable without fabricating a tab name", () => {
-    const legacy = { ...tab("t1", ["a", "b"]), sidebar: undefined };
+    const legacy = { ...tab("t1", ["a", "b"]), sidebar: undefined as never };
     expect(sidebarTabGroups(checkout([legacy]), "local", [row("a"), row("b")], [agent("a"), agent("b")])[0]).toMatchObject({ glyph: false });
     expect(sidebarTabGroups(checkout([tab("t1", [])]), "local", [row("unplaced")], [agent("unplaced")])[0]).toMatchObject({ tab: null, glyph: false });
   });
@@ -95,7 +95,7 @@ describe("Projects sidebar tab groups", () => {
     const asleep = (id: string) => legacyAgentRow({ id, pane_id: id, identity_label: id, agent_kind: "claude", mark: "asleep", status_code: "sleeping", sleep: { since_unix_ms: 1 } as never });
     const tabs = [tab("t5", ["a"]), tab("t9", ["b"]), tab("t16", ["c"]), tab("t1", ["d"])];
     const groups = { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["t1"] }, { id: "bot", name: "Hide", role: "desk", bot: "hide", tabs: ["t5", "t9", "t16"], threads: [{ thread: 5, tab_id: "t5" }, { thread: 9, tab_id: "t9" }, { thread: 16, tab_id: "t16" }] }] };
-    const value = { ...checkout(tabs), agent_groups: groups } as Checkout;
+    const value = { ...checkout(tabs), agent_groups: groups } as unknown as Checkout;
     const drawn = (rows: BoardRow[], agents: ReturnType<typeof agent>[], closed: ReadonlySet<string>) => {
       const collections = sidebarNamedGroups(value, sidebarTabGroups(value, "local", rows, agents));
       return collections.map((collection) => drawnCollection(value, "local", collection, closed));

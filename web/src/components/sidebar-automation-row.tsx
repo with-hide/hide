@@ -15,10 +15,9 @@ import { Keycap } from "./ui/keycap";
 import { machineName } from "../screenMachine";
 import type { SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
-import { DeviceChip } from "./device-chip";
 import { Elapsed } from "./elapsed";
 import { FoldLane } from "./sidebar-agent-row";
-import { SessionRowBody } from "./session-row";
+import { RowDevice, SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
@@ -121,7 +120,7 @@ export function SidebarAutomationRow({ ask, inset, actions, motionKey, number = 
           <FoldLane />
         </>}
         detail={<span aria-hidden="true" className="pointer-events-none flex min-w-0 flex-1"><AutomationAskLine ask={ask} /></span>}
-        foot={device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
+        foot={device ? <RowDevice label={device} /> : null}
       >
         <AutomationAskChoices ask={ask} actions={actions} className="relative z-10 mt-xs" />
       </SessionRowBody>
@@ -175,7 +174,7 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, m
         detail={look.run?.answer?.trim() ? <span aria-hidden="true" className="pointer-events-none flex min-w-0 flex-1"><AutomationLookAnswer look={look} /></span> : null}
         foot={<>
           <span aria-hidden="true" className="pointer-events-none flex min-w-0 shrink"><LookLine run={look.run} once={once} quiet={rest} /></span>
-          {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
+          {device ? <RowDevice label={device} /> : null}
         </>}
       />
       {number !== null ? <Keycap number={number} /> : null}

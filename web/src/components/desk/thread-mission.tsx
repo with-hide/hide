@@ -9,7 +9,7 @@ import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
 import { PR_LOOK } from "../../prMark";
 import { machineName } from "../../screenMachine";
-import type { DeskItem, LinkedView, Mission, MissionNode, MissionNodePr } from "../../snapshot";
+import type { DeskItem, LinkedView, Mission, MissionNode, BriefPull } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { answerLineSent, pendingAnswer, threadMissions, threadMissionView, type ThreadMissionView } from "../../threadMission";
 import { useUiStore } from "../../ui";
@@ -103,7 +103,7 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
     />
   ) : null;
   // A pull request opens in its own repository's project, by the address the core carries for it: two repositories' #12 are two cards (PRD mission-multi-repo D-18, review S2).
-  const openPull = (one: Mission, node: MissionNode, pr: MissionNodePr) => {
+  const openPull = (one: Mission, node: MissionNode, pr: BriefPull) => {
     const card = missionPullCard(one, node, pr);
     if (card && "url" in card) actions.openSessionPullRequest(card.url, "here");
     else if (card) actions.openPrCard(card.number.workspace_id, card.number.number);
@@ -245,7 +245,7 @@ function DecisionPart({ mission, view, device, onSend, onView }: { mission: Miss
 }
 
 /** ② The mission's end: its mark, `미션 완료 · 13/13`, what it left waiting, and its report and pull requests. */
-export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission: Mission; ended: NonNullable<ThreadMissionView["ended"]>; onReport: () => void; onPull: (node: MissionNode, pr: MissionNodePr) => void }) {
+export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission: Mission; ended: NonNullable<ThreadMissionView["ended"]>; onReport: () => void; onPull: (node: MissionNode, pr: BriefPull) => void }) {
   const { t } = useInterfaceTranslation();
   if (ended.status === "merge_wait") return <MissionMergeCard mission={mission} onOpen={onReport} onPull={onPull} />;
   const pulls = missionPulls(mission);

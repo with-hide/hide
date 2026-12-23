@@ -254,3 +254,74 @@ it("draws another computer's row and line whose told shapes this build does not 
     vi.restoreAllMocks();
   }
 });
+
+// Past the 64 it tells, another computer's list says how many more there are as this computer's own long lists do, and opens
+// that computer's screen for them; a list that holds them all says nothing.
+it("says how many more another computer has and opens its screen for them", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const saved = useShellStore.getState();
+  const key = "ab".repeat(32);
+  const row = (id: string, group: string) => ({ id, group, title: id, agent_kind: "claude", mark: "turn", status_code: "question" });
+  const root = createRoot(document.body.appendChild(document.createElement("ul")));
+  const actions = createActions(() => true);
+  const focus = vi.spyOn(actions, "focusDevice").mockImplementation(() => {});
+  try {
+    await act(async () => {
+      useShellStore.setState({
+        connection: "live",
+        pairing: NOTHING_UNDER_WAY,
+        rest: { navigator: {
+          devices: [{ id: "mini", kind: "remote", label: "Mac mini", state: "ready", peer_key: key, agent_scope: { raised: [] } }],
+          peers: [{ key, device_id: "mini", name: "Mac mini", connected: true, opens: "active" }],
+          peer_work: [{ device_id: "mini", key, needs_you: 1, done: 3, lines_done: 7, rows: [row("w1:p1", "needs_you"), row("w1:p2", "done")] }],
+        } },
+      } as never);
+      root.render(<TooltipProvider><PeerWorkRows group="needs_you" list="tasks" actions={actions} /><PeerWorkRows group="done" list="tasks" actions={actions} /></TooltipProvider>);
+    });
+    const more = document.querySelectorAll<HTMLButtonElement>("[data-peer-more]");
+    expect(more).toHaveLength(1);
+    expect(more[0]!.textContent).toBe("More 9Mac mini");
+    expect(more[0]!.hasAttribute("aria-expanded"), "it folds nothing here").toBe(false);
+    await act(async () => more[0]!.click());
+    expect(focus.mock.calls).toEqual([["mini"]]);
+  } finally {
+    await act(async () => root.unmount());
+    useShellStore.setState(saved, true);
+  }
+});
+
+// 1.5.2's check: a question told in its notice's words read otherwise here (`빌드 · 빌드: 하던 일이 중간에 멈췄어요`) than on its own computer's
+// row. What it asks is worded by this computer's own rule over what it told, and a line of an older build keeps its notice's words.
+it("words another computer's question as that computer's own row does", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const saved = useShellStore.getState();
+  const key = "ab".repeat(32);
+  const lines = [
+    { kind: "bot", id: "desk:5:2", title: "Add a line", detail: "Build · The work stopped partway. Should the bot go on?", ask: { bot: "Build", ask: { kind: "bot", line: "The work stopped partway. Should the bot go on?" }, lost: { at_unix_ms: 1 } } },
+    { kind: "bot", id: "desk:6:2", title: "Close it", detail: "Hide", ask: { bot: "Hide", ask: { kind: "approval", card: "command" }, device_bot: { id: "b", device_id: "d", name: "Build", device: "Studio" } } },
+    { kind: "bot", id: "desk:7:2", title: "Older", detail: "Build · Which day?" },
+  ];
+  const root = createRoot(document.body.appendChild(document.createElement("ul")));
+  try {
+    await act(async () => {
+      useShellStore.setState({
+        connection: "live",
+        pairing: NOTHING_UNDER_WAY,
+        rest: { navigator: {
+          devices: [{ id: "mini", kind: "remote", label: "Mac mini", state: "ready", peer_key: key, agent_scope: { raised: [] } }],
+          peers: [{ key, device_id: "mini", name: "Mac mini", connected: true, opens: "active" }],
+          peer_work: [{ device_id: "mini", key, needs_you: 0, done: 0, lines_needs_you: 3, lines }],
+          notices: { items: lines.map(({ kind, id }) => ({ kind: "peer_own_line", place: { kind: "peer_line", device: "mini", line: kind, id }, group: "needs_you", alerts: { dot: false, count: true, push: true } })), tiles: [] },
+        } },
+      } as never);
+      root.render(<TooltipProvider><PeerWorkRows group="needs_you" list="sidebar" actions={createActions(() => true)} /></TooltipProvider>);
+    });
+    const drawn = (id: string) => ["[data-peer-reason]", "[data-peer-place]"].map((part) => document.querySelector(`[data-peer-line="mini:bot:${id}"] ${part}`)?.textContent ?? null);
+    expect(drawn("desk:5:2")).toEqual(["Its work stopped · have it go on?", "Build"]);
+    expect(drawn("desk:6:2")).toEqual(["Allow the work on Studio", "Build · Studio"]);
+    expect(drawn("desk:7:2")).toEqual(["Build · Which day?", null]);
+  } finally {
+    await act(async () => root.unmount());
+    useShellStore.setState(saved, true);
+  }
+});

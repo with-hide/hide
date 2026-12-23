@@ -10,6 +10,7 @@
 //! default branch, the mission book) says whether it is still open, met or
 //! failed, and the same answer read twice ends it once.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod memory;
@@ -35,8 +36,11 @@ pub const MAX_WAIT_MINUTES: u32 = 30 * 24 * 60;
 const MINUTE_MS: u64 = 60_000;
 
 /// What a wait waits on (D-02).
-#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(rename = "MissionWaitTarget")]
 pub enum WaitTarget {
     /// A change request, until it merges (met) or closes without a merge.
     Pr(u32),
@@ -271,6 +275,18 @@ pub enum WaitOutcome {
     Expired,
 }
 
+/// How a wait failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionWaitOutcome")]
+pub enum WaitFailure {
+    ClosedUnmerged,
+    CiFailed,
+    MissionCancelled,
+    NodeDropped,
+    Expired,
+}
+
 /// The most failed check names one outcome keeps.
 const FAILED_CHECK_NAMES: usize = 8;
 
@@ -288,8 +304,24 @@ impl WaitOutcome {
         )
     }
 
-    /// The outcome's key, as the snapshot and a cell name it
-    /// (`contracts/snapshot-wire-enums.json`: `wait_outcome`).
+    /// How the wait failed, as a node's card words it; none for a met one.
+    pub(crate) fn failure(&self) -> Option<WaitFailure> {
+        match self {
+            Self::ClosedUnmerged => Some(WaitFailure::ClosedUnmerged),
+            Self::CiFailed { .. } => Some(WaitFailure::CiFailed),
+            Self::MissionCancelled => Some(WaitFailure::MissionCancelled),
+            Self::NodeDropped => Some(WaitFailure::NodeDropped),
+            Self::Expired => Some(WaitFailure::Expired),
+            Self::Merged
+            | Self::CiPassed
+            | Self::MissionDone
+            | Self::NodeDone
+            | Self::MemoryFree
+            | Self::RunSucceeded => None,
+        }
+    }
+
+    /// The outcome's key, as a cell names it.
     pub fn key(&self) -> &'static str {
         match self {
             Self::Merged => "merged",
@@ -442,7 +474,8 @@ pub(crate) fn judge_book(book: &MissionBook, target: &WaitTarget) -> Option<Wait
 
 /// A mission's progress as a wait on it shows it (D-16): finished nodes of
 /// all, a dropped one counted as finished, as `끝 2/7`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "MissionWaitProgress")]
 pub struct WaitProgress {
     pub done: u32,
     pub total: u32,
@@ -596,7 +629,8 @@ impl OwnedWait {
 /// The line under a sleeping agent's row: what it waits on and until when
 /// (D-15, B18). A pull request or CI target carries its code host's
 /// reference, so the row writes `#12` or `!12` as the host does.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "SleepWait")]
 pub struct WaitLine {
     pub target: WaitTarget,
     pub until_unix_ms: u64,

@@ -82,6 +82,7 @@ export function pickedAnchor(model: LineModel, from: number, to: number): ViewCo
   return linesAnchor(lines_, Math.min(...lines), Math.max(...lines), side);
 }
 
+/** Which side of a diff a comment stands on. The core keeps the word as this shell sent it, so any other reads as the new side. */
 function sideOf(anchor: ViewCommentAnchor): Side | undefined {
   if (anchor.kind !== "lines" || !anchor.side) return undefined;
   return anchor.side === "old" ? "old" : "new";

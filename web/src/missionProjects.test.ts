@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { emptyScope } from "../test/legacyAgentScope";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { projectRows } from "./projects";
-import type { Checkout, Mission, Workspace } from "./snapshot";
+import type { Checkout, Mission, Tab, Workspace } from "./snapshot";
 
 function checkout(id: string, ...panes: string[]): Checkout {
   return {
@@ -43,7 +43,7 @@ describe("mission worktrees in Projects", () => {
     const node = mission.nodes[0]!;
     node.pane_id = "replacement";
     node.criteria = (["review", "verify"] as const).map((kind, i) => ({
-      kind, key: kind, state: "open", checkers: [{ worker: { agent: "codex" }, state: "open", pane_id: i ? "verifier" : "reviewer" }],
+      kind, key: kind, state: "open", checkers: [{ worker: { agent: "codex", model: null, effort: null, effort_auto: false }, state: "open", pane_id: i ? "verifier" : "reviewer" }],
     }));
     expect(rows()).toEqual(["lead", "studio"]);
   });
@@ -127,12 +127,12 @@ describe("mission worktrees in Projects", () => {
     const { repo, rows } = sidebar();
     const branch = repo.checkouts[1]!;
     const tab = branch.tabs[0]!;
-    tab.sidebar = { manual_name: "Keep", number: 1, named_by_operator: true };
+    tab.sidebar = { manual_name: "Keep", number: 1, named_by_operator: true, focused_pane_id: "", program: null };
     expect(rows()).toContain("web");
-    delete tab.sidebar;
-    branch.agent_groups = { drafts: ["draft"], groups: [], selected: null };
+    delete (tab as Partial<Tab>).sidebar;
+    branch.agent_groups = { drafts: ["draft"], groups: [], selected: null, start_receipts: [] };
     expect(rows()).toContain("web");
-    delete branch.agent_groups;
+    branch.agent_groups = null;
     tab.panes.push({ ...tab.panes[0]!, id: "shell" });
     expect(rows()).toContain("web");
   });

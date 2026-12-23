@@ -25,6 +25,7 @@ import type { DispatchFn } from "./ws";
 import { botBox, EMPTY_BOX, threadBox, type DeskDraft } from "./deskBoxes";
 import { layOutConversation, watchResizes } from "./components/desk/thread-test-layout";
 import { configureVoice, receiveVoiceFrame, useVoiceStore } from "./voice/dictation";
+import { blankMission } from "./blankRows";
 
 // The window's thread calls, answered here as the core answers them (`threadCalls.answer`), each call kept.
 // The conversation's own page is read beside an open thread's, so it is answered apart (`talk`) and not among `made`.
@@ -1237,7 +1238,7 @@ describe("Hide Bot's room", () => {
   });
 
   /** A mission the store holds, running, with nothing asked. */
-  const missionOf = (id: string, extra: Partial<Mission> = {}): Mission => ({
+  const missionOf = (id: string, extra: Partial<Mission> = {}): Mission => ({ ...blankMission(),
     id, title: "결제 모듈 정리", workspace_id: "w-repo", project: "/work/repo-home", checkout_path: "/work/repo-home", device_id: "local", status: "running", scope: "pr", cap: 4, exempt: false, strength: null,
     conductor: { pane_id: "w1:p5", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null,
     decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra,

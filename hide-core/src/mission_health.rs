@@ -20,6 +20,7 @@ use crate::missions::{
 use crate::model::{
     CiEnd, GithubProjectSnapshot, MergeState, PullRequestBadge, PullRequestSnapshot, ReviewDecision,
 };
+use schemars::JsonSchema;
 
 /// A node's worker as its registration stands (`coordination::life`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1155,7 +1156,7 @@ pub(crate) struct SafetyNet {
 /// B15): its raise, or else a standing cell only its Conductor moves (a
 /// stopped worker, a failed outside node). The card's row words this typed
 /// fact in the operator's language.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum HeldReason {
     Raise(crate::missions::AttentionReason),
@@ -1163,8 +1164,9 @@ pub enum HeldReason {
 }
 
 /// A standing cell that is not a raise, as the card names it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "MissionHeldCellReason")]
 pub enum CellReason {
     /// The node stopped at its review round limit and waits on its
     /// Conductor's choice (`NodeState::round_hold`).

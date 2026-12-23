@@ -50,6 +50,15 @@ fn as_format_2(schema: &mut Schema) {
     }
 }
 
+/// The word a value of a wire enum is written as, for the kind of an error or
+/// of a log line that carries it: the enum's `serde` rename is the one list.
+pub(crate) fn word(value: impl serde::Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(Value::String(word)) => word,
+        other => panic!("a wire enum is written as a word: {other:?}"),
+    }
+}
+
 /// The parts of the snapshot whose screen types are generated: each type
 /// named here brings every type it reaches. The rest of `web/src/snapshot.ts`
 /// is still written by hand.
@@ -116,6 +125,43 @@ fn snapshot_parts(generator: &mut SchemaGenerator) {
     generator.subschema_for::<crate::model::FirstRunChoices>();
     generator.subschema_for::<crate::model::ScreenIntro>();
     generator.subschema_for::<crate::model::MachineProfilesSnapshot>();
+    // Missions, and the events and the brief of the one that is open.
+    generator.subschema_for::<crate::runtime::missions::MissionsSnapshot>();
+    generator.subschema_for::<crate::runtime::mission_events::MissionEventsSnapshot>();
+    generator.subschema_for::<crate::runtime::mission_brief::MissionBriefSnapshot>();
+    // Projects, checkouts, tabs and panes, and who works in them.
+    generator.subschema_for::<crate::model::WorkspaceSnapshot>();
+    generator.subschema_for::<crate::model::InactiveProjectGroupSnapshot>();
+    generator.subschema_for::<crate::agent_state::tally::scope::Scope>();
+    generator.subschema_for::<crate::agent_state::header::Header>();
+    generator.subschema_for::<crate::model::PaneLayoutSnapshot>();
+    generator.subschema_for::<crate::model::PaneFloorSnapshot>();
+    generator.subschema_for::<crate::model::PaneFocusRequestSnapshot>();
+    generator.subschema_for::<crate::model::TerminalPaneSnapshot>();
+    generator.subschema_for::<crate::model::InputRequestSnapshot>();
+    generator.subschema_for::<crate::model::AsyncOperationSnapshot>();
+    generator.subschema_for::<crate::model::InputQueueSnapshot>();
+    generator.subschema_for::<crate::model::RecentClosedSnapshot>();
+    generator.subschema_for::<crate::model::RecentCheckout>();
+    generator.subschema_for::<crate::model::RecentPlace>();
+    generator.subschema_for::<crate::model::WorkspaceRegistration>();
+    generator.subschema_for::<crate::model::SidebarLens>();
+    generator.subschema_for::<crate::model::SidebarSections>();
+    generator.subschema_for::<crate::model::SidebarProject>();
+    generator.subschema_for::<crate::model::StrayHandOffSnapshot>();
+    generator.subschema_for::<crate::model::DetailItem>();
+    generator.subschema_for::<crate::model::WorktreeRemovalSnapshot>();
+    // Suggestions, background AI and the Conductor's settings.
+    generator.subschema_for::<crate::model::SuggestionsSnapshot>();
+    generator.subschema_for::<crate::model::BackgroundAiSnapshot>();
+    generator.subschema_for::<crate::missions::ConductorSettings>();
+    generator.subschema_for::<crate::model::WslDistributionSnapshot>();
+    generator.subschema_for::<crate::model::AddedAgentSnapshot>();
+    // An agent's session read as a conversation, and the finds in it.
+    generator.subschema_for::<crate::model::ThreadCapability>();
+    generator.subschema_for::<crate::model::SessionThreadSnapshot>();
+    generator.subschema_for::<crate::model::SessionThreadHistorySnapshot>();
+    generator.subschema_for::<crate::model::SessionThreadFindSnapshot>();
 }
 
 /// The name two of `types` asked for: schemars calls the second `<name>2`.
@@ -192,6 +238,21 @@ fn without_null(property: &mut Value) {
             property.insert("allOf".into(), only);
         }
     }
+}
+
+/// Every word of the string type `name` of the contract, for a test that
+/// walks them.
+#[cfg(test)]
+pub(crate) fn words(name: &str) -> Vec<Value> {
+    fn read(schema: &Value) -> Vec<Value> {
+        match (&schema["enum"], &schema["const"], &schema["oneOf"]) {
+            (Value::Array(words), ..) => words.clone(),
+            (_, word @ Value::String(_), _) => vec![word.clone()],
+            (_, _, Value::Array(cases)) => cases.iter().flat_map(read).collect(),
+            _ => panic!("the contract has no words here: {schema}"),
+        }
+    }
+    read(&snapshot_types()["$defs"][name])
 }
 
 #[cfg(test)]

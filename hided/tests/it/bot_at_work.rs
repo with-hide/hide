@@ -131,6 +131,13 @@ impl App {
                 object(frame, &|one| one["id"] == AGENT && one["state"] == "ready").map(|_| ())
             })
             .await;
+        // An agent the machine itself has would come before the stand-in.
+        window
+            .send(
+                "desk_select",
+                json!({"agent": AGENT, "model": null, "effort": null}),
+            )
+            .await;
         Daemon {
             port,
             pid,

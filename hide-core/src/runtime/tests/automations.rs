@@ -1422,7 +1422,7 @@ fn an_opened_conversation_typed_into_sleeps_and_closes_once_the_screen_looks_awa
     harness.show(&opened, |row| {
         answered(row);
         row.sleep = Some(crate::model::AgentSleepSnapshot {
-            state: "sleeping".into(),
+            state: crate::model::SleepState::Sleeping,
             reason: None,
             since_unix_ms: 0,
             progress: None,

@@ -84,10 +84,10 @@ type Story = ReturnType<typeof story>;
 /** The mission the thread conducts, as the window holds it while it asks: its decision, the recommended first choice. */
 function mission(title: string, decision: string, options: string[], started: number): Mission {
   return {
-    id: MISSION_ID, title, workspace_id: "scene", project: "shop", checkout_path: "", device_id: "local", status: "running", scope: "pr", cap: STEPS, exempt: false, strength: null,
+    id: MISSION_ID, title, workspace_id: "scene", project: "shop", checkout_path: "", device_id: "local", status: "running", scope: "pr", cap: STEPS, repos: [], exempt: false, strength: null,
     conductor: { pane_id: `hide:thread:${THREAD}`, name: `#${THREAD}`, agent_kind: "claude", session: null, present: true, takes_answers: true, thread: { thread: THREAD } },
     nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null,
-    decision, question: { key: 1, why: null, options, recommend: 1, node: null, asked_at_unix_ms: started + 3 * MINUTE }, answer: null, answer_failed: null,
+    decision, question: { key: 1, why: null, options, recommend: 1, node: null, asked_at_unix_ms: started + 3 * MINUTE }, answer: null, answer_failed: null, end_asked: false, conductor_letters: null, safety_net: null, skipped_alone: [], delay_until_unix_ms: null,
     delay: null, report: null, asks: [{ kind: "decision", since_unix_ms: started + 3 * MINUTE }],
     created_at_unix_ms: started, started_at_unix_ms: started, closed_at_unix_ms: null, running: 1, stale: false, github_stale: false, github_read_at_unix_ms: null,
   };

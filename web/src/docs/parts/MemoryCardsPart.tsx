@@ -35,7 +35,7 @@ function fixture() {
       ...rest.status!,
       background_ai: {
         enabled: true, provider: "claude", chosen: true, unavailable_reason: null,
-        providers: [{ id: "claude", label: "Claude Code", agent: "claude-code", state: "ready", headline: "Ready", message: null, installed: true, selectable: true, retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: true, models_unavailable_reason: null }],
+        providers: [{ id: "claude", label: "Claude Code", agent: "claude-code", state: "ready", headline: "Ready", message: null, installed: true, selectable: true, retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: true, models_unavailable_reason: null, device_id: null, login_checked: true, weekly: null, past_limit: false }], profile: null, profile_missing: false, device: null, model: "", agent_summary: false, fallback: [], refusal: null, usage_limit: null,
       },
     },
   };

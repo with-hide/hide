@@ -3,6 +3,7 @@
 //! (D-12): a replay of a month of local records is what moves them, and
 //! nothing outside this file restates one.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MINUTE_MS: u64 = 60_000;
@@ -49,8 +50,9 @@ pub(crate) const FULL_WEIGHT_MS: u64 = 7 * DAY_MS;
 pub(crate) const DECAY_HALF_LIFE_MS: u64 = 30 * DAY_MS;
 
 /// How many suggestions the operator wants (D-09, D-10).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SuggestionQuantity")]
 pub enum Quantity {
     Few,
     #[default]

@@ -5,18 +5,19 @@
 //! worktree (the link worker's summaries) and the catalog's Git facts. It is
 //! rebuilt only with the scope cache's compared input, never stored, and the
 //! shell only draws it. Sessions are the scope's own `buckets`.
-use crate::agent_state::work::board::Board;
+use crate::agent_state::work::board::{Board, PrGroupId};
 use crate::links::LinkSummariesSnapshot;
 use crate::model::{
     PrState, PullRequestBadge, PullRequestChecks, SidebarAgentSnapshot, WorkspaceSnapshot,
 };
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The most worktree marks one project publishes; the counts stay exact.
 pub const DOT_LIMIT: usize = 96;
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct ProjectStatus {
     /// Whether this is a project's status; a checkout's or a device's scope
     /// carries none and leaves it off the wire.
@@ -41,7 +42,8 @@ pub const STRAY_LIMIT: usize = 64;
 /// is left: changes not committed, commits not pushed, or a pull request
 /// whose CI failed (PRD project-panel-results D-05). A pull request a
 /// reviewer only asked changes of is not one.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ProjectStray")]
 pub struct Stray {
     pub checkout_id: String,
     pub branch: Option<String>,
@@ -105,7 +107,8 @@ pub(crate) struct RecordedRun {
 
 /// The open pull requests the PRs list holds, by where each stands (B29).
 /// A draft counts in `open` and in no bar.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ProjectPrCounts")]
 pub struct PrCounts {
     pub open: usize,
     pub mergeable: usize,
@@ -117,7 +120,8 @@ pub struct PrCounts {
 }
 
 /// The project's Git checkouts (B30).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ProjectGitCounts")]
 pub struct GitCounts {
     pub worktrees: usize,
     /// Commits the primary checkout's upstream has that it does not; absent
@@ -133,11 +137,22 @@ pub struct GitCounts {
     pub dots: Vec<Dot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// How a Git checkout stands, by the first that holds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckoutMark {
+    Changed,
+    Unpushed,
+    Removable,
+    Clean,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ProjectGitDot")]
 pub struct Dot {
     pub checkout_id: String,
     /// `changed`, `unpushed`, `removable` or `clean`.
-    pub state: &'static str,
+    pub state: CheckoutMark,
 }
 
 /// For each local worktree with something left, the last session its
@@ -324,7 +339,11 @@ pub(crate) fn stray(
 
 fn pr_counts(project: &WorkspaceSnapshot, board: &Board) -> PrCounts {
     let mut counts = PrCounts::default();
-    for row in board.rows.iter().filter(|row| row.group != "merged") {
+    for row in board
+        .rows
+        .iter()
+        .filter(|row| row.group != PrGroupId::Merged)
+    {
         let Some(pr) = project
             .pull_requests
             .iter()
@@ -350,7 +369,7 @@ fn pr_counts(project: &WorkspaceSnapshot, board: &Board) -> PrCounts {
 pub(super) fn checkout_mark(
     project: &WorkspaceSnapshot,
     checkout: &crate::model::CheckoutSnapshot,
-) -> Option<&'static str> {
+) -> Option<CheckoutMark> {
     if !project.is_git {
         return None;
     }
@@ -363,13 +382,13 @@ pub(super) fn checkout_mark(
             && checkout.pull_request.is_none()
             && !checkout.landed);
     Some(if worktree.dirty {
-        "changed"
+        CheckoutMark::Changed
     } else if unpushed {
-        "unpushed"
+        CheckoutMark::Unpushed
     } else if checkout.landed && !checkout.is_primary && !worktree.is_main {
-        "removable"
+        CheckoutMark::Removable
     } else {
-        "clean"
+        CheckoutMark::Clean
     })
 }
 
@@ -385,21 +404,21 @@ fn git_counts(project: &WorkspaceSnapshot) -> GitCounts {
             counts.behind = checkout.worktree.as_ref().and_then(|w| w.behind_upstream);
         }
         match state {
-            "changed" => counts.changed += 1,
-            "unpushed" => counts.unpushed += 1,
-            "removable" => counts.removable += 1,
-            _ => {}
+            CheckoutMark::Changed => counts.changed += 1,
+            CheckoutMark::Unpushed => counts.unpushed += 1,
+            CheckoutMark::Removable => counts.removable += 1,
+            CheckoutMark::Clean => {}
         }
         dots.push(Dot {
             checkout_id: checkout.id.clone(),
             state,
         });
     }
-    let rank = |state: &str| match state {
-        "changed" => 0,
-        "unpushed" => 1,
-        "removable" => 2,
-        _ => 3,
+    let rank = |state: CheckoutMark| match state {
+        CheckoutMark::Changed => 0,
+        CheckoutMark::Unpushed => 1,
+        CheckoutMark::Removable => 2,
+        CheckoutMark::Clean => 3,
     };
     dots.sort_by_key(|dot| rank(dot.state));
     dots.truncate(DOT_LIMIT);

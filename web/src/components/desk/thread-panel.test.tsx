@@ -52,7 +52,7 @@ const said = (text: string) => ({ sessionUpdate: "agent_message_chunk", content:
 
 function section(extra: Partial<SessionThreadSection> = {}): SessionThreadSection {
   return { generation: 4, state: "ready", pane_id: "w1:p2", machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", input: null, queue: null, choice: {},
-    tail: { record: "r1", start: 0, updates: [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "다크도 찍어줘" } }, said("라이트는 끝났어요")], parts: {}, sessions: {} }, ...extra };
+    tail: { record: "r1", start: 0, updates: [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "다크도 찍어줘" } }, said("라이트는 끝났어요")], parts: {}, sessions: {} }, newer: "loading", leftover: null, ...extra };
 }
 
 // Display snapshots and request completions are separate wire messages.
@@ -359,7 +359,7 @@ describe("a sleeping session", () => {
 
   it("dims its conversation, keeps it readable, and offers Wake agent in its middle in place of the box", async () => {
     const { container, actions } = await mount(job, null, { answer: true });
-    await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] }, agents: [asleepRow({ state: "sleeping", since_unix_ms: 0, progress: "다크 캡처 중" })] }));
+    await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] }, agents: [asleepRow({ state: "sleeping", since_unix_ms: 0, progress: "다크 캡처 중", reason: null })] }));
     expect(container.textContent).toContain("라이트는 끝났어요");
     expect(dimmed(container).className).toContain("opacity-(--opacity-dimmed)");
     expect(dimmed(container).hasAttribute("inert")).toBe(false);
@@ -376,7 +376,7 @@ describe("a sleeping session", () => {
   });
 
   it("brings the box back once the agent is awake, and the press that opened it gives the box the keyboard then", async () => {
-    useShellStore.setState({ sessionThread: section(), agents: [asleepRow({ state: "waking", since_unix_ms: 0 })] });
+    useShellStore.setState({ sessionThread: section(), agents: [asleepRow({ state: "waking", since_unix_ms: 0, reason: null, progress: null })] });
     const { container, answered } = await mount(job, null, { answer: true });
     expect(container.querySelector("[data-pane-sleep]")?.getAttribute("data-pane-sleep")).toBe("waking");
     expect(container.querySelector("textarea")).toBeNull();
@@ -390,7 +390,7 @@ describe("a sleeping session", () => {
 
   it("offers Retry and a new session after a failed wake, each dispatched for its pane", async () => {
     const { container, actions } = await mount();
-    await act(async () => useShellStore.setState({ sessionThread: section(), agents: [asleepRow({ state: "failed", since_unix_ms: 0, reason: "The conversation file is gone" })] }));
+    await act(async () => useShellStore.setState({ sessionThread: section(), agents: [asleepRow({ state: "failed", since_unix_ms: 0, reason: "The conversation file is gone", progress: null })] }));
     expect(container.querySelector('[role="alert"]')?.textContent).toBe("The conversation file is gone");
     await act(async () => container.querySelector<HTMLButtonElement>("[data-agent-wake-retry]")!.click());
     await act(async () => container.querySelector<HTMLButtonElement>("[data-agent-wake-fresh]")!.click());
@@ -1064,7 +1064,7 @@ it("draws an image the session showed as its tile's picture, made from the file'
   const { container } = await mount();
   useShellStore.setState({ agents: [workingRow()] });
   const shown = { sessionUpdate: "tool_call", toolCallId: "f", kind: "execute", title: "hide file open /repo/shots/dark.png", status: "completed" };
-  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [shown], parts: { f: { kind: "view", view: "file", target: "/repo/shots/dark.png" } }, sessions: {} } }) }));
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [shown], parts: { f: { kind: "view", view: "file", target: "/repo/shots/dark.png", view_id: null } }, sessions: {} } }) }));
   const answer = async (read: Record<string, unknown>, bytes: number[], total: number) => {
     const header = new TextEncoder().encode(JSON.stringify({ type: "file_bytes", request_id: read.request_id, path: "/repo/shots/dark.png", offset: 0, total, eof: true }));
     const frame = new Uint8Array(4 + header.length + bytes.length);
@@ -1232,9 +1232,9 @@ it("draws a turn's mission once per target with its newest state, its title once
     ],
     parts: {
       m1: { kind: "mission", mission: "mission-3" },
-      l1: { kind: "letter", to: "agent-7", body: "첫 편지" },
+      l1: { kind: "letter", to: "agent-7", body: "첫 편지", letter_kind: null, reply_to: null },
       m2: { kind: "mission", mission: "mission-3" },
-      l2: { kind: "letter", to: "agent-7", body: "둘째 편지" },
+      l2: { kind: "letter", to: "agent-7", body: "둘째 편지", letter_kind: null, reply_to: null },
       m3: { kind: "mission", mission: "mission-3" },
       m4: { kind: "mission", mission: "mission-3" },
     },

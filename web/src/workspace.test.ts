@@ -5,10 +5,10 @@ import { RAIL_ITEMS } from "./laneTools";
 import { agentEntries, columnLanding, laneFrame, laneLanding, laneViewOf, DRAWN_PAGES_LIMIT, NO_CALLS_SEEN, NO_DRAWN_PAGES, pageLaneWidth, pairLanding, readDrawnPage, readCalls, TOOLS, TOOL_SCOPES, type DrawnPages, type LaneColumn, type LaneInput, type LaneSizes } from "./workspace";
 
 const strip: StripTab[] = [
-  { id: "engine:1", kind: "engine", source_id: "t1", label: "1", preview: false },
-  { id: "file:a", kind: "file", source_id: "f-a", label: "a.md", preview: true },
-  { id: "engine:2", kind: "engine", source_id: "t2", label: "2", preview: false },
-  { id: "diff:b", kind: "diff", source_id: "d-b", label: "b.rs (working diff)", preview: false },
+  { id: "engine:1", kind: "engine", source_id: "t1", label: "1", preview: false, agent_identity: null },
+  { id: "file:a", kind: "file", source_id: "f-a", label: "a.md", preview: true, agent_identity: null },
+  { id: "engine:2", kind: "engine", source_id: "t2", label: "2", preview: false, agent_identity: null },
+  { id: "diff:b", kind: "diff", source_id: "d-b", label: "b.rs (working diff)", preview: false, agent_identity: null },
 ];
 
 const checkout = { id: "c1", strip, tabs: [], active_tab_id: "t1" } as unknown as Checkout;

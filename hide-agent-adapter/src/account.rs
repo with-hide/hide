@@ -14,6 +14,7 @@
 //! system), and checking that a folder exists, whom it belongs to, or making
 //! it, is the node's at registration.
 
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -38,7 +39,9 @@ const MAX_NAME_BYTES: usize = 64;
 
 /// A profile's stable id: what a start, an agent's record and a project's
 /// choice name it by, kept when the profile is renamed.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(transparent)]
 pub struct ProfileId(pub String);
 
@@ -113,7 +116,9 @@ pub struct LaunchTarget {
 
 /// An account's identity: the value set into the agent's account variable,
 /// as set, or none for the default. Two profiles with one key are one account.
-#[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountKey {
     #[default]

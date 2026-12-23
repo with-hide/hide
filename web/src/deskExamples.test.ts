@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { examplePost, exampleProject } from "./deskExamples";
 import type { Checkout, SnapshotRest } from "./snapshot";
+import { blankCheckout, blankPane } from "./blankRows";
 
 // Expected answers are the operator's decision of 2026-12-09 (Hide Bot thread 60, Q1 B): a room's examples name a
 // project once Hide lists one, as a chip the operator sees in the post: the bot's start folder, else the project of the
 // place the operator was in last, else the first project; with none, the examples that need no project.
 
-const checkout = (id: string, path: string, pane: string): Checkout => ({
+const checkout = (id: string, path: string, pane: string): Checkout => ({ ...blankCheckout(),
   id, workspace_id: `w-${id}`, path, label: id, branch: null, purpose: null, is_worktree: false, is_primary: true, exists: true, has_panes: true, pull_request: null, agent_scope: undefined as never, next_tab_label: "Tab 2",
-  tabs: [{ id: `t-${id}`, workspace_id: `w-${id}`, checkout_id: id, label: "Tab 1", empty: false, delegated: false, panes: [{ id: pane, device_id: "local", device_pane_id: pane, cwd: path, engine_label: null, terminal_title: null, identity_label: null, status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false }] }], active_tab_id: `t-${id}`, strip: [],
+  tabs: [{ id: `t-${id}`, workspace_id: `w-${id}`, checkout_id: id, label: "Tab 1", empty: false, delegated: false, panes: [{ ...blankPane(), id: pane, device_id: "local", device_pane_id: pane, cwd: path, engine_label: null, terminal_title: null, identity_label: null, status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false }], sidebar: { focused_pane_id: "", manual_name: null, number: 0, named_by_operator: false, program: null }, agent: null }], active_tab_id: `t-${id}`, strip: [],
 });
 const workspace = (one: Checkout, label: string) => ({ id: one.workspace_id, label, device_id: "local", path: one.path, registered: true, temporary: false, pinned: false, inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: undefined as never, checkouts: [one] });
 const rest = (recent: string[] = []) => ({

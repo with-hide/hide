@@ -10,7 +10,7 @@
 //! is published once (engineering rule 11).
 
 use super::*;
-use crate::model::{SshHostSnapshot, SshHostsSnapshot, WslDistributionSnapshot};
+use crate::model::{SshHostSnapshot, SshHostsSnapshot, WslDistributionSnapshot, WslProblem};
 use crate::recover::lock;
 use crate::remote::{SshHostListing, WslListing};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -190,9 +190,9 @@ impl Runtime {
                             })
                             .map(|registration| registration.label.clone()),
                         problem: if distribution.setup_unfinished {
-                            Some("setup_unfinished".to_owned())
+                            Some(WslProblem::SetupUnfinished)
                         } else if distribution.wsl_version != 2 {
-                            Some("wsl1".to_owned())
+                            Some(WslProblem::Wsl1)
                         } else {
                             None
                         },

@@ -11,8 +11,9 @@ import { closePane, focusTab, newTab, openProject, openWorktree, viewPane, withC
 import { agentReading, elsewhereTab, finishUnseenTurn, labelAgentPane, setAgentAsking, setAgentState, spawnChild, startAgentIn, startAgentInProject } from "./fixture-agents";
 import { continueFixtureTranscript } from "./pane-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
-import { countSent, keyboardFocus, openOtherCheckouts, rest, rowGeometry, screenshot, sendEvent, sidebarColumns, sidebarOverflow, sidebarRowsFit } from "./wire";
+import { countSent, enterWorkspace, keyboardFocus, openOtherCheckouts, rest, rowGeometry, screenshot, sendEvent, sidebarColumns, sidebarOverflow, sidebarRowsFit } from "./wire";
 import { chord } from "./chords";
+import { loopbackMachine } from "./pair-hides";
 import { animationsFinished, quietFor } from "./wait";
 import { afterCleanup } from "./worker-owned";
 
@@ -911,5 +912,72 @@ test("a section head stays at the top of the scrolled list, and a row the keyboa
   } finally {
     await daemon?.stop();
     await fixture.stop();
+  }
+});
+
+/**
+ * Puts what a paired computer named `name` told on every snapshot the page reads: one ended run of an automation to read.
+ * The words, the order and the pairing are other tests'; this page's layout of them is what a browser alone shows.
+ */
+async function tellOneRun(page: Page, name: string): Promise<void> {
+  const key = "ab".repeat(32);
+  const ended = Date.now() - 60_000;
+  const line = { kind: "automation", id: "photos:1", title: "사진 옮기기", detail: "사진을 모두 옮겼어요.", changed_at_unix_ms: ended, run: { state: "succeeded", attempt: 1, started_at_unix_ms: ended - 4_000, ended_at_unix_ms: ended } };
+  const told = {
+    peers: [{ key, device_id: "far", name, opens: "active", opened_by: null, connected: true, path: "direct" }],
+    peer_work: [{ device_id: "far", key, needs_you: 0, done: 0, lines_done: 1, done_lines: [line] }],
+  };
+  const item = { kind: "peer_done_line", place: { kind: "peer_line", device: "far", line: line.kind, id: line.id }, group: "done", alerts: { dot: true, count: true, push: false } };
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      const frame = typeof message === "string" && message.startsWith("{") ? JSON.parse(message) : null;
+      const navigator = frame?.payload?.rest?.navigator;
+      if (!navigator) return socket.send(message);
+      Object.assign(navigator, told);
+      if (navigator.notices) navigator.notices.items.push(item);
+      socket.send(JSON.stringify(frame));
+    });
+  });
+}
+
+test("a long computer name gives way to how another computer's run ended, in both lists", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const fixture = await startFixture({ agents: false });
+  let daemon: Daemon | null = null;
+  try {
+    // A Hide that pairs tells its own window so, which alone lists what other computers told.
+    daemon = await startHided(fixture, "projects-far-run", fixture.root, loopbackMachine("projects-far-run"));
+    await tellOneRun(page, "작업실에 있는 아주 긴 이름의 맥 스튜디오");
+    await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+    await enterWorkspace(page, "fixture");
+    for (const [lens, list] of [["projects", "[data-project-list]"], ["tasks", "[data-task-lens]"]]) {
+      await page.locator(`[data-sidebar-lens-option="${lens}"]`).click();
+      const row = page.locator(`${list} [data-peer-line="far:automation:photos:1"]`);
+      await expect(row).toBeVisible();
+      const widths = await row.evaluate((node) => {
+        // How much wider an element's words are than its room, to the fraction of a pixel that draws an ellipsis.
+        const cut = (element: Element) => {
+          const whole = element.cloneNode(true) as HTMLElement;
+          whole.style.cssText = "position: absolute; width: max-content; max-width: none";
+          element.parentElement!.append(whole);
+          const over = whole.getBoundingClientRect().width - element.getBoundingClientRect().width;
+          whole.remove();
+          return over;
+        };
+        const words = node.querySelector("[data-automation-look-line]")!.lastElementChild!;
+        const chip = node.querySelector("[data-device-chip]")!;
+        return { words: words.textContent, cut: cut(words), name: cut(chip.querySelector("span")!), over: chip.getBoundingClientRect().right - node.getBoundingClientRect().right };
+      });
+      expect(widths.words, lens).toMatch(/ · 4/);
+      expect(widths.cut, `${lens}: how it ended is whole`).toBeLessThan(0.01);
+      expect(widths.name, `${lens}: the name is what is cut`).toBeGreaterThan(0);
+      expect(widths.over, `${lens}: the chip stays in the row`).toBeLessThanOrEqual(0);
+    }
+    await screenshot(page, "far-run-ended");
+  } finally {
+    daemon?.stop();
+    fixture.stop();
   }
 });

@@ -11,6 +11,7 @@ import type { Checkout, SnapshotRest, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import type { DispatchFn } from "./ws";
+import { blankWorkspace } from "./blankRows";
 
 // This flow does not render a terminal. Answer xterm's canvas capability probe at the browser boundary, before the
 // real sidebar imports it.
@@ -36,7 +37,7 @@ it("sends the project's path when the Checkouts fold is clicked and draws the fo
   const ui = useUiStore.getState();
   const row = (id: string, branch: string, primary: boolean) =>
     ({ agent_scope: emptyScope(), id, workspace_id: "project", label: branch, path: `/fixture/${id}`, branch, is_primary: primary, is_worktree: !primary, exists: true, active_tab_id: null, tabs: [], strip: [] }) as unknown as Checkout;
-  const project = (expanded: boolean): Workspace => ({ agent_scope: emptyScope(),
+  const project = (expanded: boolean): Workspace => ({ ...blankWorkspace(), agent_scope: emptyScope(),
     id: "project", label: "Studio", path: "/fixture", device_id: "local", is_git: true, registered: true, temporary: false, pinned: false,
     checkouts: [row("main", "main", true), row("old", "feature/old", false)],
     inactive_checkouts: { expanded, checkout_ids: ["old"] },

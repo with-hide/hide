@@ -585,7 +585,7 @@ function threadMissionScene(state: SceneState, now: number): Mission | null {
       ],
     };
   }
-  const nodes = mission.nodes.map((node, index) => ({ ...node, status: "done" as const, ...(index === 0 ? { pr: 1503, pr_state: "mergeable" as const, prs: [{ number: 1503, state: "mergeable" as const, url: null }] } : {}) }));
+  const nodes = mission.nodes.map((node, index) => ({ ...node, status: "done" as const, ...(index === 0 ? { pr: 1503, pr_state: "mergeable" as const, prs: [{ number: 1503, state: "mergeable" as const, url: null, repo: "", reference: null }] } : {}) }));
   if (state === "mission-merge") return { ...mission, status: "merge_wait", nodes, landing_order: [nodes[0]!.key], decision: null, question: null, asks: [], answer: null };
   // Delivered, the mission forgot the answer; the thread's conversation keeps it (`THREAD_ANSWER`).
   return { ...mission, status: "done", nodes, decision: null, question: null, asks: [], closed_at_unix_ms: now - 60_000, answer: null };

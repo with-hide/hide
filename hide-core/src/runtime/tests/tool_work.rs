@@ -157,7 +157,7 @@ fn reach_in(runtime: &Runtime) -> Reach {
             .raised
             .iter()
             .find(|raised| raised.shown.iter().any(|row| row.pane_id == "subject"))
-            .map(|raised| match raised.group.as_str() {
+            .map(|raised| match raised.group.name() {
                 "needs_you" => "needs_you",
                 "done" => "done",
                 other => panic!("raised group {other}"),

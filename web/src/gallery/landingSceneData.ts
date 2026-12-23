@@ -184,7 +184,7 @@ function renameCheckout(checkout: Checkout): Checkout {
   return {
     ...checkout,
     ...(branch ? { branch, label: branch } : {}),
-    ...(purpose ? { purpose: { text: purpose, origin: "operator" as const } } : {}),
+    ...(purpose ? { purpose: { text: purpose, origin: "token" as const } } : {}),
     worktree: branch && checkout.worktree ? { ...checkout.worktree, branch } : checkout.worktree,
     pull_request: checkout.pull_request ? { ...checkout.pull_request, title: purpose ?? checkout.pull_request.title } : checkout.pull_request,
   };
@@ -265,7 +265,7 @@ export function withoutHideAi(scene: { rest: SnapshotRest; agents: AgentRow[] })
     const ask = question && row.group === "needs_you" ? { verb: "answer" as const, what: question, more: 0 } : null;
     return { ...row, identity_label: title, mark, request: row.request ? { ...row.request, request: null } : row.request, state: { ...row.state, line, ask, session: { ...row.state.session, line: null } } };
   });
-  const rest: SnapshotRest = { ...scene.rest, status: { ...scene.rest.status, background_ai: { provider: null, providers: [], unavailable_reason: null, enabled: false, chosen: false, agent_summary: false } } as SnapshotRest["status"] };
+  const rest: SnapshotRest = { ...scene.rest, status: { ...scene.rest.status, background_ai: { provider: null, providers: [], unavailable_reason: null, enabled: false, chosen: false, agent_summary: false, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } } as SnapshotRest["status"] };
   return { rest, agents };
 }
 
@@ -347,7 +347,7 @@ export function landingWorkspace(nowMs: number, width: number, expanded: string[
     rows: listed.map(({ pull, state, group, agent }) => ({
       number: pull.number, group, fold: null,
       reason: group === "needs_you" ? { kind: "merge" } : group === "merged" ? { kind: "merged", since_unix_ms: nowMs - 9 * 60_000 } : state === "failed" ? { kind: "failed", since_unix_ms: nowMs - 12 * 60_000 } : { kind: "working", since_unix_ms: nowMs - 6 * 60_000 },
-      agents: [{ pane_id: agent, occurrence: 0 }], agent_pane: agent, checkout_id: main.id, checkout_ids: [main.id], issue: null,
+      agents: [{ pane_id: agent, occurrence: 0 }], agent_pane: agent, checkout_id: main.id, checkout_ids: [main.id], by_agent: true, issue: null,
     })),
     groups,
     needs_you: groups[0]!.numbers.length,
@@ -374,7 +374,7 @@ export function landingWorkspace(nowMs: number, width: number, expanded: string[
       device_id: "local", path: main.path, open: true, tray: { tab_id: "t1", shown: false, count: 0 }, tool: "project", document_width: HERO_LANE_WIDTH, explorer: false, panel_width: HERO_LANE_WIDTH, lane_called: 0, lane_calls: 0, lane_called_side: "view",
       layout: { root: { area: { id: "v1", active: null, displays: [] } }, active_area: "v1", limits: { areas: 4, depth: 3, displays: 32 }, display_count: 0 },
     },
-    terminal: { headers: { a1: { working: true, notice: null, band: null } } },
+    terminal: { headers: { a1: { working: true, notice: null, band: null, progress: null } } },
   };
   return { rest, agents: scene.agents };
 }
@@ -451,7 +451,7 @@ export function landingBrowser(nowMs: number, width: number, step: BrowserStep):
       tray: { tab_id: "t1", shown: true, count: 0 }, tool: null, document_width: 820,
       layout: { root: { area: { id: "v1", active: step === 1 ? SPEC_DISPLAY : BROWSER_DISPLAY, displays } }, active_area: "v1", limits: { areas: 4, depth: 3, displays: 32 }, display_count: displays.length },
     },
-    terminal: { headers: { [BROWSER_PANE]: { working: step < 3, notice: null, band: null } } },
+    terminal: { headers: { [BROWSER_PANE]: { working: step < 3, notice: null, band: null, progress: null } } },
   };
   return { rest, agents: scene.agents, editor: { tabs: [file], active_tab_id: null, document: null, archive_detail: null, opening: [] }, documents: { [file.id]: document } };
 }

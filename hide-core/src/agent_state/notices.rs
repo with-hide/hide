@@ -245,13 +245,13 @@ impl Memo {
             // (해결) asks nothing whatever its row still says, so it is not
             // there, as it is not in the 태스크 list's 내 차례.
             for raised in &scope.raised {
-                let (kind, group) = match raised.group.as_str() {
-                    "needs_you" if Some(id) == here.as_ref() => {
+                let (kind, group) = match raised.group {
+                    AgentGroup::NeedsYou if Some(id) == here.as_ref() => {
                         (NoticeKind::AgentTurn, AgentGroup::NeedsYou)
                     }
-                    "needs_you" => (NoticeKind::DeviceAgentTurn, AgentGroup::NeedsYou),
-                    "done" => (NoticeKind::AgentDone, AgentGroup::Done),
-                    _ => continue,
+                    AgentGroup::NeedsYou => (NoticeKind::DeviceAgentTurn, AgentGroup::NeedsYou),
+                    AgentGroup::Done => (NoticeKind::AgentDone, AgentGroup::Done),
+                    AgentGroup::Working | AgentGroup::Seen => continue,
                 };
                 items.extend(
                     raised

@@ -27,14 +27,13 @@ import { AgentTreePopover } from "./agent-tree-popover";
 import { Elapsed, useMinuteClock } from "./elapsed";
 import { MissionChip } from "./mission-chip";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
-import { DeviceChip } from "./device-chip";
 import { HumanTurnDone, HumanTurnLine } from "./human-turn";
 import { LookChip } from "./linked-view";
 import type { Actions } from "../actions";
 import { PairMark } from "./pair-mark";
 import { markedPairs } from "../pairView";
 import { workspaceViewOf } from "../workspace";
-import { RowPlace, SessionRowBody } from "./session-row";
+import { RowDevice, RowPlace, SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { beginAgentDrag } from "../agentReference";
 import { Badge } from "./ui/badge";
@@ -251,8 +250,8 @@ export function SidebarAgentRow({
         <span className="truncate">{branch}</span>
       </Badge>
     ) : null}
-    {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
-    {remote && !offline ? <span aria-hidden="true" data-agent-remote={remote.label} className="pointer-events-none flex min-w-0 max-w-2/5"><DeviceChip label={remote.label} /></span> : null}
+    {device ? <RowDevice label={device} /> : null}
+    {remote && !offline ? <RowDevice label={remote.label} aria-hidden="true" data-agent-remote={remote.label} /> : null}
     {look && lookActions ? <LookChip look={look} onOpen={() => lookActions.openLook(agent.pane_id, look)} /> : null}
   </> : null;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {

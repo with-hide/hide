@@ -32,7 +32,7 @@ const row = (number: number, group: PrBoard["rows"][number]["group"], over: Part
   checkout_id: null,
   checkout_ids: [],
   issue: null,
-  ...over,
+  by_agent: false, ...over,
 });
 
 describe("prReading", () => {

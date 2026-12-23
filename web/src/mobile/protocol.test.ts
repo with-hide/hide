@@ -213,7 +213,7 @@ describe("mergeConversation", () => {
       const ids = Array.from({ length: to - from + 1 }, (_, index) => from + index);
       return {
         updates: ids.map(call),
-        parts: Object.fromEntries(ids.map((id) => [`c${id}`, { kind: "letter" as const, to: `agent-${id}`, body: null }])),
+        parts: Object.fromEntries(ids.map((id) => [`c${id}`, { kind: "letter" as const, to: `agent-${id}`, body: null, letter_kind: null, reply_to: null }])),
         sessions: Object.fromEntries(ids.map((id) => [`agent-${id}`, place])),
       };
     };
@@ -224,7 +224,7 @@ describe("mergeConversation", () => {
     expect(held.before).toBe(501);
     expect(Object.keys(held.parts)).toHaveLength(MAX_UPDATES);
     expect(held.parts.c500).toBeUndefined();
-    expect(held.parts.c501).toEqual({ kind: "letter", to: "agent-501", body: null });
+    expect(held.parts.c501).toEqual({ kind: "letter", to: "agent-501", body: null, letter_kind: null, reply_to: null });
     expect(Object.keys(held.sessions)).toHaveLength(MAX_UPDATES);
     expect(held.sessions["agent-500"]).toBeUndefined();
     expect(held.sessions["agent-501"]).toEqual(place);

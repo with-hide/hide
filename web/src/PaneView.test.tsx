@@ -9,6 +9,7 @@ import { PaneView } from "./PaneView";
 import type { PaneHeader, PaneRow, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
+import { blankPane } from "./blankRows";
 
 // The conversation's own content is the session thread's; this file checks only where it stands against the turn row.
 vi.mock("./PaneConversation", () => ({ PaneConversation: ({ paneId }: { paneId: string }) => <div data-conversation-body={paneId} /> }));
@@ -43,14 +44,14 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const PANE: PaneRow = {
+const PANE: PaneRow = { ...blankPane(),
   device_id: "local", device_pane_id: "p1", id: "p1", engine_label: null, terminal_title: "claude", cwd: "/work/app",
   status_code: "waiting", requires_close_confirmation: false, requires_close_status_check: false, identity_label: "실습 폴더 구성",
 };
 const HEADER: PaneHeader = {
   working: false, notice: null, band: null,
   request: { text: "실습 폴더 구성 맡겨줘", images: 0 },
-  waiting_on_children: 1, waiting_on_background: 1,
+  waiting_on_children: 1, waiting_on_background: 1, progress: null,
 };
 
 async function mount(mode: "one_line" | "two_lines" | "off") {
@@ -170,7 +171,7 @@ it("offers Retry beside Close pane on a failed restored pane and dispatches one 
     await act(async () =>
       root.render(
         <TooltipProvider>
-          <PaneView pane={failedPane} transport={{ pane_id: "h1:p3", closed: false, exit_code: null, transport_state: "idle", transport_message: null, retrying: true }} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
+          <PaneView pane={failedPane} transport={{ pane_id: "h1:p3", closed: false, exit_code: null, transport_state: "idle", transport_message: null, retrying: true, transport_generation: 0, transport_attempt: 0, transport_last_attempt_at_unix_ms: null, transport_exit_category: null, transport_retry_decision: "" }} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
         </TooltipProvider>,
       ),
     );
@@ -183,7 +184,7 @@ it("offers Retry beside Close pane on a failed restored pane and dispatches one 
     await act(async () =>
       root.render(
         <TooltipProvider>
-          <PaneView pane={failedPane} transport={{ pane_id: "h1:p3", closed: false, exit_code: null, transport_state: "idle", transport_message: null, retrying: false, retry_error: "folder missing" }} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
+          <PaneView pane={failedPane} transport={{ pane_id: "h1:p3", closed: false, exit_code: null, transport_state: "idle", transport_message: null, retrying: false, retry_error: "folder missing", transport_generation: 0, transport_attempt: 0, transport_last_attempt_at_unix_ms: null, transport_exit_category: null, transport_retry_decision: "" }} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
         </TooltipProvider>,
       ),
     );

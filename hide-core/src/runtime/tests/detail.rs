@@ -1082,7 +1082,7 @@ fn with_pull_requests(runtime: &mut Runtime, makers: &[(u32, &str)]) {
     };
     let row = |number: u32, pane: &str| crate::agent_state::work::board::Row {
         number,
-        group: "open",
+        group: crate::agent_state::work::board::PrGroupId::Working,
         fold: None,
         reason: Default::default(),
         agents: vec![crate::agent_state::tally::scope::RowRef {

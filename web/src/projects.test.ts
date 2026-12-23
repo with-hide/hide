@@ -7,12 +7,13 @@ import { initializeInterfaceI18n } from "./i18n/instance";
 import type { MissionAsk } from "./missions";
 import type { OwnAsk } from "./ownAsks";
 import type { AgentRow, Checkout, GithubStatus, PullRequest, Workspace } from "./snapshot";
+import { blankWorkspace } from "./blankRows";
 
 const t = initializeInterfaceI18n("en").t;
 const tKo = initializeInterfaceI18n("ko").t;
 
 function workspace(id: string, extra: Partial<Workspace> = {}): Workspace {
-  return { agent_scope: emptyScope(),
+  return { ...blankWorkspace(), agent_scope: emptyScope(),
     id,
     label: id,
     path: `/h/${id}`,

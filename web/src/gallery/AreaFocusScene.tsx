@@ -17,6 +17,7 @@ import { DisplayTab, ViewAreas } from "../ViewAreas";
 import { installKeyboardOwner, noteKeyboardOwner, useKeyboardOwner } from "../viewFocus";
 import { VIEW_WORDS } from "../viewLayout";
 import { emptyScope, legacyRest } from "../../test/legacyAgentScope";
+import { blankCheckout, blankPane, blankWorkspace } from "../blankRows";
 
 const Tree = createAreaTree<ViewDisplaySnapshot>("view");
 const CONTENT = "# 한글 노트\n\n현재 입력을 받는 영역만 강조합니다.\n다른 영역의 원래 선택과 내용은 읽을 수 있습니다.\n\nfixture % echo 한글 확인\n한글 확인";
@@ -67,7 +68,7 @@ function utf8Base64(text: string): string {
 }
 
 function makePane(id: string, title: string, identity: string | null, device = "local"): PaneRow {
-  return {
+  return { ...blankPane(),
     id, device_id: device, device_pane_id: id, engine_label: id, terminal_title: title,
     cwd: "~/projects/hide", status_code: identity ? "approval" : "idle",
     requires_close_confirmation: false, requires_close_status_check: false, identity_label: identity,
@@ -137,10 +138,10 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
     empty: false,
     delegated: false,
     panes: [p1, p2, p3],
-    sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: p1.id },
+    sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: p1.id, program: null }, agent: null,
   }), [p1, p2, p3]);
 
-  const checkout = useMemo<Checkout>(() => ({
+  const checkout = useMemo<Checkout>(() => ({ ...blankCheckout(),
     id: "c-focus",
     workspace_id: "ws-focus",
     label: "hide",
@@ -153,9 +154,9 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
     pull_request: null,
     active_tab_id: tabId,
     strip: [
-      { id: "s1", kind: "engine", source_id: tabId, label: "Claude · 포커스", preview: false },
-      { id: "s2", kind: "engine", source_id: "focus-t2", label: "hide", preview: false },
-      { id: "s3", kind: "engine", source_id: "focus-t3", label: "봇 방", preview: false },
+      { id: "s1", kind: "engine", source_id: tabId, label: "Claude · 포커스", preview: false, agent_identity: null },
+      { id: "s2", kind: "engine", source_id: "focus-t2", label: "hide", preview: false, agent_identity: null },
+      { id: "s3", kind: "engine", source_id: "focus-t3", label: "봇 방", preview: false, agent_identity: null },
     ],
     next_tab_label: "4",
     tabs: [tab],
@@ -194,7 +195,7 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
   }), [p1.id, p2.id, p3.id, zoomed]);
 
   const remoteView = useMemo<RemoteView>(() => ({
-    workspace: { id: "ws-focus", path: "/fixture/hide", device_id: "mac-mini", label: "hide", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] },
+    workspace: { ...blankWorkspace(), id: "ws-focus", path: "/fixture/hide", device_id: "mac-mini", label: "hide", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] },
     checkout,
     tab,
     focusedPaneId: p1.id,
@@ -225,11 +226,11 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
           { id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 1, test: null, agent_scope: emptyScope() },
           ...(isDevice ? [{ id: "mac-mini", kind: "ssh" as const, label: "Mac mini", state: "connected" as const, message: null, ssh_alias: "mini", agent_count: 1, test: null, agent_scope: emptyScope() }] : []),
         ],
-        workspaces: [{ id: "ws-focus", path: "/fixture/hide", device_id: "local", label: "hide", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
+        workspaces: [{ ...blankWorkspace(), id: "ws-focus", path: "/fixture/hide", device_id: "local", label: "hide", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
       },
       pane_layouts: [paneLayout],
       terminal: {
-        panes: [p1, p2, p3].map((row) => ({ pane_id: row.id, transport_state: "connected", exit_code: null, closed: false, transport_message: null })),
+        panes: [p1, p2, p3].map((row) => ({ pane_id: row.id, transport_state: "connected", exit_code: null, closed: false, transport_message: null, transport_generation: 1, transport_attempt: 0, transport_last_attempt_at_unix_ms: null, transport_exit_category: null, transport_retry_decision: "none" })),
         headers: {},
       },
       workspace_view: {

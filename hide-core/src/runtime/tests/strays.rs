@@ -262,7 +262,7 @@ fn a_hand_off_goes_once_per_request() {
             .iter()
             .map(|receipt| (receipt.request_id.as_str(), receipt.state))
             .collect::<Vec<_>>(),
-        [("r1", "failed")]
+        [("r1", crate::model::HandOffState::Failed)]
     );
 }
 

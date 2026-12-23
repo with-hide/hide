@@ -1,7 +1,7 @@
 import { BookMarkedIcon, BrainIcon, ChevronRightIcon, LightbulbIcon, SettingsIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { servesSuggestions, useProjectHost } from "./codeHost";
 import { useState, type ReactNode } from "react";
-import type { Actions } from "./actions";
+import type { Actions, SuggestionSignalGroup } from "./actions";
 import { AgentLogo } from "./components/agent-logo";
 import {
   AlertDialog,
@@ -21,7 +21,7 @@ import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import type { MessageKey } from "./i18n/catalogs";
 import { cn } from "./lib/utils";
-import { catalogWorkspaces, type ProjectSuggestions, type SuggestionApplyMode, type SuggestionQuantity, type SuggestionSignal, type SuggestionSignalGroup } from "./snapshot";
+import { catalogWorkspaces, type ProjectSuggestions, type SuggestionApplyMode, type SuggestionQuantity, type SuggestionSignal } from "./snapshot";
 import { useShellStore } from "./store";
 import { suggestionTitle } from "./suggestionList";
 

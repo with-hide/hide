@@ -18,7 +18,6 @@ import type { Digit } from "../shortcuts";
 import { Keycap } from "./ui/keycap";
 import { catalogWorkspaces, type MissionBrief, type SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
-import { DeviceChip } from "./device-chip";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "./entry-menu";
 import { Elapsed } from "./elapsed";
 import { KindIcon } from "./kind-mark";
@@ -26,7 +25,7 @@ import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 import { FoldLane } from "./sidebar-agent-row";
 import { NetHandBack } from "./safety-net-choices";
-import { RowPlace, SessionRowBody } from "./session-row";
+import { RowDevice, RowPlace, SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { ToolLabel } from "./tool-mark";
 
@@ -192,7 +191,7 @@ export function SidebarMissionRow({ ask, inset, actions, place: placed = true, m
         detail={<span aria-hidden="true" className="pointer-events-none flex min-w-0 flex-1"><MissionAskLine ask={ask} className="min-w-0 flex-1" /></span>}
         foot={tool || place || device ? <>
           {tool ? <ToolLabel tool={tool} separated={false} className="pointer-events-none" /> : place ? <RowPlace data-mission-ask-place={place}>{place}</RowPlace> : null}
-          {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
+          {device ? <RowDevice label={device} /> : null}
         </> : null}
       >
         <MissionAskChoices ask={ask} actions={actions} className="relative z-10 mt-xs" />

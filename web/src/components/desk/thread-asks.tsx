@@ -262,7 +262,7 @@ function AskRow({ ask, inList, away, lit, gone, touch, onGo, onAnswer, onAway, o
 export function AskedAgo({ at }: { at: number }) {
   const { t } = useInterfaceTranslation();
   const elapsed = useElapsed(at);
-  return elapsed === null ? null : <span className="px-xxs text-caption text-muted-foreground" data-desk-thread-ask-ago="true">{t("desk.asks.ago", { time: elapsed })}</span>;
+  return elapsed === null ? null : <span className="shrink-0 px-xxs text-caption whitespace-nowrap text-muted-foreground" data-desk-thread-ask-ago="true">{t("desk.asks.ago", { time: elapsed })}</span>;
 }
 
 /**

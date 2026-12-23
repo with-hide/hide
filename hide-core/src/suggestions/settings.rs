@@ -4,13 +4,15 @@
 
 use super::ledger::{Signal, SignalGroup};
 use super::policy::Quantity;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// How a raised suggestion is applied (D-28): the operator confirms each,
 /// or Hide opens its pull request or issue by itself. Hide never merges.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SuggestionApplyMode")]
 pub enum ApplyMode {
     #[default]
     Confirm,

@@ -65,7 +65,7 @@ export function phoneBotTalk(blocked = false) {
     conversation: { number: TALK, rev: 1, row: talkRow }, listed: 8,
     checks: [
       { id: `desk:${ASKING}:4`, thread: ASKING, title: asking.title, since_unix_ms: at(10), folds: true, what: { kind: "question", question: "처음 10초를 어떻게 시작할까요?", choices: ["실제 사례로 시작", "기능 소개로 시작"], item: 4, writes: true } },
-      { id: "desk:125:7", thread: 125, title: "경쟁 채널 구독자 변화", since_unix_ms: at(6), folds: true, automation: true, what: { kind: "question", question: "구독자 통계 사이트의 로그인이 풀려서 이번 주 숫자를 못 봤어요. 다시 로그인해 주실래요?", choices: ["로그인했어요", "이번 주는 건너뛰기"], item: 7, writes: true } },
+      { id: "desk:125:7", thread: 125, title: "경쟁 채널 구독자 변화와 이번 주 조회수를 표로 비교", since_unix_ms: at(6), folds: true, automation: true, what: { kind: "question", question: "통계 사이트에 다시 로그인해 주실래요?\n\n로그인이 풀려서 이번 주 숫자를 못 봤어요. 로그인하면 지난주 표에 이번 주를 이어 적고, 세 채널이 얼마나 늘었는지 한 줄로 알려 드려요. 표는 지난달과 같은 모양이고, 새로 생긴 채널 하나는 따로 적어요. 건너뛰면 다음 주에 두 주를 함께 적어요. 숫자가 급하지 않으면 건너뛰는 쪽을 권해요.", choices: ["로그인했어요", "이번 주는 건너뛰기"], item: 7, writes: true } },
       { id: `desk:126:${at(4)}`, thread: 126, title: "12월 영상 일정 짜기", since_unix_ms: at(4), folds: true, what: { kind: "stopped", limit: { agent: "grok", rolling_hours: 24 } } },
     ],
     outside: [{ place: "hotkey", threads: 1, last_at_unix_ms: at(12) }, { place: "connection", id: "hermes", name: "Hermes", threads: 4, last_at_unix_ms: at(60) }],

@@ -61,7 +61,7 @@ it("asks the AI to name the worktree and says so while it works, when Hide AI ca
 it.each([
   ["Hide AI is off", ai({ enabled: false })],
   ["no agent is chosen", ai({ provider: null, chosen: false })],
-  ["the chosen agent cannot answer", ai({ providers: [{ ...claude, state: "needs_login", selectable: false }] })],
+  ["the chosen agent cannot answer", ai({ providers: [{ device_id: null, login_checked: true, weekly: null, past_limit: false, ...claude, state: "needs_login", selectable: false }] })],
 ])("neither asks nor waits for a name when %s", async (_name, background) => {
   const { events, q, unmount } = await open(background);
   expect(kinds(events)).not.toContain("worktree_name_suggest");

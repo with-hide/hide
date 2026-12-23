@@ -3,7 +3,7 @@ import { relationEntries } from "./lineage";
 import type { AgentChip, PaneRow } from "./snapshot";
 
 function chip(pane_id: string): AgentChip {
-  return { tone: { kind: "working", read: false }, pane_id, label: pane_id, detail: null, status_word_visible: false, agent_kind: "codex", demand: "none", activity: "working", emphasized: false, mark: "going", status_code: "working", delegated: true };
+  return { tone: { kind: "working", read: false }, pane_id, label: pane_id, detail: null, status_word_visible: false, agent_kind: "codex", demand: "none", activity: "working", emphasized: false, mark: "going", status_code: "working", delegated: true, checkout_label: null };
 }
 
 describe("the relationship menu", () => {

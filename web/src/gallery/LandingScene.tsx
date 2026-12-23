@@ -102,7 +102,7 @@ export function LandingScene({ shot, theme }: LandingSceneParams) {
       const scene = { ...base, agents: withSessions(base.agents) };
       const rest = structuredClone(scene.rest);
       // Hide AI on, as the hero's titles say it is, so the record shows its summaries.
-      rest.status = { ...rest.status, background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true } } as SnapshotRest["status"];
+      rest.status = { ...rest.status, background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } } as SnapshotRest["status"];
       const project = rest.navigator!.workspaces!.find((row) => row.id === "hide")!;
       const tab = project.checkouts[0]!.tabs[0]!;
       const card = { id: "card", tab_id: null, path: "", label: "", kind: "card" as const, committed: null, preview: false, state: "open" as const, reason: null, card: laneItem(lane, scene.agents) };

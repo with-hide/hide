@@ -17,7 +17,7 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { PR_LOOK } from "./prMark";
-import type { ChangeRequestRef, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionDelivery, MissionExternal, MissionMergeStep, MissionNode, MissionNodeBrief, MissionNodePreset, MissionOutside, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrState } from "./snapshot";
+import type { ChangeRequestRef, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionDelivery, MissionMergeStep, MissionNode, MissionNodeBrief, MissionNodePreset, MissionOutside, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrState } from "./snapshot";
 import type { NodeLook } from "./missions";
 import { pullHost, pullLabel } from "./codeHost";
 
@@ -31,7 +31,7 @@ export type LineNode = Pick<MissionNodeBrief, "kind" | "preset" | "status" | "pr
   base_state?: PrState | null;
   /** The worker's branch; absent where the frame carries none. */
   branch?: string | null;
-  external?: MissionExternal | null;
+  external?: MissionWaitTarget | null;
   /** The branch the current pull request merges into, as GitHub last answered; absent until it answered. */
   pr_base?: string | null;
   /** How many pull requests the node holds besides its current one (`+N`). */
@@ -411,7 +411,7 @@ export function branchLineWords(line: BranchLine, t: TFunction<"translation">): 
 export function resultLineWords(line: ResultLine, t: TFunction<"translation">): string {
   switch (line.shows) {
     case "kind":
-      return t(nodeKindWord({ kind: "general", preset: line.preset }));
+      return t(nodeKindWord({ kind: "general", preset: line.preset ?? undefined }));
     case "line":
       return line.line;
     case "verdict":

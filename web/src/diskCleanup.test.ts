@@ -32,6 +32,7 @@ import {
   type SheetRow,
 } from "./diskCleanup";
 import type { Checkout, CleanupCellResult, CleanupInUse, CleanupResultCode, CleanupRow, DiskCleanup, DiskLayers, Workspace } from "./snapshot";
+import { blankWorkspace } from "./blankRows";
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -108,7 +109,7 @@ function workspace(checkouts: Checkout[], cleanup: Partial<DiskCleanup> | null, 
         rows: checkouts.map((c) => core(c.path, { is_main: c.worktree?.is_main ?? false, exclusion_code: c.worktree?.is_main ? "main" : null, in_use: (c.agent_summary?.working ?? 0) > 0 ? { code: "agent_working", name: null, port: null } : null, ...rows[c.label] })),
       }
     : null;
-  return { agent_scope: emptyScope(), id, label: id, path: "/r", device_id: "local", is_git: true, registered: true, temporary: false, pinned: false, checkouts, inactive_checkouts: { expanded: false, checkout_ids: [] }, cleanup: review } as Workspace;
+  return { ...blankWorkspace(), agent_scope: emptyScope(), id, label: id, path: "/r", device_id: "local", is_git: true, registered: true, temporary: false, pinned: false, checkouts, inactive_checkouts: { expanded: false, checkout_ids: [] }, cleanup: review } as Workspace;
 }
 
 function ready(checkouts: Checkout[], rows: Record<string, Partial<CleanupRow>> = {}): SheetRow[] {

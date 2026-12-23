@@ -177,7 +177,10 @@ fn a_mission_target_is_met_by_done_kept_by_merge_wait_and_failed_by_cancel() {
     });
     let view = node_view(&runtime, "wait");
     assert_eq!(view.status, NodeStatus::Working);
-    assert_eq!(view.wait_outcome, Some("mission_cancelled"));
+    assert_eq!(
+        view.wait_outcome,
+        Some(crate::waits::WaitFailure::MissionCancelled)
+    );
     assert_eq!(
         reason(&runtime, "wait"),
         Some(AttentionReason::MissionCancelled)
@@ -242,7 +245,10 @@ fn a_node_target_is_met_when_the_node_is_done_and_failed_when_it_is_dropped() {
         mission.nodes[0].status = NodeStatus::Dropped;
     });
     assert_eq!(node_view(&runtime, "b").status, NodeStatus::Working);
-    assert_eq!(node_view(&runtime, "b").wait_outcome, Some("node_dropped"));
+    assert_eq!(
+        node_view(&runtime, "b").wait_outcome,
+        Some(crate::waits::WaitFailure::NodeDropped)
+    );
     assert_eq!(reason(&runtime, "b"), Some(AttentionReason::NodeDropped));
 }
 
@@ -307,7 +313,7 @@ fn a_ci_target_follows_the_checks_on_the_newest_commit() {
     );
     let view = node_view(&runtime, "wait");
     assert_eq!(view.status, NodeStatus::Working);
-    assert_eq!(view.wait_outcome, Some("ci_failed"));
+    assert_eq!(view.wait_outcome, Some(crate::waits::WaitFailure::CiFailed));
     assert!(
         view.line.as_deref().unwrap_or("").contains("lint"),
         "{:?}",
@@ -345,7 +351,10 @@ fn a_pull_request_closed_without_a_merge_is_raised_with_its_reason() {
     );
     let view = node_view(&runtime, "wait");
     assert_eq!(view.status, NodeStatus::Working);
-    assert_eq!(view.wait_outcome, Some("closed_unmerged"));
+    assert_eq!(
+        view.wait_outcome,
+        Some(crate::waits::WaitFailure::ClosedUnmerged)
+    );
     assert_eq!(reason(&runtime, "wait"), Some(AttentionReason::PrClosed));
 }
 
@@ -394,7 +403,7 @@ fn a_waiting_node_past_its_deadline_is_raised_until_planned_again() {
     assert!(runtime.tick_waits(until + 1 + 2 * TICK_MS));
     let view = node_view(&runtime, "wait");
     assert_eq!(view.status, NodeStatus::Working);
-    assert_eq!(view.wait_outcome, Some("expired"));
+    assert_eq!(view.wait_outcome, Some(crate::waits::WaitFailure::Expired));
     assert_eq!(reason(&runtime, "wait"), Some(AttentionReason::WaitExpired));
 
     command(
@@ -845,13 +854,16 @@ fn a_ci_failure_stands_through_a_read_that_does_not_see_the_checks() {
             None,
         ),
     );
-    assert_eq!(node_view(&runtime, "wait").wait_outcome, Some("ci_failed"));
+    assert_eq!(
+        node_view(&runtime, "wait").wait_outcome,
+        Some(crate::waits::WaitFailure::CiFailed)
+    );
     read_back(
         &mut runtime,
         Found::Unread("The change request's checks could not be read or judged".into()),
     );
     let view = node_view(&runtime, "wait");
-    assert_eq!(view.wait_outcome, Some("ci_failed"));
+    assert_eq!(view.wait_outcome, Some(crate::waits::WaitFailure::CiFailed));
     assert_eq!(reason(&runtime, "wait"), Some(AttentionReason::CiFailed));
     assert!(runtime.missions.outside.unread("mission-1", "wait"));
 }

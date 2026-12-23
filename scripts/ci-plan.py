@@ -328,7 +328,7 @@ MACOS_LANE_INPUTS = {
             "desktop/playwright.config.ts", "desktop/vitest.config.ts", "desktop/scripts/build.mjs",
             # global-setup.ts -> fused-electron.ts applies the shipped fuses.
             "desktop/scripts/fuses.mjs", "desktop/scripts/fuses.d.mts",
-            "web/src/*", "web/public/*", "web/index.html", "web/e2e/*", "web/vite.config.ts",
+            "web/src/*", "web/test/*", "web/public/*", "web/index.html", "web/e2e/*", "web/vite.config.ts",
             "contracts/agent-adapters.json",
         ),
         # The app never loads the phone page; web specs run only in web-e2e.
@@ -1386,7 +1386,9 @@ def classify(path, status, crates, root):
             # The phone app's static sources: only its own build reads them
             # (`web/scripts/build-phone.mjs`), and the desktop app never does.
             return {"checks", "web-e2e"}, f"phone app sources: {path}", set()
-        if parts[1] in ("src", "public") or path.as_posix() == "web/index.html":
+        # `web/test/` holds what the unit tests share: the gallery imports it, and
+        # Tailwind's web-root scan reads it, as they do `web/src`.
+        if parts[1] in ("src", "public", "test") or path.as_posix() == "web/index.html":
             lanes = {"checks", "web-e2e"}
             # The user docs build their live parts from the shell's own components; a unit
             # test is not among them.

@@ -5,11 +5,13 @@
 //! Hide's own state, which the screen looks up by the names read here.
 
 use hide_shell::{Syntax, is_assignment, is_prefix, simple_commands};
+use schemars::JsonSchema;
 use serde_json::Value;
 
 /// What a `hide` command made.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "ThreadPart")]
 pub enum HideCall {
     /// `hide task set|node|approve|drop`: the session's own plan moved.
     Plan,
@@ -54,8 +56,9 @@ pub enum HideCall {
     Mission { mission: Option<String> },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "ThreadViewKind")]
 pub enum ViewKind {
     Browser,
     File,

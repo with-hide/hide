@@ -14,7 +14,7 @@ const QUESTION: { label: string; header: PaneHeader; agent: AgentRow } = {
     working: false,
     notice: null,
     band: { kind: "answer", reason: "Keep the old endpoint for one release?", since_unix_ms: minutesAgo(2), read: false, action: null, more: 0 },
-    request: { text: "Move the orders API to v2", images: 0 },
+    request: { text: "Move the orders API to v2", images: 0 }, progress: null,
   },
   agent: docsAgent("docs-question", {
     request: {

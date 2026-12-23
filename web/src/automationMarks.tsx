@@ -58,14 +58,15 @@ export function ToneMark({ tone, quiet = false, size }: { tone: RecordTone; quie
  * `자동화 · 한 번 · ✓ 끝남 · 4분`: what a once automation's run came to, its result in its tone with its mark (S-4, S-5); the one
  * line the sidebar, the Overview, the phone and its gathered list draw, and, `자동화 · ✓ 끝남 · 4분` without `once`, a repeating
  * automation's run resting in the 태스크 list's 쉬는 중, where `quiet` draws its result in a resting row's grey. A caption line
- * stays on one line and cuts its result; a body line (the phone) wraps.
+ * stays on one line and cuts the fixed words before its result; a body line (the phone) wraps.
  */
 export function LookLine({ run, once = true, quiet = false, size = "caption", className }: { run: RunFacts | null; once?: boolean; quiet?: boolean; size?: "caption" | "body"; className?: string }) {
   const { t, i18n } = useInterfaceTranslation();
   const shown = run ? lookText(run, requireInterfaceLanguage(i18n.language), t) : null;
   return (
     <span className={cn("flex min-w-0 items-center gap-x-xs text-muted-foreground", size === "caption" ? "text-caption" : "flex-wrap text-body", className)} data-automation-look-line={shown?.tone ?? "none"}>
-      <span className="shrink-0">{t(once ? "automationScreen.look.kind" : "automationScreen.look.kindRepeat")}</span>
+      {/* The same words on every such row, so on a short line they take only the room how the run ended leaves (`RowDevice`). */}
+      <span className={size === "caption" ? "min-w-0 max-w-max shrink-0 grow basis-0 truncate" : "shrink-0"}>{t(once ? "automationScreen.look.kind" : "automationScreen.look.kindRepeat")}</span>
       {shown ? (
         <>
           <span aria-hidden="true" className="shrink-0">{" · "}</span>
