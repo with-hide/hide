@@ -17,6 +17,7 @@ use crate::model::{
 
 pub(crate) mod bots;
 pub(crate) mod carry;
+pub(crate) mod left_rooms;
 pub(crate) use carry::{Carry, Summary};
 pub(crate) mod thread_store;
 
@@ -35,9 +36,24 @@ pub trait DeskPlatform: Send + Sync {
     /// Binds the capability to the process that started, so it is valid
     /// while that process runs and never for another.
     fn bind(&self, credential: &DeskCredential, pid: u32, started: u64) -> Result<(), String>;
+    /// Gives the process of a room this Hide took over the capability it had
+    /// under the earlier one again: at the same reference, which its
+    /// environment names by `nonce`, acting as the same `hide:desk:<grant>`,
+    /// and bound to it at once. Asked only for a room this Hide holds a
+    /// connection to (`left_rooms`), never for a record alone.
+    fn issue_again(
+        &self,
+        grant: u64,
+        nonce: &str,
+        pid: u32,
+        started: u64,
+    ) -> Result<DeskCredential, String>;
     /// Ends the capability: the process ended or is about to.
     fn revoke(&self, credential: &DeskCredential);
     fn places(&self) -> DeskPlaces;
+    /// Where the processes run: this state folder's bot rooms, and the
+    /// holder program that comes with this build (docs/adr/0073).
+    fn house(&self) -> Result<hide_desk::host::House, String>;
 }
 
 /// The context a Desk capability carries: Hide's own `hide:desk` identity on
@@ -185,8 +201,12 @@ pub(crate) fn cut_text(text: &str, max: usize) -> String {
 /// its first place and the files it changed) and each cut, so one line costs
 /// a few KiB at most. What came out of it is not kept: an opened run shows
 /// one head line per call, and the output stays in the agent's own record. `at_ms` is when the turn first saw
-/// it, which a running command's clock counts from.
-pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Value {
+/// it, which a running command's clock counts from; none for one made while no
+/// Hide was there to see it.
+pub(crate) fn kept_call(
+    call: &serde_json::Value,
+    at_ms: impl Into<Option<u64>>,
+) -> serde_json::Value {
     use serde_json::{Map, Value, json};
     let text = |key: &str| call.get(key).and_then(Value::as_str);
     let mut kept = Map::new();
@@ -275,7 +295,9 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
     if !content.is_empty() {
         kept.insert("content".into(), Value::Array(content));
     }
-    kept.insert("_meta".into(), json!({"hide": {"at_ms": at_ms}}));
+    if let Some(at_ms) = at_ms.into() {
+        kept.insert("_meta".into(), json!({"hide": {"at_ms": at_ms}}));
+    }
     Value::Object(kept)
 }
 
@@ -842,6 +864,12 @@ impl TurnLines {
         }
         self.trim();
         true
+    }
+
+    /// How many lines were placed in the turn so far, those dropped since
+    /// among them.
+    pub(crate) fn placed(&self) -> usize {
+        self.cut as usize + self.lines.len()
     }
 
     /// Whether the turn made a call or showed a thought, not only came with
@@ -2071,6 +2099,10 @@ pub(crate) struct Restored {
     pub bots_restored: bots::BotsRestored,
     pub threads: thread_store::ThreadStore,
     pub threads_restored: thread_store::ThreadsRestored,
+    /// The rooms this Hide took over, each of a thread whose turn goes on.
+    pub taken: Vec<left_rooms::TakenRoom>,
+    /// The highest grant an agent an earlier Hide left acts under.
+    pub grant: u64,
 }
 
 /// Reads Desk's stores under `state_dir`, off the lock.
@@ -2089,6 +2121,9 @@ pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
         // last wrote there.
         stored.settings.default_agent = copy.copied;
     }
+    // Before any thread is read: a turn that goes on in its room is settled
+    // as nothing.
+    let mut left = left_rooms::LeftRooms::find(state_dir, stored.settings.enabled);
     // Hide Bot's threads, and the move of an older Desk's one conversation
     // into thread 1 (D-17).
     let threads_dir = layout::desk_threads_dir(state_dir);
@@ -2102,6 +2137,7 @@ pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
             &layout::desk_store_backup(state_dir),
             &mut stored,
             bots_restored.list.first_thread,
+            &mut left,
         ),
     };
     if threads_restored.unreadable.is_none()
@@ -2110,6 +2146,7 @@ pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
             &bots_restored.list,
             &stored.selection,
             &mut threads_restored,
+            &mut left,
         )
     {
         crate::diagnostic!(
@@ -2117,7 +2154,16 @@ pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
         );
         threads_restored.unreadable = Some(reason);
     }
+    let (taken, grant) = left.at_work(|number| {
+        threads_restored
+            .index
+            .lines
+            .iter()
+            .find(|line| line.number == number)
+    });
     Restored {
+        taken,
+        grant,
         folder: layout::desk_dir(state_dir),
         files: layout::desk_attachments(state_dir),
         folder_canonical: bots::canonical_folder(&layout::desk_dir(state_dir)),

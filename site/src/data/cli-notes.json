@@ -4,7 +4,7 @@
     "example": "hide status"
   },
   "stop": {
-    "line": "Stops Hide's background service on this machine, so Hide is no longer running until you open it again.",
+    "line": "Stops Hide's background service on this machine, so Hide is no longer running until you open it again. A bot at work goes on, and Hide shows what it did when it starts again; `--bots` ends its work too.",
     "example": "hide stop"
   },
   "version": {

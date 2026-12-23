@@ -31,6 +31,7 @@ use std::sync::{
 
 use serde::{Deserialize, Serialize};
 
+use super::left_rooms::LeftRooms;
 use super::{AdapterId, Conversation, NamedSession, Stored};
 use crate::latest_file::{Capped, LatestFiles, Tier, keep_first_copy, read_capped, read_within};
 use crate::model::{
@@ -475,12 +476,6 @@ pub(crate) struct ThreadLine {
     /// (`Runtime::desk_with_unheard`). An older Hide reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unheard: Option<u64>,
-    /// An end of Hide cut a turn that had been given what its sessions and
-    /// its bot's threads owe it, which is given again with a word that part
-    /// of it may be done, until an agent got that (`cut.rs`). An older Hide
-    /// reads past it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub given_again: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ThreadVerdict>,
     /// The reply its bot told in the main conversation, and the card there
@@ -753,7 +748,7 @@ impl ThreadAsk {
 }
 
 /// A post's own words after the quote a window put ahead of them, the
-/// whole text for a post that starts with none: `인용해 답글` and
+/// whole text for a post that starts with none: `답하기` and
 /// `인용해 말하기` send `> [<head>](#item-<id>)` (or
 /// `#thread-<n>-item-<id>`), `> <line>` and an empty line before the words,
 /// as `quotedText` in `web/src/deskQuote.ts` writes them.
@@ -900,7 +895,6 @@ impl ThreadLine {
             run: None,
             turn: None,
             unheard: None,
-            given_again: false,
             verdict: None,
             relayed: None,
             ai_title: None,
@@ -1625,9 +1619,25 @@ pub(crate) struct ThreadBody {
     /// each of the two bots a thread has, past which none can come again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub heard: Vec<away::HeardReply>,
+    /// What only Hide knows of the turn under way, for the Hide that takes
+    /// its room over. An older Hide reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<Box<turn::TurnKept>>,
+    /// What an end of Hide cut a turn with, of what the thread's sessions and
+    /// its bot's threads owe it, after its agent got it: given again, it goes
+    /// with a word that part of it may be done, until an agent got that
+    /// (`cut.rs`). An older Hide reads past it.
+    #[serde(default, skip_serializing_if = "turn::TurnRead::is_empty")]
+    pub given: turn::TurnRead,
 }
 
 impl ThreadBody {
+    /// What is kept of the turn `mark` marks; the record of another turn, which
+    /// a stop between the two files can leave, says nothing of it.
+    pub(crate) fn kept_of(&self, mark: &turn::ThreadTurn) -> Option<&turn::TurnKept> {
+        self.turn.as_deref().filter(|kept| kept.at_ms == mark.at_ms)
+    }
+
     /// Whether `said` was heard and is over here ([`Self::hear`]).
     pub(crate) fn heard(&self, said: &str) -> bool {
         self.heard.iter().any(|heard| heard.said == said)
@@ -2118,13 +2128,15 @@ impl ThreadsRestored {
 /// the move writes again without it, and `backup` where its first copy is
 /// kept. `first_thread` is the number the first made bot's first thread
 /// could take (`bots::BotList::first_thread`), none while no bot was ever
-/// made.
+/// made. The rooms of the turns that go on are taken over from `left` before
+/// anything is settled.
 pub(crate) fn restore(
     dir: &Path,
     desk_file: &Path,
     backup: &Path,
     stored: &mut Stored,
     first_thread: Option<u64>,
+    left: &mut LeftRooms,
 ) -> ThreadsRestored {
     let index_path = hide_kit::layout::desk_threads_index(dir);
     let index = match read_capped(&index_path, INDEX_READ_CAP)
@@ -2154,8 +2166,11 @@ pub(crate) fn restore(
         recover_bots(dir, &mut index, first_thread);
     }
     for line in &mut index.lines {
+        left.take_over(line);
+    }
+    for line in &mut index.lines {
         line.fold_projects();
-        line.settle_run();
+        line.settle_run(left);
     }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();
@@ -2163,22 +2178,27 @@ pub(crate) fn restore(
     let hosts: Vec<u64> = index
         .lines
         .iter()
-        .filter(|line| line.turn.is_some())
+        .filter(|line| line.turn.is_some() || left.holds(line.number))
         .filter_map(ThreadLine::host_here)
         .collect();
-    for line in index
-        .lines
-        .iter_mut()
-        .filter(|line| line.has_own_work() || line.reporting || hosts.contains(&line.number))
-    {
+    for line in index.lines.iter_mut().filter(|line| {
+        line.has_own_work()
+            || line.reporting
+            || left.holds(line.number)
+            || hosts.contains(&line.number)
+    }) {
         match read_body(dir, line.number) {
             Ok(Some(mut body)) => {
-                let settled = line.settle_start(&mut body);
+                let settled = line.settle_start(&mut body, left);
                 // A crash may leave the last reply on disk ahead of
                 // its index. Re-read it before deciding there is no work.
                 if line.reporting {
                     line.summarize(&body);
-                    if !line.has_own_work() && !settled && !hosts.contains(&line.number) {
+                    if !line.has_own_work()
+                        && !settled
+                        && !left.holds(line.number)
+                        && !hosts.contains(&line.number)
+                    {
                         continue;
                     }
                 }
@@ -2196,7 +2216,7 @@ pub(crate) fn restore(
             }
             Ok(None) => {
                 let mut body = ThreadBody::lost(line);
-                line.settle_start(&mut body);
+                line.settle_start(&mut body, left);
                 bodies.insert(line.number, body);
                 rebuilt.push(line.number);
             }
@@ -2372,6 +2392,8 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
         queued: stored.queued.clone(),
         settled_ask: 0,
         heard: Vec::new(),
+        turn: None,
+        given: Default::default(),
     };
     let mut line = ThreadLine {
         number,
@@ -2512,6 +2534,8 @@ impl ThreadBody {
             queued: Vec::new(),
             settled_ask: 0,
             heard: Vec::new(),
+            turn: None,
+            given: Default::default(),
         }
     }
 

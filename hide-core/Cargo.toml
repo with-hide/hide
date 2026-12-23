@@ -12,6 +12,8 @@ hide-kit = { path = "../hide-kit" }
 hide-shell = { path = "../hide-shell" }
 hide-ai = { path = "../hide-ai" }
 hide-desk = { path = "../hide-desk" }
+# What a bot's room says and its record (docs/adr/0073).
+hide-holder-protocol = { path = "../hide-holder-protocol" }
 hide-host = { path = "../hide-host" }
 hide-node-link = { path = "../hide-node-link" }
 hide-peer-protocol = { path = "../hide-peer-protocol" }

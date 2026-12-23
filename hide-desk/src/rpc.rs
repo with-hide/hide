@@ -1,26 +1,32 @@
-//! JSON-RPC 2.0 over a child's standard streams, one JSON value per line, as
-//! ACP v1 frames it.
+//! JSON-RPC 2.0 with an agent in its room (docs/adr/0073), one JSON value per
+//! line, as ACP v1 frames it.
 //!
-//! The reader thread owns the child's stdout: it answers the requests this
-//! side sent, either to a caller waiting on [`Connection::call`] or as an
-//! [`Incoming::Reply`] carrying the tag [`Connection::send`] was given, and
-//! hands every request and notification the agent sends to the sink. Writes
-//! come from the connection's owner and from a thread it starts to wait for
-//! one answer; the writer's lock keeps each message whole.
+//! The room numbers every line of either side, and the number of the line a
+//! message came in goes with it to the sink. The reader thread answers the
+//! requests this side sent, either to a caller waiting on
+//! [`Connection::call`] or as an [`Incoming::Reply`] carrying the tag
+//! [`Connection::send`] was given, and hands every request and notification
+//! the agent sends to the sink. Writes come from the connection's owner and
+//! from a thread it starts to wait for one answer; the writer's lock keeps
+//! each message whole.
+//!
+//! A connection that takes a room over goes on where the earlier one was. Its
+//! own requests take ids no earlier one of that room used: each request was a
+//! line of the room, so the ids start at the number of the room's next line.
+//! The two calls a later connection must know by themselves, a prompt and a
+//! message given to a running turn, name their id ([`Connection::send_as`],
+//! [`Connection::call_as`]), far above any count of lines.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use hide_holder_protocol::room::{FromRoom, Side, ToRoom, read_from_room, write_to_room};
 use serde_json::{Value, json};
 
-/// The longest line the agent may send. A `session/load` replays a whole
-/// conversation as separate updates, so no single message needs more; a
-/// longer one is a broken stream, and the connection ends.
-pub const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
 /// Requests this side may have unanswered at once. Desk sends one prompt and
 /// a few control requests at a time.
 pub const MAX_PENDING: usize = 16;
@@ -82,7 +88,68 @@ pub enum Incoming {
     },
 }
 
-pub type Sink = Arc<dyn Fn(Incoming) + Send + Sync>;
+/// Takes each message with the number of the line it came in.
+pub type Sink = Arc<dyn Fn(u64, Incoming) + Send + Sync>;
+
+/// One message of either side, as a line of the room holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Message {
+    Request {
+        id: Value,
+        method: String,
+        params: Value,
+    },
+    Notification {
+        method: String,
+        params: Value,
+    },
+    Response {
+        id: Value,
+        result: Result<Value, RpcError>,
+    },
+}
+
+impl Message {
+    /// The message `line` holds; none for a line that is not JSON-RPC (an
+    /// adapter's stray print), which is not part of the protocol.
+    pub fn read(line: &[u8]) -> Option<Self> {
+        let Ok(Value::Object(mut message)) = serde_json::from_slice::<Value>(line) else {
+            return None;
+        };
+        let method = message
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let id = message.remove("id").filter(|id| !id.is_null());
+        Some(match (method, id) {
+            (Some(method), Some(id)) => Self::Request {
+                id,
+                method,
+                params: message.remove("params").unwrap_or(Value::Null),
+            },
+            (Some(method), None) => Self::Notification {
+                method,
+                params: message.remove("params").unwrap_or(Value::Null),
+            },
+            (None, Some(id)) => Self::Response {
+                id,
+                result: match message.remove("error") {
+                    Some(error) => Err(RpcError {
+                        code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
+                        message: error
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        data: error.get("data").cloned(),
+                    }),
+                    None => Ok(message.remove("result").unwrap_or(Value::Null)),
+                },
+            },
+            (None, None) => return None,
+        })
+    }
+}
 
 enum Waiter {
     Call(mpsc::Sender<Result<Value, CallError>>),
@@ -92,6 +159,15 @@ enum Waiter {
 struct Shared {
     pending: Mutex<HashMap<u64, Waiter>>,
     closed: Mutex<Option<String>>,
+    /// The number of the next line to be read.
+    next_line: AtomicU64,
+}
+
+/// A request of this side whose answer is still to come
+/// ([`Connection::call_as`], [`Connection::answer_to`]).
+pub struct Awaited {
+    id: u64,
+    answer: mpsc::Receiver<Result<Value, CallError>>,
 }
 
 pub struct Connection {
@@ -105,42 +181,86 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Connection {
-    /// Starts reading `reader` on a thread of its own. The returned handle
-    /// ends with the stream: the thread exits on EOF or a read error.
-    pub fn start(
-        reader: impl Read + Send + 'static,
-        writer: impl Write + Send + 'static,
-        sink: Sink,
-    ) -> std::io::Result<(Arc<Self>, std::thread::JoinHandle<()>)> {
-        let shared = Arc::new(Shared {
-            pending: Mutex::new(HashMap::new()),
-            closed: Mutex::new(None),
-        });
-        let connection = Arc::new(Self {
+    /// A connection that writes to a room, is sent its lines from `from` on,
+    /// and joined it as its next new line had the number `next`. It hears
+    /// nothing until [`Self::follow`].
+    pub fn new(writer: impl Write + Send + 'static, from: u64, next: u64) -> Arc<Self> {
+        Arc::new(Self {
             writer: Mutex::new(Box::new(writer)),
-            shared: shared.clone(),
-            next_id: AtomicU64::new(1),
-        });
-        let thread = std::thread::Builder::new()
+            shared: Arc::new(Shared {
+                pending: Mutex::new(HashMap::new()),
+                closed: Mutex::new(None),
+                next_line: AtomicU64::new(from),
+            }),
+            next_id: AtomicU64::new(next),
+        })
+    }
+
+    /// Starts reading `reader` on a thread of its own, which ends with the
+    /// stream.
+    pub fn follow(
+        &self,
+        reader: impl Read + Send + 'static,
+        sink: Sink,
+    ) -> std::io::Result<std::thread::JoinHandle<()>> {
+        let shared = Arc::clone(&self.shared);
+        std::thread::Builder::new()
             .name("hide-desk-rpc".into())
-            .spawn(move || read_loop(BufReader::new(reader), &shared, &sink))?;
-        Ok((connection, thread))
+            .spawn(move || read_loop(reader, &shared, &sink))
+    }
+
+    /// The number of the next line to be read: read just before a prompt goes
+    /// out, it is the first its turn owns, since a `session/load` replays the
+    /// whole conversation as lines that all land before the load answers.
+    pub fn next_line(&self) -> u64 {
+        self.shared.next_line.load(Ordering::SeqCst)
+    }
+
+    /// Whether every line before `line` was read.
+    pub(crate) fn heard_all_before(&self, line: u64) -> bool {
+        self.next_line() >= line
+    }
+
+    /// Line `line` was read.
+    pub(crate) fn heard(&self, line: u64) {
+        self.shared.next_line.store(line + 1, Ordering::SeqCst);
+    }
+
+    /// Lets the room forget every line through `line`.
+    pub fn taken(&self, line: u64) -> Result<(), CallError> {
+        self.put(&ToRoom::Taken(line))
+    }
+
+    fn own_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
     /// Sends `method` and waits for its answer until `timeout` passes.
     pub fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, CallError> {
-        let (sender, receiver) = mpsc::channel();
-        let id = self.register(Waiter::Call(sender))?;
-        if let Err(error) =
-            self.write(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
-        {
-            lock(&self.shared.pending).remove(&id);
-            return Err(error);
-        }
-        match receiver.recv_timeout(timeout) {
+        let awaited = self.call_as(self.own_id(), method, params)?;
+        self.wait(&awaited, timeout)
+    }
+
+    /// Sends `method` under `id`, for [`Self::wait`].
+    pub fn call_as(&self, id: u64, method: &str, params: Value) -> Result<Awaited, CallError> {
+        let awaited = self.answer_to(id)?;
+        self.request(id, method, params)?;
+        Ok(awaited)
+    }
+
+    /// The answer to request `id`, which an earlier connection of this room
+    /// sent.
+    pub fn answer_to(&self, id: u64) -> Result<Awaited, CallError> {
+        let (sender, answer) = mpsc::channel();
+        self.register(id, Waiter::Call(sender))?;
+        Ok(Awaited { id, answer })
+    }
+
+    pub fn wait(&self, awaited: &Awaited, timeout: Duration) -> Result<Value, CallError> {
+        match awaited.answer.recv_timeout(timeout) {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                lock(&self.shared.pending).remove(&id);
+                lock(&self.shared.pending).remove(&awaited.id);
                 Err(CallError::Unanswered)
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(self.closed_error()),
@@ -151,7 +271,22 @@ impl Connection {
     /// [`Incoming::Reply`] with `tag`, or a closed reply when the stream
     /// ends first.
     pub fn send(&self, method: &str, params: Value, tag: u64) -> Result<(), CallError> {
-        let id = self.register(Waiter::Tagged(tag))?;
+        self.send_as(self.own_id(), method, params, tag)
+    }
+
+    /// [`Self::send`] under `id`.
+    pub fn send_as(&self, id: u64, method: &str, params: Value, tag: u64) -> Result<(), CallError> {
+        self.reply_to(id, tag)?;
+        self.request(id, method, params)
+    }
+
+    /// Has the answer to request `id`, which an earlier connection of this
+    /// room sent, reach the sink with `tag`.
+    pub fn reply_to(&self, id: u64, tag: u64) -> Result<(), CallError> {
+        self.register(id, Waiter::Tagged(tag))
+    }
+
+    fn request(&self, id: u64, method: &str, params: Value) -> Result<(), CallError> {
         self.write(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
             .inspect_err(|_| {
                 lock(&self.shared.pending).remove(&id);
@@ -174,7 +309,7 @@ impl Connection {
         )
     }
 
-    fn register(&self, waiter: Waiter) -> Result<u64, CallError> {
+    fn register(&self, id: u64, waiter: Waiter) -> Result<(), CallError> {
         if let Some(why) = lock(&self.shared.closed).clone() {
             return Err(CallError::Closed(why));
         }
@@ -182,18 +317,19 @@ impl Connection {
         if pending.len() >= MAX_PENDING {
             return Err(CallError::Busy);
         }
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         pending.insert(id, waiter);
-        Ok(id)
+        Ok(())
     }
 
     fn write(&self, message: &Value) -> Result<(), CallError> {
-        let mut line = serde_json::to_vec(message)
+        let line = serde_json::to_vec(message)
             .map_err(|error| CallError::Closed(format!("encode: {error}")))?;
-        line.push(b'\n');
+        self.put(&ToRoom::Line(line))
+    }
+
+    fn put(&self, message: &ToRoom) -> Result<(), CallError> {
         let mut writer = lock(&self.writer);
-        writer
-            .write_all(&line)
+        write_to_room(&mut *writer, message)
             .and_then(|()| writer.flush())
             .map_err(|error| CallError::Closed(format!("write: {}", error.kind())))
     }
@@ -212,199 +348,220 @@ impl Connection {
     }
 }
 
-/// Reads one line of at most [`MAX_LINE_BYTES`], without its newline.
-/// `Ok(None)` is the end of the stream.
-fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> std::io::Result<Option<()>> {
-    line.clear();
-    loop {
-        let available = match reader.fill_buf() {
-            Ok(available) => available,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        if available.is_empty() {
-            return Ok((!line.is_empty()).then_some(()));
-        }
-        let (taken, done) = match memchr(available) {
-            Some(at) => (at + 1, true),
-            None => (available.len(), false),
-        };
-        if line.len() + taken > MAX_LINE_BYTES + 1 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "line_too_long",
-            ));
-        }
-        line.extend_from_slice(&available[..taken]);
-        reader.consume(taken);
-        if done {
-            line.pop();
-            return Ok(Some(()));
-        }
-    }
-}
-
-fn memchr(bytes: &[u8]) -> Option<usize> {
-    bytes.iter().position(|byte| *byte == b'\n')
-}
-
-fn read_loop(mut reader: impl BufRead, shared: &Shared, sink: &Sink) {
-    let mut line = Vec::new();
+fn read_loop(mut reader: impl Read, shared: &Shared, sink: &Sink) {
     let why = loop {
-        match read_line(&mut reader, &mut line) {
-            Ok(Some(())) => {}
-            Ok(None) => break "eof".to_owned(),
-            Err(error) => break format!("read: {error}"),
-        }
-        // A line that is not a JSON-RPC message (an adapter's stray print)
-        // is not part of the protocol and is dropped.
-        let Ok(Value::Object(mut message)) = serde_json::from_slice::<Value>(&line) else {
-            continue;
-        };
-        let method = message
-            .get("method")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let id = message.remove("id");
-        match (method, id) {
-            (Some(method), Some(id)) if !id.is_null() => sink(Incoming::Request {
-                id,
-                method,
-                params: message.remove("params").unwrap_or(Value::Null),
-            }),
-            (Some(method), _) => sink(Incoming::Notification {
-                method,
-                params: message.remove("params").unwrap_or(Value::Null),
-            }),
-            (None, Some(id)) => {
-                let Some(id) = id.as_u64() else { continue };
-                let result = match message.remove("error") {
-                    Some(error) => Err(CallError::Rejected(RpcError {
-                        code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                        message: error
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        data: error.get("data").cloned(),
-                    })),
-                    None => Ok(message.remove("result").unwrap_or(Value::Null)),
+        let line = match read_from_room(&mut reader) {
+            Ok(FromRoom::Line(line)) => line,
+            // The agent is over, or this connection holds the room no more.
+            Ok(FromRoom::Ended(closed) | FromRoom::Closed(closed)) => {
+                break if closed.detail.is_empty() {
+                    closed.reason.name().to_owned()
+                } else {
+                    closed.detail
                 };
+            }
+            Ok(FromRoom::Welcome(_)) => break "read: a second welcome".to_owned(),
+            Err(error) => break format!("read: {error}"),
+        };
+        shared.next_line.store(line.number + 1, Ordering::SeqCst);
+        // The room sends this side's own lines back in their place.
+        if line.side == Side::Hided {
+            continue;
+        }
+        match Message::read(&line.bytes) {
+            Some(Message::Request { id, method, params }) => {
+                sink(line.number, Incoming::Request { id, method, params });
+            }
+            Some(Message::Notification { method, params }) => {
+                sink(line.number, Incoming::Notification { method, params });
+            }
+            Some(Message::Response { id, result }) => {
+                let Some(id) = id.as_u64() else { continue };
+                let result = result.map_err(CallError::Rejected);
                 match lock(&shared.pending).remove(&id) {
                     Some(Waiter::Call(sender)) => {
                         let _ = sender.send(result);
                     }
-                    Some(Waiter::Tagged(tag)) => sink(Incoming::Reply { tag, result }),
+                    Some(Waiter::Tagged(tag)) => {
+                        sink(line.number, Incoming::Reply { tag, result });
+                    }
                     None => {}
                 }
             }
-            (None, None) => {}
+            None => {}
         }
     };
+    let next = shared.next_line.load(Ordering::SeqCst);
     *lock(&shared.closed) = Some(why.clone());
     let waiters: Vec<_> = lock(&shared.pending).drain().map(|(_, w)| w).collect();
     for waiter in waiters {
+        let closed = Err(CallError::Closed(why.clone()));
         match waiter {
             Waiter::Call(sender) => {
-                let _ = sender.send(Err(CallError::Closed(why.clone())));
+                let _ = sender.send(closed);
             }
-            Waiter::Tagged(tag) => sink(Incoming::Reply {
-                tag,
-                result: Err(CallError::Closed(why.clone())),
-            }),
+            Waiter::Tagged(tag) => sink(
+                next,
+                Incoming::Reply {
+                    tag,
+                    result: closed,
+                },
+            ),
         }
     }
-    sink(Incoming::Closed { why });
+    sink(next, Incoming::Closed { why });
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use std::io::Cursor;
+    use hide_holder_protocol::CloseReason;
+    use hide_holder_protocol::room::{Line, closed, read_to_room, write_from_room};
 
-    #[test]
-    fn a_line_past_the_cap_ends_the_read_rather_than_growing() {
-        let mut long = vec![b'x'; MAX_LINE_BYTES + 2];
-        long.push(b'\n');
-        let mut reader = BufReader::new(Cursor::new(long));
-        let mut line = Vec::new();
-        let error = read_line(&mut reader, &mut line).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
-    }
+    /// A stream of what the sender puts in, ending with it.
+    pub(crate) struct Pipe(mpsc::Receiver<Vec<u8>>, Vec<u8>);
 
-    #[test]
-    fn a_last_line_without_a_newline_is_still_read() {
-        let mut reader = BufReader::new(Cursor::new(b"{\"a\":1}\n{\"b\":2}".to_vec()));
-        let mut line = Vec::new();
-        assert!(read_line(&mut reader, &mut line).unwrap().is_some());
-        assert_eq!(line, b"{\"a\":1}");
-        assert!(read_line(&mut reader, &mut line).unwrap().is_some());
-        assert_eq!(line, b"{\"b\":2}");
-        assert!(read_line(&mut reader, &mut line).unwrap().is_none());
-    }
-
-    #[test]
-    fn answers_reach_their_caller_and_agent_requests_reach_the_sink() {
-        let (to_us, ours) = std::sync::mpsc::channel::<Vec<u8>>();
-        struct Pipe(mpsc::Receiver<Vec<u8>>, Vec<u8>);
-        impl Read for Pipe {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                if self.1.is_empty() {
-                    match self.0.recv() {
-                        Ok(bytes) => self.1 = bytes,
-                        Err(_) => return Ok(0),
-                    }
-                }
-                let n = buf.len().min(self.1.len());
-                buf[..n].copy_from_slice(&self.1[..n]);
-                self.1.drain(..n);
-                Ok(n)
-            }
+    impl Pipe {
+        pub(crate) fn of(bytes: mpsc::Receiver<Vec<u8>>) -> Self {
+            Self(bytes, Vec::new())
         }
+    }
+
+    impl Read for Pipe {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.1.is_empty() {
+                match self.0.recv() {
+                    Ok(bytes) => self.1 = bytes,
+                    Err(_) => return Ok(0),
+                }
+            }
+            let n = buf.len().min(self.1.len());
+            buf[..n].copy_from_slice(&self.1[..n]);
+            self.1.drain(..n);
+            Ok(n)
+        }
+    }
+
+    pub(crate) struct Written(pub(crate) mpsc::Sender<Vec<u8>>);
+
+    impl Write for Written {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let _ = self.0.send(buf.to_vec());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The room sends line `number` that `side` wrote.
+    pub(crate) fn line(number: u64, side: Side, bytes: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::new();
+        let bytes = bytes.to_vec();
+        write_from_room(
+            &mut frame,
+            &FromRoom::Line(Line {
+                number,
+                side,
+                bytes,
+            }),
+        )
+        .unwrap();
+        frame
+    }
+
+    /// The connection of a room whose next line is 41: its first request
+    /// takes an id no line before it could have had, answers reach their
+    /// caller, the agent's own messages reach the sink with their line's
+    /// number, a line of this side's own that the room sends back reaches
+    /// nobody, and the agent's end says why.
+    #[test]
+    fn answers_reach_their_caller_and_agent_requests_reach_the_sink_with_their_line() {
+        let (to_us, ours) = mpsc::channel::<Vec<u8>>();
+        let (written, sent) = mpsc::channel::<Vec<u8>>();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink_seen = seen.clone();
-        let sink: Sink = Arc::new(move |incoming| {
-            sink_seen.lock().unwrap().push(format!("{incoming:?}"));
+        let sink: Sink = Arc::new(move |number, incoming| {
+            sink_seen
+                .lock()
+                .unwrap()
+                .push(format!("{number} {incoming:?}"));
         });
-        let written = Arc::new(Mutex::new(Vec::<u8>::new()));
-        struct Shared(Arc<Mutex<Vec<u8>>>);
-        impl Write for Shared {
-            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(buf);
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let (connection, thread) =
-            Connection::start(Pipe(ours, Vec::new()), Shared(written.clone()), sink).unwrap();
+        let connection = Connection::new(Written(written), 41, 41);
+        let thread = connection.follow(Pipe::of(ours), sink).unwrap();
         let caller = {
             let connection = connection.clone();
             std::thread::spawn(move || {
                 connection.call("initialize", json!({}), Duration::from_secs(30))
             })
         };
-        // The request went out as id 1; answer it, then send a request of
-        // the agent's own.
-        while !String::from_utf8_lossy(&written.lock().unwrap()).contains("\"initialize\"") {
-            std::thread::yield_now();
-        }
-        to_us
-            .send(b"not json\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}\n".to_vec())
-            .unwrap();
+        let mut sent = Pipe::of(sent);
+        let ToRoom::Line(asked) = read_to_room(&mut sent).unwrap() else {
+            panic!("no request");
+        };
+        let asked_message: Value = serde_json::from_slice(&asked).unwrap();
+        assert_eq!(asked_message["id"], 41);
+        assert_eq!(connection.next_line(), 41);
+        to_us.send(line(41, Side::Hided, &asked)).unwrap();
+        to_us.send(line(42, Side::Program, b"not json")).unwrap();
+        let answer = br#"{"jsonrpc":"2.0","id":41,"result":{"ok":true}}"#;
+        to_us.send(line(43, Side::Program, answer)).unwrap();
         assert_eq!(caller.join().unwrap(), Ok(json!({"ok": true})));
-        to_us
-            .send(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"session/request_permission\",\"params\":{}}\n".to_vec())
-            .unwrap();
-        drop(to_us);
+        let ask = br#"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{}}"#;
+        to_us.send(line(44, Side::Program, ask)).unwrap();
+        let mut ended = Vec::new();
+        let why = closed(CloseReason::ProgramExited, "no more tokens");
+        write_from_room(&mut ended, &FromRoom::Ended(why)).unwrap();
+        to_us.send(ended).unwrap();
         thread.join().unwrap();
         let seen = seen.lock().unwrap();
-        assert!(seen[0].contains("session/request_permission"), "{seen:?}");
-        assert!(seen.last().unwrap().contains("Closed"), "{seen:?}");
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert!(
+            seen[0].starts_with("44 ") && seen[0].contains("session/request_permission"),
+            "{seen:?}"
+        );
+        assert_eq!(seen[1], "45 Closed { why: \"no more tokens\" }");
         assert_eq!(
             connection.call("x", json!({}), Duration::from_secs(1)),
-            Err(CallError::Closed("eof".into()))
+            Err(CallError::Closed("no more tokens".into()))
+        );
+    }
+
+    /// A connection that took the room over hears the answers to the calls
+    /// the earlier one sent.
+    #[test]
+    fn an_answer_to_a_call_of_the_connection_before_finds_its_place() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink_seen = seen.clone();
+        let sink: Sink = Arc::new(move |_, incoming| {
+            if let Incoming::Reply { tag, result } = incoming {
+                sink_seen.lock().unwrap().push((tag, result));
+            }
+        });
+        let connection = Connection::new(std::io::sink(), 9, 9);
+        connection.reply_to(1_900_000_000_000, 3).unwrap();
+        let steer = connection.answer_to(4).unwrap();
+        let mut lines = line(
+            9,
+            Side::Program,
+            br#"{"jsonrpc":"2.0","id":4,"result":{"outcome":"injected"}}"#,
+        );
+        lines.extend(line(
+            10,
+            Side::Program,
+            br#"{"jsonrpc":"2.0","id":1900000000000,"result":{"stopReason":"end_turn"}}"#,
+        ));
+        let thread = connection
+            .follow(std::io::Cursor::new(lines), sink)
+            .unwrap();
+        assert_eq!(
+            connection.wait(&steer, Duration::from_secs(30)),
+            Ok(json!({"outcome": "injected"}))
+        );
+        thread.join().unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [(3, Ok(json!({"stopReason": "end_turn"})))]
         );
     }
 }

@@ -977,15 +977,16 @@ function sessionPress(onOpen: ((paneId: string) => void) | undefined, pane: stri
 
 /**
  * Whether a notice is answered, one rule for every kind: a later item of the
- * thread speaks after it (the operator's message, the agent's reply, or a newer
- * notice that says where things stand now), or, for a failed turn, a message
+ * thread speaks after it (the operator's message, the agent's reply, a newer
+ * notice that says where things stand now, or Hide's question about work that
+ * was cut, whose answer is the way on), or, for a failed turn, a message
  * already waits to go. A settled notice offers no action and no longer moves
  * (S1: a `받는 중` and a `받지 못했어요 · 다시 받기` above the answer a
  * successful `다시 받기` brought).
  */
 export function noticeSettled(items: readonly DeskItem[], index: number, waiting: boolean): boolean {
   if (waiting && items[index]?.kind === "notice" && items[index].notice === "turn_failed") return true;
-  return items.slice(index + 1).some((later) => later.kind === "user" || later.kind === "reply" || later.kind === "notice");
+  return items.slice(index + 1).some((later) => later.kind === "user" || later.kind === "reply" || later.kind === "notice" || (later.kind === "ask" && later.lost !== undefined));
 }
 
 function replyBefore(items: readonly DeskItem[], index: number): string | null {

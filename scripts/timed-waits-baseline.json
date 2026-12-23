@@ -200,7 +200,7 @@
     "hide-core/src/runtime/tests/ssh_sign_in.rs": 1,
     "hide-core/src/worktree_behavior_tests.rs": 3,
     "hide-desk/src/install.rs": 1,
-    "hide-desk/tests/it/host.rs": 2,
+    "hide-holder/tests/it/desk/host.rs": 2,
     "hide-holder/tests/it/fixture_v1.rs": 1,
     "hide-holder/tests/it/node.rs": 2,
     "hide-holder/tests/it/role.rs": 12,

@@ -94,7 +94,10 @@ pub enum CommandKind {
     Status {
         json: bool,
     },
-    Stop,
+    Stop {
+        /// End the bots at work too, which otherwise work on in their rooms.
+        bots: bool,
+    },
     /// `hide restart --daemon <pid> --started <start>`: `stop`, then
     /// `connect`, for the daemon with that pid and start time only. A daemon runs it for itself when its pane holders
     /// died without saying why (`holder_restart`), so the start finds and
@@ -523,7 +526,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     Topic {
         word: "stop",
         shown: Shown::Row("Hide", "stop Hide's background service"),
-        usage: || "usage: hide stop".to_owned(),
+        usage: || STOP_USAGE.to_owned(),
     },
     Topic {
         word: "version",
@@ -722,7 +725,11 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             let json = iter.any(|arg| arg == "--json");
             Ok(CommandKind::Status { json })
         }
-        Some("stop") => Ok(CommandKind::Stop),
+        Some("stop") => match (iter.next().map(String::as_str), iter.next()) {
+            (None, _) => Ok(CommandKind::Stop { bots: false }),
+            (Some("--bots"), None) => Ok(CommandKind::Stop { bots: true }),
+            _ => Err(STOP_USAGE.to_owned()),
+        },
         Some("always-on") => crate::always_on::cli::parse(&args[2..]).map(CommandKind::AlwaysOn),
         Some("restart") => match (
             iter.next().map(String::as_str),
@@ -1508,7 +1515,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         CommandKind::Connect => connect_json(&env),
         CommandKind::Status { json: true } => status_json(&env.state_dir),
         CommandKind::Status { json: false } => status(&env.state_dir, env.idle_secs),
-        CommandKind::Stop => stop(&env.state_dir),
+        CommandKind::Stop { bots } => stop(&env.home, &env.state_dir, bots),
         CommandKind::AlwaysOn(command) => {
             crate::always_on::cli::run(&command, &env.home, &env.state_dir)
         }
@@ -3248,9 +3255,9 @@ fn connect_json(env: &Env) -> Result<(), String> {
 /// about or stopped.
 fn needed_keys(kind: &CommandKind) -> Option<&'static [&'static str]> {
     match kind {
-        CommandKind::Stop | CommandKind::Status { json: true } | CommandKind::AlwaysOn(_) => {
-            Some(env::STATE_FOLDER_KEYS)
-        }
+        CommandKind::Stop { .. }
+        | CommandKind::Status { json: true }
+        | CommandKind::AlwaysOn(_) => Some(env::STATE_FOLDER_KEYS),
         CommandKind::RuntimePrepare => Some(&[env::HOME]),
         CommandKind::Status { json: false } => Some(env::STATUS_KEYS),
         _ => None,
@@ -3571,7 +3578,12 @@ fn daemon_to_restart(
         }))
 }
 
-fn stop(state_dir: &Path) -> Result<(), String> {
+const STOP_USAGE: &str = "usage: hide stop [--bots]
+A bot at work goes on without Hide, and the next Hide shows what it did; --bots ends its work too.";
+
+/// Stops the daemon of `state_dir`, and with `bots` the bots at work it
+/// leaves in their rooms (docs/adr/0073), as before Hide is removed.
+fn stop(home: &Path, state_dir: &Path, bots: bool) -> Result<(), String> {
     // First, so a login item does not start the core again (PRD
     // device-connect-iroh D-41); `hide connect` puts it back.
     crate::login_item::release(state_dir)?;
@@ -3585,6 +3597,24 @@ fn stop(state_dir: &Path) -> Result<(), String> {
             println!("Hide is not running.");
         }
         None => println!("Hide is not running."),
+    }
+    if bots {
+        let rooms = hide_kit::panes::rooms::Rooms::open(home, state_dir, |_| {})?;
+        let (mut ended, mut left) = (0, Vec::new());
+        for found in rooms.find()? {
+            match rooms.end(&found.record.room) {
+                Ok(_) => ended += usize::from(found.lives),
+                Err(error) => left.push(error),
+            }
+        }
+        println!("Ended the work of {ended} bot(s).");
+        if !left.is_empty() {
+            return Err(format!(
+                "{} bot(s) could not be ended: {}",
+                left.len(),
+                left.join("; ")
+            ));
+        }
     }
     Ok(())
 }

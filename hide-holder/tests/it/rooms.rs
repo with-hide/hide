@@ -476,6 +476,29 @@ fn a_later_hided_takes_the_room_over_and_the_earlier_is_told_and_not_heard() {
     );
 }
 
+/// What an earlier hided wrote is in the room by the time the next one is
+/// welcomed, numbered before its first new line, or never gets there: so what
+/// the next one reads of before is all the program was ever given.
+#[test]
+fn what_an_earlier_hided_wrote_is_there_by_the_welcome_or_never() {
+    let house = house();
+    let record = house.start(&[]);
+    let mut client = house.connect(&record.room, None);
+    for round in 0..40 {
+        let last = format!("last {round}");
+        client.say(&last);
+        client = house.connect(&record.room, None);
+        let mark = "m".repeat(100 + round);
+        client.say(&mark);
+        let lines = client.until(&heard(mark.len()));
+        let mut there = lines.iter().filter(|line| line.bytes == last.as_bytes());
+        if let Some(line) = there.next() {
+            assert!(line.number < client.welcome.next, "{round}: {line:?}");
+            assert!(there.next().is_none(), "{round}: twice");
+        }
+    }
+}
+
 /// With nobody there, a full file holds the bot: it waits at its next write
 /// and nothing is dropped. The next hided hears the turn whole from its
 /// start, and the bot goes on as room comes.

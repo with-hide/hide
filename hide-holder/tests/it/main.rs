@@ -6,6 +6,7 @@ mod clipboard;
 mod connections;
 #[cfg(windows)]
 mod conpty;
+mod desk;
 mod fixture_v1;
 mod folders;
 mod idle;

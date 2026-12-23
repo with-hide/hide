@@ -1,9 +1,10 @@
-//! A Desk process end to end against a stand-in ACP agent: this test binary
-//! run again in the agent's role. It proves what a caller of the host relies
-//! on: the session opens, a turn's reply and its permission request
+//! An agent in its room end to end against a stand-in ACP agent: this test
+//! binary run again in the agent's role. It proves what a caller of the host
+//! relies on: the session opens, a turn's reply and its permission request
 //! arrive, a command the agent runs finds Desk's own `hide` first, the
 //! agent has the account's environment without a pane's identity or Hide's
-//! own variables, and ending the host leaves nothing it started running.
+//! own variables, ending the host leaves nothing it started running, and one
+//! left goes on for the next, which hears its whole turn and answers it.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
@@ -15,11 +16,15 @@ use std::time::{Duration, Instant};
 
 use hide_desk::AdapterId;
 use hide_desk::adapter::{self, Launch, Paths};
-use hide_desk::host::Host;
+use hide_desk::host::{Host, Joined};
 use hide_desk::permission::allow_once;
-use hide_desk::rpc::{Incoming, Sink};
+use hide_desk::rpc::{CallError, Incoming, Message, Sink};
 use hide_desk::session::{self, OpenError};
+use hide_holder_protocol::room::Side;
 use serde_json::{Value, json};
+
+use super::house;
+use crate::support::Home;
 
 /// The variable that puts this binary in the stand-in agent's role.
 pub(crate) const ROLE: &str = "HIDE_DESK_TEST_ROLE";
@@ -243,7 +248,12 @@ fn stand_in_agent() {
 }
 
 /// The arguments that run this binary as the stand-in agent alone.
-const STAND_IN: [&str; 4] = ["--exact", "host::stand_in_agent", "-q", "--test-threads=1"];
+const STAND_IN: [&str; 4] = [
+    "--exact",
+    "desk::host::stand_in_agent",
+    "-q",
+    "--test-threads=1",
+];
 
 pub(crate) fn launch(role: &str, cwd: &Path) -> Launch {
     Launch {
@@ -254,17 +264,23 @@ pub(crate) fn launch(role: &str, cwd: &Path) -> Launch {
     }
 }
 
-fn start(role: &str, cwd: &Path) -> (Host, Receiver<Incoming>) {
-    start_launch(&launch(role, cwd))
+fn start(home: &Home, role: &str) -> (Host, Receiver<Incoming>) {
+    start_launch(home, &launch(role, home.path()))
 }
 
-fn start_launch(launch: &Launch) -> (Host, Receiver<Incoming>) {
+fn start_launch(home: &Home, launch: &Launch) -> (Host, Receiver<Incoming>) {
+    let (sink, received) = heard();
+    let host = Host::start(&house(home), launch, "noted".into(), sink).unwrap();
+    (host, received)
+}
+
+fn heard() -> (Sink, Receiver<Incoming>) {
     let (sender, received) = mpsc::channel();
     let sender = Mutex::new(sender);
-    let sink: Sink = Arc::new(move |incoming| {
+    let sink: Sink = Arc::new(move |_, incoming| {
         let _ = sender.lock().unwrap().send(incoming);
     });
-    (Host::start(launch, sink).unwrap(), received)
+    (sink, received)
 }
 
 /// A copy of this binary named `hide` in `folder`, which answers where it is.
@@ -292,8 +308,8 @@ fn text(incoming: Incoming) -> String {
 
 #[test]
 fn a_turn_s_reply_and_its_permission_request_reach_the_owner() {
-    let folder = tempfile::tempdir().unwrap();
-    let (host, received) = start("agent", folder.path());
+    let folder = Home::new();
+    let (host, received) = start(&folder, "agent");
     let connection = host.connection().clone();
     let opened = session::open(&connection, folder.path(), None).unwrap();
     assert_eq!(opened.session_id, "s1");
@@ -302,7 +318,7 @@ fn a_turn_s_reply_and_its_permission_request_reach_the_owner() {
     // The startup text the agent says it writes on its own is not a reply.
     assert_eq!(opened.prelude.as_deref(), Some("pi v1 started"));
 
-    session::prompt(&connection, "s1", "ping", 7).unwrap();
+    session::prompt(&connection, "s1", "ping", 1_900, 7).unwrap();
     assert_eq!(text(next(&received)), "pong");
     let Incoming::Request { id, method, params } = next(&received) else {
         panic!("no permission request");
@@ -334,18 +350,18 @@ fn a_turn_s_reply_and_its_permission_request_reach_the_owner() {
 
 /// letter-47179: a session loaded after `다시 시작` replays the
 /// conversation, and the owner reads those updates only after it sent the
-/// next prompt. Numbered as they arrived, every replayed one comes before
+/// next prompt. By the room's numbers, every replayed one comes before
 /// the prompt's mark, so the turn owns its own answer alone.
 #[test]
 fn a_loaded_session_s_replay_arrives_before_the_next_prompt_s_mark() {
-    let folder = tempfile::tempdir().unwrap();
+    let folder = Home::new();
     let (sender, received) = mpsc::channel();
     let sender = Mutex::new(sender);
-    let arrivals = session::Arrivals::default();
-    let sink = arrivals.sink(move |number, incoming| {
+    let sink: Sink = Arc::new(move |number, incoming| {
         let _ = sender.lock().unwrap().send((number, incoming));
     });
-    let host = Host::start(&launch("replay", folder.path()), sink).unwrap();
+    let launch = launch("replay", folder.path());
+    let host = Host::start(&house(&folder), &launch, String::new(), sink).unwrap();
     let connection = host.connection().clone();
     let opened = session::open(&connection, folder.path(), Some("s1")).unwrap();
     assert!(opened.resumed);
@@ -353,8 +369,8 @@ fn a_loaded_session_s_replay_arrives_before_the_next_prompt_s_mark() {
     // As Desk's worker does: the mark read just before the prompt, and
     // every message read only after it, the replay still waiting.
     let mut turn = session::TurnReader::new(opened.prelude.clone(), None);
-    let from = arrivals.next();
-    session::prompt(&connection, "s1", "델타넷째", 9).unwrap();
+    let from = connection.next_line();
+    session::prompt(&connection, "s1", "델타넷째", 1_900, 9).unwrap();
     turn.start(9, from);
     let (mut replayed, mut reply) = (0, Vec::new());
     loop {
@@ -389,17 +405,18 @@ fn a_loaded_session_s_replay_arrives_before_the_next_prompt_s_mark() {
 /// the refusal arrives.
 #[test]
 fn an_agent_says_it_is_signed_out_before_it_refuses_the_open() {
-    let folder = tempfile::tempdir().unwrap();
+    let folder = Home::new();
     let signed_out = Arc::new(Mutex::new(None));
     let seen = Arc::clone(&signed_out);
-    let sink: Sink = Arc::new(move |incoming| {
+    let sink: Sink = Arc::new(move |_, incoming| {
         if let Incoming::Notification { method, params } = &incoming
             && let Some(signed_in) = session::sign_in_status(method, params)
         {
             *seen.lock().unwrap() = Some(!signed_in);
         }
     });
-    let host = Host::start(&launch("stale-login", folder.path()), sink).unwrap();
+    let launch = launch("stale-login", folder.path());
+    let host = Host::start(&house(&folder), &launch, String::new(), sink).unwrap();
     let opened = session::open(host.connection(), folder.path(), None);
     assert!(matches!(opened, Err(OpenError::Failed(_))), "{opened:?}");
     assert_eq!(*signed_out.lock().unwrap(), Some(true));
@@ -411,7 +428,7 @@ fn an_agent_says_it_is_signed_out_before_it_refuses_the_open() {
 /// so a command the agent runs with the process's `PATH` reaches Desk's.
 #[test]
 fn a_command_desk_s_agent_runs_finds_desk_s_own_hide_before_the_account_s() {
-    let root = tempfile::tempdir().unwrap();
+    let root = Home::new();
     let desk = root.path().join("desk");
     let desk_hide = hide_in(&root.path().join("app"));
     let account = root.path().join("account-bin");
@@ -435,11 +452,11 @@ fn a_command_desk_s_agent_runs_finds_desk_s_own_hide_before_the_account_s() {
     .unwrap();
     launch.args = STAND_IN.into_iter().map(OsString::from).collect();
     launch.env.push((ROLE.into(), "agent".into()));
-    let (host, received) = start_launch(&launch);
+    let (host, received) = start_launch(&root, &launch);
     let connection = host.connection().clone();
     session::open(&connection, &desk, None).unwrap();
 
-    session::prompt(&connection, "s1", "which hide", 1).unwrap();
+    session::prompt(&connection, "s1", "which hide", 1_900, 1).unwrap();
     let found = text(next(&received));
     assert_eq!(
         hide_platform::fs::identity::canonical(&found).unwrap(),
@@ -455,7 +472,7 @@ fn a_command_desk_s_agent_runs_finds_desk_s_own_hide_before_the_account_s() {
 /// pane's identity and Hide's own variables do not, wherever they come from.
 #[test]
 fn the_agent_has_the_account_s_environment_but_no_pane_identity_or_hide_s_own() {
-    let root = tempfile::tempdir().unwrap();
+    let root = Home::new();
     let desk = root.path().join("desk");
     let account: Vec<(OsString, OsString)> = [
         ("DESK_PROVIDER_KEY", "from-the-profile"),
@@ -483,7 +500,7 @@ fn the_agent_has_the_account_s_environment_but_no_pane_identity_or_hide_s_own() 
     .unwrap();
     launch.args = STAND_IN.into_iter().map(OsString::from).collect();
     launch.env.push((ROLE.into(), "agent".into()));
-    let (host, received) = start_launch(&launch);
+    let (host, received) = start_launch(&root, &launch);
     let connection = host.connection().clone();
     session::open(&connection, &desk, None).unwrap();
 
@@ -491,6 +508,7 @@ fn the_agent_has_the_account_s_environment_but_no_pane_identity_or_hide_s_own() 
         &connection,
         "s1",
         "env DESK_PROVIDER_KEY,HERDR_PANE_ID,HIDE_STATE_DIR,HIDE_CAP_REF,GROK_HOME",
+        1_900,
         1,
     )
     .unwrap();
@@ -510,11 +528,11 @@ fn the_agent_has_the_account_s_environment_but_no_pane_identity_or_hide_s_own() 
 
 #[test]
 fn ending_the_host_leaves_nothing_it_started_running() {
-    let folder = tempfile::tempdir().unwrap();
-    let (host, received) = start("agent", folder.path());
+    let folder = Home::new();
+    let (host, received) = start(&folder, "agent");
     let connection = host.connection().clone();
     session::open(&connection, folder.path(), None).unwrap();
-    session::prompt(&connection, "s1", "start a sleeper", 1).unwrap();
+    session::prompt(&connection, "s1", "start a sleeper", 1_900, 1).unwrap();
     let sleeper: u32 = text(next(&received)).parse().unwrap();
     assert!(hide_platform::process::descends_from(sleeper, host.pid()));
     let agent = host.pid();
@@ -531,6 +549,83 @@ fn ending_the_host_leaves_nothing_it_started_running() {
             "{incoming:?}"
         );
     }
+}
+
+/// The hided that held a room ends while its agent waits for an answer: the
+/// agent waits on, and the next one hears the turn from its start, both
+/// sides in order, answers what is still open and hears the end of the
+/// prompt it never sent. The room says what the first one noted of it last.
+#[test]
+fn an_agent_left_at_work_is_heard_from_its_turn_s_start_and_goes_on_with_the_next() {
+    let home = Home::new();
+    let (host, received) = start(&home, "agent");
+    let connection = host.connection().clone();
+    session::open(&connection, home.path(), None).unwrap();
+    session::prompt(&connection, "s1", "ping", 1_900, 7).unwrap();
+    assert_eq!(text(next(&received)), "pong");
+    assert!(matches!(next(&received), Incoming::Request { .. }));
+    host.note("noted again").unwrap();
+    let agent = host.pid();
+    host.leave();
+
+    let rooms = house(&home).rooms;
+    let found = rooms.find().unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(found[0].lives);
+    let record = &found[0].record;
+    assert_eq!(record.note, "noted again");
+    let joined = Joined::join(&rooms, record.clone()).unwrap();
+    let mut host = Host::take_over(Arc::clone(&rooms), joined);
+    assert_eq!(host.pid(), agent);
+    let mut before = Vec::new();
+    let mut open = None;
+    while let Some(old) = host.old().unwrap() {
+        let what = match old.message {
+            Message::Request { id, method, .. } => {
+                if old.side == Side::Program {
+                    open = Some(id);
+                }
+                method
+            }
+            Message::Notification { method, .. } => method,
+            Message::Response { .. } => "answer".into(),
+        };
+        before.push((old.side, what));
+    }
+    let hided = |what: &str| (Side::Hided, what.to_owned());
+    let agent = |what: &str| (Side::Program, what.to_owned());
+    assert_eq!(
+        before,
+        [
+            hided("initialize"),
+            agent("answer"),
+            hided("session/new"),
+            agent("answer"),
+            hided(session::PROMPT),
+            agent("session/update"),
+            agent("session/request_permission"),
+        ]
+    );
+    let connection = host.connection().clone();
+    connection.reply_to(1_900, 8).unwrap();
+    let (sink, received) = heard();
+    host.follow(sink).unwrap();
+    connection
+        .respond(
+            &open.unwrap(),
+            json!({"outcome": {"outcome": "selected", "optionId": "yes"}}),
+        )
+        .unwrap();
+    assert_eq!(text(next(&received)), "chose yes");
+    assert!(matches!(next(&received), Incoming::Reply { tag: 8, .. }));
+    // A request of its own takes an id the first never used.
+    let unknown = connection.call("nothing", json!({}), WAIT);
+    assert!(
+        matches!(unknown, Err(CallError::Rejected(_))),
+        "{unknown:?}"
+    );
+    host.end().unwrap();
+    assert!(rooms.find().unwrap().is_empty());
 }
 
 #[allow(clippy::disallowed_methods)] // a polling helper: it sleeps between observations of a state, bounded by a deadline

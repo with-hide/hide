@@ -217,10 +217,12 @@ jobs:
           pattern: rust-tests-windows-*
           merge-multiple: true
           path: ${{ runner.temp }}
-      - name: A paired computer's node and its panes, and OpenSSH through Hide's askpass
+      - name: A paired computer's node and its panes, a bot's room, and OpenSSH through Hide's askpass
         # hided/tests/it/guest_node.rs (PRD device-connect-iroh D-77): a
         # guest's pane started from the node the host started, typed into and
-        # kept past the node's end. hided/tests/it/system_ssh.rs (PRD
+        # kept past the node's end. hided/tests/it/bot_at_work.rs
+        # (docs/adr/0073): a bot at work whose hided is killed, stopped and
+        # started again. hided/tests/it/system_ssh.rs (PRD
         # system-ssh-device-link, B34): the inbox ssh-keygen.exe reads a
         # key's passphrase through `hide` as its askpass. First, since its
         # archive holds the programs the next step starts.
@@ -228,7 +230,7 @@ jobs:
         run: |
           export HIDE_TEST_HOLDER_BIN="$PWD/target/debug/hide-holder.exe" HIDE_TEST_HIDE_BIN="$PWD/target/debug/hide.exe"
           . scripts/prepare-ignored-tests.sh
-          bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/other.tar.zst" -E 'binary_id(hided::it) & (test(/^guest_node::/) | test(=system_ssh::windows_inbox_openssh_asks_through_hides_askpass))' --run-ignored only --success-output immediate --test-threads 1
+          bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/other.tar.zst" -E 'binary_id(hided::it) & (test(/^(guest_node|bot_at_work)::/) | test(=system_ssh::windows_inbox_openssh_asks_through_hides_askpass))' --run-ignored only --success-output immediate --test-threads 1
       - name: The core's own engine in Windows PowerShell
         # hide-core/src/engine/contract.rs: the core's own engine over pane
         # holders meets the engine contract in Windows PowerShell.

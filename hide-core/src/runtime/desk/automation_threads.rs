@@ -138,17 +138,13 @@ impl Runtime {
             return;
         }
         // The turn's end makes its reply from what it changed (`finish_turn`).
-        let Some(turn) = self
-            .desk
-            .seats
-            .of(thread)
-            .and_then(|seat| self.desk.seats.get_mut(seat))
-            .and_then(|seat| seat.turn.as_mut())
-        else {
-            return;
-        };
-        if !turn.changed.iter().any(|one| one == id) {
-            turn.changed.push(id.to_owned());
+        let noted = self.desk_turn_keep(thread, |kept| {
+            if !kept.changed.iter().any(|one| one == id) {
+                kept.changed.push(id.to_owned());
+            }
+        });
+        if noted {
+            self.desk.threads.save_body(thread);
         }
     }
 
@@ -168,18 +164,19 @@ impl Runtime {
             .seats
             .of(thread)
             .ok_or("automation_draft_no_turn")?;
-        let turn = self
+        let held = self
             .desk
             .seats
-            .get_mut(seat)
-            .and_then(|seat| seat.turn.as_mut())
+            .get(seat)
+            .and_then(|seat| seat.turn.as_ref())
+            .map(|turn| turn.kept.drafts.len())
             .ok_or("automation_draft_no_turn")?;
-        if turn.drafts.len() >= crate::automations::REPLY_DRAFTS {
+        if held >= crate::automations::REPLY_DRAFTS {
             return Err("automation_drafts_full");
         }
-        turn.drafts.push(card);
-        let index = u32::try_from(turn.drafts.len() - 1).unwrap_or(u32::MAX);
-        Ok((item, index))
+        self.desk_turn_keep(thread, |kept| kept.drafts.push(card));
+        self.desk.threads.save_body(thread);
+        Ok((item, u32::try_from(held).unwrap_or(u32::MAX)))
     }
 
     /// Queues run `post` in its automation's thread, making the thread on
@@ -426,6 +423,9 @@ impl Runtime {
         };
         if let Some(line) = self.desk.threads.line_mut(thread) {
             line.turn_ends(ended);
+        }
+        if let Some(body) = self.desk.threads.body_mut(thread) {
+            body.turn = None;
         }
     }
 

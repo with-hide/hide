@@ -34,7 +34,7 @@ use serde_json::Value;
 use crate::AdapterId;
 use crate::adapter::Launch;
 use crate::commands::{self, Commands};
-use crate::host::Host;
+use crate::host::{Host, House};
 use crate::rpc::{CallError, Incoming};
 use crate::session;
 
@@ -96,11 +96,14 @@ const INITIALIZE: u64 = 1;
 const NEW_SESSION: u64 = 2;
 const DELETE_SESSION: u64 = 3;
 
-/// Reads `adapter`'s commands from a process `launch` starts, in `cwd`,
-/// within `bounds`. The process and everything it started end before this
-/// returns, on every path; `stop` ends the read within a fifth of a second.
+/// Reads `adapter`'s commands from a process `launch` starts in `house`, in
+/// `cwd`, within `bounds`. The process and everything it started end before
+/// this returns, on every path; `stop` ends the read within a fifth of a
+/// second. A hided that ends meanwhile leaves a room with nothing noted, which
+/// the next one ends.
 pub fn read(
     adapter: AdapterId,
+    house: &House,
     launch: &Launch,
     cwd: &Path,
     stop: &AtomicBool,
@@ -108,7 +111,7 @@ pub fn read(
 ) -> Result<Commands, Unread> {
     let (sender, heard) = mpsc::channel();
     let sender = Mutex::new(sender);
-    let sink: crate::rpc::Sink = Arc::new(move |incoming: Incoming| {
+    let sink: crate::rpc::Sink = Arc::new(move |_, incoming: Incoming| {
         let heard = match incoming {
             Incoming::Reply { tag, result } => Heard::Reply(tag, result),
             Incoming::Notification { method, params } => {
@@ -133,14 +136,14 @@ pub fn read(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .send(heard);
     });
-    let host = Host::start(launch, sink)
+    let host = Host::start(house, launch, String::new(), sink)
         .map_err(|error| Unread::Failed(format!("the process did not start: {error}")))?;
     let result = listen(&host, &heard, cwd, stop, bounds);
-    let tail = host.stderr_tail();
     let ended = host.end();
+    let tail = ended.as_deref().unwrap_or_default();
     let read = match result {
         Ok(update) => commands::read(adapter, &update),
-        Err(Unread::Failed(detail)) if !tail.is_empty() => {
+        Err(Unread::Failed(detail)) if !tail.is_empty() && !detail.contains(tail) => {
             return Err(Unread::Failed(format!("{detail}: {tail}")));
         }
         Err(unread) => return Err(unread),
@@ -148,7 +151,7 @@ pub fn read(
     // A tree whose end the system could not confirm is reported, not its
     // list: the caller logs why and remembers the read as failed, so the
     // next look at a moved mark (or the operator's `/`) starts it afresh;
-    // the tied start still ends what is left with hided.
+    // the room's record stays for the next start to end it by.
     if let Err(error) = ended {
         return Err(Unread::Failed(format!("the process did not end: {error}")));
     }

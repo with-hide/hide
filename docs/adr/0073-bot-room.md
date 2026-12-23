@@ -2,13 +2,14 @@
 
 - Status: Accepted
 - Date: 2026-12-23
-- Code: `hide-holder/src/room.rs`, `hide-holder/src/kept.rs`, `hide-holder/src/opening.rs`, `hide-holder-protocol/src/room.rs`, `hide-kit/src/panes/rooms.rs`
+- Code: `hide-holder/src/room.rs`, `hide-holder/src/kept.rs`, `hide-holder/src/opening.rs`, `hide-holder-protocol/src/room.rs`, `hide-kit/src/panes/rooms.rs`, `hide-desk/src/host.rs`, `hide-desk/src/rpc.rs`, `hide-core/src/desk/left_rooms.rs`, `hide-core/src/runtime/desk/take_over.rs`, `hide-core/src/runtime/desk/seat.rs`
 
 ## Context
 
-A Hide bot's agent is a child of `hided` that talks in lines on its standard streams ([Desk](0032-desk.md#desk)), so it ends with `hided`: an update, a crash or a restart cuts the answer it was writing, a permission it waited on and the work it had started (with-hide/hide#4110).
+A Hide bot's agent was a child of `hided` that talks in lines on its standard streams ([Desk](0032-desk.md#desk)), so it ended with `hided`: an update, a crash or a restart cut the answer it was writing, a permission it waited on and the work it had started (with-hide/hide#4110).
 A pane's agent does not, because its pane has a holder that outlives the daemon ([The pane holder](0010-pane-holder.md#the-pane-holder)).
 The holder could not be used as it was: it keeps a terminal and a parsed screen, and what a new connection is sent is the screen as it is now, while a bot's connection is a stream of messages of which every one counts.
+Which bots go on by the operator's decision of 2026-12-23: every one at work, through an update, a restart, a stop or a crash, with no word to the person.
 
 A room here is a process.
 It is not the room a person sees in Hide Bot, which is a bot's conversation ([Bots talk to bots in a thread](0071-bots-talk-in-a-thread.md)).
@@ -105,8 +106,70 @@ A room that ended without being asked leaves its record, and so does one that wa
 The lines are what the person and the bot said, so they go at the first look at a room that is over (`find`), and lines no record names go with them; the record goes when `hided` ends the room.
 Logs of rooms that are gone are kept to the newest 32; a log never holds what was said.
 
+### Every agent runs in one
+
+`hided` starts every agent of Hide Bot in a room (`hide_desk::host::Host`) and has no other way to start one: a thread's, a main conversation's, an automation run's, a called bot's, a seat's kept for another device, and the short start that reads an agent's commands.
+The room's environment is the whole one the agent gets, the account's and Desk's own; nothing of `hided`'s, no pane's identity and no `HIDE_` variable but the bot's capability is in it.
+Its caps count the tree from the agent's own process.
+The note says whose the room is: the thread, the identity it acts under, the agent, its profile, account and session, what the session said it can do, the work it runs in the background, and the line its last finished turn ended with.
+
+### The takeover
+
+A start looks for rooms before it settles any mark of a turn ([ADR 0074](0074-cut-turns.md#a-turn-under-way)), so the work of a bot whose room it holds is neither asked about, nor given again, nor a failed run.
+
+| What the start finds | What it does |
+| --- | --- |
+| A room that lives, whose thread has a turn under way | Takes it over, and goes on with the turn |
+| A room that lives, whose thread rests and whose agent runs on work a finished turn left | Takes it over, and hears the turn its agent begins by itself |
+| A room that lives, whose bot rests, whose thread is gone, or whose note this build cannot read; every room while Hide Bot is off | Ends it; the next message opens the session again |
+| A room that is over, that speaks no version this build does, or whose process is not the one its record names | Ends it; its turn was cut, and ADR 0074 says what becomes of it |
+
+The room wins on what was said, given and answered; the thread's mark wins on whether a turn goes on; and what the thread keeps of the turn (`TurnKept`) is read only for what neither holds, and says nothing of a turn that started at another time than the mark's.
+So a turn that ended with no Hide there still has its mark: its room is read, its whole reply stands, its thread is told and rung once, and nothing is asked.
+
+Whether something reached the agent is whether its line is in the room, by its number and never by what a file says was sent.
+That holds because a room lets an earlier connection go, and drops what it had not read of it, before it answers the next: a line that is not there then never gets there.
+The prompt goes as the request whose id is the mark's start (`ThreadTurn::at_ms`), a message given to a turn under way as one made from the message's own number (`session::steer_id`), and every other request of a `hided` takes ids from the first line it was new to the room at, so no id is used twice and an answer to an earlier `hided`'s call finds its place.
+
+| What Hide gave | Its line is in the room | It is not |
+| --- | --- | --- |
+| The prompt | The turn goes on; it is not sent again | The message stands in line again and goes by itself; the room is ended |
+| The answer to a permission | The card says so, saved or not | The card stands and waits, pressed or not |
+| ■ | The turn ends as stopped | It is sent once the room is read |
+| A waiting message, into the turn | It counts as given by the agent's own answer | It waits again |
+
+A message goes again by itself only while its room lives to say that the agent never got it; with the room gone too, nobody can, and the person is asked.
+One the person had stopped goes nowhere.
+
+The seat's runner reads the lines of before, both sides, and tells them by the reports of a live turn, so the half reply, its steps and its cards are built by the one path that builds them.
+While it reads, the seat sends, answers and opens nothing (`Seat::taking_over`), a press or a stop is kept or refused, and the cards that waited stand with the time they came, which is the ask every notice was rung for, so none rings twice or is withdrawn.
+An agent asks before a step its own settings do not allow, and Hide answers most of those by itself; with no Hide there nobody does, so the bot goes on to the first such step and waits at it.
+The room answers none in Hide's place, since what may run is decided by the rules and the settings of the Hide that is there.
+What the agent asked meanwhile is answered or asked as the reading ends.
+Where the room let the front of a long turn go (`Welcome::from` past `Welcome::turn`), the reply says so by beginning with `…`.
+
+The thread's words keep, with the turn, only what the room does not hold and they do not say already: the message as it left the line, with what went to the agent of its screen and shortcut, its place among the turns and when it was sent; whether it was a command; the instructions its prompt was given; the letters, ends, results and mission inputs it was handed, and whether a thread whose result it was handed asks something; the files it opened, the automation drafts and changes on its reply, the bots it called; the messages that went into it; and where the thread's own items stand in its reply, with each card's request and time.
+It is with the thread's words and not in the index, since a message is long and the index is written whole.
+The rest is read back or follows: the words, the steps and the cards from the room, whom it talks with from its message, a stop from the mark and the room, and its place from the empty reply that holds it.
+A step read again has no time of its own, so it shows none.
+
+The bot's identity is given again under the same number and nonce, and only by the Hide that holds the room: the process that answers on the room's socket is the one its record names, and the program runs under it with the recorded start time.
+A file alone gives nothing.
+It is given before `hided` answers anyone, so a command of such a bot finds either no Hide or its own seat.
+A `hide` command the bot runs with no Hide there is refused as a terminal agent's is, `hide_unavailable`.
+A caller whose processes lead to a room's holder is no pane's (`hided/src/access/origin.rs`): it acts as its bot by the capability, and without one it is an outside program.
+
+The turn ends as it began.
+The message after it opens the session again in a new process, with the profile, the key, the instructions and the build there are then; an agent that loads no session, and one that still runs work in the background, keeps the process it has.
+
+A second start inside the takeover, or an end during it, finds the same room and the same mark, and goes the same way: `hided`'s own end leaves a room it is reading, or whose message has not gone yet, as it leaves one at work.
+
+`hided`'s own end, by `hide stop`, an update or a quit, leaves a bot at work in its room and ends one at rest; what counts as at work is the one answer that keeps a daemon up with no window ([ADR 0007](0007-daemon-lives-with-its-panes.md#the-daemon-lives-with-its-panes)).
+`hide stop --bots` ends every room, and so does removing Hide on Windows ([Update and uninstall](../install/update-uninstall.md#uninstall)).
+Turning Hide Bot off, removing a bot, deleting a thread and ■ end or stop the agent as before, one ordered while its room is read too.
+
 ## Consequences
 
-No bot runs in a room yet: `hided` starts its agents tied to itself until the takeover lands (with-hide/hide#4110).
-A process a bot starts in a room has a program under `~/.hide/holders` above it, which `hided/src/access/origin.rs` reads as a caller inside a pane; the change that puts bots in rooms decides what such a caller is.
-After a downgrade to a build without rooms, a room at work finishes its turn unseen and ends once it has been silent for a day.
+A line between `hided` and an agent takes two more steps through the room's file; `docs/testing/holder-lanes.md` names the measurement.
+After a downgrade to a build without rooms, a room at work finishes its turn unseen and ends once it has been silent for a day, and that build reads the turn as one its own end cut.
+A message sent there meanwhile opens the same session beside the agent that still works on it, which nothing in that build can know; `hide stop --bots` of the newer build, before the older one is installed, leaves no room.

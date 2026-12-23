@@ -52,7 +52,7 @@ impl Usage {
 }
 
 /// Each listed model's context window, by model id.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Windows(HashMap<String, u64>);
 
 impl Windows {

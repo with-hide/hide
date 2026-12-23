@@ -48,7 +48,7 @@ use hide_desk::session::OpenError;
 
 use super::worker::{OpenSessions, Order, launch_for};
 use crate::agent_commands::{ReadMark, ReadMarks};
-use crate::desk::DeskPlaces;
+use crate::desk::{DeskPlaces, DeskPlatform};
 use crate::recover::Resident;
 
 /// What the worker hands the thread.
@@ -221,14 +221,15 @@ impl Reader {
     /// Starts the thread; `open` is the agents whose seats have a session
     /// open, which the seats' runners keep.
     pub(super) fn start(
-        places: DeskPlaces,
+        platform: Arc<dyn DeskPlatform>,
         orders: Sender<Order>,
         open: OpenSessions,
     ) -> std::io::Result<Self> {
         let (wanted, received) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let mut thread = Thread {
-            places,
+            places: platform.places(),
+            platform,
             orders,
             open,
             stop: Arc::clone(&stop),
@@ -262,6 +263,7 @@ impl Drop for Reader {
 }
 
 struct Thread {
+    platform: Arc<dyn DeskPlatform>,
     places: DeskPlaces,
     orders: Sender<Order>,
     open: OpenSessions,
@@ -325,7 +327,12 @@ impl Thread {
             return;
         }
         let cwd = hide_desk::adapter::work_dir(&self.places.desk);
-        let result = read_ahead::read(agent, &launch, &cwd, &self.stop, Bounds::DEFAULT);
+        let result = match self.platform.house() {
+            Ok(house) => {
+                read_ahead::read(agent, &house, &launch, &cwd, &self.stop, Bounds::DEFAULT)
+            }
+            Err(error) => Err(Unread::Failed(error)),
+        };
         if matches!(result, Err(Unread::Stopped)) {
             return;
         }

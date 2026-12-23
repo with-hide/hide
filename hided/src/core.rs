@@ -283,6 +283,7 @@ enum Command {
     },
     SetDesk {
         platform: Arc<dyn hide_core::desk::DeskPlatform>,
+        reply: Sender<()>,
     },
     SetHerdrImport {
         machine: Arc<dyn hide_core::herdr_import::Machine>,
@@ -1540,9 +1541,12 @@ impl CoreHandle {
 
     /// Starts Desk with the identity and places hided gives its process.
     pub fn set_desk(&self, platform: Arc<dyn hide_core::desk::DeskPlatform>) -> Result<(), String> {
+        let (reply, done) = mpsc::channel();
         self.commands
-            .send(Command::SetDesk { platform })
-            .map_err(|_| "core owner thread is gone".to_owned())
+            .send(Command::SetDesk { platform, reply })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        done.recv()
+            .map_err(|_| "core owner thread dropped the desk".to_owned())
     }
 
     /// Has the core offer this machine's Herdr save to move into its own
@@ -2871,7 +2875,10 @@ fn serve(
                     *command,
                 ));
             }
-            Command::SetDesk { platform } => core.set_desk(platform),
+            Command::SetDesk { platform, reply } => {
+                core.set_desk(platform);
+                let _ = reply.send(());
+            }
             Command::SetHerdrImport { machine } => core.set_herdr_import(machine),
             Command::HerdrImportShown { reply } => {
                 let _ = reply.send(core.herdr_import_shown());

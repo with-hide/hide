@@ -287,7 +287,7 @@ impl Runtime {
                 turn.thread == room
                     && turn.message.is_none()
                     && turn.delivered.is_empty()
-                    && !turn.read.results_asking
+                    && !turn.kept.read.results_asking
             })
     }
 
@@ -305,7 +305,7 @@ impl Runtime {
         };
         let results = body.conversation.results.iter();
         results
-            .filter(|receipt| !receipt.call && turn.read.results.contains(&receipt.item))
+            .filter(|receipt| !receipt.call && turn.kept.read.results.contains(&receipt.item))
             .map(|receipt| (receipt.thread, receipt.reply))
             .collect()
     }

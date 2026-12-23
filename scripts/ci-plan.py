@@ -188,10 +188,12 @@ WSL_CRATE_FILES = (
 # The vt lane builds the terminal parser, whose Zig build differs by system,
 # and runs the pane holder's tests, since the holder links the parser and its
 # tests start it on all three systems (docs/TESTING.md, The pane holder); the
-# holder's version folders and a state folder's pane records are hide-kit
-# code those tests check.
+# holder's version folders, a state folder's pane records and its bots' rooms
+# are hide-kit code those tests check, and an agent held in a room
+# (`hide-holder/tests/it/desk/`) hide-desk's.
 VT_CRATES = {"hide-vt", "hide-holder", "hide-holder-protocol"}
-VT_CRATE_FILES = ("hide-kit/src/holders.rs", "hide-kit/src/panes.rs")
+VT_CRATE_FILES = ("hide-kit/src/holders.rs", "hide-kit/src/panes.rs", "hide-kit/src/panes/rooms.rs", "hide-desk/src/host.rs",
+                  "hide-desk/src/rpc.rs", "hide-desk/src/session.rs", "hide-desk/src/read_ahead.rs")
 # The node's holder code and the node the holder restart lane drives
 # (`holder-restart.yml`); with the holder's crates and VT_CRATE_FILES, the
 # crate paths that plan it.

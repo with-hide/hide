@@ -4449,6 +4449,8 @@ pub(super) mod tests {
             queued: Vec::new(),
             settled_ask: 0,
             heard: Vec::new(),
+            turn: None,
+            given: Default::default(),
         };
         let number = runtime
             .desk

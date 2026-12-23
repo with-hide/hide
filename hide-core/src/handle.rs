@@ -108,6 +108,8 @@ pub struct Core {
 impl Drop for Core {
     fn drop(&mut self) {
         self._delivery.take();
+        // The bots are told first, and waited for at the end.
+        let bots = { lock_recover(&self.runtime).end_desk() };
         // Reserve cancellation before any coordinator shutdown can wait: a
         // completing attachment must not enqueue input during destruction.
         let attachment_worker = { lock_recover(&self.runtime).take_attachment_worker() };
@@ -191,6 +193,11 @@ impl Drop for Core {
             crate::diagnostic!(
                 serde_json::json!({"component":"ui_state", "kind":"save.join_failed"})
             );
+        }
+        // A bot's room outlives this process, so one at rest is ended before
+        // it goes; one that takes longer is ended by the next start.
+        if let Some(bots) = bots {
+            let _ = bots.recv_timeout(std::time::Duration::from_secs(2));
         }
     }
 }

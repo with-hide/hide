@@ -213,6 +213,10 @@ it("settles a notice once a later item answers it: no action and no pulse, whate
   // A failed turn is settled by a message waiting to go too; another kind is not.
   expect(noticeSettled([turn] as unknown as DeskItem[], 0, true)).toBe(true);
   expect(noticeSettled([failed] as unknown as DeskItem[], 0, true)).toBe(false);
+  // Hide's question about the work it cut settles the fetch that work waited on; a question of the bot's own does not.
+  const ask = { kind: "ask", id: 5, question: "?", choices: [], session: null, at_ms: 5, answer: null };
+  expect(noticeSettled([preparing, { ...ask, lost: { at_unix_ms: 5 } }] as unknown as DeskItem[], 0, false)).toBe(true);
+  expect(noticeSettled([preparing, ask] as unknown as DeskItem[], 0, false)).toBe(false);
 
   const container = document.createElement("div");
   document.body.append(container);

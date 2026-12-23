@@ -329,6 +329,7 @@ impl Side {
                     grant,
                     tag,
                     adapter: AdapterId::CLAUDE,
+                    line: 1,
                 },
             ));
         });

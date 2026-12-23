@@ -22,8 +22,9 @@ pub(super) const LOOK_FIRST: &str = "look at how far it got before you do anythi
 pub(super) const CUT_HERE: &str =
     "Hide stopped in the middle of your last turn here, and that turn was cut.";
 
-/// `had`, which the turn that was cut had been given already, as it is given
-/// again: its end is marked, since what follows it is new.
+/// `had`, some of which the turn that was cut had been given already
+/// (`ThreadBody::given`), as it is given again: its end is marked, since what
+/// follows it is new.
 pub(super) fn given_again(had: &str) -> String {
     format!(
         "[{CUT_HERE} It had what comes below, so part of it may be done: {LOOK_FIRST}]\n{}\n\
@@ -306,7 +307,20 @@ impl Runtime {
             })?
             .id(),
         };
-        let prompt = self.desk_worded_after_cut(thread, there, guest, true)?;
+        // What reached the agent in place of its words, the window it was
+        // asked over among it, is kept with the turn: the item does not say.
+        let as_it_went = self
+            .desk
+            .threads
+            .body(guest.unwrap_or(thread))
+            .and_then(|body| body.kept_of(&turn))
+            .and_then(|kept| kept.message.clone())
+            .filter(|kept| kept.id == message && called.is_none());
+        let (worded, hotkey) = as_it_went.map_or((None, None), |kept| (kept.to_agent, kept.hotkey));
+        let prompt = match worded {
+            Some(worded) => worded,
+            None => self.desk_worded_after_cut(thread, there, guest, true)?,
+        };
         let DeskItem::User {
             id,
             text,
@@ -331,7 +345,7 @@ impl Runtime {
             to_agent: Some(prompt),
             author,
             intent,
-            hotkey: None,
+            hotkey,
             turn: None,
             spoken,
             call,

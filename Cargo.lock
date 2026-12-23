@@ -1594,6 +1594,7 @@ dependencies = [
  "hide-agent-hooks",
  "hide-ai",
  "hide-desk",
+ "hide-holder-protocol",
  "hide-host",
  "hide-kit",
  "hide-memory",
@@ -1629,6 +1630,8 @@ name = "hide-desk"
 version = "0.1.0"
 dependencies = [
  "hide-agent-adapter",
+ "hide-holder-protocol",
+ "hide-kit",
  "hide-platform",
  "hide-shell",
  "serde",
@@ -1643,6 +1646,7 @@ dependencies = [
 name = "hide-holder"
 version = "0.1.0"
 dependencies = [
+ "hide-desk",
  "hide-holder-protocol",
  "hide-host",
  "hide-kit",
@@ -1745,6 +1749,7 @@ dependencies = [
  "getrandom 0.2.16",
  "hide-agent-adapter",
  "hide-agent-hooks",
+ "hide-desk",
  "hide-holder-protocol",
  "hide-host",
  "hide-kit",

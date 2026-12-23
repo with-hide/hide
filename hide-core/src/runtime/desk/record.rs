@@ -16,7 +16,7 @@
 //! last read ended, so each record is read once; the first read of a session
 //! reads its newest page. A mark belongs to the turn whose prompt went out
 //! last before the record wrote it, as a turn owns only the ACP messages
-//! that came after its prompt ([`hide_desk::session::Arrivals`]): an end
+//! that came after its prompt ([`hide_desk::session::TurnReader`]): an end
 //! written before the newest two turns, such as one a resumed session's
 //! newest page holds, is no turn's.
 //!

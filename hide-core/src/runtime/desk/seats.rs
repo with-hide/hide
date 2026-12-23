@@ -188,6 +188,13 @@ pub(super) struct Seat {
     /// The waiting message given to its running turn whose answer is still
     /// to come (`desk/deliver.rs`).
     pub(super) handing: Option<super::deliver::Handing>,
+    /// Its process was left by an earlier Hide, and its runner reads what was
+    /// said before; until it has, the seat starts and answers nothing
+    /// (`desk/take_over.rs`).
+    pub(super) taking_over: Option<super::take_over::TakingOver>,
+    /// Its open process was left by an earlier Hide and its agent loads a
+    /// session again ([`Seat::outdated`]).
+    pub(super) reopens: bool,
 }
 
 impl Seat {
@@ -199,6 +206,15 @@ impl Seat {
             || !self.approvals.is_empty()
             || self.refusal.is_some()
             || self.handing.is_some()
+            || self.taking_over.is_some()
+    }
+
+    /// Whether its next message opens another process, which loads the
+    /// session: the one it has runs with the program, account and
+    /// instructions of before this Hide. One that still runs work in the
+    /// background is kept, since that work would end with it.
+    pub(super) fn outdated(&self) -> bool {
+        self.reopens && !self.running.named()
     }
 
     /// Lets its process go: the seat holds no session, identity or measure
@@ -218,6 +234,7 @@ impl Seat {
         self.opening = None;
         self.running = crate::model::DeskRunningWork::default();
         self.steers = false;
+        self.reopens = false;
     }
 
     /// Whether it holds a thread or a box written in.

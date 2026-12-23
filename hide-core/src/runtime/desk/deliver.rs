@@ -31,6 +31,19 @@ pub(super) struct Handing {
     pub(super) stopped: bool,
 }
 
+impl Handing {
+    /// Message `message` of thread `thread`, which an earlier Hide gave to the
+    /// turn of the process `grant`.
+    pub(super) fn again(thread: u64, message: u64, grant: u64) -> Self {
+        Self {
+            thread,
+            message,
+            grant,
+            stopped: false,
+        }
+    }
+}
+
 impl Runtime {
     /// The message of thread `thread` on its way to the running turn.
     pub(super) fn desk_handing(&self, thread: u64) -> Option<u64> {
@@ -232,14 +245,16 @@ impl Runtime {
                     spoken: message.spoken,
                     call: None,
                 });
+                let to_agent = message.to_agent;
                 if let Some(turn) = held.turn.as_mut() {
                     let after = turn.done();
                     turn.delivered.push(Delivered {
                         message: id,
-                        to_agent: message.to_agent,
+                        to_agent: to_agent.clone(),
                         after,
                     });
                 }
+                self.desk_turn_keep(thread, |kept| kept.delivered.push((id, to_agent)));
                 self.desk_mark_item(thread, id);
             }
         }

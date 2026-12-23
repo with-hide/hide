@@ -12,11 +12,14 @@ use hide_desk::AdapterId;
 use hide_desk::commands::Commands;
 use hide_desk::read_ahead::{self, Bounds, Unread};
 
-use crate::host::{PID_FILE, launch};
+use super::host::{PID_FILE, launch};
+use super::house;
+use crate::support::Home;
 
-/// Reads Codex's commands from the stand-in in `role`, in `folder`, and the
-/// pid it ran as, which it writes to `folder/pid` as it starts.
-fn read_in(folder: &Path, role: &str, stop: &AtomicBool) -> (Result<Commands, Unread>, u32) {
+/// Reads Codex's commands from the stand-in in `role`, in `home`, and the
+/// pid it ran as, which it writes to `home/pid` as it starts.
+fn read_in(home: &Home, role: &str, stop: &AtomicBool) -> (Result<Commands, Unread>, u32) {
+    let folder: &Path = home.path();
     let pid_file = folder.join("pid");
     let mut launch = launch(role, folder);
     launch.env.push((PID_FILE.into(), pid_file.clone().into()));
@@ -25,7 +28,14 @@ fn read_in(folder: &Path, role: &str, stop: &AtomicBool) -> (Result<Commands, Un
         settle: Duration::from_millis(300),
         ..Bounds::DEFAULT
     };
-    let read = read_ahead::read(AdapterId::CODEX, &launch, folder, stop, bounds);
+    let read = read_ahead::read(
+        AdapterId::CODEX,
+        &house(home),
+        &launch,
+        folder,
+        stop,
+        bounds,
+    );
     let pid = std::fs::read_to_string(&pid_file)
         .ok()
         .and_then(|pid| pid.parse().ok())
@@ -34,8 +44,8 @@ fn read_in(folder: &Path, role: &str, stop: &AtomicBool) -> (Result<Commands, Un
 }
 
 fn read_as(role: &str) -> (Result<Commands, Unread>, u32) {
-    let folder = tempfile::tempdir().unwrap();
-    read_in(folder.path(), role, &AtomicBool::new(false))
+    let folder = Home::new();
+    read_in(&folder, role, &AtomicBool::new(false))
 }
 
 fn names(read: Result<Commands, Unread>) -> Vec<String> {
@@ -53,8 +63,8 @@ fn names(read: Result<Commands, Unread>) -> Vec<String> {
 #[test]
 fn a_read_brings_the_list_the_agent_sends_as_its_session_opens() {
     for role in ["lists", "lists-early"] {
-        let folder = tempfile::tempdir().unwrap();
-        let (read, pid) = read_in(folder.path(), role, &AtomicBool::new(false));
+        let folder = Home::new();
+        let (read, pid) = read_in(&folder, role, &AtomicBool::new(false));
         // Codex's definition leaves `logout` out.
         assert_eq!(names(read), ["/compact"], "{role}");
         assert!(pid != 0 && !hide_platform::process::is_alive(pid), "{role}");
@@ -84,8 +94,8 @@ fn a_read_that_brings_no_list_says_why_and_ends_its_process() {
         assert!(pid != 0 && !hide_platform::process::is_alive(pid), "{role}");
     }
     // A session that sent no list is deleted too, where the agent offers it.
-    let folder = tempfile::tempdir().unwrap();
-    let (read, _) = read_in(folder.path(), "lists-none", &AtomicBool::new(false));
+    let folder = Home::new();
+    let (read, _) = read_in(&folder, "lists-none", &AtomicBool::new(false));
     assert_eq!(read.unwrap_err(), Unread::NoList);
     assert_eq!(
         std::fs::read_to_string(folder.path().join("pid.deleted")).unwrap(),
@@ -107,12 +117,12 @@ fn a_read_of_any_kind_tells_a_session_that_opened_from_one_that_did_not_with_why
         ..Bounds::DEFAULT
     };
     let read = |role: &str| {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = Home::new();
         let pid_file = folder.path().join("pid");
         let mut launch = launch(role, folder.path());
         launch.env.push((PID_FILE.into(), pid_file.clone().into()));
         let stop = AtomicBool::new(false);
-        let read = read_ahead::read(kind, &launch, folder.path(), &stop, bounds);
+        let read = read_ahead::read(kind, &house(&folder), &launch, folder.path(), &stop, bounds);
         let pid: u32 = std::fs::read_to_string(&pid_file)
             .ok()
             .and_then(|pid| pid.parse().ok())
@@ -144,7 +154,7 @@ fn a_read_of_any_kind_tells_a_session_that_opened_from_one_that_did_not_with_why
 /// would have kept it waiting.
 #[test]
 fn a_stopped_read_ends_its_process() {
-    let folder = tempfile::tempdir().unwrap();
+    let folder = Home::new();
     let stop = Arc::new(AtomicBool::new(false));
     let stopper = {
         let stop = Arc::clone(&stop);
@@ -159,7 +169,7 @@ fn a_stopped_read_ends_its_process() {
             stop.store(true, Ordering::SeqCst);
         })
     };
-    let (read, pid) = read_in(folder.path(), "stuck", &stop);
+    let (read, pid) = read_in(&folder, "stuck", &stop);
     stopper.join().unwrap();
     assert_eq!(read.unwrap_err(), Unread::Stopped);
     assert!(pid != 0 && !hide_platform::process::is_alive(pid));

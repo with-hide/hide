@@ -9,10 +9,13 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use hide_desk::session::Steered;
+use hide_holder_protocol::room::Side;
 use serde_json::{Value, json};
 
 use super::automation_posts::{ROOM, automations, book, core, later, over_the_box, records, show};
 use super::seat::{EndCause, SeatOrder, TurnEnd, TurnOutcome};
+use super::take_over::tests::{Beside, ended, room_at_work, words};
+use super::test_room::state_folder;
 use super::tests::{event, opened_in, runtime, stop};
 use super::thread_call::tests::call as thread_call;
 use super::worker::Order;
@@ -90,13 +93,15 @@ impl Work {
     /// Hide starts again: it reads the threads and then the automations'
     /// book, and only then starts what sends messages, whose first word is
     /// which agents are there (`handle.rs`, `install_desk`).
-    fn start_again(&mut self, root: &Path) {
-        self.start_after(root, || {});
+    /// What it does with the room the thread's agent works on in, if there is
+    /// one, is answered.
+    fn start_again(&mut self, root: &Path) -> Option<Beside> {
+        self.start_after(root, || {})
     }
 
     /// [`Self::start_again`] once `meanwhile` did its harm to the files the
     /// stop left, which nothing writes again before the start.
-    fn start_after(&mut self, root: &Path, meanwhile: impl FnOnce()) {
+    fn start_after(&mut self, root: &Path, meanwhile: impl FnOnce()) -> Option<Beside> {
         let automations = self.core().automation_book();
         self.core().desk.threads.test_saved();
         meanwhile();
@@ -110,11 +115,14 @@ impl Work {
             ..Default::default()
         };
         book(&mut runtime, root, stored);
+        let left = !runtime.desk.taken.0.is_empty();
         self.core = shared(runtime);
+        self.received = received;
+        let beside = left.then(|| Beside::start(&self.core, &root.join("state")));
         let there = vec![(AdapterId::CLAUDE, DeskAgentState::Ready, None)];
         self.core().desk_report(Report::Availability(there));
-        self.received = received;
         self.read_in();
+        beside
     }
 
     /// Waits for the words of every thread the core asked its reader for.
@@ -955,6 +963,38 @@ fn a_run_cut_by_an_end_of_hide_failed_and_is_asked_nothing_about() {
     assert_eq!(work.state(&id), "failed");
     let line = work.core().desk.threads.line(1).cloned().unwrap();
     assert!(line.cut_turn().is_none() && line.waiting_asks().next().is_none());
+}
+
+/// A run whose agent works on in its room did not fail with the Hide that
+/// ended: the next one hears its end, and what its agent reported stands.
+#[test]
+fn a_run_whose_room_lives_goes_on_and_ends_as_itself() {
+    let root = state_folder();
+    let (mut work, first) = Work::new(root.path());
+    let grant = work.open(&first);
+    let id = work.add(grant, "#1");
+    work.run(&id);
+    work.end(&first, "watching", TurnOutcome::Done);
+    let run = work.sent().expect("the run's turn");
+    let grant = work.open(&run);
+    let state = root.path().join("state");
+    let at = ("r1", run.thread);
+    let (room, prompt) = room_at_work(&work.core(), &state, at, &[], &run.text);
+    room.say(Side::Program, &words("Looking. "));
+    let beside = work.start_again(root.path()).expect("its room");
+    beside.read(&work.received);
+    work.tick();
+    assert_eq!(work.state(&id), "running");
+    work.report(grant, Outcome::Found, "it is merged").unwrap();
+    room.say(Side::Program, &words("It is merged."));
+    room.say(Side::Program, &ended(prompt));
+    beside.wait(&work.received, "the run's turn to end", |runtime| {
+        runtime.desk.threads.line(1).unwrap().turn.is_none()
+    });
+    work.tick();
+    assert_eq!(work.state(&id), "succeeded");
+    assert_eq!(cut_asks(&work), []);
+    assert_eq!(room.heard(Some("session/prompt")).len(), 1);
 }
 
 /// Hide's questions about cut work that stand in the thread, each with its

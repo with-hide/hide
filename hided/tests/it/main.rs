@@ -13,6 +13,7 @@ mod arguments;
 mod automations;
 mod bot_at_work;
 mod bot_relay;
+mod bot_stand_in;
 mod bot_talk;
 mod browser_control;
 mod closed_stdout;

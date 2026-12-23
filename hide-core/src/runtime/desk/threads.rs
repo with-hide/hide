@@ -2545,6 +2545,7 @@ impl Runtime {
                     })
                 })
                 || self.automation_wakes(number)
+                || self.desk_left_at_work(number)
         };
         let kept: Vec<u64> = self
             .desk
@@ -3199,7 +3200,12 @@ impl Runtime {
         let settled = self.desk_handing_settle()
             | self.desk_given_back_settle()
             | self.desk_ended_runs_leave();
-        if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
+        // Nor does anything go before the bots of the rooms this Hide took
+        // over have their seats (`take_over.rs`).
+        if !self.desk.stored.settings.enabled
+            || self.desk.worker.is_none()
+            || !self.desk.taken.0.is_empty()
+        {
             return settled;
         }
         let mut changed = settled | self.desk_preloads_settle();
@@ -3531,9 +3537,9 @@ impl Runtime {
             return true;
         };
         self.desk_fold_told(number, &fold.read);
-        // An end of Hide cut the turn that had it already.
-        let again = self.desk.threads.line(number);
-        let fold = match again.is_some_and(|line| line.given_again) {
+        // An end of Hide cut the turn that had some of it already.
+        let before = self.desk.threads.body(number);
+        let fold = match before.is_some_and(|body| body.given.meets(&fold.read)) {
             true => Fold {
                 text: super::cut::given_again(&fold.text),
                 ..fold
@@ -3722,14 +3728,17 @@ impl Runtime {
             .get(self.desk.seats.granted(grant)?)?
             .turn
             .as_ref()?
-            .order
+            .kept
+            .message
+            .as_ref()?
+            .turn
     }
 
     /// A hotkey message of `thread` starts its turn: the window it was
     /// asked over is its conversation's now, and one sent without a window
     /// leaves the conversation with none, so no act goes to an earlier
     /// message's window (review N3).
-    fn desk_hotkey_started(&mut self, thread: u64, ask: crate::model::DeskHotkeyAsk) {
+    pub(super) fn desk_hotkey_started(&mut self, thread: u64, ask: crate::model::DeskHotkeyAsk) {
         self.desk.picked.retain(|(kept, _)| *kept != thread);
         if let Some(picked) = ask.picked {
             self.desk_keep_picked(thread, picked);
@@ -4003,7 +4012,6 @@ mod tests {
             run: None,
             turn: None,
             unheard: None,
-            given_again: false,
             verdict: None,
             relayed: None,
             ai_title: None,
@@ -4354,6 +4362,8 @@ mod tests {
                 queued: Vec::new(),
                 settled_ask: 0,
                 heard: Vec::new(),
+                turn: None,
+                given: Default::default(),
             };
             let source =
                 (source == Some(at as u64 + 1)).then_some(crate::model::DeskThreadSource::Hotkey);

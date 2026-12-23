@@ -1,6 +1,9 @@
 //! A gap in the connection, and a start of either Hide: what goes on goes on
 //! by itself, and a person is asked only about work that went.
 
+use hide_holder_protocol::room;
+
+use super::super::super::take_over::tests::{Beside, answers, asks, ended, room_at_work, words};
 use super::*;
 
 /// The messages waiting to go to the Mac mini's bots.
@@ -641,6 +644,64 @@ fn a_question_put_away_holds_off_no_question_about_lost_work() {
     presses(&pair, thread, 0).unwrap();
     pair.carry();
     assert!(pair.mini.sent().text.contains("하나"));
+}
+
+/// The Mac mini's Hide starts again beside the room its agent works on in, and
+/// then the MacBook's does: no work was lost, so nothing is asked; the card
+/// that waited stands as the one ask it was, its answer reaches the agent,
+/// and the whole reply comes back once.
+#[test]
+fn work_in_a_room_goes_on_through_a_restart_of_either_side() {
+    let mut pair = Pair::start();
+    let (thread, turn, seat, _) = pair.at_work("1.6 돌려 줘");
+    let state = pair.mini.root.path().join("state");
+    let at = ("r1", turn.thread);
+    let (played, prompt) = pair
+        .mini
+        .with(|runtime| room_at_work(runtime, &state, at, &[], &turn.text));
+    played.say(room::Side::Program, &words("보는 중이에요. "));
+    played.say(room::Side::Program, &asks(1, "make release"));
+    pair.mini.asks(seat, 1, "make release");
+    pair.carry();
+    let card = approvals(&pair.mac.items(thread));
+    assert_eq!(card.len(), 1);
+
+    pair.paired(true, false, true);
+    pair.mini.restart();
+    let beside = Beside::start(&pair.mini.runtime, &state);
+    // Told while the room may still be read.
+    pair.paired(true, true, true);
+    pair.carry();
+    beside.read(&pair.mini.orders);
+    pair.carry();
+    assert_eq!(approvals(&pair.mac.items(thread)), card);
+    pair.mac.restart();
+    pair.paired(true, true, true);
+    pair.carry();
+    let items = pair.mac.items(thread);
+    assert_eq!(approvals(&items), card);
+    assert_eq!(questions(&items), []);
+
+    let press = json!({"approval": {"thread": thread, "id": card[0].0, "option": "allow-once"}});
+    pair.mac.call(press).unwrap();
+    pair.carry();
+    beside.pump(&pair.mini.orders);
+    assert_eq!(played.wait_heard(None, 1), [answers(1, "allow-once")]);
+    played.say(room::Side::Program, &words("다 됐어요."));
+    played.say(room::Side::Program, &ended(prompt));
+    beside.wait(&pair.mini.orders, "the turn to end", |runtime| {
+        let line = runtime.desk.threads.line(turn.thread).unwrap();
+        line.turn.is_none()
+    });
+    pair.carry();
+    let items = pair.mac.items(thread);
+    let whole = "보는 중이에요. 다 됐어요.".to_owned();
+    assert_eq!(
+        replies(&items),
+        [(Some(build()), whole, DeskReplyState::Done)]
+    );
+    assert_eq!(questions(&items), []);
+    assert_eq!(played.heard(Some("session/prompt")).len(), 1);
 }
 
 /// The MacBook's own Hide starts again: a card that stood stands, a press
