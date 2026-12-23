@@ -2,13 +2,21 @@
 //! S5.5 B43): a folder's stamp moves when its list of names changes or
 //! another folder takes its path, a file's when it is written or replaced,
 //! each stays put otherwise, and nothing outside the checkout is read.
-#![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::path::Path;
 
 use hide_host::list::{MAX_STAMPED_FOLDERS, stamps};
 use hide_host::{ErrorCode, Root};
+
+/// A link at `link`, where this account may make one: without it the name leads
+/// nowhere, which is answered as a link that leaves the checkout is.
+fn leak(target: &Path, link: &Path) {
+    match hide_platform::fs::link::create_link(target, link) {
+        Err(error) if hide_platform::fs::link::needs_privilege(&error) => {}
+        made => made.unwrap(),
+    }
+}
 
 #[test]
 fn a_folders_stamp_moves_only_when_its_names_change_or_it_is_replaced() {
@@ -16,7 +24,7 @@ fn a_folders_stamp_moves_only_when_its_names_change_or_it_is_replaced() {
     let checkout = outer.path().join("checkout");
     fs::create_dir_all(checkout.join("src")).unwrap();
     fs::create_dir(outer.path().join("outside")).unwrap();
-    symlink(outer.path().join("outside"), checkout.join("escape")).unwrap();
+    leak(&outer.path().join("outside"), &checkout.join("escape"));
     let root = Root::open(&checkout).unwrap();
     let folders = [
         "".to_owned(),
@@ -67,7 +75,7 @@ fn a_files_stamp_moves_when_it_is_written_or_replaced() {
     fs::create_dir_all(checkout.join("docs")).unwrap();
     fs::write(checkout.join("docs/plan.md"), "one").unwrap();
     fs::write(outer.path().join("secret.md"), "outside").unwrap();
-    symlink(outer.path().join("secret.md"), checkout.join("leak.md")).unwrap();
+    leak(&outer.path().join("secret.md"), &checkout.join("leak.md"));
     let root = Root::open(&checkout).unwrap();
     let files = ["docs/plan.md".to_owned(), "leak.md".to_owned()];
 
@@ -93,6 +101,25 @@ fn a_files_stamp_moves_when_it_is_written_or_replaced() {
     assert_ne!(
         replaced[0], written[0],
         "an editor's atomic save moves the stamp"
+    );
+
+    // A restored or copied file brings its time with it.
+    let time = fs::metadata(checkout.join("docs/plan.md"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    fs::write(checkout.join("docs/next.md"), "other").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(checkout.join("docs/next.md"))
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    fs::rename(checkout.join("docs/next.md"), checkout.join("docs/plan.md")).unwrap();
+    assert_ne!(
+        stamps(root.dir(), &files).unwrap()[0],
+        replaced[0],
+        "another file of the same time and size is another stamp"
     );
 
     fs::remove_file(checkout.join("docs/plan.md")).unwrap();
