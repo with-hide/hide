@@ -588,12 +588,11 @@ fn a_runs_question_stays_on_its_own_automations_row() {
     assert_eq!(row_asks(&work, &asks), words);
     assert_eq!(row_asks(&work, &other), None, "its message waits");
     work.end(&turn, "I asked", TurnOutcome::Done);
-    if let Some(behind) = work.sent() {
-        work.open(&behind);
-        assert_eq!(row_asks(&work, &asks), words);
-        assert_eq!(row_asks(&work, &other), None, "it works");
-        work.end(&behind, "it is merged", TurnOutcome::Done);
-    }
+    let behind = work.sent().expect("the other run's turn");
+    work.open(&behind);
+    assert_eq!(row_asks(&work, &asks), words);
+    assert_eq!(row_asks(&work, &other), None, "it works");
+    work.end(&behind, "it is merged", TurnOutcome::Done);
     work.start_again(root.path());
     work.tick();
     assert_eq!(row_asks(&work, &asks), words, "after a start of Hide");
