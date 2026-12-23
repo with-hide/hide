@@ -60,11 +60,13 @@ export type Daemon = {
  * descriptor 3 as its owner (`OwnerWatch`), so it ends, with what it started,
  * when the worker ends however it ends: a SIGKILL or an OOM kill runs no exit
  * callback. Windows passes an owner as a job, which Node cannot make.
+ * A spec whose daemon starts its own successor unsets the variable in its
+ * `extraEnv`: the successor would read the number of a channel it was not given.
  */
 function spawnDaemon(binary: string, env: NodeJS.ProcessEnv): ChildProcess {
   if (env.HOME && env.PATH) fixtureLoginShellPath(env.HOME, env.PATH);
   if (process.platform === "win32") return spawn(binary, [], { env, stdio: ["ignore", "pipe", "pipe"] });
-  return spawn(binary, [], { env: { ...env, HIDE_PROCESS_OWNER_FD: "3" }, stdio: ["ignore", "pipe", "pipe", "pipe"] });
+  return spawn(binary, [], { env: { HIDE_PROCESS_OWNER_FD: "3", ...env }, stdio: ["ignore", "pipe", "pipe", "pipe"] });
 }
 
 /**

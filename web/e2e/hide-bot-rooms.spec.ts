@@ -161,7 +161,7 @@ test("the recent chord walks the threads the operator was in, each a row of its 
   }
 });
 
-test("a room with no thread shows its bot's face over four first tasks about the project Hide lists, two to a row and one in a narrow column, and a press carries the example's words after the project's chip (operator 2026-12-09) @platform", async ({ page }) => {
+test("a room with no thread shows its bot's face over four first tasks about the project Hide lists, two to a row and one in a narrow column, and a press carries the example's words after the project's chip (operator 2026-12-09)", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon } = await startRooms(page, "hide-bot-rooms-empty", false);
@@ -200,7 +200,7 @@ test("a room with no thread shows its bot's face over four first tasks about the
   }
 });
 
-test("a thread's head is one row whose panel toggle opens the left with the file a session opened in its list, with no session tabs, and a session's chip opens it at the left with the thread staying at the right and coming back with it (PRD Hide Bot 2 B47; operator decisions 2026-12-09) @platform", async ({ page }) => {
+test("a thread's head is one row whose panel toggle opens the left with the file a session opened in its list, with no session tabs, and a session's chip opens it at the left with the thread staying at the right and coming back with it (PRD Hide Bot 2 B47; operator decisions 2026-12-09)", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1280, height: 860 });
   const { engine, daemon, agent } = await startRooms(page, "hide-bot-rooms-thread", true, true);
