@@ -100,9 +100,25 @@ impl Desk {
     /// what a result asks.
     fn stands_for(&mut self, grant: u64, name: &str, of: Option<u64>) -> Result<u64, String> {
         let node = self.runtime.node.as_str().to_owned();
-        self.runtime
-            .desk_thread_ask_in(&node, &desk_caller_id(grant), (name, &[]), None, of)
-            .map(|(asked, _)| asked["item"].as_u64().unwrap())
+        let caller = desk_caller_id(grant);
+        let runtime = &mut self.runtime;
+        // As the handle does (`Core::desk_thread_ask`): a resting
+        // thread's words may be on disk alone.
+        let target = runtime.desk_talk_target(&node, &caller, of);
+        let loaded = target.and_then(|thread| runtime.load_for_call(Some(thread)));
+        let asked = runtime.desk_thread_ask_in(&node, &caller, (name, &[]), None, of);
+        if target.is_some() {
+            runtime.desk_thread_end_call(loaded);
+        }
+        asked.map(|(asked, _)| asked["item"].as_u64().unwrap())
+    }
+
+    /// The words of the threads at rest leave memory, as they do once a save
+    /// ends.
+    fn rest(&mut self) {
+        let threads = &mut self.runtime.desk.threads;
+        threads.test_saved();
+        threads.evict(|number| number == ROOM);
     }
 
     /// `hide thread ask` from the process `grant`, in thread `of`.
@@ -126,9 +142,11 @@ impl Desk {
 
     fn answer_said(&mut self, grant: u64, named: (u64, u64, Option<u64>)) -> Result<Value, String> {
         let node = self.runtime.node.as_str().to_owned();
-        self.runtime
-            .desk_thread_answer(&node, &desk_caller_id(grant), named)
-            .map(|(answer, _)| answer)
+        let loaded = self.runtime.load_for_call(Some(named.0));
+        let caller = desk_caller_id(grant);
+        let answered = self.runtime.desk_thread_answer(&node, &caller, named);
+        self.runtime.desk_thread_end_call(loaded);
+        answered.map(|(answer, _)| answer)
     }
 
     /// `desk_ask_fold`: `×` or `되돌리기` on question `id`.
@@ -1103,13 +1121,15 @@ fn a_bot_says_that_its_waiting_card_asks_what_a_later_result_asks() {
 
 /// The bot put what two threads ask on a card in one of them before it put it
 /// on its own: that one gives its place to the bot's, and only a card the bot
-/// put there does.
+/// put there does. The threads' words are on disk alone before each command,
+/// and there the card stays replaced.
 #[test]
 fn a_card_the_bot_put_in_a_thread_gives_its_place_to_the_bots_own() {
     let mut desk = Desk::new();
     let one = desk.worked("draw the list");
     let two = desk.worked("draw the menu");
     let (told, grant) = desk.say("and then?");
+    desk.rest();
     let there = desk.ask_in(grant, one, "Tuesday or Thursday?");
     let named = format!("#{one}:{there}");
     let gone = Err("invalid_request".into());
@@ -1120,9 +1140,17 @@ fn a_card_the_bot_put_in_a_thread_gives_its_place_to_the_bots_own() {
     assert_eq!(desk.ids().len(), 2);
     let name = format!("#{ROOM}:{card}");
     for of in [one, two] {
+        desk.rest();
         assert_eq!(desk.stands_for(grant, &name, Some(of)), Ok(card));
     }
     assert_eq!(desk.ids(), [line.as_str()]);
+    desk.rest();
+    let loaded = desk.runtime.load_for_call(Some(one));
+    let DeskItem::Ask { replaced, .. } = desk.card(one, there) else {
+        panic!("no card");
+    };
+    assert!(replaced, "read again, it takes no answer");
+    desk.runtime.desk_thread_end_call(loaded);
     desk.end(&told, TurnOutcome::Done);
 
     let (_, grant) = desk.say("Thursday");
