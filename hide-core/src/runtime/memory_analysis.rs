@@ -32,6 +32,7 @@ use crate::labels::worker::{MemoryHandoff, MemorySession, SightedMemoryReceipt};
 use crate::model::MemoryAnalysisState;
 use crate::node::NodeId;
 use crate::node_access::NodeLink;
+use crate::recover::{Resident, lock};
 use hide_ai::{AiError, AiRouter, CancelToken};
 use hide_memory::{
     AnalysisBatch, ApplyOptions, ApplySummary, Candidate, CandidateRelation, CursorReader,
@@ -449,46 +450,42 @@ impl Runtime {
         };
         self.memory_work.receipts_in_flight = true;
         let database = self.memory_database_path();
-        let spawn = thread::Builder::new()
-            .name("hide-memory-receipts".to_owned())
-            .spawn(move || {
-                let mut recorded_any = false;
-                loop {
-                    let Some(runtime) = context.runtime.upgrade() else {
+        let spawn = Resident::spawn("hide-memory-receipts", move || {
+            let mut recorded_any = false;
+            loop {
+                let Some(runtime) = context.runtime.upgrade() else {
+                    return;
+                };
+                let batches = {
+                    let mut guard = lock(&runtime);
+                    let pending = std::mem::take(&mut guard.memory_work.receipts_pending);
+                    if pending.is_empty() {
+                        guard.memory_work.receipts_in_flight = false;
+                        // The open Memory tab counts deliveries.
+                        if recorded_any {
+                            guard.refresh_project_memory();
+                        }
                         return;
-                    };
-                    let batches = match runtime.lock() {
-                        Ok(mut guard) => {
-                            let pending = std::mem::take(&mut guard.memory_work.receipts_pending);
-                            if pending.is_empty() {
-                                guard.memory_work.receipts_in_flight = false;
-                                // The open Memory tab counts deliveries.
-                                if recorded_any {
-                                    guard.refresh_project_memory();
-                                }
-                                return;
-                            }
-                            guard.receipt_batches(pending)
-                        }
-                        Err(_) => return,
-                    };
-                    drop(runtime);
-                    // A defect in one batch must not leave the flag set, which
-                    // would stop every later batch from starting a worker.
-                    recorded_any = true;
-                    let recorded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        for (node, link, batch) in batches {
-                            record_sighted_receipts(&node, link.as_ref(), &database, batch);
-                        }
-                    }));
-                    if recorded.is_err() {
-                        crate::diagnostic!(json!({
-                            "component": "memory",
-                            "kind": "receipts.worker_panicked",
-                        }));
                     }
+                    guard.receipt_batches(pending)
+                };
+                drop(runtime);
+                // A defect in one batch must not leave the flag set, which
+                // would stop every later batch from starting a worker.
+                recorded_any = true;
+                let recorded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    for (node, link, batch) in batches {
+                        record_sighted_receipts(&node, link.as_ref(), &database, batch);
+                    }
+                }));
+                if recorded.is_err() {
+                    crate::diagnostic!(json!({
+                        "component": "memory",
+                        "kind": "receipts.worker_panicked",
+                    }));
                 }
-            });
+            }
+        });
         if let Err(error) = spawn {
             self.memory_work.receipts_in_flight = false;
             crate::diagnostic!(json!({

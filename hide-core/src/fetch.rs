@@ -29,6 +29,7 @@ use hide_node_link::protocol::Call;
 use hide_node_link::worktrees::{FETCH_TIMEOUT, FetchOutcome};
 
 use crate::handle::ChangeNotifier;
+use crate::recover::{Resident, lock};
 use crate::runtime::{FetchJob, Runtime};
 use crate::worktrees::{DeviceGitWatch, DeviceWatchSet};
 
@@ -38,112 +39,106 @@ type Answer = Result<FetchOutcome, String>;
 
 pub(crate) struct FetchPump {
     stop: mpsc::Sender<()>,
-    worker: Option<thread::JoinHandle<()>>,
+    worker: Option<Resident>,
 }
 
 impl FetchPump {
     pub fn spawn(runtime: Weak<Mutex<Runtime>>, notifier: ChangeNotifier) -> std::io::Result<Self> {
         let (stop, receiver) = mpsc::channel();
-        let worker = thread::Builder::new()
-            .name("fetch-pump".into())
-            .spawn(move || {
-                // The fetch out on each node, by device.
-                let mut running: BTreeMap<String, (FetchJob, Receiver<Answer>)> = BTreeMap::new();
-                let mut watches: BTreeMap<String, DeviceGitWatch> = BTreeMap::new();
-                while matches!(
-                    receiver.recv_timeout(PUMP_TICK),
-                    Err(mpsc::RecvTimeoutError::Timeout)
-                ) {
-                    let Some(runtime) = runtime.upgrade() else {
-                        break;
-                    };
-                    let mut ended = Vec::new();
-                    running.retain(|_, (job, answer)| match answer.try_recv() {
-                        Ok(answer) => {
-                            ended.push((job.clone(), answer));
-                            false
-                        }
-                        Err(TryRecvError::Empty) => true,
-                        Err(TryRecvError::Disconnected) => {
-                            ended.push((
-                                job.clone(),
-                                Err("The fetch thread ended without an answer".into()),
-                            ));
-                            false
-                        }
-                    });
-                    let Ok((jobs, mut changed, watch_sets)) = runtime.lock().map(|mut runtime| {
-                        let mut changed = false;
-                        for (job, answer) in &ended {
-                            changed |= runtime.ingest_fetch(
-                                job,
-                                answer.clone(),
-                                crate::observed::now_unix_ms(),
-                            );
-                        }
-                        if changed {
-                            let before = runtime.published_checkout_header();
-                            changed = runtime.refresh_checkout_header() != before;
-                        }
-                        changed |= runtime.retry_device_reads(Instant::now());
-                        (
-                            runtime.due_fetches(Instant::now()),
-                            changed,
-                            runtime.device_git_watch_sets(),
-                        )
-                    }) else {
-                        break;
-                    };
-                    // Off the lock: a watch replaced or ended here waits a
-                    // bounded time for its thread.
-                    let moved = watch_devices(&mut watches, watch_sets);
-                    if !moved.is_empty() {
-                        let Ok(read) = runtime.lock().map(|mut runtime| {
-                            moved.into_iter().fold(false, |read, (device, roots)| {
-                                read | runtime.device_git_changed(&device, roots)
-                            })
-                        }) else {
-                            break;
-                        };
-                        changed |= read;
+        // The fetch out on each node, by device. Kept over a panic, since the
+        // runtime starts no other fetch there until this one's end is told.
+        let mut running: BTreeMap<String, (FetchJob, Receiver<Answer>)> = BTreeMap::new();
+        let mut watches: BTreeMap<String, DeviceGitWatch> = BTreeMap::new();
+        let worker = Resident::spawn("fetch-pump", move || {
+            while matches!(
+                receiver.recv_timeout(PUMP_TICK),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                let Some(runtime) = runtime.upgrade() else {
+                    break;
+                };
+                let mut ended = Vec::new();
+                running.retain(|_, (job, answer)| match answer.try_recv() {
+                    Ok(answer) => {
+                        ended.push((job.clone(), answer));
+                        false
                     }
-                    drop(runtime);
+                    Err(TryRecvError::Empty) => true,
+                    Err(TryRecvError::Disconnected) => {
+                        ended.push((
+                            job.clone(),
+                            Err("The fetch thread ended without an answer".into()),
+                        ));
+                        false
+                    }
+                });
+                let (jobs, mut changed, watch_sets) = {
+                    let mut runtime = lock(&runtime);
+                    let mut changed = false;
+                    for (job, answer) in &ended {
+                        changed |= runtime.ingest_fetch(
+                            job,
+                            answer.clone(),
+                            crate::observed::now_unix_ms(),
+                        );
+                    }
                     if changed {
-                        notifier.notify();
+                        let before = runtime.published_checkout_header();
+                        changed = runtime.refresh_checkout_header() != before;
                     }
-                    for (job, link) in jobs {
-                        let (sender, answer) = mpsc::channel();
-                        let path = job.key.1.clone();
-                        let spawned =
-                            thread::Builder::new()
-                                .name("hide-fetch".into())
-                                .spawn(move || {
-                                    let outcome = crate::node_access::call_as::<FetchOutcome>(
-                                        link.as_ref(),
-                                        Call::FetchRemote { path },
-                                        FETCH_TIMEOUT,
-                                    )
-                                    .map_err(|error| error.to_string());
-                                    let _ = sender.send(outcome);
-                                });
-                        match spawned {
-                            Ok(_) => {
-                                running.insert(job.key.0.clone(), (job, answer));
-                            }
-                            // Dropping the sender reads as an ended fetch on
-                            // the next pass, which records the failure.
-                            Err(error) => {
-                                crate::diagnostic!(serde_json::json!({
-                                    "component": "fetch",
-                                    "kind": "fetch.thread_failed",
-                                    "message": error.to_string(),
-                                }));
-                                running.insert(job.key.0.clone(), (job, answer));
-                            }
+                    changed |= runtime.retry_device_reads(Instant::now());
+                    (
+                        runtime.due_fetches(Instant::now()),
+                        changed,
+                        runtime.device_git_watch_sets(),
+                    )
+                };
+                // Off the lock: a watch replaced or ended here waits a
+                // bounded time for its thread.
+                let moved = watch_devices(&mut watches, watch_sets);
+                if !moved.is_empty() {
+                    let mut runtime = lock(&runtime);
+                    changed |= moved.into_iter().fold(false, |read, (device, roots)| {
+                        read | runtime.device_git_changed(&device, roots)
+                    });
+                }
+                drop(runtime);
+                if changed {
+                    notifier.notify();
+                }
+                for (job, link) in jobs {
+                    let (sender, answer) = mpsc::channel();
+                    let path = job.key.1.clone();
+                    let spawned =
+                        thread::Builder::new()
+                            .name("hide-fetch".into())
+                            .spawn(move || {
+                                let outcome = crate::node_access::call_as::<FetchOutcome>(
+                                    link.as_ref(),
+                                    Call::FetchRemote { path },
+                                    FETCH_TIMEOUT,
+                                )
+                                .map_err(|error| error.to_string());
+                                let _ = sender.send(outcome);
+                            });
+                    match spawned {
+                        Ok(_) => {
+                            running.insert(job.key.0.clone(), (job, answer));
+                        }
+                        // Dropping the sender reads as an ended fetch on
+                        // the next pass, which records the failure.
+                        Err(error) => {
+                            crate::diagnostic!(serde_json::json!({
+                                "component": "fetch",
+                                "kind": "fetch.thread_failed",
+                                "message": error.to_string(),
+                            }));
+                            running.insert(job.key.0.clone(), (job, answer));
                         }
                     }
                 }
-            })?;
+            }
+        })?;
         Ok(Self {
             stop,
             worker: Some(worker),

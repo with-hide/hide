@@ -1423,7 +1423,7 @@ pub struct Runtime {
     pane_header_derivations: usize,
     state_save_pending: bool,
     state_save_active: bool,
-    state_save_worker: Option<thread::JoinHandle<()>>,
+    state_save_worker: Option<crate::recover::Resident>,
     project_settings_pending: BTreeMap<String, project_settings::Pending>,
     guardrails: guardrails::GuardrailsWork,
     /// This machine's primary language as an interface language, read once
@@ -3121,7 +3121,7 @@ impl Runtime {
         }
     }
 
-    pub(crate) fn take_state_save_worker(&mut self) -> Option<thread::JoinHandle<()>> {
+    pub(crate) fn take_state_save_worker(&mut self) -> Option<crate::recover::Resident> {
         self.state_save_worker.take()
     }
 
