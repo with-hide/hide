@@ -708,7 +708,8 @@ class NightlyFailures(unittest.TestCase):
         old = "verify / windows check"
         for current, step in (("verify / windows check / build core tests", "Build and pack the tests"),
                               ("verify / windows check / build other tests", "Build and pack the tests"),
-                              ("verify / windows check / rust tests 2/5", "Test this shard's slice of hide-core"),
+                              ("verify / windows check / core tests 2/2", "Test this shard's slice"),
+                              ("verify / windows check / other tests 3/3", "Test this shard's slice"),
                               ("verify / windows check / prepared tests", "The core's own engine in Windows PowerShell"),
                               ("verify / windows check / web unit", "Web shell unit suite")):
             with self.subTest(current=current):
@@ -720,7 +721,7 @@ class NightlyFailures(unittest.TestCase):
     def test_the_windows_lanes_old_issue_closes_only_when_every_job_of_it_passes(self):
         lane = "verify / windows check"
         issue = {"number": 5, "body": f"<!-- nightly-failure:{lane}:hide-core runtime::tests::x -->"}
-        names = [f"{lane} / {name}" for name in ("build core tests", "build other tests", "rust tests 1/5", "prepared tests", "web unit 1/2")]
+        names = [f"{lane} / {name}" for name in ("build core tests", "build other tests", "core tests 1/2", "other tests 1/3", "prepared tests", "web unit 1/2")]
         for index in range(len(names)):
             for conclusion in ("success", "failure", "cancelled", "skipped"):
                 with self.subTest(job=names[index], conclusion=conclusion):

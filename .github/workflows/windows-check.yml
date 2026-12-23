@@ -6,24 +6,24 @@
 # docs/TESTING.md, "Where the Windows runners went", owns the layout, what
 # runs and what does not, and the measurements it was sized from.
 #
-# The Rust tests run as the Linux lane's do (`rust.yml`): `build` compiles
-# every member's tests and packs them, and each `tests` shard runs its slice
-# of the archives with no compiler. There are two archives, built side by
-# side: hide-core's own tests are one crate that takes most of the compile, so
-# it has a runner to itself. Together they build every target of the
+# The Rust tests run as the Linux lane's do (`rust.yml`): a build compiles the
+# tests and packs them, and each shard runs its slice of the archive with no
+# compiler. There are two archives, built side by side, each with shards of
+# its own: hide-core's own tests are one crate that takes most of the compile,
+# so it has a runner to itself. Together they build every target of the
 # workspace, so nothing else checks that it compiles. The archive is extracted
 # where it was built: every Windows runner checks the repository out at the
 # same path, so the paths the compiler wrote into a test hold on the shard.
 #
 # Tests are chosen by crate, never by naming what may run: a new test runs
-# here unless it is in a part `CORE_TESTS` or `OTHER_TESTS` leaves out, and a
-# test that cannot hold on Windows says why where it is written
+# here unless it is in a part its shards' `TESTS` leaves out, and a test that
+# cannot hold on Windows says why where it is written
 # (`#[cfg_attr(windows, ignore = "...")]`).
 #
 # `verify` sees only this call's result, and a called workflow fails when one
 # of its jobs fails but not when one is skipped, so no job here has an `if`
 # and none ignores a failure: each runs or fails the call, and a shard is
-# skipped only when `build` failed (scripts/tests/test_ci_plan.py,
+# skipped only when its build failed (scripts/tests/test_ci_plan.py,
 # WindowsCheckLane).
 #
 # A flaky test does not fail the lane: nextest's `ci` profile retries a failed
@@ -48,21 +48,15 @@ defaults:
     shell: bash
 
 jobs:
-  build:
-    name: build ${{ matrix.part }} tests
+  build-core:
+    name: build core tests
     runs-on: windows-latest
-    # Each took 7 to 10.6 minutes on a warm cache, by the runner's speed.
+    # Each build took 7 to 12.8 minutes on a warm cache, by the runner's speed.
     timeout-minutes: 30
-    strategy:
-      # A compile error in one says nothing about the other.
-      fail-fast: false
-      matrix:
-        include:
-          - part: core
-            packages: -p hide-core
-          - part: other
-            packages: --workspace --exclude hide-core
-    steps:
+    env:
+      PART: core
+      PACKAGES: -p hide-core
+    steps: &build
       - name: Keep line endings as committed
         # The runner converts to CRLF by default; every job here reads the
         # files as committed.
@@ -74,7 +68,7 @@ jobs:
       - uses: ./.github/actions/rust-cache
         with:
           set: workspace
-          save: ${{ github.ref == 'refs/heads/main' && matrix.part == 'other' }}
+          save: ${{ github.ref == 'refs/heads/main' && github.job == 'build-other' }}
       # hide-vt's Zig inputs and caches, which the vt lane saves.
       - uses: ./.github/actions/vt-cache
         with:
@@ -83,36 +77,45 @@ jobs:
         timeout-minutes: 3
         run: bash scripts/install-nextest.sh
       - name: Build and pack the tests
-        env:
-          PACKAGES: ${{ matrix.packages }}
         run: |
-          bash scripts/verify-cargo.sh nextest-archive "$RUNNER_TEMP/${{ matrix.part }}.tar.zst" $PACKAGES
-          ls -l "$RUNNER_TEMP/${{ matrix.part }}.tar.zst"
+          bash scripts/verify-cargo.sh nextest-archive "$RUNNER_TEMP/$PART.tar.zst" $PACKAGES
+          ls -l "$RUNNER_TEMP/$PART.tar.zst"
       - name: Keep the tests for the shards
         uses: actions/upload-artifact@v7
         timeout-minutes: 5
         with:
-          name: rust-tests-windows-${{ matrix.part }}
-          path: ${{ runner.temp }}/${{ matrix.part }}.tar.zst
+          name: rust-tests-windows-${{ env.PART }}
+          path: ${{ runner.temp }}/${{ env.PART }}.tar.zst
           if-no-files-found: error
           # The archive is zstd already.
           compression-level: 0
           retention-days: 1
           overwrite: true
 
-  tests:
-    name: rust tests ${{ matrix.shard }}/5
-    needs: build
+  build-other:
+    name: build other tests
     runs-on: windows-latest
-    # The setup takes about a minute and a shard's fifth of the tests four to
-    # five; nextest's `ci` profile ends a hung test inside 260 s.
+    timeout-minutes: 30
+    env:
+      PART: other
+      PACKAGES: --workspace --exclude hide-core
+    steps: *build
+
+  # Each archive's shards wait for it alone, so a slow build holds back its own
+  # tests and not the other's.
+  tests-core:
+    name: core tests ${{ matrix.shard }}/2
+    needs: build-core
+    runs-on: windows-latest
+    # The setup takes about a minute and a shard about five more; nextest's
+    # `ci` profile ends a hung test inside 260 s.
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        # Five, so the lane ends inside 18 minutes on a slow runner too.
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2]
     env:
+      PART: core
       # hide-core without the core's state driven by a stand-in engine, node
       # and clock (`runtime::tests`, `runtime::desk`): 3,544 tests the Linux
       # lane runs, which would take as long here as everything else together,
@@ -120,16 +123,10 @@ jobs:
       # (#4385). What stays of them are the modules that hold a case only
       # Windows has: a folder in its spelling, a program it starts or ends,
       # its time zones.
-      CORE_TESTS: >-
+      TESTS: >-
         not test(/^runtime::(tests|desk)::/)
         | test(/^runtime::tests::(agent_end|agent_sleep|automations|beside_spawn|mission_worker_item|mission_worker_sleep|notice_table|recent_places|remote_spawn|waits|workspace_control)::/)
-      # Every other crate but those a lane of their own runs whole on Windows,
-      # with what they need prepared: `os contract` hide-platform, `vt`
-      # hide-vt and the pane holder, `relay-protocol` the two relay crates.
-      OTHER_TESTS: >-
-        not (package(hide-platform) | package(hide-vt) | package(hide-holder) | package(hide-holder-protocol)
-        | package(hide-relay) | package(hide-relay-protocol))
-    steps:
+    steps: &tests
       - name: Keep line endings as committed
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
@@ -140,25 +137,19 @@ jobs:
       - name: Install cargo-nextest
         timeout-minutes: 3
         run: bash scripts/install-nextest.sh
-      - name: Fetch the tests from the build jobs
-        id: fetch
+      - name: Fetch the tests from their build
         uses: actions/download-artifact@v8
         timeout-minutes: 5
         with:
-          pattern: rust-tests-windows-*
-          merge-multiple: true
+          name: rust-tests-windows-${{ env.PART }}
           path: ${{ runner.temp }}
       - name: Install the pinned toolchain once
         # As in rust.yml: a test whose fixture compiles a program would make
         # rustup's first install itself, several at once.
         timeout-minutes: 5
         run: rustc --version
-      - name: Test this shard's slice of hide-core
-        run: bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/core.tar.zst" --partition 'slice:${{ matrix.shard }}/5' -E "$CORE_TESTS"
-      - name: Test this shard's slice of every other crate
-        # It stands on its own, so it runs whatever hide-core's answered.
-        if: ${{ !cancelled() && steps.fetch.outcome == 'success' }}
-        run: bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/other.tar.zst" --partition 'slice:${{ matrix.shard }}/5' -E "$OTHER_TESTS"
+      - name: Test this shard's slice
+        run: bash scripts/verify-cargo.sh nextest --profile ci --archive-file "$RUNNER_TEMP/$PART.tar.zst" --partition 'slice:${{ matrix.shard }}/${{ strategy.job-total }}' -E "$TESTS"
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
         # Flaky tests); the App's token reads this run and files them. A run
@@ -181,9 +172,28 @@ jobs:
           GH_TOKEN: ${{ steps.issues-token.outputs.token }}
         run: python3 scripts/ci-flaky-report.py --suite rust --junit target/nextest/ci/junit*.xml
 
+  tests-other:
+    name: other tests ${{ matrix.shard }}/3
+    needs: build-other
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      PART: other
+      # Every other crate but those a lane of their own runs whole on Windows,
+      # with what they need prepared: `os contract` hide-platform, `vt`
+      # hide-vt and the pane holder, `relay-protocol` the two relay crates.
+      TESTS: >-
+        not (package(hide-platform) | package(hide-vt) | package(hide-holder) | package(hide-holder-protocol)
+        | package(hide-relay) | package(hide-relay-protocol))
+    steps: *tests
+
   prepared:
     name: prepared tests
-    needs: build
+    needs: [build-core, build-other]
     runs-on: windows-latest
     timeout-minutes: 20
     # The ignored tests that start panes in the built pane holder with its

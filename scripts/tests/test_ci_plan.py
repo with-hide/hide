@@ -1680,14 +1680,15 @@ class WindowsCheckLane(unittest.TestCase):
         return "\n".join(step.get("run", "") for step in self.jobs[job]["steps"])
 
     def test_the_builds_their_shards_the_prepared_tests_and_the_unit_suites_each_run_or_fail_the_call(self):
-        self.assertEqual(set(self.jobs), {"build", "tests", "prepared", "web"})
+        waits = {"build-core": None, "build-other": None, "web": None, "tests-core": "build-core",
+                 "tests-other": "build-other", "prepared": ["build-core", "build-other"]}
+        self.assertEqual({name: job.get("needs") for name, job in self.jobs.items()}, waits)
         for name, job in self.jobs.items():
             with self.subTest(job=name):
                 self.assertEqual(job["runs-on"], "windows-latest")
                 # A job-level condition could skip it while the call passes.
                 self.assertNotIn("if", job)
                 self.assertFalse(job.get("continue-on-error", False))
-                self.assertEqual(job.get("needs"), "build" if name in ("tests", "prepared") else None)
                 self.assertFalse(job.get("strategy", {}).get("fail-fast", False))
         call = yaml.safe_load((ROOT / ".github/workflows/pr.yml").read_text())["jobs"]["windows-check"]
         self.assertEqual(call["uses"], "./.github/workflows/windows-check.yml")
@@ -1695,33 +1696,36 @@ class WindowsCheckLane(unittest.TestCase):
         self.assertFalse(call.get("continue-on-error", False))
         self.assertEqual(call["secrets"], {"HIDE_ISSUES_APP_KEY": "${{ secrets.HIDE_ISSUES_APP_KEY }}"})
 
-    def test_the_two_archives_hold_the_whole_workspace_and_every_shard_runs_its_slice_of_both(self):
+    def test_the_two_archives_hold_the_whole_workspace_and_their_shards_run_all_of_each(self):
         # Nothing else compiles the workspace for Windows, so a crate neither
         # archive holds would be neither compiled nor tested there.
-        parts = {part["part"]: part["packages"] for part in self.jobs["build"]["strategy"]["matrix"]["include"]}
-        self.assertEqual(parts, {"core": "-p hide-core", "other": "--workspace --exclude hide-core"})
-        shards = self.jobs["tests"]["strategy"]["matrix"]["shard"]
-        self.assertEqual(shards, list(range(1, len(shards) + 1)))
-        runs = [step for step in self.jobs["tests"]["steps"] if "--archive-file" in step.get("run", "")]
-        self.assertEqual([re.search(r"/(\w+)\.tar\.zst", step["run"])[1] for step in runs], list(parts))
-        for step in runs:
-            self.assertIn("--partition 'slice:${{ matrix.shard }}/%d'" % len(shards), step["run"])
+        for part, packages in (("core", "-p hide-core"), ("other", "--workspace --exclude hide-core")):
+            with self.subTest(part=part):
+                build, tests = self.jobs[f"build-{part}"], self.jobs[f"tests-{part}"]
+                self.assertEqual(build["env"], {"PART": part, "PACKAGES": packages})
+                self.assertIn('nextest-archive "$RUNNER_TEMP/$PART.tar.zst" $PACKAGES', self.commands(f"build-{part}"))
+                self.assertEqual(tests["env"]["PART"], part)
+                run = self.commands(f"tests-{part}")
+                self.assertIn('--archive-file "$RUNNER_TEMP/$PART.tar.zst"', run)
+                # The slices are as many as the shards, whatever their number.
+                self.assertIn("--partition 'slice:${{ matrix.shard }}/${{ strategy.job-total }}'", run)
+                shards = tests["strategy"]["matrix"]["shard"]
+                self.assertEqual(shards, list(range(1, len(shards) + 1)))
+                self.assertTrue(tests["name"].endswith("/%d" % len(shards)))
         # Beside the unit suites' two; the runners are every pull request's.
         self.assertEqual(widest(self.jobs, matrix_runners(self.jobs)), 8)
-        # The second archive's tests run whatever the first's answered.
-        self.assertEqual(runs[1]["if"], "${{ !cancelled() && steps.fetch.outcome == 'success' }}")
 
     def test_the_windows_tests_are_chosen_by_what_is_left_out_and_every_name_exists(self):
         # A crate left out here runs whole in a Windows lane of its own.
-        chosen = self.jobs["tests"]["env"]
+        core, other = (self.jobs[f"tests-{part}"]["env"]["TESTS"] for part in ("core", "other"))
         elsewhere = "".join((ROOT / ".github/workflows" / name).read_text() for name in ("os-contract.yml", "vt.yml", "relay-protocol.yml"))
         elsewhere += (ROOT / "scripts/check-relay-protocol.sh").read_text()
-        self.assertTrue(chosen["OTHER_TESTS"].startswith("not ("))
-        for crate in re.findall(r"package\(([a-z-]+)\)", chosen["OTHER_TESTS"]):
+        self.assertTrue(other.startswith("not ("))
+        for crate in re.findall(r"package\(([a-z-]+)\)", other):
             with self.subTest(crate=crate):
                 self.assertRegex(elsewhere, rf"-p {crate}(?![\w-])")
-        self.assertTrue(chosen["CORE_TESTS"].startswith("not test("))
-        kept = re.search(r"runtime::tests::\(([^)]+)\)", chosen["CORE_TESTS"])[1].split("|")
+        self.assertTrue(core.startswith("not test("))
+        kept = re.search(r"runtime::tests::\(([^)]+)\)", core)[1].split("|")
         for module in kept:
             with self.subTest(module=module):
                 tests = ROOT / "hide-core/src/runtime/tests"
