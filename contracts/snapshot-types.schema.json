@@ -3448,6 +3448,22 @@
         "color"
       ]
     },
+    "IssueLink": {
+      "type": "object",
+      "properties": {
+        "issue": {
+          "$ref": "#/$defs/Issue"
+        },
+        "source": {
+          "type": "string",
+          "description": "Where the link came from, as a code: `manual`, `pane_token`,\n`branch_setting`, `pr_body` or `branch_name`."
+        }
+      },
+      "required": [
+        "issue",
+        "source"
+      ]
+    },
     "IssueReference": {
       "type": "object",
       "properties": {
@@ -9342,8 +9358,12 @@
           ]
         },
         "status": {
-          "type": "string",
-          "description": "Current core/archival evidence, never the last recorded native state."
+          "description": "Current core/archival evidence, never the last recorded native state.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/SessionSearchStatus"
+            }
+          ]
         },
         "matches": {
           "type": "array",
@@ -9375,11 +9395,20 @@
         "request_count"
       ]
     },
+    "SessionSearchKind": {
+      "type": "string",
+      "enum": [
+        "request",
+        "title",
+        "flow"
+      ],
+      "description": "What of a session a search matched."
+    },
     "SessionSearchMatch": {
       "type": "object",
       "properties": {
         "kind": {
-          "type": "string"
+          "$ref": "#/$defs/SessionSearchKind"
         },
         "text": {
           "type": "string"

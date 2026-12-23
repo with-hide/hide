@@ -962,6 +962,10 @@ export type ScreenIntro = "factory";
 export type WorkAuthor = "operator" | "parent";
 export type SessionSearchStatus = "current" | "working" | "done" | "needs_you" | "archived" | "retained";
 /**
+ * What of a session a search matched.
+ */
+export type SessionSearchKind = "request" | "title" | "flow";
+/**
  * `row` puts the first child left of the second, `column` above it.
  */
 export type SplitAxis = "row" | "column";
@@ -1148,6 +1152,7 @@ export interface SnapshotTypes {
   IssueComment?: IssueComment;
   IssueDetail?: IssueDetail;
   IssueLabel?: IssueLabel;
+  IssueLink?: IssueLink;
   IssueReference?: IssueReference;
   IssueSettings?: IssueSettings;
   IssueUpdateSnapshot?: IssueUpdateSnapshot;
@@ -1297,6 +1302,7 @@ export interface SnapshotTypes {
   SessionRecordSection?: SessionRecordSection;
   SessionSearchCursor?: SessionSearchCursor;
   SessionSearchHit?: SessionSearchHit;
+  SessionSearchKind?: SessionSearchKind;
   SessionSearchMatch?: SessionSearchMatch;
   SessionSearchOptions?: SessionSearchOptions;
   SessionSearchStatus?: SessionSearchStatus;
@@ -2504,6 +2510,14 @@ export interface IssueDetail {
   comments_has_more: boolean;
   comments_limited: boolean;
   comments_loading: boolean;
+}
+export interface IssueLink {
+  issue: Issue;
+  /**
+   * Where the link came from, as a code: `manual`, `pane_token`,
+   * `branch_setting`, `pr_body` or `branch_name`.
+   */
+  source: string;
 }
 /**
  * How starting work from an issue behaves, chosen in Settings › Issues.
@@ -4771,13 +4785,13 @@ export interface SessionSearchHit {
   /**
    * Current core/archival evidence, never the last recorded native state.
    */
-  status: string;
+  status: SessionSearchStatus;
   matches: SessionSearchMatch[];
   match_count: number;
   request_count: number;
 }
 export interface SessionSearchMatch {
-  kind: string;
+  kind: SessionSearchKind;
   text: string;
   at_unix_ms: number;
   request_offset: number | null;

@@ -8,7 +8,7 @@ use super::{Written, assert_described, text, value};
 use crate::labels::analysis::LabelEnd;
 use crate::links::ledger::{
     FlowResult, MissedKind, MissedStatus, MissedWork, OutputCreator, RecordStatus, RecordedRequest,
-    SessionRecord, SessionRecordSnapshot, SessionSearchCursor, SessionSearchHit,
+    SessionRecord, SessionRecordSnapshot, SessionSearchCursor, SessionSearchHit, SessionSearchKind,
     SessionSearchMatch, SessionSearchOptions, SessionSearchSnapshot, SessionSearchStatus,
     SessionWorkSummary, TurnOutcome, WorkAuthor, WorkFlow, WorkOutput,
 };
@@ -363,7 +363,7 @@ fn session_search_options() -> SessionSearchOptions {
 
 fn session_search_match() -> SessionSearchMatch {
     SessionSearchMatch {
-        kind: text("kind"),
+        kind: SessionSearchKind::Request,
         text: text("text"),
         at_unix_ms: 1,
         request_offset: Some(1),
@@ -378,7 +378,7 @@ fn session_search_hit() -> SessionSearchHit {
         at_unix_ms: 1,
         cwd: Some(text("cwd")),
         project_root: Some(text("project_root")),
-        status: text("status"),
+        status: SessionSearchStatus::Current,
         matches: vec![session_search_match()],
         match_count: 1,
         request_count: 1,
