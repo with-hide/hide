@@ -40,8 +40,9 @@ use crate::{
 /// later build goes on speaking every version a running room may have.
 pub const VERSION: u16 = 1;
 
-/// The longest line the room carries, without its line end: the longest
-/// message an agent's connection takes (`hide_desk::rpc::MAX_LINE_BYTES`).
+/// The longest line the room carries, without its line end. A `session/load`
+/// replays a whole conversation as separate updates, so no single message of
+/// an agent needs more; a longer one is a broken stream.
 pub const MAX_LINE: usize = 8 * 1024 * 1024;
 
 /// A line and its number and side.

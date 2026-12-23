@@ -109,6 +109,13 @@ fn hidden(pid: u32, error: std::io::Error) -> Result<Origin, &'static str> {
 /// retained after removal. Helper holders inherited at a split use the
 /// home's ordinary holder root. These are placement boundaries, not a
 /// parser for any file or folder inside a guest's node.
+///
+/// A bot's room is the holder program too, and no pane: a program of a bot is
+/// where it was as a child of hided (docs/adr/0073), so the walk goes on past
+/// a room's holder to what is above it, and the bot acts by its seat's
+/// credential alone. Rooms are named by this state folder's own records; one
+/// that cannot be read leaves the holder a pane's.
+///
 /// Where the walk from a caller ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Origin {
@@ -169,7 +176,9 @@ pub(super) fn in_holder(peer: i32, home: &Path, state: &Path) -> Result<Origin, 
         if process::start_time(pid).map_err(|error| unread("start", pid, &error))? != started {
             return Err(moved(pid));
         }
-        if image.is_some_and(|image| roots.iter().flatten().any(|root| image.starts_with(root))) {
+        if image.is_some_and(|image| roots.iter().flatten().any(|root| image.starts_with(root)))
+            && !hide_kit::panes::rooms::is_room(state, pid, started).unwrap_or(false)
+        {
             return Ok(Origin::Holder);
         }
         let parent = process::parent_of(pid);
@@ -295,6 +304,71 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(in_holder(1, root.path(), root.path()), Ok(Origin::Outside));
     }
+
+    /// The holder of the test below, this test binary under the holder's
+    /// name: it stays until its input ends. Under its own name it returns.
+    #[test]
+    fn stays_until_its_input_ends() {
+        let own = std::env::current_exe().unwrap();
+        if own.file_stem() == Some("hide-holder".as_ref()) {
+            std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
+        }
+    }
+
+    /// A caller under a holder is a pane's, and one under a bot's room is
+    /// where it was as a child of hided, by the room's own record: a record of
+    /// another process, or of the same pid at another start, is no proof.
+    #[test]
+    fn a_bot_s_room_is_walked_past_and_a_pane_s_holder_is_not() {
+        use hide_holder_protocol::record::Identity;
+        use hide_holder_protocol::room::{RECORD_FORMAT, RoomRecord, write_record};
+        let home = tempfile::tempdir().unwrap();
+        let state = home.path().join("state");
+        let program = hide_kit::layout::holder_dir(home.path(), "v1-test")
+            .join(hide_kit::holders::program_name());
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        let mut holder = std::process::Command::new(&program)
+            .args([
+                "--exact",
+                "access::origin::tests::stays_until_its_input_ends",
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let named = Identity::of(holder.id()).unwrap();
+        let walk = || in_holder(holder.id() as i32, home.path(), &state);
+        let room = |holder: Identity| {
+            let record = RoomRecord {
+                format: RECORD_FORMAT,
+                room: "r1".into(),
+                owner: "a test".into(),
+                started_at_unix_ms: 1,
+                holder: Some(holder),
+                program: None,
+                note: String::new(),
+                end: None,
+            };
+            let path = hide_kit::layout::bot_room_record(&state, "r1");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            write_record(&path, &record).unwrap();
+        };
+        let mut found = vec![walk()];
+        room(Identity {
+            started: named.started + 1,
+            ..named
+        });
+        found.push(walk());
+        room(named);
+        found.push(walk());
+        drop(holder.stdin.take());
+        holder.wait().unwrap();
+        let above = in_holder(std::process::id() as i32, home.path(), &state);
+        assert_eq!(found, [Ok(Origin::Holder), Ok(Origin::Holder), above]);
+        assert_ne!(above, Ok(Origin::Holder));
+    }
+
     /// The walk on Windows, over real processes whose access lists the test
     /// sets: where it ends and what it refuses decides what an operator's
     /// SSH login, and a pane, may ask.

@@ -290,19 +290,23 @@ impl Runtime {
     /// reply, once, the newest [`crate::model::DESK_REPLY_FILES`] kept (PRD
     /// external-connections B15); an open outside a turn carries nothing.
     fn desk_turn_carries(&mut self, grant: u64, file: crate::model::DeskReplyFile) {
-        let Some(turn) = self
+        let Some(thread) = self
             .desk
             .seats
             .granted(grant)
-            .and_then(|seat| self.desk.seats.get_mut(seat))
-            .and_then(|seat| seat.turn.as_mut())
+            .and_then(|seat| self.desk_seat_thread(seat))
         else {
             return;
         };
-        turn.files.retain(|kept| *kept != file);
-        turn.files.push(file);
-        if turn.files.len() > crate::model::DESK_REPLY_FILES {
-            turn.files.remove(0);
+        let carried = self.desk_turn_keep(thread, |kept| {
+            kept.files.retain(|kept| *kept != file);
+            kept.files.push(file);
+            if kept.files.len() > crate::model::DESK_REPLY_FILES {
+                kept.files.remove(0);
+            }
+        });
+        if carried {
+            self.desk.threads.save_body(thread);
         }
     }
 

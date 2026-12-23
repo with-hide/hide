@@ -380,7 +380,7 @@ impl Runtime {
         }
         let here = turn.thread;
         let talking = turn.talking.clone();
-        let taken = self.desk_calls_taken(here, &turn.read.results);
+        let taken = self.desk_calls_taken(here, &turn.kept.read.results);
         let line = self.desk.threads.line(here).ok_or("desk_not_running")?;
         if line.asked.is_some() {
             // Its thread is another device's, whose core counts the call
@@ -739,14 +739,16 @@ impl Runtime {
     /// question carries `3번 더` (PRD 4). Its reply is no conclusion of that
     /// talk, whenever the press comes: the one rule for both.
     fn desk_talk_kept_open(&mut self, seat: usize, thread: u64) {
-        if let Some(turn) = self
-            .desk
-            .seats
-            .get_mut(seat)
-            .and_then(|held| held.turn.as_mut())
-            && !turn.called.contains(&thread)
-        {
-            turn.called.push(thread);
+        let Some(own) = self.desk_seat_thread(seat) else {
+            return;
+        };
+        let noted = self.desk_turn_keep(own, |kept| {
+            if !kept.called.contains(&thread) {
+                kept.called.push(thread);
+            }
+        });
+        if noted {
+            self.desk.threads.save_body(own);
         }
     }
 
@@ -1164,6 +1166,7 @@ impl Runtime {
             queued: Vec::new(),
             settled_ask: 0,
             heard: Vec::new(),
+            turn: None,
         };
         let seat_line = self.desk.threads.create(line, body);
         if let Some(line) = self.desk.threads.line_mut(host) {
@@ -2593,6 +2596,7 @@ mod tests {
                 grant,
                 tag: own,
                 adapter: AdapterId::CLAUDE,
+                line: 1,
             },
         ));
         assert_eq!(
@@ -2706,6 +2710,85 @@ mod tests {
                 row.participants
             );
         }
+    }
+
+    /// A guest at work goes on in its room when Hide starts again: its card
+    /// stands in the thread it takes part in, the answer given there reaches
+    /// its agent, and its reply comes into that thread under its name.
+    #[test]
+    fn a_guest_in_a_room_goes_on_with_its_card_in_its_thread() {
+        use super::super::take_over::tests::{Beside, answers, asks, ended, room_at_work, words};
+        use super::super::tests::{ask_permission, claude_options, event, permission_with};
+        use crate::model::DeskApprovalState;
+        use hide_holder_protocol::room::Side;
+        let root = super::super::test_room::state_folder();
+        let (mut runtime, received) = bots(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"text": "1.6 변경 내역 정리해 줘"}}),
+        )
+        .unwrap();
+        let post = sent(&received);
+        let thread = post.thread;
+        let lead = runtime.desk.seats.of(thread).unwrap();
+        said(&mut runtime, lead, post.tag, "정리했어요.");
+        call(
+            &mut runtime,
+            json!({"send": {"thread": thread, "text": "공지용 한 줄로", "to": ["b1"]}}),
+        )
+        .unwrap();
+        runtime.desk_dispatch();
+        let work = sent(&received);
+        assert_ne!(work.thread, thread, "the guest's own seat line");
+        let guest = runtime.desk.seats.of(work.thread).unwrap();
+        ask_permission(&mut runtime);
+        let grant = opened_in(&mut runtime, guest, AdapterId::CLAUDE);
+        let state = root.path().join("state");
+        let at = ("r1", work.thread);
+        let (room, prompt) = room_at_work(&runtime, &state, at, &[], &work.text);
+        room.say(Side::Program, &asks(7, "touch notes.md"));
+        let request = permission_with(grant, "touch notes.md", claude_options());
+        runtime.desk_report(Report::Seat(guest, request));
+        drop((runtime, received));
+
+        let (runtime, received) = started(root.path());
+        let runtime = std::sync::Arc::new(std::sync::Mutex::new(runtime));
+        let items = || {
+            let mut runtime = runtime.lock().unwrap();
+            let loaded = runtime.load_for_call(Some(thread));
+            let body = runtime.desk.threads.body(thread).expect("its words");
+            let items = body.conversation.items.clone();
+            runtime.desk_thread_end_call(loaded);
+            items
+        };
+        let card = || {
+            let cards = items().into_iter().filter_map(|item| match item {
+                DeskItem::Approval { id, state, .. } => Some((id, state)),
+                _ => None,
+            });
+            cards.collect::<Vec<_>>()
+        };
+        let beside = Beside::start(&runtime, &state);
+        beside.read(&received);
+        let [(id, DeskApprovalState::Waiting)] = card()[..] else {
+            panic!("{:?}", card());
+        };
+        let press = json!({"thread": thread, "id": id, "option": "allow-once"});
+        assert!(event(&mut runtime.lock().unwrap(), "desk_approval", press));
+        beside.pump(&received);
+        assert_eq!(room.wait_heard(None, 1), [answers(7, "allow-once")]);
+        assert_eq!(card(), [(id, DeskApprovalState::Allowed)]);
+        room.say(Side::Program, &words("한 줄이에요."));
+        room.say(Side::Program, &ended(prompt));
+        beside.wait(&received, "the guest's turn to end", |runtime| {
+            let line = runtime.desk.threads.line(work.thread).unwrap();
+            line.turn.is_none()
+        });
+        let replied = items().into_iter().any(|item| {
+            matches!(item, DeskItem::Reply { bot: Some(bot), text, .. }
+                if bot == "b1" && text == "한 줄이에요.")
+        });
+        assert!(replied, "{:?}", items());
     }
 
     /// Review round 1 (#3, #4, #5): while its lead rests, a thread waits as

@@ -158,11 +158,25 @@ impl<'a> Credential<'a> {
     /// once.
     fn renew(&mut self, reason: &str) -> Result<bool, String> {
         let seat = std::env::var_os(crate::env::HIDE_DESK_SEAT).is_some();
-        if !renews(self.named, reason, seat)? {
+        let renewed = renews(self.named, reason, seat).map_err(|ended| {
+            // Hide itself is gone, and not the seat: its process runs on in
+            // its room, and the Hide that starts next gives it its reference
+            // again (docs/adr/0073). A pane's command hears the same.
+            match !sandbox_refused() && Self::nobody_answers(self.env) {
+                true => HIDE_UNAVAILABLE.to_owned(),
+                false => ended,
+            }
+        })?;
+        if !renewed {
             return Ok(false);
         }
         *self = Self::one_shot(self.env)?;
         Ok(true)
+    }
+
+    /// Whether no Hide answers a command here, as a bare one finds it.
+    fn nobody_answers(env: &'a Env) -> bool {
+        matches!(Self::one_shot(env), Err(reason) if reason == HIDE_UNAVAILABLE)
     }
 
     /// Runs one request, and again with a bare bootstrap when the named
@@ -200,6 +214,8 @@ enum AfterAnswer {
 /// `hide_unavailable`, the reason a caller already acts on, except by a
 /// hook request (`hook_request`), whose reasons name the step that failed.
 const UNREACHABLE: &str = "hide_unreachable";
+/// Hide does not run, as a bare command hears it.
+const HIDE_UNAVAILABLE: &str = "hide_unavailable";
 
 /// A Hide Bot seat's command whose reference is gone: the seat ended
 /// (`HIDE_DESK_SEAT`), as the daemon says of a seat it no longer holds.
@@ -248,7 +264,7 @@ fn renews(named: bool, reason: &str, seat: bool) -> Result<bool, String> {
 
 fn reported(reason: String) -> String {
     if reason == UNREACHABLE {
-        "hide_unavailable".to_owned()
+        HIDE_UNAVAILABLE.to_owned()
     } else {
         reason
     }

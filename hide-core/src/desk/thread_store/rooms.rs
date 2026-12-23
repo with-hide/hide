@@ -136,6 +136,7 @@ pub(in crate::desk) fn restore(
     bots: &BotList,
     selection: &DeskSelection,
     restored: &mut ThreadsRestored,
+    left: &mut LeftRooms,
 ) -> Result<(), String> {
     let mut rooms = read_capped(&layout::desk_rooms_index(dir), INDEX_READ_CAP)?
         .map(|bytes| decode::<Rooms>(&bytes))
@@ -183,6 +184,7 @@ pub(in crate::desk) fn restore(
             restored.marked = true;
             continue;
         }
+        left.take_over(&line);
         let fresh = links.values().any(|link| {
             link.moving
                 && link
@@ -207,7 +209,7 @@ pub(in crate::desk) fn restore(
                     line.at_ms = body.head.at_ms;
                     line.summarize(&body);
                 }
-                if line.settle_start(&mut body) {
+                if line.settle_start(&mut body, left) {
                     restored.rebuilt.push(n);
                 }
                 // A line kept before the time was: its body still says it.
@@ -220,7 +222,7 @@ pub(in crate::desk) fn restore(
             Ok(None) => {
                 restored.rebuilt.push(n);
                 let mut body = ThreadBody::lost(&mut line);
-                line.settle_start(&mut body);
+                line.settle_start(&mut body, left);
                 bodies.insert(n, body);
             }
             Err(reason) => unreadable(n, &reason),

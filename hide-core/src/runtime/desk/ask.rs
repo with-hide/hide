@@ -273,7 +273,7 @@ impl Runtime {
         };
         let results = body.conversation.results.iter();
         results
-            .filter(|receipt| !receipt.call && turn.read.results.contains(&receipt.item))
+            .filter(|receipt| !receipt.call && turn.kept.read.results.contains(&receipt.item))
             .map(|receipt| (receipt.thread, receipt.reply))
             .collect()
     }

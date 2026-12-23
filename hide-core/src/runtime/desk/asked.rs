@@ -744,6 +744,7 @@ impl Runtime {
             queued: Vec::new(),
             settled_ask: 0,
             heard: Vec::new(),
+            turn: None,
         };
         let number = self.desk.threads.create(line, body);
         self.desk_fetch_adapter(number, agent);

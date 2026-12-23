@@ -435,11 +435,14 @@ impl Runtime {
         let seat = self.desk.seats.get(self.desk.seats.of(room)?)?;
         let turn = seat.turn.as_ref().filter(|turn| turn.thread == room)?;
         let items = &self.desk.threads.body(room)?.conversation.items;
-        let began = turn.message.map(|message| (message, &turn.to_agent));
+        let began = turn.message.map(|message| {
+            let kept = turn.kept.message.as_ref();
+            (message, kept.and_then(|kept| kept.to_agent.as_ref()))
+        });
         let delivered = turn
             .delivered
             .iter()
-            .map(|one| (one.message, &one.to_agent));
+            .map(|one| (one.message, one.to_agent.as_ref()));
         let taken: Vec<_> = began.into_iter().chain(delivered).collect();
         taken
             .into_iter()
@@ -457,7 +460,7 @@ impl Runtime {
                 else {
                     return None;
                 };
-                takes_checks(author, to_agent.as_deref()).then(|| TurnWords {
+                takes_checks(author, to_agent.map(String::as_str)).then(|| TurnWords {
                     item: message,
                     // A quote ahead of the words names a message of this
                     // conversation, which another thread does not have.

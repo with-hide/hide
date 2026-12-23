@@ -168,25 +168,7 @@ pub(super) struct Fold {
 /// What of its sessions a turn of the thread was handed, which is the
 /// thread's own once that turn ends done: its letters, confirmed as its
 /// intake, and its end lines, marked read.
-#[derive(Default)]
-pub(in crate::runtime) struct Read {
-    pub(super) results: Vec<u64>,
-    pub(super) letters: Vec<String>,
-    pub(super) ends: Vec<(String, u64)>,
-    asks: Vec<(String, u64)>,
-    /// What the missions the thread conducts owed it (D-03, D-18).
-    missions: Vec<MissionInput>,
-}
-
-impl Read {
-    pub(super) fn is_empty(&self) -> bool {
-        self.results.is_empty()
-            && self.letters.is_empty()
-            && self.ends.is_empty()
-            && self.asks.is_empty()
-            && self.missions.is_empty()
-    }
-}
+pub(in crate::runtime) use crate::desk::thread_store::turn::TurnRead as Read;
 
 impl Runtime {
     /// Only delegation gives a thread ownership, for as long as the
@@ -1422,6 +1404,24 @@ impl Runtime {
         }
         told.missions.clone_from(&read.missions);
         self.desk_mission_handed(number, &read.missions);
+    }
+
+    /// The turn that was to read `read` never reached its agent: it wakes the
+    /// thread again.
+    pub(super) fn desk_fold_untold(&mut self, number: u64, read: &Read) {
+        let Some(told) = self.desk.parent.told.get_mut(&number) else {
+            return;
+        };
+        for letter in &read.letters {
+            told.letters.remove(letter);
+        }
+        for end in &read.ends {
+            told.ends.remove(end);
+        }
+        for ask in &read.asks {
+            told.asks.remove(ask);
+        }
+        told.missions.clear();
     }
 
     /// Only AI-read questions still standing and handed to this turn can be relayed by its reply.

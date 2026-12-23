@@ -310,6 +310,19 @@ impl Rooms {
         room::open(&self.socket(room), from, Instant::now() + OPEN_LIMIT)
     }
 
+    /// Replaces what the starter wants back of a room that runs
+    /// ([`RoomRequest::note`]): only the hided that holds it changes its note,
+    /// and the room writes its record only as it starts and as it ends.
+    pub fn note(&self, room: &str, note: &str) -> Result<(), String> {
+        let path = layout::bot_room_record(&self.state_dir, room);
+        let record = room::read_record(&path)
+            .map_err(|error| format!("the room's record could not be read: {error}"))?
+            .ok_or("the room has no record any more")?;
+        let note = note.to_owned();
+        room::write_record(&path, &RoomRecord { note, ..record })
+            .map_err(|error| format!("the room's record could not be written: {error}"))
+    }
+
     /// Ends the room, its program and everything that started, if it lives,
     /// and removes what is left of it. A room that is gone already answers the
     /// same, so asking again converges. Answers the last line of the program's
@@ -516,6 +529,29 @@ impl Rooms {
             self.remove(path);
         }
     }
+}
+
+/// Whether the process `pid` that started at `started` is a room of
+/// `state_dir`, by the records of its rooms. A record that cannot be read is
+/// an error: the process may be its room.
+pub fn is_room(state_dir: &Path, pid: u32, started: u64) -> std::io::Result<bool> {
+    let entries = match std::fs::read_dir(layout::bot_rooms(state_dir)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let process = Identity { pid, started };
+    for entry in entries {
+        let path = entry?.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+            && room::read_record(&path)?.is_some_and(|record| record.holder == Some(process))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What a record of a room started here now names as its owner: the state

@@ -49,7 +49,10 @@ mod results;
 mod seat;
 mod seats;
 mod summary;
+mod take_over;
 mod talk;
+#[cfg(test)]
+mod test_room;
 mod thread_call;
 pub(crate) mod thread_end;
 pub(in crate::runtime) use thread_call::{DeskFindRecord, RoomPost, desk_body_hits};
@@ -67,7 +70,7 @@ use serde_json::{Value, json};
 
 use super::Runtime;
 use crate::desk::bots::DEFAULT_BOT;
-use crate::desk::thread_store::turn::ThreadTurn;
+use crate::desk::thread_store::turn::{ThreadTurn, TurnCard, TurnItem, TurnKept};
 use crate::desk::thread_store::{ReplyCard, ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
 use crate::desk::{
     AdapterId, Conversation, DeskPlatform, DeskStore, KnownChoices, MAX_MENTIONS,
@@ -265,6 +268,9 @@ pub(super) struct Desk {
     /// agent rested, may still bring where its background work ended
     /// (`record.rs`); never stored.
     ended: std::collections::VecDeque<Ended>,
+    /// The rooms this Hide took over at its start, until Desk's worker runs,
+    /// and the highest grant an agent an earlier Hide left acts under.
+    taken: (Vec<crate::desk::left_rooms::TakenRoom>, u64),
     /// The last turn tag taken, by the runtime for a message's turn and by
     /// a seat's runner for a turn its agent starts on its own (`seat.rs`),
     /// so no two turns share one; never stored.
@@ -436,6 +442,7 @@ fn signed_in(provider: &crate::model::BackgroundAiProviderSnapshot) -> Option<bo
 pub use asked::AskedCall;
 pub(crate) use asked::passes as bot_message_passes;
 pub(crate) use away::{PeerBots, SeatGone};
+pub(crate) use conducting::MissionInput;
 use seats::Host;
 
 /// The last turn that ended, for a read of the agent's record that lands
@@ -451,26 +458,15 @@ struct Turn {
     /// An open command may need the reply's permanent address before its words.
     anchor: Option<u64>,
     tag: u64,
-    /// What this prompt was given. An edit while it runs belongs to
-    /// the next turn, even if this one finishes successfully.
-    guide: String,
+    /// What only Hide knows of it, kept with its thread's words for the Hide
+    /// that takes its room over ([`Runtime::desk_turn_keep`]).
+    kept: TurnKept,
     /// The thread it answers in.
     thread: u64,
     agent: AdapterId,
     /// The operator's message the turn answers, absent when Desk started it
     /// on a session notice or to tell the agent of a plain refusal.
     message: Option<u64>,
-    /// That message's turn in the order the conversation's turns started
-    /// (`DeskQueuedMessage::turn`), which goes back with it.
-    order: Option<u64>,
-    /// What reached the agent in place of that message's words, an answer
-    /// to its question, which goes again with it if the agent never took
-    /// it (`DeskQueuedMessage::to_agent`).
-    to_agent: Option<String>,
-    /// The window its hotkey message was asked over, which goes back with
-    /// the message if the agent never took it (`DeskQueuedMessage::hotkey`,
-    /// review N3).
-    hotkey: Option<crate::model::DeskHotkeyAsk>,
     /// The words so far, with the sessions and missions they name read as
     /// each token closes.
     answer: hide_desk::Answer,
@@ -479,24 +475,14 @@ struct Turn {
     /// When the operator sent its message, which its working line counts
     /// from (mission-132); its start when no message began it.
     sent_at_ms: u64,
-    first_text_at_ms: Option<u64>,
+    /// When its first word came; `Some(None)` when that was before this Hide.
+    first_text_at_ms: Option<Option<u64>>,
     /// What it did so far besides its words, in order, within its caps.
     lines: crate::desk::TurnLines,
     /// What its newest tool call does, until the agent writes again.
     now: Option<crate::model::DeskStepKind>,
     /// How its message goes: a command opens no session to load again.
     kind: hide_desk::commands::Kind,
-    /// The letters and end lines of its sessions it was handed, its
-    /// thread's own once it ends done (`parent.rs`).
-    read: parent::Read,
-    /// The files it opened for the operator, which its reply carries.
-    files: Vec<crate::model::DeskReplyFile>,
-    /// The automation drafts its agent put on its reply (`hide automation
-    /// draft`, round-3 카드), which its reply carries.
-    drafts: Vec<crate::automations::DraftCard>,
-    /// The bot automations its agent changed (`hide automation edit` from
-    /// its seat, round-3 정한 것 3), whose cards its reply carries.
-    changed: Vec<String>,
     /// ■ came before the agent did anything (`desk_stop`): a turn that
     /// leaves nothing else says so on a reply of its own.
     stopped_first: bool,
@@ -516,13 +502,6 @@ struct Turn {
     /// message, the automation run or the bot's call it answers; none for a
     /// turn no message began.
     talking: Option<talk::Talking>,
-    /// The threads it called a bot in (`hide thread call`), or asked the
-    /// person in once their talk's count was used up: its reply is no
-    /// conclusion of those talks (`talk::desk_talk_kept_open`).
-    called: Vec<u64>,
-    /// The operator put a question of its thread's sessions away while it
-    /// ran, so its reply goes with that one (`ThreadLine::put_away_at`).
-    put_away: bool,
 }
 
 /// A message the running turn took.
@@ -558,10 +537,10 @@ impl Turn {
         usize::from(self.anchor.is_some())
             + self.lines.cut as usize
             + lines.count()
-            + self.files.len()
-            + self.drafts.len()
-            + self.changed.len()
-            + self.called.len()
+            + self.kept.files.len()
+            + self.kept.drafts.len()
+            + self.kept.changed.len()
+            + self.kept.called.len()
     }
 
     fn acted(&self) -> bool {
@@ -1075,6 +1054,7 @@ impl Runtime {
     /// by the caller (`crate::desk::restore`). A delete a stop cut short
     /// goes on once Desk's handle exists (`install_desk`).
     pub(crate) fn install_desk_store(&mut self, desk: crate::desk::Restored) {
+        self.desk.taken = (desk.taken, desk.grant);
         self.desk.store = Some(desk.store);
         self.desk.stored = desk.stored;
         // One-time migration from pre-mission-170 `desk.lane.bots_folded` into
@@ -1155,6 +1135,14 @@ impl Runtime {
         changed
     }
 
+    /// Tells the bots that this Hide ends: one at work goes on in its room,
+    /// and one at rest ends (docs/adr/0073). What is answered closes once they
+    /// did, for the core to wait on without its lock.
+    pub(crate) fn end_desk(&mut self) -> Option<std::sync::mpsc::Receiver<()>> {
+        let mut worker = self.desk.worker.take()?;
+        worker.ended.take()
+    }
+
     /// Starts Desk's worker with what `hided` provides, and looks at the
     /// agents.
     pub(crate) fn install_desk(
@@ -1169,7 +1157,24 @@ impl Runtime {
         };
         self.desk_bots_start(handle.clone());
         self.desk.handle = Some(handle);
-        match worker::start(platform, runtime, notifier, Arc::clone(&self.desk.tags)) {
+        let (taken, grant) = &self.desk.taken;
+        let left = worker::Left {
+            grant: *grant,
+            // Which turns go on is not known while the threads are unread.
+            taken: self.desk.threads.known().then(|| {
+                taken
+                    .iter()
+                    .map(|taken| taken.joined.record.room.clone())
+                    .collect()
+            }),
+        };
+        match worker::start(
+            platform,
+            runtime,
+            notifier,
+            Arc::clone(&self.desk.tags),
+            left,
+        ) {
             Ok(handle) => {
                 // Desk switched off looks at no agent (D-76). On, as it is
                 // by default, its start asks Hide AI to read nothing: the
@@ -1181,6 +1186,7 @@ impl Runtime {
                     let _ = handle.orders.send(self.desk_check(false));
                 }
                 self.desk.worker = Some(handle);
+                self.desk_take_over();
             }
             Err(error) => crate::diagnostic!(json!({
                 "component": "desk",
@@ -1613,12 +1619,8 @@ impl Runtime {
         line.fold(item, open, |folded| standing.contains(&folded));
         if sessions {
             line.put_away_at = line.last_reply;
-            if let Some(seat) = self.desk.seats.of(thread)
-                && let Some(seat) = self.desk.seats.get_mut(seat)
-                && let Some(turn) = &mut seat.turn
-                && turn.thread == thread
-            {
-                turn.put_away = true;
+            if self.desk_turn_keep(thread, |kept| kept.put_away = true) {
+                self.desk.threads.save_body(thread);
             }
         }
         self.desk.threads.line_changed(thread);
@@ -2067,6 +2069,7 @@ impl Runtime {
             queued: Vec::new(),
             settled_ask: 0,
             heard: Vec::new(),
+            turn: None,
         };
         let id = body.conversation.next_id();
         let named = if centre {
@@ -2779,11 +2782,12 @@ impl Runtime {
         let thread = turn.thread;
         let began = turn.message;
         let first = began.map(|message| {
+            let kept = turn.kept.message.as_ref();
             (
                 message,
-                turn.order,
-                turn.to_agent.clone(),
-                turn.hotkey.clone(),
+                kept.and_then(|kept| kept.turn),
+                kept.and_then(|kept| kept.to_agent.clone()),
+                kept.and_then(|kept| kept.hotkey.clone()),
             )
         });
         let messages: Vec<_> = first
@@ -3109,6 +3113,7 @@ impl Runtime {
         let open = held.is_some_and(|seat| {
             seat.grant
                 .is_some_and(|grant| self.desk.threads.speaks(thread, grant))
+                && !seat.outdated()
         });
         // The session the prompt goes to; a new one is none yet.
         let session = match held.filter(|_| open) {
@@ -3148,16 +3153,13 @@ impl Runtime {
             return;
         };
         let from = body.conversation.next_id + 1;
-        let to_agent = message
-            .as_ref()
-            .and_then(|message| message.to_agent.clone());
-        let hotkey = message.as_ref().and_then(|message| message.hotkey.clone());
         // A message put back in line starts the turn it started before.
-        let order = message.as_ref().map(|message| {
+        let mut left_line = message.clone();
+        if let Some(message) = &mut left_line {
             message
                 .turn
-                .unwrap_or_else(|| body.conversation.next_turn())
-        });
+                .get_or_insert_with(|| body.conversation.next_turn());
+        }
         let now = crate::links::now_ms();
         let sent_at_ms = message
             .as_ref()
@@ -3190,6 +3192,18 @@ impl Runtime {
             });
             id
         });
+        if let (Some(message), Some(id)) = (&mut left_line, message) {
+            message.id = id;
+        }
+        let kept = TurnKept {
+            at_ms: now,
+            message: left_line,
+            command: kind == hide_desk::commands::Kind::Command,
+            guide: opening.guide,
+            read,
+            ..TurnKept::default()
+        };
+        body.turn = Some(Box::new(kept.clone()));
         // The reply's summary stays on the row while the new turn runs; only
         // its question ends (D-11, D-30).
         if let Some(verdict) = &mut line.verdict {
@@ -3202,7 +3216,7 @@ impl Runtime {
         // One that tells of a refusal goes on with what the turn before did.
         line.turn = Some(ThreadTurn {
             message,
-            woken: message.is_none() && !read.is_empty(),
+            woken: message.is_none() && !kept.read.is_empty(),
             from,
             at_ms: now,
             ..ThreadTurn::default()
@@ -3227,11 +3241,8 @@ impl Runtime {
             tag,
             thread,
             agent,
-            guide: opening.guide,
+            kept,
             message,
-            order,
-            to_agent,
-            hotkey,
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: now,
@@ -3240,18 +3251,12 @@ impl Runtime {
             lines: Default::default(),
             now: None,
             kind,
-            read,
-            files: Vec::new(),
-            drafts: Vec::new(),
-            changed: Vec::new(),
             stopped_first: false,
             prompted: false,
             stopping: false,
             delivered: Vec::new(),
             own: false,
             talking,
-            called: Vec::new(),
-            put_away: false,
         });
         held.host.state = Some(if open {
             DeskHostState::Thinking
@@ -3268,6 +3273,7 @@ impl Runtime {
             SeatOrder::Send(Box::new(seat::Send {
                 receipt,
                 tag,
+                prompt: now,
                 thread,
                 adapter: agent,
                 text: sent,
@@ -3305,7 +3311,7 @@ impl Runtime {
     /// sent meanwhile waits behind it and ■ stops it. Refused while the seat
     /// runs another turn, whose prompt took the agent's work over, or holds
     /// no thread (a box's process for a post not made yet).
-    fn desk_own_turn(&mut self, seat: usize, tag: u64, agent: AdapterId) -> bool {
+    fn desk_own_turn(&mut self, seat: usize, tag: u64, agent: AdapterId, line_from: u64) -> bool {
         let Some(held) = self.desk.seats.get(seat) else {
             return false;
         };
@@ -3338,6 +3344,7 @@ impl Runtime {
         line.turn = Some(ThreadTurn {
             from: body.conversation.next_id + 1,
             at_ms: now,
+            own: Some(line_from),
             prompted: true,
             ..ThreadTurn::default()
         });
@@ -3349,11 +3356,11 @@ impl Runtime {
             tag,
             thread,
             agent,
-            guide: String::new(),
+            kept: TurnKept {
+                at_ms: now,
+                ..TurnKept::default()
+            },
             message: None,
-            order: None,
-            to_agent: None,
-            hotkey: None,
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: now,
@@ -3362,18 +3369,12 @@ impl Runtime {
             lines: Default::default(),
             now: None,
             kind: hide_desk::commands::Kind::Message,
-            read: parent::Read::default(),
-            files: Vec::new(),
-            drafts: Vec::new(),
-            changed: Vec::new(),
             stopped_first: false,
             prompted: false,
             stopping: false,
             delivered: Vec::new(),
             own: true,
             talking: None,
-            called: Vec::new(),
-            put_away: false,
         });
         held.host.state = Some(DeskHostState::Thinking);
         held.host.detail = None;
@@ -3410,6 +3411,14 @@ impl Runtime {
 
     fn desk_stop_seat(&mut self, thread: u64, gives: bool) -> Option<DeskThreadStopped> {
         let seat = self.desk.seats.of(thread)?;
+        // The turn stops as soon as its room is read (`desk_all_heard`).
+        if self.desk_taking_over(seat) {
+            let (line, body) = self.desk.threads.parts_mut(thread)?;
+            line.turn.as_mut()?.stopped = true;
+            line.paused |= !body.queued.is_empty();
+            self.desk.threads.changed(thread);
+            return Some(DeskThreadStopped::default());
+        }
         let held = self.desk.seats.get_mut(seat)?;
         let turn = held.turn.as_mut()?;
         // A second ■ before the turn ends gives nothing more.
@@ -3524,7 +3533,10 @@ impl Runtime {
         let Some(seat) = self.desk_card_seat(thread, Some(payload.id)) else {
             return self.desk_away_answer(thread, payload);
         };
-        let Some(held) = self.desk.seats.get_mut(seat) else {
+        // While its room is read nobody knows whether it was answered; the
+        // card stands and takes the next press.
+        let held = self.desk.seats.get_mut(seat);
+        let Some(held) = held.filter(|held| held.taking_over.is_none()) else {
             return Err("approval_unknown");
         };
         let Some(index) = held
@@ -3676,7 +3688,7 @@ impl Runtime {
             .turn
             .as_ref()
             .filter(|turn| turn.kind == hide_desk::commands::Kind::Message)
-            .map(|turn| (turn.thread, turn.agent, turn.guide.clone()))
+            .map(|turn| (turn.thread, turn.agent, turn.kept.guide.clone()))
         else {
             return;
         };
@@ -4428,6 +4440,7 @@ impl Runtime {
         let Some(mut turn) = held.turn.take() else {
             return;
         };
+        let kept = std::mem::take(&mut turn.kept);
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
         let session = held.session.as_ref().map(|(_, id)| id.clone());
@@ -4444,8 +4457,8 @@ impl Runtime {
         }
         let talked = talk::Talked {
             talking: turn.talking.take(),
-            taken: self.desk_calls_taken(thread, &turn.read.results),
-            called: std::mem::take(&mut turn.called),
+            taken: self.desk_calls_taken(thread, &kept.read.results),
+            called: kept.called,
             done: state == DeskReplyState::Done && !turn.cut,
         };
         let conducting = self.desk_mission_running(thread);
@@ -4453,12 +4466,12 @@ impl Runtime {
         // turn ended done (`parent.rs`); a turn that failed leaves them for
         // the next.
         if state == DeskReplyState::Done && !turn.cut {
-            self.desk_read_taken(thread, &turn.read);
-            if !turn.read.results.is_empty()
+            self.desk_read_taken(thread, &kept.read);
+            if !kept.read.results.is_empty()
                 && let Some(body) = self.desk.threads.body_mut(thread)
             {
                 for receipt in &mut body.conversation.results {
-                    if turn.read.results.contains(&receipt.item) {
+                    if kept.read.results.contains(&receipt.item) {
                         receipt.text = None;
                     }
                 }
@@ -4486,9 +4499,9 @@ impl Runtime {
             || keep_activity && (turn.answer.written() > 0 || turn.lines.worked())
             // The files it opened ride on a reply, words or none (PRD
             // external-connections B15), and so do its automation drafts.
-            || !turn.files.is_empty()
-            || !turn.drafts.is_empty()
-            || !turn.changed.is_empty()
+            || !kept.files.is_empty()
+            || !kept.drafts.is_empty()
+            || !kept.changed.is_empty()
             // ■ before anything: its end line stands on a reply of its own.
             || turn.stopped_first && cut.is_some())
         {
@@ -4498,21 +4511,21 @@ impl Runtime {
                 && turn.kind != hide_desk::commands::Kind::Command
                 && !text.trim().is_empty();
             let questions = if answered {
-                self.desk_reply_questions(thread, &turn.read)
+                self.desk_reply_questions(thread, &kept.read)
             } else {
                 Vec::new()
             };
             // The threads' results it took, which it told.
             let told_threads = if state == DeskReplyState::Done && !turn.cut {
-                self.desk_told_threads(thread, &turn.read.results)
+                self.desk_told_threads(thread, &kept.read.results)
             } else {
                 Vec::new()
             };
             // The automations it changed, and those the work threads whose
             // results it told changed for it (round-3 정한 것 3).
-            let mut changed_automations = turn.changed.clone();
+            let mut changed_automations = kept.changed;
             if state == DeskReplyState::Done && !turn.cut {
-                for one in self.desk_told_changed_automations(thread, &turn.read.results) {
+                for one in self.desk_told_changed_automations(thread, &kept.read.results) {
                     if !changed_automations.contains(&one) {
                         changed_automations.push(one);
                     }
@@ -4558,6 +4571,7 @@ impl Runtime {
                 },
                 thought_ms: turn
                     .first_text_at_ms
+                    .flatten()
                     .map(|at| at.saturating_sub(turn.started_at_ms)),
                 end: cut.map(|reason| crate::model::DeskReplyEnd {
                     reason,
@@ -4571,15 +4585,15 @@ impl Runtime {
                 mentions,
                 missions,
                 automations,
-                files: turn.files,
-                automation_drafts: turn.drafts,
+                files: kept.files,
+                automation_drafts: kept.drafts,
                 told_threads,
                 changed_automations,
                 bot: None,
             });
             if let Some(line) = self.desk.threads.line_mut(thread) {
                 line.beside = asked.map(|card| ReplyCard { reply: id, card });
-                if turn.put_away {
+                if kept.put_away {
                     line.put_away_at = Some(id);
                 }
             }
@@ -4596,7 +4610,7 @@ impl Runtime {
             }
             // The sessions it names get their cards (D-86).
             self.compose_desk_jobs();
-        } else if leaves_nothing || !turn.read.results.is_empty() {
+        } else if leaves_nothing || !kept.read.results.is_empty() {
             // Even a silent Done must commit its receipts.
             self.desk_turn_over(thread, state, cut);
             self.desk.threads.changed(thread);
@@ -4784,7 +4798,11 @@ impl Runtime {
                 }
                 self.save_desk();
             }
-            Report::Seat(seat, report) => return self.desk_apply_seat_report(seat, report),
+            Report::Seat(seat, report) => {
+                let changed = self.desk_apply_seat_report(seat, report);
+                self.desk_items_again(seat, false);
+                return changed;
+            }
         }
         self.compose_desk();
         true
@@ -4809,7 +4827,23 @@ impl Runtime {
         if !current {
             return false;
         }
+        let before = self.desk_taking_over(seat);
+        if matches!(
+            report,
+            SeatReport::Ended { .. } | SeatReport::OpenFailed { .. }
+        ) {
+            self.desk_reading_over(seat);
+        }
         match report {
+            SeatReport::Permission { .. } if before => {
+                self.desk_asked_before(seat, report);
+                return false;
+            }
+            SeatReport::Before { heard, .. } => {
+                if !self.desk_heard_before(seat, heard) {
+                    return false;
+                }
+            }
             SeatReport::Starting { .. } => {
                 if let Some(held) = self.desk.seats.get_mut(seat) {
                     held.host.state = Some(DeskHostState::Starting);
@@ -5007,13 +5041,13 @@ impl Runtime {
                         .get(seat)
                         .and_then(|held| held.turn.as_ref())
                     && running.tag == turn
-                    && !running.read.results.is_empty()
+                    && !running.kept.read.results.is_empty()
                     && let Some(body) = self.desk.threads.body_mut(running.thread)
                 {
                     // A refused sign-in never took the prompt. Its hold
                     // bars dispatch until sign-in or a change of agent.
                     for result in &mut body.conversation.results {
-                        if running.read.results.contains(&result.item) {
+                        if running.kept.read.results.contains(&result.item) {
                             result.attempted = false;
                         }
                     }
@@ -5145,8 +5179,10 @@ impl Runtime {
                     }
                 }
             }
-            SeatReport::OwnTurn { tag, adapter, .. } => {
-                if !self.desk_own_turn(seat, tag, adapter) {
+            SeatReport::OwnTurn {
+                tag, adapter, line, ..
+            } => {
+                if !self.desk_own_turn(seat, tag, adapter, line) {
                     return false;
                 }
             }
@@ -5158,11 +5194,14 @@ impl Runtime {
                 }
             }
             SeatReport::Prompted { tag } => {
+                if before {
+                    self.desk_turn_found(seat);
+                }
                 let Some(turn) = self.desk_turn_mut(seat, tag) else {
                     return false;
                 };
                 turn.prompted = true;
-                let (thread, read) = (turn.thread, !turn.read.is_empty());
+                let (thread, read) = (turn.thread, !turn.kept.read.is_empty());
                 if let Some(line) = self.desk.threads.line_mut(thread)
                     && let Some(mark) = line.turn.as_mut()
                 {
@@ -5177,13 +5216,15 @@ impl Runtime {
                 let Some(turn) = self.desk_turn_mut(seat, tag) else {
                     return false;
                 };
-                turn.first_text_at_ms
-                    .get_or_insert_with(crate::links::now_ms);
+                // Words said before this Hide came have no time of their own:
+                // they stand from the turn's start.
+                let now = (!before).then(crate::links::now_ms);
+                turn.first_text_at_ms.get_or_insert(now);
                 if turn.cut {
                     return false;
                 }
                 turn.lines.words(
-                    crate::links::now_ms(),
+                    now.unwrap_or(turn.started_at_ms),
                     turn.answer.settled(),
                     text.starts_with('\n'),
                 );
@@ -5442,17 +5483,13 @@ impl Runtime {
                     ));
                     return false;
                 }
-                let kind = match card.kind {
-                    permission::CardKind::Command => DeskCardKind::Command,
-                    permission::CardKind::Edit => DeskCardKind::Edit,
-                    permission::CardKind::Read => DeskCardKind::Read,
-                    permission::CardKind::Other => DeskCardKind::Other,
-                };
+                let kind = card_kind(card.kind);
                 if self.desk_asked_refuses(seat, thread, &rpc_id, (kind, &card), &options) {
                     return false;
                 }
                 // A guest's card stands in the thread it takes part in
                 // (PRD bot-to-bot-talk 5), answered there.
+                let own = thread;
                 let thread = self.desk_card_thread(thread);
                 let Some(body) = self.desk.threads.body_mut(thread) else {
                     return false;
@@ -5474,10 +5511,21 @@ impl Runtime {
                     bot: None,
                 });
                 self.desk_mark_item(thread, id);
+                let since_ms = crate::links::now_ms();
+                self.desk_turn_keep(own, |kept| {
+                    kept.card(TurnCard {
+                        item: id,
+                        since_ms,
+                        request: rpc_id.clone(),
+                    });
+                });
+                if own != thread {
+                    self.desk.threads.save_body(own);
+                }
                 if let Some(held) = self.desk.seats.get_mut(seat) {
                     held.approvals.push(Approval {
                         item: id,
-                        since_ms: crate::links::now_ms(),
+                        since_ms,
                         card: kind,
                         rpc_id,
                         options,
@@ -6102,9 +6150,36 @@ impl Runtime {
             .and_then(|seat| seat.turn.as_mut())
             .filter(|turn| turn.thread == thread)
         {
-            turn.lines.item(turn.answer.settled(), id);
+            let item = TurnItem {
+                id,
+                words: turn.answer.settled(),
+                lines: turn.lines.placed(),
+            };
+            turn.lines.item(item.words, id);
+            self.desk_turn_keep(thread, |kept| kept.item(item));
             self.compose_desk_live();
         }
+    }
+
+    /// Changes what only Hide knows of the turn under way in thread
+    /// `thread`, and keeps it with the thread's words, which the caller
+    /// saves; whether a turn runs there.
+    fn desk_turn_keep(&mut self, thread: u64, change: impl FnOnce(&mut TurnKept)) -> bool {
+        let Some(turn) = self
+            .desk
+            .seats
+            .of(thread)
+            .and_then(|seat| self.desk.seats.get_mut(seat))
+            .and_then(|seat| seat.turn.as_mut())
+            .filter(|turn| turn.thread == thread)
+        else {
+            return false;
+        };
+        change(&mut turn.kept);
+        if let Some(body) = self.desk.threads.body_mut(thread) {
+            body.turn = Some(Box::new(turn.kept.clone()));
+        }
+        true
     }
 
     /// The `desk_live` section: one reply being written per running turn,
@@ -6149,6 +6224,25 @@ fn live_turn(
         missions: mission_mentions(&turn.answer),
         automations: automation_mentions(&turn.answer),
         context,
+    }
+}
+
+fn card_kind(kind: permission::CardKind) -> DeskCardKind {
+    match kind {
+        permission::CardKind::Command => DeskCardKind::Command,
+        permission::CardKind::Edit => DeskCardKind::Edit,
+        permission::CardKind::Read => DeskCardKind::Read,
+        permission::CardKind::Other => DeskCardKind::Other,
+    }
+}
+
+/// The kind of call a card of `kind` was made of ([`card_kind`]).
+fn permission_kind(kind: DeskCardKind) -> permission::CardKind {
+    match kind {
+        DeskCardKind::Command => permission::CardKind::Command,
+        DeskCardKind::Edit => permission::CardKind::Edit,
+        DeskCardKind::Read => permission::CardKind::Read,
+        DeskCardKind::Other => permission::CardKind::Other,
     }
 }
 
@@ -6205,7 +6299,10 @@ impl Runtime {
     /// Runs Desk with a worker nobody reads, for the runtime's other tests.
     pub(in crate::runtime) fn start_test_desk(&mut self) {
         let (orders, _unread) = std::sync::mpsc::channel();
-        self.desk.worker = Some(worker::Handle { orders });
+        self.desk.worker = Some(worker::Handle {
+            orders,
+            ended: None,
+        });
         self.desk.stored.settings.enabled = true;
         self.compose_desk_sections();
     }
@@ -6365,13 +6462,13 @@ impl Runtime {
         self.desk.test_seat_mut().turn = Some(Turn {
             anchor: None,
             tag: 1,
-            guide: hide_desk::instructions_digest(),
+            kept: TurnKept {
+                guide: hide_desk::instructions_digest(),
+                ..TurnKept::default()
+            },
             thread,
             agent: AdapterId::CLAUDE,
             message: None,
-            order: None,
-            to_agent: None,
-            hotkey: None,
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: 0,
@@ -6380,18 +6477,12 @@ impl Runtime {
             lines: Default::default(),
             now: None,
             kind: hide_desk::commands::Kind::Message,
-            read: parent::Read::default(),
-            files: Vec::new(),
-            drafts: Vec::new(),
-            changed: Vec::new(),
             stopped_first: false,
             prompted: false,
             stopping: false,
             delivered: Vec::new(),
             own: false,
             talking: None,
-            called: Vec::new(),
-            put_away: false,
         });
     }
 
@@ -6501,6 +6592,7 @@ impl Runtime {
                 queued: Vec::new(),
                 settled_ask: 0,
                 heard: Vec::new(),
+                turn: None,
             },
         )
     }
@@ -6852,7 +6944,10 @@ mod tests {
             crate::node::test_devices(),
         );
         let (orders, received) = mpsc::channel();
-        runtime.desk.worker = Some(worker::Handle { orders });
+        runtime.desk.worker = Some(worker::Handle {
+            orders,
+            ended: None,
+        });
         runtime.desk.stored.settings.enabled = true;
         kit_on(
             &mut runtime,

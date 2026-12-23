@@ -147,7 +147,14 @@ fn earlier_desk(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
 
 fn start(threads: &Path, file: &Path) -> (ThreadsRestored, Stored) {
     let mut stored = super::super::DeskStore::new(file.to_owned()).restore();
-    let restored = restore(threads, file, &backup_of(file), &mut stored, None);
+    let restored = restore(
+        threads,
+        file,
+        &backup_of(file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     (restored, stored)
 }
 
@@ -435,7 +442,14 @@ fn a_new_folder_with_no_conversation_is_empty_and_writes_nothing() {
     let threads = root.path().join("desk/threads");
     let file = root.path().join("desk/desk.json");
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     assert_eq!(restored.index, ThreadIndex::default());
     assert!(!threads.exists() && !file.exists());
 }
@@ -563,6 +577,7 @@ fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
         queued: Vec::new(),
         settled_ask: 0,
         heard: Vec::new(),
+        turn: None,
     });
     assert_eq!(line.files, 4);
     assert_eq!(line.attachments, files[..ROW_ATTACHMENTS]);
@@ -592,6 +607,7 @@ fn a_reply_preview_keeps_its_time_after_a_newer_operator_message() {
         queued: Vec::new(),
         settled_ask: 0,
         heard: Vec::new(),
+        turn: None,
     };
     line.last_at_ms = 1;
     line.summarize(&body);
@@ -634,6 +650,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
         queued: Vec::new(),
         settled_ask: 0,
         heard: Vec::new(),
+        turn: None,
     });
     assert_eq!(
         line.preview,
@@ -659,6 +676,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
         queued: Vec::new(),
         settled_ask: 0,
         heard: Vec::new(),
+        turn: None,
     });
     assert_eq!(
         line.preview,
@@ -724,6 +742,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             queued: Vec::new(),
             settled_ask,
             heard: Vec::new(),
+            turn: None,
         }
     };
     // Thread 1's index and body as a stop left them, read at a start.
@@ -744,7 +763,14 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
         )
         .unwrap();
         let mut stored = Stored::default();
-        let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+        let restored = restore(
+            &threads,
+            &file,
+            &backup_of(&file),
+            &mut stored,
+            None,
+            &mut LeftRooms::default(),
+        );
         let line = restored.index.lines[0].clone();
         let body = restored.bodies.get(&1).cloned();
         (line, body, restored.rebuilt)
@@ -815,7 +841,14 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     let _ = started(Some(3), Vec::new(), 0);
     std::fs::remove_file(hide_kit::layout::desk_thread_file(&threads, 1)).unwrap();
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     assert_eq!(
         restored.index.lines[0].ask.as_ref().map(|ask| ask.item),
         Some(3)
@@ -984,7 +1017,14 @@ fn an_index_an_older_hide_wrote_gets_each_made_bot_s_line_back_from_its_file() {
     let mut stored = Stored::default();
 
     // The first bot was made when thread 2 was next.
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, Some(2));
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        Some(2),
+        &mut LeftRooms::default(),
+    );
     let bots: Vec<(u64, Option<&str>)> = restored
         .index
         .lines
@@ -1000,7 +1040,14 @@ fn an_index_an_older_hide_wrote_gets_each_made_bot_s_line_back_from_its_file() {
     // Before any bot was made, every line is Hide's and no file is asked.
     std::fs::remove_file(hide_kit::layout::desk_thread_file(&threads, 2)).unwrap();
     std::fs::write(hide_kit::layout::desk_threads_index(&threads), OLDER_INDEX).unwrap();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     assert!(restored.index.lines.iter().all(|line| line.bot.is_none()));
     assert!(restored.marked);
 }
@@ -1235,7 +1282,14 @@ fn an_older_index_s_session_projects_become_the_line_s_record_once() {
     )
     .unwrap();
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     let line = &restored.index.lines[0];
     assert_eq!(
         line.projects,
@@ -1279,7 +1333,14 @@ fn an_older_line_with_a_project_on_each_of_its_most_sessions_folds_every_one() {
     std::fs::create_dir_all(&threads).unwrap();
     std::fs::write(hide_kit::layout::desk_threads_index(&threads), index).unwrap();
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     let line = &restored.index.lines[0];
     assert_eq!(line.projects.len(), MAX_SPAWNED);
     assert_eq!(

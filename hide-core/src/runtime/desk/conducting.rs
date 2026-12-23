@@ -69,17 +69,52 @@ use std::collections::BTreeMap;
 
 /// The actual revision given to a turn, or the key of the answer. A later
 /// change to the same node or question must survive this turn's completion.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum MissionInput {
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MissionInput {
     Cell {
         recipient: String,
         mission: Option<String>,
+        #[serde(with = "whole_cell")]
         cell: Cell,
     },
     Answer {
         mission: String,
         key: u64,
     },
+}
+
+/// A cell with what its form for an agent leaves out, so a turn a later Hide
+/// takes over still tells it from a newer one of the same subject.
+mod whole_cell {
+    use super::Cell;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    type Whole = (String, String, bool, u64, u64, bool);
+
+    pub(super) fn serialize<S: Serializer>(cell: &Cell, to: S) -> Result<S::Ok, S::Error> {
+        (
+            &cell.subject,
+            &cell.line,
+            cell.news,
+            cell.revision,
+            cell.episode,
+            cell.mid_turn,
+        )
+            .serialize(to)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Cell, D::Error> {
+        let (subject, line, news, revision, episode, mid_turn) = Whole::deserialize(from)?;
+        Ok(Cell {
+            subject,
+            line,
+            news,
+            revision,
+            episode,
+            mid_turn,
+        })
+    }
 }
 
 impl MissionInput {

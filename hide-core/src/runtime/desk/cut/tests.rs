@@ -369,6 +369,27 @@ fn words_asked_over_a_window_go_in_its_place_with_what_it_held() {
     );
 }
 
+/// A message asked over another app's window that its agent never got goes
+/// again as it went, with what that window held.
+#[test]
+fn a_message_asked_over_a_window_goes_again_with_what_it_held() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    let context = "Slack · #general";
+    hide.says(json!({"text": "이거 답장 써 줘", "source": "hotkey", "context": context}))
+        .unwrap();
+    let turn = hide.opens();
+    assert!(turn.text.contains(context), "{}", turn.text);
+    let mut hide = hide.again();
+    hide.press(turn.thread, 0);
+    let again = hide.works();
+    assert!(
+        again.text.contains("이거 답장 써 줘") && again.text.contains(context),
+        "{}",
+        again.text
+    );
+}
+
 /// Words of the operator's own go in place of both answers, written in the
 /// thread or in the main conversation's box, whose bot reads nothing while
 /// Hide asks; its next message waits for nothing more.
@@ -455,6 +476,7 @@ fn a_turn_the_agent_began_by_itself_is_asked_about() {
         SeatReport::OwnTurn {
             tag: turn.tag + 1,
             adapter: AdapterId::CLAUDE,
+            line: 1,
             grant,
         },
     );
@@ -514,6 +536,7 @@ fn an_older_question_of_the_bot_s_does_not_stand_in_place_of_hide_s() {
         SeatReport::OwnTurn {
             tag: turn.tag + 1,
             adapter: AdapterId::CLAUDE,
+            line: 1,
             grant,
         },
     );
