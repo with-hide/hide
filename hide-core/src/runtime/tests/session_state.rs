@@ -1071,3 +1071,29 @@ fn a_published_letter_reaches_the_rows_turn_card_and_a_step_of_it_does_not_move_
     runtime.publish_delivery(std::sync::Arc::new(ledger), false);
     assert_eq!(runtime.snapshot.navigator.agents, before);
 }
+
+/// Work that waits for a save finds the state it was asked with on disk,
+/// one asked while another save runs included.
+#[test]
+fn work_that_waits_for_a_save_finds_its_own_state_on_disk() {
+    fn told(tell: &std::sync::mpsc::Sender<(bool, Option<u32>)>, runtime: &Runtime, saved: bool) {
+        let disk = crate::persistence::load(&runtime.state_path).0;
+        tell.send((saved, disk.agent_sleep_after_hours)).unwrap();
+    }
+    let shared = SharedRuntime::new(runtime());
+    let (tell, saves) = std::sync::mpsc::channel();
+    {
+        let mut guard = shared.lock().unwrap();
+        guard.install_worker_context(shared.weak(), ChangeNotifier::noop());
+        guard.snapshot.ui_state.agent_sleep_after_hours = Some(2);
+        guard.after_saved(move |runtime, saved| {
+            told(&tell, runtime, saved);
+            // The save thread still runs, and wrote the state before this.
+            runtime.snapshot.ui_state.agent_sleep_after_hours = Some(4);
+            runtime.after_saved(move |runtime, saved| told(&tell, runtime, saved));
+        });
+    }
+    let next = || saves.recv_timeout(Duration::from_secs(10));
+    assert_eq!(next(), Ok((true, Some(2))));
+    assert_eq!(next(), Ok((true, Some(4))));
+}

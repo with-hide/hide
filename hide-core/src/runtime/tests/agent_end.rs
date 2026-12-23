@@ -32,12 +32,15 @@ const WORKTREE: &str = "/srv/repo-worker";
 const HERE_CALLER: &str = "w1:p1";
 const HERE_PANE: &str = "w1:p2";
 
-/// The device's panes, each with the terminal it runs, and whether the
-/// engine refuses the next close.
+/// The device's panes, each with the terminal it runs, whether the engine
+/// refuses the next close, and what the core's state file held as it was
+/// asked for one.
 #[derive(Default)]
 struct Panes {
     open: Vec<(String, String)>,
     close_refused: bool,
+    state: Option<PathBuf>,
+    saved_at_close: Option<Vec<u8>>,
 }
 
 fn pane_engine(panes: Arc<Mutex<Panes>>) -> Fake {
@@ -50,6 +53,10 @@ fn pane_engine(panes: Arc<Mutex<Panes>>) -> Fake {
             },
             "close_pane" if panes.close_refused => refused("internal_error", "the close timed out"),
             "close_pane" => {
+                panes.saved_at_close = panes
+                    .state
+                    .as_ref()
+                    .and_then(|state| std::fs::read(state).ok());
                 panes.open.retain(|(pane, _)| *pane != params["pane"]);
                 reply(())
             }
@@ -100,7 +107,7 @@ fn ending() -> Ending {
         .observe_delivery_laid(crate::node::TEST_NODE, &caller, None, None);
     let panes = Arc::new(Mutex::new(Panes {
         open: vec![(DEVICE_PANE.to_owned(), TERMINAL.to_owned())],
-        close_refused: false,
+        ..Panes::default()
     }));
     let fake = pane_engine(panes.clone());
     {
@@ -171,7 +178,7 @@ fn ending_here() -> Ending {
     actor.session = crate::engine::tokens::session_digest("native-parent");
     let panes = Arc::new(Mutex::new(Panes {
         open: vec![(HERE_PANE.to_owned(), TERMINAL.to_owned())],
-        close_refused: false,
+        ..Panes::default()
     }));
     let fake = pane_engine(panes.clone());
     {
@@ -392,6 +399,14 @@ impl Ending {
         )
     }
 
+    /// Saves the core's state on the save thread, as a running daemon does,
+    /// and answers the file.
+    fn saves_on_its_own_thread(&self) -> PathBuf {
+        let mut runtime = self.runtime.lock().unwrap();
+        runtime.install_worker_context(Arc::downgrade(&self.runtime), ChangeNotifier::noop());
+        runtime.state_path.clone()
+    }
+
     fn worker_ended(&self) -> bool {
         store::load(&self.path).unwrap().agents[1].ended
     }
@@ -544,6 +559,83 @@ fn a_refused_close_is_answered_and_the_same_command_closes_the_pane() {
     assert_eq!(answer["pane"], "closed");
     assert_eq!(answer["conversation"], "archived");
     assert!(ending.open().is_empty());
+}
+
+/// The daemon dies as it asks for the pane's close, or any time after: what
+/// the disk held then names the conversation, so the next start has it under
+/// 보관됨 when the pane closed, and in its pane when it did not.
+#[test]
+fn a_daemon_that_dies_at_any_moment_of_an_end_finds_the_conversation_again() {
+    let ending = ending_here();
+    let path = ending.saves_on_its_own_thread();
+    ending.panes.lock().unwrap().state = Some(path.clone());
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["conversation"], "archived");
+
+    let at_close = ending.panes.lock().unwrap().saved_at_close.take();
+    let answered = std::fs::read(&path).ok();
+    for (moment, disk) in [("the close", at_close), ("the answer", answered)] {
+        for left in [None, Some(SESSION)] {
+            let place = tempfile::tempdir().unwrap();
+            let state = place.path().join("core-state.json");
+            if let Some(disk) = &disk {
+                std::fs::write(&state, disk).unwrap();
+            }
+            let mut restarted = super::agent_sleep::restarted_on(&state);
+            restarted.begin_read_connection(None);
+            show_here(&mut restarted, left);
+            let runs = restarted
+                .snapshot
+                .navigator
+                .agents
+                .iter()
+                .any(|agent| agent.session_id.as_deref() == Some(SESSION));
+            let archived = restarted
+                .snapshot
+                .ui_state
+                .session_archive
+                .records
+                .values()
+                .any(|record| record.root().native_session_id == SESSION);
+            assert!(
+                runs || archived,
+                "the conversation is lost after a daemon that died at {moment}, \
+                 the engine listing {left:?}"
+            );
+        }
+    }
+}
+
+/// A conversation the disk refuses ends nothing: the pane runs on, the
+/// caller is refused, and the same command closes it once the disk takes it.
+#[test]
+fn an_end_whose_conversation_cannot_be_saved_closes_nothing() {
+    let ending = ending_here();
+    let path = ending.saves_on_its_own_thread();
+    // A file stands where the state's folder has to be.
+    let blocked = ending._root.path().join("not-a-folder");
+    std::fs::write(&blocked, b"").unwrap();
+    ending.runtime.lock().unwrap().state_path = blocked.join("core-state.json");
+    let (refusal, records) = crate::diagnostics::capture(|| ending.end(false));
+    assert_eq!(refusal, Err("pane_close_failed".to_owned()));
+    assert!(
+        records
+            .iter()
+            .any(|record| record["kind"] == "agent.end_pane_failed"
+                && record["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains("could not be saved"))),
+        "{records:?}"
+    );
+    assert_eq!(ending.closes(), 0);
+    assert_eq!(ending.open(), [HERE_PANE]);
+    assert!(ending.archive().is_empty(), "it runs on, so it is not kept");
+
+    ending.runtime.lock().unwrap().state_path = path;
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["conversation"], "archived");
 }
 
 /// A full archive makes room for the ended conversation from its oldest
@@ -1122,7 +1214,7 @@ fn ending_here_kind(kind: &str, registered_session: &str, row: &WorkerRow<'_>) -
     actor.session = crate::engine::tokens::session_digest("native-parent");
     let panes = Arc::new(Mutex::new(Panes {
         open: vec![(HERE_PANE.to_owned(), TERMINAL.to_owned())],
-        close_refused: false,
+        ..Panes::default()
     }));
     let fake = pane_engine(panes.clone());
     {
@@ -1170,7 +1262,7 @@ fn ending_remote_kind(kind: &str, registered_session: &str, row: &WorkerRow<'_>)
         .observe_delivery_laid(crate::node::TEST_NODE, &caller, None, None);
     let panes = Arc::new(Mutex::new(Panes {
         open: vec![(DEVICE_PANE.to_owned(), TERMINAL.to_owned())],
-        close_refused: false,
+        ..Panes::default()
     }));
     let fake = pane_engine(panes.clone());
     {

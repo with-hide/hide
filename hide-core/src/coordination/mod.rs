@@ -476,13 +476,15 @@ pub const DEVICE_SPAWN_ANSWER_WAIT: std::time::Duration = std::time::Duration::f
 /// its topology and bounds a close by the pane's end on its node
 /// ([`END_ANSWER_WAIT`]), so this bounds no call of its own.
 pub(crate) const PANE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-/// What `hide agent end` takes beyond an ordinary command: the end of its
-/// pane on the pane's node, this machine's or a device's, which ends the
-/// holder's tree and, when that tree ignores it, its pids
+/// What `hide agent end` takes beyond an ordinary command: the save of its
+/// conversation (`latest_file::DISK_WAIT`), then the end of its pane on the
+/// pane's node, this machine's or a device's, which ends the holder's tree
+/// and, when that tree ignores it, its pids
 /// (`hide_node_link::link_panes::END_WAIT`). Its other steps read the
 /// ledger and the topology. The CLI waits this and an ordinary command's
 /// wait.
-pub const END_ANSWER_WAIT: std::time::Duration = hide_node_link::link_panes::END_WAIT;
+pub const END_ANSWER_WAIT: std::time::Duration =
+    hide_node_link::link_panes::END_WAIT.saturating_add(crate::latest_file::DISK_WAIT);
 
 /// How long a spawn waits for the pass it asked of its child's machine's
 /// kit before it makes anything (`runtime::start_hook`). A pass asks Codex

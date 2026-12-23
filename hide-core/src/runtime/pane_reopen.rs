@@ -133,13 +133,25 @@ impl Runtime {
     /// The worker's answer. A reopened session is confirmed by its own hook
     /// reaching Hide, which is what turns the pane's chip off; a refusal
     /// known before the agent was touched leaves the pane as it was with the
-    /// reason published, and one after the end leaves a pane with no agent
+    /// reason published, and one after the end leaves the agent's row asleep
     /// and the shell's notice (`pane_reopen.not_restarted`).
     pub(crate) fn ingest_pane_reopen(
         &mut self,
         pane_id: &str,
         result: Result<(), ReopenFailure>,
     ) -> bool {
+        // The record the reopen put down is settled first, whatever became
+        // of the pane's chip meanwhile.
+        let row_changed = match &result {
+            Ok(()) => {
+                self.reopened(pane_id);
+                false
+            }
+            Err(failure) => failure
+                .end
+                .clone()
+                .is_some_and(|end| self.ingest_agent_sleep_end(pane_id, end)),
+        };
         if self.pane_reopens.remove(pane_id).is_none() {
             // The pane closed, or its own hook connected, before the answer.
             crate::diagnostic!(serde_json::json!({
@@ -148,7 +160,7 @@ impl Runtime {
                 "pane_id": pane_id,
                 "outcome": "settled_elsewhere",
             }));
-            return false;
+            return row_changed;
         }
         match result {
             Ok(()) => {
@@ -163,18 +175,10 @@ impl Runtime {
             }
             Err(failure) => {
                 self.settle_pane_reopen(pane_id, failure.code, &failure.detail);
-                // The chip is read from the agent's row, and an agent that
-                // was ended and not started again has none: with nothing on
-                // the pane to carry the failure, the operator is told once
-                // that their agent is gone and its conversation was kept.
-                if failure.ended
-                    && !self
-                        .snapshot
-                        .navigator
-                        .agents
-                        .iter()
-                        .any(|agent| agent.pane_id == pane_id)
-                {
+                // A sleeping row does not say why it sleeps: the operator is
+                // told once that their agent ended and its conversation was
+                // kept.
+                if matches!(failure.end, Some(Ok(_))) {
                     self.set_error(
                         "pane_reopen.not_restarted",
                         "Reopen ended the agent but could not start it again; its conversation is kept",

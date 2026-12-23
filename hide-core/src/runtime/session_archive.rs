@@ -432,12 +432,12 @@ impl Runtime {
     /// Keeps the conversation of an agent `hide agent end` closes, as an
     /// archived session of its own under `보관됨`, where 이어가기 resumes it
     /// as a new root: the registration has ended, so the record holds none.
-    /// It is kept before the pane closes, so a close that ends the pane but
-    /// not the command (a core that stops, a release that fails after the
-    /// pane left) still leaves it there; its member closes once the pane
-    /// left its machine's listing, so that listing is never taken for a
-    /// resume of the conversation. The record this call admitted, or none
-    /// when the conversation is archived already.
+    /// It is on disk before the pane closes (`state_saved`), so a close that
+    /// ends the pane but not the command (a core that dies, a release that
+    /// fails after the pane left) still leaves it there; its member closes
+    /// once the pane left its machine's listing, so that listing is never
+    /// taken for a resume of the conversation. The record this call
+    /// admitted, or none when the conversation is archived already.
     pub(crate) fn archive_ended(
         &mut self,
         ended: EndedConversation,

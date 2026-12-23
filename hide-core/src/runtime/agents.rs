@@ -3508,6 +3508,7 @@ impl Runtime {
         let Some(context) = self.worker_context.clone() else {
             // Standalone runtimes have no shared mutex or worker context.
             let state = self.ui_state_to_save();
+            let after = std::mem::take(&mut self.after_state_save);
             let naming_round = self.device_naming_round;
             let result = persistence::save(
                 &self.state_path,
@@ -3519,7 +3520,7 @@ impl Runtime {
                     .collect(),
             );
             self.acknowledge_session_save(&state, result.is_ok());
-            self.ingest_sleep_saved(&state.agent_sleep, result.is_ok());
+            self.run_after_save(after, result.is_ok());
             self.ingest_dormant_saved(&state.agent_sleep, result.is_ok());
             self.ingest_archive_saved(&state.session_archive, result.is_ok());
             self.acknowledge_project_settings_save(&state, result.is_ok());
@@ -3538,17 +3539,19 @@ impl Runtime {
                 return;
             };
             loop {
-                let (path, state, naming_round, sizes) = {
+                let (path, state, after, naming_round, sizes) = {
                     let mut guard = runtime.lock().unwrap_or_else(|e| e.into_inner());
                     if !guard.state_save_pending {
                         guard.state_save_active = false;
                         return;
                     }
                     guard.state_save_pending = false;
-                    // The naming round is taken with the state it saves.
+                    // The naming round and the work that waits for this
+                    // save are taken with the state it saves.
                     (
                         guard.state_path.clone(),
                         guard.ui_state_to_save(),
+                        std::mem::take(&mut guard.after_state_save),
                         guard.device_naming_round,
                         guard
                             .terminal_sizes
@@ -3559,7 +3562,10 @@ impl Runtime {
                 };
                 // The existing save function serializes and writes outside the
                 // runtime mutex. One pending flag coalesces newer UI state.
-                let result = persistence::save(&path, &state, &sizes);
+                // A save that panics failed like any other, so what waits
+                // for it is told.
+                let result = crate::recover::caught(|| persistence::save(&path, &state, &sizes))
+                    .unwrap_or_else(|_| Err("UI state save panicked".to_owned()));
                 let changed = {
                     let mut guard = runtime.lock().unwrap_or_else(|e| e.into_inner());
                     let resolution = state.resolved_sessions.iter().any(|(pane, record)| {
@@ -3570,8 +3576,7 @@ impl Runtime {
                             state.revisit_sessions.get(pane) == pending.as_ref()
                         });
                     let resolved_changed = guard.acknowledge_session_save(&state, result.is_ok());
-                    let sleep_changed =
-                        guard.ingest_sleep_saved(&state.agent_sleep, result.is_ok());
+                    guard.run_after_save(after, result.is_ok());
                     let archive_changed =
                         guard.ingest_archive_saved(&state.session_archive, result.is_ok());
                     let dormant_changed = guard
@@ -3604,7 +3609,6 @@ impl Runtime {
                         }
                     }
                     resolved_changed
-                        || sleep_changed
                         || dormant_changed
                         || settings_changed
                         || naming_changed
@@ -3621,6 +3625,8 @@ impl Runtime {
             }
             Err(error) => {
                 self.state_save_active = false;
+                let after = std::mem::take(&mut self.after_state_save);
+                self.run_after_save(after, false);
                 Err(format!("UI state save worker could not start: {error}"))
             }
         }
@@ -3633,6 +3639,35 @@ impl Runtime {
         self.refresh_guardrail_policies();
         if let Err(message) = self.write_ui_state() {
             self.set_error("ui_state.save_failed", message, true);
+        }
+    }
+
+    /// Saves the state and runs `work` once the disk holds it as it is now,
+    /// or once that save failed, which `work` is told. It is the one way to
+    /// end a program only after what brings it back is on disk: the engine
+    /// forgets an ended program in a file and on a thread of its own, so a
+    /// daemon that dies between the two writes finds it in neither. `work`
+    /// runs under the runtime lock, as every answer of a save does.
+    pub(super) fn after_saved(&mut self, work: impl FnOnce(&mut Self, bool) + Send + 'static) {
+        self.after_state_save.push(Box::new(work));
+        self.persist_ui_state();
+    }
+
+    /// [`Self::after_saved`] for a worker, which waits for the answer off the
+    /// lock and for at most `latest_file::DISK_WAIT`: whether the disk holds
+    /// the state as it is now.
+    pub(crate) fn state_saved(&mut self) -> std::sync::mpsc::Receiver<bool> {
+        let (answer, saved) = std::sync::mpsc::channel();
+        self.after_saved(move |_, on_disk| {
+            // The worker may have stopped waiting.
+            let _ = answer.send(on_disk);
+        });
+        saved
+    }
+
+    fn run_after_save(&mut self, after: Vec<super::AfterStateSave>, saved: bool) {
+        for work in after {
+            work(self, saved);
         }
     }
 
