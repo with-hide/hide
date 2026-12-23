@@ -584,6 +584,14 @@ it("lists a connected machine's own Needs You on a computer that has no project,
   expect(lineNoTask.container.querySelector("[data-tasks-empty]")).toBeNull();
   expect(lineNoTask.container.querySelector("[data-peer-line='macbook:mission:mission-1']")?.textContent).toContain("Ship it");
   await cleanup?.();
+  // Nothing but a reply its bot finished: its 읽을 것 is drawn for it alone (mission-181).
+  const replyOnly = await render(hosting({
+    peer_work: [{ device_id: "macbook", key: KEY, needs_you: 0, done: 0, lines_done: 1, done_lines: [{ kind: "bot", id: "desk:7", title: "#7 Ship it" }] }],
+    notices: { items: [{ kind: "peer_done_line", place: { kind: "peer_line", device: "macbook", line: "bot", id: "desk:7" }, group: "done", alerts: { dot: false, count: true, push: false } }], tiles: [] },
+  }), []);
+  expect(replyOnly.container.querySelector("[data-peer-section='done'] [data-peer-line='macbook:bot:desk:7']")?.textContent).toContain("#7 Ship it");
+  expect(replyOnly.container.querySelector("[data-peer-section='needs_you']")).toBeNull();
+  await cleanup?.();
   // Nothing of another machine's: the first step, as before.
   const none = await render(hosting({}), []);
   expect(none.container.querySelector("[data-tasks-no-project]")).not.toBeNull();

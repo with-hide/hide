@@ -43,12 +43,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use hide_core::agent_state::phone::{PhoneBots, PhoneMissions, Projection};
-use hide_core::agent_state::push::OwnAsks;
 use hide_core::core_calls::{
     self, Agent, Asked, BotOutbox, CoreItem, CoreLink, Letter, Outcome, Party,
 };
 use hide_core::notice_place::Seat;
+use hide_core::peer_work::OwnWork;
 use hide_peer::PeerEvent;
 use hide_peer::protocol::core::{Ask, CoreMessage, Item, StoreHead, Work};
 use hide_peer::protocol::hello::GrantState;
@@ -290,43 +289,6 @@ impl WorkNamed for crate::guests::Guests {
     }
 }
 
-/// This machine's own list as the phone follower last read it
-/// (`mobile::Mobile`): its agents, its Hide Bot questions and its own
-/// missions' and automations' asks, which together are 내 차례 as its
-/// notifier rings it (`push::TurnList`), so what it tells the machines that
-/// open it is what rings (mission-135 peer).
-pub struct OwnList {
-    pub agents: watch::Receiver<Arc<Projection>>,
-    pub bots: watch::Receiver<Arc<PhoneBots>>,
-    pub asks: watch::Receiver<Arc<OwnAsks>>,
-    /// The missions as this machine's phones receive them, which a mission
-    /// line carries for the reader to word what it asks.
-    pub missions: watch::Receiver<Arc<PhoneMissions>>,
-}
-
-impl OwnList {
-    /// What this machine tells of its own work, as the list reads now.
-    fn told(&mut self) -> hide_core::peer_work::Told {
-        hide_core::peer_work::told(
-            &self.agents.borrow_and_update(),
-            &self.bots.borrow_and_update(),
-            &self.asks.borrow_and_update(),
-            &self.missions.borrow_and_update(),
-        )
-    }
-
-    /// Waits until a part of the list moves: false once the follower that
-    /// writes it is gone.
-    async fn changed(&mut self) -> bool {
-        tokio::select! {
-            moved = self.agents.changed() => moved.is_ok(),
-            moved = self.bots.changed() => moved.is_ok(),
-            moved = self.asks.changed() => moved.is_ok(),
-            moved = self.missions.changed() => moved.is_ok(),
-        }
-    }
-}
-
 /// The names of the work two machines run for each other (B10): what this
 /// core shows its work on the machines it opens by, and where a guest's
 /// names for its work here are kept.
@@ -513,7 +475,7 @@ impl PeerCore {
         core: &Arc<CoreHandle>,
         host: &Arc<PeerHost>,
         desktop: &Arc<DesktopNotices>,
-        list: OwnList,
+        list: watch::Receiver<OwnWork>,
         guests: &Arc<crate::guests::Guests>,
         shutdown: Ending,
     ) -> Arc<Self> {
@@ -540,7 +502,7 @@ impl PeerCore {
         core: Arc<dyn Cores>,
         host: &Arc<PeerHost>,
         desktop: &Arc<DesktopNotices>,
-        list: OwnList,
+        list: watch::Receiver<OwnWork>,
         names: Names,
         shutdown: Ending,
         resend_after: Duration,
@@ -657,11 +619,14 @@ impl PeerCore {
     }
 
     /// Tells the machines that may open this one its own Needs You and
-    /// Done, and its own lines in Needs You, whole, whenever the list reads
-    /// differently (D-50, mission-135 peer).
-    async fn tell_work(self: Arc<Self>, mut list: OwnList) {
+    /// Done, its rows and its own lines, whole, whenever the notice list the
+    /// follower last read says it differently (D-50, mission-135 peer,
+    /// mission-181).
+    async fn tell_work(self: Arc<Self>, mut list: watch::Receiver<OwnWork>) {
         loop {
-            let told = list.told();
+            // Read off a clone: the follower never waits on the words.
+            let work = list.borrow_and_update().clone();
+            let told = hide_core::peer_work::told(&work);
             match serde_json::to_value(&told) {
                 Ok(work) => {
                     let moved = {
@@ -685,7 +650,7 @@ impl PeerCore {
             }
             tokio::select! {
                 () = self.shutdown.ended() => return,
-                moved = list.changed() => if !moved { return },
+                moved = list.changed() => if moved.is_err() { return },
             }
         }
     }
@@ -1835,6 +1800,10 @@ impl PeerCore {
 mod tests {
     use std::collections::VecDeque;
 
+    use hide_core::agent_state::notice_table::NoticeKind;
+    use hide_core::agent_state::notices::{Alerts, Notice, NoticePlace, Notices};
+    use hide_core::agent_state::push::OwnAsks;
+    use hide_core::agent_state::{AgentGroup, phone};
     use hide_core::coordination::Command as Agents;
     use hide_core::delivery::Command as Delivery;
     use tokio::sync::watch;
@@ -2055,14 +2024,8 @@ mod tests {
         pc_service: Arc<PeerCore>,
         mac_desktop: Arc<DesktopNotices>,
         pc_desktop: Arc<DesktopNotices>,
-        /// The PC's own list, as its follower would read it: its agents,
-        /// its Hide Bot questions and its missions' and automations' asks.
-        pc_list: watch::Sender<Arc<Projection>>,
-        /// Held so the PC's list stays open: no test moves its bots or
-        /// its phones' missions.
-        _pc_bots: watch::Sender<Arc<PhoneBots>>,
-        _pc_missions: watch::Sender<Arc<PhoneMissions>>,
-        pc_asks: watch::Sender<Arc<OwnAsks>>,
+        /// The PC's own work, as its follower would lay it.
+        pc_list: watch::Sender<OwnWork>,
         /// The names the Mac's core shows its work on other machines by.
         mac_names: watch::Sender<crate::work_names::Told>,
         /// Whether each side reads its names, and what each side kept of
@@ -2116,10 +2079,7 @@ mod tests {
             let (mac, pc) = (Machine::new("macbook"), Machine::new("windows-pc"));
             let (mac_core, pc_core) = (Arc::new(Core::default()), Arc::new(Core::default()));
             let pc_desktop = Arc::new(DesktopNotices::new());
-            let (pc_list, _) = watch::channel(Arc::<Projection>::default());
-            let (pc_bots, _) = watch::channel(Arc::<PhoneBots>::default());
-            let (pc_missions, _) = watch::channel(Arc::<PhoneMissions>::default());
-            let (pc_asks, _) = watch::channel(Arc::<OwnAsks>::default());
+            let (pc_list, _) = watch::channel(OwnWork::default());
             let (mac_names, _) = watch::channel(crate::work_names::Told::default());
             let (mac_kept, pc_kept) = (Arc::new(Kept::default()), Arc::new(Kept::default()));
             let names = |told: watch::Receiver<crate::work_names::Told>, kept: &Arc<Kept>| {
@@ -2136,7 +2096,7 @@ mod tests {
             let serve = |machine: &Machine,
                          core: &Arc<Core>,
                          desktop: &Arc<DesktopNotices>,
-                         list: OwnList,
+                         list: watch::Receiver<OwnWork>,
                          names: Names| {
                 PeerCore::over(
                     Arc::clone(core) as Arc<dyn Cores>,
@@ -2148,20 +2108,9 @@ mod tests {
                     resend_after,
                 )
             };
-            let mac_list = OwnList {
-                agents: watch::channel(Arc::default()).1,
-                bots: watch::channel(Arc::default()).1,
-                asks: watch::channel(Arc::default()).1,
-                missions: watch::channel(Arc::default()).1,
-            };
+            let mac_list = watch::channel(OwnWork::default()).1;
             let mac_service = serve(&mac, &mac_core, &mac_desktop, mac_list, mac_naming);
-            let pc_list_now = OwnList {
-                agents: pc_list.subscribe(),
-                bots: pc_bots.subscribe(),
-                asks: pc_asks.subscribe(),
-                missions: pc_missions.subscribe(),
-            };
-            let pc_service = serve(&pc, &pc_core, &pc_desktop, pc_list_now, pc_naming);
+            let pc_service = serve(&pc, &pc_core, &pc_desktop, pc_list.subscribe(), pc_naming);
             let link = paired(&pc, &mac).await;
             let pc_key = link.key().to_hex();
             let mac_key = mac.host.peers().unwrap().key().to_hex();
@@ -2175,9 +2124,6 @@ mod tests {
                 mac_desktop,
                 pc_desktop,
                 pc_list,
-                _pc_bots: pc_bots,
-                _pc_missions: pc_missions,
-                pc_asks,
                 mac_names,
                 mac_wants,
                 pc_wants,
@@ -2190,8 +2136,8 @@ mod tests {
     }
 
     /// The list of one task in `group`, which its root row stands in too.
-    fn list(group: &str, demand: &str) -> Arc<Projection> {
-        Arc::new(hide_core::agent_state::phone::project(
+    fn list(group: &str, demand: &str) -> OwnWork {
+        let agents = Arc::new(phone::project(
             &json!({
                 "navigator": {
                     "agents": [{
@@ -2209,7 +2155,38 @@ mod tests {
                 },
             }),
             "node",
-        ))
+        ));
+        let pane = NoticePlace::Pane {
+            device: "node".into(),
+            pane_id: "w1:p1".into(),
+        };
+        OwnWork {
+            agents,
+            ..listed(match group {
+                "needs_you" => vec![(NoticeKind::AgentTurn, pane, AgentGroup::NeedsYou)],
+                _ => Vec::new(),
+            })
+        }
+    }
+
+    /// The core on `node` whose notice list holds `items`.
+    fn listed(items: Vec<(NoticeKind, NoticePlace, AgentGroup)>) -> OwnWork {
+        OwnWork {
+            here: "node".into(),
+            notices: Arc::new(Notices {
+                items: items
+                    .into_iter()
+                    .map(|(kind, place, group)| Notice {
+                        kind,
+                        place,
+                        group,
+                        alerts: Alerts::of(kind),
+                    })
+                    .collect(),
+                tiles: Vec::new(),
+            }),
+            ..Default::default()
+        }
     }
 
     /// D-50 at the stream's cap: a list that changed while the stream held
@@ -2249,13 +2226,7 @@ mod tests {
 
         // The PC's list changes once while nothing more can be queued.
         let latest = list("needs_you", "question");
-        let told = serde_json::to_value(hide_core::peer_work::told(
-            &latest,
-            &PhoneBots::default(),
-            &OwnAsks::default(),
-            &PhoneMissions::default(),
-        ))
-        .unwrap();
+        let told = serde_json::to_value(hide_core::peer_work::told(&latest)).unwrap();
         pair.pc_list.send_replace(latest);
         within("the PC's changed list held to be told", async {
             while lock(&pair.pc_service.told).as_ref() != Some(&told) {
@@ -2278,8 +2249,7 @@ mod tests {
     }
 
     /// mission-135 peer: the machine that may open another is told that
-    /// machine's own mission asking, with its words, beside its agent rows,
-    /// as the line its notifier rings.
+    /// machine's own mission asking, with its words, beside its agent rows.
     #[tokio::test]
     async fn the_machine_that_opens_another_gets_its_own_lines() {
         let pair = Pair::new(Duration::from_secs(30)).await;
@@ -2287,8 +2257,18 @@ mod tests {
             "navigator": {"agent_scope": {"mission_asks": ["mission-1"]}},
             "missions": {"items": [{"id": "mission-1", "title": "Ship the release"}]},
         });
-        pair.pc_asks
-            .send_replace(Arc::new(OwnAsks::read(&rest, None)));
+        let mission = NoticePlace::Mission {
+            device: "node".into(),
+            id: "mission-1".into(),
+        };
+        pair.pc_list.send_replace(OwnWork {
+            asks: Arc::new(OwnAsks::read(&rest, None)),
+            ..listed(vec![(
+                NoticeKind::MissionAsk,
+                mission,
+                AgentGroup::NeedsYou,
+            )])
+        });
         pair.mac_core
             .until("the PC's mission line on the Mac", |core| {
                 lock(&core.works).last().is_some_and(|(_, work)| {
@@ -2340,7 +2320,7 @@ mod tests {
 
         // The PC's notifier rings the line: the Mac is its place.
         let asking = list("needs_you", "question");
-        let agent = asking.agents().next().unwrap();
+        let agent = asking.agents.agents().next().unwrap();
         let key = hide_core::agent_state::phone::AgentKey {
             device_id: agent.device_id.clone(),
             pane_id: agent.pane_id.clone(),
@@ -2711,8 +2691,7 @@ mod tests {
                 status_code: "question".to_owned(),
                 ..Default::default()
             }],
-            lines_needs_you: 0,
-            lines: Vec::new(),
+            ..Default::default()
         };
         assert!(hide_peer::protocol::told::valid(&told), "{told:?}");
     }

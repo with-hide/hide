@@ -754,12 +754,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         &core,
         &peers,
         &desktop_notices,
-        peer_core::OwnList {
-            agents: mobile.subscribe_projection(),
-            bots: mobile.subscribe_bots(),
-            asks: mobile.subscribe_own_asks(),
-            missions: mobile.subscribe_missions(),
-        },
+        mobile.subscribe_own_work(),
         &guests,
         shutdown.clone(),
     );

@@ -90,6 +90,7 @@ listed! {
         BotThreadReadWhileOff = "bot_thread_read_while_off", "A Hide Bot thread's read question, with Hide Bot turned off";
         PeerAgentTurn = "peer_agent_turn", "A paired machine's agent session waits on the operator";
         PeerOwnLine = "peer_own_line", "A paired machine's mission, automation or Hide Bot line in its 내 차례";
+        PeerDoneLine = "peer_done_line", "A paired machine's Hide Bot reply or ended automation run in its 읽을 것";
         PeerUpdateFailed = "peer_update_failed", "An update this computer asked of a paired machine that did not happen";
     }
 }
@@ -111,6 +112,7 @@ listed! {
         Push = "push", "A notice: the desktop's, another computer's or the phone's";
         AppBadge = "app_badge", "The number on the desktop app's icon";
         DeviceTile = "device_tile", "The machine's tile on the device rail: its number or done dot";
+        OtherMachine = "other_machine", "The 내 차례 and 읽을 것, and this machine's tile, of a computer that may open this one: what this machine tells it of its own work";
         ScreenMini = "screen_mini", "The desktop's screen mini over other apps: only Hide's own question for using the screen, stepping aside while Hide & Peek's small window shows that question's conversation";
         DeskHide = "desk_hide", "Hide & Peek's desk Hide, its pose and the bubble over it: Hide's question for using the screen, and the Hide & Peek conversations' own question, work and answer not read";
         PeekTray = "peek_tray", "Hide & Peek's face in the menu bar or tray: its dot and status line, which follow the desk Hide's pose";
@@ -161,6 +163,7 @@ pub struct Row {
     pub push: Option<Place>,
     pub app_badge: Option<Place>,
     pub device_tile: Option<Place>,
+    pub other_machine: Option<Place>,
     pub screen_mini: Option<Place>,
     pub desk_hide: Option<Place>,
     pub peek_tray: Option<Place>,
@@ -182,6 +185,7 @@ impl Row {
             Surface::Push => self.push,
             Surface::AppBadge => self.app_badge,
             Surface::DeviceTile => self.device_tile,
+            Surface::OtherMachine => self.other_machine,
             Surface::ScreenMini => self.screen_mini,
             Surface::DeskHide => self.desk_hide,
             Surface::PeekTray => self.peek_tray,
@@ -212,6 +216,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: COUNTED,
             push: COUNTED,
             app_badge: COUNTED,
+            other_machine: NEEDS_YOU,
             device_tile: NEEDS_YOU,
             screen_mini: None,
             desk_hide: None,
@@ -230,6 +235,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: COUNTED,
             push: COUNTED,
             app_badge: COUNTED,
+            other_machine: None,
             device_tile: NEEDS_YOU,
             screen_mini: None,
             desk_hide: None,
@@ -247,6 +253,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: DONE,
             device_tile: DONE,
             screen_mini: None,
             desk_hide: None,
@@ -264,6 +271,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: None,
@@ -281,6 +289,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: None,
@@ -298,6 +307,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: COUNTED,
             push: COUNTED,
             app_badge: COUNTED,
+            other_machine: NEEDS_YOU,
             device_tile: NEEDS_YOU,
             screen_mini: None,
             desk_hide: None,
@@ -317,6 +327,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: COUNTED,
             push: COUNTED,
             app_badge: COUNTED,
+            other_machine: NEEDS_YOU,
             device_tile: NEEDS_YOU,
             screen_mini: None,
             desk_hide: None,
@@ -336,6 +347,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: None,
@@ -358,6 +370,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: None,
@@ -375,6 +388,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: COUNTED,
             push: COUNTED,
             app_badge: COUNTED,
+            other_machine: NEEDS_YOU,
             device_tile: NEEDS_YOU,
             screen_mini: None,
             desk_hide: None,
@@ -392,6 +406,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: None,
@@ -409,6 +424,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: DONE,
             device_tile: DONE,
             screen_mini: None,
             desk_hide: None,
@@ -427,6 +443,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: None,
@@ -444,6 +461,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: None,
@@ -463,6 +481,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: COUNTED,
             push: COUNTED,
             app_badge: COUNTED,
+            other_machine: NEEDS_YOU,
             device_tile: NEEDS_YOU,
             screen_mini: None,
             desk_hide: None,
@@ -484,6 +503,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: None,
@@ -503,6 +523,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: DONE,
             device_tile: DONE,
             screen_mini: None,
             desk_hide: None,
@@ -520,6 +541,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: COUNTED,
             push: COUNTED,
             app_badge: COUNTED,
+            other_machine: NEEDS_YOU,
             device_tile: NEEDS_YOU,
             screen_mini: None,
             desk_hide: None,
@@ -553,6 +575,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: COUNTED,
             push: COUNTED,
             app_badge: COUNTED,
+            other_machine: NEEDS_YOU,
             device_tile: NEEDS_YOU,
             screen_mini: None,
             desk_hide: NEEDS_YOU,
@@ -575,6 +598,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: DONE,
             device_tile: DONE,
             screen_mini: None,
             desk_hide: DONE,
@@ -594,6 +618,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: None,
@@ -615,6 +640,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: WORKING,
@@ -634,6 +660,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: None,
@@ -651,6 +678,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: None,
+            other_machine: None,
             device_tile: None,
             screen_mini: None,
             desk_hide: None,
@@ -670,6 +698,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: None,
             app_badge: COUNTED,
+            other_machine: None,
             device_tile: NEEDS_YOU,
             screen_mini: None,
             desk_hide: None,
@@ -689,6 +718,7 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: COUNTED,
             app_badge: None,
+            other_machine: None,
             device_tile: NEEDS_YOU,
             screen_mini: None,
             desk_hide: None,
@@ -706,13 +736,49 @@ pub fn row(kind: NoticeKind) -> Row {
             phone_tab: None,
             push: COUNTED,
             app_badge: None,
+            other_machine: None,
             device_tile: NEEDS_YOU,
             screen_mini: None,
             desk_hide: None,
             peek_tray: None,
         },
+        // A result to read rings nowhere, on its own machine or here.
+        PeerDoneLine => Row {
+            sidebar: DONE,
+            tasks: DONE,
+            push: None,
+            device_tile: DONE,
+            ..row(PeerOwnLine)
+        },
     }
 }
+
+/// The kinds a machine's own tile counts that it does not tell the machines
+/// that may open it, each with why. Every other counted kind is told
+/// (`Row::other_machine`), and a test holds the two together, so a kind added
+/// later is told or says here why not.
+pub const KEPT_HERE: &[(NoticeKind, &str)] = &[
+    (
+        NoticeKind::DeviceAgentTurn,
+        "this core's work on another machine, which whose_work keeps here",
+    ),
+    (
+        NoticeKind::PeerAgentTurn,
+        "another machine's own work: nothing told is told on",
+    ),
+    (
+        NoticeKind::PeerOwnLine,
+        "another machine's own work: nothing told is told on",
+    ),
+    (
+        NoticeKind::PeerDoneLine,
+        "another machine's own work: nothing told is told on",
+    ),
+    (
+        NoticeKind::PeerUpdateFailed,
+        "only the computer that asked for the update asks again, from its own Help",
+    ),
+];
 
 /// Where a gap is decided: in a list of the core's, which every screen then
 /// draws, or in a screen's own derivation from the raw sections while the
@@ -776,7 +842,11 @@ pub fn contract() -> Value {
                 for surface in Surface::ALL {
                     cells.insert(surface.wire().to_owned(), cell(row.on(*surface)));
                 }
-                json!({ "kind": kind, "says": kind.says(), "shows": cells })
+                let mut entry = json!({ "kind": kind, "says": kind.says(), "shows": cells });
+                if let Some((_, reason)) = KEPT_HERE.iter().find(|(kept, _)| kept == kind) {
+                    entry["kept_here"] = json!(reason);
+                }
+                entry
             })
             .collect::<Vec<_>>(),
         "known_gaps": KNOWN_GAPS
@@ -808,6 +878,29 @@ mod tests {
             contract(),
             "contracts/notice-surfaces.json differs from the table; write it again as contracts/README.md, Notice surfaces, says"
         );
+    }
+
+    /// mission-181: what a machine counts on its own tile stands in the same
+    /// group on a machine that opens it, or says why it stays; and nothing
+    /// its tile does not count is told.
+    #[test]
+    fn a_kind_its_own_tile_counts_is_told_or_says_why_it_stays() {
+        for &kind in NoticeKind::ALL {
+            let row = row(kind);
+            let kept: Vec<_> = KEPT_HERE.iter().filter(|(one, _)| *one == kind).collect();
+            assert!(kept.len() <= 1, "{} is kept here twice", kind.wire());
+            assert!(kept.is_empty() || row.device_tile.is_some());
+            assert_eq!(
+                row.other_machine,
+                if kept.is_empty() {
+                    row.device_tile
+                } else {
+                    None
+                },
+                "{}: its own tile counts it, so tell it in that group, or say in KEPT_HERE why it stays",
+                kind.wire()
+            );
+        }
     }
 
     /// The gaps of the notice map of 2026-12-05, each with what it shows

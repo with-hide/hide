@@ -238,8 +238,8 @@ export function guestPaneRefuses(command: string): command is GuestPaneOff {
 /** One row another machine told of, with the machine it is on. */
 export type PeerRow = { row: PeerWorkRow; deviceId: string; machine: string };
 
-/** One of another machine's own lines, with the machine it is on. */
-export type PeerLine = { line: PeerWorkLine; deviceId: string; machine: string };
+/** One of another machine's own lines, with the group it told it in and the machine it is on. */
+export type PeerLine = { line: PeerWorkLine; group: "needs_you" | "done"; deviceId: string; machine: string };
 
 /** What a list draws of other machines: their agent rows and their own lines. */
 export type PeerEntry = PeerRow | PeerLine;
@@ -247,8 +247,8 @@ export type PeerEntry = PeerRow | PeerLine;
 /**
  * A connected machine's own Needs You or Done, as it told them (D-50, B49,
  * mission-135 peer): listed after this computer's, one machine's together,
- * its agent rows and then, in Needs You, its own mission, automation and
- * Hide Bot lines, each named for its machine. Which lines stand there is the
+ * its agent rows and then its own mission, automation and Hide Bot lines of
+ * that group, each named for its machine. Which lines stand there is the
  * core's notice list's (`peer_line` items); their words are the machine's
  * told lines. A machine that is no longer connected tells nothing, so its
  * rows are gone with it.
@@ -256,27 +256,28 @@ export type PeerEntry = PeerRow | PeerLine;
 export function peerEntries(rest: SnapshotRest | null | undefined, group: "needs_you" | "done"): PeerEntry[] {
   const work = rest?.navigator?.peer_work ?? NO_WORK;
   const items = noticesOf(rest).items;
+  const told = (peer: PeerWork) => (group === "done" ? peer.done_lines : peer.lines);
   return work.flatMap((peer): PeerEntry[] => {
     const machine = peerName(rest, peer.device_id);
     const rows = (peer.rows ?? []).filter((row) => row.group === group).map((row) => ({ row, deviceId: peer.device_id, machine }));
     const lines = items.flatMap((item): PeerLine[] => {
       const place = item.place;
       if (place.kind !== "peer_line" || place.device !== peer.device_id || item.group !== group) return [];
-      const line = peer.lines?.find((one) => one.kind === place.line && one.id === place.id);
-      return line ? [{ line, deviceId: peer.device_id, machine }] : [];
+      const line = told(peer)?.find((one) => one.kind === place.line && one.id === place.id);
+      return line ? [{ line, group, deviceId: peer.device_id, machine }] : [];
     });
     return [...rows, ...lines];
   });
 }
 
 /**
- * An entry with what it told past its words taken off: an agent row's line, turn and ask, a line's mission. Those are
+ * An entry with what it told past its words taken off: an agent row's line, turn and ask, a line's mission, reply and run. Those are
  * shaped by the telling machine's phone frames (hide-peer-protocol `told`), which a later build may change; drawn without
  * them, the entry is worded as from a build that told none, by its sentence, its status or its kind.
  */
 export function withoutToldShapes(entry: PeerEntry): PeerEntry {
   if ("row" in entry) return { ...entry, row: { ...entry.row, line: undefined, turn: undefined, ask: undefined } };
-  return { ...entry, line: { ...entry.line, mission: undefined } };
+  return { ...entry, line: { ...entry.line, mission: undefined, reply: undefined, run: undefined } };
 }
 
 /**

@@ -1458,14 +1458,6 @@ fn reads_as_finished(row: &DeskThreadRow) -> bool {
     matches!(row.mark, RowMark::Done | RowMark::Unread)
 }
 
-/// When thread `row`'s line to read stands by: its last reply, or the end of
-/// a mission it has to read when that is later (mission-147).
-fn read_since(row: &DeskThreadRow) -> u64 {
-    row.last_reply_at_unix_ms
-        .unwrap_or(row.last_at_unix_ms)
-        .max(row.ended_at_unix_ms.unwrap_or_default())
-}
-
 /// The one place threads are counted (operator decision 2026-12-10, thread
 /// #85): how many of the section's 내 차례 (`asking`), 읽을 것 (`reads`)
 /// and 작업 중 (`active`) threads `counted` takes, every thread for the
@@ -2325,7 +2317,7 @@ impl Runtime {
             // operator's rests no read question beside it.
             let rests = !to_read && !calls_now;
             if to_read {
-                reads.push((read_since(&row), row.number));
+                reads.push((row.read_since_unix_ms(), row.number));
             } else if matches!(
                 row.state,
                 DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working

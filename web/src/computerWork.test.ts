@@ -164,6 +164,15 @@ describe("work asked of another computer's screen", () => {
     expect(view.results).toEqual([]);
   });
 
+  // mission-181: another computer's lines to read, a bot's reply and an ended once run, open here on what their own rows open.
+  it("opens a line of its own 읽을 것 on the thread that answered and on the run that ended", () => {
+    const view = page(snapshot([]));
+    view.ask({ op: "open", line: { kind: "bot", id: "desk:12" } });
+    expect(view.actions.openDeskThread).toHaveBeenCalledWith(12);
+    view.ask({ op: "open", line: { kind: "automation", id: "auto-3:4" } });
+    expect(view.actions.openAutomation).toHaveBeenLastCalledWith("auto-3", 4);
+  });
+
   // The click that shows a hidden tile hands its ask before the page's socket reopens; made then, the event would be dropped.
   it("waits for its socket to reopen before it shows a pane asked as its hidden tile shows again", () => {
     const view = page(snapshot([]));

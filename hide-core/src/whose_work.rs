@@ -99,6 +99,13 @@ pub const fn reach(whose: Whose) -> Reach {
     }
 }
 
+/// Whether a piece of work goes to the machines that may open this one: what
+/// the table says of it, but an outside tool's work, which is the tool's and
+/// in no one's shared list (D-50).
+pub const fn crosses(whose: Whose, tool: bool) -> bool {
+    reach(whose).peers && !tool
+}
+
 impl Whose {
     pub const fn reach(self) -> Reach {
         reach(self)
