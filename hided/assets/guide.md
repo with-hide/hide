@@ -224,9 +224,9 @@ hide device update <device> [--json]
 hide device address <device> <ip:port> [--json]
 hide device rename <device> <name> [--json]
 hide device retry <device> [--wait] [--json]
+hide device switch <device> [--install] [--json]
 hide device leftover show [<device>] [--json]
 hide device leftover remove [<device>] [--json]
-hide device switch <device> [--install] [--json]
 ```
 
 - Add, connect or remove a device only when the operator asked for it, and only from the machine that runs Hide; on a device these are refused with `device_not_permitted`.
