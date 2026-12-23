@@ -4546,8 +4546,8 @@ impl Runtime {
             .book
             .automations
             .iter()
-            .filter_map(|automation| automation.bot_run.thread)
-            .map(|thread| self.desk_automation_ask(thread).and_then(|(_, ask)| ask))
+            .filter_map(|automation| Some((automation.bot_run.thread?, &automation.id)))
+            .map(|(thread, id)| self.desk_automation_ask(thread, id)?.1)
             .collect();
         let inputs = Composed {
             edit: self.automations.edit,
@@ -4591,7 +4591,7 @@ impl Runtime {
         let bot_agent = |bot: &crate::automations::BotRun| self.automation_bot_agent(bot);
         let project_folder = |id: &str| self.automation_project(id).map(|project| project.id);
         let thread_state = |number: u64| self.desk_thread_state_of(number);
-        let thread_ask = |number: u64| self.desk_automation_ask(number);
+        let thread_ask = |number: u64, id: &str| self.desk_automation_ask(number, id);
         crate::automations::AutomationsSnapshot::of(
             &self.automations.book,
             &zone,

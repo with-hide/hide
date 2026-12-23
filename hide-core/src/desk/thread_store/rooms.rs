@@ -737,6 +737,7 @@ mod tests {
                         call: None,
                         by: None,
                         lost: None,
+                        automation: None,
                     })
                 }
                 3 => line.line_since_ms = Some(17),

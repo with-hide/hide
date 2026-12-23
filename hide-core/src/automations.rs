@@ -2244,9 +2244,10 @@ pub struct AutomationSnapshot {
     pub recent_spend: Option<RecentSpend>,
     /// Newest first.
     pub records: Vec<RecordSnapshot>,
-    /// A bot automation's thread, its state now and the question it puts
-    /// to the operator, which the bot's conversation shows at its bottom
-    /// (round-3); none before its first run made it.
+    /// A bot automation's thread, its state now and the question a run of
+    /// this automation puts to the operator there, which the bot's
+    /// conversation shows at its bottom (round-3); none before its first run
+    /// made it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<AutomationThread>,
     /// The bot's reply that holds its card, and the draft there it was
@@ -2282,8 +2283,8 @@ pub struct AutomationThread {
     pub ask: Option<AutomationQuestion>,
 }
 
-/// The question an automation's thread puts to the operator now, whole,
-/// as its card holds it: the bottom of the bot's conversation shows it
+/// The question an automation's run puts to the operator in its thread now,
+/// whole, as its card holds it: the bottom of the bot's conversation shows it
 /// where 내 차례 shows its line, and an answer from either place answers
 /// the thread's one question (round-3 `놓치지 않기`). Hide places it as it
 /// stands; nothing rewrites it.
@@ -2414,6 +2415,9 @@ pub struct ResultSnapshot {
     pub label: String,
 }
 
+/// A thread's bot, and the question one of its automations' runs puts there.
+pub type BotQuestion = (String, Option<AutomationQuestion>);
+
 /// What the section reads of the runtime besides the book.
 pub struct SectionReads<'a> {
     pub run_pane: &'a dyn Fn(&Run) -> Option<String>,
@@ -2423,9 +2427,9 @@ pub struct SectionReads<'a> {
     /// A registered project's folder by the id the book keeps.
     pub project_folder: &'a dyn Fn(&str) -> Option<String>,
     pub thread_state: &'a dyn Fn(u64) -> Option<crate::model::DeskThreadState>,
-    /// A thread's bot and the question it puts to the operator now; none
-    /// for a thread that is gone.
-    pub thread_ask: &'a dyn Fn(u64) -> Option<(String, Option<AutomationQuestion>)>,
+    /// A thread's bot and the question a run of an automation, by its id,
+    /// puts to the operator there now; none for a thread that is gone.
+    pub thread_ask: &'a dyn Fn(u64, &str) -> Option<BotQuestion>,
 }
 
 impl AutomationsSnapshot {
@@ -2559,7 +2563,7 @@ impl AutomationsSnapshot {
                     })
                     .collect(),
                 thread: automation.bot_run.thread.and_then(|number| {
-                    let (bot, ask) = thread_ask(number)?;
+                    let (bot, ask) = thread_ask(number, &automation.id)?;
                     Some(AutomationThread {
                         number,
                         bot,
@@ -2804,7 +2808,7 @@ mod tests {
             bot_agent: &|_| AgentChoice::default(),
             project_folder: &|_| None,
             thread_state: &|_| None,
-            thread_ask: &|_| None,
+            thread_ask: &|_, _| None,
         }
     }
 
@@ -4037,8 +4041,9 @@ mod tests {
             call: false,
         };
         let asked = ask.clone();
-        let thread_ask =
-            move |thread: u64| (thread == 170).then(|| ("b1".to_owned(), Some(asked.clone())));
+        let thread_ask = move |thread: u64, _: &str| {
+            (thread == 170).then(|| ("b1".to_owned(), Some(asked.clone())))
+        };
         let section = AutomationsSnapshot::of(
             &book,
             &seoul(),

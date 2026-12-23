@@ -1234,6 +1234,7 @@ fn a_held_call_reaches_the_bot_of_another_device_again_once_three_more_are_added
             call: None,
             by: Some(build()),
             lost: None,
+            automation: None,
         });
     });
     pair.mac
