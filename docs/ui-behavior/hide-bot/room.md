@@ -68,7 +68,8 @@ The core alone decides what is on it and in what order (`desk_threads.bots[].che
 | A thread whose turn failed, or whose process ended with a message not answered or one waiting behind it | `다시 시도`: the message it was cut in goes again once with its files, as whoever wrote it and with the question it answered, then what waited behind it, once each; an automation's run runs again (`Runtime::desk_thread_retry`, which the thread's line and its notice press too); past its agent's usage limit `다른 에이전트로 이어 가기` stands first ([below](#a-usage-limit)) |
 | An automation stopped for a person | `다시 켜기` |
 
-They stand oldest first, read or not, until answered or put away; the oldest is open with its buttons and the rest are a line each, one line of words on the desktop and two on the phone, which a press opens in its place.
+They stand oldest first, read or not, until answered or put away; the oldest is open with its buttons and the rest are a line each, the question's first line alone, on one line on the desktop and two on the phone, which a press opens in its place.
+A bot writes the request alone on that line and what goes with it after an empty one; an open card keeps its lines, and a card's dim line in the conversation says the first alone.
 Its name, `#n <title> ›` with an automation's bolt, opens the thread, or goes to the bot's own question in the conversation.
 An answer given here goes to the thread that asked, and the same question leaves that thread's `확인할 것`, 내 차례 and here together, wherever it was answered.
 `×` says `답하지 않고 치우기` and puts one away as it does in its thread; its line stays struck through with its own `되돌리기` while the room stays drawn.
@@ -78,7 +79,8 @@ No `볼 것` of a thread's Views stands here (operator, 2026-12-23): the bot's m
 The bot's own question is one line in the conversation where it was asked while it stands here, so its buttons stand once.
 The main conversation holds up to 16 questions of the bot's at once, and a new one replaces none (operator, 2026-12-22): past that one the operator put away gives its place, the oldest first, and while none is the bot's next question is refused (`desk_ask_full`).
 One asking stands once: a card the bot puts up while it only tells one thread's result asks what that reply asks, and of several results, or in answering the operator, it asks for the threads the bot names among those whose results it was told (`hide thread ask '#<thread>:<item>' --thread <n>`, `ThreadLine::relayed`); its answer names those threads to the bot, and two threads that ask by cards of their own stay two lines.
-Putting a question away tells the bot nothing: while it waits the reply it went with is no result (`Runtime::desk_result_waits`), the bot reads of that work with the operator's next message, and a later reply is a result, which tells the bot where a reply beside a card is.
+A thread's finished reply is its bot's result once, as it settles, whatever question of the thread, of its sessions or read by Hide AI in the reply stands; the bot is told that it waits here or was put away (`Runtime::desk_unanswered`), does not bring it up, and ends without a word when nothing else is to tell.
+A turn that left only its card, no words and no file, is no result; what the thread finishes after the answer is one, and `×` sends the bot nothing.
 A thread that asked by a card asks by it alone, whatever Hide AI reads in the words beside it, and a mission's question stands once, on its card.
 A stopped thread leaves the list as its next turn starts, by the press or by itself: behind a turn that failed what waits goes on, and behind a process that ended it waits for the press, in the thread too once `×` put the stop away.
 N can be more than the amber count of the pill in the room's head: the pill counts threads in 내 차례, while a thread stopped by an error rests in 읽을 것 and an automation stopped before it had a thread has none to count, though each still waits here for one press.

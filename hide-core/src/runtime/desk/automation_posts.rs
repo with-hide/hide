@@ -466,7 +466,7 @@ fn runs_that_started_together_are_told_once_within_ten_minutes_of_the_first_resu
         "the others of its time still run"
     );
     assert!(
-        runtime.desk_take_results(ROOM).0.is_empty(),
+        runtime.desk_take_results(ROOM).text.is_empty(),
         "a turn of the bot for something else leaves the held result"
     );
     answer_to(

@@ -994,6 +994,31 @@ fn decode_items(values: Vec<serde_json::Value>) -> Vec<DeskItem> {
 }
 
 impl Conversation {
+    /// Whether it says that letter `id` went from it.
+    pub(crate) fn handed(&self, id: &str) -> bool {
+        self.items.iter().any(
+            |item| matches!(item, DeskItem::Handed { letter_id: Some(sent), .. } if sent == id),
+        )
+    }
+
+    /// Whether the turn that left `reply` put up a question card and left
+    /// nothing else to tell: no words and no file.
+    pub(crate) fn only_asked(&self, reply: u64) -> bool {
+        let mut turn = self
+            .items
+            .iter()
+            .rev()
+            .skip_while(|item| item.id() != reply);
+        let silent = turn.next().is_some_and(|item| {
+            matches!(item, DeskItem::Reply { text, files, .. }
+                if text.trim().is_empty() && files.is_empty())
+        });
+        silent
+            && turn
+                .take_while(|item| !matches!(item, DeskItem::Reply { .. } | DeskItem::User { .. }))
+                .any(|item| matches!(item, DeskItem::Ask { .. }))
+    }
+
     /// The files the operator's message `item` carried, which `다시 시도`
     /// sends again; none for any other item.
     pub(crate) fn attachments_of(&self, item: u64) -> Vec<crate::model::DeskAttachment> {

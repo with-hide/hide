@@ -68,7 +68,7 @@ use serde_json::{Value, json};
 use super::Runtime;
 use crate::desk::bots::DEFAULT_BOT;
 use crate::desk::thread_store::turn::ThreadTurn;
-use crate::desk::thread_store::{ReplyCard, ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
+use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
 use crate::desk::{
     AdapterId, Conversation, DeskPlatform, DeskStore, KnownChoices, MAX_MENTIONS,
     MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, Stored,
@@ -520,9 +520,6 @@ struct Turn {
     /// person in once their talk's count was used up: its reply is no
     /// conclusion of those talks (`talk::desk_talk_kept_open`).
     called: Vec<u64>,
-    /// The operator put a question of its thread's sessions away while it
-    /// ran, so its reply goes with that one (`ThreadLine::put_away_at`).
-    put_away: bool,
 }
 
 /// A message the running turn took.
@@ -1606,21 +1603,10 @@ impl Runtime {
             .copied()
             .filter(|folded| self.desk_thread_question_stands(line, *folded))
             .collect();
-        let sessions = !open && self.desk_session_ask_stands(thread, item);
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return refused("thread_not_found");
         };
         line.fold(item, open, |folded| standing.contains(&folded));
-        if sessions {
-            line.put_away_at = line.last_reply;
-            if let Some(seat) = self.desk.seats.of(thread)
-                && let Some(seat) = self.desk.seats.get_mut(seat)
-                && let Some(turn) = &mut seat.turn
-                && turn.thread == thread
-            {
-                turn.put_away = true;
-            }
-        }
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true
@@ -2340,12 +2326,24 @@ impl Runtime {
         // A follow-up in the thread can arrive before the room's
         // settling interval ends, or while a bot run's result waits for its
         // time's others. Preserve the answer to the first ask.
+        let mut own = false;
         if line.reporting {
             self.desk_collect_results(results::Collect::Thread(thread), crate::links::now_ms());
+            // Words that answer nothing it asks, to a thread at rest whose
+            // reply went back, begin work of its own, which stays there.
+            let facts = self.desk_thread_facts_of(thread);
+            own = answered.is_none()
+                && !facts.asks
+                && self.desk.threads.line(thread).is_some_and(|line| {
+                    self.desk.threads.returned(line) && threads::result_returns(line, &facts)
+                });
         }
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
+        if own {
+            line.reporting = false;
+        }
         if author.is_plain_operator() {
             line.operator_at_ms = Some(crate::links::now_ms());
         }
@@ -3251,7 +3249,6 @@ impl Runtime {
             own: false,
             talking,
             called: Vec::new(),
-            put_away: false,
         });
         held.host.state = Some(if open {
             DeskHostState::Thinking
@@ -3373,7 +3370,6 @@ impl Runtime {
             own: true,
             talking: None,
             called: Vec::new(),
-            put_away: false,
         });
         held.host.state = Some(DeskHostState::Thinking);
         held.host.detail = None;
@@ -4541,8 +4537,7 @@ impl Runtime {
                 .iter()
                 .rev()
                 .take_while(|item| !matches!(item, DeskItem::Reply { .. }))
-                .find(|item| matches!(item, DeskItem::Ask { .. }))
-                .map(DeskItem::id);
+                .any(|item| matches!(item, DeskItem::Ask { .. }));
             let mentions = session_chips(&turn.answer);
             let missions = mission_mentions(&turn.answer);
             let automations = automation_mentions(&turn.answer);
@@ -4577,13 +4572,7 @@ impl Runtime {
                 changed_automations,
                 bot: None,
             });
-            if let Some(line) = self.desk.threads.line_mut(thread) {
-                line.beside = asked.map(|card| ReplyCard { reply: id, card });
-                if turn.put_away {
-                    line.put_away_at = Some(id);
-                }
-            }
-            self.desk_label_carded(thread, id, asked.is_some(), turn.started_at_ms);
+            self.desk_label_carded(thread, id, asked, turn.started_at_ms);
             self.desk_given_back_reply(thread, turn.tag, id);
             // Its mark goes in the save that holds what it left, never in an
             // earlier one: an end of Hide between them would find neither.
@@ -6391,7 +6380,6 @@ impl Runtime {
             own: false,
             talking: None,
             called: Vec::new(),
-            put_away: false,
         });
     }
 

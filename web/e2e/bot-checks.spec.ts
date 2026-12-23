@@ -77,14 +77,14 @@ test("what threads ask stands over the main box and each answer given there reac
   await page.setViewportSize({ width: 1440, height: 900 });
   const held = await start(page, "bot-checks");
   try {
-    const issue = await thread(held, "지표 확인해 줘", { ask: "이 버그, 이슈로 남길까요?", choices: ["남기기", "그만두기"] });
+    const issue = await thread(held, "지표 확인해 줘", { ask: "이 버그, 이슈로 남길까요?", choices: ["남기기", "그만두기"], only: true });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
-    const release = await thread(held, "릴리스 준비해 줘", { ask: "언제 낼까요? 화요일이면 검수가 하루 있고, 금요일이면 사흘 있어요.", choices: [] });
+    const release = await thread(held, "릴리스 준비해 줘", { ask: "언제 낼까요? 화요일이면 검수가 하루 있고, 금요일이면 사흘 있어요.", choices: [], only: true });
     // The stand-in takes one turn at a time, so the next is asked for once this one was taken.
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
     const broken = await thread(held, "검사 돌려 줘", { fails: "network" });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
-    const title = await thread(held, "제목 지어 줘", { ask: "제목을 뭐라고 할까요?", choices: ["A안", "B안"] });
+    const title = await thread(held, "제목 지어 줘", { ask: "제목을 뭐라고 할까요?", choices: ["A안", "B안"], only: true });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "4");
     await expect(page.locator(`${CHECKS} [data-desk-check]`), "the oldest is open").toHaveAttribute("data-desk-check", new RegExp(`^desk:${issue}:`));
     await expect(page.locator("[data-desk-talk-foot]")).toHaveCount(0);
@@ -139,9 +139,9 @@ test("each question is put away and back by itself, words the bot cannot place a
   await page.setViewportSize({ width: 1440, height: 900 });
   const held = await start(page, "bot-checks-fold");
   try {
-    const day = await thread(held, "회의 잡아 줘", { ask: "어느 요일이 좋아요?", choices: ["화요일", "수요일"] });
+    const day = await thread(held, "회의 잡아 줘", { ask: "어느 요일이 좋아요?", choices: ["화요일", "수요일"], only: true });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
-    const place = await thread(held, "장소 알아봐 줘", { ask: "어디가 좋아요?", choices: ["2층", "카페"] });
+    const place = await thread(held, "장소 알아봐 줘", { ask: "어디가 좋아요?", choices: ["2층", "카페"], only: true });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
 
     await type(page, "응 그걸로");
@@ -243,9 +243,9 @@ test("the phone shows the same questions on two lines, answers one in the thread
   let context: Awaited<ReturnType<typeof pairPhone>>["context"] | null = null;
   try {
     held = await start(page, "bot-checks-phone", relay.env);
-    const issue = await thread(held, "지표 확인해 줘", { ask: "이 버그, 이슈로 남길까요?", choices: ["남기기", "그만두기"] });
+    const issue = await thread(held, "지표 확인해 줘", { ask: "이 버그, 이슈로 남길까요?", choices: ["남기기", "그만두기"], only: true });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
-    const release = await thread(held, "릴리스 준비해 줘", { ask: "언제 낼까요? 화요일이면 검수가 하루 있고, 금요일이면 사흘 있어서 문서까지 손볼 수 있어요.", choices: ["화요일", "금요일"] });
+    const release = await thread(held, "릴리스 준비해 줘", { ask: "언제 낼까요? 화요일이면 검수가 하루 있고, 금요일이면 사흘 있어서 문서까지 손볼 수 있어요.", choices: ["화요일", "금요일"], only: true });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
     const broken = await thread(held, "검사 돌려 줘", { fails: "network" });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
@@ -305,8 +305,8 @@ test("what a told result asks stands once, on the bot's card, and a question put
   await page.setViewportSize({ width: 1440, height: 900 });
   const held = await start(page, "bot-checks-once");
   try {
-    // Put away while its thread's reply is on its way back: the reply is no result.
-    const away = await thread(held, "모임 장소 물어봐 줘", { ask: "어디로 할까요?", choices: ["국밥집", "파스타집"] });
+    // Its card is all it left, so it has no result, put away or not.
+    const away = await thread(held, "모임 장소 물어봐 줘", { ask: "어디로 할까요?", choices: ["국밥집", "파스타집"], only: true });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
     await page.locator(`${CHECKS} [data-desk-check-dismiss]`).click();
     await expect(page.locator(`${CHECKS} [data-desk-check-undo]`)).toBeVisible();
