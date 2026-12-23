@@ -1149,6 +1149,13 @@ impl Core {
     }
 }
 
+/// A state folder only this account reads, as the ledger asks of it.
+fn state_folder(root: &std::path::Path) -> std::path::PathBuf {
+    let state = root.join("state");
+    hide_platform::fs::private::create_dir_all(&state).unwrap();
+    state
+}
+
 /// Changes the ledger of the state folder `state` with no core on it.
 fn change_ledger(
     state: &std::path::Path,
@@ -1178,22 +1185,23 @@ fn post_refused_report(core: &Core) {
 /// agent sits at its prompt with its work cut off.
 #[test]
 fn a_line_to_go_on_outlives_a_second_restart_and_is_given_once() {
-    let state = tempfile::tempdir().unwrap();
-    let core = Core::start(state.path());
-    started_with(&mut core.now(), state.path(), &[("w1:p1", "s-1", true)]);
+    let root = tempfile::tempdir().unwrap();
+    let state = state_folder(root.path());
+    let core = Core::start(&state);
+    started_with(&mut core.now(), &state, &[("w1:p1", "s-1", true)]);
     let node = crate::node::TEST_NODE;
     heal(&mut core.now(), node, &["w1:p1".to_owned()], 1_000);
     core.tick(1_500);
     core.stop();
 
-    let core = Core::start(state.path());
+    let core = Core::start(&state);
     core.tick(2_000);
     let lines = core.given("agent-1");
     assert_eq!(lines, ["Carry on with the work that was cut off."]);
     core.tick(2_500);
     core.stop();
 
-    let core = Core::start(state.path());
+    let core = Core::start(&state);
     core.tick(3_000);
     assert!(core.given("agent-1").is_empty(), "given once");
 }
@@ -1204,9 +1212,10 @@ fn a_line_to_go_on_outlives_a_second_restart_and_is_given_once() {
 /// the engine knows whether the other is still being brought back.
 #[test]
 fn a_parents_count_outlives_a_second_restart() {
-    let state = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let state = state_folder(root.path());
     let node = crate::node::TEST_NODE;
-    let core = Core::start(state.path());
+    let core = Core::start(&state);
     let panes = ["w1:p1".to_owned(), "w1:p2".to_owned()];
     heal(&mut core.now(), node, &panes, 1_000);
     core.now().heal_not_woken(&["agent-1".to_owned()]);
@@ -1214,7 +1223,7 @@ fn a_parents_count_outlives_a_second_restart() {
     assert!(core.given("agent-9").is_empty(), "one is on its way");
     core.stop();
 
-    let core = Core::start(state.path());
+    let core = Core::start(&state);
     core.tick(2_000);
     assert!(core.given("agent-9").is_empty(), "the engine is not read");
     core.now().note_healing(node, &["w1:p2".to_owned()], 2_500);
@@ -1234,21 +1243,22 @@ fn a_parents_count_outlives_a_second_restart() {
 /// once more, rather than lose it.
 #[test]
 fn news_not_given_yet_outlives_a_restart() {
-    let state = tempfile::tempdir().unwrap();
-    let core = Core::start(state.path());
+    let root = tempfile::tempdir().unwrap();
+    let state = state_folder(root.path());
+    let core = Core::start(&state);
     post_refused_report(&core);
     core.tick(1_500);
     core.stop();
 
-    let core = Core::start_without_its_store(state.path());
+    let core = Core::start_without_its_store(&state);
     assert_eq!(core.given("agent-9"), [REFUSED_REPORT]);
     drop(core);
 
-    let core = Core::start(state.path());
+    let core = Core::start(&state);
     assert_eq!(core.given("agent-9"), [REFUSED_REPORT]);
     core.stop();
 
-    let core = Core::start(state.path());
+    let core = Core::start(&state);
     assert!(core.given("agent-9").is_empty(), "given and kept as given");
 }
 
@@ -1257,21 +1267,22 @@ fn news_not_given_yet_outlives_a_restart() {
 /// dropped when they are read back, from the ledger too.
 #[test]
 fn news_an_older_build_left_goes_with_the_agent_that_ended_meanwhile() {
-    let state = tempfile::tempdir().unwrap();
-    let core = Core::start(state.path());
+    let root = tempfile::tempdir().unwrap();
+    let state = state_folder(root.path());
+    let core = Core::start(&state);
     post_refused_report(&core);
     core.tick(1_500);
     core.stop();
-    change_ledger(state.path(), |ledger| {
+    change_ledger(&state, |ledger| {
         assert!(ledger.owed_notices.news.contains_key("agent-9"));
         ledger.agents[0].ended = true;
     });
 
-    let core = Core::start(state.path());
+    let core = Core::start(&state);
     assert!(core.given("agent-9").is_empty());
     core.tick(2_000);
     core.stop();
-    change_ledger(state.path(), |ledger| {
+    change_ledger(&state, |ledger| {
         assert!(ledger.owed_notices.is_empty(), "{:?}", ledger.owed_notices);
     });
 }
