@@ -381,16 +381,21 @@ fn write_console_pids() -> std::io::Result<()> {
     std::fs::rename(&next, &path)
 }
 
-/// Exits with 3 once the file `GO` names exists: a shell that ends on its own
-/// while no node is connected, at the moment the test chooses.
-fn exit_when_told() {
-    record(std::process::id());
+/// Waits until the file `GO` names exists, or `limit` has passed.
+fn wait_for_go(limit: Duration) {
     let go = std::path::PathBuf::from(std::env::var_os(GO).unwrap());
-    let deadline = Instant::now() + ROLE_LIFE;
+    let deadline = Instant::now() + limit;
     while !go.exists() && Instant::now() < deadline {
         #[allow(clippy::disallowed_methods)] // the role's own pace
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Exits with 3 once the file `GO` names exists: a shell that ends on its own
+/// while no node is connected, at the moment the test chooses.
+fn exit_when_told() {
+    record(std::process::id());
+    wait_for_go(ROLE_LIFE);
     std::process::exit(3);
 }
 
@@ -398,12 +403,7 @@ fn exit_when_told() {
 /// program writes while no node is connected. It lives longer than the
 /// other roles, since a node starts many panes before it is told.
 fn print_when_told() {
-    let go = std::path::PathBuf::from(std::env::var_os(GO).unwrap());
-    let deadline = Instant::now() + 4 * ROLE_LIFE;
-    while !go.exists() && Instant::now() < deadline {
-        #[allow(clippy::disallowed_methods)] // the role's own pace
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_go(4 * ROLE_LIFE);
     let mut out = std::io::stdout();
     let _ = writeln!(out, "while-away").and_then(|()| out.flush());
     #[allow(clippy::disallowed_methods)] // the role's own life
@@ -437,12 +437,7 @@ fn agent() {
         let mut asked = line.as_str();
         if let Some(rest) = asked.strip_prefix("after-go ") {
             asked = rest;
-            let go = std::path::PathBuf::from(std::env::var_os(GO).unwrap());
-            let deadline = Instant::now() + ROLE_LIFE;
-            while !go.exists() && Instant::now() < deadline {
-                #[allow(clippy::disallowed_methods)] // the role's own pace
-                thread::sleep(Duration::from_millis(5));
-            }
+            wait_for_go(ROLE_LIFE);
         }
         let (what, rest) = asked.split_once(' ').unwrap_or((asked, ""));
         let number = |word: Option<&str>| word.and_then(|word| word.parse::<u64>().ok());
@@ -537,13 +532,8 @@ pub const FLOOD_BYTES: &str = "HIDE_HOLDER_TEST_FLOOD_BYTES";
 /// Waits for the `GO` file, writes `FLOOD_BYTES` bytes of numbered lines as
 /// fast as the terminal takes them, says `FLOOD DONE` and lives on.
 fn flood_when_told() {
-    let go = std::path::PathBuf::from(std::env::var_os(GO).unwrap());
     let total: usize = std::env::var(FLOOD_BYTES).unwrap().parse().unwrap();
-    let deadline = Instant::now() + ROLE_LIFE;
-    while !go.exists() && Instant::now() < deadline {
-        #[allow(clippy::disallowed_methods)] // the role's own pace
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_go(ROLE_LIFE);
     let mut out = std::io::stdout().lock();
     let mut written = 0;
     let mut line = 0u64;
