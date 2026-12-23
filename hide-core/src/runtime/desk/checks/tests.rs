@@ -456,6 +456,40 @@ fn a_retry_after_the_process_ended_sends_the_message_it_cut_first() {
     }
 }
 
+/// Verify round 2, S3: a process's end that comes once the thread's next
+/// turn runs stops nothing, and `다시 시도` on a thread at work sends nothing
+/// a second time.
+#[test]
+fn a_thread_whose_next_turn_runs_neither_stands_as_stopped_nor_goes_again() {
+    let mut desk = Desk::new();
+    let (first, grant) = desk.thread("run the checks");
+    let thread = first.thread;
+    call(
+        &mut desk.runtime,
+        json!({"send": {"thread": thread, "text": "then the notes"}}),
+    )
+    .unwrap();
+    desk.end(&first, TurnOutcome::Failed(None));
+    let next = sent(&desk.received);
+    assert!(next.text.ends_with("then the notes"), "{}", next.text);
+    let late = SeatReport::Ended {
+        grant,
+        cause: super::super::seat::EndCause::Crashed,
+        detail: None,
+        turn: None,
+    };
+    desk.report(&next, late);
+    assert!(desk.checks().is_empty(), "{:?}", desk.checks());
+    call(
+        &mut desk.runtime,
+        json!({"retry": {"thread": thread}}),
+    )
+    .unwrap();
+    let said = desk.said(thread);
+    let times = said.iter().filter(|text| *text == "then the notes").count();
+    assert_eq!(times, 1, "{said:?}");
+}
+
 /// Verify round 1, O1: the words beside a card ask nothing the card does
 /// not, so a card put away does not come back as a question Hide AI read.
 #[test]

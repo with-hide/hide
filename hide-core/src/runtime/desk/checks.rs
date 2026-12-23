@@ -472,7 +472,12 @@ impl Runtime {
         if self.desk.bots.leaving(line.bot.as_deref()) {
             return Err("thread_not_found".into());
         }
-        if since.is_some() && line.stop_since() != since {
+        let runs = self.desk.seats.of(thread).is_some_and(|seat| {
+            let seat = self.desk.seats.get(seat);
+            seat.is_some_and(|seat| seat.turn.is_some())
+        });
+        // A thread at work was started again already.
+        if runs || since.is_some() && line.stop_since() != since {
             return Ok(thread);
         }
         let lead = line

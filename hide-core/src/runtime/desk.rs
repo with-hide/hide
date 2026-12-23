@@ -5345,8 +5345,11 @@ impl Runtime {
                         detail: detail.clone(),
                         open: false,
                     };
-                    // The thread in the seat stops until `다시 시작` (D-11).
-                    if let Some(thread) = thread {
+                    // The thread in the seat stops until `다시 시작` (D-11),
+                    // unless a turn started since runs in the next process:
+                    // a thread at work is not one that waits for a press.
+                    let goes_on = held.turn.is_some();
+                    if let Some(thread) = thread.filter(|_| !goes_on) {
                         let agent = self.desk.threads.line(thread).and_then(|line| line.agent);
                         if let Some(line) = self.desk.threads.line_mut(thread) {
                             line.stopped = Some(ThreadStopped::Process);
