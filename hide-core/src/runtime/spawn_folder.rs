@@ -222,7 +222,7 @@ impl Runtime {
         let key = key.to_owned();
         Ok(ProjectReply(Box::new(move |within| {
             let _slot = {
-                let mut core = lock(runtime);
+                let mut core = lock(&runtime);
                 if let Some(pane) = &started {
                     // The guest can bind a child before the node reports its
                     // folder. Wait off the owner, before taking a read slot.
@@ -247,7 +247,7 @@ impl Runtime {
                 &path,
                 super::device_catalog::REGISTRABLE_TIMEOUT,
             )?;
-            let mut core = lock(runtime);
+            let mut core = lock(&runtime);
             crate::access::project_admit(core.peer_keyed(&key)?)?;
             core.check_spawn_root(&device, &root)?;
             if let Some(pane) = started {

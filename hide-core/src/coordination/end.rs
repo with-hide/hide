@@ -137,10 +137,8 @@ fn end_start(
         close_start_pane(client, &ledger, &ended, owed)?
     };
     drop(line);
-    let node = lock(&client.runtime.upgrade().ok_or("delivery_unavailable")?)
-        .node()
-        .as_str()
-        .to_owned();
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    let node = lock(&runtime).node().as_str().to_owned();
     crate::diagnostic!(json!({
         "component": "coordination", "kind": "spawn.ended", "spawn": ended.id,
         "pane": json!(pane),

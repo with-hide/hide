@@ -212,7 +212,8 @@ thread_local! {
 #[cfg(test)]
 pub(crate) static SPAWN_TURN: Mutex<()> = Mutex::new(());
 fn state(client: &Client) -> Result<Arc<crate::delivery::ledger::Ledger>, String> {
-    lock(&client.runtime.upgrade().ok_or("delivery_unavailable")?).delivery_state()
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    lock(&runtime).delivery_state()
 }
 /// The ledger with the registrations Hide holds asleep, read under one
 /// hold of the runtime's lock so the two agree.
@@ -429,13 +430,15 @@ fn hold_start(
     device: &str,
     request: crate::launch::Request,
 ) -> Result<crate::launch::Request, String> {
-    lock(&client.runtime.upgrade().ok_or("delivery_unavailable")?)
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    lock(&runtime)
         .hold_profile_start(device, request)
         .map_err(|refusal| super::refusal(refusal.code, &refusal.detail))
 }
 
 pub(super) fn context(client: &Client, device: &str) -> Result<CoordinationContext, String> {
-    lock(&client.runtime.upgrade().ok_or("delivery_unavailable")?).coordination_context(device)
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    lock(&runtime).coordination_context(device)
 }
 fn agents(engine: &dyn Engine) -> Result<Vec<ProjectedAgent>, String> {
     agents_with_timeout(engine, Duration::from_secs(2))
@@ -1489,8 +1492,8 @@ fn mission_folder(
         .and_then(|facts| facts.origin_url),
     }
     .map(|url| hide_node_link::catalog::without_credentials(&url));
-    let known = lock(&client.runtime.upgrade().ok_or("delivery_unavailable")?)
-        .read_spawn_folder(device, &main, origin);
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    let known = lock(&runtime).read_spawn_folder(device, &main, origin);
     expected.map_or(Ok(()), |expected| folder_verdict(folder, &known, expected))
 }
 
@@ -3336,7 +3339,8 @@ fn own_automation_folder(client: &Client, task: Option<&super::SpawnTask>) -> Re
     else {
         return Ok(false);
     };
-    Ok(lock(&client.runtime.upgrade().ok_or("delivery_unavailable")?).automation_in_own_folder(id))
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    Ok(lock(&runtime).automation_in_own_folder(id))
 }
 
 /// Whether the existing worktree `existing` of `repo` is one this spawn

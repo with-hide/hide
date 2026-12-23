@@ -32,7 +32,7 @@ pub(crate) fn spawn_worker(
     let worker = Worker::spawn(path, device, own, ai, move |report| {
         let value = Publication::prepare(report, crate::links::now_ms());
         if let Some(runtime) = weak.upgrade() {
-            let mut guard = lock(runtime);
+            let mut guard = lock(&runtime);
             let changed = guard.ingest_ledger(value);
             drop(guard);
             if changed {

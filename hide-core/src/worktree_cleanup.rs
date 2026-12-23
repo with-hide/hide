@@ -1056,14 +1056,10 @@ fn confirm(
 }
 
 /// Hands a snapshot to the runtime, which keeps it only while its id is the
-/// live one. A runtime that cannot be locked is logged, never skipped quietly.
+/// live one.
 fn publish(context: &CleanupPlace, snapshot: CleanupSnapshot) {
-    let id = snapshot.id;
     if let Some(runtime) = context.runtime.upgrade() {
-        {
-            let mut guard = lock(&runtime);
-            guard.ingest_cleanup(snapshot);
-        }
+        lock(&runtime).ingest_cleanup(snapshot);
         context.notifier.notify();
     }
 }
