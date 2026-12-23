@@ -9,7 +9,11 @@ import { TooltipProvider } from "../ui/tooltip";
 import { SCENES, type SceneName } from ".";
 import { layOutConversation } from "../desk/thread-test-layout";
 
-vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+vi.hoisted(() => {
+  HTMLCanvasElement.prototype.getContext = () => null;
+  // The @ menu brings its highlighted row into view; jsdom has no layout to scroll.
+  Element.prototype.scrollIntoView = () => undefined;
+});
 let root: Root | null = null;
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -218,6 +222,44 @@ describe("the Hide Bot scene", () => {
     expect(post.querySelector("[data-automation-face]")).not.toBeNull();
     expect(post.querySelector('[data-desk-line="10"] [data-desk-line-words]')?.textContent).toBe("Summed it up.");
     expect(scene.querySelector('[data-desk-line="9"] [data-desk-line-words]')?.textContent).toBe("Done. Take a look?");
+  });
+});
+
+describe("the bot call scene", () => {
+  it("picks 마케팅 from the @ menu, sends the words, opens its thread, where it calls the other computer's bot, is answered and concludes", async () => {
+    const beats = [];
+    for (const at of [0, 1_000, 2_200, 3_200, 3_600, 4_400, 5_800, 7_400, 9_000, SCENES["bot-call"].stillAt]) {
+      const scene = await draw("bot-call", at);
+      const menu = [...scene.querySelectorAll<HTMLElement>("[data-desk-mention-bot]")].map((row) => row.querySelector(".font-medium")!.textContent).join(",");
+      const side = scene.querySelector<HTMLElement>("[data-scene-thread]");
+      beats.push([
+        scene.dataset.sceneBeat, menu, scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox,
+        scene.querySelector<HTMLElement>("[data-scene-room] [data-desk-line]")?.dataset.deskLineState ?? null,
+        side ? [...side.querySelectorAll<HTMLElement>("[data-scroll-anchor]")].map((item) => item.dataset.scrollAnchor!).filter((item) => !item.startsWith("live")).join(",") : null,
+        side?.querySelector("[data-working-line]") != null,
+      ]);
+    }
+    // The beat, the menu's bots, the box's words, the line's state in the room, the thread's messages, and whether its lead works.
+    expect(beats).toEqual([
+      ["room", "", "", null, null, false],
+      ["menu", "Marketing,Build,Investing", "@", null, null, false],
+      ["typing", "", "@Marketing ", null, null, false],
+      ["typing", "", "@Marketing draft the launch post", null, null, false],
+      ["sent", "", "", null, null, false],
+      ["opened", "", "", "thinking", null, false],
+      ["shown", "", "", "thinking", "1", true],
+      ["called", "", "", "working", "1,3,4", false],
+      ["answered", "", "", "thinking", "1,3,4,5", true],
+      ["concluded", "", "", "done", "1,3,4,5,6", false],
+    ]);
+  });
+
+  it("has 마케팅 call 빌드 by itself, 빌드 join from its own computer and answer, and the room's line say how they went back and forth", async () => {
+    const scene = await draw("bot-call", SCENES["bot-call"].stillAt);
+    const side = scene.querySelector<HTMLElement>("[data-scene-thread]")!;
+    expect(side.querySelector("[data-desk-talk-count]")?.textContent).toBe("Back and forth 1 / 6");
+    expect(side.querySelector("[data-desk-talk-guest='joined']")?.textContent).toContain("Build on Mac mini joined this thread");
+    expect(scene.querySelector("[data-scene-room] [data-desk-line-words]")?.textContent).toBe("Build on Mac mini ↔ Marketing · concluded after 1 back and forth");
   });
 });
 
