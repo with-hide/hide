@@ -38,6 +38,8 @@ fi
 [[ "$actual" == "$digest" ]] || { printf '%s has digest %s, not %s\n' "$name" "$actual" "$digest" >&2; exit 1; }
 case "$asset" in
     *.tar.gz) tar -xzf "$archive" -C "$out/glab-$version" ;;
+    # Git for Windows has no unzip.
+    windows_*.zip) python -m zipfile -e "$archive" "$out/glab-$version" ;;
     *.zip) unzip -q -o "$archive" -d "$out/glab-$version" ;;
 esac
 rm "$archive"
