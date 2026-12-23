@@ -89,14 +89,14 @@ It checks what `hided` observes:
 - a line of 8 MiB both ways, and a longer one ending the agent;
 - an agent that exits with nobody there, heard to its end with its exit code by two connections in turn;
 - the tree gone, with a member that ignores its signals and starts more, after an ask to end, the agent's exit, and the room killed outright;
-- the quiet end and its reason in the record, a starter that is gone, and a start that fails;
+- the quiet end and its reason in the record, a room that lost its lines, a starter that is gone, and a start that fails;
 - a room and a pane in one state folder that neither count, list, recover nor end each other, and refuse each other's opening.
 
 `node.rs::a_node_works_a_holder_of_the_oldest_version_it_supports` runs with a room beside that holder, which the node must adopt as before.
 
 Debug builds of the holder read two variables for these tests, which no release build does and no program gets: `HIDE_HOLDER_TEST_ROOM_LINES_CAP`, the bytes of lines kept, and `HIDE_HOLDER_TEST_ROOM_QUIET_MS`, how long the quiet lasts.
 What a day of quiet counts is a unit test on the count itself (`room.rs`), since a pause long enough to prove it in real time would only prove the pause.
-The wire's version 1 is held byte for byte in `hide-holder-protocol/src/room.rs`, and the kit's judgment of a record (gone, a copy, cut off, of another format, a start under way) in `hide-kit/src/panes/rooms.rs`.
+The wire's version 1 is held byte for byte in `hide-holder-protocol/src/room.rs`, and the kit's judgment of a record (gone, of an earlier boot, its program still running, ending already, cut off, of another format, a start under way) in `hide-kit/src/panes/rooms.rs`.
 
 `measure_a_line_through_a_room_beside_a_plain_pipe` is ignored and prints how much later a line reaches its reader through a room than through the plain pipe an agent under `hided` writes to, and what a round trip takes; run it alone on a quiet machine with `bash scripts/verify-cargo.sh nextest -p hide-holder --run-ignored only measure_a_line --no-capture`.
 

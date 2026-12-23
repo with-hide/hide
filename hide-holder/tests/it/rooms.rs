@@ -645,7 +645,8 @@ fn a_room_that_loses_its_lines_ends_and_says_why() {
 }
 
 /// The one room of the house as it is first found over. A room says why it
-/// ends before it is seen gone, so what is found then is already whole.
+/// ends before it is seen gone, so what is found then is already whole; it is
+/// looked at without a pause, since that first moment is what is tested.
 fn found_over(house: &House) -> hide_kit::panes::rooms::Found {
     let begun = Instant::now();
     loop {
@@ -655,6 +656,7 @@ fn found_over(house: &House) -> hide_kit::panes::rooms::Found {
             return found.remove(0);
         }
         assert!(begun.elapsed() < HANG_LIMIT, "the room never ended");
+        std::thread::yield_now();
     }
 }
 

@@ -24,7 +24,7 @@ use hide_holder_protocol::record::{Identity, Liveness, now_unix_ms};
 use hide_holder_protocol::room::{
     self, FromRoom, RECORD_FORMAT, RoomRecord, ToRoom, Welcome, read_from_room, write_to_room,
 };
-use hide_holder_protocol::{FrameError, OpenError, PROTOCOL_VERSION};
+use hide_holder_protocol::{CloseReason, FrameError, OpenError, PROTOCOL_VERSION};
 use hide_platform::ipc::{LocalStream, listener_lives, remove_leftover};
 use hide_platform::process::ResidentCommand;
 use serde_json::json;
@@ -67,10 +67,11 @@ pub struct RoomRequest {
 #[derive(Clone, Debug)]
 pub struct Found {
     pub record: RoomRecord,
-    /// It runs and can be taken over. One that does not is over, its program
-    /// with it: [`RoomRecord::end`] says why, or that it was killed outright
-    /// or the machine restarted when it says nothing. Its lines are gone; its
-    /// record stays until [`Rooms::end`].
+    /// It runs and can be taken over. One that does not is over:
+    /// [`RoomRecord::end`] says why, or that it was killed outright or the
+    /// machine restarted when it says nothing. Its lines are gone; its record
+    /// stays until [`Rooms::end`], whose answer says that its program is gone
+    /// too, which a next agent on the same session waits for.
     pub lives: bool,
 }
 
@@ -295,7 +296,8 @@ impl Rooms {
     /// Takes the room over: the connection that held it is closed, and this
     /// one is sent every line kept `from` a number on, or from the turn's
     /// start, and the live ones after them ([`Welcome`]). Read it with
-    /// [`read_from_room`] and write it with [`write_to_room`].
+    /// [`read_from_room`] and write it with [`write_to_room`]. A room that is
+    /// ending by itself refuses it, and is found over a moment later.
     pub fn connect(
         &self,
         room: &str,
@@ -355,8 +357,20 @@ impl Rooms {
         let socket = self.socket(room);
         let deadline = Instant::now() + CLOSE_LIMIT;
         loop {
-            let (mut stream, _) =
-                room::open(&socket, None, deadline).map_err(|error| error.to_string())?;
+            let (mut stream, _) = match room::open(&socket, None, deadline) {
+                Ok(opened) => opened,
+                // Ending already, by itself or for another ask: it is gone
+                // once it has ended its program.
+                Err(OpenError::Refused(closed))
+                    if matches!(
+                        closed.reason,
+                        CloseReason::Terminated | CloseReason::HolderFailed
+                    ) =>
+                {
+                    return Ok(String::new());
+                }
+                Err(error) => return Err(error.to_string()),
+            };
             stream.set_deadline(deadline);
             let mut said = String::new();
             let answer = match write_to_room(&mut stream, &ToRoom::End) {
@@ -682,6 +696,31 @@ mod tests {
         });
         assert!(folder.rooms.end("left").is_err());
         assert_eq!(folder.found(), [("left".into(), false)]);
+    }
+
+    /// A room that is ending by itself refuses the ask to end. It is waited
+    /// for, not ended by its pids, and nothing of it is left after.
+    #[test]
+    fn a_room_that_is_ending_already_is_waited_for_and_not_killed() {
+        for reason in [CloseReason::Terminated, CloseReason::HolderFailed] {
+            let folder = Folder::new();
+            let listener =
+                LocalListener::bind(&layout::bot_room_socket(&folder.state, "ending")).unwrap();
+            folder.recorded("ending", 1);
+            let room = std::thread::spawn(move || {
+                let mut stream = listener.accept().unwrap();
+                room::read_hello(&mut stream).unwrap();
+                let refusal = room::closed(reason, "the room is ending");
+                room::write_from_room(&mut stream, &FromRoom::Closed(refusal)).unwrap();
+                // Its caller has the refusal before the room is gone.
+                let _ = std::io::Read::read(&mut stream, &mut [0]);
+                drop(listener);
+            });
+            assert_eq!(folder.rooms.end("ending").unwrap(), "");
+            room.join().unwrap();
+            assert_eq!(folder.events("bot_room.ended_by_pids"), 0, "{reason:?}");
+            assert_eq!(folder.found(), []);
+        }
     }
 
     /// A record cut off or of another format, and lines without a record,
