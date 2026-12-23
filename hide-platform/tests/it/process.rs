@@ -2389,6 +2389,45 @@ fn the_image_of_a_process_is_the_file_it_started_from_wherever_that_file_goes() 
     assert_eq!(image_of(pid).unwrap_err().kind(), ErrorKind::NotFound);
 }
 
+/// A program file with a second name, as a hard-linked build has: macOS names
+/// it by whichever was used last, so opening it by the other name while the
+/// process's image is read must not lose the image. An owner that cannot read
+/// its own image starts no tied child.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_image_of_a_process_is_read_while_its_file_is_opened_by_another_name() {
+    let _serial = serial();
+    let root = tempfile::tempdir().unwrap();
+    let program = root.path().join("program");
+    copy_program(&std::env::current_exe().unwrap(), &program);
+    let other = root.path().join("other");
+    std::fs::hard_link(&program, &other).unwrap();
+    let file = file_id(&program).unwrap();
+    let mut child = role_command_from(&program, "sleep").spawn().unwrap();
+    ready_number(child.stdout.take().unwrap());
+    let pid = child.id();
+
+    let read = std::sync::atomic::AtomicBool::new(false);
+    let lost: Vec<String> = thread::scope(|scope| {
+        scope.spawn(|| {
+            while !read.load(std::sync::atomic::Ordering::Relaxed) {
+                drop(std::fs::File::open(&other).unwrap());
+            }
+        });
+        let lost = (0..5_000)
+            .filter_map(|_| match image_of(pid) {
+                Ok(image) if image.file == file => None,
+                other => Some(format!("{other:?}")),
+            })
+            .collect();
+        read.store(true, std::sync::atomic::Ordering::Relaxed);
+        lost
+    });
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(lost.is_empty(), "{} of 5000, first {}", lost.len(), lost[0]);
+}
+
 /// What tells a record from an earlier boot: the same id for as long as the
 /// machine runs, on the systems whose start times count from the boot.
 #[test]
