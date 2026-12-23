@@ -130,7 +130,10 @@ fn a_node_s_first_link_registers_it_as_a_device_that_dials_in() {
         .find(|device| device.id == NODE)
         .expect("a device row");
     assert_eq!(row.kind, "remote");
-    assert_eq!(runtime.host_snapshot(NODE).consent, "granted");
+    assert_eq!(
+        runtime.host_snapshot(NODE).consent,
+        crate::model::HostConsentState::Granted
+    );
     drop(runtime);
     drop(release);
 }
@@ -225,7 +228,7 @@ fn a_link_is_refused_for_this_machine_a_dialed_device_or_a_live_node() {
         .accept_inbound_node(NODE, "MacBook", first)
         .expect("the first link");
     wait(&shared, "the first link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     let (second, _release) = held_link();
     assert_eq!(
@@ -262,7 +265,7 @@ fn the_core_never_redials_a_node_and_takes_its_next_link() {
         .expect("the link");
     drop(release);
     wait(&shared, "the link ending", |runtime| {
-        runtime.host_snapshot(NODE).state == "unavailable"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Unavailable
     });
     {
         let mut runtime = shared.lock().unwrap();
@@ -297,7 +300,7 @@ fn the_core_never_redials_a_node_and_takes_its_next_link() {
         .accept_inbound_node(NODE, "MacBook", next)
         .expect("the next link is taken");
     wait(&shared, "the next link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     drop(release);
 }
@@ -337,7 +340,7 @@ fn a_node_s_agents_are_reached_only_through_its_link() {
     );
     drop(release);
     wait(&shared, "the link ending", |runtime| {
-        runtime.host_snapshot(NODE).state == "unavailable"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Unavailable
     });
     let runtime = shared.lock().unwrap();
     assert!(
@@ -403,7 +406,7 @@ fn a_connection_test_of_a_node_that_dials_in_is_refused_with_where_to_test_it() 
         .accept_inbound_node(NODE, "MacBook", link)
         .expect("the link is taken");
     wait(&shared, "the link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     let event = serde_json::to_vec(&serde_json::json!({
         "schema_version": SCHEMA_VERSION,
@@ -513,7 +516,7 @@ fn memory_is_answered_for_this_machine_and_a_linked_node_only() {
         .accept_inbound_node(NODE, "MacBook", link)
         .expect("the link is taken");
     wait(&shared, "the link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     prepare(NODE);
     assert_eq!(scope(NODE), Ok((NODE.to_owned(), "/work/project".into())));
@@ -617,7 +620,7 @@ fn memory_is_answered_for_this_machine_and_a_linked_node_only() {
     }
     drop(release);
     wait(&shared, "the link ended", |runtime| {
-        runtime.host_snapshot(NODE).state != "ready"
+        runtime.host_snapshot(NODE).state != crate::model::DeviceHostState::Ready
     });
     shared
         .lock()
@@ -783,7 +786,7 @@ fn a_linked_node_s_sessions_are_read_through_its_link() {
             .accept_inbound_node(NODE, "MacBook", link)
             .expect("the link is taken");
         wait(&shared, "the link ready", |runtime| {
-            runtime.host_snapshot(NODE).state == "ready"
+            runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
         });
         {
             let mut runtime = shared.lock().unwrap();
@@ -897,7 +900,7 @@ fn a_node_s_checkout_in_front_is_the_node_s_not_this_machine_s() {
         .accept_inbound_node(NODE, "MacBook", link)
         .expect("the link is taken");
     wait(&shared, "the link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     let mut runtime = shared.lock().unwrap();
     let workspace_id = format!("remote:{NODE}:workspace:w1");
@@ -939,7 +942,7 @@ fn a_node_pane_s_hide_memory_reads_for_the_node_s_session() {
         .accept_inbound_node(NODE, "MacBook", link)
         .expect("the link is taken");
     wait(&shared, "the link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     let path = "/Users/alice/alpha";
     let pane = format!("remote:{NODE}:pane:t1");

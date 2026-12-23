@@ -14,6 +14,7 @@
 //! presence. No process, file or network is touched; the save and the
 //! letters go through the book's save thread and the mission wakes.
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -58,9 +59,10 @@ impl GateAnswer {
 
 /// Where a node's gate stands, derived from its line and the open decision
 /// (D-09), never stored apart.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "MissionGateState")]
+#[cfg_attr(test, schemars(rename = "MissionGateState"))]
 pub enum GateState {
     /// Its node's own lines are not all met yet and nothing was shown.
     Ahead,
@@ -71,8 +73,8 @@ pub enum GateState {
 }
 
 /// A node's gate as the map, the phone and `hide mission show` read it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MissionGate")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionGate"))]
 pub struct GateView {
     pub state: GateState,
     /// What the operator looks at, as the plan names it.

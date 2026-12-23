@@ -12,6 +12,7 @@
 //! caller's request worker (`PlanProof`) and the change is judged again
 //! under the lock with what it read.
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -168,7 +169,8 @@ mod ask_id {
 }
 
 /// The plans the shell draws, one per pane whose session has one (B7).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PlansSnapshot {
     pub items: Vec<PlanView>,
 }

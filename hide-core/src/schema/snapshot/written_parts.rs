@@ -7,7 +7,7 @@
 //! file, and every test of the crate for a changed test file that has none
 //! (`scripts/ci-repeat.py`, `rust_plan`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
@@ -15,7 +15,11 @@ use serde_json::{Value, json};
 
 use super::*;
 
+mod agents;
+mod automations;
+mod devices;
 mod disk;
+mod frame;
 mod kit;
 mod links;
 mod memory;
@@ -23,6 +27,7 @@ mod missions;
 mod overview_graph;
 mod plans;
 mod pulls;
+mod screen;
 mod session_threads;
 mod store;
 mod suggestions;
@@ -34,7 +39,11 @@ type Written = (&'static str, Value);
 
 fn all() -> Vec<Written> {
     [
+        agents::written(),
+        automations::written(),
+        devices::written(),
         disk::written(),
+        frame::written(),
         kit::written(),
         links::written(),
         memory::written(),
@@ -42,6 +51,7 @@ fn all() -> Vec<Written> {
         overview_graph::written(),
         plans::written(),
         pulls::written(),
+        screen::written(),
         session_threads::written(),
         store::written(),
         suggestions::written(),
@@ -97,35 +107,44 @@ fn close_inside(schema: &mut Value) {
     }
 }
 
-/// What of `value` the type `name` of `contract` does not describe, and
-/// the types that were met on the way.
-fn read(contract: &Value, name: &str, value: &Value) -> (Vec<String>, BTreeSet<String>) {
+/// What of `written` the types of `contract` do not describe, and the types
+/// that were met on the way. A validator reads the whole contract, so a name
+/// has one for all its values.
+fn read(contract: &Value, written: &[Written]) -> (Vec<String>, BTreeSet<String>) {
     let mut types = contract["$defs"].clone();
     let map = types.as_object_mut().unwrap();
-    assert!(map.contains_key(name), "the contract has no {name}");
     map.values_mut().for_each(close_inside);
-    let validator = jsonschema::validator_for(&json!({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$ref": format!("#/$defs/{name}"),
-        "unevaluatedProperties": false,
-        "$defs": types,
-    }))
-    .unwrap();
-    let wrong = validator
-        .iter_errors(value)
-        .map(|error| format!("{name}{}: {error}", error.instance_path()))
-        .collect();
-    let read = serde_json::to_value(validator.evaluate(value).list()).unwrap();
-    let met = read["details"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|unit| unit["valid"] == true)
-        .filter_map(|unit| {
-            let (_, place) = unit["schemaLocation"].as_str()?.split_once("$defs/")?;
-            Some(place.split('/').next()?.to_owned())
-        })
-        .collect();
+    let mut validators = BTreeMap::new();
+    let (mut wrong, mut met) = (Vec::new(), BTreeSet::new());
+    for (name, value) in written {
+        assert!(types.get(name).is_some(), "the contract has no {name}");
+        let validator = validators.entry(name).or_insert_with(|| {
+            jsonschema::validator_for(&json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "$ref": format!("#/$defs/{name}"),
+                "unevaluatedProperties": false,
+                "$defs": types,
+            }))
+            .unwrap()
+        });
+        wrong.extend(
+            validator
+                .iter_errors(value)
+                .map(|error| format!("{name}{}: {error}", error.instance_path())),
+        );
+        let read = serde_json::to_value(validator.evaluate(value).list()).unwrap();
+        met.extend(
+            read["details"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|unit| unit["valid"] == true)
+                .filter_map(|unit| {
+                    let (_, place) = unit["schemaLocation"].as_str()?.split_once("$defs/")?;
+                    Some(place.split('/').next()?.to_owned())
+                }),
+        );
+    }
     (wrong, met)
 }
 
@@ -133,21 +152,14 @@ fn read(contract: &Value, name: &str, value: &Value) -> (Vec<String>, BTreeSet<S
 /// itself another way agrees with the committed file and still says something
 /// else than the wire. This holds it to values serde wrote.
 fn assert_described(written: Vec<Written>) {
-    let contract = snapshot_types();
-    let wrong: Vec<String> = written
-        .into_iter()
-        .flat_map(|(name, value)| read(&contract, name, &value).0)
-        .collect();
+    let (wrong, _) = read(&snapshot_types(), &written);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
 fn a_value_of_these_files_holds_every_type_of_the_contract() {
     let contract = snapshot_types();
-    let met: BTreeSet<String> = all()
-        .iter()
-        .flat_map(|(name, value)| read(&contract, name, value).1)
-        .collect();
+    let (_, met) = read(&contract, &all());
     let missed: Vec<&String> = contract["$defs"]
         .as_object()
         .unwrap()
@@ -156,7 +168,7 @@ fn a_value_of_these_files_holds_every_type_of_the_contract() {
         .collect();
     assert!(
         missed.is_empty(),
-        "no value of src/schema/written_parts holds {missed:?}"
+        "no value of src/schema/snapshot/written_parts holds {missed:?}"
     );
 }
 
@@ -191,7 +203,7 @@ fn a_schema_that_is_not_what_is_written_is_refused() {
             draft: true,
         },
     };
-    let (wrong, _) = read(&contract, "Row", &serde_json::to_value(row).unwrap());
+    let (wrong, _) = read(&contract, &[("Row", value(row))]);
     let wrong = wrong.join("\n");
     assert!(
         wrong.contains("\"draft\" is a required property"),

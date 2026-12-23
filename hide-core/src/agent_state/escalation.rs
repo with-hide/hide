@@ -1,5 +1,6 @@
 //! The operator only receives delegated work that its parent cannot handle.
 //! Doorbell and watch workers own the clocks; this reads their decisions.
+#[cfg(test)]
 use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
@@ -10,7 +11,8 @@ use crate::delivery::held::{HeldFor, held_for};
 use crate::delivery::ledger::{Ledger, State};
 use crate::model::SidebarAgentSnapshot;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Cause {
     ParentBlocked,
@@ -28,6 +30,7 @@ pub enum Cause {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentEscalation"))]
 pub struct Escalation {
     pub cause: Cause,
     pub letter_id: Option<String>,
@@ -216,9 +219,10 @@ impl RaisedAsk {
 
 /// What the operator does about one raised descendant, in the order a root
 /// shows them: an approval first, then an answer, a confirmation, a draft.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "RaiseVerb")]
+#[cfg_attr(test, schemars(rename = "RaiseVerb"))]
 pub enum Verb {
     Approval,
     Answer,
@@ -244,7 +248,8 @@ impl Cause {
 /// docs/task-identity.md, Delegated escalation): the verb, what to do, who asks, where Open goes and
 /// since when. `what` is absent when no label line or letter says it; the
 /// shell then words the verb's own fallback.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RaisedAsk {
     pub verb: Verb,
     pub what: Option<String>,
@@ -601,13 +606,16 @@ pub(crate) fn lay_unanswered(rows: &mut [SidebarAgentSnapshot], ledger: Option<&
 /// The one mark a folded parent wears for its descendants (PRD D-40): the
 /// raised ones if any, else the working ones, else none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DescendantMark {
     pub kind: MarkKind,
     pub count: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "DescendantMarkKind"))]
 pub enum MarkKind {
     Raised,
     Working,

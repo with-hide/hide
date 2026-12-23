@@ -235,7 +235,7 @@ fn view_split_snapshot() -> ViewSplitSnapshot {
     }
 }
 
-fn view_limits_snapshot() -> ViewLimitsSnapshot {
+pub(super) fn view_limits_snapshot() -> ViewLimitsSnapshot {
     ViewLimitsSnapshot {
         areas: 1,
         depth: 1,
@@ -243,7 +243,7 @@ fn view_limits_snapshot() -> ViewLimitsSnapshot {
     }
 }
 
-fn view_layout_snapshot() -> ViewLayoutSnapshot {
+pub(super) fn view_layout_snapshot() -> ViewLayoutSnapshot {
     ViewLayoutSnapshot {
         root: ViewNodeSnapshot::Area(view_area_snapshot()),
         active_area: text("active_area"),
@@ -323,7 +323,7 @@ fn view_feedback_send_snapshot() -> ViewFeedbackSendSnapshot {
     }
 }
 
-fn view_feedback_snapshot() -> ViewFeedbackSnapshot {
+pub(super) fn view_feedback_snapshot() -> ViewFeedbackSnapshot {
     ViewFeedbackSnapshot {
         comments: vec![view_comment_snapshot()],
         groups: vec![view_feedback_group_snapshot()],
@@ -333,7 +333,7 @@ fn view_feedback_snapshot() -> ViewFeedbackSnapshot {
     }
 }
 
-fn look_snapshot() -> LookSnapshot {
+pub(super) fn look_snapshot() -> LookSnapshot {
     LookSnapshot {
         group: text("group"),
         count: 1,

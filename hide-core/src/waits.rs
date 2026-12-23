@@ -10,6 +10,7 @@
 //! default branch, the mission book) says whether it is still open, met or
 //! failed, and the same answer read twice ends it once.
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -36,11 +37,10 @@ pub const MAX_WAIT_MINUTES: u32 = 30 * 24 * 60;
 const MINUTE_MS: u64 = 60_000;
 
 /// What a wait waits on (D-02).
-#[derive(
-    Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
-)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[schemars(rename = "MissionWaitTarget")]
+#[cfg_attr(test, schemars(rename = "MissionWaitTarget"))]
 pub enum WaitTarget {
     /// A change request, until it merges (met) or closes without a merge.
     Pr(u32),
@@ -254,6 +254,7 @@ pub fn deadline(now_unix_ms: u64, minutes: u32) -> u64 {
 /// `ci_passed`, `mission_done`, `node_done`, `memory_free` and `run_succeeded`; every other is a failure,
 /// which a mission node raises to its Conductor and an agent is woken with.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum WaitOutcome {
     Merged,
@@ -276,9 +277,10 @@ pub enum WaitOutcome {
 }
 
 /// How a wait failed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "MissionWaitOutcome")]
+#[cfg_attr(test, schemars(rename = "MissionWaitOutcome"))]
 pub enum WaitFailure {
     ClosedUnmerged,
     CiFailed,
@@ -474,8 +476,8 @@ pub(crate) fn judge_book(book: &MissionBook, target: &WaitTarget) -> Option<Wait
 
 /// A mission's progress as a wait on it shows it (D-16): finished nodes of
 /// all, a dropped one counted as finished, as `끝 2/7`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MissionWaitProgress")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionWaitProgress"))]
 pub struct WaitProgress {
     pub done: u32,
     pub total: u32,
@@ -629,8 +631,8 @@ impl OwnedWait {
 /// The line under a sleeping agent's row: what it waits on and until when
 /// (D-15, B18). A pull request or CI target carries its code host's
 /// reference, so the row writes `#12` or `!12` as the host does.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "SleepWait")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SleepWait"))]
 pub struct WaitLine {
     pub target: WaitTarget,
     pub until_unix_ms: u64,

@@ -12,6 +12,8 @@
 //! (fix, review) to one of them: on that branch's checkout the row nearest
 //! its lineage root, else the row whose session printed it first.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -87,7 +89,9 @@ pub struct RowFacts {
 
 /// Who sent the request a row shows.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", content = "name", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "RequestSender"))]
 pub enum RequestSender {
     Operator,
     /// A letter sender, or the delegated child's parent by its title.
@@ -97,6 +101,7 @@ pub enum RequestSender {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RequestLine"))]
 pub struct RequestLineSnapshot {
     pub text: String,
     /// The text was longer than the core keeps.
@@ -109,6 +114,7 @@ pub struct RequestLineSnapshot {
 /// A turn before the shown request, for the turn card (PRD pane-last-request
 /// B7): the label's summary of its request and how it ended.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentTurn"))]
 pub struct TurnSnapshot {
     pub request: Option<String>,
     /// How it ended; absent while it was judged only as running.
@@ -121,6 +127,7 @@ pub struct TurnSnapshot {
 
 /// One of a row's pull requests.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentPullRequest"))]
 pub struct AgentPullRequestSnapshot {
     pub number: u32,
     /// The reference its code host's unit made (docs/ARCHITECTURE.md, Code
@@ -161,6 +168,7 @@ impl AgentPullRequestSnapshot {
 
 /// The request view's part of an agent row.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentRequest"))]
 pub struct AgentRequestSnapshot {
     pub verb: RequestVerb,
     /// When the row took this verb; kept across a restart (D-40).
@@ -195,6 +203,7 @@ pub struct AgentRequestSnapshot {
 /// The agent's answer to the shown request: the label's line for how the
 /// turn ended and the head of the agent's own last message in it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TurnAnswer"))]
 pub struct TurnAnswerSnapshot {
     /// The offset of the shown request, which names the turn when the
     /// whole answer is asked for (`turn_answer_read`).

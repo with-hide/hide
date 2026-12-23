@@ -21,6 +21,7 @@
 //! the version this start was checked with, so they reach the agent's
 //! process alone, never the pane's shell or its history (D-26, B21).
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use std::time::Duration;
 
@@ -50,7 +51,8 @@ const EXEC_START_LIMIT: usize = hide_agent_hooks::hook_request::HOOK_RESPONSE_LI
 /// then, which a refusal names once the profile is gone, and the account it
 /// ran in. A record with none ran with the built-in default profile, as did
 /// every agent recorded before profiles.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct LaunchProfile {
     pub id: ProfileId,
     pub name: String,

@@ -45,22 +45,22 @@ use crate::model::{
     AgentStatusCode, AgentWait, AskSubject, AsyncOperationSnapshot, CheckoutAgentSummary,
     CheckoutPurposeOrigin, CheckoutPurposeSnapshot, CheckoutSnapshot, Derived,
     DescendantCountsSnapshot, DetailItem, ForkSourceSnapshot, HandOffState,
-    InactiveCheckoutGroupSnapshot, InactiveProjectGroupSnapshot, InputRequestSnapshot,
-    InputRequestState, LineageStepSnapshot, MarkCountsSnapshot, PaneChildrenSnapshot,
-    PaneConnectionReason, PaneConnectionSnapshot, PaneFloorRefusal, PaneFloorSnapshot,
-    PaneFocusRequestSnapshot, PaneForkSnapshot, PaneLayoutDirection, PaneLayoutNodeSnapshot,
-    PaneLayoutSnapshot, PaneReopenFailure, PaneReopenSnapshot, PaneSnapshot,
-    ProjectAgentPresenceSnapshot, ProjectAsleepSnapshot, RecentCheckout,
-    RecentClosedNoticeSnapshot, RecentClosedPendingSnapshot, RecentClosedSnapshot, RecentPlace,
-    RunningProgram, ServerEndpointSnapshot, SessionCheckoutFolds, SidebarLens, SidebarProject,
-    SidebarSection, SidebarSections, SleepState, StrayHandOffSnapshot, StripTabKind,
-    StripTabSnapshot, SubagentCountsSnapshot, TabAgentSnapshot, TabNaming, TabSnapshot,
-    TemporaryProject, TerminalPaneSnapshot, UnpushedSnapshot, WorkspaceRegistration,
-    WorkspaceRemovalGateSnapshot, WorkspaceSnapshot, WorktreeAgentLineSnapshot, WorktreeBranchLoss,
-    WorktreeDeletionBlock, WorktreeDeletionGateSnapshot, WorktreeDeletionWarning, WorktreeDiscard,
-    WorktreeRemovalNotice, WorktreeRemovalSnapshot, WorktreeSnapshot,
+    InactiveCheckoutGroupSnapshot, InactiveProjectGroupSnapshot, InputQueueCleared, InputQueueLine,
+    InputQueueSnapshot, InputQueueState, InputRequestSnapshot, InputRequestState,
+    LineageStepSnapshot, MarkCountsSnapshot, PaneChildrenSnapshot, PaneConnectionReason,
+    PaneConnectionSnapshot, PaneFloorRefusal, PaneFloorSnapshot, PaneFocusRequestSnapshot,
+    PaneForkSnapshot, PaneLayoutDirection, PaneLayoutNodeSnapshot, PaneLayoutSnapshot,
+    PaneReopenFailure, PaneReopenSnapshot, PaneSnapshot, ProjectAgentPresenceSnapshot,
+    ProjectAsleepSnapshot, RecentCheckout, RecentClosedNoticeSnapshot, RecentClosedPendingSnapshot,
+    RecentClosedSnapshot, RecentPlace, RunningProgram, ServerEndpointSnapshot,
+    SessionCheckoutFolds, SidebarLens, SidebarProject, SidebarSection, SidebarSections, SleepState,
+    StrayHandOffSnapshot, StripTabKind, StripTabSnapshot, SubagentCountsSnapshot, TabAgentSnapshot,
+    TabNaming, TabSnapshot, TemporaryProject, TerminalPaneSnapshot, UnpushedSnapshot,
+    WorkspaceRegistration, WorkspaceRemovalGateSnapshot, WorkspaceSnapshot,
+    WorktreeAgentLineSnapshot, WorktreeBranchLoss, WorktreeDeletionBlock,
+    WorktreeDeletionGateSnapshot, WorktreeDeletionWarning, WorktreeDiscard, WorktreeRemovalNotice,
+    WorktreeRemovalSnapshot, WorktreeSnapshot,
 };
-use crate::model::{InputQueueCleared, InputQueueLine, InputQueueSnapshot, InputQueueState};
 use crate::peer_machines::PeerUpdate;
 use crate::runtime::group_starts::StartState;
 use crate::waits::{WaitLine, WaitTarget};
@@ -803,7 +803,7 @@ fn line() -> Line {
     }
 }
 
-fn descendant_counts_snapshot() -> DescendantCountsSnapshot {
+pub(super) fn descendant_counts_snapshot() -> DescendantCountsSnapshot {
     DescendantCountsSnapshot {
         error: 1,
         approval: 1,
@@ -843,7 +843,7 @@ fn tree() -> Tree {
     }
 }
 
-fn scope() -> Scope {
+pub(super) fn scope() -> Scope {
     Scope {
         overview_needs_you: 1,
         has_working: true,
@@ -897,7 +897,7 @@ fn agent_group_thread_snapshot() -> AgentGroupThreadSnapshot {
     }
 }
 
-fn agent_group_snapshot() -> AgentGroupSnapshot {
+pub(super) fn agent_group_snapshot() -> AgentGroupSnapshot {
     AgentGroupSnapshot {
         id: Some(text("id")),
         name: Some(text("name")),
@@ -908,7 +908,7 @@ fn agent_group_snapshot() -> AgentGroupSnapshot {
     }
 }
 
-fn agent_start_receipt_snapshot() -> AgentStartReceiptSnapshot {
+pub(super) fn agent_start_receipt_snapshot() -> AgentStartReceiptSnapshot {
     AgentStartReceiptSnapshot {
         request_id: text("request_id"),
         group_id: Some(text("group_id")),
@@ -965,7 +965,7 @@ fn unpushed_snapshot() -> UnpushedSnapshot {
     }
 }
 
-fn tone() -> Tone {
+pub(super) fn tone() -> Tone {
     Tone {
         kind: ToneKind::Subtle,
         read: true,
@@ -1008,7 +1008,7 @@ fn worktree_discard() -> WorktreeDiscard {
     }
 }
 
-fn worktree_deletion_gate_snapshot() -> WorktreeDeletionGateSnapshot {
+pub(super) fn worktree_deletion_gate_snapshot() -> WorktreeDeletionGateSnapshot {
     WorktreeDeletionGateSnapshot {
         blocked: Some(WorktreeDeletionBlock::Locked {
             name: text("name"),
@@ -1025,7 +1025,7 @@ fn worktree_deletion_gate_snapshot() -> WorktreeDeletionGateSnapshot {
     }
 }
 
-fn worktree_snapshot() -> WorktreeSnapshot {
+pub(super) fn worktree_snapshot() -> WorktreeSnapshot {
     WorktreeSnapshot {
         lock_reason: Some(text("lock_reason")),
         ignored_repositories: vec![text("ignored_repositories")],
@@ -1082,7 +1082,7 @@ fn tab_agent_snapshot() -> TabAgentSnapshot {
     }
 }
 
-fn fork_source_snapshot() -> ForkSourceSnapshot {
+pub(super) fn fork_source_snapshot() -> ForkSourceSnapshot {
     ForkSourceSnapshot {
         pane_id: Some(text("pane_id")),
         label: Some(text("label")),
@@ -1145,7 +1145,7 @@ fn lineage_step_snapshot() -> LineageStepSnapshot {
     }
 }
 
-fn wait_line() -> WaitLine {
+pub(super) fn wait_line() -> WaitLine {
     WaitLine {
         target: WaitTarget::Pr(1),
         until_unix_ms: 1,
@@ -1156,7 +1156,7 @@ fn wait_line() -> WaitLine {
     }
 }
 
-fn agent_sleep_snapshot() -> AgentSleepSnapshot {
+pub(super) fn agent_sleep_snapshot() -> AgentSleepSnapshot {
     AgentSleepSnapshot {
         state: SleepState::Sleeping,
         reason: Some(text("reason")),
@@ -1321,7 +1321,7 @@ fn workspace_removal_gate_snapshot() -> WorkspaceRemovalGateSnapshot {
     }
 }
 
-fn workspace_snapshot() -> WorkspaceSnapshot {
+pub(super) fn workspace_snapshot() -> WorkspaceSnapshot {
     WorkspaceSnapshot {
         agent_scope: scope(),
         home_issues: project_issues_snapshot(),
@@ -1361,7 +1361,7 @@ fn inactive_project_group_snapshot() -> InactiveProjectGroupSnapshot {
     }
 }
 
-fn notice() -> Notice {
+pub(super) fn notice() -> Notice {
     Notice {
         kind: text("kind"),
         tone: NoticeTone::Error,
@@ -1378,7 +1378,7 @@ fn action() -> Action {
     }
 }
 
-fn raised_ask() -> RaisedAsk {
+pub(super) fn raised_ask() -> RaisedAsk {
     RaisedAsk {
         verb: Verb::Approval,
         what: Some(text("what")),
@@ -1561,7 +1561,7 @@ fn recent_closed_snapshot() -> RecentClosedSnapshot {
     }
 }
 
-fn recent_checkout() -> RecentCheckout {
+pub(super) fn recent_checkout() -> RecentCheckout {
     RecentCheckout {
         device_id: text("device_id"),
         checkout_id: text("checkout_id"),
@@ -1576,7 +1576,7 @@ fn temporary_project() -> TemporaryProject {
     }
 }
 
-fn workspace_registration() -> WorkspaceRegistration {
+pub(super) fn workspace_registration() -> WorkspaceRegistration {
     WorkspaceRegistration {
         primary_checkout_id: Some(text("primary_checkout_id")),
         id: text("id"),
@@ -1588,7 +1588,7 @@ fn workspace_registration() -> WorkspaceRegistration {
     }
 }
 
-fn sidebar_sections() -> SidebarSections {
+pub(super) fn sidebar_sections() -> SidebarSections {
     SidebarSections {
         order: vec![SidebarSection::Shortcuts],
         folded: vec![SidebarSection::Shortcuts],
@@ -1596,7 +1596,7 @@ fn sidebar_sections() -> SidebarSections {
     }
 }
 
-fn sidebar_project() -> SidebarProject {
+pub(super) fn sidebar_project() -> SidebarProject {
     SidebarProject {
         device_id: text("device_id"),
         workspace_id: text("workspace_id"),

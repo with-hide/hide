@@ -29,6 +29,7 @@
 //! sleep reads it at its next wake, and the operator is asked 20 minutes
 //! later either way.
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::json;
@@ -75,8 +76,8 @@ pub(crate) enum NetReach<'a> {
 }
 
 /// The parent a card names as told first (`SafetyNetView::parent_told`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MissionNetParent")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionNetParent"))]
 pub struct ParentToldView {
     pub agent_id: String,
     /// The title the operator's screens give a pane agent when it was told

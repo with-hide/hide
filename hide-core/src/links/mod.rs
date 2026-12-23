@@ -23,6 +23,7 @@ pub mod worker;
 
 use crate::node_access::{LinkError, NodeLink, call_as};
 use hide_node_link::protocol::Call;
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -188,9 +189,10 @@ pub struct PrFact {
     pub hide_issue_known: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "LinkIssueSource")]
+#[cfg_attr(test, schemars(rename = "LinkIssueSource"))]
 pub enum IssueSource {
     /// A closing keyword in the pull request's body (GitHub).
     Closes,
@@ -242,9 +244,10 @@ pub struct ParentFact {
 }
 
 /// Why a session is on a pull request's panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "LinkSessionRole")]
+#[cfg_attr(test, schemars(rename = "LinkSessionRole"))]
 pub enum SessionRole {
     /// It printed the pull request's address when GitHub made it.
     Created,
@@ -283,9 +286,10 @@ pub struct ReviewFact {
 }
 
 /// Whether a session's own file is still where the record saw it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "LinkFileState")]
+#[cfg_attr(test, schemars(rename = "LinkFileState"))]
 pub enum FileState {
     Present,
     Missing,
@@ -295,7 +299,8 @@ pub enum FileState {
 
 /// One session line of a panel: a session, or several joined by continuation
 /// (`ids`, oldest first, the last the one to resume).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct LinkedSession {
     pub agent: String,
     pub id: String,
@@ -317,7 +322,8 @@ pub struct LinkedSession {
     pub on_branch: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct LinkedParent {
     pub name: String,
     pub agent: String,
@@ -327,14 +333,16 @@ pub struct LinkedParent {
 }
 
 /// A pull request's issue link as the record holds it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct LinkedIssue {
     pub key: String,
     pub source: IssueSource,
 }
 
 /// The small per-project values ⌘K and the Sessions tab read (D-45).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ProjectLinkSummary {
     #[serde(skip)]
     pub record_issues: Vec<crate::issues::IssueReference>,
@@ -381,7 +389,8 @@ impl ProjectLinkSummary {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SessionPrChip {
     pub number: u64,
     pub created: bool,
@@ -389,7 +398,8 @@ pub struct SessionPrChip {
 
 /// Which record a panel reads: a pull request by number, or an issue by its
 /// task key.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LinkTarget {
     Pr { number: u64 },
@@ -403,7 +413,8 @@ impl Default for LinkTarget {
 }
 
 /// A pull request as the record holds it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct LinkedPr {
     pub number: u64,
     pub branch: String,
@@ -427,8 +438,8 @@ pub struct LinkedPr {
 /// The `link_panel` section: the record for the one pull request or issue a
 /// panel shows, on its own delta revision (D-45). Failures are codes the
 /// shell words (B44).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
-#[schemars(rename = "LinkPanel")]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "LinkPanel"))]
 pub struct LinkPanelSnapshot {
     pub workspace_id: String,
     pub target: LinkTarget,
@@ -446,8 +457,8 @@ pub struct LinkPanelSnapshot {
 
 /// The `link_summaries` section: each project's counts and chips by
 /// workspace id, and whether files are still being read (B24).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
-#[schemars(rename = "LinkSummaries")]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "LinkSummaries"))]
 pub struct LinkSummariesSnapshot {
     pub projects: BTreeMap<String, ProjectLinkSummary>,
     pub filling: bool,

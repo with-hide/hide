@@ -15,6 +15,8 @@ pub(crate) use room::{Held, Holds, dropped, shed_finished_briefs};
 
 use crate::delivery::answer::{AgentView, Connection, RegisterCheck, Runtime};
 use crate::delivery::{Actor, ledger::Ledger, watch};
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -559,7 +561,9 @@ pub enum TaskKind {
 /// The screen that owns what a Hide-started agent does: it shows the
 /// progress, opens the agent's pane and cleans up after the work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "HideAiHome"))]
 pub enum TaskHome {
     /// The Hide AI tool's 제안 tab, on the row the task's target names: a
     /// notebook line (`s12`), or a Memory card on its way into the
@@ -621,6 +625,8 @@ impl TaskKind {
     }
 }
 
+crate::schema::written_as_text!(TaskKind);
+
 impl Serialize for TaskKind {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
@@ -637,7 +643,9 @@ impl<'de> Deserialize<'de> for TaskKind {
 /// operator's language (`memory_promote` and the card `m72`), never as a
 /// sentence. `target` is the thing the work is about, when it has one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "HideAiTask"))]
 pub struct SpawnTask {
     pub kind: TaskKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]

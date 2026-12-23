@@ -97,6 +97,7 @@ impl StateRead<'_> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeliveryWatch"))]
 pub struct View {
     pub id: String,
     pub parent_pane_id: String,

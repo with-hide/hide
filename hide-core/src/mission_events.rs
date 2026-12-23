@@ -12,6 +12,7 @@
 //! log, which it extends, encodes and writes off the lock
 //! (docs/PERFORMANCE_TESTING.md). The thread is joined when the store drops.
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -36,9 +37,10 @@ const LINE_LIMIT: usize = 600;
 const READ_CAP: u64 = 2 * 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "MissionEventKind")]
+#[cfg_attr(test, schemars(rename = "MissionEventKind"))]
 pub enum EventKind {
     /// The first plan.
     Planned,
@@ -86,14 +88,16 @@ pub enum EventKind {
 }
 
 /// Where an answer came from (B31).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AnswerSource {
     Banner,
     Conversation,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MissionEvent {
     pub at_unix_ms: u64,
     pub kind: EventKind,

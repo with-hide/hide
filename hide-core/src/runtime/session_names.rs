@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::Runtime;
 use crate::links::ledger::{LedgerAnswer, LedgerCall, LedgerUpdate, SessionIdentity};
-use crate::model::SessionRenameSnapshot;
+use crate::model::{RenamePhase, SessionRenameSnapshot};
 use crate::session_names::{HideName, Load, RESTORE_RETRY_MS, Settled, settle, typed};
 use crate::sidebar::SessionSnapshotPayload;
 
@@ -147,18 +147,18 @@ impl Runtime {
     /// The shell's rename, answered on `status.session_rename`.
     pub(super) fn rename_session_event(&mut self, payload: SessionRenamePayload) -> bool {
         let phase = match self.rename_session(&payload.session, &payload.name, None) {
-            Ok(_) => "succeeded",
+            Ok(_) => RenamePhase::Succeeded,
             Err(code) => {
                 self.push_diagnostic(
                     "session.rename.failed",
                     format!("Session {}: {code}", payload.session.session_id),
                 );
-                "failed"
+                RenamePhase::Failed
             }
         };
         self.snapshot.status.session_rename = Some(SessionRenameSnapshot {
             request_id: payload.request_id,
-            phase: phase.to_owned(),
+            phase,
         });
         true
     }

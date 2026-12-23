@@ -12,6 +12,8 @@
 use hide_node_link::device::{FailureAction, SignInWait, SshProblem};
 use serde::{Deserialize, Serialize};
 
+use crate::model::{DeviceHostState, HostConsentState};
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "verb", rename_all = "snake_case")]
 pub enum DeviceCommand {
@@ -288,12 +290,13 @@ fn connection(
             ),
         };
     }
-    if matches!(device.host.consent.as_str(), "none" | "outdated")
-        || matches!(
-            device.host.state.as_str(),
-            "not_allowed" | "identity_changed"
-        )
-    {
+    if matches!(
+        device.host.consent,
+        HostConsentState::None | HostConsentState::Outdated
+    ) || matches!(
+        device.host.state,
+        DeviceHostState::NotAllowed | DeviceHostState::IdentityChanged
+    ) {
         return turn(
             json!({"kind": "allow_and_install"}),
             format!(
@@ -309,16 +312,16 @@ fn connection(
     // is not one, a start the device's system refused among them: its
     // session stays not connected for as long as nobody tries again,
     // whatever kind of link it is.
-    if device.host.state == "connecting"
-        || device.host.state == "ready"
+    if device.host.state == DeviceHostState::Connecting
+        || device.host.state == DeviceHostState::Ready
             && matches!(remote_state, Some("not_connected" | "connecting"))
     {
         return connecting;
     }
     // ssh names its own reason; a link that is not ssh's ends unsupported
     // with none, and it is the same reason.
-    let problem =
-        problem.or((device.host.state == "unsupported").then_some(SshProblem::Unsupported));
+    let problem = problem
+        .or((device.host.state == DeviceHostState::Unsupported).then_some(SshProblem::Unsupported));
     let action = problem.map_or(FailureAction::Retry, SshProblem::action);
     let alias = device.ssh_alias.as_deref().unwrap_or(id);
     let blocked = start_refused.and_then(crate::model::DeviceProblem::of_start_refused);
@@ -341,6 +344,7 @@ fn connection(
         "action": action,
         "cause": problem
             .map(SshProblem::code)
+            .map(str::to_owned)
             .or(blocked.map(crate::model::DeviceProblem::code)),
         // ssh's last line, or what the link ended with, only where it is
         // what to fix: a refused sign-in's or a changed key's names the

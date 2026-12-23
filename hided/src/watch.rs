@@ -145,7 +145,7 @@ pub fn device_target_from_rest(rest: &hide_core::RestSections, node: &str) -> Op
         .find(|row| row.id == device)?
         .host
         .state
-        != "ready"
+        != hide_core::DeviceHostState::Ready
     {
         return None;
     }
@@ -189,7 +189,7 @@ pub fn files_target_from_rest(rest: &hide_core::RestSections, node: &str) -> Opt
             .find(|row| row.id == view.device_id)?
             .host
             .state
-            != "ready"
+            != hide_core::DeviceHostState::Ready
     {
         return None;
     }
@@ -750,7 +750,7 @@ pub(crate) mod tests {
         workspaces[0].checkouts[0].path = "/r".into();
         let mut device = snapshot.navigator.devices[0].clone();
         device.id = "mac".into();
-        device.host.state = "ready".into();
+        device.host.state = hide_core::DeviceHostState::Ready;
         snapshot.navigator.devices.push(device);
         snapshot.navigator.focused_device_id = Some("mac".into());
         snapshot.ui_state.explorer_shown = true;
@@ -808,7 +808,8 @@ pub(crate) mod tests {
         }
         refusal!(|s: &mut hide_core::Snapshot| s.ui_state.explorer_shown = false);
         refusal!(
-            |s: &mut hide_core::Snapshot| s.navigator.devices[1].host.state = "connecting".into()
+            |s: &mut hide_core::Snapshot| s.navigator.devices[1].host.state =
+                hide_core::DeviceHostState::Connecting
         );
         refusal!(|s: &mut hide_core::Snapshot| {
             s.navigator.devices.pop();

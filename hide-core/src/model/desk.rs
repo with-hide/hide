@@ -8,6 +8,7 @@
 //! resends the conversation.
 
 use hide_desk::AdapterId;
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -246,6 +247,7 @@ impl DeskBotLook {
 /// session opened the checkout it loads from (`origin`). Whether the desk is
 /// drawn is the window's.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskViewSnapshot {
     pub device_id: String,
     pub path: String,
@@ -892,9 +894,10 @@ pub struct DeskJobMission {
 /// What of an open mission waits on the operator, as every mission chip
 /// marks it (`web/src/missions.ts` `missionTurn`): its decision, else a node
 /// raised to the operator.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "MissionTurn")]
+#[cfg_attr(test, schemars(rename = "MissionTurn"))]
 pub enum DeskMissionTurn {
     Decision,
     Attention,
@@ -1176,7 +1179,9 @@ pub struct DeskMentionProject {
 
 /// The agent, its profile, model and effort the next message goes to.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskSelection {
+    #[cfg_attr(test, schemars(with = "Option<String>"))]
     pub agent: Option<AdapterId>,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -2529,6 +2534,7 @@ fn is_zero(count: &u32) -> bool {
 /// A Hide Bot thread's one state, decided once by the core (PRD
 /// hide-bot-threads D-11), in the order the first that holds wins.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskThreadState {
     /// It puts up a 내 차례 line, the one value its `확인할 것` shows: a

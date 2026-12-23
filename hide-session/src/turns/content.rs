@@ -2,20 +2,21 @@
 //! Readers construct this only from records that actually contain it,
 //! without inferring UI text.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, de};
 
 pub const TEXT_LIMIT_BYTES: usize = 8 * 1024;
 pub const CHOICE_LIMIT: usize = 8;
 pub const CHOICE_LIMIT_BYTES: usize = 256;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UserTurnKind {
     PlanApproval,
     Question,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct UserTurnContent {
     text: String,
     choices: Vec<String>,
@@ -288,7 +289,7 @@ fn bounded(value: &str, limit: usize) -> (String, bool) {
     (value[..end].to_owned(), end < value.len())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UserTurnFact {
     pub kind: UserTurnKind,
     pub content: Option<UserTurnContent>,

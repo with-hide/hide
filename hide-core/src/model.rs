@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -329,8 +330,25 @@ impl<T: Serialize> Serialize for Edited<T> {
     }
 }
 
+#[cfg(test)]
+impl<T: JsonSchema> JsonSchema for Edited<T> {
+    fn inline_schema() -> bool {
+        T::inline_schema()
+    }
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        T::schema_name()
+    }
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        T::schema_id()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        T::json_schema(generator)
+    }
+}
+
 /// The column a lane call brought forward (PRD lane-two-columns B19).
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LaneCallSide {
     /// The viewing column: the documents or the 보기 slot.
@@ -345,7 +363,7 @@ pub enum LaneCallSide {
 /// The editor's `active_tab_id` is the document of the active area's active
 /// display.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WorkspaceView"))]
 pub struct WorkspaceViewSnapshot {
     pub device_id: String,
     pub path: String,
@@ -435,6 +453,7 @@ impl WorkspaceViewSnapshot {
 /// One Agent tab's tray as the screen draws it (PRD lane-desk-pair-view
 /// D-06, D-29).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct TraySnapshot {
     /// The engine's id of the Agent tab whose tray this is; empty while the
     /// Workspace shows no tab.
@@ -459,6 +478,7 @@ pub struct TraySnapshot {
 
 /// The window's pair view mode (PRD lane-desk-pair-view D-45, D-47).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PairMode"))]
 pub struct PairModeSnapshot {
     pub on: bool,
     /// The left pane's share of the body in thousandths, the divider's
@@ -469,6 +489,7 @@ pub struct PairModeSnapshot {
 
 /// An Agent tab in pair view: the pane drawn beside its tray, or alone.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PairView"))]
 pub struct PairViewSnapshot {
     pub tab_id: String,
     pub pane_id: String,
@@ -491,18 +512,21 @@ pub struct PairViewSnapshot {
 
 /// The Views of unsaved documents one pane's session alone opened.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionDrafts"))]
 pub struct SessionDraftsSnapshot {
     pub pane_id: String,
     pub views: Vec<SessionDraftSnapshot>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionDraft"))]
 pub struct SessionDraftSnapshot {
     pub display_id: String,
     pub tab_id: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BrowserViewRow"))]
 pub struct BrowserViewInventoryRow {
     pub device_id: String,
     pub path: String,
@@ -520,6 +544,7 @@ pub struct BrowserViewInventoryRow {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BrowserAreaScope"))]
 pub struct BrowserAreaScopeRow {
     pub device_id: String,
     pub path: String,
@@ -531,6 +556,7 @@ pub struct BrowserAreaScopeRow {
 
 /// Agent tab identities only; pane contents remain in checkout.tabs.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentLayoutSnapshot {
     pub group_id: Option<String>,
     pub groups: Vec<AgentGroupSnapshot>,
@@ -545,7 +571,8 @@ pub struct AgentLayoutSnapshot {
     pub display_count: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentGroupSnapshot {
     pub id: Option<String>,
     pub name: Option<String>,
@@ -565,7 +592,8 @@ pub struct AgentGroupSnapshot {
 }
 
 /// One thread's tab in its bot's group.
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentGroupThreadSnapshot {
     pub thread: u64,
     pub tab_id: String,
@@ -575,7 +603,8 @@ pub struct AgentGroupThreadSnapshot {
     pub title: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentGroupsSnapshot {
     pub selected: Option<String>,
     pub groups: Vec<AgentGroupSnapshot>,
@@ -584,7 +613,8 @@ pub struct AgentGroupsSnapshot {
 }
 
 /// A start's identity and outcome. Prompts and ownership markers stay private.
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentStartReceiptSnapshot {
     pub request_id: String,
     pub group_id: Option<String>,
@@ -600,7 +630,8 @@ pub struct AgentStartReceiptSnapshot {
 
 /// The front Workspace's View areas (PRD S7): the tree the shell draws, the
 /// area in use, and the caps a split or an open is refused at.
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewLayoutSnapshot {
     pub root: ViewNodeSnapshot,
     pub active_area: String,
@@ -608,29 +639,33 @@ pub struct ViewLayoutSnapshot {
     pub display_count: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewLimitsSnapshot {
     pub areas: usize,
     pub depth: usize,
     pub displays: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "ViewNode")]
+#[cfg_attr(test, schemars(rename = "ViewNode"))]
 pub enum ViewNodeSnapshot {
     Area(ViewAreaSnapshot),
     Split(ViewSplitSnapshot),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewAreaSnapshot {
     pub id: String,
     pub active: Option<String>,
     pub displays: Vec<ViewDisplaySnapshot>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewSplitSnapshot {
     pub id: String,
     pub axis: crate::view_layout::SplitAxis,
@@ -668,7 +703,8 @@ impl WorkspaceViewSnapshot {
 }
 
 /// One display: which document it shows and whether it can show it now.
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewDisplaySnapshot {
     pub id: String,
     /// The editor tab (document buffer) it shows: set while `open`, and for
@@ -765,8 +801,8 @@ fn count_unset(count: &usize) -> bool {
 /// A View's opener as the screen shows it: its name and logo, and the pane
 /// it is in now, found by its terminal and session, never by a pane id
 /// (D-23, B40).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ViewOpener")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ViewOpener"))]
 pub struct ViewOpenerSnapshot {
     pub name: String,
     pub provider: String,
@@ -779,8 +815,8 @@ pub struct ViewOpenerSnapshot {
 
 /// The operator's comments on the front Workspace's Views and where their
 /// Send stands (PRD view-opener-feedback). Absent while there is nothing.
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ViewFeedback")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ViewFeedback"))]
 pub struct ViewFeedbackSnapshot {
     /// The open comments on the Views the layout shows, with their text.
     pub comments: Vec<ViewCommentSnapshot>,
@@ -798,8 +834,8 @@ pub struct ViewFeedbackSnapshot {
     pub deleted: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ViewComment")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ViewComment"))]
 pub struct ViewCommentSnapshot {
     pub id: String,
     /// The displays of the layout it shows on.
@@ -823,8 +859,8 @@ pub struct ViewCommentSnapshot {
     pub number: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ViewFeedbackGroup")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ViewFeedbackGroup"))]
 pub struct ViewFeedbackGroupSnapshot {
     /// The recipient's key, `""` for comments on Views no agent opened,
     /// whose Send asks for a recipient (B18).
@@ -838,8 +874,8 @@ pub struct ViewFeedbackGroupSnapshot {
     pub display_ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "OpenedView")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "OpenedView"))]
 pub struct OpenedViewSnapshot {
     pub pane_id: String,
     pub view_id: String,
@@ -865,8 +901,8 @@ pub struct OpenedViewSnapshot {
 /// D-40). It names the View by the checkout that holds it, and carries only
 /// what Hide already holds about it: an open document's first lines, never
 /// a read or a capture made for the tile.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "RecordView")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RecordView"))]
 pub struct RecordViewSnapshot {
     pub device_id: String,
     /// The checkout whose View list holds it.
@@ -969,8 +1005,8 @@ pub struct LookChanges {
 }
 
 /// Where a Send stands (B21, B27, B28, B20).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ViewFeedbackSend")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ViewFeedbackSend"))]
 pub struct ViewFeedbackSendSnapshot {
     pub request_id: String,
     pub state: ViewFeedbackSendState,
@@ -988,7 +1024,8 @@ pub struct ViewFeedbackSendSnapshot {
     pub at_unix_ms: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ViewFeedbackSendState {
     Sending,
@@ -999,7 +1036,8 @@ pub enum ViewFeedbackSendState {
 }
 
 /// Why a Send did not go, each a sentence the screen says (B27, B20).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ViewFeedbackSendReason {
     AttachmentsFull,
@@ -1014,7 +1052,8 @@ pub enum ViewFeedbackSendReason {
 /// or catalog not ready, or this machine's root not opened), `opening` while
 /// its file is read, `open` with its document, `unavailable` when the read
 /// failed (Close and Retry).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ViewDisplayState {
     Open,
@@ -1023,8 +1062,8 @@ pub enum ViewDisplayState {
     Unavailable,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "RecentClosed")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RecentClosed"))]
 pub struct RecentClosedSnapshot {
     pub count: usize,
     pub top_label: Option<String>,
@@ -1038,15 +1077,15 @@ pub struct RecentClosedSnapshot {
     pub reopen_blocked_reason: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "RecentClosedNotice")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RecentClosedNotice"))]
 pub struct RecentClosedNoticeSnapshot {
     pub pane_id: Option<String>,
     pub message: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "RecentClosedPending")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RecentClosedPending"))]
 pub struct RecentClosedPendingSnapshot {
     pub key: String,
     pub target_id: String,
@@ -1060,8 +1099,8 @@ pub struct RecentClosedPendingSnapshot {
 /// A core-owned asynchronous mutation. The shell renders this record in the
 /// existing request-scoped affordance for the subject and never infers a
 /// server confirmation from the transport response alone.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AsyncOperation")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AsyncOperation"))]
 pub struct AsyncOperationSnapshot {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub related_scope_ids: Vec<String>,
@@ -1082,8 +1121,8 @@ pub struct AsyncOperationSnapshot {
 /// The count is the reason this crosses the wire at all: the terminal view the
 /// shell draws holds only the visible rows, so a counter it computed itself
 /// would report what is on screen and call it the total.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneFind")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneFind"))]
 pub struct PaneFindSnapshot {
     /// Which pane the result belongs to, so a result that lands after the
     /// operator has moved on is ignored rather than shown over another pane.
@@ -1104,14 +1143,16 @@ pub struct PaneFindSnapshot {
 }
 
 /// The answer to one `pane_find_open`.
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PaneFindOpened {
     pub request_id: String,
     pub route: PaneFindRoute,
 }
 
 /// Where ⌘F's search went for an agent with its own find.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PaneFindRoute {
     /// The agent's own search is open in the pane and takes the typing.
@@ -1190,6 +1231,7 @@ pub struct NavigatorSnapshot {
 /// hide-ai-work-home D-06, D-13). A kind this build has no home for keeps
 /// its mark and stays an operator row (D-19).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "HideAi"))]
 pub struct HideAiSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<crate::coordination::SpawnTask>,
@@ -1216,8 +1258,8 @@ pub struct HideAiSnapshot {
 /// The outside connection that started a row's root or a mission, which
 /// names it and keeps none of it: every connection's work is the operator's
 /// (PRD external-connections D-12).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
-#[schemars(rename = "ToolWork")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ToolWork"))]
 pub struct ConnectionStarter {
     /// The connection, by id (`AccessConnectionSnapshot::id`): a new
     /// connection of the same name is another id (D-40).
@@ -1229,7 +1271,8 @@ pub struct ConnectionStarter {
 /// A Hide Bot thread a press opens: its number and its bot, whose face and
 /// name the thing pressed wears, such as a mission's thread Conductor
 /// (`ConductorView::thread`, PRD bot-thread-conductor D-15).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct BotThreadRef {
     /// The thread's bot (`ThreadLine::bot`); absent for the default bot's,
     /// as a thread row leaves it out (`DeskThreadRow::bot`).
@@ -1245,6 +1288,7 @@ pub struct BotThreadRef {
 /// on, never from a name. Its methods are the decisions; no reader compares
 /// its parts on its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "HideAiBotOwner"))]
 pub struct BotOwner {
     /// The thread's number.
     pub thread: u64,
@@ -1273,6 +1317,7 @@ impl BotOwner {
 /// (D-14). The agent's own question, approval or block is the row's demand,
 /// not this.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HomeTurn {
     /// The pull request is open, ready, passing or unchecked, and nobody
@@ -1289,6 +1334,7 @@ pub enum HomeTurn {
 /// A checkout Hide made for an agent Hide AI started, or for one a full
 /// connection started.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "HideAiCheckout"))]
 pub struct HideAiCheckoutSnapshot {
     pub device_id: String,
     pub path: String,
@@ -1302,8 +1348,8 @@ pub struct HideAiCheckoutSnapshot {
     pub tool: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "InactiveProjectGroup")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "InactiveProjectGroup"))]
 pub struct InactiveProjectGroupSnapshot {
     pub device_id: String,
     pub expanded: bool,
@@ -1312,6 +1358,7 @@ pub struct InactiveProjectGroupSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Device"))]
 pub struct DeviceSnapshot {
     pub agent_scope: crate::agent_state::Scope,
     pub id: String,
@@ -1328,8 +1375,8 @@ pub struct DeviceSnapshot {
     /// carries; `None` while it is.
     pub message: Option<String>,
     /// Why an SSH device's last attempt did not connect, as its row draws
-    /// it ([`DeviceProblem`]); `None` while it is ready or connecting.
-    pub problem: Option<String>,
+    /// it; `None` while it is ready or connecting.
+    pub problem: Option<DeviceProblem>,
     /// What the device's connection attempt waits on from the operator now
     /// (B4, B6, B9, B11, B12, B27); `None` when it waits on nothing.
     pub sign_in: Option<DeviceSignInSnapshot>,
@@ -1372,9 +1419,9 @@ pub struct DeviceSnapshot {
     pub switched: bool,
 }
 
-/// The steps of a device's switch, in the order hided runs them
-/// (`contracts/snapshot-wire-enums.json`: `device_switch_step`).
+/// The steps of a device's switch, in the order hided runs them.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceSwitchStep {
     /// The machine is read for the rule every switch passes.
@@ -1392,7 +1439,8 @@ pub enum DeviceSwitchStep {
 
 /// Why the kit does not run on a machine at all, as a code the web words; what went wrong
 /// in the operator's terms goes to the `kit.unavailable` diagnostic.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum KitUnavailable {
     /// This daemon is not running from the installed app, so it installs
@@ -1424,8 +1472,8 @@ impl KitUnavailable {
 }
 
 /// One machine's install kit as Settings shows it (PRD device-parity B7, B8).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "Kit")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Kit"))]
 pub struct KitSnapshot {
     /// Why the kit does not run on this machine at all: a daemon outside the
     /// app, a device with no consent or an unsupported platform. The parts
@@ -1510,7 +1558,8 @@ pub struct KitSnapshot {
 }
 
 /// One cell of the store's table: an item and a column of its kind.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct StoreCellRef {
     pub item: String,
     pub column: String,
@@ -1522,7 +1571,8 @@ pub struct StoreCellRef {
 /// the machine's store ran them. `refused` with no outcomes is a request that
 /// never reached the store; `refused` retains its cause and log sentence. A request from the screen
 /// and one from `hide skill` / `hide mcp` each find their own by id.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct StoreAnswer {
     pub request_id: String,
     pub device_id: String,
@@ -1535,8 +1585,8 @@ pub struct StoreAnswer {
 
 /// A machine's agent profiles: what its node lists, never a variable's
 /// value, each with its pieces as the kit last judged them.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MachineAgentProfiles")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MachineAgentProfiles"))]
 pub struct ProfilesSnapshot {
     pub state: ProfilesState,
     /// The list's version, which a change names (`ProfileApply`).
@@ -1548,9 +1598,10 @@ pub struct ProfilesSnapshot {
 }
 
 /// Whether the machine's profiles could be read.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "AgentProfilesState")]
+#[cfg_attr(test, schemars(rename = "AgentProfilesState"))]
 pub enum ProfilesState {
     Listed,
     /// The machine's node predates profiles: only each agent's built-in
@@ -1561,8 +1612,8 @@ pub enum ProfilesState {
     Unreadable,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AgentProfileWire")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentProfileWire"))]
 pub struct ProfileSnapshot {
     pub id: String,
     /// The agent's id.
@@ -1617,9 +1668,10 @@ pub struct ProfileSnapshot {
 }
 
 /// Where a profile's pieces are.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "AgentProfileInstall")]
+#[cfg_attr(test, schemars(rename = "AgentProfileInstall"))]
 pub enum ProfileInstall {
     /// The agent's default account: its pieces are the agent's own row.
     Default,
@@ -1791,8 +1843,8 @@ impl ProfilesSnapshot {
 
 /// Why a machine's kit pass stopped, as the screen words it (`hide_kit::KitRefusal`
 /// without its detail, which stays in the log).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "KitRefusal")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "KitRefusal"))]
 pub struct KitRefusalSnapshot {
     pub cause: hide_kit::RefusalCause,
     /// The folder or file at fault, as that machine spells it.
@@ -1817,7 +1869,8 @@ impl From<&hide_kit::KitRefusal> for KitRefusalSnapshot {
 
 /// Why a kit read did not come back with a report. A code, never the call's
 /// own words (the words go to the diagnostic log).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum KitCheckFailure {
     /// The call to the machine's helper ended without a report.
@@ -1826,9 +1879,10 @@ pub enum KitCheckFailure {
 
 /// The outcome of the operator's request to turn Codex's shared server off on
 /// one machine. A failure carries a code, never the command's own words.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
-#[schemars(rename = "CodexDaemonOff")]
+#[cfg_attr(test, schemars(rename = "CodexDaemonOff"))]
 pub enum CodexDaemonOffSnapshot {
     Pending,
     Done,
@@ -1837,8 +1891,8 @@ pub enum CodexDaemonOffSnapshot {
 
 pub use hide_kit::CodexDaemonOffFailure;
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "KitComponent")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "KitComponent"))]
 pub struct KitComponentSnapshot {
     pub id: hide_kit::ComponentId,
     pub label: String,
@@ -1868,8 +1922,8 @@ pub fn reinstall_repairs(
 
 /// One thing Reinstall repairs on a machine, as its row names it
 /// ([`KitSnapshot::problems`]).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "KitProblem")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "KitProblem"))]
 pub struct KitProblemSnapshot {
     pub label: String,
     pub state: hide_kit::ComponentState,
@@ -1878,8 +1932,8 @@ pub struct KitProblemSnapshot {
 }
 
 /// One agent on one machine: its switch, and what Hide put there for it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "KitAgent")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "KitAgent"))]
 pub struct KitAgentSnapshot {
     pub id: String,
     pub label: String,
@@ -1913,7 +1967,8 @@ pub struct KitAgentSnapshot {
     pub doc_url: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct KitFeatureSnapshot {
     pub id: hide_kit::Feature,
     pub supported: bool,
@@ -1932,8 +1987,8 @@ impl KitAgentSnapshot {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "KitPiece")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "KitPiece"))]
 pub struct KitPieceSnapshot {
     pub state: hide_kit::ComponentState,
     /// As [`KitComponentSnapshot::why`].
@@ -2169,13 +2224,41 @@ impl KitSnapshot {
     }
 }
 
+/// Whether the operator allowed Hide's helper on a device.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum HostConsentState {
+    /// The daemon's own machine.
+    ThisMachine,
+    #[default]
+    None,
+    Granted,
+    /// The consent covers an older scope.
+    Outdated,
+}
+
+/// Where the link to a machine's node stands.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceHostState {
+    Ready,
+    Connecting,
+    #[default]
+    NotAllowed,
+    IdentityChanged,
+    /// This build cannot serve the device.
+    Unsupported,
+    Unavailable,
+}
+
 /// A device's file host as the operator reads it in Settings and wherever a
 /// file or Git action needs it (PRD S5.5 B36, B50-B52).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeviceHost"))]
 pub struct DeviceHostSnapshot {
-    /// `this_machine` for the daemon's own machine; for a device `none`,
-    /// `granted`, or `outdated` when the consent covers an older scope.
-    pub consent: String,
+    pub consent: HostConsentState,
     /// The install root the consent names or would name. On this machine's
     /// row it is the root a new device consent would name, so the add form
     /// can say where the helper goes before the operator agrees.
@@ -2187,9 +2270,7 @@ pub struct DeviceHostSnapshot {
     /// `user@host:port (SHA256:...)` the consent is bound to, once bound.
     pub bound_identity: Option<String>,
     pub granted_at_unix_ms: Option<u64>,
-    /// `ready`, `connecting`, `not_allowed`, `identity_changed`,
-    /// `unsupported` (this build cannot serve the device) or `unavailable`.
-    pub state: String,
+    pub state: DeviceHostState,
     pub message: Option<String>,
     /// `macos aarch64` as the helper reported it.
     pub platform: Option<String>,
@@ -2212,13 +2293,16 @@ pub struct DeviceHostSnapshot {
 ///
 /// [`SshProblem::action`]: hide_node_link::device::SshProblem::action
 /// [`SshProblem`]: hide_node_link::device::SshProblem
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum DeviceProblem {
     SignInNeeded,
     SignInRefused,
     HostKeyChanged,
     CannotConnect,
     SshMissing,
+    #[serde(rename = "openssh_old")]
     OpenSshOld,
     Unsupported,
     HideUpdated,
@@ -2253,18 +2337,9 @@ impl DeviceProblem {
         matches!(code, 4551 | 1260).then_some(Self::WindowsNotStarted)
     }
 
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::SignInNeeded => "sign_in_needed",
-            Self::SignInRefused => "sign_in_refused",
-            Self::HostKeyChanged => "host_key_changed",
-            Self::CannotConnect => "cannot_connect",
-            Self::SshMissing => "ssh_missing",
-            Self::OpenSshOld => "openssh_old",
-            Self::Unsupported => "unsupported",
-            Self::HideUpdated => "hide_updated",
-            Self::WindowsNotStarted => "windows_not_started",
-        }
+    /// Its word on the wire, for a log line.
+    pub fn code(self) -> String {
+        crate::schema::word(self)
     }
 }
 
@@ -2274,6 +2349,7 @@ pub type DeviceSignInSnapshot = hide_node_link::device::ShownSignIn;
 /// One staged connection test of an SSH device: SSH, authentication,
 /// protocol, PTY and Git, each with the host's answer.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeviceTest"))]
 pub struct DeviceTestSnapshot {
     /// `running`, `passed` or `failed`.
     pub state: String,
@@ -2282,6 +2358,7 @@ pub struct DeviceTestSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeviceTestStage"))]
 pub struct DeviceTestStageSnapshot {
     pub stage: String,
     /// `pending`, `passed` or `failed`.
@@ -2296,7 +2373,8 @@ fn is_zero_u32(value: &u32) -> bool {
 /// A question the core asks on an agent's row for it, sent as what it is
 /// rather than as words, so each shell, the bell and the phone say it in
 /// their own language (hide-plan B14).
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "cause", rename_all = "snake_case")]
 pub enum AskSubject {
     /// The agent's proposed plan of `steps` steps waits for the operator's
@@ -2389,6 +2467,7 @@ impl AskSubject {
 /// the row's `?N`, the pane's mark and the turn card draw, and the session
 /// 무시하기 names (docs/status-model.md, A question still waiting).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "OpenAsks"))]
 pub struct OpenAsksSnapshot {
     pub session: crate::links::ledger::SessionIdentity,
     pub items: Vec<OpenAskSnapshot>,
@@ -2417,6 +2496,7 @@ pub(crate) fn open_ask_id(session: &crate::links::ledger::SessionIdentity, id: &
 
 /// One question that still waits on the operator.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "OpenAsk"))]
 pub struct OpenAskSnapshot {
     /// The record's id for it, which 무시하기 names.
     pub id: String,
@@ -2431,6 +2511,7 @@ pub struct OpenAskSnapshot {
 
 /// A person's turn a row's own agent declared, as the row carries it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeclaredHumanTurn"))]
 pub struct DeclaredHumanTurn {
     /// The declaration Done settles.
     pub id: String,
@@ -2458,6 +2539,7 @@ impl DeclaredHumanTurn {
 /// on the agent that declared it and on its lineage root, never on a
 /// parent between them.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct HumanTurnLead {
     /// The declaration Done settles.
     pub id: String,
@@ -2483,9 +2565,10 @@ pub struct HumanTurnLead {
 /// because the fields it is derived from are compared already: a freshly
 /// projected row, not yet stamped, is the same row as the stamped one it
 /// replaces, so no comparison reads a stamp as a change.
-#[derive(Clone, Debug, Default, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(transparent)]
-#[schemars(inline)]
+#[cfg_attr(test, schemars(inline))]
 pub struct Derived<T>(pub T);
 
 impl<T> PartialEq for Derived<T> {
@@ -2497,7 +2580,8 @@ impl<T> PartialEq for Derived<T> {
 impl<T> Eq for Derived<T> {}
 
 /// Whether the pane's agent has a conversation reader and a usable session reference.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadCapability {
     None,
@@ -2515,6 +2599,7 @@ pub enum ThreadCapability {
 /// Everything below `unread` is derived here so the shell only draws (design
 /// rule 4).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentRow"))]
 pub struct SidebarAgentSnapshot {
     /// From the session reader boundary, for this machine and connected devices alike.
     pub thread_capability: ThreadCapability,
@@ -2534,6 +2619,7 @@ pub struct SidebarAgentSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_summary: Option<String>,
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub(crate) record_metadata: Option<crate::links::ledger::SessionMetadata>,
     /// A delayed telemetry read leaves the last confirmed read fingerprint intact.
     #[serde(skip)]
@@ -2545,6 +2631,7 @@ pub struct SidebarAgentSnapshot {
     pub(crate) start: crate::agent_state::AgentStart,
     /// Raw engine session bound to destructive close approval, never a label fallback.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub close_session: Option<crate::sidebar::SessionAgentSessionPayload>,
     pub state: crate::agent_state::RowState,
     pub resolved: Option<crate::agent_state::sessions::Resolution>,
@@ -2608,6 +2695,7 @@ pub struct SidebarAgentSnapshot {
     /// The label line of the most recently changed working descendant, the
     /// Sessions line of a root waiting on its children (PRD B31).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub descendant_line: Option<String>,
     pub id: String,
     /// The name someone gave the agent (`hide agent spawn --name`), which ⌘K
@@ -2621,12 +2709,14 @@ pub struct SidebarAgentSnapshot {
     /// which a pane's launch record is matched by (`runtime::agent_choice`).
     /// Never on the wire.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub started_name: Option<String>,
     /// What this pane declares about the agent it was forked from: the
     /// source's pane and the digest of the session it hosted
     /// (`wire::fork_declaration`). A fork is the operator's root, so this is
     /// provenance and never enters ownership.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub declared_fork: Option<(String, Option<String>)>,
     /// Present on a pane Hide's Fork agent made, after its title on every
     /// row and header that draws the fork mark
@@ -2654,6 +2744,7 @@ pub struct SidebarAgentSnapshot {
     /// opened agent can be stopped while it waits for its first instruction;
     /// that ready state is not a completion and must not appear as Done.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub completed: bool,
     /// Whether this pane has changed since the operator last had it focused.
     /// Owned by Hide per pane, never by a tab-scoped seen.
@@ -2690,9 +2781,11 @@ pub struct SidebarAgentSnapshot {
     pub profile: Option<String>,
     /// The label's one-line progress sentence (`labels`).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub progress: Option<String>,
     /// The one action the operator is being asked for, at most 40 characters.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub expected_reply: Option<String>,
     /// Derived: the row's second line, chosen by the group from the three
     /// sentences above (PRD D-06). `None` draws no sentence.
@@ -2804,6 +2897,7 @@ pub struct SidebarAgentSnapshot {
     /// hours from, because a relaunch moves no line of
     /// the conversation. `None` until a session read proves one.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub last_conversation_at_unix_ms: Option<u64>,
     /// The ordering key: `changed_at_unix_ms` as thirteen digits when the
     /// core has it, otherwise the engine's state change sequence zero-padded.
@@ -2811,6 +2905,7 @@ pub struct SidebarAgentSnapshot {
     /// The engine's own state change sequence, one of the three inputs to a pane's
     /// read record.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub state_change_seq: Option<u64>,
     /// The conversation id this agent is running, kept only when the engine recorded
     /// the session as an id. A session recorded as a path is dropped here,
@@ -2831,20 +2926,25 @@ pub struct SidebarAgentSnapshot {
     /// pane is a root rather than a child of whoever the pane's last agent
     /// was spawned by.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub spawned_from_pane_id: Option<String>,
     /// The exact pane token before device scoping. It lets a disconnected
     /// cross-device parent resolve again when its machine reconnects.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub declared_parent_pane_id: Option<String>,
     /// The stable machine identity recorded for a cross-device parent.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub spawned_from_machine_id: Option<String>,
     /// The digest of the parent's session the declaration was written for.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub declared_parent_session: Option<String>,
     /// The digest of the session this pane's agent runs now, which a child's
     /// declaration is compared with when this row is its parent.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub lineage_session: Option<String>,
     /// Why the provider refused the turn this row's own session last ended,
     /// as its hook said it (`agent_hooks::facts::TurnRefused`); none for any
@@ -2855,6 +2955,7 @@ pub struct SidebarAgentSnapshot {
     /// which run of the engine a saved `state_change_seq` for this pane can be
     /// compared on.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub server_mark: Option<String>,
     /// Ownership, derived from the lineage alone: a root is the operator's own
     /// work, a descendant is work the root delegated. It is the fourth derived
@@ -2908,11 +3009,13 @@ pub struct SidebarAgentSnapshot {
     /// session just printed whose read has not landed (`AgentWait::Checks`).
     /// Laid before the lineage (`Runtime::lay_checks`); the line names it.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub checks_wait: Option<u32>,
     /// The checks this row waited on finished in its current state, and how
     /// (docs/status-model.md, A quiet row that waits). It is part of the read
     /// fingerprint, so the end turns the row unread once.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub checks_ended: Option<ChecksEnded>,
     /// The background tasks a finished turn left running, which its line
     /// names (status-marks D-19); 0 on any other row.
@@ -2957,39 +3060,46 @@ pub struct SidebarAgentSnapshot {
     /// How many of the replies this row awaits are still being made
     /// (`axes.rs::answer_in_progress`), decided on the lineage pass.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub replies_in_progress: u32,
     /// The lineage's half of a children wait: a root, quiet itself, with work
     /// moving on below it. Whether it waits on them is decided with the read
     /// axis (`axes.rs::settle_wait`).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub children_moving: bool,
     /// The lineage's answer for the read rule: the row, a question the core
     /// laid on it set aside, rests on work still in progress after its turn
     /// ended (`axes.rs::rests_on_work`), so a read question stays read over
     /// that turn (`axes.rs::record_covers_turn`).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub rests_on_work: bool,
     /// What the row waits on for itself (`axes.rs::own_wait`), which is its
     /// wait whenever it does not wait on its children.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub own_wait: Option<AgentWait>,
     /// Whether the operator has not read the row's own turn, compared on its
     /// own fields only (`axes.rs::record_covers_turn`): a child finishing, a
     /// check ending or a person's turn turns the row unread and leaves this
     /// alone, and a record that cannot be compared leaves it false.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub own_unread: bool,
     /// Whether that unread turn answers a request the operator made after
     /// the row was last read, not one a child's letter woke it for
     /// (`PaneReadRecord::operator_asked`): only such a turn, finished,
     /// stands over the work still moving under the row (`axes.rs::settle_wait`).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub answer_unread: bool,
     /// The demands and completions of this row's live descendants, keyed by
     /// the descendant pane. It is what the read record compares against, so
     /// a descendant asking or finishing turns this row unread the same way
     /// its own state change would (PRD B5, B6, D-03).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub descendant_signals: BTreeSet<DescendantSignal>,
     /// Tree-only presentation. The canonical agent list and its read axes stay flat.
     pub lineage_depth: usize,
@@ -3020,10 +3130,12 @@ pub struct SidebarAgentSnapshot {
     /// What the label worker read of this agent's session, which the request
     /// block is built from (PRD overview-request-view D-14).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub(crate) row_facts: Option<crate::request_view::RowFacts>,
     /// What the agent's hook reported of its turn, carried to the turn alone
     /// (`agent_state::agent_turn`): the tasks its end listed as running.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub(crate) hook: crate::agent_state::agent_turn::Hook,
     /// Notification delivery waits for the final turn-end analysis; the
     /// visible row continues to follow its own activity and demand facts.
@@ -3036,6 +3148,7 @@ pub struct SidebarAgentSnapshot {
     /// `row_facts` present; the lineage pass decides from the recipients
     /// whether one of those answers is still being made.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub(crate) awaited_replies: Vec<AwaitedReply>,
     /// Hide AI started this agent (PRD hide-ai-origin-mark D-01). Set by the
     /// runtime from the coordination ledger, so a session read never makes
@@ -3073,6 +3186,7 @@ pub struct SidebarAgentSnapshot {
     /// the runtime from the View layouts before the lineage, never by a
     /// session read; a delegated row hands them up as descendant signals.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub(crate) unseen_views: Vec<UnseenViewFact>,
     /// `볼 것` on an operator's own row: what its line names and what a press
     /// brings forward (D-05, D-14). Absent on every other row.
@@ -3097,8 +3211,8 @@ pub(crate) struct UnseenViewFact {
 
 /// What an operator's row says about the Views it opened that they have not
 /// seen: the newest, named and pressed, and how many there are (D-14).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "LookAt")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "LookAt"))]
 pub struct LookSnapshot {
     /// The group the row would be in with nothing to look at, which tells
     /// the notifications whether the row asks something of its own or only
@@ -3112,9 +3226,10 @@ pub struct LookSnapshot {
 }
 
 /// Where a sleeping agent stands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "AgentSleepState")]
+#[cfg_attr(test, schemars(rename = "AgentSleepState"))]
 pub enum SleepState {
     Sleeping,
     Waking,
@@ -3123,8 +3238,8 @@ pub enum SleepState {
 }
 
 /// What a sleeping agent's row and pane say about it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AgentSleep")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentSleep"))]
 pub struct AgentSleepSnapshot {
     pub state: SleepState,
     /// Why the last wake failed, in the operator's words; only on `failed`.
@@ -3144,8 +3259,8 @@ pub struct AgentSleepSnapshot {
 }
 
 /// Whether the pane menu's Sleep agent can run now, and why not (PRD B15).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AgentSleepAction")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentSleepAction"))]
 pub struct AgentSleepActionSnapshot {
     pub available: bool,
     pub reason: Option<AgentActionRefusal>,
@@ -3153,7 +3268,8 @@ pub struct AgentSleepActionSnapshot {
 
 /// Why the pane menu's Sleep agent or Fork cannot run now, as a code the web
 /// words; the English `detail` is for the log and a refused request's diagnostic.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentActionRefusal {
     /// This agent's reader cannot sleep it.
@@ -3183,8 +3299,8 @@ impl AgentActionRefusal {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "Workspace")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Workspace"))]
 pub struct WorkspaceSnapshot {
     pub agent_scope: crate::agent_state::Scope,
     pub home_issues: crate::issues::ProjectIssuesSnapshot,
@@ -3270,8 +3386,8 @@ pub struct WorkspaceSnapshot {
 
 /// What a project's agents are doing, decided by the core so the shell only
 /// draws it (`project_context::agent_presence`).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ProjectAgentPresence")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectAgentPresence"))]
 pub struct ProjectAgentPresenceSnapshot {
     /// An awake agent here draws a mark (turn, going, waiting, done or unread);
     /// quiet, sleeping or no agents leave it false.
@@ -3284,7 +3400,8 @@ pub struct ProjectAgentPresenceSnapshot {
 /// A project whose every agent sleeps: it starts folded each time it falls
 /// asleep, and stays open once the operator opens it until an agent wakes
 /// (the `asleep/<project>` key of `session_open_folds`, D-19).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ProjectAsleepSnapshot {
     /// When the most recent of its agents fell asleep, in Unix milliseconds.
     pub since_unix_ms: u64,
@@ -3296,8 +3413,8 @@ pub struct ProjectAsleepSnapshot {
 /// `total_bytes` is known only once every part is measured; `measuring`
 /// says the Projects tab's sweep is measuring it now and `queued` that it
 /// will (PRD overview-device-tasks B53), both drawn over the last size.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ProjectDisk")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectDisk"))]
 pub struct ProjectDiskSnapshot {
     pub total_bytes: Option<u64>,
     pub unavailable_reason: Option<String>,
@@ -3324,8 +3441,8 @@ pub struct ProjectDiskSnapshot {
 
 /// A project's allocated bytes by layer: the sum over its checkouts, and the
 /// shared Git directory on its own.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ProjectDiskLayers")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectDiskLayers"))]
 pub struct ProjectDiskLayersSnapshot {
     pub build_cache: u64,
     pub dependencies: u64,
@@ -3341,21 +3458,24 @@ impl ProjectDiskSnapshot {
 }
 
 /// The counts the project removal confirmation reads (D-10).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct WorkspaceRemovalGateSnapshot {
     pub pane_count: usize,
     /// Panes whose agent is currently working.
     pub running_agent_count: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct InactiveCheckoutGroupSnapshot {
     pub expanded: bool,
     /// IDs in the same recent-activity order as `WorkspaceSnapshot.checkouts`.
     pub checkout_ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SessionCheckoutFolds {
     pub empty: Vec<String>,
     /// Worktrees whose unresolved agents are all delegated children. They get
@@ -3369,7 +3489,8 @@ pub struct SessionCheckoutFolds {
 }
 
 /// Agent counts and representative after Hide applies its pane-level read records.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct CheckoutAgentSummary {
     pub representative_pane_id: Option<String>,
     pub needs_you: usize,
@@ -3386,8 +3507,8 @@ pub struct CheckoutAgentSummary {
 /// How many rows draw each status mark (docs/status-model.md, The status
 /// badge): the operator's turn, in progress, to read as finished, and to read
 /// otherwise. A quiet row draws no mark and is counted in none.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MarkCounts")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MarkCounts"))]
 pub struct MarkCountsSnapshot {
     pub turn: u32,
     pub going: u32,
@@ -3399,7 +3520,8 @@ pub struct MarkCountsSnapshot {
 ///
 /// The shell uses this only for presentation tone. Resolution stays here so
 /// every surface reads the same fallback order instead of reconstructing it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CheckoutPurposeOrigin {
     Token,
@@ -3408,15 +3530,15 @@ pub enum CheckoutPurposeOrigin {
     PullRequestTitle,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "Purpose")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Purpose"))]
 pub struct CheckoutPurposeSnapshot {
     pub text: String,
     pub origin: CheckoutPurposeOrigin,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "Checkout")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Checkout"))]
 pub struct CheckoutSnapshot {
     pub agent_groups: Option<AgentGroupsSnapshot>,
     pub agent_scope: crate::agent_state::Scope,
@@ -3519,8 +3641,8 @@ pub struct CheckoutSnapshot {
 /// mark, and the active mark stay on the snapshots the entry points at: those
 /// change on a keystroke, and the strip rides the revisioned navigator
 /// section, which must not be resent for every edited character.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "StripTab")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "StripTab"))]
 pub struct StripTabSnapshot {
     /// Strip-wide identity, unique across kinds.
     pub id: String,
@@ -3543,7 +3665,8 @@ pub struct StripTabSnapshot {
 }
 
 /// The kinds of tab a strip holds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StripTabKind {
     Engine,
@@ -3673,8 +3796,8 @@ pub fn display_tab_label(
 }
 
 /// What a tab's sidebar line names itself by.
-#[derive(Serialize, JsonSchema)]
-#[schemars(rename = "SidebarTabName")]
+#[derive(Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SidebarTabName"))]
 struct SidebarName<'a> {
     focused_pane_id: &'a str,
     manual_name: Option<&'a str>,
@@ -3740,6 +3863,7 @@ mod sidebar_tab_naming_tests {
 /// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
 /// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RowTurn"))]
 pub struct AgentTurnSnapshot {
     pub phase: TurnPhase,
     /// What the agent asks while the phase is `asking`.
@@ -3810,6 +3934,7 @@ impl SidebarAgentSnapshot {
 #[derive(
     Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
 )]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnPhase {
     Working,
@@ -3826,6 +3951,7 @@ pub enum TurnPhase {
 
 /// What an asking agent asks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnAsk {
     /// A permission prompt or dialog holds the pane.
@@ -3836,6 +3962,7 @@ pub enum TurnAsk {
 
 /// What a waiting turn waits on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnWait {
     Background,
@@ -3846,6 +3973,7 @@ pub enum TurnWait {
 
 /// How a turn ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnEnd {
     Done,
@@ -3891,6 +4019,7 @@ impl SessionEnd {
 
 /// The work a turn left running.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentWorkLeft"))]
 pub struct WorkLeft {
     pub background: u32,
     pub children: u32,
@@ -3898,7 +4027,8 @@ pub struct WorkLeft {
 }
 
 /// Why a quiet row is waiting rather than finished or stopped.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentWait {
     /// A live descendant is working, or stopped on a background task its
@@ -3938,7 +4068,8 @@ pub(crate) struct AwaitedReply {
 /// The status of one agent as a code, never as a sentence: the screen chooses
 /// the word in the operator's language, and `english` is the word for output
 /// that is not a screen (the project context an agent reads).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentStatusCode {
     /// The agent stopped and named what stopped it (the label's `blocked`
@@ -3991,8 +4122,8 @@ impl AgentStatusCode {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "TabAgent")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TabAgent"))]
 pub struct TabAgentSnapshot {
     pub state: crate::agent_state::TabState,
     pub agent_kind: String,
@@ -4058,6 +4189,7 @@ pub fn next_tab_label<'a>(raw_labels: impl IntoIterator<Item = &'a str>) -> Stri
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Overlay"))]
 pub struct OverlaySnapshot {
     pub kind: Option<String>,
     pub title: Option<String>,
@@ -4066,6 +4198,7 @@ pub struct OverlaySnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "OverlayAction"))]
 pub struct OverlayActionSnapshot {
     pub id: String,
     pub label: String,
@@ -4108,20 +4241,32 @@ impl TabNaming {
     }
 }
 
+/// How a rename the shell asked for stands: a session's and a mission's are
+/// answered at once, a tab's waits for the engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RenamePhase {
+    Pending,
+    Succeeded,
+    Failed,
+}
+
 /// The answer to the shell's last `session_rename`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionRename"))]
 pub struct SessionRenameSnapshot {
     pub request_id: String,
-    /// `succeeded` or `failed`; the reason goes to the diagnostic log.
-    pub phase: String,
+    /// The reason of a failed one goes to the diagnostic log.
+    pub phase: RenamePhase,
 }
 
 /// The answer to the shell's last `mission_rename` (with-hide/hide#3465).
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionRename"))]
 pub struct MissionRenameSnapshot {
     pub request_id: String,
-    /// `succeeded` or `failed`.
-    pub phase: String,
+    pub phase: RenamePhase,
     /// Why it failed, a refusal code the screen words
     /// (`mission_title_invalid`, `mission_node_unknown`, `mission_unknown`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4129,18 +4274,19 @@ pub struct MissionRenameSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TabRename"))]
 pub struct TabRenameSnapshot {
     pub request_id: String,
     pub tab_id: String,
     pub label: String,
-    pub phase: String,
+    pub phase: RenamePhase,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "Tab")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Tab"))]
 pub struct TabSnapshot {
     #[serde(rename = "sidebar", serialize_with = "sidebar_tab_naming")]
-    #[schemars(with = "SidebarName")]
+    #[cfg_attr(test, schemars(with = "SidebarName"))]
     pub naming: TabNaming,
     pub agent: Option<TabAgentSnapshot>,
     pub id: Option<String>,
@@ -4161,8 +4307,8 @@ pub struct TabSnapshot {
     pub panes: Vec<PaneSnapshot>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneRow")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneRow"))]
 pub struct PaneSnapshot {
     /// The machine the pane is on and the id that machine gives it, as on
     /// an agent row ([`SidebarAgentSnapshot::device_id`]).
@@ -4227,7 +4373,8 @@ pub struct PaneSnapshot {
 }
 
 /// Why a session is not connected to Hide.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PaneConnectionReason {
     /// Codex on its shared server runs its hooks there, not in the pane, so
@@ -4256,7 +4403,8 @@ pub enum PaneConnectionReason {
 }
 
 /// What a Reopen of a not connected pane is doing.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PaneReopenSnapshot {
     Pending,
@@ -4267,7 +4415,8 @@ pub enum PaneReopenSnapshot {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PaneReopenFailure {
     /// The engine or the agent could not start the session again.
@@ -4285,8 +4434,8 @@ pub enum PaneReopenFailure {
     EndRefused,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneConnection")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneConnection"))]
 pub struct PaneConnectionSnapshot {
     pub connected: bool,
     /// Whether the popover offers Reopen: false for a session that Reopen
@@ -4308,8 +4457,8 @@ pub struct PaneConnectionSnapshot {
 /// mean known children, an empty chip list on an instrumented pane means a
 /// confirmed "this agent is working alone", and `instrumented: false` means
 /// Hide cannot see and says why (PRD B21, B23, B32).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneChildren")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneChildren"))]
 pub struct PaneChildrenSnapshot {
     pub instrumented: bool,
     /// The first matching reason from the fixed order, present exactly when
@@ -4343,8 +4492,8 @@ pub struct PaneChildrenSnapshot {
 
 /// One agent in a line of them: a pane header chip, a breadcrumb step's
 /// sibling, or an Overview worktree row's agent.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AgentChip")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentChip"))]
 pub struct AgentChipSnapshot {
     pub tone: crate::agent_state::Tone,
     pub pane_id: String,
@@ -4375,8 +4524,8 @@ pub struct AgentChipSnapshot {
 /// whose activity the engine reports as unknown is in none of them, because a
 /// badge that cannot say what a child is doing has nothing to claim, and the
 /// exclusion goes to the diagnostic log instead (PRD B7).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "DescendantCounts")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DescendantCounts"))]
 pub struct DescendantCountsSnapshot {
     pub error: u32,
     pub approval: u32,
@@ -4414,8 +4563,8 @@ pub type SubagentRowSnapshot = hide_node_link::panes::HookSubagent;
 /// Each count is optional because each is separately knowable. An adapter
 /// that cannot observe one leaves it `None`, and `None` draws as unknown
 /// rather than as zero (PRD B24, B32, D-53).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "SubagentCounts")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SubagentCounts"))]
 pub struct SubagentCountsSnapshot {
     pub working: Option<u32>,
     pub done: Option<u32>,
@@ -4432,8 +4581,8 @@ impl SubagentCountsSnapshot {
 }
 
 /// One step of a pane header's lineage breadcrumb.
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "LineageStep")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "LineageStep"))]
 pub struct LineageStepSnapshot {
     pub pane_id: String,
     pub label: String,
@@ -4462,7 +4611,8 @@ pub struct ListeningPortSnapshot {
 }
 
 /// A reachable address for one observed TCP listener, before HTTP navigation.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ServerEndpointSnapshot {
     pub host: String,
     pub port: u16,
@@ -4472,8 +4622,8 @@ pub struct ServerEndpointSnapshot {
 /// source's pane still hosts the session the fork was made from; a source
 /// that closed or moved on to another conversation leaves both absent, and
 /// the mark then names no pane and opens nothing.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ForkSource")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ForkSource"))]
 pub struct ForkSourceSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane_id: Option<String>,
@@ -4490,8 +4640,8 @@ pub struct ForkSourceSnapshot {
 /// `reason` is set only on a pane whose agent can be forked in principle but
 /// not yet, so the menu item that is drawn disabled can say why; an agent that
 /// cannot be forked at all, and a pane with no agent, carry neither.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneFork")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneFork"))]
 pub struct PaneForkSnapshot {
     pub available: bool,
     pub reason: Option<AgentActionRefusal>,
@@ -4501,6 +4651,7 @@ pub struct PaneForkSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Connection"))]
 pub struct ConnectionSnapshot {
     pub kind: String,
     pub state: String,
@@ -4508,7 +4659,9 @@ pub struct ConnectionSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "ConnectionSurface"))]
 pub enum Surface {
     Sidebar,
     Terminal,
@@ -4516,6 +4669,7 @@ pub enum Surface {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Focused"))]
 pub struct FocusedSnapshot {
     pub surface: Surface,
     pub pane_id: Option<String>,
@@ -4536,14 +4690,16 @@ pub struct FocusedSnapshot {
 /// refused it or found it already there, because the page is waiting on the
 /// answer, not on the move.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct OperatorFocusAck {
     pub client_id: String,
     pub sequence: u64,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "LayoutDirection")]
+#[cfg_attr(test, schemars(rename = "LayoutDirection"))]
 pub enum PaneLayoutDirection {
     Right,
     Down,
@@ -4554,8 +4710,8 @@ pub enum PaneLayoutDirection {
 /// only drawn by the web shell: the terminal menu's Split right and the pane
 /// menu's Fork agent to the side read `split_right`, and Agent Views' minimum
 /// beside a standing desk reads `min_width_px`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneFloor")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneFloor"))]
 pub struct PaneFloorSnapshot {
     /// Each pane a split right is refused for, by its id, with why.
     pub split_right: BTreeMap<String, PaneFloorRefusal>,
@@ -4565,7 +4721,8 @@ pub struct PaneFloorSnapshot {
 }
 
 /// Why a width-changing operation is refused by the pane floor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PaneFloorRefusal {
     /// A pane would hold fewer columns than the floor.
@@ -4574,8 +4731,8 @@ pub enum PaneFloorRefusal {
     Unmeasured,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneLayout")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneLayout"))]
 pub struct PaneLayoutSnapshot {
     pub workspace_id: String,
     pub tab_id: String,
@@ -4604,9 +4761,10 @@ impl PaneLayoutSnapshot {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
-#[schemars(rename = "LayoutNode")]
+#[cfg_attr(test, schemars(rename = "LayoutNode"))]
 pub enum PaneLayoutNodeSnapshot {
     Pane {
         pane_id: String,
@@ -4644,8 +4802,8 @@ pub struct TerminalSnapshot {
     pub input_requests: Vec<InputRequestSnapshot>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "InputRequest")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "InputRequest"))]
 pub struct InputRequestSnapshot {
     pub request_id: String,
     pub state: InputRequestState,
@@ -4658,7 +4816,8 @@ pub struct InputRequestSnapshot {
 
 /// Where keys sent against a creation request stand: kept until the engine
 /// answers, following the pane the engine named, or dropped.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum InputRequestState {
     Pending,
@@ -4666,8 +4825,8 @@ pub enum InputRequestState {
     Discarded,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "TerminalPane")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TerminalPane"))]
 pub struct TerminalPaneSnapshot {
     pub pane_id: String,
     pub closed: bool,
@@ -4688,7 +4847,8 @@ pub struct TerminalPaneSnapshot {
     pub retry_error: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorSnapshot {
     /// Every open document; with View areas (PRD S7) a tab's `preview` says
     /// whether every display of it is a preview.
@@ -4706,14 +4866,16 @@ pub struct EditorSnapshot {
     pub opening: Vec<EditorOpeningSnapshot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorOpeningSnapshot {
     pub workspace_id: String,
     pub checkout_id: String,
     pub path: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorTabSnapshot {
     pub id: String,
     /// The machine the tab's checkout is on, read from `checkout_id` by the
@@ -4747,7 +4909,8 @@ pub struct EditorTabSnapshot {
     pub unavailable_reason: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EditorTabKind {
     File,
@@ -4755,7 +4918,8 @@ pub enum EditorTabKind {
     Session,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ArchiveDetailSnapshot {
     pub id: String,
     pub kind: String,
@@ -4765,7 +4929,8 @@ pub struct ArchiveDetailSnapshot {
     pub events: Vec<ArchiveEventSnapshot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ArchiveEventSnapshot {
     pub source_offset: Option<u64>,
     pub role: String,
@@ -4781,6 +4946,7 @@ pub struct ArchiveEventSnapshot {
 
 /// Where the first-run agent choice stands (`ui_state.agent_onboarding`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentOnboarding {
     /// This Mac's kit record waits for the operator's answer.
@@ -4797,14 +4963,16 @@ pub const FIRST_RUN_VERSION: u32 = 1;
 /// opens on next, saved so a quit, a reload or a failed apply reopens it there
 /// (B6). It exists only on a Mac whose kit record waited for the first-run
 /// agent choice, so an existing install never sees the wizard (D-08).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct FirstRun {
     pub version: u32,
     pub step: FirstRunStep,
 }
 
 /// The wizard's steps in order; `Done` once the last was finished or skipped.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FirstRunStep {
     /// Also a step an earlier build saved as `herdr`, which moved an older
@@ -4831,7 +4999,8 @@ impl FirstRunStep {
 
 /// Choices are independent of navigation: Back, reload and Help never redo
 /// an effect or restore the initial installed-agent defaults.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(default)]
 pub struct FirstRunChoices {
     pub agents: Option<Vec<String>>,
@@ -4851,14 +5020,16 @@ pub struct FirstRunChoices {
 /// The two ways the last step offers (operator decision 2026-12-09, Hide Bot
 /// thread 60): working in agents' terminals, or handing work to a bot in a
 /// thread. Neither turns the other off.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FirstRunWay {
     Terminal,
     Bot,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(default)]
 pub struct FirstRunProjectForm {
     pub view: String,
@@ -4866,7 +5037,7 @@ pub struct FirstRunProjectForm {
         deserialize_with = "deserialize_first_run_url",
         serialize_with = "serialize_first_run_url"
     )]
-    #[schemars(with = "String")]
+    #[cfg_attr(test, schemars(with = "String"))]
     pub url: String,
     pub parent: String,
     pub name: String,
@@ -4908,9 +5079,8 @@ fn serialize_first_run_url<S: serde::Serializer>(
 
 /// A screen whose one-line introduction shows on the first visit only
 /// (`ui_state.screen_intros_seen`, PRD first-run-onboarding B43).
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenIntro {
     Factory,
@@ -4920,6 +5090,7 @@ pub enum ScreenIntro {
 /// operator's OS appearance live; Dark is the default so an update never
 /// brightens the screen on its own (web-design-system-reset D-14).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ThemePreference {
     System,
@@ -4951,6 +5122,7 @@ impl ThemePreference {
 /// provider logo before its title (PRD agent-logo-view-mode D-02). Hidden is the
 /// quiet default, so an update never changes a screen on its own (D-03).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentLogoMode {
     Shown,
@@ -4981,6 +5153,7 @@ impl AgentLogoMode {
 /// narrow pane. Two lines give the request its own line; off draws no turn
 /// row, and an ask then rides the pane head as a mark.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PaneTurnRowMode {
     #[default]
@@ -5013,6 +5186,7 @@ impl PaneTurnRowMode {
 /// colors, Neutral the grey chrome. Hide is the default, including for a store
 /// written before the choice existed (hide-color-theme D-04).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ColorTheme {
     #[default]
@@ -5044,6 +5218,7 @@ impl ColorTheme {
 /// including for a store written before the choice existed (operator
 /// decision 2026-12-04).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LinkOpen {
     #[default]
@@ -5074,6 +5249,7 @@ impl LinkOpen {
 /// not always a row's `provider` (Antigravity's rows say `agy`); a new agent
 /// needs no change here.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SessionsProviderFilter {
     #[default]
@@ -5083,6 +5259,7 @@ pub enum SessionsProviderFilter {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Sessions"))]
 pub struct SessionsSnapshot {
     pub project_id: Option<String>,
     pub checkout_path: Option<String>,
@@ -5095,6 +5272,7 @@ pub struct SessionsSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionsRow"))]
 pub struct SessionRowSnapshot {
     pub id: String,
     pub provider: String,
@@ -5114,8 +5292,8 @@ pub struct SessionRowSnapshot {
 
 /// Project Memory on the wire: the Project a shell opened Memory for in its
 /// lane's Memory tool.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MemorySection")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemorySection"))]
 pub struct MemorySnapshot {
     pub project: Option<ProjectMemorySnapshot>,
 }
@@ -5123,8 +5301,8 @@ pub struct MemorySnapshot {
 /// One Project's Memory as a shell opened it with `memory_open` (PRD
 /// project-memory-v2 B20-B24): the switch, the cards, what analysis needs
 /// from the operator, and the card just forgotten with its Undo.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ProjectMemory")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectMemory"))]
 pub struct ProjectMemorySnapshot {
     /// The catalog Project the shell named.
     pub workspace_id: String,
@@ -5146,7 +5324,7 @@ pub struct ProjectMemorySnapshot {
     pub evicted_through_unix_ms: Option<u64>,
     /// Live cards, the most recently changed first.
     #[serde(serialize_with = "serialize_memory_rows")]
-    #[schemars(with = "Vec<MemoryRowSnapshot>")]
+    #[cfg_attr(test, schemars(with = "Vec<MemoryRowSnapshot>"))]
     pub rows: Arc<Vec<MemoryRowSnapshot>>,
     /// What the operator is asked about (B28): cards suggested for a
     /// repository file, then promotions that ended without a pull request.
@@ -5173,7 +5351,8 @@ pub struct ProjectMemorySnapshot {
 }
 
 /// One archived card of the Memory tab's archive list.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemoryArchivedSnapshot {
     pub number: u64,
     pub title: String,
@@ -5181,7 +5360,8 @@ pub struct MemoryArchivedSnapshot {
 }
 
 /// Why a Project's Memory cannot be read.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum MemoryUnavailableSnapshot {
     /// The Project left the catalog.
@@ -5191,8 +5371,8 @@ pub enum MemoryUnavailableSnapshot {
 }
 
 /// One card of a Project's Memory list (B21).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MemoryRow")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemoryRow"))]
 pub struct MemoryRowSnapshot {
     /// `m<number>` names it to agents (`hide memory show`) and to every
     /// Memory event.
@@ -5222,7 +5402,8 @@ pub struct MemoryRowSnapshot {
     pub document_comparison: Option<MemoryDocumentSnapshot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemoryPromotionSnapshot {
     pub state: MemoryPromotionState,
     /// The durable attempt's start, never the time the shell first saw it.
@@ -5249,7 +5430,8 @@ pub struct MemoryPromotionSnapshot {
     pub failure: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryPromotionState {
     Running,
@@ -5273,7 +5455,8 @@ pub enum MemoryPromotionState {
     Ready,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemoryPromotionAgentSnapshot {
     pub name: String,
     /// The pane the agent runs in now, which the name jumps to; absent once
@@ -5285,8 +5468,8 @@ pub struct MemoryPromotionAgentSnapshot {
     pub agent_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MemoryDocument")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemoryDocument"))]
 pub struct MemoryDocumentSnapshot {
     pub authority: hide_memory::DocumentAuthority,
     pub document: String,
@@ -5327,9 +5510,10 @@ impl From<&hide_memory::DocumentComparison> for MemoryDocumentSnapshot {
 }
 
 /// One thing the Memory tab asks the operator (B28-B32).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
-#[schemars(rename = "MemoryQuestion")]
+#[cfg_attr(test, schemars(rename = "MemoryQuestion"))]
 pub enum MemoryQuestionSnapshot {
     DocsDisagree {
         number: u64,
@@ -5373,7 +5557,8 @@ impl MemoryQuestionSnapshot {
 }
 
 /// Why a failed promotion's agent never started, as its spawn answered.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemoryStartFailure {
     pub code: MemoryStartFailureCode,
     /// The last line the new pane's shell showed for `shell_starting`, at
@@ -5383,7 +5568,8 @@ pub struct MemoryStartFailure {
     pub detail: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryStartFailureCode {
     /// The new pane's shell stopped in its startup files (a question).
@@ -5433,7 +5619,8 @@ impl MemoryStartFailure {
 
 /// What a card is; the same words the extraction and `hide memory show`
 /// use.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryCardKind {
     Rule,
@@ -5444,8 +5631,8 @@ pub enum MemoryCardKind {
 }
 
 /// One card in full, as a row expanded in place shows it (B19, B21).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MemoryCard")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemoryCard"))]
 pub struct MemoryCardSnapshot {
     pub number: u64,
     pub body: String,
@@ -5463,8 +5650,8 @@ pub struct MemoryCardSnapshot {
 }
 
 /// One row of a card's change history (B21, B34).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MemoryChange")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemoryChange"))]
 pub struct MemoryChangeSnapshot {
     /// What `memory_action` `undo_change` names.
     pub id: u64,
@@ -5478,9 +5665,10 @@ pub struct MemoryChangeSnapshot {
 }
 
 /// What one change did.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
-#[schemars(rename = "MemoryChangeKind")]
+#[cfg_attr(test, schemars(rename = "MemoryChangeKind"))]
 pub enum MemoryChange {
     Stale,
     Archive,
@@ -5516,7 +5704,8 @@ impl MemoryChange {
 }
 
 /// Why a change cannot be taken back (`memory_undo_blocked`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryUndoBlocked {
     /// A later aging move replaced it; that one is taken back instead.
@@ -5541,7 +5730,8 @@ impl MemoryUndoBlocked {
 }
 
 /// Where a card came from: one event of one session.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemorySourceSnapshot {
     /// The runtime's name as the screens write it (`Claude Code`).
     pub provider_label: String,
@@ -5551,7 +5741,8 @@ pub struct MemorySourceSnapshot {
     pub human: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemoryPreviousSnapshot {
     pub body: String,
     /// When the current text replaced it.
@@ -5559,7 +5750,8 @@ pub struct MemoryPreviousSnapshot {
 }
 
 /// The cards a `memory_search` matched, best first.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemorySearchSnapshot {
     pub query: String,
     pub numbers: Vec<u64>,
@@ -5567,7 +5759,8 @@ pub struct MemorySearchSnapshot {
 
 /// What a Project's Memory analysis shows the operator (B23, D-27). A
 /// failure the operator cannot act on is logged and never shown.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryAnalysisState {
     #[default]
@@ -5581,7 +5774,8 @@ pub enum MemoryAnalysisState {
 }
 
 /// One operator action on a Project's Memory (`memory_action`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryAction {
     Enable,
@@ -5636,7 +5830,8 @@ fn serialize_memory_rows<S: serde::Serializer>(
 /// switch; nothing else in the shell inspects extensions or bytes.
 pub use hide_node_link::document::DocumentKind;
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorDocumentSnapshot {
     pub path: String,
     pub language: Option<String>,
@@ -5656,7 +5851,8 @@ pub struct EditorDocumentSnapshot {
 }
 
 /// Where a save stands. An unknown save blocks the next one.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EditorSaveState {
     /// It runs; a newer draft may wait behind it.
@@ -5675,7 +5871,8 @@ pub enum EditorSaveState {
 }
 
 /// A save in progress, or one whose answer was lost (PRD S5.5 B14).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorSaveSnapshot {
     pub state: EditorSaveState,
     pub message: Option<String>,
@@ -5683,6 +5880,7 @@ pub struct EditorSaveSnapshot {
 
 /// The right panel's persisted sections. AgentSessions never opens Memory.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RightPanelSection {
     #[default]
@@ -5711,6 +5909,7 @@ impl RightPanelSection {
 
 /// Explicit interface languages shared by every client of this core.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub enum InterfaceLanguage {
     #[serde(rename = "en")]
     English,
@@ -5765,7 +5964,8 @@ fn serialize_interface_language<S: serde::Serializer>(
 /// - `Shortcuts`: `바로가기` (Overview, Missions, Automations)
 /// - `Bots`: `봇` (Hide Bot tiles)
 /// - `List`: `목록` (Projects | Tasks switch and its list; cannot be hidden)
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarSection {
     Shortcuts,
@@ -5795,7 +5995,8 @@ impl SidebarSection {
 /// The sidebar's per-device section layout (`ui_state.sidebar_sections`,
 /// mission-170): display order of all three sections, which sections are folded
 /// to their head row, and which sections are hidden (restorable from Settings).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SidebarSections {
     pub order: Vec<SidebarSection>,
     #[serde(default)]
@@ -5912,7 +6113,8 @@ impl SidebarSections {
 
 /// Which list the sidebar shows under its head (PRD sidebar-task-lens
 /// D-10): the projects tree or every task of the rail's device.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarLens {
     #[default]
@@ -5948,7 +6150,8 @@ impl SidebarLens {
 
 /// How the 태스크 list groups (PRD sidebar-task-lens D-11): by state across
 /// every project, or one group per project.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TaskView {
     #[default]
@@ -5975,7 +6178,8 @@ impl TaskView {
 
 /// The project the sidebar's 태스크 and PR lists are narrowed to: one
 /// registered project on one machine, kept until the operator lifts it.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SidebarProject {
     pub device_id: String,
@@ -5993,6 +6197,7 @@ pub const PRACTICE_STEP_LIMIT: u32 = 255;
 /// The chapters run in their own window on scripted data, so the core keeps
 /// only this, per chapter id (`ui_state.practice`).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PracticeProgress {
     pub version: u32,
@@ -6012,7 +6217,8 @@ pub fn practice_chapter_id_valid(id: &str) -> bool {
 /// One of Hide's cards, which opens as a tab on a tray (PRD sidebar-task-lens
 /// D-50, lane-desk-pair-view D-13): a card display carries it
 /// (`view_layout::Display::card`).
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DetailItem {
     /// A pull request's card, by catalog project and number.
@@ -6109,6 +6315,7 @@ pub struct MovingCards {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "UiState"))]
 pub struct UiStateSnapshot {
     #[serde(default)]
     pub resolved_sessions: BTreeMap<String, crate::agent_state::sessions::Resolution>,
@@ -6118,6 +6325,7 @@ pub struct UiStateSnapshot {
     /// The operator's 놔두기 on the Project tool's 흘린 것, by checkout
     /// (PRD project-panel-results D-17). Core only.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub stray_dismissals:
         BTreeMap<String, crate::agent_state::tally::project_status::StrayDismissal>,
     /// A new input starts work beyond any PR that had already settled.
@@ -6245,6 +6453,7 @@ pub struct UiStateSnapshot {
     /// Slot cards still moving onto their pane's tray (`MovingCards`). Core
     /// only.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub moving_cards: Vec<MovingCards>,
     /// The Overview Work map's filter, hidden and folded projects, hand
     /// team folds and dragged places (PRD overview-graph-remembered D-05).
@@ -6305,6 +6514,7 @@ pub struct UiStateSnapshot {
     /// None follows each client's system language. Raw JSON preserves an
     /// invalid stored selection through unrelated saves without publishing it.
     #[serde(default, serialize_with = "serialize_interface_language")]
+    #[cfg_attr(test, schemars(with = "Option<InterfaceLanguage>"))]
     pub interface_language: Option<serde_json::Value>,
     #[serde(default)]
     pub usage: crate::usage::prefs::UsagePreferences,
@@ -6401,27 +6611,32 @@ pub struct UiStateSnapshot {
     /// existed loads with an empty record, which reads as everything unread.
     // The store owns persistence; the shell only reads the derived unread axis.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub pane_read_records: BTreeMap<String, PaneReadRecord>,
     /// The panes whose last stop finished work, keyed by pane id, so a
     /// completion a restored engine no longer reports is still shown
     /// (`agent_state::apply_completions`). The store owns it.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub pane_completions: BTreeMap<String, PaneCompletion>,
     /// The model and effort Hide started each pane's agent with, keyed by
     /// pane id, so a sleep, a close or a fork captures them for the restart
     /// it makes (`runtime::agent_choice`). The store owns it.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub pane_launches: BTreeMap<String, PaneLaunch>,
     /// The devices switched to their machine's own connection whose first
     /// engine open on it has not ended (`runtime::device_switch`): that open
     /// closes the panes the new link does not hold, and a core that stopped
     /// before it still owes it. The store owns it.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub device_switch_opens: BTreeSet<String>,
     /// Each agent pane's request-view verb and when it took it, so the time
     /// a row has waited survives a restart (PRD overview-request-view D-40).
     /// The store owns it; the shell reads it on the row.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub request_verbs: BTreeMap<String, crate::request_view::VerbRecord>,
     /// How long an agent may go untouched before Hide ends its process and
     /// keeps its conversation to resume: 1, 2, 4, 12 (the default) or 24
@@ -6458,16 +6673,19 @@ pub struct UiStateSnapshot {
     /// wire: the last look of the tab on screen moves every minute, and a
     /// field that did would resend the navigator to every client.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub agent_sleep: crate::agent_sleep::AgentSleepStore,
     /// The sessions the operator archived (PRD session-archive). Persisted
     /// with this store and never on the wire: the navigator carries the
     /// rows the shell draws (`archived_sessions`).
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub session_archive: crate::session_archive::SessionArchive,
     /// The agents' waits (PRD core-wait D-21, B26). Persisted with this
     /// store and never on the wire: an asleep row carries its one wait line
     /// (`AgentSleepSnapshot::wait`).
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub waits: crate::waits::WaitStore,
     /// The checkouts last brought to the front, newest first, at most
     /// `RECENT_CHECKOUT_LIMIT` (PRD cmdk-recent D-05, D-08, D-09). ⌘K reads
@@ -6492,11 +6710,13 @@ pub struct UiStateSnapshot {
     /// ids through a restore). A spawn's name, or one given before this was
     /// recorded, is not the operator's. Persisted and never on the wire.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub operator_tab_names: BTreeMap<String, String>,
     /// The devices whose old Home still waits for their helper's one-time
     /// retirement (`runtime/home_retire.rs`). Only a store written by the
     /// release before this one makes an entry; the answer removes it.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub home_retire: Vec<HomeRetirement>,
 }
 
@@ -6510,7 +6730,8 @@ pub const RECENT_PLACE_LIMIT: usize = 50;
 /// somewhere the operator works and comes back to, which committing its
 /// Ctrl+Tab row brings to the front. A list screen (the Overview, the mission
 /// or automation table) is where the operator picks a place, not one.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RecentPlace {
     /// A terminal pane the keyboard was in; a connected device's by its
@@ -6554,7 +6775,8 @@ pub const OPERATOR_TAB_NAME_LIMIT: usize = 256;
 /// device name is kept: the row's device is a listed one, which the shell
 /// names from its row in its own language. A record from an older build
 /// still carries a `device_name`, which is read past.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RecentCheckout {
     pub device_id: String,
     pub checkout_id: String,
@@ -6706,8 +6928,8 @@ pub(crate) fn default_pane_text_scale() -> f32 {
 }
 
 /// How starting work from an issue behaves, chosen in Settings › Issues.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "IssueSettings")]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "IssueSettings"))]
 pub struct IssueSettingsSnapshot {
     /// Ask the background AI for the new worktree's name; the deterministic
     /// name from the issue's number and title stands until it answers.
@@ -6743,6 +6965,7 @@ pub const AGENT_KINDS: [&str; hide_agent_adapter::START_KINDS.len()] =
 /// its CLI's own default, and no kind at all means the first start of this
 /// store.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentStartChoice {
     #[serde(default)]
     pub kind: Option<String>,
@@ -6767,8 +6990,8 @@ impl AgentStartChoice {
 /// The Overview's issue work in flight. Each is one slot a newer request
 /// replaces, like `task_operation`: the web matches a slot to its own request
 /// by id and ignores one it did not ask for.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "IssueWork")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "IssueWork"))]
 pub struct IssueWorkSnapshot {
     pub detail: Option<IssueDetailSnapshot>,
     pub name: Option<WorktreeNameSnapshot>,
@@ -6800,8 +7023,8 @@ pub struct IssueWorkSnapshot {
 
 /// One backlog item made from the backlog's input, the quick add or a
 /// missed line, named by the shell's intent key.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "BacklogItem")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BacklogItem"))]
 pub struct BacklogItemSnapshot {
     pub intent: String,
     pub workspace_id: String,
@@ -6820,7 +7043,8 @@ pub struct BacklogItemSnapshot {
     pub at_unix_ms: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BacklogPhase {
     Waiting,
@@ -6833,7 +7057,8 @@ pub enum BacklogPhase {
 /// past its bound, an answer Hide could not confirm, a repository the item
 /// may no longer go to, Hide's own record that could not be read just now
 /// (worth trying again), and a refusal (final).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BacklogFailure {
     NotInstalled,
@@ -6866,7 +7091,8 @@ impl From<hide_node_link::gh::GithubFailureCategory> for BacklogFailure {
 }
 
 /// Where one read of a page's stands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReadPhase {
     Reading,
@@ -6875,7 +7101,8 @@ pub enum ReadPhase {
 }
 
 /// Where a request that answers with something stands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RequestPhase {
     Working,
@@ -6884,7 +7111,8 @@ pub enum RequestPhase {
 }
 
 /// Where a request that only changes something stands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum WritePhase {
     Working,
@@ -6892,8 +7120,8 @@ pub enum WritePhase {
     Failed,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "BacklogUndo")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BacklogUndo"))]
 pub struct BacklogUndoSnapshot {
     pub workspace_id: String,
     pub device_id: String,
@@ -6902,8 +7130,8 @@ pub struct BacklogUndoSnapshot {
     pub failure: Option<BacklogFailure>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "BacklogOrigin")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BacklogOrigin"))]
 pub struct BacklogOriginSnapshot {
     pub workspace_id: String,
     pub device_id: String,
@@ -6938,8 +7166,8 @@ impl BacklogOriginSnapshot {
 /// request id. `query` is the trimmed text the search ran, or was refused
 /// with. `results` is empty until `ready`; `message` says why a search
 /// `failed`, or that a `ready` one did not cover every repository.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "GithubSearch")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "GithubSearch"))]
 pub struct GithubSearchSnapshot {
     pub request_id: String,
     pub query: String,
@@ -6950,7 +7178,8 @@ pub struct GithubSearchSnapshot {
 
 /// One pull request or issue a search found: at most 20 of each, pull
 /// requests first, in the order the repositories are searched.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct GithubSearchResult {
     pub kind: crate::github::SearchKind,
     /// `owner/name`.
@@ -6989,8 +7218,8 @@ impl GithubSearchSnapshot {
 /// overview-lenses-issues D-40): the body and, for a GitHub issue, its labels,
 /// author, assignees and latest comments. The fields past `message` are
 /// empty until `ready`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "IssueDetail")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "IssueDetail"))]
 pub struct IssueDetailSnapshot {
     pub workspace_id: String,
     pub device_id: String,
@@ -7079,7 +7308,8 @@ impl IssueDetailSnapshot {
 
 /// The answer to a Local issue's title and body edit (`local_issue_update`),
 /// matched by the web's own request id.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct IssueUpdateSnapshot {
     pub request_id: String,
     pub task_key: String,
@@ -7090,7 +7320,8 @@ pub struct IssueUpdateSnapshot {
 /// Why an operation failed, as a code the web words (`local_issue.*`,
 /// `pr_link.*`, `explorer.*`, `host.*`, `link.*`) with the one limit its
 /// sentence names; the core's own words go to that operation's diagnostic.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct CodedFailure {
     pub code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -7119,8 +7350,8 @@ impl From<crate::local_issues::LocalIssueError> for CodedFailure {
 /// a pull request linked to an issue, and the checks and reviews read for
 /// an agent's first prompt. Each is one slot a newer request replaces; the
 /// web matches a slot to its own request by `request_id`.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PrWork")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrWork"))]
 pub struct PrWorkSnapshot {
     pub link: Option<PrLinkSnapshot>,
     pub feedback: Option<PrFeedbackSnapshot>,
@@ -7138,8 +7369,8 @@ pub struct PrWorkSnapshot {
 
 /// One file's committed diff on a Hide AI branch against its base, read on
 /// the machine that holds the Project and never from the checkout in front.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "BranchDiff")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BranchDiff"))]
 pub struct BranchDiffSnapshot {
     pub workspace_id: String,
     /// The 제안 row (`s12`, `m72`) whose branch it is.
@@ -7165,8 +7396,8 @@ pub const PR_CARD_LIMIT: usize = 8;
 /// unresolved review threads and what a merge may be, per head commit. A part
 /// that could not be read is named in `failed` and drawn as
 /// `읽지 못함 · 다시 시도` (B52); the others stand.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PrCard")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrCard"))]
 pub struct PrCardSnapshot {
     pub workspace_id: String,
     pub number: u32,
@@ -7201,7 +7432,8 @@ pub struct PrCardSnapshot {
     pub write: Option<PrWriteSnapshot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrCardFile {
     pub path: String,
     pub additions: u32,
@@ -7211,7 +7443,8 @@ pub struct PrCardFile {
     pub generated: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrCardThread {
     pub reviewer: Option<String>,
     pub path: String,
@@ -7220,7 +7453,8 @@ pub struct PrCardThread {
 }
 
 /// What the repository lets a merge be (D-21).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrCardMerge {
     /// The methods the repository allows, in the order Merge offers them.
     pub methods: Vec<hide_node_link::change_request::PrMergeMethod>,
@@ -7236,7 +7470,8 @@ pub struct PrCardMerge {
 }
 
 /// A part of a pull request's card that is read on its own.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrCardPart {
     Body,
@@ -7244,7 +7479,8 @@ pub enum PrCardPart {
     Threads,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrWriteAction {
     Merge,
@@ -7252,7 +7488,8 @@ pub enum PrWriteAction {
 }
 
 /// Why a write from a card failed, which the card words with what to do.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrWriteFailure {
     HeadMoved,
@@ -7273,8 +7510,8 @@ pub enum PrWriteFailure {
 }
 
 /// One GitHub write asked for from a card (D-22, B31-B34).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PrWrite")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrWrite"))]
 pub struct PrWriteSnapshot {
     pub action: PrWriteAction,
     /// The head commit the operator was shown.
@@ -7286,7 +7523,8 @@ pub struct PrWriteSnapshot {
 }
 
 /// A step of `pr_link_issue`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrLinkStep {
     Create,
@@ -7298,8 +7536,8 @@ pub enum PrLinkStep {
 /// keeps, then `Closes #N` in the pull request's body. A failed body write
 /// keeps what came before it (D-31, D-53); `issue_key` names the issue the
 /// pull request is linked to, the new one included, so a retry sends it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PrLink")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrLink"))]
 pub struct PrLinkSnapshot {
     pub request_id: String,
     pub workspace_id: String,
@@ -7318,14 +7556,16 @@ pub struct PrLinkSnapshot {
 /// One failed check of a pull request, by the name GitHub shows and the page
 /// that says why. A check GitHub gives no name has none, and the page words
 /// it.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrFailedCheck {
     pub name: Option<String>,
     pub url: Option<String>,
 }
 
 /// A review that asked for changes, as its author wrote it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrChangeRequest {
     pub author: Option<String>,
     pub body: String,
@@ -7334,8 +7574,8 @@ pub struct PrChangeRequest {
 /// What a pull request says for the work handed on from it: its body, for
 /// a new issue made from it (B12), and its failed checks and change
 /// requests, for the first prompt of an agent it is handed to (D-46).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PrFeedback")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrFeedback"))]
 pub struct PrFeedbackSnapshot {
     pub request_id: String,
     pub device_id: String,
@@ -7353,7 +7593,8 @@ pub struct PrFeedbackSnapshot {
 }
 
 /// The background AI's name for a worktree started from an issue.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct WorktreeNameSnapshot {
     /// The web's own id for the request it made.
     pub request_id: String,
@@ -7462,7 +7703,8 @@ impl Default for UiStateSnapshot {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct WorkspaceRegistration {
     /// None preserves the root default for registrations written before this choice existed.
     #[serde(default)]
@@ -7487,7 +7729,8 @@ pub struct WorkspaceRegistration {
 }
 
 /// What keeps a temporary project listed before an agent works in it.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct TemporaryProject {
     /// The registration of the agent that added the project, until an agent
     /// is first registered working there: until then the project stays
@@ -7509,6 +7752,7 @@ pub struct HomeRetirement {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(
     try_from = "StoredDeviceRegistration",
     into = "StoredDeviceRegistration"
@@ -7726,6 +7970,7 @@ impl LinkOrigin {
 /// one. A build that knows only the first two reads a WSL or a paired
 /// machine's record as naming neither and drops it alone (`persistence`).
 #[derive(Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(inline))]
 struct StoredDeviceRegistration {
     id: String,
     label: String,
@@ -7905,7 +8150,8 @@ pub(crate) fn default_panel_visible() -> bool {
     true
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorConflictSnapshot {
     /// The revision the draft was based on.
     pub opened_revision: String,
@@ -7917,7 +8163,8 @@ pub struct EditorConflictSnapshot {
 /// `남은 것`'s read with the checkout it was read for: a nested worktree's
 /// folder lies inside its primary checkout's, so the view matches the
 /// checkout, never a folder prefix.
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RemainsSnapshot {
     pub workspace_id: String,
     pub checkout_id: String,
@@ -7928,7 +8175,8 @@ pub struct RemainsSnapshot {
 /// One checkout's Git working-tree state, plus the diff of the file the user
 /// selected in the changes view. Produced by [`crate::changes`] outside the
 /// runtime mutex and ingested whole.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ChangesSnapshot {
     /// The checkout these entries describe. A view that renders entries under
     /// a different root than it asked about would be lying about whose
@@ -7973,7 +8221,8 @@ pub struct ChangesSnapshot {
 /// The four working-tree states this round presents. Git's porcelain codes
 /// carry more distinctions than the view uses; [`ChangedFileStatus::from_porcelain`]
 /// is the single place they collapse.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ChangedFileStatus {
     Modified,
@@ -8023,7 +8272,8 @@ impl ChangedFileStatus {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ChangedFileSnapshot {
     /// Absolute, so activating a row needs no second join against the root.
     pub path: String,
@@ -8041,7 +8291,8 @@ pub struct ChangedFileSnapshot {
     pub removed_lines: Option<u32>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ChangedFileDiffSnapshot {
     pub path: String,
     pub text: String,
@@ -8053,8 +8304,8 @@ pub struct ChangedFileDiffSnapshot {
 
 /// A diff a View display shows: the file, the group it is taken in, and the
 /// text, bounded like every diff.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "DiffSnapshot")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DiffSnapshot"))]
 pub struct ViewDiffSnapshot {
     pub path: String,
     pub committed: bool,
@@ -8068,7 +8319,8 @@ pub struct ViewDiffSnapshot {
 /// and the card show. The mapping from `gh`'s `state`/`reviewDecision`/
 /// `isDraft` triple lives in [`crate::github`]; nothing downstream re-derives
 /// it, so the badge cannot drift between the row and the card.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestBadge {
     Merged,
@@ -8097,7 +8349,8 @@ impl PullRequestBadge {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewDecision {
     ReviewRequired,
@@ -8106,7 +8359,8 @@ pub enum ReviewDecision {
 }
 
 /// CI rollup. Unknown and absent checks must never look like a pass.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestChecks {
     #[default]
@@ -8120,9 +8374,8 @@ pub enum PullRequestChecks {
 /// The one state every PR mark draws (docs/status-model.md, Pull request
 /// visual states), worst first: a checkout's pull request and an agent row's
 /// own pull requests take it from [`PrState::of`] and nothing else decides it.
-#[derive(
-    Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrState {
     /// Checks failed, or a reviewer asked for changes.
@@ -8217,7 +8470,8 @@ pub struct PullRequestSnapshot {
 /// How a pull request stands against its base, GitHub's `mergeStateStatus`
 /// (PRD work-tab-pr-lens D-20). A value this build does not know reads as
 /// `Unknown`, which keeps the pull request where it was.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MergeState {
     #[default]
@@ -8247,7 +8501,8 @@ impl MergeState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewRequestKind {
     User,
@@ -8255,14 +8510,16 @@ pub enum ReviewRequestKind {
 }
 
 /// One person or team a review was asked of.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ReviewRequest {
     pub kind: ReviewRequestKind,
     pub name: String,
 }
 
 /// Whether a review was asked of the signed-in account.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewAsk {
     /// The question that tells was not answered, so the pull request may or
@@ -8281,9 +8538,8 @@ pub enum ReviewAsk {
 /// Where one reviewer of an open pull request stands (PRD pr-review-status
 /// B2, B6): their latest submitted review, or `Requested` while a review is
 /// still asked of them, which wins over an earlier review (D-13).
-#[derive(
-    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrReviewerState {
     ChangesRequested,
@@ -8296,7 +8552,8 @@ pub enum PrReviewerState {
 }
 
 /// One person or team a pull request's review involves.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrReviewer {
     /// A login, or a team's slug when `team`.
     pub login: String,
@@ -8314,7 +8571,8 @@ pub const PR_REVIEWER_LIMIT: usize = 20;
 
 /// A pull request's place in its base branch's merge queue, as far as GitHub
 /// has said.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case", tag = "state", content = "position")]
 pub enum MergeQueuePlace {
     /// The queue question was not answered. A pull request starts here.
@@ -8332,9 +8590,8 @@ pub enum MergeQueuePlace {
 /// The questions a project's pull request read asks beside the list itself
 /// (issue #1189). The list alone decides whether the read succeeds; one of
 /// these failing leaves the judgments derived from it unknown.
-#[derive(
-    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ExtraQuery {
     /// The signed-in account (`gh api user`): which pull requests are mine.
@@ -8352,7 +8609,8 @@ pub enum ExtraQuery {
 
 /// The GitHub values the PRs tool's list and the card read beyond the
 /// badge, checks and review: see [`PullRequestSnapshot::work`].
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PullRequestWork {
     pub author: Option<String>,
     pub author_is_bot: bool,
@@ -8415,7 +8673,8 @@ pub struct PullRequestWork {
 }
 
 /// Disjoint counts from one GitHub status-check rollup, never inferred from its summary.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrCheckCounts {
     pub total: u32,
     pub passed: u32,
@@ -8501,8 +8760,8 @@ pub(crate) enum CiEnd {
 
 /// What a pull request is on the wire. The head commit, the repository and
 /// the closed time stay off it: only the core compares them.
-#[derive(Serialize, JsonSchema)]
-#[schemars(rename = "PullRequest")]
+#[derive(Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PullRequest"))]
 struct PullRequestWire<'a> {
     closing_issues: &'a [crate::issues::IssueReference],
     title: &'a str,
@@ -8549,6 +8808,7 @@ impl Serialize for PullRequestSnapshot {
     }
 }
 
+#[cfg(test)]
 impl JsonSchema for PullRequestSnapshot {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         PullRequestWire::schema_name()
@@ -8567,8 +8827,8 @@ pub use hide_node_link::gh::GithubFailureCategory;
 /// answers and the card must not show one as the other, so availability,
 /// staleness, and the reason travel beside the results rather than being
 /// inferred from an empty list.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
-#[schemars(rename = "GithubStatus")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "GithubStatus"))]
 pub struct GithubStatusSnapshot {
     pub failure_category: Option<GithubFailureCategory>,
     /// `gh` is installed and logged in.
@@ -8607,7 +8867,8 @@ pub struct GithubStatusSnapshot {
 }
 
 /// A repository as the screen names and opens it ([`GithubStatusSnapshot::repository`]).
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RepositoryOnScreen {
     /// The name its host stores it by (`OWNER/NAME`, `gitlab.com/GROUP/PROJECT`).
     pub name: String,
@@ -8910,8 +9171,8 @@ impl CheckoutSnapshot {
 /// How far a branch is from the remote it tracks. Absent entirely when the
 /// branch has no upstream, because "nothing to push" and "nowhere to push to"
 /// are different facts and the card shows only the first.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "Unpushed")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Unpushed"))]
 pub struct UnpushedSnapshot {
     pub remote: String,
     pub count: u32,
@@ -8919,8 +9180,8 @@ pub struct UnpushedSnapshot {
 
 /// One worktree of one repository, as `git worktree list` reports it plus the
 /// counts the row badge and the card show.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "WorktreeRow")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WorktreeRow"))]
 pub struct WorktreeSnapshot {
     pub lock_reason: Option<String>,
     pub ignored_repositories: Vec<String>,
@@ -8986,8 +9247,8 @@ pub struct WorktreeSnapshot {
 /// empty one carrying a reason is a worktree Hide cannot see into, which is a
 /// different answer and is drawn as one (PRD B35, D-60, `design/principles.md`
 /// rule 9).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "WorktreeAgentLine")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WorktreeAgentLine"))]
 pub struct WorktreeAgentLineSnapshot {
     /// The agents attached to this worktree's panes, in the sidebar's own
     /// order so the two screens name them the same way.
@@ -9003,8 +9264,8 @@ pub struct WorktreeAgentLineSnapshot {
 /// One policy shared by all worktree deletion surfaces. Every field is a
 /// fact or a code the page words (docs/LOCALIZATION.md, Translation
 /// boundary); the core sends no sentence here.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "DeletionGate")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeletionGate"))]
 pub struct WorktreeDeletionGateSnapshot {
     /// Why deletion cannot start: main, locked or unmeasured ignored folders.
     pub blocked: Option<WorktreeDeletionBlock>,
@@ -9026,9 +9287,10 @@ pub struct WorktreeDeletionGateSnapshot {
 }
 
 /// Why a worktree cannot be deleted at all.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "code", rename_all = "snake_case")]
-#[schemars(rename = "DeletionBlock")]
+#[cfg_attr(test, schemars(rename = "DeletionBlock"))]
 pub enum WorktreeDeletionBlock {
     Main,
     /// Git's own lock; `reason` is the text the lock was given, empty when
@@ -9043,9 +9305,10 @@ pub enum WorktreeDeletionBlock {
 }
 
 /// One warning badge in the deletion confirmation.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "code", rename_all = "snake_case")]
-#[schemars(rename = "DeletionWarning")]
+#[cfg_attr(test, schemars(rename = "DeletionWarning"))]
 pub enum WorktreeDeletionWarning {
     /// `files` is 0 when Git reported dirt without a count.
     Uncommitted {
@@ -9064,9 +9327,10 @@ pub enum WorktreeDeletionWarning {
 }
 
 /// What deleting the branch with the folder loses.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "code", rename_all = "snake_case")]
-#[schemars(rename = "BranchLoss")]
+#[cfg_attr(test, schemars(rename = "BranchLoss"))]
 pub enum WorktreeBranchLoss {
     /// Commits the base branch does not have; `base` is absent when the
     /// worktree's base is unknown.
@@ -9078,8 +9342,8 @@ pub enum WorktreeBranchLoss {
 }
 
 /// What the folder's removal would lose, which the operator accepts.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "DeletionDiscard")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeletionDiscard"))]
 pub struct WorktreeDiscard {
     /// Present when the folder has uncommitted changes; 0 when Git gave no count.
     pub changed_files: Option<u32>,
@@ -9091,8 +9355,8 @@ pub struct WorktreeDiscard {
 
 /// The accepted deletion, measured before any pane closes and executed by
 /// the worker only after the engine confirms every pane is gone.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "WorktreeRemoval")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WorktreeRemoval"))]
 pub struct WorktreeRemovalSnapshot {
     pub id: u64,
     /// The device the worktree is on; `None` is this machine. Its path and
@@ -9120,9 +9384,10 @@ pub struct WorktreeRemovalSnapshot {
 
 /// How a worktree removal ended, or why it stopped
 /// (docs/LOCALIZATION.md, Translation boundary).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "code", rename_all = "snake_case")]
-#[schemars(rename = "RemovalNotice")]
+#[cfg_attr(test, schemars(rename = "RemovalNotice"))]
 pub enum WorktreeRemovalNotice {
     /// The folder is gone; `branch` says what became of the local branch.
     Removed {
@@ -9157,7 +9422,8 @@ pub enum WorktreeRemovalNotice {
 }
 
 /// A program still running in a worktree its panes were closed for.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RunningProgram {
     pub name: String,
     pub pid: u32,
@@ -9168,8 +9434,8 @@ pub struct RunningProgram {
 /// The shell observes this receipt to keep a sheet locked, focus a created
 /// pane, or show the exact failed step. A single slot also makes a repeated
 /// submission idempotent while an operation is in flight.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "TaskOperation")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TaskOperation"))]
 pub struct TaskOperationSnapshot {
     pub id: u64,
     /// The device the task runs on; `None` is this machine. Its paths and
@@ -9218,8 +9484,8 @@ pub struct TaskOperationSnapshot {
 /// shell shows. `phase` is `cloning`, `cancelling`, then `finished` (the
 /// folder is registered through `create_workspace`), `failed` with the
 /// `failure` code the shell words, or `cancelled`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "RepositoryClone")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RepositoryClone"))]
 pub struct RepositoryCloneSnapshot {
     pub id: u64,
     /// The machine the clone runs on and its project is registered on.
@@ -9246,8 +9512,8 @@ pub struct RepositoryCloneSnapshot {
 /// phase to draw `message` under the row the change started from. A new
 /// request replaces a settled slot; a request while one is working is
 /// refused, so a double-click cannot run the same rename twice.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ExplorerOperation")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ExplorerOperation"))]
 pub struct ExplorerOperationSnapshot {
     pub id: u64,
     pub kind: String,
@@ -9265,6 +9531,7 @@ pub struct ExplorerOperationSnapshot {
 
 /// One repository's worktrees.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectWorktrees"))]
 pub struct ProjectWorktreesSnapshot {
     pub github: GithubStatusSnapshot,
     pub pull_requests: Vec<PullRequestSnapshot>,
@@ -9312,8 +9579,8 @@ impl WorktreeCatalogSnapshot {
 
 /// How much disk one checkout occupies, and which of its top-level folders is
 /// the biggest share of it.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "WorktreeDisk")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WorktreeDisk"))]
 pub struct DiskUsageSnapshot {
     pub measured_at_unix_ms: Option<u64>,
     /// The checkout this measurement describes. A card whose selection has
@@ -9348,6 +9615,7 @@ pub struct DiskUsageSnapshot {
 /// not: the repository's `gh` health, the one measured checkout's disk usage,
 /// and whether the worktree may be removed.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CheckoutCard"))]
 pub struct CheckoutCardSnapshot {
     /// Absent when nothing is selected, or when the selection is a remote
     /// checkout - remote worktree management is out of scope, so no card.
@@ -9362,6 +9630,7 @@ pub struct CheckoutCardSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct CheckoutPaneContext {
     pub pane_id: String,
     pub title: String,
@@ -9371,6 +9640,7 @@ pub struct CheckoutPaneContext {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Ime"))]
 pub struct ImeSnapshot {
     pub marked_text: String,
     pub selected_range: TextRangeSnapshot,
@@ -9378,27 +9648,41 @@ pub struct ImeSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TextRange"))]
 pub struct TextRangeSnapshot {
     pub location: u64,
     pub length: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneMovePreviewPane"))]
 pub struct PaneMovePreviewPaneSnapshot {
     pub pane_id: String,
     pub text: String,
 }
+/// How the reading of a move's panes stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PaneMovePreviewPhase {
+    Preparing,
+    Ready,
+    Failed,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneMovePreview"))]
 pub struct PaneMovePreviewSnapshot {
     pub request_id: String,
     pub tab_id: String,
-    pub phase: String,
+    pub phase: PaneMovePreviewPhase,
     pub panes: Vec<PaneMovePreviewPaneSnapshot>,
     pub message: Option<String>,
 }
 
 /// A project's automatic start choice, from the same picker a start uses.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "StartProfiles"))]
 pub struct StartProfilesSnapshot {
     pub device_id: String,
     pub root: String,
@@ -9479,6 +9763,7 @@ pub struct StatusSnapshot {
 
 /// What the last read of the operator's agent definition folder left out.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentDefinitions"))]
 pub struct AgentDefinitionsSnapshot {
     /// Each file left out, in the folder's name order.
     pub rejected: Vec<RejectedDefinitionSnapshot>,
@@ -9507,8 +9792,8 @@ pub struct AgentDefinitionsSnapshot {
 }
 
 /// One agent a definition file adds, as Settings › Agents lists it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AddedAgent")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AddedAgent"))]
 pub struct AddedAgentSnapshot {
     pub id: String,
     /// Its definition's `name`.
@@ -9529,9 +9814,10 @@ pub struct AddedAgentSnapshot {
 }
 
 /// How far an added agent's test is.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "AddedAgentTest")]
+#[cfg_attr(test, schemars(rename = "AddedAgentTest"))]
 pub enum TalkTest {
     Passed,
     Failed,
@@ -9540,9 +9826,10 @@ pub enum TalkTest {
 }
 
 /// Why Hide did not test an added agent.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "AddedAgentUntested")]
+#[cfg_attr(test, schemars(rename = "AddedAgentUntested"))]
 pub enum UntestedCause {
     /// Hide Bot is off, and Hide starts an agent only while it is on.
     BotOff,
@@ -9556,7 +9843,8 @@ pub enum UntestedCause {
 
 /// How an added agent's test went: the same answer `hide agent catalog`
 /// gives in its row's `acp`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AddedTalkSnapshot {
     pub test: TalkTest,
     /// Why a `failed` test did not pass, in the agent's or the session's
@@ -9570,6 +9858,7 @@ pub struct AddedTalkSnapshot {
 /// A copy (`based_on`) of a built-in agent, as the snapshot and the phone's
 /// `agents` frame carry it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentCopy"))]
 pub struct CopiedDefinitionSnapshot {
     pub id: String,
     pub name: String,
@@ -9579,6 +9868,7 @@ pub struct CopiedDefinitionSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RejectedAgentDefinition"))]
 pub struct RejectedDefinitionSnapshot {
     pub file: String,
     /// The file's whole path on the core's machine, which 파일 열기 opens.
@@ -9587,15 +9877,34 @@ pub struct RejectedDefinitionSnapshot {
     pub reason: String,
 }
 
+/// Where the listing of the ssh config's hosts stands.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SshHostsState {
+    /// Before the first request.
+    #[default]
+    Idle,
+    /// One runs; a later request shows the last answer until the new one lands.
+    Loading,
+    Ready,
+}
+
+/// Why this PC's WSL distributions are not listed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WslListingProblem {
+    Unreadable,
+}
+
 /// The concrete Host entries of the account's `~/.ssh/config`, as Add device
 /// lists them (PRD settings-cleanup D-19). Hide keeps only an alias and a name
 /// for a device; this is read on request and never stored.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SshHosts"))]
 pub struct SshHostsSnapshot {
-    /// `idle` before the first request, `loading` while one runs, `ready`
-    /// once its answer is in; a later request shows the last answer as
-    /// `loading` until the new one lands.
-    pub state: String,
+    pub state: SshHostsState,
     pub hosts: Vec<SshHostSnapshot>,
     /// The config names more concrete aliases than are listed.
     pub truncated: bool,
@@ -9604,13 +9913,13 @@ pub struct SshHostsSnapshot {
     pub wsl: Vec<WslDistributionSnapshot>,
     /// Why this PC's WSL distributions could not be read; a failed read is
     /// never shown as "no WSL" (B25).
-    pub wsl_problem: Option<String>,
+    pub wsl_problem: Option<WslListingProblem>,
 }
 
 impl Default for SshHostsSnapshot {
     fn default() -> Self {
         Self {
-            state: "idle".to_owned(),
+            state: SshHostsState::Idle,
             hosts: Vec::new(),
             truncated: false,
             wsl: Vec::new(),
@@ -9620,7 +9929,8 @@ impl Default for SshHostsSnapshot {
 }
 
 /// Why a WSL distribution cannot be connected.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum WslProblem {
     /// Its first-run user setup has not finished (B28).
@@ -9630,8 +9940,8 @@ pub enum WslProblem {
 }
 
 /// One WSL distribution of this PC, as Add device lists it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "WslDistribution")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WslDistribution"))]
 pub struct WslDistributionSnapshot {
     pub name: String,
     /// The name the device gets when it is added (PRD wsl-device D-20).
@@ -9648,6 +9958,7 @@ pub struct WslDistributionSnapshot {
 
 /// One alias of the config.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SshHost"))]
 pub struct SshHostSnapshot {
     pub alias: String,
     /// `user@host:port` as `ssh -G` resolved it; absent when it could not.
@@ -9655,12 +9966,13 @@ pub struct SshHostSnapshot {
     /// The name of the registered device that already uses this alias or
     /// reaches the same address.
     pub added_as: Option<String>,
-    /// Why there is no address: `ssh_missing`, `ssh_failed` or `timed_out`.
-    pub problem: Option<String>,
+    /// Why there is no address.
+    pub problem: Option<hide_node_link::device::SshHostProblem>,
 }
 
 /// Where the read of the machines Add device lists stands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MachineProfilesState {
     Idle,
@@ -9669,8 +9981,8 @@ pub enum MachineProfilesState {
     Failed,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MachineProfiles")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MachineProfiles"))]
 pub struct MachineProfilesSnapshot {
     pub state: MachineProfilesState,
     pub error: Option<String>,
@@ -9692,8 +10004,8 @@ impl Default for MachineProfilesSnapshot {
 /// One machine the first-run Devices step offers: a Host of the account's
 /// ssh config (Add device's list), one row per `user@host:port`, or this
 /// PC's default WSL distribution.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MachineProfile")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MachineProfile"))]
 pub struct MachineProfileSnapshot {
     pub id: String,
     pub label: String,
@@ -9721,7 +10033,8 @@ pub struct MachineProfileSnapshot {
 
 /// Why Hide declined to connect a first-run machine, one per thing the
 /// operator does next.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MachineProfileRefusal {
     /// The helper installation was not allowed.
@@ -9735,13 +10048,15 @@ pub enum MachineProfileRefusal {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ServerDiscovery"))]
 pub struct ServerDiscoverySnapshot {
     pub loading: bool,
     pub failure: Option<String>,
 }
 
 /// Where a 마무리 맡기기 press stands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum HandOffState {
     Sending,
@@ -9753,8 +10068,8 @@ pub enum HandOffState {
 /// session's pane or a new agent starts, `sent` once they went, `failed`
 /// with the reason in the diagnostic log (PRD project-panel-results B12,
 /// B13).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "StrayHandOff")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "StrayHandOff"))]
 pub struct StrayHandOffSnapshot {
     pub request_id: String,
     pub checkout_id: String,
@@ -9762,8 +10077,8 @@ pub struct StrayHandOffSnapshot {
 }
 
 /// One add's receipt: the folder it named on its machine and where it stands.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ProjectAddReceipt")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectAddReceipt"))]
 pub struct ProjectAddReceiptSnapshot {
     pub request_id: String,
     pub device_id: String,
@@ -9773,7 +10088,8 @@ pub struct ProjectAddReceiptSnapshot {
 }
 
 /// Where one add stands.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ProjectAddOutcome {
     Pending,
@@ -9788,6 +10104,7 @@ pub enum ProjectAddOutcome {
 
 /// One `browser_open` request's outcome: where the page opened, or why not.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BrowserOpenReceipt"))]
 pub struct BrowserOpenReceiptSnapshot {
     pub request_id: String,
     pub ok: bool,
@@ -9798,8 +10115,8 @@ pub struct BrowserOpenReceiptSnapshot {
 }
 
 /// One explicitly correlated pane-focus request and its core-owned outcome.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PaneFocusRequest")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneFocusRequest"))]
 pub struct PaneFocusRequestSnapshot {
     pub request_id: String,
     pub target_pane_id: String,
@@ -9816,8 +10133,8 @@ pub struct PaneFocusRequestSnapshot {
 /// coordinator's reader, never under the runtime mutex. Every reason is a
 /// short machine code: the shell writes the words, and nothing here carries
 /// an account, a path or a conversation (B68).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "BackgroundAi")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BackgroundAi"))]
 pub struct BackgroundAiSnapshot {
     /// Use Hide AI (D-14). Off, no model is asked anything and the other
     /// settings are kept.
@@ -9881,8 +10198,8 @@ impl BackgroundAiSnapshot {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AiProvider")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiProvider"))]
 pub struct BackgroundAiProviderSnapshot {
     /// The provider layer's own id, such as `codex`.
     pub id: String,
@@ -9962,8 +10279,8 @@ pub struct BackgroundAiProviderSnapshot {
 }
 
 /// One profile's model list, beside its agent's built-in default's.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AiProfileModels")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiProfileModels"))]
 pub struct BackgroundAiProfileModels {
     /// The profile's id.
     pub profile: String,
@@ -10000,8 +10317,8 @@ pub struct BackgroundAiProfileModels {
 }
 
 /// One agent's weekly usage: the share spent and when the window resets.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AiWeekly")]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiWeekly"))]
 pub struct BackgroundAiWeekly {
     pub used_percent: f64,
     /// Unix milliseconds, when the agent said.
@@ -10025,8 +10342,8 @@ impl BackgroundAiProviderSnapshot {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AiFallback")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiFallback"))]
 pub struct BackgroundAiFallbackSnapshot {
     pub provider: String,
     /// The profile of the agent it runs as; `None` is its built-in default.
@@ -10041,8 +10358,8 @@ pub struct BackgroundAiFallbackSnapshot {
 
 /// "Using Codex · Claude Code is out of usage until 3:10 PM" (B41), or the
 /// Runs on row's reason when nothing answers (B42). Codes only.
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AiRefusal")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiRefusal"))]
 pub struct BackgroundAiRefusalSnapshot {
     /// The agent that cannot answer: Runs on.
     pub provider: String,
@@ -10069,6 +10386,7 @@ pub struct BackgroundAiRefusalSnapshot {
 /// What the Settings diagnosis says about agent hooks (PRD B27, B28, D-31,
 /// D-48).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentHooks"))]
 pub struct AgentHooksSnapshot {
     /// Each machine's hook parts are its kit rows (`DeviceSnapshot.kit`,
     /// PRD device-parity B27), and the sessions Hide does not hear are
@@ -10083,6 +10401,7 @@ pub struct AgentHooksSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "EnvironmentStatus"))]
 pub struct EnvironmentStatusSnapshot {
     pub key: String,
     pub required: bool,
@@ -10093,6 +10412,7 @@ pub struct EnvironmentStatusSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CoreDiagnostic"))]
 pub struct DiagnosticSnapshot {
     pub kind: String,
     pub message: String,
@@ -10104,22 +10424,53 @@ pub struct DiagnosticSnapshot {
 /// the reader is current - so a clock reading nothing renders made every
 /// heartbeat re-send the whole navigator, ui state and status.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "EngineStatus"))]
 pub struct ProviderStatusSnapshot {
     pub state: String,
     pub message: Option<String>,
+}
+
+/// What the import row is about.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SaveImportKind {
+    /// A save, read only (D-8).
+    Import,
+    /// Nothing is left to offer, and the last import's result waits to be read.
+    Result,
+}
+
+/// Where the import stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SaveImportStage {
+    Offered,
+    /// The import is asked for and the core starts again with it.
+    Moving,
+    Failed,
+    /// A `result`'s.
+    Moved,
+}
+
+/// Why an import failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SaveImportFailure {
+    /// The save could not be read (B11).
+    Unreadable,
 }
 
 /// What this machine's Herdr save offers to import into the core's own engine,
 /// and what the last import came to (PRD engine-bundle-4-herdr-removal D-7,
 /// D-8, B11, B14 to B17).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SaveImport"))]
 pub struct HerdrImportSnapshot {
-    /// `import` for a save, read only (D-8); `result` when nothing is left to
-    /// offer and the last import's result waits to be read.
-    pub kind: String,
-    /// `offered`, `moving` while the import is asked for and the core starts
-    /// again with it, `failed`, or `moved` for a `result`.
-    pub stage: String,
+    pub kind: SaveImportKind,
+    pub stage: SaveImportStage,
     /// What importing offers: workspaces, tabs and agents not imported yet.
     pub workspaces: usize,
     pub tabs: usize,
@@ -10130,8 +10481,8 @@ pub struct HerdrImportSnapshot {
     /// A Herdr runs on with the save's conversations open, so an import
     /// opens their panes as shells (B15).
     pub herdr_running: bool,
-    /// `unreadable` (the save could not be read, B11) while `stage` is `failed`.
-    pub failure: Option<String>,
+    /// Set while `stage` is `failed`.
+    pub failure: Option<SaveImportFailure>,
     /// Why the save could not be read, in one line.
     pub reason: Option<String>,
     /// The workspaces the last import left out, with why (B11).
@@ -10143,12 +10494,14 @@ pub struct HerdrImportSnapshot {
 
 /// A workspace a move left out.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SaveImportRefused"))]
 pub struct HerdrImportRefusedSnapshot {
     pub label: String,
     pub reason: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemoteStatus"))]
 pub struct RemoteStatusSnapshot {
     pub target_id: String,
     pub state: String,
@@ -10166,6 +10519,17 @@ pub struct RemoteStatusSnapshot {
     pub unreachable_since_unix_ms: Option<u64>,
 }
 
+/// Where the read of a device's projects stands.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceCatalogState {
+    #[default]
+    Resolving,
+    Ready,
+    Unavailable,
+}
+
 /// How far a device's projects are confirmed by its helper (PRD S5.5 B3,
 /// B4). `resolving`: the helper is being asked; `ready`: every directory the
 /// device's engine names has the helper's answer; `unavailable`: the helper
@@ -10174,8 +10538,9 @@ pub struct RemoteStatusSnapshot {
 /// answered for is shown as its engine workspace alone, never grouped by a
 /// guess and never read on this machine.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeviceCatalog"))]
 pub struct DeviceCatalogSnapshot {
-    pub state: String,
+    pub state: DeviceCatalogState,
     /// Directories the helper answered with a refusal (missing, unreadable),
     /// each with its reason; their workspaces stay ungrouped.
     pub refused: Vec<DeviceCatalogRefusal>,
@@ -10184,19 +10549,21 @@ pub struct DeviceCatalogSnapshot {
 impl Default for DeviceCatalogSnapshot {
     fn default() -> Self {
         Self {
-            state: "resolving".to_owned(),
+            state: DeviceCatalogState::Resolving,
             refused: Vec::new(),
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeviceCatalogRefusal {
     pub path: String,
     pub message: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemoteFileList"))]
 pub struct RemoteFileListSnapshot {
     pub root_path: Option<String>,
     pub state: String,
@@ -10218,6 +10585,7 @@ impl RemoteFileListSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemoteFileEntry"))]
 pub struct RemoteFileEntrySnapshot {
     pub path: String,
     pub name: String,
@@ -10225,6 +10593,7 @@ pub struct RemoteFileEntrySnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemoteSession"))]
 pub struct RemoteSessionSnapshot {
     pub workspaces: Vec<WorkspaceSnapshot>,
     pub agents: Vec<SidebarAgentSnapshot>,
@@ -10254,6 +10623,7 @@ pub struct RemoteSessionSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemotePaneLayout"))]
 pub struct RemotePaneLayoutSnapshot {
     pub workspace_id: String,
     pub tab_id: String,
@@ -10263,6 +10633,7 @@ pub struct RemotePaneLayoutSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemotePaneFrame"))]
 pub struct RemotePaneLayoutFrame {
     pub pane_id: String,
     pub x: f64,
@@ -10272,6 +10643,7 @@ pub struct RemotePaneLayoutFrame {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "LastError"))]
 pub struct LastErrorSnapshot {
     pub kind: String,
     pub message: String,
@@ -10689,14 +11061,15 @@ impl<'a> SnapshotDeltaWire<'a> {
     }
 }
 
-#[derive(Serialize, JsonSchema)]
-#[schemars(rename = "DocumentsSection")]
+#[derive(Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DocumentsSection"))]
 pub struct DocumentsWire<'a> {
     pub visible: &'a [String],
     pub changed: Vec<ChangedDocumentWire<'a>>,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ChangedDocumentWire<'a> {
     pub tab_id: &'a str,
     pub document: &'a EditorDocumentSnapshot,
@@ -10838,8 +11211,8 @@ mod pull_request_state_tests {
 
 #[cfg(test)]
 mod wire_enum_tests {
-    //! The string enums of the parts of the snapshot whose screen types are
-    //! still written by hand, pinned in `contracts/snapshot-wire-enums.json`
+    //! The string enums of Hide Bot's part of the snapshot, whose screen types
+    //! are still written by hand, pinned in `contracts/snapshot-wire-enums.json`
     //! (`contracts/README.md`, Snapshot wire enums). Each list below is
     //! matched exhaustively: a new variant fails to compile here until it is
     //! listed, and then fails this test until it is in the contract file.
@@ -10890,290 +11263,6 @@ mod wire_enum_tests {
     fn every_snapshot_enum_value_is_in_the_contract() {
         let contract = contract();
         let mut checked = BTreeSet::new();
-
-        let switch_steps = [
-            DeviceSwitchStep::Checking,
-            DeviceSwitchStep::Starting,
-            DeviceSwitchStep::Pairing,
-            DeviceSwitchStep::Connecting,
-            DeviceSwitchStep::Projects,
-        ];
-        for variant in switch_steps {
-            match variant {
-                DeviceSwitchStep::Checking
-                | DeviceSwitchStep::Starting
-                | DeviceSwitchStep::Pairing
-                | DeviceSwitchStep::Connecting
-                | DeviceSwitchStep::Projects => {}
-            }
-        }
-        assert_wire(&contract, "device_switch_step", &switch_steps);
-        checked.insert("device_switch_step");
-
-        use hide_session::turns::UserTurnKind;
-        let user_turns = [UserTurnKind::PlanApproval, UserTurnKind::Question];
-        for variant in user_turns {
-            match variant {
-                UserTurnKind::PlanApproval | UserTurnKind::Question => {}
-            }
-        }
-        assert_wire(&contract, "user_turn_kind", &user_turns);
-        checked.insert("user_turn_kind");
-
-        let sections = [
-            RightPanelSection::Overview,
-            RightPanelSection::Explorer,
-            RightPanelSection::Changes,
-            RightPanelSection::AgentSessions,
-            RightPanelSection::Sessions,
-            RightPanelSection::Memory,
-        ];
-        for variant in sections {
-            match variant {
-                RightPanelSection::Overview
-                | RightPanelSection::Explorer
-                | RightPanelSection::Changes
-                | RightPanelSection::AgentSessions
-                | RightPanelSection::Sessions
-                | RightPanelSection::Memory => {}
-            }
-        }
-        assert_wire(&contract, "right_panel_section", &sections);
-        checked.insert("right_panel_section");
-
-        use crate::agent_state::escalation::MarkKind;
-        use crate::agent_state::sessions::Group;
-        let session_groups = crate::agent_state::sessions::GROUPS;
-        for group in session_groups {
-            match group {
-                Group::NeedsYou | Group::Working | Group::Done | Group::Idle | Group::Resolved => {}
-            }
-        }
-        assert_wire(&contract, "session_group", &session_groups);
-        checked.insert("session_group");
-        let marks = [MarkKind::Raised, MarkKind::Working];
-        for mark in marks {
-            match mark {
-                MarkKind::Raised | MarkKind::Working => {}
-            }
-        }
-        assert_wire(&contract, "descendant_mark", &marks);
-        checked.insert("descendant_mark");
-
-        {
-            use crate::settings_copy::{CopyState, FollowUp, Item, Outcome, RowFailure};
-            for variant in Item::ALL {
-                match variant {
-                    Item::Appearance
-                    | Item::Mission
-                    | Item::Models
-                    | Item::HideAi
-                    | Item::SleepAfter
-                    | Item::IssueLink
-                    | Item::Labs
-                    | Item::Skills
-                    | Item::Agents
-                    | Item::Profiles => {}
-                }
-            }
-            assert_wire(&contract, "settings_copy_item", &Item::ALL);
-            checked.insert("settings_copy_item");
-            let states = [
-                CopyState::Asking,
-                CopyState::Offered,
-                CopyState::Failed,
-                CopyState::Applying,
-                CopyState::Applied,
-            ];
-            for variant in states {
-                match variant {
-                    CopyState::Asking
-                    | CopyState::Offered
-                    | CopyState::Failed
-                    | CopyState::Applying
-                    | CopyState::Applied => {}
-                }
-            }
-            assert_wire(&contract, "settings_copy_state", &states);
-            checked.insert("settings_copy_state");
-            let outcomes = [Outcome::Copied, Outcome::Failed];
-            for variant in outcomes {
-                match variant {
-                    Outcome::Copied | Outcome::Failed => {}
-                }
-            }
-            assert_wire(&contract, "settings_copy_outcome", &outcomes);
-            checked.insert("settings_copy_outcome");
-            let failures = [RowFailure::ConnectionEnded, RowFailure::Failed];
-            for variant in failures {
-                match variant {
-                    RowFailure::ConnectionEnded | RowFailure::Failed => {}
-                }
-            }
-            assert_wire(&contract, "settings_copy_row_failure", &failures);
-            checked.insert("settings_copy_row_failure");
-            let follow_ups = [
-                FollowUp::AgentSignIn {
-                    agent: String::new(),
-                },
-                FollowUp::ProfileVariable {
-                    agent: String::new(),
-                    profile: String::new(),
-                    variable: String::new(),
-                },
-                FollowUp::CodeHostSignIn {
-                    host: String::new(),
-                    command: String::new(),
-                },
-                FollowUp::McpKey {
-                    server: String::new(),
-                    key: String::new(),
-                },
-            ];
-            let kinds: Vec<serde_json::Value> = follow_ups
-                .iter()
-                .map(|variant| {
-                    match variant {
-                        FollowUp::AgentSignIn { .. }
-                        | FollowUp::ProfileVariable { .. }
-                        | FollowUp::CodeHostSignIn { .. }
-                        | FollowUp::McpKey { .. } => {}
-                    }
-                    serde_json::to_value(variant).unwrap()["kind"].clone()
-                })
-                .collect();
-            assert_eq!(
-                contract["settings_copy_follow_up"],
-                serde_json::Value::from(kinds)
-            );
-            checked.insert("settings_copy_follow_up");
-        }
-
-        let onboarding = [AgentOnboarding::Pending, AgentOnboarding::Done];
-        for variant in onboarding {
-            match variant {
-                AgentOnboarding::Pending | AgentOnboarding::Done => {}
-            }
-        }
-        assert_wire(&contract, "agent_onboarding", &onboarding);
-        checked.insert("agent_onboarding");
-
-        let logo_modes = [AgentLogoMode::Shown, AgentLogoMode::Hidden];
-        for variant in logo_modes {
-            match variant {
-                AgentLogoMode::Shown | AgentLogoMode::Hidden => {}
-            }
-        }
-        assert_wire(&contract, "agent_logo_mode", &logo_modes);
-        checked.insert("agent_logo_mode");
-
-        let turn_row_modes = [
-            PaneTurnRowMode::OneLine,
-            PaneTurnRowMode::TwoLines,
-            PaneTurnRowMode::Off,
-        ];
-        for variant in turn_row_modes {
-            match variant {
-                PaneTurnRowMode::OneLine | PaneTurnRowMode::TwoLines | PaneTurnRowMode::Off => {}
-            }
-        }
-        assert_wire(&contract, "pane_turn_row_mode", &turn_row_modes);
-        checked.insert("pane_turn_row_mode");
-
-        let color_themes = [ColorTheme::Hide, ColorTheme::Neutral];
-        for variant in color_themes {
-            match variant {
-                ColorTheme::Hide | ColorTheme::Neutral => {}
-            }
-        }
-        assert_wire(&contract, "color_theme", &color_themes);
-        checked.insert("color_theme");
-
-        let link_opens = [LinkOpen::Hide, LinkOpen::Browser];
-        for variant in link_opens {
-            match variant {
-                LinkOpen::Hide | LinkOpen::Browser => {}
-            }
-        }
-        assert_wire(&contract, "link_open", &link_opens);
-        checked.insert("link_open");
-
-        let freshness = [
-            crate::observed::Freshness::Fresh,
-            crate::observed::Freshness::Stale,
-            crate::observed::Freshness::Failed,
-        ];
-        for variant in freshness {
-            match variant {
-                crate::observed::Freshness::Fresh
-                | crate::observed::Freshness::Stale
-                | crate::observed::Freshness::Failed => {}
-            }
-        }
-        assert_wire(&contract, "observed_freshness", &freshness);
-        checked.insert("observed_freshness");
-
-        use hide_node_link::device::SignInWait;
-        let problems = [
-            DeviceProblem::SignInNeeded,
-            DeviceProblem::SignInRefused,
-            DeviceProblem::HostKeyChanged,
-            DeviceProblem::CannotConnect,
-            DeviceProblem::SshMissing,
-            DeviceProblem::OpenSshOld,
-            DeviceProblem::Unsupported,
-            DeviceProblem::HideUpdated,
-            DeviceProblem::WindowsNotStarted,
-        ];
-        for variant in problems {
-            match variant {
-                DeviceProblem::SignInNeeded
-                | DeviceProblem::SignInRefused
-                | DeviceProblem::HostKeyChanged
-                | DeviceProblem::CannotConnect
-                | DeviceProblem::SshMissing
-                | DeviceProblem::OpenSshOld
-                | DeviceProblem::Unsupported
-                | DeviceProblem::HideUpdated
-                | DeviceProblem::WindowsNotStarted => {}
-            }
-        }
-        assert_wire(
-            &contract,
-            "device_problem",
-            &problems.map(DeviceProblem::code),
-        );
-        checked.insert("device_problem");
-
-        let text = String::new;
-        let waits = [
-            SignInWait::Secret {
-                prompt: text(),
-                key_file: None,
-            },
-            SignInWait::HostKey {
-                host: text(),
-                fingerprint: text(),
-            },
-            SignInWait::Confirm { prompt: text() },
-            SignInWait::Touch { prompt: text() },
-            SignInWait::Browser { url: text() },
-        ];
-        for variant in &waits {
-            match variant {
-                SignInWait::Secret { .. }
-                | SignInWait::HostKey { .. }
-                | SignInWait::Confirm { .. }
-                | SignInWait::Touch { .. }
-                | SignInWait::Browser { .. } => {}
-            }
-        }
-        assert_wire(
-            &contract,
-            "device_sign_in_kind",
-            &waits.each_ref().map(SignInWait::kind),
-        );
-        checked.insert("device_sign_in_kind");
 
         // The kinds with a declared route, which every shipped page was
         // built with; a kind a definition file adds is its file's id and
@@ -11485,280 +11574,6 @@ mod wire_enum_tests {
             &[DeskJobLocationKind::Checkout, DeskJobLocationKind::Worktree],
         );
         checked.insert("desk_job_location");
-
-        use crate::automations::{MissedReason, PauseReason, RunState, Trigger, Weekday};
-        let triggers = [Trigger::Scheduled, Trigger::Manual, Trigger::Missed];
-        for variant in triggers {
-            match variant {
-                Trigger::Scheduled | Trigger::Manual | Trigger::Missed => {}
-            }
-        }
-        assert_wire(&contract, "automation_trigger", &triggers);
-        checked.insert("automation_trigger");
-
-        let states = [
-            RunState::Starting,
-            RunState::Running,
-            RunState::Succeeded,
-            RunState::Failed,
-            RunState::Stopped,
-        ];
-        for variant in states {
-            match variant {
-                RunState::Starting
-                | RunState::Running
-                | RunState::Succeeded
-                | RunState::Failed
-                | RunState::Stopped => {}
-            }
-        }
-        assert_wire(&contract, "automation_run_state", &states);
-        checked.insert("automation_run_state");
-
-        let pauses = [
-            PauseReason::Operator,
-            PauseReason::LoginExpired,
-            PauseReason::FolderMissing,
-            PauseReason::AgentMissing,
-            PauseReason::FolderDetached,
-            PauseReason::MachineChanged,
-            PauseReason::FolderInRepository,
-            PauseReason::BotDeleted,
-            PauseReason::ThreadDeleted,
-            PauseReason::Unchecked,
-        ];
-        for variant in pauses {
-            match variant {
-                PauseReason::Operator
-                | PauseReason::LoginExpired
-                | PauseReason::FolderMissing
-                | PauseReason::AgentMissing
-                | PauseReason::FolderDetached
-                | PauseReason::MachineChanged
-                | PauseReason::FolderInRepository
-                | PauseReason::BotDeleted
-                | PauseReason::ThreadDeleted
-                | PauseReason::Unchecked => {}
-            }
-        }
-        assert_wire(&contract, "automation_pause_reason", &pauses);
-        checked.insert("automation_pause_reason");
-
-        use crate::automations::{Notify, Outcome};
-        let notifies = [Notify::Found, Notify::Collect, Notify::Call];
-        for variant in notifies {
-            match variant {
-                Notify::Found | Notify::Collect | Notify::Call => {}
-            }
-        }
-        assert_wire(&contract, "automation_notify", &notifies);
-        checked.insert("automation_notify");
-
-        let outcomes = [
-            Outcome::Found,
-            Outcome::Nothing,
-            Outcome::Unchecked,
-            Outcome::Done,
-        ];
-        for variant in outcomes {
-            match variant {
-                Outcome::Found | Outcome::Nothing | Outcome::Unchecked | Outcome::Done => {}
-            }
-        }
-        assert_wire(&contract, "automation_outcome", &outcomes);
-        checked.insert("automation_outcome");
-
-        let missed = [MissedReason::CoreOff, MissedReason::Asleep];
-        for variant in missed {
-            match variant {
-                MissedReason::CoreOff | MissedReason::Asleep => {}
-            }
-        }
-        assert_wire(&contract, "automation_missed_reason", &missed);
-        checked.insert("automation_missed_reason");
-
-        let days = [
-            Weekday::Sun,
-            Weekday::Mon,
-            Weekday::Tue,
-            Weekday::Wed,
-            Weekday::Thu,
-            Weekday::Fri,
-            Weekday::Sat,
-        ];
-        for variant in days {
-            match variant {
-                Weekday::Sun
-                | Weekday::Mon
-                | Weekday::Tue
-                | Weekday::Wed
-                | Weekday::Thu
-                | Weekday::Fri
-                | Weekday::Sat => {}
-            }
-        }
-        assert_wire(&contract, "automation_weekday", &days);
-        checked.insert("automation_weekday");
-
-        {
-            use crate::peer_machines::{
-                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerTakes,
-            };
-            let opens = [
-                PeerOpens::Confirming,
-                PeerOpens::Active,
-                PeerOpens::Paused,
-                PeerOpens::PausedThere,
-                PeerOpens::Removing,
-                PeerOpens::Unpaired,
-            ];
-            for variant in opens {
-                match variant {
-                    PeerOpens::Confirming
-                    | PeerOpens::Active
-                    | PeerOpens::Paused
-                    | PeerOpens::PausedThere
-                    | PeerOpens::Removing
-                    | PeerOpens::Unpaired => {}
-                }
-            }
-            assert_wire(&contract, "peer_opens", &opens);
-            checked.insert("peer_opens");
-
-            let opened_by = [PeerOpenedBy::Active, PeerOpenedBy::Paused];
-            for variant in opened_by {
-                match variant {
-                    PeerOpenedBy::Active | PeerOpenedBy::Paused => {}
-                }
-            }
-            assert_wire(&contract, "peer_opened_by", &opened_by);
-            checked.insert("peer_opened_by");
-
-            let paths = [
-                PeerPath::Direct,
-                PeerPath::Tailscale,
-                PeerPath::Relay,
-                PeerPath::Local,
-                PeerPath::Ssh,
-            ];
-            for variant in paths {
-                match variant {
-                    PeerPath::Direct
-                    | PeerPath::Tailscale
-                    | PeerPath::Relay
-                    | PeerPath::Local
-                    | PeerPath::Ssh => {}
-                }
-            }
-            assert_wire(&contract, "peer_path", &paths);
-            checked.insert("peer_path");
-
-            let blocked = [
-                PeerSshBlocked::SignIn,
-                PeerSshBlocked::CheckHostKey,
-                PeerSshBlocked::ReopenHide,
-                PeerSshBlocked::UpdateThere,
-                PeerSshBlocked::Retry,
-                PeerSshBlocked::NotSaved,
-            ];
-            for variant in blocked {
-                match variant {
-                    PeerSshBlocked::SignIn
-                    | PeerSshBlocked::CheckHostKey
-                    | PeerSshBlocked::ReopenHide
-                    | PeerSshBlocked::UpdateThere
-                    | PeerSshBlocked::Retry
-                    | PeerSshBlocked::NotSaved => {}
-                }
-            }
-            assert_wire(&contract, "peer_ssh_blocked", &blocked);
-            checked.insert("peer_ssh_blocked");
-
-            let reasons = [PeerReason::RelayUnreachable, PeerReason::RelayMonthlyLimit];
-            for variant in reasons {
-                match variant {
-                    PeerReason::RelayUnreachable | PeerReason::RelayMonthlyLimit => {}
-                }
-            }
-            assert_wire(&contract, "peer_reason", &reasons);
-            checked.insert("peer_reason");
-
-            let takes = [PeerTakes::Auto, PeerTakes::Manual, PeerTakes::Source];
-            for variant in takes {
-                match variant {
-                    PeerTakes::Auto | PeerTakes::Manual | PeerTakes::Source => {}
-                }
-            }
-            assert_wire(&contract, "peer_takes", &takes);
-            checked.insert("peer_takes");
-        }
-
-        {
-            // Generated for the screen; named by the CLI contract.
-            use hide_kit::store::{CellState, ItemKind, StoreRefusalCause};
-            let kinds = [ItemKind::Skill, ItemKind::Mcp];
-            for variant in kinds {
-                match variant {
-                    ItemKind::Skill | ItemKind::Mcp => {}
-                }
-            }
-            assert_wire(&contract, "store_item_kind", &kinds);
-            checked.insert("store_item_kind");
-
-            let cells = [
-                CellState::On,
-                CellState::Off,
-                CellState::Waiting,
-                CellState::HandWritten,
-                CellState::Failed,
-                CellState::Unsupported,
-                CellState::AgentOff,
-            ];
-            for variant in cells {
-                match variant {
-                    CellState::On
-                    | CellState::Off
-                    | CellState::Waiting
-                    | CellState::HandWritten
-                    | CellState::Failed
-                    | CellState::Unsupported
-                    | CellState::AgentOff => {}
-                }
-            }
-            assert_wire(&contract, "store_cell_state", &cells);
-            checked.insert("store_cell_state");
-
-            let causes = [
-                StoreRefusalCause::NotFound,
-                StoreRefusalCause::NoSkills,
-                StoreRefusalCause::NoAccess,
-                StoreRefusalCause::Unreachable,
-                StoreRefusalCause::NoGit,
-                StoreRefusalCause::TooLarge,
-                StoreRefusalCause::NameTaken,
-                StoreRefusalCause::Differs,
-                StoreRefusalCause::TooMany,
-                StoreRefusalCause::Unsupported,
-                StoreRefusalCause::Failed,
-            ];
-            for variant in causes {
-                match variant {
-                    StoreRefusalCause::NotFound
-                    | StoreRefusalCause::NoSkills
-                    | StoreRefusalCause::NoAccess
-                    | StoreRefusalCause::Unreachable
-                    | StoreRefusalCause::NoGit
-                    | StoreRefusalCause::TooLarge
-                    | StoreRefusalCause::NameTaken
-                    | StoreRefusalCause::Differs
-                    | StoreRefusalCause::TooMany
-                    | StoreRefusalCause::Unsupported
-                    | StoreRefusalCause::Failed => {}
-                }
-            }
-            assert_wire(&contract, "store_refusal_cause", &causes);
-            checked.insert("store_refusal_cause");
-        }
 
         let unchecked = contract
             .keys()

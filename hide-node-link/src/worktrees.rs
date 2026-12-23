@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// The header reads only the five newest ancestors of its exact HEAD.
 pub const CHECKOUT_COMMIT_LIMIT: usize = 5;
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CheckoutCommit {
     pub sha: String,
     pub subject: String,
@@ -16,7 +16,7 @@ pub struct CheckoutCommit {
 
 /// The front checkout's small, whole-repository header read. Unlike the
 /// catalog this includes ordinary file edits even while Changes is closed.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CheckoutGit {
     #[serde(default)]
     pub recent_commits: Vec<CheckoutCommit>,

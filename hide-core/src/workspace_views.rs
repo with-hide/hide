@@ -34,6 +34,8 @@
 //! save. A file this build cannot read, of another version or one whose
 //! migration fails, is moved aside, never overwritten, and the defaults load.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -77,7 +79,9 @@ pub const MAX_WIDTH: u32 = 8192;
 /// mission-screen D-02), so a lane saved on the retired `mission` tool reads
 /// as no tool column.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "LaneTool"))]
 pub enum Tool {
     /// The Project's status: its counts and what waits on the operator.
     Project,

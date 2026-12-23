@@ -2,6 +2,8 @@
 //! canonical main-worktree root. An absent field inherits the old choice;
 //! an explicit Auto shadows it. No path resolution or I/O belongs here.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -19,6 +21,7 @@ pub(crate) const LIMIT: usize = 256;
 pub(crate) const NAME_LENGTH: usize = 64;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RepositoryConnection {
     Auto,
@@ -26,6 +29,7 @@ pub enum RepositoryConnection {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum IssueSourceChoice {
     Auto,
@@ -44,6 +48,7 @@ impl IssueSourceChoice {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum NewWorkLocation {
     Checkout,
@@ -51,6 +56,7 @@ pub enum NewWorkLocation {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BaseBranchChoice {
     Auto,
@@ -58,6 +64,7 @@ pub enum BaseBranchChoice {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ProjectSettings {
     pub version: u32,
     pub device_id: String,
@@ -103,13 +110,16 @@ pub struct ProjectSettings {
 pub use hide_agent_hooks::guardrails::Rules;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectLinkScope"))]
 pub struct LinkScope {
     pub branch: Option<String>,
     pub reference: crate::issues::IssueReference,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "ProjectSettingsPatch"))]
 pub struct Patch {
     /// The display name; an empty one (after trimming) gives the project its
     /// folder's name back.
@@ -375,6 +385,7 @@ fn tell_apart(projects: &mut [crate::model::WorkspaceSnapshot], given: &[bool]) 
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectSettingsWrite"))]
 pub struct WriteStatus {
     pub device_id: String,
     pub root: String,
@@ -385,7 +396,9 @@ pub struct WriteStatus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "ProjectSettingsWriteState"))]
 pub enum WriteState {
     Pending,
     Saved,

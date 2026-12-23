@@ -9,6 +9,7 @@
 //! or after it has worked for as long as a letter waits, never over a draft,
 //! a menu or a question of its own (`delivery::doorbell::judge`).
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use std::sync::Arc;
 
@@ -29,11 +30,12 @@ use crate::model::DetailItem;
 /// only for that one, so a mission's history never rides every frame. The
 /// list is the core's own, shared: publishing it copies a pointer, and it
 /// is encoded off the lock with the rest of the frame.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MissionEventsSnapshot {
     pub mission: Option<String>,
     #[serde(serialize_with = "shared_events")]
-    #[schemars(with = "Vec<MissionEvent>")]
+    #[cfg_attr(test, schemars(with = "Vec<MissionEvent>"))]
     pub events: Arc<Vec<Arc<MissionEvent>>>,
     /// Events dropped past the limit before the first of these (B21).
     pub dropped: u64,

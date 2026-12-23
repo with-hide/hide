@@ -1642,7 +1642,7 @@ fn studio_connecting(runtime: &mut Runtime) {
         session: None,
         files: RemoteFileListSnapshot::idle(),
         catalog: crate::model::DeviceCatalogSnapshot {
-            state: "ready".to_owned(),
+            state: crate::model::DeviceCatalogState::Ready,
             ..Default::default()
         },
         unreachable_since_unix_ms: None,
@@ -1756,14 +1756,15 @@ fn a_device_workspaces_displays_wait_for_its_helper_after_a_restart() {
         assert!(runtime.snapshot.editor.tabs.is_empty());
 
         helper_ready(&mut runtime, &f.device);
-        runtime.snapshot.status.remote[0].catalog.state = "resolving".to_owned();
+        runtime.snapshot.status.remote[0].catalog.state =
+            crate::model::DeviceCatalogState::Resolving;
         assert!(
             !runtime.restore_front_when_ready(),
             "the device's checkouts are not in their Projects yet"
         );
         let listing = Some("Waiting for studio to list its projects".to_owned());
         assert_eq!(view_displays(&mut runtime)[1].2, listing);
-        runtime.snapshot.status.remote[0].catalog.state = "ready".to_owned();
+        runtime.snapshot.status.remote[0].catalog.state = crate::model::DeviceCatalogState::Ready;
         f.device.hold();
         assert!(runtime.restore_front_when_ready());
         assert_eq!(

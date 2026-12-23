@@ -1,13 +1,12 @@
 # Snapshot types
 
 `snapshot-types.schema.json` is the JSON Schema of the parts of the shell snapshot whose screen types are generated, as serde writes them: a field that is always written is required, `null` included, and one that can be left out is optional and never `null`.
-`hide_core::schema` is the writer, and its `snapshot_parts` lists the parts.
+`hide-core/src/schema/snapshot.rs` is the writer, and its `snapshot_parts` lists the parts.
 `web/scripts/gen-types.mjs` writes `web/src/generated/snapshot.ts` from it, and `web/src/snapshot.ts` exports those names beside the parts still typed by hand.
 Never edit either file; after a change to a Rust type they reach, write both again, and commit them with it:
 
 ```sh
-bash scripts/verify-cargo.sh build -p hide-core --example export_snapshot_types
-target/debug/examples/export_snapshot_types > contracts/snapshot-types.schema.json
+bash scripts/verify-cargo.sh nextest -p hide-core --lib --run-ignored only write_the_snapshot_types
 pnpm --dir web gen:types
 ```
 
@@ -16,30 +15,29 @@ A merge conflict in either file is settled by writing both again, never by hand.
 
 To move a part:
 
-1. Derive `JsonSchema` on the Rust types the part serializes, with `#[schemars(rename = "...")]` where the name the screen imports is another; two types of one name are refused.
-   A derive describes a derived `Serialize` only: a type that writes itself (`impl Serialize`) or a field with `serialize_with` needs its schema by hand, its own `JsonSchema` or `#[schemars(with = "...")]`.
+1. Derive `JsonSchema` on the Rust types the part serializes, with `schemars(rename = "...")` where the name the screen imports is another; two types of one name are refused.
+   In hide-core write both under `cfg_attr(test, ...)`: only tests read them, and in every build they took a tenth of the crate's check.
+   A type an answer of the `hide` command describes (`answer_schema`) and one of another crate, which `cfg(test)` does not reach, derive it plainly.
+   A derive describes a derived `Serialize` only: a type that writes itself (`impl Serialize`) or a field with `serialize_with` needs its schema by hand, its own `JsonSchema` or `schemars(with = "...")`.
    An `Option` that can be left out uses `skip_serializing_if = "Option::is_none"` and no other rule, since the contract says it is never `null`.
    A field whose words the core decides is an enum, so the contract names them; a `String` is one the core passes on as it read it, from a store, a program or the screen, and the screen reads it as any text.
-2. Name the part's outermost types in `snapshot_parts`, give a filled value of each in the part's file under `hide-core/src/schema/written_parts/`, and write both files again.
+2. Name the part's outermost types in `snapshot_parts`, give a filled value of each in the part's file under `hide-core/src/schema/snapshot/written_parts/`, and write both files again.
    `every_value_is_what_the_contract_describes` in each file holds the contract to those values: a field that is written and not described, or described and not written, fails.
    `a_value_of_these_files_holds_every_type_of_the_contract` fails for a type no value holds.
    Every file has that test of its own, since CI repeats every test of the crate for a changed test file without one (`scripts/ci-repeat.py`, `rust_plan`).
 3. Replace the hand types in `web/src/snapshot.ts` with an export of the generated names, and read every field the two disagree on: the generated one is what is written.
    What the shell sends (an event's payload) is no part of the snapshot: its type stands beside the code that sends it, in `web/src/actions.ts`.
-4. Take the part's enums out of `snapshot-wire-enums.json` and `wire_enum_tests`, but for one `hide-cli.json` names; a web test that walks an enum's words reads them with `wireWords` (`web/test/wireWords.ts`).
+4. Take the part's enums out of `snapshot-wire-enums.json` and `wire_enum_tests`; a web test that walks an enum's words reads them with `wireWords` (`web/test/wireWords.ts`).
 
 # Snapshot wire enums
 
-`snapshot-wire-enums.json` lists, for each string enum of the snapshot parts not generated yet (Snapshot types, above), and three of the store's that `hide-cli.json` names, the exact values the core emits.
+`snapshot-wire-enums.json` lists, for each string enum of the one snapshot part not generated yet, Hide Bot's (Snapshot types, above), the exact values the core emits.
 The core is the writer of those strings.
 `hide-core/src/model.rs`'s `wire_enum_tests` pins the writing side: it fails to compile until a new variant is matched there, and then fails the test until that variant is added to this file.
 
 Nothing in this repository checks an incoming wire value against this file from the reading side.
 The web shell (`web/src/snapshot.ts`) types these fields with TypeScript, which is a compile-time check only and does not reject an unrecognized value at runtime; a field the core stops emitting, or emits a new value for, is not caught by a test today.
 
-`workspace_view.tool` (`project`, `memory`, `changes`, or null while there is no tool column) is not listed here; the file tree is the boolean `workspace_view.explorer`, no tool.
-Neither is the View area layout inside `workspace_view`: a split's `axis` (`row`, `column`), a display's `kind` (`file`, `diff`, `browser`, `pull_request`, `external`), and a display's `state` (`open`, `opening`, `waiting`, `unavailable`).
-Neither is `ui_state.theme` (`system`, `light`, `dark`); the web shell reads a value it does not know as Dark rather than failing.
 A new enum of a part still typed by hand is listed here, with its Rust-side pin, in the change that adds it.
 
 # Agent adapters

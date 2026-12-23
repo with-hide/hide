@@ -2246,7 +2246,8 @@ fn parse_issue_detail(output: &str) -> Result<crate::tasks::TaskDetail, String> 
 }
 
 /// What a search found.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SearchKind {
     Pr,

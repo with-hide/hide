@@ -5,6 +5,7 @@
 
 use std::fmt;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The prefixes a host-key refusal starts with, so a caller can tell a
@@ -291,7 +292,7 @@ impl CapabilityReport {
 /// one. `contract` names that scope; a build whose scope differs asks again,
 /// and so does a device that answers with another identity than the one the
 /// consent was first used on.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct HostConsent {
     pub contract: u32,
     pub helper_root: String,
@@ -311,7 +312,7 @@ pub struct HostConsent {
 /// the machine that answered there (PRD system-ssh-device-link D-09). The
 /// host key is OpenSSH's to check against `known_hosts`, so a consent is no
 /// longer bound to it.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct HostIdentity {
     pub user: String,
     pub hostname: String,
@@ -415,7 +416,7 @@ pub enum Wake {
 /// What a connection attempt waits on, as the device's row shows it (PRD
 /// system-ssh-device-link B4-B12). The words are ssh's own; a secret
 /// the operator types is never part of it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SignInWait {
     /// ssh asks for something to type that is shown masked: a password, a
@@ -529,7 +530,7 @@ pub trait SignIn: Send + Sync {
 /// (`DeviceSnapshot.sign_in`) and a node window's strip (`core_link`) read
 /// the same shape (PRD
 /// system-ssh-device-link B6-B12, B33).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ShownSignIn {
     /// The number an answer names, so an answer typed for a question ssh no
     /// longer asks never answers the next one (B7).
@@ -1201,7 +1202,8 @@ impl SshAddress {
 }
 
 /// Why an alias has no address; the dialog shows a short line per code.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum SshHostProblem {
     /// The `ssh` program was not found.
     SshMissing,

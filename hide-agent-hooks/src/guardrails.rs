@@ -28,6 +28,7 @@
 //!   hook the runtime kills at its own timeout is that runtime's default and
 //!   leaves no line, since the process is gone.
 
+use schemars::JsonSchema;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -81,7 +82,8 @@ fn default_paths() -> Vec<String> {
 /// added is kept in [`Rules::unknown`], so a record that build wrote loses
 /// nothing when this one saves it again; the policy file's own version keeps
 /// such a field from ever being judged by a guess.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "Guardrails")]
 pub struct Rules {
     /// 작업 폴더 지키기: the original checkout keeps its branch, and an agent
     /// writes only in its own checkout of the repository (D-14).

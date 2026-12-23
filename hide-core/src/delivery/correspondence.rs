@@ -10,6 +10,8 @@
 //! fold it into a line per agent, at most [`CARD_PEERS`] of those and
 //! [`CARD_LETTERS`] lines in time order, whatever the ledger holds.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
@@ -29,6 +31,7 @@ const LINE_CHARS: usize = 80;
 
 /// Which way a line on the card went, seen from the row's pane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LetterDirection {
     Sent,
@@ -42,6 +45,7 @@ pub enum LetterDirection {
 /// and a request the pane received, which asks it something. A request the
 /// pane sent that was answered, and a started agent, carry none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LetterMark {
     WaitingAnswer,
@@ -55,6 +59,7 @@ pub enum LetterMark {
 
 /// One line of the card's letter list.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "LetterLine"))]
 pub struct LetterLineSnapshot {
     pub direction: LetterDirection,
     /// The other side: the agent the letter went to or came from, the
@@ -86,6 +91,7 @@ pub struct LetterLineSnapshot {
 /// last said that matters, a block before a report and a report before an
 /// interim one, else what the pane last sent it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PeerLine"))]
 pub struct PeerLineSnapshot {
     pub peer: RequestSender,
     #[serde(skip)]
@@ -115,6 +121,7 @@ fn is_zero(count: &u32) -> bool {
 /// The pane's letters since the shown request: how many, a line per agent,
 /// and the newest lines in time order for the whole list.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "LettersSince"))]
 pub struct LettersSinceSnapshot {
     /// Letters and started agents, interim reports left out.
     pub total: u32,

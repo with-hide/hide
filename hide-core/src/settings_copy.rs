@@ -26,6 +26,8 @@
 //! machine in memory, while that machine is connected, and forgets it with
 //! the connection.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::BTreeSet;
 
 use hide_kit::store::{ItemKind, Source, StoreRefusalCause};
@@ -37,7 +39,9 @@ use crate::model::{ColorTheme, ThemePreference};
 /// One part of the settings a copy carries, as a row of its preview names
 /// it, in the order the preview lists them.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "SettingsCopyItem"))]
 pub enum Item {
     Appearance,
     Mission,
@@ -87,6 +91,7 @@ impl Item {
 /// an item a later build adds, or a value a later build adds inside one,
 /// is one an earlier reader leaves out, and the other items still read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedSettings"))]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<Appearance>,
@@ -115,6 +120,7 @@ pub struct Settings {
 /// The interface language is not here: another computer's screen follows
 /// the window's.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedAppearance"))]
 pub struct Appearance {
     pub color_theme: ColorTheme,
     pub theme: ThemePreference,
@@ -127,6 +133,7 @@ pub struct Appearance {
 
 /// Settings › Mission: what a new mission starts from.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedMissionSettings"))]
 pub struct Mission {
     pub concurrency: u8,
     pub default_scope: MissionScope,
@@ -136,6 +143,7 @@ pub struct Mission {
 
 /// One row of Settings › Models by purpose, its profile by name.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedModel"))]
 pub struct Model {
     pub agent: String,
     /// The profile's name; `None` for the agent's built-in default.
@@ -152,6 +160,7 @@ pub struct Model {
 /// Settings › Hide AI: whether it is used, the item that answers and the
 /// items asked when it cannot, each run on the machine itself.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedHideAi"))]
 pub struct HideAi {
     pub enabled: bool,
     /// `None` until an item was chosen.
@@ -164,6 +173,7 @@ pub struct HideAi {
 /// An agent, by Hide AI's id for it, one of its profiles by name, and the
 /// model it is asked for there; empty is the agent's own default model.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedAiItem"))]
 pub struct AiItem {
     pub agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,18 +183,21 @@ pub struct AiItem {
 
 /// Settings › Agents › Sleep after: hours, or `None` for Off.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedSleepAfter"))]
 pub struct SleepAfter {
     pub hours: Option<u32>,
 }
 
 /// Settings › Agents › Starting work: link the issue in pull requests.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedIssueLink"))]
 pub struct IssueLink {
     pub closes_instruction: bool,
 }
 
 /// Settings › Bots (once Labs; the wire keeps the `labs` id).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedLabs"))]
 pub struct Labs {
     pub desk: bool,
 }
@@ -193,6 +206,7 @@ pub struct Labs {
 /// report lists it, with no file and no key value. A repository's address
 /// is as it may cross (`Source::carried`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedStoreItem"))]
 pub struct StoreItem {
     pub kind: ItemKind,
     pub name: String,
@@ -207,6 +221,7 @@ pub struct StoreItem {
 
 /// One agent the machine's kit lists, and whether it is on there.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedAgentOn"))]
 pub struct AgentOn {
     pub agent: String,
     pub on: bool,
@@ -215,6 +230,7 @@ pub struct AgentOn {
 /// One agent profile: its name, its program and the names of its
 /// variables, never a value.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CopiedProfile"))]
 pub struct Profile {
     pub agent: String,
     pub name: String,
@@ -409,10 +425,11 @@ impl Settings {
     }
 }
 
-/// Where a copy onto this machine stands (`contracts/snapshot-wire-enums.json`:
-/// `settings_copy_state`).
+/// Where a copy onto this machine stands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "SettingsCopyState"))]
 pub enum CopyState {
     /// This machine asked the other for its settings.
     Asking,
@@ -427,10 +444,11 @@ pub enum CopyState {
     Applied,
 }
 
-/// How one chosen item ended (`contracts/snapshot-wire-enums.json`:
-/// `settings_copy_outcome`).
+/// How one chosen item ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "SettingsCopyOutcome"))]
 pub enum Outcome {
     Copied,
     /// Its owner refused it, or it could not be written; why is in the log,
@@ -441,6 +459,7 @@ pub enum Outcome {
 /// One row of a copy's preview: an item the other machine has, whether
 /// this machine has it the same already, and, once chosen, how it ended.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SettingsCopyRow"))]
 pub struct CopyRow {
     pub item: Item,
     pub same: bool,
@@ -461,16 +480,18 @@ pub struct CopyRow {
 
 /// One item of a store copy that did not arrive, and the store's reason.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SettingsNotCopied"))]
 pub struct NotCopied {
     pub kind: ItemKind,
     pub name: String,
     pub cause: StoreRefusalCause,
 }
 
-/// Why a row failed whole (`contracts/snapshot-wire-enums.json`:
-/// `settings_copy_row_failure`).
+/// Why a row failed whole.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "SettingsCopyRowFailure"))]
 pub enum RowFailure {
     /// The connection to the other machine ended, or it did not hand what
     /// was asked in time.
@@ -482,7 +503,9 @@ pub enum RowFailure {
 /// What is left to do on this machine after a copy, each read from what
 /// this machine already knows; a fact it does not read lists nothing.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "SettingsCopyFollowUp"))]
 pub enum FollowUp {
     /// An agent the copy turned on reads as signed out here, and its
     /// definition says how it signs in (`[sign_in]`, the adapters contract).
@@ -504,6 +527,7 @@ pub enum FollowUp {
 /// One machine's copy onto this one (`status.settings_copy`, by that
 /// machine's key).
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SettingsCopy {
     pub state: CopyState,
     /// The other machine's settings, as it handed them; the rows' words.

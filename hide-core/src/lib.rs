@@ -148,8 +148,9 @@ pub use model::{
     rest_patch_step,
 };
 pub use model::{
-    CoreOptions, DeviceProblem, DeviceRegistration, HerdrImportSnapshot, InterfaceLanguage,
-    LinkOrigin, SCHEMA_VERSION, Snapshot, SnapshotDeltaPayload,
+    CoreOptions, DeviceHostState, DeviceProblem, DeviceRegistration, HerdrImportSnapshot,
+    InterfaceLanguage, LinkOrigin, SCHEMA_VERSION, SaveImportKind, SaveImportStage, Snapshot,
+    SnapshotDeltaPayload,
 };
 pub use model::{
     DESK_ASK_OPTIONS_MAX, DESK_CONNECTION_IN_FLIGHT, DESK_THREAD_LIST_MAX, DESK_WAIT_MS,
