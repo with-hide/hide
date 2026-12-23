@@ -4412,9 +4412,6 @@ impl Runtime {
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
         let session = held.session.as_ref().map(|(_, id)| id.clone());
-        // Written with what the turn left, below: the index never lets the
-        // mark go before the reply is on disk.
-        self.desk_turn_over(thread, state, cut);
         let leaves_nothing = self.desk_given_back_ended(&turn, session.as_deref());
         if !leaves_nothing
             && !turn.own
@@ -4503,6 +4500,8 @@ impl Runtime {
                 }
             }
             let Some(body) = self.desk.threads.body_mut(thread) else {
+                self.desk_turn_over(thread, state, cut);
+                self.desk.threads.line_changed(thread);
                 return;
             };
             let id = if let Some(anchor) = turn.anchor {
@@ -4567,6 +4566,9 @@ impl Runtime {
             }
             self.desk_label_carded(thread, id, asked.is_some(), turn.started_at_ms);
             self.desk_given_back_reply(thread, turn.tag, id);
+            // Its mark goes in the save that holds what it left, never in an
+            // earlier one: an end of Hide between them would find neither.
+            self.desk_turn_over(thread, state, cut);
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its
             // turn's end (PRD bot-thread-analysis D-12).
@@ -4577,8 +4579,10 @@ impl Runtime {
             self.compose_desk_jobs();
         } else if leaves_nothing || !turn.read.results.is_empty() {
             // Even a silent Done must commit its receipts.
+            self.desk_turn_over(thread, state, cut);
             self.desk.threads.changed(thread);
         } else {
+            self.desk_turn_over(thread, state, cut);
             self.desk.threads.line_changed(thread);
         }
         // A guest's reply joins the thread it takes part in, and a turn of a
