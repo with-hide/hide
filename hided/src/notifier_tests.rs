@@ -587,6 +587,91 @@ fn a_line_rung_before_a_restart_never_rings_again() {
     );
 }
 
+/// A Hide that starts has lines no Hide before it rang: one that waited for
+/// a place as the last one ended, and one that began to wait since. Both ring
+/// once, whatever the first list holds, and never after another start; what
+/// else stands is seeded, and so is every line where no one could be told.
+#[test]
+fn a_start_rings_only_what_no_hide_before_it_could() {
+    let at = Instant::now();
+    let now = crate::mobile::now_ms();
+    let (waited, stood) = (now - 60_000, now - 90_000);
+    let old = now - 2 * VANISHED_TTL.as_millis() as u64;
+    let since_start = now + 60_000;
+    let first = |asked: bool| {
+        list(&[
+            agent("w1:p1", true, waited),
+            agent("w1:p2", true, stood),
+            agent("w1:p3", true, old),
+            agent("w1:p4", asked, since_start),
+        ])
+    };
+    let rang = |notices: &mut Notifier| {
+        let rings = notices.observe(&first(true), at, MS).rings;
+        assert!(rings.is_empty(), "after its moment");
+        let pass = notices.observe(&first(true), at + SETTLE, MS);
+        let mut rows: Vec<String> = pass
+            .rings
+            .into_iter()
+            .flat_map(|ring| ring.rows)
+            .map(|row| row.pane_id)
+            .collect();
+        rows.sort();
+        rows
+    };
+    for told in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path();
+        let mut before = Notifier::new(Rung::load(state));
+        before.observe(&list(&[agent("w1:p2", true, stood)]), at, MS);
+        before.reach(false, at);
+        before.observe(&first(false), at, MS);
+        if !told {
+            before.reset();
+        }
+        before.save().expect("a write owed").run();
+
+        let mut notices = Notifier::new(Rung::load(state));
+        assert_eq!(notices.told(), told);
+        let expected: &[&str] = if told { &["w1:p1", "w1:p4"] } else { &[] };
+        assert_eq!(rang(&mut notices), expected);
+        notices.save().expect("a write owed").run();
+        let mut again = Notifier::new(Rung::load(state));
+        assert_eq!(rang(&mut again), Vec::<String>::new(), "never twice");
+    }
+}
+
+/// The file says a line waits no longer before that line rings, so a Hide
+/// killed as it rings leaves nothing for the next one to ring again.
+#[test]
+fn a_line_that_waited_is_no_longer_said_to_wait_when_it_rings() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let at = Instant::now();
+    let waiting = list(&[agent("w1:p1", true, crate::mobile::now_ms())]);
+    let mut notices = Notifier::new(Rung::load(state));
+    notices.observe(&list(&[]), at, MS);
+    notices.reach(false, at);
+    notices.observe(&waiting, at, MS);
+    notices.save().expect("it waits").run();
+    notices.reach(true, at + SETTLE);
+    assert!(notices.observe(&waiting, at + SETTLE, MS).rings.is_empty());
+    notices.save().expect("it waits no longer").run();
+    assert_eq!(
+        notices.observe(&waiting, at + SETTLE * 2, MS).rings.len(),
+        1
+    );
+    drop(notices);
+
+    let mut killed = Notifier::new(Rung::load(state));
+    killed.observe(&waiting, at, MS);
+    assert_eq!(
+        killed.observe(&waiting, at + SETTLE, MS),
+        Pass::default(),
+        "rung before the kill"
+    );
+}
+
 /// The ledger is capped: past the cap the ask rung first that no line
 /// stands for is dropped first, a save keeps exactly the rest, and a later
 /// write is never replaced by an earlier one that finished after it.
@@ -607,9 +692,9 @@ fn the_rung_ledger_drops_the_oldest_finished_asks_at_its_cap() {
         "the oldest finished go"
     );
     assert!(rung.contains("ask-3") && rung.contains(&format!("ask-{}", RUNG_CAP + 1)));
-    let full = rung.save(Vec::new(), HashSet::new()).unwrap();
+    let full = rung.save(Vec::new(), HashSet::new(), None).unwrap();
     rung.extend(&["later".to_owned()]);
-    let later = rung.save(Vec::new(), HashSet::new()).unwrap();
+    let later = rung.save(Vec::new(), HashSet::new(), None).unwrap();
     later.run();
     full.run();
     let loaded = Rung::load(state);
