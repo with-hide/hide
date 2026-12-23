@@ -18,6 +18,19 @@ fn leak(target: &Path, link: &Path) {
     }
 }
 
+/// Returns once the file system's clock has passed the time `folder` was last
+/// changed at: a change inside one tick of that clock leaves the time alone.
+fn past_the_tick(folder: &Path, probe: &Path) {
+    let changed = fs::metadata(folder).unwrap().modified().unwrap();
+    loop {
+        fs::write(probe, "x").unwrap();
+        if fs::metadata(probe).unwrap().modified().unwrap() > changed {
+            return;
+        }
+        std::thread::yield_now();
+    }
+}
+
 #[test]
 fn a_folders_stamp_moves_only_when_its_names_change_or_it_is_replaced() {
     let outer = tempfile::tempdir().unwrap();
@@ -46,6 +59,7 @@ fn a_folders_stamp_moves_only_when_its_names_change_or_it_is_replaced() {
         "nothing changed"
     );
 
+    past_the_tick(&checkout.join("src"), &outer.path().join("probe"));
     fs::write(checkout.join("src/new.txt"), "x").unwrap();
     let added = stamps(root.dir(), &folders).unwrap();
     assert_eq!(
