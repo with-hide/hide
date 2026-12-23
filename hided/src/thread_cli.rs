@@ -357,7 +357,7 @@ fn draw_bots(value: &Value) -> String {
 pub fn next_action(code: &str) -> &'static str {
     match code {
         "invalid_request" => {
-            "Check hide thread arguments: --limit 1-100, a thread number above 0, a question of at most 2 KiB with at most 6 options of 200 bytes; a waiting question named in place of a new one takes --thread <n>, a thread whose result you were told"
+            "Check hide thread arguments: --limit 1-100, a thread number above 0, a question of at most 2 KiB with at most 6 options of 200 bytes; a waiting question named in place of a new one is on a card of your own conversation, put up with no --thread, and takes --thread <n> of a thread whose result you were told"
         }
         "desk_search_bot" => {
             "Name one bot with --bot from hide bot list. In a bot seat, omit --bot to search your own bot"

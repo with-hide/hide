@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use crate::agent_state::tally::phone::pathless;
-use crate::desk::thread_store::{ReplyCard, ThreadAsk, WAITING_ASKS};
+use crate::desk::thread_store::{ReplyCard, ThreadAsk, ThreadBody, WAITING_ASKS};
 use crate::links::agent_asks::ThreadQuestion;
 use crate::model::{
     DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenAsk, ScreenConfirm,
@@ -277,7 +277,8 @@ impl Runtime {
     /// The bot says that its question `name`, which waits already, asks what
     /// the result of thread `of` asks, one it was told now or before, or with
     /// no thread the only one this turn tells. No second card stands, and the
-    /// answer is for both.
+    /// answer is for both, so one this bot put up in thread `of` itself gives
+    /// its place to it.
     fn desk_ask_stands_for(
         &mut self,
         room: u64,
@@ -285,10 +286,13 @@ impl Runtime {
         of: Option<u64>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let line = self.desk.threads.line(room).ok_or("desk_not_running")?;
-        if named != room || !line.is_conversation() || !line.open_asks().any(|ask| ask.item == item)
-        {
+        if named != room || !line.is_conversation() {
+            return Err("invalid_request".into());
+        }
+        if !line.open_asks().any(|ask| ask.item == item) {
             return Err("desk_ask_not_waiting".into());
         }
+        let bot = self.desk.bots.owner(line.seat_bot()).to_owned();
         let told: Vec<(u64, u64)> = match of {
             None => self.desk_told_results(room),
             Some(of) => self
@@ -305,6 +309,15 @@ impl Runtime {
         };
         if told.len() != 1 {
             return Err("invalid_request".into());
+        }
+        if let Some((line, body)) = self.desk.threads.parts_mut(told[0].0)
+            && let Some(put) = line.ask.as_ref()
+            && put.by.as_ref() == Some(&bot)
+            && let item = put.item
+            && let Some(put) = line.drop_ask(item)
+        {
+            mark_replaced(body, put.item);
+            self.desk_away_ask_left(told[0].0, &put, None);
         }
         self.desk_relay_results(&told, item);
         let written = self.desk.threads.changed_written(room);
@@ -392,14 +405,8 @@ impl Runtime {
         // A screen question the new one takes the place of is answered no
         // (the agent asks something else first), so its step never runs.
         let replaced_screen = waiting.as_ref().and_then(|waiting| waiting.screen.clone());
-        if let Some(waiting) = &waiting
-            && let Some(DeskItem::Ask { replaced, .. }) = body
-                .conversation
-                .items
-                .iter_mut()
-                .find(|item| item.id() == waiting.item)
-        {
-            *replaced = true;
+        if let Some(waiting) = &waiting {
+            mark_replaced(body, waiting.item);
         }
         let id = body.conversation.next_id();
         let card = DeskItem::Ask {
@@ -569,6 +576,14 @@ impl Runtime {
             );
         }
         Some(words)
+    }
+}
+
+/// Card `item` says that another took its place.
+fn mark_replaced(body: &mut ThreadBody, item: u64) {
+    let mut items = body.conversation.items.iter_mut();
+    if let Some(DeskItem::Ask { replaced, .. }) = items.find(|card| card.id() == item) {
+        *replaced = true;
     }
 }
 

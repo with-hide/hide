@@ -692,7 +692,7 @@ fn given(checks: &[DeskCheck], room: u64, said: Option<u64>) -> Option<String> {
         "Do not ask them again. When a result below asks what a question of yours here already asks, \
          run `hide thread ask '<its name>' --thread <n>` with that result's thread: it stays one \
          question, and its answer is for both. When the results of several threads ask one thing \
-         between them, even one listed here, ask it once on a card of your own and run \
+         between them, even one listed here, ask it once on a card put up with no --thread and run \
          `hide thread ask '<the card's name>' --thread <n>` for each of those threads: one question \
          stands, and its answer is for all of them."
     });

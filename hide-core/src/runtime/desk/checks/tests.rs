@@ -104,6 +104,11 @@ impl Desk {
             .map(|(asked, _)| asked["item"].as_u64().unwrap())
     }
 
+    /// `hide thread ask` from the process `grant`, in thread `of`.
+    fn ask_in(&mut self, grant: u64, of: u64, question: &str) -> u64 {
+        self.stands_for(grant, question, Some(of)).expect("asked")
+    }
+
     /// A thread whose agent asked `question` and ended its turn; the thread
     /// and the card.
     fn asking(&mut self, question: &str, options: &[&str]) -> (u64, u64) {
@@ -1059,6 +1064,36 @@ fn a_bot_says_that_its_waiting_card_asks_what_a_later_result_asks() {
     assert!(desk.checks().is_empty(), "{:?}", desk.checks());
     let gone = Err("desk_ask_not_waiting".into());
     assert_eq!(desk.stands_for(grant, &name, Some(thread)), gone);
+}
+
+/// The bot put what two threads ask on a card in one of them before it put it
+/// on its own: that one gives its place to the bot's, and only a card the bot
+/// put there does.
+#[test]
+fn a_card_the_bot_put_in_a_thread_gives_its_place_to_the_bots_own() {
+    let mut desk = Desk::new();
+    let one = desk.worked("draw the list");
+    let two = desk.worked("draw the menu");
+    let (told, grant) = desk.say("and then?");
+    let there = desk.ask_in(grant, one, "Tuesday or Thursday?");
+    let named = format!("#{one}:{there}");
+    let gone = Err("invalid_request".into());
+    assert_eq!(desk.stands_for(grant, &named, Some(two)), gone);
+
+    let card = desk.ask(grant, "Tuesday or Thursday?", &[]);
+    let line = format!("desk:{ROOM}:{card}");
+    assert_eq!(desk.ids().len(), 2);
+    let name = format!("#{ROOM}:{card}");
+    for of in [one, two] {
+        assert_eq!(desk.stands_for(grant, &name, Some(of)), Ok(card));
+    }
+    assert_eq!(desk.ids(), [line.as_str()]);
+    desk.end(&told, TurnOutcome::Done);
+
+    let (_, grant) = desk.say("Thursday");
+    let answer = desk.answer(grant, ROOM, card).unwrap();
+    assert_eq!(answer["asked_for"], json!([one, two]));
+    assert!(desk.checks().is_empty(), "{:?}", desk.checks());
 }
 
 /// A result that rides with a message of the operator's: the card may be
