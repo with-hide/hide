@@ -4585,13 +4585,16 @@ impl Runtime {
             }
             // The sessions it names get their cards (D-86).
             self.compose_desk_jobs();
-        } else if leaves_nothing || !turn.read.results.is_empty() {
-            // Even a silent Done must commit its receipts.
-            self.desk_turn_over(thread, state, cut);
-            self.desk.threads.changed(thread);
         } else {
+            let body = self.desk.threads.body_mut(thread);
+            let spent = body.is_some_and(|body| body.conversation.spend_no_result());
             self.desk_turn_over(thread, state, cut);
-            self.desk.threads.line_changed(thread);
+            // Even a silent Done must commit its receipts.
+            if leaves_nothing || spent || !turn.read.results.is_empty() {
+                self.desk.threads.changed(thread);
+            } else {
+                self.desk.threads.line_changed(thread);
+            }
         }
         // A guest's reply joins the thread it takes part in, and a turn of a
         // talk that called nobody ends that talk (PRD bot-to-bot-talk).

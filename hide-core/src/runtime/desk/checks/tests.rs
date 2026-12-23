@@ -1239,6 +1239,17 @@ impl Desk {
         (job.thread, id)
     }
 
+    /// `hide thread ask --no-result` from the process `grant`; its card.
+    fn ask_no_result(&mut self, grant: u64) -> Result<u64, String> {
+        let node = self.runtime.node.as_str().to_owned();
+        let caller = desk_caller_id(grant);
+        let question = ("Which day?", &[][..]);
+        let asked = self
+            .runtime
+            .desk_thread_ask_in(&node, &caller, question, None, None, true);
+        asked.map(|(asked, _)| asked["item"].as_u64().unwrap())
+    }
+
     /// Its agent ends turn `job` with no word.
     fn end_silent(&mut self, job: &Send) {
         let ended = SeatReport::TurnEnded {
@@ -1457,15 +1468,7 @@ fn a_thread_that_only_asked_returns_nothing_until_its_answer() {
 fn a_reply_beside_a_card_that_says_nothing_was_finished_is_no_result() {
     let mut desk = Desk::new();
     let (job, grant) = desk.thread("ask me the day");
-    let node = desk.runtime.node.as_str().to_owned();
-    let ask = |desk: &mut Desk, grant: u64| {
-        let caller = desk_caller_id(grant);
-        let asked =
-            desk.runtime
-                .desk_thread_ask_in(&node, &caller, ("Which day?", &[]), None, None, true);
-        asked.map(|(asked, _)| asked["item"].as_u64().unwrap())
-    };
-    let card = ask(&mut desk, grant).unwrap();
+    let card = desk.ask_no_result(grant).unwrap();
     desk.end(&job, TurnOutcome::Done);
     let id = format!("desk:{}:{card}", job.thread);
     assert!(desk.quiet(), "it finished nothing");
@@ -1480,8 +1483,59 @@ fn a_reply_beside_a_card_that_says_nothing_was_finished_is_no_result() {
     desk.end(&told, TurnOutcome::Done);
 
     let (_, grant) = desk.say("plan the launch");
-    assert_eq!(ask(&mut desk, grant), Err("invalid_request".into()));
+    assert_eq!(desk.ask_no_result(grant), Err("invalid_request".into()));
     assert!(desk.ids().is_empty(), "no card stands");
+}
+
+/// What a card says of its turn's reply is about that turn alone: a turn its
+/// sessions woke that asked so and left no reply leaves the next one's reply a
+/// result, the card still standing or put away.
+#[test]
+fn a_card_that_says_nothing_was_finished_says_nothing_of_a_later_turn() {
+    for away in [false, true] {
+        let mut desk = Desk::new();
+        let (thread, _) = desk.worked_and_asks(Asks::Session);
+        let (told, _) = desk.told();
+        desk.end_silent(&told);
+        desk.session_asks(thread, 9, false);
+        let (woke, grant) = desk.next();
+        assert_eq!(woke.thread, thread);
+        let card = desk.ask_no_result(grant).unwrap();
+        desk.end_silent(&woke);
+        assert!(desk.quiet(), "it only asked");
+        if away {
+            desk.fold(&format!("desk:{thread}:{card}"), "dismissed");
+        }
+        desk.session_asks(thread, 11, false);
+        let (woke, _) = desk.next();
+        assert_eq!(woke.thread, thread);
+        desk.end(&woke, TurnOutcome::Done);
+        let (told, _) = desk.told();
+        let result = format!("[Result #{thread}] Done with that.");
+        assert!(told.text.contains(&result), "{}", told.text);
+    }
+}
+
+/// Said wrongly, it hides nothing the turn left on its reply: an automation
+/// it changed goes back with the reply.
+#[test]
+fn a_reply_with_something_of_its_turn_on_it_is_a_result_whatever_its_card_says() {
+    let mut desk = Desk::new();
+    let (job, grant) = desk.thread("move the time");
+    desk.ask_no_result(grant).unwrap();
+    desk.end(&job, TurnOutcome::Done);
+    let body = desk.runtime.desk.threads.body_mut(job.thread).unwrap();
+    let Some(DeskItem::Reply {
+        changed_automations,
+        ..
+    }) = body.conversation.items.last_mut()
+    else {
+        panic!("its reply");
+    };
+    changed_automations.push("issues".into());
+    desk.runtime.compose_desk_threads();
+    let (told, _) = desk.told();
+    assert!(told.text.contains(&format!("[Result #{}]", job.thread)));
 }
 
 /// A reply an older Hide held back beside a question goes at the first start

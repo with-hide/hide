@@ -1002,20 +1002,46 @@ impl Conversation {
     }
 
     /// Whether the turn that left `reply` put up a question card and left
-    /// nothing else to tell: no words and no file, or its agent said so as it
-    /// asked (`no_result`).
+    /// nothing else to tell: no words, or its agent said so as it asked
+    /// (`no_result`). A reply with a file or an automation of its turn on it
+    /// always tells something.
     pub(crate) fn only_asked(&self, reply: u64) -> bool {
         let mut turn = self
             .items
             .iter()
             .rev()
             .skip_while(|item| item.id() != reply);
-        let silent = turn.next().is_some_and(|item| {
-            matches!(item, DeskItem::Reply { text, files, .. }
-                if text.trim().is_empty() && files.is_empty())
-        });
+        let Some(DeskItem::Reply {
+            text,
+            files,
+            automation_drafts,
+            changed_automations,
+            ..
+        }) = turn.next()
+        else {
+            return false;
+        };
+        if !(files.is_empty() && automation_drafts.is_empty() && changed_automations.is_empty()) {
+            return false;
+        }
+        let silent = text.trim().is_empty();
         turn.take_while(|item| !matches!(item, DeskItem::Reply { .. } | DeskItem::User { .. }))
             .any(|item| matches!(item, DeskItem::Ask { no_result, .. } if silent || *no_result))
+    }
+
+    /// The turn that ends now left no reply, so what a card of it said of
+    /// that reply (`no_result`) is spent and says nothing of a later turn's.
+    /// Whether one was.
+    pub(crate) fn spend_no_result(&mut self) -> bool {
+        let mut spent = false;
+        for item in self.items.iter_mut().rev() {
+            match item {
+                DeskItem::Reply { .. } => break,
+                DeskItem::Ask { no_result, .. } => spent |= std::mem::take(no_result),
+                _ => {}
+            }
+        }
+        spent
     }
 
     /// The files the operator's message `item` carried, which `다시 시도`

@@ -797,6 +797,8 @@ impl Runtime {
             body.conversation
                 .push(reply_of(id, &bot, agent, &reply.text, state, cut));
             placed = Some(id);
+        } else if !heard {
+            body.conversation.spend_no_result();
         }
         if !heard {
             body.hear(name, placed);

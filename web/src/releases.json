@@ -2,6 +2,394 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.5.2",
+      "date": "2026-12-23",
+      "highlights": [
+        {
+          "drawing": "bot-call",
+          "measure": "hide_desk_thread_started",
+          "chapter": null,
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Call one bot from another with @ and let them work together",
+              "line": "Write \"@Marketing draft the launch post\" in any bot's room: that bot works in a thread and the answer comes back to you. Bots call each other too, even a bot on another computer you connected."
+            },
+            "ko": {
+              "title": "봇이 다른 봇을 @로 불러 함께 일해요",
+              "line": "어느 봇 방에서든 \"@마케팅 출시 글 써 줘\"라고 적으면 그 봇이 스레드에서 일하고 답이 돌아와요. 봇끼리도 필요하면 서로 부르고, 연결한 다른 컴퓨터의 봇도 부를 수 있어요."
+            },
+            "zh-CN": {
+              "title": "用 @ 叫来另一个机器人，一起完成工作",
+              "line": "在任何机器人的房间里写“@营销 写一篇发布文案”，那个机器人就会在线程里工作，并把答案带回来。机器人之间也会按需互相呼叫，连接的另一台电脑上的机器人也能叫来。"
+            },
+            "ja": {
+              "title": "@ で別のボットを呼んで、いっしょに働いてもらいましょう",
+              "line": "どのボットのルームでも「@マーケティング 公開のお知らせを書いて」と書けば、そのボットがスレッドで作業し、答えが戻ってきます。ボット同士も必要なら呼び合い、接続した別のコンピュータのボットも呼べます。"
+            }
+          }
+        },
+        {
+          "drawing": "bot-mission",
+          "measure": "hide_desk_ask_answered",
+          "chapter": null,
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Answer everything your bots ask in one place",
+              "line": "Hand a bot several jobs and there is no need to look for the thread that waits: every question stands over the bot's box, oldest first. Answer there and each job goes on."
+            },
+            "ko": {
+              "title": "봇이 묻는 건 한자리에서 바로 답하세요",
+              "line": "여러 일을 맡겨도 어느 스레드가 기다리는지 찾지 않아도 돼요. 물어본 것이 봇 입력창 위에 오래된 순서로 모이고, 거기서 답하면 각자 하던 일을 이어 가요."
+            },
+            "zh-CN": {
+              "title": "机器人问的事，在一个地方就能全部回答",
+              "line": "交给机器人好几件事，也不用去找是哪个线程在等你。所有问题按先后顺序集中在机器人输入框上方，在那里回答，各项工作就会继续。"
+            },
+            "ja": {
+              "title": "ボットからの質問に、ひとつの場所でまとめて答えましょう",
+              "line": "いくつも仕事を任せても、どのスレッドが待っているか探す必要はありません。質問はボットの入力欄の上に古い順に集まり、そこで答えればそれぞれの作業が続きます。"
+            }
+          }
+        },
+        {
+          "drawing": "phone",
+          "measure": "hide_phone_paired",
+          "chapter": null,
+          "settings": null,
+          "links": [
+            {
+              "label": {
+                "en": "App Store",
+                "ko": "App Store",
+                "zh-CN": "App Store",
+                "ja": "App Store"
+              },
+              "url": "https://apps.apple.com/app/hide-remote-coding-agents/id6832780181"
+            },
+            {
+              "label": {
+                "en": "Google Play",
+                "ko": "Google Play",
+                "zh-CN": "Google Play",
+                "ja": "Google Play"
+              },
+              "url": "https://play.google.com/store/apps/details?id=me.grab.hide.android"
+            }
+          ],
+          "text": {
+            "en": {
+              "title": "Open what your agents made right on the phone",
+              "line": "Away from your desk, open the file, changed code or PDF an agent made, even with the Hide window closed on the computer. Rings on the list show each agent's usage. Needs phone app 1.5.2."
+            },
+            "ko": {
+              "title": "에이전트가 만든 결과물을 폰에서 바로 열어 보세요",
+              "line": "밖에서도 에이전트가 만든 파일, 바뀐 코드, PDF를 바로 열어요. 컴퓨터에서 Hide 창을 닫아 두어도 돼요. 목록의 동그라미로는 사용량을 봐요. 폰 앱 1.5.2부터 돼요."
+            },
+            "zh-CN": {
+              "title": "在手机上直接打开智能体做好的成果",
+              "line": "不在电脑前，也能直接打开智能体做好的文件、改动的代码和 PDF，电脑上关着 Hide 窗口也没关系。列表上的圆环显示用量。需要手机应用 1.5.2。"
+            },
+            "ja": {
+              "title": "エージェントが作ったものを、スマホでそのまま開きましょう",
+              "line": "外出先でも、エージェントが作ったファイル、変更されたコード、PDF をすぐ開けます。コンピュータの Hide のウィンドウを閉じていても大丈夫です。一覧の輪で使用量もわかります。スマホアプリ 1.5.2 から使えます。"
+            }
+          }
+        }
+      ],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "Hide stays far more responsive while many agents work: long bot conversations open more than four times faster, and scrolling catches much less often.",
+            "ko": "에이전트가 여럿 일해도 화면이 훨씬 덜 버벅여요. 긴 봇 대화는 네 배 넘게 빨리 열리고, 스크롤이 걸리는 일도 크게 줄었어요.",
+            "zh-CN": "许多智能体同时工作时，界面卡顿明显减少。较长的机器人对话打开速度快了四倍以上，滚动卡住的情况也大幅减少。",
+            "ja": "たくさんのエージェントが動いていても、画面がずっと引っかかりにくくなりました。長いボットの会話は4倍以上速く開き、スクロールが止まることも大きく減りました。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Bots answer with the conclusion first and in plain words, and a new Answer style box in a bot's settings lets you set its tone and form.",
+            "ko": "봇이 결론부터 쉬운 말로 답해요. 봇 설정에 생긴 '답변 스타일' 칸에서 말투와 형식을 직접 정할 수도 있어요.",
+            "zh-CN": "机器人会先说结论，用简单的话回答。机器人设置里新增了“回答风格”，可以自己决定语气和形式。",
+            "ja": "ボットが結論から、わかりやすい言葉で答えます。ボットの設定に加わった「回答スタイル」で、口調や形式も自分で決められます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Ask a bot about your project and it reads the files before it answers, and when it finds a problem it asks whether to fix it.",
+            "ko": "프로젝트에 대해 물으면 봇이 파일을 직접 읽고 답하고, 문제를 찾으면 고칠지 물어봐요.",
+            "zh-CN": "向机器人询问项目时，它会先读文件再回答；发现问题时，会问你要不要修复。",
+            "ja": "プロジェクトについて聞くと、ボットがファイルを読んでから答えます。問題を見つけたら、直すかどうかを聞きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Send now passes a waiting message to a bot while it still works. Stop a message right after sending it and the words go back into the box, on the phone too.",
+            "ko": "봇이 일하는 중에 쓴 메시지를 '지금 전달'로 바로 전할 수 있어요. 보내자마자 멈추면 글이 입력창으로 돌아오고, 폰에서도 멈출 수 있어요.",
+            "zh-CN": "机器人工作时，可以用“立即传达”把等待中的消息马上交给它。刚发送就停止的话，文字会回到输入框，手机上也可以停止。",
+            "ja": "ボットの作業中に書いたメッセージを「今すぐ伝える」ですぐ渡せます。送ってすぐ止めると文章が入力欄に戻り、スマホからも止められます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "When a bot's agent has used up its limit, the bot says whose limit it is, and when it opens if that is known. You can go on with another agent right there.",
+            "ko": "봇을 맡은 에이전트가 사용 한도를 다 쓰면 누구의 한도인지, 알 수 있으면 언제 풀리는지도 알려 줘요. 그 자리에서 다른 에이전트로 이어 갈 수 있어요.",
+            "zh-CN": "机器人使用的智能体额度用完时，会告诉你是谁的额度，知道恢复时间时也会一并显示。可以当场换另一个智能体继续。",
+            "ja": "ボットを動かすエージェントが使用上限に達すると、どのエージェントの上限か、わかる場合はいつ戻るかも知らせます。その場で別のエージェントに引き継げます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A bot's room opens pictures as tabs beside the conversation, its Overview lists the last threads while the bot rests, and pressing a tab again goes back to its list.",
+            "ko": "봇 방에서 그림이 대화 옆 탭으로 열려요. 봇이 쉴 때는 개요에 최근 스레드가 보이고, 보고 있는 탭을 다시 누르면 목록으로 돌아가요.",
+            "zh-CN": "机器人房间里的图片会在对话旁的标签中打开。机器人空闲时，概览会列出最近的线程；再按一次当前标签就能回到列表。",
+            "ja": "ボットのルームで画像が会話の横のタブに開きます。ボットが休んでいる間は概要に最近のスレッドが並び、開いているタブをもう一度押すと一覧に戻ります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A bot's automations are grouped as on and off with the next three in its Overview, a bolt marks a thread an automation keeps, and each run shows how it ended.",
+            "ko": "봇의 자동화가 켜짐과 꺼짐으로 나뉘고, 개요에 다음 세 개가 보여요. 자동화가 맡은 스레드에는 번개가 붙고, 실행마다 어떻게 끝났는지 따로 보여요.",
+            "zh-CN": "机器人的自动化按已开启和已关闭分组，概览会列出接下来的三个。由自动化负责的线程带有闪电标记，每次运行的结果也分别显示。",
+            "ja": "ボットの自動化がオンとオフに分かれ、概要に次の3つが並びます。自動化が受け持つスレッドには稲妻が付き、実行ごとの結果も別々に表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Continue in search lists the last five conversations you asked something in, and the project switcher now walks through your bots too.",
+            "ko": "검색의 '이어서'에 마지막으로 일을 시킨 대화 다섯 개가 보이고, 프로젝트를 오가는 단축키로 봇에도 갈 수 있어요.",
+            "zh-CN": "搜索里的“继续”会列出你最近交代过事情的五个对话，切换项目的快捷键现在也能切到机器人。",
+            "ja": "検索の「続ける」に、最後に何かを頼んだ会話が5つ並びます。プロジェクトを切り替えるショートカットでボットにも移れます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A tab that holds only a terminal is named by what it runs, and lines up with the agents in the sidebar.",
+            "ko": "터미널만 있는 탭은 '탭 1' 대신 지금 실행 중인 것의 이름으로 보이고, 사이드바의 에이전트 줄과 나란히 맞춰졌어요.",
+            "zh-CN": "只有终端的标签会以正在运行的内容命名，并与侧边栏里的智能体对齐。",
+            "ja": "ターミナルだけのタブは、実行中のものの名前で表示され、サイドバーのエージェントの行とそろいます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "On a mission's map, one press on a step opens its worker's or reviewer's session.",
+            "ko": "미션 지도에서 단계를 맡은 에이전트와 리뷰어의 세션을 한 번에 열 수 있어요.",
+            "zh-CN": "在协作任务的地图上，按一下就能打开负责某一步的智能体或审查者的会话。",
+            "ja": "ミッションのマップで、ステップの担当エージェントやレビュアーのセッションをひと押しで開けます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A terminal tab you come back to shows its last screen at once.",
+            "ko": "오래된 터미널 탭으로 돌아오면 마지막 화면이 바로 보여요.",
+            "zh-CN": "回到较早的终端标签时，会立即显示上次的画面。",
+            "ja": "前のターミナルのタブに戻ると、最後の画面がすぐ表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "The phone app opens on your last list, a short drop shows only as a dot, and the connection stays while you read a page in the app's browser.",
+            "ko": "폰 앱을 열면 마지막 목록이 바로 보이고, 잠깐 끊긴 연결은 점으로만 표시해요. 앱 안 브라우저로 페이지를 보는 동안에도 연결이 이어져요.",
+            "zh-CN": "手机应用打开时会直接显示上次的列表，短暂断线只用一个小点表示。在应用内浏览器里看网页时，连接也会保持。",
+            "ja": "スマホアプリを開くと最後の一覧がすぐ表示され、短い切断は点だけで示します。アプリ内ブラウザでページを見ている間も接続が続きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Usage statistics now count what wakes a bot's automation, how it notifies you and whether a run found something, never its name or words. You can turn statistics off in Settings.",
+            "ko": "사용 통계에 봇 자동화가 무엇으로 깨어나고 어떻게 알리는지, 볼 것을 찾았는지가 더해졌어요. 이름과 내용은 보내지 않고, 통계는 설정에서 끌 수 있어요.",
+            "zh-CN": "使用统计新增了机器人自动化由什么唤醒、如何通知，以及是否有所发现，但从不包含名称和内容。可以在设置中关闭统计。",
+            "ja": "利用統計に、ボットの自動化が何で起き、どう知らせ、何かを見つけたかが加わりました。名前や内容は送りません。統計は設定でオフにできます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "When Hide cannot read its saved state, it keeps the original file and tells you where it is, instead of writing an empty one over it.",
+            "ko": "저장된 상태를 읽지 못해도 빈 내용으로 덮어쓰지 않아요. 원본을 그대로 두고 어디에 있는지 알려 줘요.",
+            "zh-CN": "无法读取已保存的状态时，Hide 不再用空内容覆盖，而是保留原文件并告诉你位置。",
+            "ja": "保存した状態を読み取れないときも、空の内容で上書きしません。元のファイルを残し、場所をお知らせします。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "When your computer or Hide stops suddenly, your terminals and conversations stay, even for an agent that was just going to sleep or being ended.",
+            "ko": "컴퓨터나 Hide가 갑자기 꺼져도 터미널과 대화가 사라지지 않아요. 막 잠들거나 끝나던 에이전트의 대화도 남아요.",
+            "zh-CN": "电脑或 Hide 突然关闭时，终端和对话不会消失。正要休眠或正在结束的智能体的对话也会保留。",
+            "ja": "コンピュータや Hide が突然終了しても、ターミナルと会話は消えません。ちょうど休止や終了に入ったエージェントの会話も残ります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "If Hide stops while a bot works, the bot asks whether to go on with the cut work instead of looking finished. With every window closed, it also keeps working until it is done.",
+            "ko": "봇이 일하는 중에 Hide가 꺼졌다 켜지면, 끝난 척하지 않고 끊긴 일을 이어서 할지 물어봐요. 창을 모두 닫아도 하던 일을 마칠 때까지 계속해요.",
+            "zh-CN": "机器人工作时 Hide 被关闭再打开，它会问是否继续被打断的工作，不再显示为已完成。关闭所有窗口后，它也会一直做到完成。",
+            "ja": "ボットの作業中に Hide が終了して再び開くと、終わったように見せず、途切れた作業を続けるか尋ねます。ウィンドウをすべて閉じても、作業が終わるまで続けます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "When Hide restarts twice in a row, an agent whose work was cut is still told to go on with it.",
+            "ko": "Hide가 연달아 다시 시작돼도, 일이 끊긴 에이전트에게 이어서 하라는 말이 빠지지 않아요.",
+            "zh-CN": "即使 Hide 连续重启两次，工作被打断的智能体也会收到继续工作的提示。",
+            "ja": "Hide が続けて再起動しても、作業が途切れたエージェントに「続けて」と伝え忘れなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "One unexpected error inside Hide no longer leaves the window open with Git, letters or every command stopped.",
+            "ko": "Hide 안에서 예상 못 한 오류가 한 번 나도, 창은 떠 있는데 Git, 편지, 명령이 멈춰 버리는 일이 없어요.",
+            "zh-CN": "Hide 内部出现一次意外错误时，不会再出现窗口还在、但 Git、信件或命令全部停住的情况。",
+            "ja": "Hide の内部で予期しないエラーが一度起きても、ウィンドウは開いたまま Git や手紙、コマンドが止まることがなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On Windows, updating or closing Hide keeps the last thing you did, and a file dropped on a terminal is typed with its real path.",
+            "ko": "Windows에서 업데이트하거나 종료해도 마지막에 한 일이 남아요. 터미널에 끌어다 놓은 파일의 경로도 제대로 들어가요.",
+            "zh-CN": "在 Windows 上，更新或关闭 Hide 时会保留你最后的操作，拖到终端的文件也会输入正确的路径。",
+            "ja": "Windows で更新や終了をしても最後の操作が残ります。ターミナルにドロップしたファイルのパスも正しく入力されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "The last syllable you were composing in Korean no longer disappears or doubles when you leave a terminal.",
+            "ko": "터미널에서 한글을 치다가 다른 곳으로 옮겨도 마지막 글자가 사라지거나 두 번 들어가지 않아요.",
+            "zh-CN": "在终端里输入韩文时切换到别处，最后一个音节不会再丢失或重复。",
+            "ja": "ターミナルで韓国語を入力中にほかへ移っても、最後の文字が消えたり二重になったりしません。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Letters between agents are no longer lost when the disk is full or a delivery is cut off, and a reply wakes a sleeping agent.",
+            "ko": "디스크가 가득 차거나 전달이 중간에 끊겨도 에이전트끼리 보낸 편지가 사라지지 않고, 답장이 오면 자던 에이전트가 깨어나요.",
+            "zh-CN": "磁盘已满或送达中断时，智能体之间的信件不会再丢失，收到回信时休眠的智能体也会醒来。",
+            "ja": "ディスクがいっぱいになったり配達が途切れたりしても、エージェント同士の手紙が失われません。返事が届くと眠っていたエージェントが起きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A bot on Codex CLI can run hide commands from its sandbox, on Windows too.",
+            "ko": "Codex CLI로 도는 봇이 hide 명령을 못 쓰던 문제를 고쳤어요. Windows에서도 돼요.",
+            "zh-CN": "修复了使用 Codex CLI 的机器人无法运行 hide 命令的问题，Windows 上也可以。",
+            "ja": "Codex CLI で動くボットが hide コマンドを使えなかった問題を直しました。Windows でも使えます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A bot that passes on a thread's question no longer asks it a second time, and no longer brings back a question you put away.",
+            "ko": "봇이 스레드의 질문을 전하면서 같은 것을 또 묻지 않고, 치워 둔 질문을 다시 꺼내지 않아요.",
+            "zh-CN": "机器人转达线程的问题时不会再重复提问，也不会再提起你已收起的问题。",
+            "ja": "ボットがスレッドの質問を伝えるときに同じことをもう一度聞かず、片付けた質問をまた持ち出さなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Two automations that share one bot thread each keep their own result.",
+            "ko": "한 스레드를 같이 쓰는 자동화들의 결과가 서로 섞이지 않아요.",
+            "zh-CN": "共用一个线程的多个自动化会各自保留结果。",
+            "ja": "ひとつのスレッドを共有する自動化の結果が混ざらなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A weekly usage you pinned stays in the sidebar when it cannot be read for a moment.",
+            "ko": "고정해 둔 주간 사용량이 잠깐 읽히지 않아도 사이드바에서 사라지지 않아요.",
+            "zh-CN": "固定在侧边栏的每周用量暂时读不到时，也不会再消失。",
+            "ja": "固定した週間使用量が一時的に読み取れなくても、サイドバーから消えません。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A computer on a slow connection finishes its Hide update instead of failing after three minutes.",
+            "ko": "느린 연결로 붙은 컴퓨터도 3분 만에 실패하지 않고 Hide 업데이트를 끝까지 받아요.",
+            "zh-CN": "连接较慢的电脑也能完成 Hide 更新，不会在三分钟后失败。",
+            "ja": "接続が遅いコンピュータでも、3分で失敗せずに Hide の更新を最後まで受け取れます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "An agent that fails to start on a connected computer no longer leaves an empty tab behind.",
+            "ko": "연결한 컴퓨터에서 에이전트가 시작되지 못해도 빈 탭이 남지 않아요.",
+            "zh-CN": "在已连接的电脑上启动智能体失败时，不会再留下空标签页。",
+            "ja": "接続したコンピュータでエージェントの起動に失敗しても、空のタブが残らなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On Linux, an agent with a first instruction starts in a csh or tcsh shell too.",
+            "ko": "Linux에서 csh나 tcsh 셸을 써도 첫 지시와 함께 에이전트가 시작돼요.",
+            "zh-CN": "在 Linux 上使用 csh 或 tcsh 时，也能带着第一条指令启动智能体。",
+            "ja": "Linux で csh や tcsh を使っていても、最初の指示付きでエージェントを開始できます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A project you removed from the sidebar no longer comes back because a mission opened a worktree of it.",
+            "ko": "사이드바에서 지운 프로젝트가 미션 때문에 다시 나타나지 않아요.",
+            "zh-CN": "从侧边栏移除的项目不会再因为协作任务而重新出现。",
+            "ja": "サイドバーから外したプロジェクトが、ミッションのせいで戻ってくることがなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A finished session no longer keeps returning to Unread because of files another agent opened in the background.",
+            "ko": "다른 에이전트가 백그라운드에서 연 파일 때문에 끝난 세션이 '읽을 것'에 계속 돌아오지 않아요.",
+            "zh-CN": "已结束的会话不会再因为其他智能体在后台打开的文件而反复回到“待读”。",
+            "ja": "別のエージェントがバックグラウンドで開いたファイルのせいで、終わったセッションが「未読」に戻り続けることがなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "The first terminal of your first project no longer stays blank now and then.",
+            "ko": "첫 프로젝트의 첫 터미널이 가끔 빈 화면으로 남던 문제를 고쳤어요.",
+            "zh-CN": "修复了第一个项目的第一个终端偶尔一直空白的问题。",
+            "ja": "最初のプロジェクトの最初のターミナルが、ときどき空白のままになる問題を直しました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A phone you disconnected while its app was closed is told so, instead of showing the computer as off.",
+            "ko": "앱이 닫힌 사이에 연결을 해제한 폰에는 컴퓨터가 꺼진 것처럼 보이지 않고, 해제됐다고 알려 줘요.",
+            "zh-CN": "在应用关闭期间被解除连接的手机，会显示已解除连接，而不是显示电脑已关机。",
+            "ja": "アプリを閉じている間に接続を解除したスマホには、コンピュータがオフに見えるのではなく、解除されたと知らせます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.5.1",
       "date": "2026-12-20",
       "highlights": [
