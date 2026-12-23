@@ -638,9 +638,14 @@ fn history_searches_retained_operator_excerpts_and_opt_in_titles_and_flow_names(
             .collect::<Vec<_>>(),
         [Some(13), Some(11)]
     );
-    assert!(hit.matches.iter().all(|m| m.kind == SessionSearchKind::Request));
+    assert!(
+        hit.matches
+            .iter()
+            .all(|m| m.kind == SessionSearchKind::Request)
+    );
     assert_eq!(
-        hit.status, SessionSearchStatus::Retained,
+        hit.status,
+        SessionSearchStatus::Retained,
         "a historical title state is not current activity"
     );
     assert!(

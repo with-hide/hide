@@ -9,7 +9,8 @@
 use super::*;
 use crate::links::ledger::{
     LedgerUpdate, MissedStatus, SessionIdentity, SessionRecord, SessionRecordSnapshot,
-    SessionSearchOptions, SessionSearchPage, SessionSearchPresence, SessionSearchSnapshot, SessionSearchStatus,
+    SessionSearchOptions, SessionSearchPage, SessionSearchPresence, SessionSearchSnapshot,
+    SessionSearchStatus,
 };
 use crate::links::worker::{
     LinkClient, LinkWorker, PanelAnswer, PanelRequest, PanelTarget, Paths, Sink,
