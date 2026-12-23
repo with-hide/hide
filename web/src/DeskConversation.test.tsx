@@ -1072,7 +1072,7 @@ describe("a bot's lasting conversation", () => {
     // An automation runs on its bot's own agent; with nobody else to go on, and once the time passed, the retry is what is left.
     await waits(stopped(Date.now() + 3 * 86_400_000, { fixed: true }));
     expect(acts()).toEqual(["다시 시도"]);
-    await waits(stopped(Date.now() - 60_000));
+    await waits(stopped(Date.now() - 3_600_000));
     expect(acts()).toEqual(["다시 시도"]);
     expect(find("[data-desk-check-question]")?.textContent).toBe("Codex 사용 한도가 풀릴 때가 지났어요. 다시 시도할까요?");
   });

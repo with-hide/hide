@@ -2166,7 +2166,8 @@ describe("Hide Bot's room", () => {
     expect(await shown({ rolling_hours: 24 }, "x")).toEqual(["Codex has no usage left · it comes back bit by bit over 24 hours", false]);
     // Its own line stays where it named no time Hide could read.
     expect(await shown({ said: "Internal error: You've hit your session limit · resets 6pm" }, "x")).toEqual(["Codex has no usage left · You've hit your session limit · resets 6pm", false]);
-    expect((await shown({ opens_at_unix_ms: Date.now() - 60_000 }, null))[1], "its time passed").toBe(true);
+    // The screen's clock stands at the minute's start, so a time a minute ago may not have passed on it yet.
+    expect((await shown({ opens_at_unix_ms: Date.now() - 3_600_000 }, null))[1], "its time passed").toBe(true);
   });
 
   const reply = (id: number, words: string): DeskItem => ({ kind: "reply", id, agent: "claude", text: words, at_ms: 0, state: "stopped", thought_ms: null, mentions: [], missions: [] });
