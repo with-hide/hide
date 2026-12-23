@@ -3600,12 +3600,21 @@ fn stop(home: &Path, state_dir: &Path, bots: bool) -> Result<(), String> {
     }
     if bots {
         let rooms = hide_kit::panes::rooms::Rooms::open(home, state_dir, |_| {})?;
-        let found = rooms.find()?;
-        for found in &found {
-            rooms.end(&found.record.room)?;
+        let (mut ended, mut left) = (0, Vec::new());
+        for found in rooms.find()? {
+            match rooms.end(&found.record.room) {
+                Ok(_) => ended += usize::from(found.lives),
+                Err(error) => left.push(error),
+            }
         }
-        let ended = found.iter().filter(|found| found.lives).count();
         println!("Ended the work of {ended} bot(s).");
+        if !left.is_empty() {
+            return Err(format!(
+                "{} bot(s) could not be ended: {}",
+                left.len(),
+                left.join("; ")
+            ));
+        }
     }
     Ok(())
 }
