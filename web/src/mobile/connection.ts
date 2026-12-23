@@ -1269,16 +1269,15 @@ export function foldSessionAsk(key: AgentKey, id: string, status: "open" | "dism
  * A key tapped over the terminal. Keys tapped faster than the computer answers wait in order, at most `MAX_WAITING_KEYS`, and each
  * is sent once the one before it was taken, so `↓ ↓ Enter` picks the row two down however slow the link. Whatever waits is
  * forgotten when one is refused, the connection or the computer changes, or the detail closes or opens another pane, since a key
- * is pressed for the screen it was tapped over.
+ * is pressed for the screen it was tapped over. False when it was not taken: something else is on its way, or as many wait as may.
  */
-export function sendKey(key: string): void {
+export function sendKey(key: string): boolean {
   const { detail, pendingInput, waitingKeys, stopWaits } = usePhone.getState();
-  if (!detail || stopWaits) return;
-  if (pendingInput) {
-    if (pendingInput.kind === "key" && waitingKeys.length < MAX_WAITING_KEYS) patch({ waitingKeys: [...waitingKeys, key] });
-    return;
-  }
-  pressKey(detail.key, key, []);
+  if (!detail || stopWaits) return false;
+  if (!pendingInput) pressKey(detail.key, key, []);
+  else if (pendingInput.kind === "key" && waitingKeys.length < MAX_WAITING_KEYS) patch({ waitingKeys: [...waitingKeys, key] });
+  else return false;
+  return true;
 }
 
 /** Sends one key to the open detail's pane and leaves `waiting` behind it, in one change, so nothing else is sent between two of them. */
@@ -1357,7 +1356,7 @@ export function sendChoice(choice: string): void {
   const sent = send(choiceMessage(detail.key, ask, choice, requestId));
   patch(
     sent
-      ? { pendingInput: { requestId, kind: "choice" }, answering: { ...state.answering, [requestId]: identity }, answers: sending }
+      ? { pendingInput: { requestId, kind: "choice" }, inputError: null, answering: { ...state.answering, [requestId]: identity }, answers: sending }
       : { answers: withAnswer(state.answers, identity, { choice, state: "failed", notice: inputFailure("offline"), inTerminal: false }) ?? state.answers },
   );
 }

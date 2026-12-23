@@ -168,7 +168,7 @@ const COMPOSER_LINES = 4;
  * With the computer out of reach (`away`) it is off as `disabled` makes it, but not under what is being written: a field switched off
  * closes the phone's keyboard, so it goes off only once it is left, and until then only its buttons are off.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, disabled, away = false, sendDisabled, lines = false, ring = false, lead, trail, sendPlace, input, send, onStop, stopping = false }: {
+export function Composer({ value, onChange, onSubmit, placeholder, disabled, away = false, sendDisabled, lines = false, ring = false, over, lead, trail, sendPlace, input, send, onStop, stopping = false }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -179,6 +179,8 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
   lines?: boolean;
   /** Focus lights the frame's border and ring, as `Input` draws them; off, the frame keeps one quiet border in focus. */
   ring?: boolean;
+  /** A field over the written words, in their look: `shown`, it hides them and takes what is typed. It stays there while it is not. */
+  over?: { shown: boolean; field: (className: string) => ReactNode };
   /** What stands before the field inside its frame, such as the reply bar's `+` (Doop 08). */
   lead?: ReactNode;
   /** What stands after the field, before stop and send, such as a Hide Bot thread's context share. */
@@ -207,6 +209,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
     // The rounded frame is the field: it takes the field's over-limit mark, and its focus ring when asked, as `Input` draws them on its own border.
     <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", tall.grown ? "flex-wrap rounded-xl" : "rounded-full", lead || tall.grown ? "pl-xxs" : "pl-lg", off && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
       {lead}
+      <div className={cn("relative flex min-w-0 flex-1", tall.grown && "order-first basis-full")}>
       {lines ? (
         <Textarea
           {...(input as ComponentProps<typeof Textarea>)}
@@ -220,7 +223,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
           disabled={off}
           enterKeyHint="enter"
           autoComplete="off"
-          className={cn(field, "py-sm leading-normal", tall.grown && "order-first basis-full px-lg")}
+          className={cn(field, "py-sm leading-normal", tall.grown && "px-lg", over?.shown && "opacity-0")}
         />
       ) : (
         <Input
@@ -233,9 +236,11 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
           enterKeyHint="send"
           autoComplete="off"
           autoCorrect="off"
-          className={cn(field, "h-(--size-touch-target)")}
+          className={cn(field, "h-(--size-touch-target)", over?.shown && "opacity-0")}
         />
       )}
+      {over?.field(cn(field, "py-sm leading-normal", tall.grown && "px-lg"))}
+      </div>
       <div className="ml-auto flex shrink-0 items-center gap-xs">
         {trail}
         {onStop ? (

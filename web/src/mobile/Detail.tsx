@@ -28,11 +28,12 @@ import { DetailChildrenChip, PHONE_FACE } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, pressLook, readLatest, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, pressLook, readLatest, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
 import { FindBar, FindButton } from "./FindBar";
+import { HeldKeyField } from "./HeldKeyField";
 import { QuickKeys } from "./QuickKeys";
-import { keyLabel, letGo, typedKey, useTerminalKeys, withHeld } from "./terminalKeys";
+import { useTerminalKeys } from "./terminalKeys";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookCards, LookScreen, LooksList, lookOutputs } from "./Looks";
 import { viewsInOrder } from "../components/conversation/rows";
@@ -661,17 +662,9 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const tooLong = useMemo(() => (agentKey ? replyProblem(reply, lines, agentKey, files.length) === "too_long" : false), [reply, lines, agentKey, files.length]);
   const blocked = disabled || pending !== null;
   const shown = tooLong ? inputFailure("too_long", lines) : error;
-  // Ctrl, Alt or ⇧ held on the keys over the terminal: the next character typed here goes with them, never into the words.
-  const held = useTerminalKeys((s) => s.held);
-  const holding = keys ? held.at(-1) : undefined;
-  const write = (next: string) => {
-    const key = holding ? typedKey(text, next) : null;
-    if (key === null) return setText(next);
-    const sent = withHeld(held, key);
-    if (sent === null) return;
-    letGo();
-    sendKey(sent);
-  };
+  // Ctrl, Alt or ⇧ held on the keys over the terminal: the next character goes with them, never into the words (`HeldKeyField`).
+  const chords = usePhone((s) => s.terminalChords);
+  const holding = useTerminalKeys((s) => s.held.length > 0);
   return (
     <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-xs">
       {ask && composing ? <div className="-mx-lg -mt-xs mb-xs"><AskStrip ask={ask} /></div> : null}
@@ -695,14 +688,15 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
         <div className="relative min-w-0">
         <Composer
           value={text}
-          onChange={write}
+          onChange={setText}
           onSubmit={() => sendReply(reply)}
           lines={lines}
           placeholder={
-            holding ? t(`mobile.keys.with.${holding}`, { before: held.slice(0, -1).map((one) => `${keyLabel(one)}+`).join("") }) : answers ? t("desk.asks.write") : about && offline ? t("mobile.look.replyOffline") : about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
+            answers ? t("desk.asks.write") : about && offline ? t("mobile.look.replyOffline") : about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
           }
           disabled={ended}
           away={offline}
+          over={keys && chords ? { shown: holding, field: (look) => <HeldKeyField className={look} onFocus={() => setComposing(true)} onBlur={() => setComposing(false)} /> } : undefined}
           lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { void pickFiles().then((picked) => attachPicked(REPLY_BAR, picked)); }} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{

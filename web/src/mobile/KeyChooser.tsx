@@ -8,12 +8,13 @@ import { Input } from "../components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../components/ui/sheet";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { KEY, KeyFace } from "./KeyFace";
-import { chooseKeys, keyLabel, keyName, MAX_KEYS, MODIFIERS, movedKey, OFFERED_KEYS, typedKey, useTerminalKeys, withHeld, type Modifier } from "./terminalKeys";
+import { GAP, KEY, KeyFace, KeyRow } from "./KeyFace";
+import { chooseKeys, keyLabel, keyName, MAX_KEYS, MODIFIERS, movedKey, OFFERED_KEYS, ROW, typedKey, useTerminalKeys, withHeld, type Modifier } from "./terminalKeys";
 
-const GRID = "grid grid-cols-6 gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]";
+const ROWS = cn("flex flex-wrap", GAP);
+const inRows = (keys: readonly string[]) => Array.from({ length: Math.ceil(keys.length / ROW) }, (_, at) => keys.slice(at * ROW, (at + 1) * ROW));
 /** A key in the sheet, narrower than on the rows where the sheet's inset leaves a small phone less room. */
-const CELL = cn(KEY, "min-w-0");
+const CELL = cn(KEY, "min-w-0 px-xxs");
 const HEAD = "pt-lg pb-sm text-body text-muted-foreground";
 
 /** `chosen` is the key it was opened on and the one the moves are for; null closes it. */
@@ -43,8 +44,8 @@ export function KeyChooser({ chosen, onChoose }: { chosen: string | null; onChoo
         </SheetHeader>
         <SheetDescription className="sr-only">{t("mobile.keys.description")}</SheetDescription>
         <p className="pb-sm text-body text-muted-foreground">{t("mobile.keys.now")}</p>
-        <div className={GRID} role="group" aria-label={t("mobile.keys.now")} data-phone-keys-now={keys.length}>
-          {keys.map((key) => <Button key={key} variant={key === picked ? "tint" : "secondary"} aria-label={keyName(key, t)} aria-pressed={key === picked} className={CELL} data-phone-chosen-key={key} onClick={() => onChoose(key)}><KeyFace name={key} /></Button>)}
+        <div className={cn("flex flex-col", GAP)} role="group" aria-label={t("mobile.keys.now")} data-phone-keys-now={keys.length}>
+          {inRows(keys).map((row) => <div key={row[0]} className={ROWS}><KeyRow>{row.map((key) => <Button key={key} variant={key === picked ? "tint" : "secondary"} aria-label={keyName(key, t)} aria-pressed={key === picked} className={CELL} data-phone-chosen-key={key} onClick={() => onChoose(key)}><KeyFace name={key} /></Button>)}</KeyRow></div>)}
         </div>
         <div className="grid grid-cols-3 gap-[calc(var(--spacing-xs)+var(--spacing-xxs))] pt-sm">
           <Button variant="outline" className="h-(--size-touch-target) bg-transparent text-body font-normal" disabled={!picked || keys[0] === picked} data-phone-key-move="forward" onClick={() => move(-1)}>{t("mobile.keys.forward")}</Button>
@@ -53,14 +54,16 @@ export function KeyChooser({ chosen, onChoose }: { chosen: string | null; onChoo
           <Button variant="outline" className="h-(--size-touch-target) bg-transparent text-body font-normal" disabled={!picked || keys.length === 1} data-phone-key-remove="true" onClick={remove}>{t("mobile.keys.remove")}</Button>
         </div>
         <p className={HEAD}>{t("mobile.keys.more")}</p>
-        <div className={GRID} role="group" aria-label={t("mobile.keys.more")}>
-          {OFFERED_KEYS.filter((key) => !keys.includes(key)).map((key) => <Button key={key} variant="secondary" aria-label={keyName(key, t)} disabled={full} className={CELL} data-phone-offered-key={key} onClick={() => add(key)}><KeyFace name={key} /></Button>)}
+        <div className={cn("flex flex-col", GAP)} role="group" aria-label={t("mobile.keys.more")}>
+          {inRows(OFFERED_KEYS.filter((key) => !keys.includes(key))).map((row) => <div key={row[0]} className={ROWS}><KeyRow>{row.map((key) => <Button key={key} variant="secondary" aria-label={keyName(key, t)} disabled={full} className={CELL} data-phone-offered-key={key} onClick={() => add(key)}><KeyFace name={key} /></Button>)}</KeyRow></div>)}
         </div>
         <p className={HEAD}>{t("mobile.keys.make")}</p>
-        <form className={cn(GRID, "pb-lg")} onSubmit={(event) => { event.preventDefault(); if (made && !keys.includes(made) && !full) { add(made); setTyped(""); } }}>
+        <form className={cn(ROWS, "pb-lg")} onSubmit={(event) => { event.preventDefault(); if (made && !keys.includes(made) && !full) { add(made); setTyped(""); } }}>
+          <KeyRow>
           {MODIFIERS.map((one) => <Button key={one} type="button" variant={held.includes(one) ? "tint" : "secondary"} aria-label={keyName(one, t)} aria-pressed={held.includes(one)} className={CELL} data-phone-make-held={one} onClick={() => setHeld(held.includes(one) ? held.filter((kept) => kept !== one) : [...held, one])}><KeyFace name={one} /></Button>)}
-          <Input value={typed} aria-label={t("mobile.keys.character")} autoCapitalize="none" autoComplete="off" autoCorrect="off" className="h-(--size-mobile-key) px-none text-center text-title" data-phone-make-key="true" onChange={(event) => { const key = typedKey(typed, event.target.value); setTyped(key?.length === 1 ? key.toUpperCase() : ""); }} />
+          <Input size={1} value={typed} aria-label={t("mobile.keys.character")} autoCapitalize="none" autoComplete="off" autoCorrect="off" className="h-(--size-mobile-key) px-none text-center text-title" data-phone-make-key="true" onChange={(event) => { const key = typedKey(typed, event.target.value); setTyped(key?.length === 1 ? key.toUpperCase() : ""); }} />
           <Button type="submit" className="col-span-2 h-(--size-mobile-key) px-xs text-body" disabled={!made || full || keys.includes(made)} data-phone-make-add="true">{made ? t("mobile.keys.add", { key: keyLabel(made) }) : t("mobile.keys.addNone")}</Button>
+          </KeyRow>
         </form>
       </SheetContent>
     </Sheet>

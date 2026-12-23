@@ -302,22 +302,24 @@ it("says under the reply that keys typed here were lost, in the desktop's words,
 });
 
 const CHORDS = { answer: true, terminal_chords: true };
-/** Types `text` in the reply, as the phone's keyboard does. */
+/** Puts `text` in the field the keyboard is up for, as the phone's keyboard does. */
 const write = (container: HTMLElement, text: string) => act(async () => {
-  const field = container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  const field = document.activeElement as HTMLTextAreaElement;
+  expect(container.contains(field)).toBe(true);
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);
   field.dispatchEvent(new Event("input", { bubbles: true }));
 });
 
 it("holds Ctrl, Alt and ⇧ for the next key alone, tapped or typed, and types nothing into the reply", async () => {
   const { container, key, tap, answer, pressed, names } = await onTerminal(true, CHORDS);
-  const field = () => container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  const reply = () => container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  const field = () => document.activeElement as HTMLTextAreaElement;
   expect(names()).toEqual(["Ctrl", "Alt", ...ARROWS, ...ROW]);
   await tap("ctrl");
-  expect([key("ctrl").getAttribute("aria-pressed"), field().placeholder, document.activeElement === field()]).toEqual(["true", "Character to press with Ctrl", true]);
+  expect([key("ctrl").getAttribute("aria-pressed"), field().placeholder]).toEqual(["true", "Character to press with Ctrl"]);
   await write(container, "r");
   await answer();
-  expect([field().value, key("ctrl").getAttribute("aria-pressed")]).toEqual(["", "false"]);
+  expect([reply().value, key("ctrl").getAttribute("aria-pressed"), field() === reply()]).toEqual(["", "false", true]);
   await tap("ctrl", "alt", "left");
   await answer();
   // Pressed again it is let go, and a key with no such chord sends nothing.
@@ -325,11 +327,42 @@ it("holds Ctrl, Alt and ⇧ for the next key alone, tapped or typed, and types n
   await answer();
   await tap("ctrl");
   await write(container, "1");
-  expect(field().value).toBe("");
+  expect([field().value, reply().value]).toEqual(["", ""]);
   await tap("ctrl");
   await write(container, "1");
-  expect(field().value).toBe("1");
+  expect(reply().value).toBe("1");
   expect(pressed()).toEqual(["w1:p1 ctrl+r", "w1:p1 ctrl+alt+left", "w1:p1 tab"]);
+});
+
+// A Korean keyboard joins a letter to the syllable before the cursor, so "아" and ㅊ are "앛" with nothing added.
+it("sends a held key's Korean letter and leaves the words written in the reply as they were", async () => {
+  const { container, tap, answer, pressed } = await onTerminal(true, CHORDS);
+  const reply = container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+  const joined = (letter: string, over: Record<string, string>) => { const { value } = document.activeElement as HTMLTextAreaElement; return write(container, over[value] ?? value + letter); };
+  reply.focus();
+  await write(container, "아");
+  await tap("ctrl");
+  await joined("ㅊ", { 아: "앛" });
+  await answer();
+  expect([pressed(), reply.value, document.activeElement === reply]).toEqual([["w1:p1 ctrl_c"], "아", true]);
+  // The letter that went is no part of the next one.
+  await joined("ㅏ", { ㅊ: "차" });
+  expect(reply.value).toBe("아ㅏ");
+});
+
+it("keeps a modifier held when its key cannot go yet, and lets it go when another agent's terminal opens", async () => {
+  const { container, key, tap, open, serve, connection, pressed } = await onTerminal(true, CHORDS);
+  const held = () => key("ctrl").getAttribute("aria-pressed");
+  await tap("ctrl");
+  await act(async () => { connection.sendReply("go on"); });
+  await write(container, "r");
+  expect([pressed(), held()]).toEqual([["w1:p1 undefined"], "true"]);
+  await serve({ type: "input_result", request_id: String(FakeSocket.instances.at(-1)!.sent.findLast((message) => message.type === "input")!.request_id), ok: true, reason: null });
+  await write(container, "r");
+  expect([pressed().slice(1), held()]).toEqual([["w1:p1 ctrl+r"], "false"]);
+  await tap("ctrl");
+  await open("w1:p2");
+  expect(held()).toBe("false");
 });
 
 it("chooses the keys and their order from a held key, makes one of its own, and keeps them for the next load", async () => {
