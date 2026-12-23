@@ -46,13 +46,22 @@ export const AGENTS: DeskAgent[] = [
   { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5" }], efforts: [{ id: "high", label: "high" }] },
 ];
 const CREATOR: DeskBot = { id: BOT, name: "크리에이터", default: false, look: { animal: "fox", color: "slate" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high", selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 14, running: 0 };
-const DESK: DeskSection = { selection: { agent: "claude", model: null, effort: null }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [CREATOR] } as DeskSection;
+export const DESK: DeskSection = { selection: { agent: "claude", model: null, effort: null }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [CREATOR] } as DeskSection;
 
 const METHOD = { line: "내 브라우저(Aside)로 질문 게시판의 \"미답변\"을 봐요", steps: ["내 브라우저(Aside)로 인프런 강의 관리의 질문 게시판을 열어요.", "\"미답변\"만 골라요.", "제목, 올린 날, 링크를 모아 어제 목록과 견줘요."], miss: "로그인 화면이 나오거나 게시판이 안 열리면 못 봄으로 남겨요." };
 const daily = (time: string) => ({ kind: "daily", time }) as const;
 
 export function automation(id: string, name: string, extra: Partial<Automation>, bot = BOT): Automation {
   return { id, name, task: "하네스 강의 질문 중 아직 답 안 한 것 찾기", schedule: daily("09:00"), reads_as: daily("09:00"), next_run_at_unix_ms: null, agent: { kind: "claude" }, bot: { id: bot }, running: false, done: false, unseen: 0, records: [], ...extra };
+}
+
+/** The runs of one automation in its one thread, newest first, each ended its own way, and one whose thread was deleted; the thread itself is done now. */
+export function oneThreadRuns(now: number, bot = BOT): Extract<Automation["records"][number], { kind: "run" }>[] {
+  const run = (number: number, state: "succeeded" | "failed" | "stopped", minutes: number, thread = THREAD) => {
+    const at = now - (6 - number) * DAY;
+    return { kind: "run" as const, number, trigger: "scheduled" as const, due_unix_ms: at, started_at_unix_ms: at, ended_at_unix_ms: at + minutes * MINUTE, state, attempt: 1, opened: false, resumable: false, conversation_missing: false, seen: true, thread: { number: thread, bot, state: thread === THREAD ? "done" as const : null, item: number * 10 } };
+  };
+  return [run(5, "succeeded", 3), run(4, "failed", 1), run(3, "stopped", 2), run(2, "succeeded", 4), run(1, "succeeded", 3, THREAD - 30)];
 }
 
 export function row(number: number, now: number, title: string, extra: Partial<DeskThreadRow> = {}, bot = BOT): DeskThreadRow {

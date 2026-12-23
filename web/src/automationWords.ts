@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import { agentProductName } from "./agentAdapters";
 import { formatElapsed } from "./components/elapsed";
 import type { InterfaceLanguage } from "./i18n/locale";
-import type { Automation, AutomationPauseReason, AutomationRecord, AutomationRun, AutomationSchedule, AutomationSpend, AutomationWeekday } from "./snapshot";
+import type { Automation, AutomationPauseReason, AutomationRecord, AutomationRun, AutomationRunThread, AutomationSchedule, AutomationSpend, AutomationWeekday } from "./snapshot";
 import { targetAim, waitConditionWords } from "./missionLine";
 import { compactTokens } from "./usageHistory";
 
@@ -291,7 +291,7 @@ function spanText(first: number, last: number, now: number, zone: string | undef
 
 /** A run's mark and words (B16, B22, B24): its length when it finished the task, else why it did not. */
 export function runText(run: RunFacts, language: InterfaceLanguage, t: Translate): RecordText {
-  if (run.thread) return threadRunText(run.thread, t);
+  if (run.thread) return sharedThreadRunText(run, run.thread, t);
   // A bot automation's post that could not be placed names why (PRD bot-automation B13): the room's own words for a full line.
   if (run.state === "failed" && run.reason && !PAUSE_CODES[run.reason] && run.attempt <= 1 && POST_REFUSALS.has(run.reason)) {
     return { tone: "failed", text: t("automation.record.postFailed", { reason: postRefusalText(run.reason, t) }), gone: true };
@@ -308,8 +308,7 @@ export function runText(run: RunFacts, language: InterfaceLanguage, t: Translate
       return { tone: "failed", text: pause ? pauseReasonText(pause, t) : t("automation.record.failed", { count: run.attempt }) };
     }
     case "stopped":
-      // A person ended it, or the core of another machine read it and stopped it.
-      return { tone: "stopped", text: run.reason === "automation_machine_changed" ? t("automation.record.stoppedMachine") : t("automation.record.stopped") };
+      return stoppedText(run, t);
   }
 }
 
@@ -322,11 +321,32 @@ function postRefusalText(code: string, t: Translate): string {
 }
 
 /**
- * A bot automation's run (PRD bot-automation B13, D-28): its mark is its thread's state now, `#57 · 진행 중` grey while the bot
+ * The runs of an automation share its one thread (ADR 0070), whose state now is the newest one's: each run reads as it ended
+ * itself, and one that still goes as asking or working. A run from before that, which has no message of its own there (`item`),
+ * had its thread to itself and reads as the thread does; so does any whose thread is gone.
+ */
+function sharedThreadRunText(run: RunFacts, thread: AutomationRunThread, t: Translate): RecordText {
+  if (thread.state === null || thread.item === undefined) return threadRunText(thread, t);
+  switch (run.state) {
+    case "succeeded": return threadRunText({ ...thread, state: "done" }, t);
+    case "failed": return threadRunText({ ...thread, state: "stopped" }, t);
+    case "stopped": return { ...threadRunText(thread, t), ...stoppedText(run, t) };
+    case "starting":
+    case "running": return threadRunText({ ...thread, state: thread.state === "asking" ? "asking" : "working" }, t);
+  }
+}
+
+/** A person ended it, or the core of another machine read it and stopped it. */
+function stoppedText(run: RunFacts, t: Translate): { tone: "stopped"; text: string } {
+  return { tone: "stopped", text: run.reason === "automation_machine_changed" ? t("automation.record.stoppedMachine") : t("automation.record.stopped") };
+}
+
+/**
+ * A thread as a run's mark (PRD bot-automation B13, D-28): `#57 · 진행 중` grey while the bot
  * or a session it started works or waits for a seat, `!` while it asks the operator, ✓ once all is done, ✗ when it failed; a
  * thread no longer kept dims and opens nothing.
  */
-export function threadRunText(thread: NonNullable<AutomationRun["thread"]>, t: Translate): RecordText {
+export function threadRunText(thread: AutomationRunThread, t: Translate): RecordText {
   const number = { thread: thread.number };
   const at = { thread: thread.number, bot: thread.bot, ...(thread.item !== undefined ? { item: thread.item } : {}) };
   switch (thread.state) {

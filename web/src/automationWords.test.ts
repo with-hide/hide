@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInterfaceI18n } from "./i18n/instance";
-import { lastResult, lineTime, lookText, nextRunText, onceText, untilText, recentSpendText, recordText, scheduleText, scheduleWithDate, spendText, threadRunText, whenText } from "./automationWords";
-import type { Automation, AutomationRecord } from "./snapshot";
+import { lastResult, lineTime, lookText, nextRunText, onceText, untilText, recentSpendText, recordText, runText, scheduleText, scheduleWithDate, spendText, threadRunText, whenText } from "./automationWords";
+import type { Automation, AutomationRecord, AutomationRun, DeskThreadState } from "./snapshot";
 
 // PRD automations B3, B6, B20, B22: what the table, the detail and the phone
 // say for a schedule, a next time and a record, read in the zone the core
@@ -142,5 +142,22 @@ describe("a bot run's thread", () => {
   it("names the run's message in its thread, and none for a run from before one thread per automation", () => {
     expect(threadRunText({ number: 170, bot: "creator", state: "done", item: 41 }, ko)).toMatchObject({ thread: 170, bot: "creator", item: 41 });
     expect(threadRunText({ number: 128, bot: "creator", state: "done" }, ko)).not.toHaveProperty("item");
+  });
+
+  it("reads each run as it ended itself, whatever the thread they share does now", () => {
+    const read = (state: AutomationRun["state"], now: DeskThreadState | null, item?: number) => {
+      const { tone, text } = runText({ state, attempt: 1, started_at_unix_ms: NOW, ended_at_unix_ms: NOW, thread: { number: 170, bot: "creator", state: now, ...(item === undefined ? {} : { item }) } }, "ko", ko);
+      return [tone, text];
+    };
+    expect(read("failed", "done", 41)).toEqual(["failed", "#170 · 실패"]);
+    expect(read("stopped", "done", 41)).toEqual(["stopped", "멈춤 · 사람이 끝냄"]);
+    expect(read("succeeded", "stopped", 41)).toEqual(["ok", "#170 · 끝남"]);
+    expect(read("succeeded", "asking", 41)).toEqual(["ok", "#170 · 끝남"]);
+    // A call put off leaves its thread at rest while its run still goes.
+    expect(read("running", "done", 41)).toEqual(["running", "#170 · 진행 중"]);
+    expect(read("running", "asking", 41)).toEqual(["asking", "#170 · 확인 기다림"]);
+    expect(read("failed", null, 41)).toEqual(["skipped", "#170 · 남아 있지 않음"]);
+    // A run from before one thread per automation had its thread to itself, and ended once its message was posted.
+    expect(read("succeeded", "working")).toEqual(["running", "#170 · 진행 중"]);
   });
 });
