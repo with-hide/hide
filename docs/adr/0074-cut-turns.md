@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-23
-- Code: `hide-core/src/desk/thread_store/turn.rs`, `hide-core/src/runtime/desk/cut.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/desk.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/automation_threads.rs`
+- Code: `hide-core/src/desk/thread_store/turn.rs`, `hide-core/src/runtime/desk/cut.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/desk.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/automation_threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/handle.rs`
 
 ## Context
 
@@ -32,6 +32,13 @@ A start leaves a mark whose turn goes on in a room it took over, and settles eve
 
 A message that left the line in the body while the index still counts it waiting is cut too, since no agent has it.
 The waiting cards of a process that is gone close at the same start.
+
+### A message Hide took
+
+A message is answered as taken, to a window, a phone and an outside connection alike, only once its thread and the index written after it are on disk (`Threads::unsaved`), waited for off the runtime's lock (`DeskThreadAnswer::settle`).
+So a Hide killed right after that answer starts with the message, which goes or is asked about as above.
+One whose write fails or takes past ten seconds is refused `desk_thread_unsaved`.
+The core holds it all the same, so the box keeps its words, and the same press goes again under the same key, which the core answers with that one message once it is written.
 
 ### The question
 
