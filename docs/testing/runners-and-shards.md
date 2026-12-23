@@ -74,10 +74,27 @@ The others change CI, the Windows layer, a line of Windows code or a hunk inside
 The accepted risk is the macOS one: a pull request that breaks only Windows merges green, and main's push run, or the next nightly, is the first to show it.
 A main push run that fails only in Windows jobs does not stop merges; it is fixed before the next release, whose tagged commit's main `verify` must pass, Windows included ([CONTRIBUTING.md](../../CONTRIBUTING.md#when-mains-push-run-fails)).
 The plan has no way for a pull request to ask for lanes by name, since every lane follows from its paths; a pull request that its author knows is risky on Windows runs the Windows web and desktop `@platform` suites and agy before it merges with `gh workflow run nightly.yml --ref <branch> -f lane=windows`, and one Windows test file with `gh workflow run repeat.yml --ref <branch> -f runner=windows`.
-`windows check` itself is three jobs of `windows-check.yml` that start together on three runners, so a pull request that changes a Windows path waits for its longest job, not for their sum.
-One job held them in a row: 26.7 minutes on pull request run 44962109854 (4.2 of the workspace's compile, 7.6 of the test build, 7.2 of the Rust tests, 5.7 of the web unit suite and the rest setup) and 17.5 on main's warm cache (run 44964698382), while the Linux lines of a run end about 14 minutes in.
-Split, pull request run 44979728847 ended the lane 20.2 minutes after the run started, against 28.0 for the one job on main run 44977591536 of the same base, with the same 43 nextest calls, 1231 Rust tests and both unit suites' counts: `compile` ran 5.6 minutes, `web unit` 8.2 and `rust tests` 19.0 (8.1 of test build, about 9.8 of tests), so the lane now ends with the Rust tests' own build and run, over the 18 minutes it was cut for.
-`compile` checks every target of the workspace, `rust tests` builds the test binaries and runs every Windows Rust step on them in the order and under the conditions the one job had, and `web unit` runs the web and desktop unit suites; no check runs in two of them (`WindowsCheckLane` in `scripts/tests/test_ci_plan.py`).
+`windows check` itself is `windows-check.yml`, whose Rust side is laid out as the Rust lane's shards are ([below](#the-rust-lanes-shards)): the tests are built once, packed, and run by shards that compile nothing.
+
+- `build core tests` and `build other tests` pack hide-core's tests and every other member's, side by side.
+  hide-core's test crate alone takes most of the compile, so on one runner everything else waited for it: 14.0 minutes for one archive of the whole workspace against 9.7 and 7.0 for the two (run 51193920648).
+  Between them they build every target of the workspace, which is the proof that it compiles for Windows.
+- `core tests` (two shards) and `other tests` (three) each wait for their own archive alone, so a slow build holds back its own tests and not the other's.
+- `prepared tests` runs the ignored tests that start panes in the built pane holder with its pinned ConPTY runtime, and the one that asks the runner's own OpenSSH, one at a time, with the holder and `hide` the archive holds.
+- `web unit` runs the web and desktop unit suites in two shards.
+
+Until 2026-12-23 one job built the tests and then ran 49 `nextest` calls in a row, each naming the tests that may run, so a new test ran on Linux alone unless its author also named it there: 1,671 of about 12,600 tests ran on Windows, in 25 minutes.
+All 1,671 run in the new layout, among 7,876, and none failed (run 51207341036).
+With shards that waited for both archives, that run took 18.0 minutes on four and run 51218021670 18.2 on five, because the slower build, 7 to 12.8 minutes by the runner it gets, held every shard; so each archive has its own.
+The lane now names only what it leaves out:
+
+| Left out on Windows | Why |
+| --- | --- |
+| `hide-platform`, `hide-vt`, `hide-holder`, `hide-holder-protocol`, `hide-relay`, `hide-relay-protocol` | A Windows lane of their own runs each whole, with what it needs prepared (`os contract`, `vt`, `relay-protocol`) |
+| hide-core's `runtime::tests` and `runtime::desk`, but for the eleven modules the core shards' `TESTS` keeps | Time: they would take as long here as everything else together. They drive the core's state with a stand-in engine, node and clock, and the Rust lane runs them. They do not all pass here: 344 of 3,544 failed in the one Windows run of them (51193920648), 163 because their fixture spells a path with `\`, reads `HOME` or starts `/bin/sleep`, and 181 that nobody has read yet (#4385). The kept modules hold a case only Windows has: a folder in its spelling, a program it starts or ends, its time zones |
+| A test marked `#[cfg_attr(windows, ignore = "...")]` | Its own reason, beside it ([rust-tests.md](rust-tests.md#writing-a-rust-test)) |
+
+A test for a Windows case in the core's state goes in a kept module, or its module is added to that `TESTS` once its tests pass on Windows, which `gh workflow run repeat.yml --ref <branch> -f runner=windows -f rust='hide-core:lib:runtime::tests::<module>'` shows.
 The lane is still one `windows-check` lane to the plan and to `verify`, which waits on the call: a called workflow fails when one of its jobs fails or is cancelled, and no job of this one has a condition that could skip it.
 `WindowsOnPullRequests` and `RustChange` in `scripts/tests/test_ci_plan.py` check the rule with the paths of real merged pull requests, the item reader with items cut from the files whose Windows code most often met a pull request, and the legs `pr.yml` passes.
 

@@ -4019,6 +4019,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a local Windows path is typed with each `\\` doubled (#4376)"
+    )]
     fn input_reaches_the_threads_pane_with_its_files_and_nothing_reaches_a_pane_that_changed() {
         let node = Arc::new(ScriptedNode::default());
         let mut runtime = runtime(&node);

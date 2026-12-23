@@ -1191,6 +1191,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture's home is HOME, and Windows' is USERPROFILE"
+    )]
     fn defaults_state_dir_under_home() {
         let env = from_map(&[(HOME, "/Users/example")]).unwrap();
         assert_eq!(env.state_dir, PathBuf::from("/Users/example/.hide/state"));

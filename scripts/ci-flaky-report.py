@@ -164,7 +164,7 @@ CANARY_JOBS = "agent canary "
 # keys and green history attached to the identical suite, including build
 # failures; OS-only dispatch still uses the former job names. The Rust lane's
 # one job became its build, lint and test shards (`rust.yml`), and the Windows
-# lane's one job its compile, Rust tests and unit suites (`windows-check.yml`),
+# lane's one job its builds, Rust tests and unit suites (`windows-check.yml`),
 # and the web and desktop checks' one job the web unit suite and the rest:
 # each lane's jobs keep the one lane's key, so its issues match a failure in
 # any of them and close only when every one passed. The Linux web lane's two
@@ -178,8 +178,11 @@ LANE_MOVES = {
     "verify / web and desktop checks (static and desktop)": "verify / web and desktop checks",
     "verify / web build / build hided linux": "verify / web e2e / build hided linux",
     "verify / web build / build web shell linux": "verify / web e2e / build web shell linux",
-    "verify / windows check / compile": "verify / windows check",
-    "verify / windows check / rust tests": "verify / windows check",
+    "verify / windows check / build core tests": "verify / windows check",
+    "verify / windows check / build other tests": "verify / windows check",
+    "verify / windows check / core tests": "verify / windows check",
+    "verify / windows check / other tests": "verify / windows check",
+    "verify / windows check / prepared tests": "verify / windows check",
     "verify / windows check / web unit": "verify / windows check",
     "web e2e (Windows @platform) / build hided nightly-windows": "verify / windows e2e / build hided windows",
     "web e2e (Windows @platform) / web e2e nightly-windows": "verify / windows e2e / web e2e windows",

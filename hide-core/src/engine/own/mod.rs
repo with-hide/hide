@@ -7417,6 +7417,10 @@ mod tests {
     /// The `agent.start` and `agent.prompt` refusals: a busy pane takes
     /// no start, and a prompt waits for the agent to show and not to ask.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows ends a pasted letter with other keys, which the engine contract runs in PowerShell"
+    )]
     fn a_busy_pane_takes_no_start_and_a_prompt_is_pasted_only_into_a_ready_agent() {
         use hide_node_link::holders::ScreenState;
         let holders = Arc::new(Holders::default());
@@ -8694,6 +8698,10 @@ mod tests {
     /// workspace; nothing is typed over the program, and the give-back is
     /// settled, so nothing waits for the next import.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_given_back_conversation_whose_pane_is_busy_resumes_in_a_new_tab_of_its_workspace() {
         let root = tempfile::tempdir().unwrap();
         let place = place(root.path());

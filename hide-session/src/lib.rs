@@ -2962,7 +2962,13 @@ mod tests {
         let busy = claude_dir.join("busy-id.jsonl");
         fs::write(&quiet, b"").unwrap();
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
-        fs::File::open(&quiet).unwrap().set_modified(old).unwrap();
+        // Windows sets a file's time only through a handle opened to write.
+        fs::File::options()
+            .write(true)
+            .open(&quiet)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
         fs::write(&busy, b"").unwrap();
         let mut locator = SessionLocator::new(&crate::Accounts::new(home.path()));
         assert_eq!(
