@@ -1116,18 +1116,6 @@ impl Runtime {
             previous.as_ref(),
             |record| seen.saw_leave(record),
         );
-        // The rows are still the ones before this read, so a pane that left
-        // mid-turn says so, one Reopen closed carries included: its program
-        // ended while it worked (`runtime::child_ends`). So does an agent
-        // whose program ended in a pane that stays.
-        for (id, reason) in &gone {
-            if matches!(
-                reason,
-                crate::coordination::PaneGone::Left | crate::coordination::PaneGone::AgentExited
-            ) {
-                self.child_exited(&ledger, id);
-            }
-        }
         // An agent its pane still holds keeps its registration, and its parent
         // hears once that it did not come back, as of one that ended.
         let kept: Vec<String> = ledger
@@ -1141,6 +1129,18 @@ impl Runtime {
             })
             .map(|record| record.id.clone())
             .collect();
+        // The rows are still the ones before this read, so a pane that left
+        // mid-turn says so, one Reopen closed carries included: its program
+        // ended while it worked (`runtime::child_ends`). So does an agent
+        // whose program ended in a pane that stays.
+        for (id, reason) in &gone {
+            if matches!(
+                reason,
+                crate::coordination::PaneGone::Left | crate::coordination::PaneGone::AgentExited
+            ) {
+                self.child_exited(&ledger, id);
+            }
+        }
         // A restore that did not resume an agent ends its registration
         // whoever carries it, and owes no wake letter for it.
         let unresumed: Vec<String> = gone
