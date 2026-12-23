@@ -324,7 +324,6 @@ impl Runtime {
         mission.origin_report = settled.clone();
         let conductor = mission.conductor.actor.clone();
         self.missions.reports_owed.retain(|owed| owed != id);
-        self.save_missions();
         if let Some(OriginReport::Refused { reason }) = settled {
             crate::diagnostic!(json!({
                 "component": "missions", "kind": "mission.report_refused",
@@ -341,7 +340,11 @@ impl Runtime {
                 true,
                 now,
             );
+            // Handed to its store before the book says the report is settled:
+            // a stop between the two tries the report again.
+            self.save_owed_notices(now);
         }
+        self.save_missions();
     }
 }
 

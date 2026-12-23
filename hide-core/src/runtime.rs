@@ -3066,6 +3066,7 @@ impl Runtime {
         runtime.refresh_agent_scopes();
         // A sleep saved before this start is as closed as it was.
         runtime.sync_input_gate();
+        runtime.take_up_owed_notices();
         if shortcuts_imported {
             runtime.persist_ui_state();
         }

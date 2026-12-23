@@ -1754,7 +1754,10 @@ fn the_input_gate_follows_the_sleep_records_from_the_first_moment_of_the_end() {
         serde_json::json!({"pane_id": SLEEPER}),
     ));
     assert!(gate.admit(SLEEPER).is_err());
-    refused.ingest_agent_sleep_end(SLEEPER, Err(EndError::Failed("did not hand the terminal back".into())));
+    refused.ingest_agent_sleep_end(
+        SLEEPER,
+        Err(EndError::Failed("did not hand the terminal back".into())),
+    );
     assert!(
         gate.admit(SLEEPER).is_ok(),
         "an agent that stayed awake takes input again"
@@ -2347,7 +2350,10 @@ fn an_end_that_fails_leaves_the_agent_awake() {
         "agent_sleep",
         serde_json::json!({"pane_id": SLEEPER}),
     ));
-    runtime.ingest_agent_sleep_end(SLEEPER, Err(EndError::Failed("did not hand the terminal back".into())));
+    runtime.ingest_agent_sleep_end(
+        SLEEPER,
+        Err(EndError::Failed("did not hand the terminal back".into())),
+    );
     assert!(runtime.snapshot().ui_state.agent_sleep.records.is_empty());
     assert!(row(&runtime).get("sleep").is_none());
     assert_ne!(row(&runtime)["status_code"], "sleeping");
