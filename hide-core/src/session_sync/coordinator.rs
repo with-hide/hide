@@ -1364,13 +1364,7 @@ fn catalog_read_asked(context: &SessionSyncContext) -> bool {
     context
         .runtime
         .upgrade()
-        .and_then(|runtime| {
-            runtime
-                .lock()
-                .ok()
-                .map(|guard| guard.ai_catalog_read_pending())
-        })
-        .unwrap_or(false)
+        .is_some_and(|runtime| lock(&runtime).ai_catalog_read_pending())
 }
 
 fn read_ui_attached(context: &SessionSyncContext) -> bool {
