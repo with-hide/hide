@@ -1649,7 +1649,10 @@ fn pi_switched_on_gets_hides_extension_beside_herdrs_and_reads_installed() {
         std::fs::read_to_string(pi_extension(&fixture)).unwrap(),
         hide_agent_hooks::pi_extension::PI.text(
             hide_agent_hooks::route::HookTarget::new(
-                &fixture.target.kit_dir.join("hide-agent-hooks"),
+                &fixture
+                    .target
+                    .kit_dir
+                    .join(format!("hide-agent-hooks{}", std::env::consts::EXE_SUFFIX)),
                 &crate::layout::state_dir_from_process(fixture.home()),
             )
             .and_then(|target| target.of_install(&fixture.target.install))
@@ -1735,7 +1738,7 @@ fn pi_without_its_own_folder_gets_no_folder_made_and_says_why() {
     // The screen words the cause with the folder; the sentence above is the log's.
     let why = hook.why.unwrap();
     assert_eq!(why.cause, crate::PartCause::NotCreatedYet);
-    assert!(why.value.unwrap().ends_with(".pi/agent"));
+    assert!(Path::new(&why.value.unwrap()).ends_with(".pi/agent"));
     assert!(!fixture.home().join(".pi/agent").exists());
 }
 
