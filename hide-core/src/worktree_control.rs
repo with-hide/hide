@@ -555,6 +555,21 @@ impl From<String> for TaskFailure {
     }
 }
 
+/// A call the engine refused keeps the engine's own code, so whoever asked
+/// for the start hears why its terminal did not run (`holder_start_failed`).
+impl From<ControlFailure> for TaskFailure {
+    fn from(failure: ControlFailure) -> Self {
+        let detail = failure.message().to_owned();
+        match failure.code() {
+            Some(code) => Self {
+                code: code.to_owned(),
+                detail,
+            },
+            None => detail.into(),
+        }
+    }
+}
+
 impl From<&str> for TaskFailure {
     fn from(text: &str) -> Self {
         text.to_owned().into()
@@ -2019,10 +2034,7 @@ fn open_tab_and_start_agent(target: &TabTarget, request: &CheckoutTabRequest) {
                             .is_some_and(|start| start.recovery_only)),
             );
         }
-        guard.ingest_task_operation_result(
-            request.id,
-            result.map_err(|failure| TaskFailure::from(failure.message().to_owned())),
-        );
+        guard.ingest_task_operation_result(request.id, result.map_err(TaskFailure::from));
         if request
             .start
             .as_ref()
@@ -3109,6 +3121,21 @@ mod tests {
     use serde_json::Value;
     use std::collections::VecDeque;
     use std::process::Command;
+
+    /// A start whose terminal the engine refused answers with the engine's
+    /// code and keeps its sentence for the log (with-hide/hide#3847).
+    #[test]
+    fn a_refused_start_answers_the_engines_code() {
+        let refused = crate::live::mutation_failure("layout.apply")(EngineError::Refused {
+            code: "holder_start_failed".to_owned(),
+            message: "no terminal".to_owned(),
+        });
+        let failure = TaskFailure::from(refused);
+        assert_eq!(failure.code, "holder_start_failed");
+        assert!(failure.detail.ends_with("no terminal"), "{failure:?}");
+        let other = TaskFailure::from(ControlFailure::Definite("The folder moved.".to_owned()));
+        assert_eq!(other.code, "task_operation.failed");
+    }
 
     #[test]
     fn a_tab_whose_saved_folder_is_gone_is_refused_with_that_reason() {
