@@ -1505,6 +1505,8 @@ fn a_reply_beside_a_card_that_says_nothing_was_finished_is_no_result() {
         told.text
     );
     desk.end(&told, TurnOutcome::Done);
+    desk.runtime.snapshot.navigator.agents.clear();
+    desk.runtime.desk_note_session_asks();
 
     let (_, grant) = desk.say("plan the launch");
     assert_eq!(desk.ask_no_result(grant), Err("invalid_request".into()));
