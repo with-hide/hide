@@ -3626,6 +3626,14 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn a_panic_elsewhere_under_the_core_lock_costs_no_bell() {
+        let bell = Bell::start(json!({}));
+        crate::recover::tests::panic_under(&bell.runtime);
+        bell.pass(&mut Doorbell::default(), now());
+        assert_eq!(bell.typed().len(), 1);
+    }
+
     /// A timely prompt hook pulls the letter, prints it, and confirms it: the
     /// letter is delivered once, never belled again, tells its sender nothing,
     /// and the operator's next prompt promises no waiting letter.
