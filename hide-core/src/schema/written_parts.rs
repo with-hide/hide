@@ -84,7 +84,7 @@ fn remote() -> Server {
 
 fn git() -> Source {
     Source::Git {
-        url: text("https://github.com/acme/skills"),
+        url: text("https://git.example.com/acme/skills"),
         path: text("style"),
         reference: Some(text("main")),
         commit: text("0123456789abcdef"),
@@ -163,7 +163,7 @@ fn report() -> StoreReport {
             source: SourceSpec::Git {
                 url: text("acme/skills"),
             },
-            url: Some(text("https://github.com/acme/skills")),
+            url: Some(text("https://git.example.com/acme/skills")),
             commit: Some(text("0123456789abcdef")),
             tag: Some(text("v1.0")),
             reference: Some(text("main")),
