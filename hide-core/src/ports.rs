@@ -320,7 +320,7 @@ mod tests {
                 let exclusion = in_use
                     .get(&checkout)
                     .expect("cleanup must exclude the live listener's checkout");
-                assert_eq!(exclusion.code, "port");
+                assert_eq!(exclusion.code, crate::worktree_cleanup::InUseCode::Port);
                 assert_eq!(exclusion.port, Some(endpoint.port()));
             }
             drop(fixture);
