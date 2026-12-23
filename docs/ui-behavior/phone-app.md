@@ -220,6 +220,7 @@ A computer before this version shows no `+`, and the reply bar is as before.
 A conversation can be searched: on a computer whose hello says `find`, a magnifier stands at the right of a detail's head while its conversation shows, and opens the find bar over the messages, under the state strip (operator decision 2026-12-23): the field, the count inside it, `⌃`, `⌄` and `×`, the desktop's bar at a finger's size (`web/src/mobile/FindBar.tsx`).
 The keyboard's search searches the agent's whole record on the computer by the desktop's rule ([thread.md](session-thread/thread.md)) and shows the newest hit, its words lit and brought to the middle; `⌃` goes to older hits and `⌄` to newer, round from either end, and the count reads as the desktop's (`1/3`, `+` when the record holds more than was searched, `찾는 중…`).
 A hit the phone does not hold brings the conversation around it in place of what it held, with up to eight messages after it, and older pages go on from there; while it stands so nothing the agent does now is drawn, and `최신으로`, or a reply sent, comes back to the newest page.
+While the keyboard is up for the bar, the tray over the box below, and a bot's `확인할 것`, step aside as they do while the box is written in, and stand again once the search is sent.
 Closing the bar lights nothing any more and leaves the conversation where the hit took it.
 A connection lost ends the search, and the next press asks it again.
 The terminal tab has no find, and a computer before it shows no magnifier.

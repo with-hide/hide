@@ -146,3 +146,26 @@ it("searches a term again that found nothing or whose record changed, and says w
     await unmount();
   }
 });
+
+it("takes the tray over the reply away while the find has the keyboard, and brings it back to read the hit", async () => {
+  const { container, serve, q, click, search, unmount } = await finding();
+  try {
+    document.body.append(container);
+    const tray = () => q("footer [data-desk-thread-asks]") !== null;
+    await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...listed, open_asks: [{ id: "q1", text: "Run the tests again?", at_unix_ms: 1 }] }] }], devices: [], interface_language: "en", color_theme: null });
+    await click("[data-phone-find-close]");
+    expect(tray()).toBe(true);
+    await click("[data-phone-find-open]");
+    expect(tray()).toBe(false);
+    await search("expiry");
+    expect(tray()).toBe(true);
+    // Closed while it is written in, the bar leaves nothing hidden.
+    await act(async () => q("[data-phone-find-term]")!.focus());
+    expect(tray()).toBe(false);
+    await click("[data-phone-find-close]");
+    expect(tray()).toBe(true);
+  } finally {
+    await unmount();
+    container.remove();
+  }
+});

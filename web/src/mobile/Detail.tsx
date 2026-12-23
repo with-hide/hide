@@ -30,7 +30,7 @@ import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
 import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, pressLook, readLatest, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
-import { FindBar, FindButton } from "./FindBar";
+import { FindBar, FindButton, useFindWriting } from "./FindBar";
 import { HeldKeyField } from "./HeldKeyField";
 import { QuickKeys } from "./QuickKeys";
 import { useTerminalKeys } from "./terminalKeys";
@@ -628,6 +628,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const { t } = useInterfaceTranslation();
   const disabled = ended || offline;
   const [composing, setComposingHere] = useState(false);
+  const finding = useFindWriting();
   const setComposing = (next: boolean) => {
     setComposingHere(next);
     onComposing(next);
@@ -683,8 +684,8 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
-        {/* The conversation's tray stands directly over the field while reading, and steps aside while the keyboard is up so the conversation stays readable. */}
-        {composing ? null : tray}
+        {/* The conversation's tray stands directly over the field while reading, and steps aside while the keyboard is up, for this field or the find's, so the conversation stays readable. */}
+        {composing || finding ? null : tray}
         <div className="relative min-w-0">
         <Composer
           value={text}
