@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::model::{SshHostSnapshot, SshHostsSnapshot, WslDistributionSnapshot};
+use crate::recover::lock;
 use crate::remote::{SshHostListing, WslListing};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -79,10 +80,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = runtime
-                    .lock()
-                    .map(|mut guard| guard.settle_ssh_hosts(id, &listing, &wsl))
-                    .unwrap_or(false);
+                let changed = lock(&runtime).settle_ssh_hosts(id, &listing, &wsl);
                 if changed {
                     context.notifier.notify();
                 }

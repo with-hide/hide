@@ -15,7 +15,7 @@ use super::super::store::PaneRecord;
 use super::super::thread::{RelayQuestion, ThreadFacts, ThreadNews, ThreadTranscript, ThreadTurn};
 use super::{
     LabelWorker, READ_RETRY_BACKOFF, ReadFailure, ReaderJob, Schedule, UNAVAILABLE_RETRY, Unit,
-    unit_name,
+    client_in, unit_name,
 };
 use crate::links::ledger::{LedgerUpdate, RecordedRequest, SessionIdentity, WorkAuthor};
 
@@ -149,7 +149,7 @@ impl LabelWorker {
                 self.dirty = true;
             }
             self.thread_labels.retain(|label| label.number != number);
-            if let Some(client) = self.ledger.lock().ok().and_then(|client| client.clone())
+            if let Some(client) = client_in(&self.ledger)
                 && let Err(code) = client.ledger(LedgerUpdate::ThreadGone {
                     session: self.thread_session(number),
                 })
@@ -427,7 +427,7 @@ impl LabelWorker {
     /// letters (D-04), its title before Hide AI named it, and its bot and
     /// places (D-09, D-11).
     fn record_thread(&self, number: u64, transcript: &ThreadTranscript, asks: bool) {
-        let Some(client) = self.ledger.lock().ok().and_then(|client| client.clone()) else {
+        let Some(client) = client_in(&self.ledger) else {
             return;
         };
         let session = self.thread_session(number);

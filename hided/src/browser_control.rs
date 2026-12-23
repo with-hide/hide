@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::Uri;
+use hide_core::recover::lock;
 use hide_core::workspace_control::QueryResult;
 use hide_node::pane_proof::process_start;
 use hide_node::ssh::RemoteHost;
@@ -48,7 +49,7 @@ pub type Failure = (&'static str, &'static str);
 pub enum HostCallError {
     /// No desktop window is registered on this machine.
     NoWindow,
-    /// The window registry could not say which window (several, or poisoned).
+    /// The window registry could not say which window (several).
     Window(Failure),
     /// Every request slot to the window is taken.
     Busy,
@@ -282,7 +283,7 @@ impl BrowserControl {
         }
         let started = process_start(registration.owner_pid).ok_or_else(unavailable)?;
         let endpoint = registration.endpoint.trim_end_matches('/');
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         if let Some(host) = hosts.get(&registration.owner_pid) {
             if host.started == started
@@ -316,7 +317,7 @@ impl BrowserControl {
     }
 
     pub fn release(&self, registration: &Registration) -> Result<(), Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         // A stale app cannot remove a later app's registration after PID reuse.
         if hosts.get(&registration.owner_pid).is_some_and(|host| {
             host.endpoint == registration.endpoint.trim_end_matches('/')
@@ -328,7 +329,7 @@ impl BrowserControl {
     }
 
     pub fn caller(&self, pid: i32, checkout_path: &str) -> Result<String, Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         let host = hosts.get(&pid).ok_or_else(unavailable)?;
         Ok(hide_core::workspace_control::gateway_caller_id(
@@ -359,9 +360,7 @@ impl BrowserControl {
 
     /// The owner pids of the windows registered here and still running.
     pub fn owners(&self) -> Vec<i32> {
-        let Ok(mut hosts) = self.hosts.lock() else {
-            return Vec::new();
-        };
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         let mut owners: Vec<i32> = hosts.keys().copied().collect();
         owners.sort_unstable();
@@ -372,9 +371,7 @@ impl BrowserControl {
     /// start (`<pid>.<start>`): a host on a reused process id is another
     /// instance (mission-156 takeover, review S7).
     pub fn owner_marks(&self) -> Vec<String> {
-        let Ok(mut hosts) = self.hosts.lock() else {
-            return Vec::new();
-        };
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         let mut marks: Vec<String> = hosts
             .iter()
@@ -386,7 +383,7 @@ impl BrowserControl {
 
     /// The mark of the host instance `pid` registered (`owner_marks`).
     pub fn owner_mark(&self, pid: i32) -> Option<String> {
-        let mut hosts = self.hosts.lock().ok()?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         hosts
             .get(&pid)
@@ -395,7 +392,7 @@ impl BrowserControl {
 
     /// Whether `pid` registered a window here that still runs.
     pub fn registered(&self, pid: i32) -> Result<(), Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         hosts
             .contains_key(&pid)
@@ -412,7 +409,7 @@ impl BrowserControl {
                 "Use the desktop app's loopback gateway",
             ));
         }
-        let mut nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let mut nodes = lock(&self.nodes);
         let before = nodes
             .remove(node)
             .map(|windows| windows.owners)
@@ -450,7 +447,7 @@ impl BrowserControl {
         pid: i32,
         checkout_path: &str,
     ) -> Result<String, Failure> {
-        let nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let nodes = lock(&self.nodes);
         let (_, key) = linked(&nodes)
             .find(|(name, _)| *name == node)
             .and_then(|(_, windows)| windows.owners.iter().find(|(owner, _)| *owner == pid))
@@ -463,7 +460,7 @@ impl BrowserControl {
 
     /// The one window registered here, if any; several are ambiguous.
     fn own_host(&self) -> Result<Option<Host>, Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         match hosts.len() {
             0 => Ok(None),
@@ -474,7 +471,7 @@ impl BrowserControl {
 
     /// The link of `node`'s one window, if it announced any.
     fn node_window(&self, node: &str) -> Result<Option<RemoteHost>, Failure> {
-        let nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let nodes = lock(&self.nodes);
         match linked(&nodes)
             .find(|(name, _)| *name == node)
             .map(|(_, windows)| windows)
@@ -487,7 +484,7 @@ impl BrowserControl {
 
     /// The link of the one node window there is, if any.
     fn only_node_window(&self) -> Result<Option<RemoteHost>, Failure> {
-        let nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let nodes = lock(&self.nodes);
         let mut windows = linked(&nodes).map(|(_, windows)| windows);
         match (windows.next(), windows.next()) {
             (None, _) => Ok(None),
@@ -632,15 +629,13 @@ impl BrowserControl {
     /// changes or goes) is the backstop for one that never answers.
     #[allow(clippy::disallowed_methods)] // a production retry wait, not test code
     pub fn revoke_all(&self) {
-        let hosts: Vec<(i32, Host)> = match self.hosts.lock() {
-            Ok(mut hosts) => {
-                live(&mut hosts);
-                hosts
-                    .iter()
-                    .map(|(pid, host)| (*pid, host.clone()))
-                    .collect()
-            }
-            Err(_) => return,
+        let hosts: Vec<(i32, Host)> = {
+            let mut hosts = lock(&self.hosts);
+            live(&mut hosts);
+            hosts
+                .iter()
+                .map(|(pid, host)| (*pid, host.clone()))
+                .collect()
         };
         std::thread::scope(|scope| {
             for (pid, host) in &hosts {

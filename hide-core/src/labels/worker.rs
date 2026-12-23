@@ -50,7 +50,7 @@ use crate::links::ledger::{
     without_attachments,
 };
 use crate::links::worker::LinkClient;
-use crate::recover::Resident;
+use crate::recover::{Resident, lock};
 use crate::suggestions::ledger::{ImprovementKind, Signal};
 
 mod threads;
@@ -284,6 +284,11 @@ pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 pub(crate) type SuggestionsHandle =
     Arc<std::sync::Mutex<Option<crate::suggestions::worker::SuggestionClient>>>;
 
+/// The client a shared slot holds now, with the slot let go again.
+pub(super) fn client_in<T: Clone>(slot: &std::sync::Mutex<Option<T>>) -> Option<T> {
+    lock(slot).clone()
+}
+
 /// Hands what went wrong in a pane's turn (a tool call left failed, a stop
 /// for the operator) to the suggestion worker as records of the pane's
 /// session in its folder; without a session or a folder there is nothing to
@@ -304,7 +309,7 @@ fn send_suggestion_records(
     let (Some(session), Some(cwd)) = (session, cwd) else {
         return;
     };
-    let Some(client) = suggestions.lock().ok().and_then(|client| client.clone()) else {
+    let Some(client) = client_in(suggestions) else {
         return;
     };
     let node = target.strip_prefix("device:").unwrap_or(target);
@@ -352,7 +357,7 @@ fn send_session_seen(
     let Some(cwd) = cwd else {
         return;
     };
-    let Some(client) = suggestions.lock().ok().and_then(|client| client.clone()) else {
+    let Some(client) = client_in(suggestions) else {
         return;
     };
     let Ok(node) = crate::node::NodeId::parse(target.strip_prefix("device:").unwrap_or(target))
@@ -776,7 +781,7 @@ impl LabelWorker {
         // Settled before anything is laid on a payload, so the first
         // projection already shows what the store proves.
         let mut changed = self.ensure_generator(now);
-        let has_ledger = self.ledger.lock().is_ok_and(|ledger| ledger.is_some());
+        let has_ledger = lock(&self.ledger).is_some();
         let asks = self.asks();
         let mut seen = HashSet::new();
         for observed in agents {
@@ -1727,7 +1732,7 @@ impl LabelWorker {
         else {
             return;
         };
-        if !self.ledger.lock().is_ok_and(|ledger| ledger.is_some()) {
+        if lock(&self.ledger).is_none() {
             return;
         }
         self.metadata_in_flight = true;
@@ -2364,11 +2369,7 @@ impl LabelWorker {
                 agent: pane.agent.as_str().to_owned(),
                 session_id: native_id,
             };
-            let context = self
-                .ledger
-                .lock()
-                .ok()
-                .and_then(|client| client.as_ref().and_then(|client| client.context(&session)));
+            let context = client_in(&self.ledger).and_then(|client| client.context(&session));
             // A missing or evicted context is unknown lineage, not a root.
             let parent = context
                 .as_ref()
@@ -2423,7 +2424,7 @@ impl LabelWorker {
                 .map(|event| event.offset)
                 .collect::<Vec<_>>();
             let requests = recorded;
-            if let Some(client) = self.ledger.lock().ok().and_then(|client| client.clone()) {
+            if let Some(client) = client_in(&self.ledger) {
                 let unjudged = requests
                     .iter()
                     .filter(|request| {
@@ -2977,7 +2978,7 @@ impl LabelWorker {
             }),
             (None, None) => None,
         };
-        let ledger_client = self.ledger.lock().ok().and_then(|client| client.clone());
+        let ledger_client = client_in(&self.ledger);
         let ledger = ledger_session.as_ref().and_then(|session| {
             ledger_client
                 .as_ref()
@@ -3512,7 +3513,7 @@ impl LabelWorker {
                     .iter()
                     .map(|summary| summary.offset)
                     .collect::<Vec<_>>();
-                let client = self.ledger.lock().ok().and_then(|client| client.clone());
+                let client = client_in(&self.ledger);
                 let kept = match (outcome.ledger_session.clone(), client) {
                     _ if summaries.is_empty() => true,
                     (Some(session), Some(client)) => {
@@ -3543,7 +3544,7 @@ impl LabelWorker {
                         .clone_from(&outcome.goal_evidence_refresh);
                 }
                 if let Some(session) = outcome.ledger_session.clone()
-                    && let Some(client) = self.ledger.lock().ok().and_then(|client| client.clone())
+                    && let Some(client) = client_in(&self.ledger)
                     && client
                         .ledger_started_at()
                         .is_some_and(|since| outcome.request_at_unix_ms >= since)
@@ -3817,8 +3818,7 @@ impl LabelWorker {
                         && outcome.work_author
                         && let Some(session) = outcome.ledger_session.clone()
                         && let Some(offset) = outcome.offset
-                        && let Some(client) =
-                            self.ledger.lock().ok().and_then(|client| client.clone())
+                        && let Some(client) = client_in(&self.ledger)
                         && let Err(code) = client.ledger(LedgerUpdate::Unjudged {
                             session,
                             offsets: vec![offset],
@@ -3868,7 +3868,7 @@ impl LabelWorker {
                     && outcome.work_author
                     && let Some(session) = outcome.ledger_session.clone()
                     && let Some(offset) = outcome.offset
-                    && let Some(client) = self.ledger.lock().ok().and_then(|client| client.clone())
+                    && let Some(client) = client_in(&self.ledger)
                     && let Err(code) = client.ledger(LedgerUpdate::Unjudged {
                         session,
                         offsets: vec![offset],
@@ -4190,11 +4190,7 @@ impl Reader {
                     }
                     ReaderJob::Write(write) => {
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            let client = ledger
-                                .lock()
-                                .ok()
-                                .and_then(|value| value.clone())
-                                .ok_or("record_ledger_unavailable")?;
+                            let client = client_in(&ledger).ok_or("record_ledger_unavailable")?;
                             write.save(&client)
                         }))
                         .unwrap_or_else(|_| Err("reader_panicked".into()));
@@ -4260,7 +4256,7 @@ impl Reader {
                             agent: request.agent.as_str().into(),
                             session_id: id.clone(),
                         };
-                        let Some(client) = ledger.lock().ok().and_then(|l| l.clone()) else {
+                        let Some(client) = client_in(&ledger) else {
                             return Err("record_ledger_unavailable".into());
                         };
                         if client.ledger_started_at().is_none() {

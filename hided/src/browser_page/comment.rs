@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine;
+use hide_core::recover::lock;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
@@ -190,7 +191,7 @@ impl CommentSessions {
     ) -> Result<Option<Added>, String> {
         let request = request(event)?;
         let key = request.key();
-        let mut sessions = self.sessions.lock().map_err(|_| "comment sessions")?;
+        let mut sessions = lock(&self.sessions);
         if let Some((pick, note)) = request.add {
             return Ok(take_pick(&mut sessions, &key, connection, pick, note));
         }
@@ -254,12 +255,14 @@ impl CommentSessions {
                     "reason": failure.reason,
                 }));
             }
-            if let Ok(mut sessions) = registry.sessions.lock()
-                && sessions
+            {
+                let mut sessions = lock(&registry.sessions);
+                if sessions
                     .get(&key)
                     .is_some_and(|session| session.generation == generation)
-            {
-                sessions.remove(&key);
+                {
+                    sessions.remove(&key);
+                }
             }
             let reason = outcome.err().map(|failure| failure.reason);
             let _ = frames.send(frame(&key, false, reason.as_deref())).await;
@@ -269,7 +272,8 @@ impl CommentSessions {
 
     /// The screen went: its sessions end and their leases with them.
     pub fn release(&self, connection: u64) {
-        if let Ok(mut sessions) = self.sessions.lock() {
+        {
+            let mut sessions = lock(&self.sessions);
             for session in sessions
                 .values_mut()
                 .filter(|session| session.connection == connection)
@@ -321,8 +325,8 @@ struct Own<'a> {
 impl Own<'_> {
     /// Holds `pick` for the screen's note, or lets the held one go.
     fn keep(&self, pick: Option<Pick>) {
-        if let Ok(mut sessions) = self.registry.sessions.lock()
-            && let Some(session) = sessions.get_mut(self.key)
+        let mut sessions = lock(&self.registry.sessions);
+        if let Some(session) = sessions.get_mut(self.key)
             && session.generation == self.generation
         {
             session.pick = pick;

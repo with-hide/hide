@@ -24,6 +24,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::{AccountPath, AgentAdapter, McpFormat};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use toml_edit::{Item, TableLike};
@@ -52,7 +53,8 @@ pub const MAX_KEY_NAME_BYTES: usize = 256;
 
 /// One MCP server as Hide keeps it: its name in the agents' files and how it
 /// is reached.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "McpServer")]
 pub struct Server {
     pub name: String,
     pub reach: Reach,
@@ -60,8 +62,9 @@ pub struct Server {
 
 /// How an agent reaches a server: by starting a program on this machine, or
 /// at an address.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "kind")]
+#[schemars(rename = "McpReach")]
 pub enum Reach {
     Local {
         command: String,
@@ -83,8 +86,9 @@ pub enum Reach {
 }
 
 /// The protocol a remote server speaks.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "McpRemote")]
 pub enum Remote {
     /// MCP's Streamable HTTP.
     Http,

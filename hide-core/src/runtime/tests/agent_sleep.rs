@@ -2046,17 +2046,19 @@ fn visiting_a_failed_terminal_preserves_sleep_without_starting_an_agent() {
     let (mut runtime, checkout_id) = asleep();
     let identity = row(&runtime)["identity_label"].clone();
     let mut failed = session(Some(99));
-    failed
+    let kept = failed
         .panes
         .iter_mut()
         .find(|pane| pane.pane_id == SLEEPER)
-        .unwrap()
-        .failed_terminal_id = Some("failed-terminal".into());
+        .unwrap();
+    kept.failed_terminal_id = Some("failed-terminal".into());
+    kept.conversation_kept = true;
     runtime.ingest_session(Ok(failed));
     runtime.dispatch_json(&focus_tab_event(&checkout_id, "w-order:t2"));
     assert_eq!(row(&runtime)["sleep"]["state"], "sleeping");
     assert_eq!(row(&runtime)["identity_label"], identity);
     assert_eq!(pane(&runtime)["failed_terminal_id"], "failed-terminal");
+    assert_eq!(pane(&runtime)["conversation_kept"], true);
     assert!(!runtime.dispatch_json(&event(
         "agent_wake",
         serde_json::json!({"pane_id": SLEEPER})

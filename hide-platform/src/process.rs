@@ -2108,7 +2108,12 @@ mod sys {
     fn own_program() -> io::Result<PathBuf> {
         #[cfg(target_os = "macos")]
         {
-            let image = image_of(std::process::id())?;
+            let image = image_of(std::process::id()).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("this program's own file could not be read: {error}"),
+                )
+            })?;
             match crate::fs::identity::file_id(&image.path) {
                 Ok(file) if file == image.file => Ok(image.path),
                 Ok(_) | Err(_) => Err(io::Error::other(super::ProgramReplaced(image.path))),
@@ -4564,9 +4569,11 @@ mod sys {
     }
 
     /// The kernel names the program's path but not its file; the program's
-    /// own mapping does. Its text is the lowest file-backed region whose
-    /// file the kernel names at that path, and a region's file is the one
-    /// the process mapped, so a file put at the path later is not it.
+    /// own mapping does. Its text is the lowest region that maps the file at
+    /// that path, or a file the kernel names there: a region's file is the one
+    /// the process mapped, so a file put at the path later is not it. Names
+    /// alone do not settle it, since a file with several (hard links) is
+    /// named by the one used last, which can change between two reads.
     #[cfg(target_os = "macos")]
     pub(super) fn image_path(pid: u32) -> io::Result<PathBuf> {
         use std::os::unix::ffi::OsStringExt;
@@ -4590,9 +4597,14 @@ mod sys {
 
         let path = image_path(pid)?;
         let buffer = path.as_os_str().as_bytes();
+        let at_path = crate::fs::identity::file_id(&path).ok();
         let mut address = 0_u64;
         for _ in 0..mac::REGION_LIMIT {
-            let region = mac::region_at(pid, address)?;
+            let region = match mac::region_at(pid, address) {
+                // No region is left above the address.
+                Err(error) if error.raw_os_error() == Some(libc::EINVAL) => break,
+                region => region?,
+            };
             let named: Vec<u8> = region
                 .prp_vip
                 .vip_path
@@ -4601,15 +4613,13 @@ mod sys {
                 .map(|&byte| byte as u8)
                 .take_while(|&byte| byte != 0)
                 .collect();
-            if named == buffer {
-                let stat = &region.prp_vip.vip_vi.vi_stat;
-                // `st_dev` is a signed `dev_t` that a path's metadata widens
-                // with its sign; the region keeps the same bits unsigned.
-                let volume = stat.vst_dev as i32 as u64;
-                return Ok(super::Image {
-                    path,
-                    file: crate::fs::identity::FileId::new(volume, u128::from(stat.vst_ino)),
-                });
+            let stat = &region.prp_vip.vip_vi.vi_stat;
+            // `st_dev` is a signed `dev_t` that a path's metadata widens
+            // with its sign; the region keeps the same bits unsigned.
+            let volume = stat.vst_dev as i32 as u64;
+            let file = crate::fs::identity::FileId::new(volume, u128::from(stat.vst_ino));
+            if named == buffer || at_path == Some(file) {
+                return Ok(super::Image { path, file });
             }
             address = region
                 .prp_prinfo

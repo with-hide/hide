@@ -5,6 +5,7 @@ import { askBot, cardBot, asksIn, askThread, boxWords, headFaceBot, headWords, l
 import { deskSendRefusal } from "./deskBox";
 import { outgoing, pickMention } from "./deskComposer";
 import { initializeInterfaceI18n } from "./i18n/instance";
+import { botRefusalText } from "./mobile/BotBox";
 import type { DeskBot, DeskItem, DeskThreadRow } from "./snapshot";
 
 const t = initializeInterfaceI18n("ko").getFixedT(null, "translation") as TFunction<"translation">;
@@ -130,5 +131,17 @@ describe("what a refused call says", () => {
   it("names why a bot was not called, not a failed send", () => {
     expect(deskSendRefusal("desk_thread_two_bots", null, t)).toBe("이 스레드엔 봇이 이미 둘이에요 · 방에서 부르면 새 스레드로 열려요");
     expect(deskSendRefusal("desk_talk_not_out", null, t)).toBe("이 대화는 아직 주고받을 횟수가 남았어요");
+  });
+
+  // An answer pressed right after a restart was said to be a refused attachment. The phone's box words it here too.
+  it.each([deskSendRefusal, botRefusalText])("says a refusal that is no file's as itself, never as an attachment's", (words) => {
+    expect(words("agent_not_ready", null, t)).toBe("에이전트가 아직 준비되지 않아 보내지 못했어요");
+    expect(words("a_code_a_later_core_sends", null, t)).toBe("보내지 못했어요 · 다시 보내 주세요");
+    expect(words("desk_full", null, t)).toBe(t("panes.attachment.deskFull"));
+    expect(words("attachments", null, t)).toBe("첨부가 거절됐어요.");
+  });
+
+  it("says on the phone that files the computer lost go up again", () => {
+    expect(botRefusalText("attachment_lost", null, t)).toBe("파일을 다시 올리는 중이에요. 다 올라가면 다시 보내세요.");
   });
 });

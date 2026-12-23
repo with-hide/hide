@@ -197,6 +197,8 @@ pub(crate) use kit::{DeviceKitAnswer, DeviceKitCall, DeviceKitWork, KitJob, Prof
 pub(crate) use kit_store::{StoreAnswered, StoreJob};
 pub use snapshot_delta::serialize_snapshot_delta;
 pub use store_cli::StoreAskSnapshot;
+#[cfg(test)]
+pub(crate) use store_cli::StoreAskWhat;
 
 use agent_areas::AgentLayoutPayload;
 use agent_groups::AgentGroupPayload;
@@ -3448,6 +3450,7 @@ fn project_layout_panes(
                 }),
                 terminal_id: source.and_then(|source| source.terminal_id.clone()),
                 failed_terminal_id: source.and_then(|source| source.failed_terminal_id.clone()),
+                conversation_kept: source.is_some_and(|source| source.conversation_kept),
                 id: pane.pane_id.clone(),
                 engine_label: source
                     .and_then(|source| crate::start_claim::public_label(source.label.as_deref())),

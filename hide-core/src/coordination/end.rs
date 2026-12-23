@@ -31,6 +31,7 @@ use crate::delivery::{
     Actor,
     worker::{Authority, Client},
 };
+use crate::recover::lock;
 use crate::runtime::session_archive::EndPlan;
 use crate::session_archive::AdmitRefusal;
 use serde_json::{Value, json};
@@ -136,15 +137,8 @@ fn end_start(
         close_start_pane(client, &ledger, &ended, owed)?
     };
     drop(line);
-    let node = client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .node()
-        .as_str()
-        .to_owned();
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    let node = lock(&runtime).node().as_str().to_owned();
     crate::diagnostic!(json!({
         "component": "coordination", "kind": "spawn.ended", "spawn": ended.id,
         "pane": json!(pane),
@@ -227,15 +221,14 @@ fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, Conversation
         Err(error) => return Err(close_failed(record, &error.to_string())),
     };
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let lock = || runtime.lock().map_err(|_| "delivery_unavailable");
     // The agent's conversation runs on in its own background session, which
     // the pane may be showing to the operator: the pane is left as it is,
     // and the answer says why (with-hide/hide#4066).
-    if lock()?.in_background(&record.actor) {
+    if lock(&runtime).in_background(&record.actor) {
         logged("left", Some("in_background"));
         return Ok((PaneEnd::Background, ConversationEnd::None));
     }
-    let plan = lock()?.end_pane_plan(&record.actor.pane_id, record.actor.session.as_deref());
+    let plan = lock(&runtime).end_pane_plan(&record.actor.pane_id, record.actor.session.as_deref());
     let keep = match plan {
         EndPlan::OtherAgent => {
             logged("left", Some("other_conversation"));
@@ -260,7 +253,7 @@ fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, Conversation
     // Kept before the close (`Runtime::archive_ended`).
     let kept = match keep {
         Err(reason) => Err((ConversationEnd::None, reason)),
-        Ok(ended) => lock()?.archive_ended(*ended).map_err(|refusal| {
+        Ok(ended) => lock(&runtime).archive_ended(*ended).map_err(|refusal| {
             let (conversation, reason, fault) = match refusal {
                 AdmitRefusal::Full => (ConversationEnd::ArchiveFull, "archive_full", None),
                 AdmitRefusal::Fault(fault) => {
@@ -285,7 +278,7 @@ fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, Conversation
             // The pane runs on with its conversation, which is not archived.
             Ok(RecordedPane::Same | RecordedPane::Unrecorded) => {
                 if let Ok(Some(id)) = &kept {
-                    lock()?.withdraw_ended(id);
+                    lock(&runtime).withdraw_ended(id);
                 }
                 return Err(close_failed(record, &detail));
             }

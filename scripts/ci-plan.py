@@ -270,9 +270,11 @@ READERS = (
     # The contracts a test holds the code to; the code does not read them.
     # hide-core's memory_hook test reads the WebSocket schema, and hided's
     # desktop notices test holds a handed notice's codes and length to it.
-    # The web shell's types are generated from it by hand (`gen:types`) and
-    # committed, so no web lane reads it.
-    ("contracts/hided-ws.schema.json", {"rust"}, {"hide-core", "hided"}),
+    # The web shell's types are generated from it (`gen:types`) and committed,
+    # and web/scripts/gen-types.test.mjs holds them to it.
+    ("contracts/hided-ws.schema.json", {"rust", "checks"}, {"hide-core", "hided"}),
+    # hide-core's `schema` test, and web/scripts/gen-types.test.mjs.
+    ("contracts/snapshot-types.schema.json", {"rust", "checks"}, {"hide-core"}),
     # hide-core's `model::wire_enum_tests`, and web/src/userTurn.test.ts,
     # prMark.test.ts.
     ("contracts/snapshot-wire-enums.json", {"rust", "checks"}, {"hide-core"}),
@@ -992,7 +994,7 @@ POLICY_ONLY = (
     "scripts/check-iroh-stays-behind-the-seam.py",
     "scripts/check-code-host-seam.py",
     "scripts/check-timed-waits.py", "scripts/timed-waits-baseline.json",
-    "scripts/check-poisoned-locks.py", "scripts/poisoned-locks-baseline.json",
+    "scripts/check-poisoned-locks.py",
     "scripts/check-ai-prompt-language.py", "scripts/check-pr-screenshots.py",
     "scripts/check-agent-screen-rules.py", "scripts/check-device-kits-single-source.py",
     "scripts/check-agent-folders.sh", "scripts/check-docs.py",
@@ -1195,6 +1197,7 @@ NAMED_LANES = (
     ("web/eslint-rules/*", {"checks"}),
     ("web/scripts/check-e2e-test-size.mjs", {"checks"}),
     ("web/scripts/gen-types.mjs", {"checks", "web-e2e"}),
+    ("web/scripts/gen-types.test.mjs", {"checks"}),
     # `vite build` in `checks` and in the web and desktop e2e builds (Linux,
     # Windows, macOS), and its `test` block is vitest's in `checks` and
     # `windows check`.

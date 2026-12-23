@@ -120,20 +120,21 @@ export function seedDeskStore(stateDir: string): void {
 /**
  * Waits for the daemon's bot seat to be ready. A home with no kit record (`firstRun`) is first asked the first-run agent
  * choice, answered with Claude Code; a desktop fixture's home has its record and asks nothing, so Claude Code is turned
- * on for its machine `node` as Settings › Agents does.
+ * on for its machine `node` as Settings › Agents does. A `restarted` daemon holds its record and refuses a message until
+ * it has read its agent again.
  */
-export async function botSeatReady(daemon: Pick<Daemon, "origin" | "token">, how: { firstRun: true } | { node: string }): Promise<void> {
+export async function botSeatReady(daemon: Pick<Daemon, "origin" | "token">, how: { firstRun: true } | { node: string } | { restarted: true }): Promise<void> {
   await useControl(await connectControl({ ...daemon, clientKind: "web" }), async (control) => {
     const onboarding = (rest: Record<string, unknown>) => (rest.ui_state as { agent_onboarding?: string })?.agent_onboarding;
     if ("firstRun" in how) {
       await control.until((rest) => onboarding(rest) === "pending", "kit installed");
       control.send("agent_onboarding_apply", { agents: ["claude-code"], finish: true });
       await control.until((rest) => onboarding(rest) === "done", "onboarding");
-    } else {
+    } else if ("node" in how) {
       control.send("kit_agent_set", { device_id: how.node, agent: "claude-code", enabled: true });
     }
     const ready = (_: unknown, { desk }: { desk?: unknown }) => (desk as DeskAgents | null)?.agents.some((agent) => agent.id === "claude" && agent.state === "ready");
-    if ("firstRun" in how) await control.until(ready, "bot seat ready");
+    if (!("node" in how)) await control.until(ready, "bot seat ready");
     else await control.until(ready, "bot seat ready", 90_000); // wait-ok: the kit's first pass reads the agent it turned on
   });
 }

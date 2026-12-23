@@ -1,7 +1,7 @@
 //! URI policy for native databases: never create or write a WAL index.
 use rusqlite::{Connection, OpenFlags, ffi};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError, Weak};
 
 use crate::ReadRefusal;
 
@@ -15,9 +15,7 @@ static READ_GATES: Mutex<Vec<ReadGate>> = Mutex::new(Vec::new());
 /// of the database read.
 /// The canonical namespace, not its inode, survives provider replacement.
 fn read_gate(path: &Path, reasons: &Reasons) -> Result<Arc<Mutex<()>>, ReadRefusal> {
-    let mut gates = READ_GATES
-        .lock()
-        .map_err(|_| ReadRefusal::Refused(reasons.unreadable.to_owned()))?;
+    let mut gates = READ_GATES.lock().unwrap_or_else(PoisonError::into_inner);
     gates.retain(|(_, gate)| gate.strong_count() != 0);
     if let Some(gate) = gates
         .iter()
@@ -162,10 +160,11 @@ pub(crate) fn with_read<T>(
     let path =
         crate::native_file::checked_path_under(home, folder, path).map_err(|_| unreadable())?;
     let gate = read_gate(&path, reasons)?;
-    let _read_guard = gate.try_lock().map_err(|error| match error {
-        std::sync::TryLockError::WouldBlock => ReadRefusal::InMotion(reasons.busy),
-        std::sync::TryLockError::Poisoned(_) => unreadable(),
-    })?;
+    let _read_guard = match gate.try_lock() {
+        Ok(guard) => guard,
+        Err(TryLockError::WouldBlock) => return Err(ReadRefusal::InMotion(reasons.busy)),
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+    };
     // Drop order matters: Source's raw handles close, at the end of
     // `read_admitted`, before this gate opens.
     let source = Source::admit(home, &path).map_err(|fence| fence.refusal(reasons))?;

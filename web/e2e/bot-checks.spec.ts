@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DeskItem, DeskThreadPage } from "../src/snapshot";
 import { deskCall, look } from "./bot-calls";
-import { addCodexSeat, die, nextTurn, prepareBotSeat, type SeatTurn } from "./bot-seat";
+import { addCodexSeat, botSeatReady, die, nextTurn, prepareBotSeat, type SeatTurn } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
 import type { Stack } from "./hide-bot-stack";
 import { startHided } from "./hided-fixture";
@@ -199,6 +199,7 @@ test("the bot's own questions all stand, the newer answered first leaves the old
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
 
     held.daemon = await held.daemon.restart();
+    await botSeatReady(held.daemon, { restarted: true });
     await page.goto("about:blank");
     await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
     await enterWorkspace(page, "fixture");
@@ -321,6 +322,7 @@ test("what a told result asks stands once, on the bot's card, and a question put
     await expect(page.locator(`${CHECKS} [data-desk-check]`)).toHaveCount(1);
 
     held.daemon = await held.daemon.restart((stateDir) => readAsQuestion(stateDir, [list], "그림을 올리게 로그인해 주세요"));
+    await botSeatReady(held.daemon, { restarted: true });
     await page.goto("about:blank");
     await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
     await page.locator('[data-sidebar-bot="hide"]').click();

@@ -11,6 +11,7 @@ use crate::handle::ChangeNotifier;
 use crate::live::{CONTROL_WAIT, failed};
 use crate::model::ListeningPortSnapshot;
 use crate::node_access::{NodeLink, call_as};
+use crate::recover::lock;
 use crate::runtime::Runtime;
 use crate::worktree_control::GhPlace;
 use hide_node_link::cleanup::{
@@ -503,7 +504,7 @@ fn fresh_in_use(
         path,
         || {
             let runtime = context.runtime.upgrade()?;
-            let guard = runtime.lock().ok()?;
+            let guard = lock(&runtime);
             guard.cleanup_facts(workspace_id)
         },
         |facts| live_in_use(context, facts),
@@ -1055,20 +1056,10 @@ fn confirm(
 }
 
 /// Hands a snapshot to the runtime, which keeps it only while its id is the
-/// live one. A runtime that cannot be locked is logged, never skipped quietly.
+/// live one.
 fn publish(context: &CleanupPlace, snapshot: CleanupSnapshot) {
-    let id = snapshot.id;
     if let Some(runtime) = context.runtime.upgrade() {
-        match runtime.lock() {
-            Ok(mut guard) => {
-                guard.ingest_cleanup(snapshot);
-            }
-            Err(_) => crate::diagnostic!(serde_json::json!({
-                "component": "cleanup",
-                "kind": "publish.lock_poisoned",
-                "cleanup_id": id,
-            })),
-        }
+        lock(&runtime).ingest_cleanup(snapshot);
         context.notifier.notify();
     }
 }
@@ -1079,16 +1070,10 @@ fn publish(context: &CleanupPlace, snapshot: CleanupSnapshot) {
 /// lane was freed by a second lock after the answer.
 fn worker_ended(context: &CleanupPlace, id: u64, last: CleanupSnapshot) {
     if let Some(runtime) = context.runtime.upgrade() {
-        match runtime.lock() {
-            Ok(mut guard) => {
-                guard.ingest_cleanup(last);
-                guard.cleanup_worker_finished(id);
-            }
-            Err(_) => crate::diagnostic!(serde_json::json!({
-                "component": "cleanup",
-                "kind": "worker_finished.lock_poisoned",
-                "cleanup_id": id,
-            })),
+        {
+            let mut guard = lock(&runtime);
+            guard.ingest_cleanup(last);
+            guard.cleanup_worker_finished(id);
         }
         context.notifier.notify();
     }

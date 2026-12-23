@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const SCHEMA_VERSION: u32 = 2;
@@ -1506,7 +1507,7 @@ pub struct StoreCellRef {
 /// the machine's store ran them. `refused` with no outcomes is a request that
 /// never reached the store; `refused` retains its cause and log sentence. A request from the screen
 /// and one from `hide skill` / `hide mcp` each find their own by id.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct StoreAnswer {
     pub request_id: String,
     pub device_id: String,
@@ -4125,6 +4126,11 @@ pub struct PaneSnapshot {
     /// The engine could not restore this terminal. Never inferred from its cwd or agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_terminal_id: Option<String>,
+    /// With `failed_terminal_id`: the shell ended with a conversation still to
+    /// resume, which the pane keeps and Retry resumes. Absent for a terminal
+    /// that failed any other way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conversation_kept: bool,
     pub id: String,
     /// The three names a pane can be shown by, in the order the header prefers
     /// them. The core ships the ingredients rather than a chosen title so the
@@ -10549,9 +10555,9 @@ mod pull_request_state_tests {
 
 #[cfg(test)]
 mod wire_enum_tests {
-    //! The shell decodes these strings strictly, so the values the core emits
-    //! are a contract, pinned in `contracts/snapshot-wire-enums.json` and
-    //! decoded by the shell's `SnapshotWireEnumTests`. Each list below is
+    //! The string enums of the parts of the snapshot whose screen types are
+    //! still written by hand, pinned in `contracts/snapshot-wire-enums.json`
+    //! (`contracts/README.md`, Snapshot wire enums). Each list below is
     //! matched exhaustively: a new variant fails to compile here until it is
     //! listed, and then fails this test until it is in the contract file.
     use super::*;
@@ -13909,9 +13915,8 @@ mod wire_enum_tests {
         }
 
         {
-            use hide_kit::store::{
-                CellFailure, CellState, ItemKind, StorePassRefusal, StoreRefusalCause,
-            };
+            // Generated for the screen; named by the CLI contract.
+            use hide_kit::store::{CellState, ItemKind, StoreRefusalCause};
             let kinds = [ItemKind::Skill, ItemKind::Mcp];
             for variant in kinds {
                 match variant {
@@ -13974,35 +13979,6 @@ mod wire_enum_tests {
             }
             assert_wire(&contract, "store_refusal_cause", &causes);
             checked.insert("store_refusal_cause");
-
-            let refusals = [
-                StorePassRefusal::KeysSecretGone,
-                StorePassRefusal::Unreadable,
-            ];
-            for variant in refusals {
-                match variant {
-                    StorePassRefusal::KeysSecretGone | StorePassRefusal::Unreadable => {}
-                }
-            }
-            assert_wire(&contract, "store_pass_refusal", &refusals);
-            checked.insert("store_pass_refusal");
-
-            let failures = [
-                CellFailure::Unreadable,
-                CellFailure::Unwritable,
-                CellFailure::Keys,
-                CellFailure::Pending,
-            ];
-            for variant in failures {
-                match variant {
-                    CellFailure::Unreadable
-                    | CellFailure::Unwritable
-                    | CellFailure::Keys
-                    | CellFailure::Pending => {}
-                }
-            }
-            assert_wire(&contract, "store_cell_failure", &failures);
-            checked.insert("store_cell_failure");
         }
 
         let unchecked = contract
@@ -14133,6 +14109,7 @@ mod release_1_2_1_wire_tests {
             start_claim: None,
             terminal_id: Some("h1:p4".into()),
             failed_terminal_id: None,
+            conversation_kept: false,
             id: "h1:p4".into(),
             engine_label: None,
             terminal_title: None,

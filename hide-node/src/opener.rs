@@ -21,7 +21,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -76,7 +76,7 @@ impl OpenHandler {
             .map_err(|_| "over_budget")?;
         {
             let now = Instant::now();
-            let mut recent = self.recent.lock().map_err(|_| "over_budget")?;
+            let mut recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
             while recent
                 .front()
                 .is_some_and(|at| now.duration_since(*at) >= Duration::from_secs(60))

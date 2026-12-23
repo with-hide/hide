@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use crate::delivery::composer;
 use crate::engine::keys::PaneKey;
 use crate::engine::{Engine, EngineError, PaneText, SharedEngine, Wait};
+use crate::schema::answer_schema;
 
 /// How many of a pane's last lines a read prints when it names none.
 pub const DEFAULT_LINES: u32 = 120;
@@ -369,14 +370,11 @@ pub struct PurposeSet {
 /// The answer schemas of these commands, by the name the CLI contract gives
 /// each.
 pub fn answer_schemas() -> Vec<(&'static str, Value)> {
-    let schema = |root: schemars::schema::RootSchema| {
-        serde_json::to_value(root).expect("a schema serializes")
-    };
     vec![
-        ("pane_read", schema(schemars::schema_for!(PaneRead))),
-        ("pane_sent", schema(schemars::schema_for!(PaneSent))),
-        ("pane_opened", schema(schemars::schema_for!(PaneOpened))),
-        ("purpose_set", schema(schemars::schema_for!(PurposeSet))),
+        ("pane_read", answer_schema::<PaneRead>()),
+        ("pane_sent", answer_schema::<PaneSent>()),
+        ("pane_opened", answer_schema::<PaneOpened>()),
+        ("purpose_set", answer_schema::<PurposeSet>()),
     ]
 }
 

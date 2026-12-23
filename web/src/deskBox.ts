@@ -3,7 +3,7 @@
 // which agent a post goes to, a box with none asking for one before a send, and a refusal in words.
 
 import type { TFunction } from "i18next";
-import { refusalText } from "./attachments";
+import { fileRefusal } from "./attachments";
 import { deskTakesMessage } from "./desk";
 import type { DeskAgent, DeskSection } from "./snapshot";
 
@@ -40,6 +40,7 @@ export function deskSendRefusal(code: string, agent: string | null, t: TFunction
     case "desk_threads_unreadable":
     case "desk_ask_not_waiting":
     case "desk_thread_unsaved":
+    case "agent_not_ready":
       return t(`desk.send.${code}`);
     // The window's own answer, with or without a file: the send never left it.
     case "not_connected":
@@ -66,6 +67,6 @@ export function deskSendRefusal(code: string, agent: string | null, t: TFunction
     case "profile_program":
       return t(PROFILE_REFUSED_HINT[code]);
     default:
-      return refusalText(code, t) ?? t("desk.send.failed");
+      return fileRefusal(code, t) ?? t("desk.send.failed");
   }
 }

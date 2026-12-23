@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""No new place in the daemon gives up on a lock a panic poisoned (ADR 0006, A panic in the daemon).
+"""No place in the daemon gives up on a lock a panic poisoned (ADR 0006, A panic in the daemon).
 
 A panic while a thread holds a lock poisons it for the rest of the process. The
 daemon goes on after a panic, so a place that reads the poison as a failure
@@ -8,45 +8,36 @@ daemon goes on after a panic, so a place that reads the poison as a failure
 taken with `recover::lock`; a crate below `hide-core`, and a condvar wait that
 hands the guard back, take it with `PoisonError::into_inner`.
 
-Read here: the production Rust of every crate the daemon runs (`TREES`);
-comments, literals and test code are left out. Counted: `lock()`, `try_lock()`,
+Read here: the production Rust of every workspace crate `hided` links; comments, literals and test code are left out. Refused: `lock()`, `try_lock()`,
 `wait_timeout(...)`, `wait_while(...)` and `wait_timeout_while(...)` whose result
 is matched on, unwrapped or turned into an error or a default. `self.lock()` is a
-type's own method, not a mutex. `wait(...)` is not read, since a child, a ticket
-and a condvar all spell it so.
+type's own method, not a mutex; the lock inside that method is read. `wait(...)`
+is not read, since a child, a ticket and a condvar all spell it so.
 
-`scripts/poisoned-locks-baseline.json` holds how many each file has today, never a
-line number. A file fails when it has more; `--lower` brings the numbers down, and
-`--base REF` (CI: `HEAD^1`) also refuses a number higher than REF's, a renamed file
-carrying its old file's.
+`NOT_A_MUTEX` names the locks nothing poisons: a file's, and an async runtime's.
 """
-import argparse
-import json
 import pathlib
 import re
-import subprocess
 import sys
+import tomllib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import rust_scan  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BASELINE = ROOT / "scripts" / "poisoned-locks-baseline.json"
-TREES = tuple(
-    f"{crate}/src"
-    for crate in (
-        "hide-agent-adapter", "hide-agent-hooks", "hide-ai", "hide-core", "hide-desk", "hide-holder-protocol",
-        "hide-host", "hide-kit", "hide-memory", "hide-node", "hide-node-link", "hide-peer", "hide-peer-iroh",
-        "hide-peer-protocol", "hide-platform", "hide-project", "hide-relay-protocol", "hide-screen-rules",
-        "hide-session", "hide-shell", "hide-voice", "hided",
-    )
-)
+# (file, what the lock is taken on): why a panic does not poison it.
+NOT_A_MUTEX = {
+    ("hide-host/src/label_lock.rs", "file"): "a file lock",
+    ("hide-platform/src/fs/lock.rs", "file"): "a file lock",
+    ("hide-node/src/ssh/host.rs", "inner.writer"): "a tokio mutex",
+}
 
 TAKEN = re.compile(r"(?<!\bself)\.\s*(?:(?:try_)?lock\s*\(\s*\)|wait_(?:timeout_while|timeout|while)\s*(?=\())")
 GIVES_UP = re.compile(
     r"\s*(?:\?|\.\s*(?:ok|err|map|map_err|map_or|map_or_else|and_then|is_ok|is_err|is_ok_and|is_err_and"
     r"|expect|unwrap|unwrap_or|unwrap_or_default|unwrap_or_else|ok_or|ok_or_else|or_else)\b)"
 )
+RECEIVER = re.compile(r"([\w.]+)\s*$")
 # The statement the lock is taken in reads its result as a pattern.
 MATCHED = re.compile(r"(?:\b(?:Ok|Err)\s*\((?:[^()]|\([^()]*\))*\)\s*=|\bmatch\b)[^;{}]*$")
 
@@ -66,9 +57,9 @@ def closing(text: str, opening: int) -> int:
 
 
 def give_ups(raw: str) -> list:
-    """The 1-based lines where the production code of `raw` gives up on a poisoned lock."""
+    """Where the production code of `raw` gives up on a poisoned lock: (1-based line, what the lock is taken on)."""
     code = rust_scan.strip_test_items(rust_scan.strip(raw))
-    lines = []
+    places = []
     for match in TAKEN.finditer(code):
         end = match.end() if code[match.end() - 1] == ")" else closing(code, match.end())
         after = GIVES_UP.match(code, end)
@@ -89,78 +80,49 @@ def give_ups(raw: str) -> list:
                 body = code.find("{", end)
                 if "into_inner" in code[body:closing(code, body)]:
                     continue
-        lines.append(code.count("\n", 0, match.start()) + 1)
-    return lines
+        receiver = RECEIVER.search(code, max(0, match.start() - 200), match.start())
+        places.append((code.count("\n", 0, match.start()) + 1, receiver.group(1) if receiver else ""))
+    return places
 
 
-def measure() -> dict:
-    trees = [ROOT / tree for tree in TREES if (ROOT / tree).is_dir()]
+def linked(crate: str = "hided", seen: tuple = ()) -> tuple:
+    """The folders of the workspace crates `crate` links, itself first; what only its tests or its build use is left out."""
+    if crate in seen:
+        return seen
+    seen += (crate,)
+    manifest = tomllib.loads((ROOT / crate / "Cargo.toml").read_text(encoding="utf-8"))
+    for table in (manifest, *manifest.get("target", {}).values()):
+        for dependency in table.get("dependencies", {}).values():
+            if isinstance(dependency, dict) and "path" in dependency:
+                folder = (ROOT / crate / dependency["path"]).resolve()
+                seen = linked(folder.relative_to(ROOT.resolve()).as_posix(), seen)
+    return seen
+
+
+def main() -> int:
+    trees = [tree for crate in linked() if (tree := ROOT / crate / "src").is_dir()]
     test_modules = rust_scan.test_modules(ROOT, trees)
-    found = {}
+    failures, unused = [], set(NOT_A_MUTEX)
     for path in sorted(path for tree in trees for path in tree.rglob("*.rs")):
         relative = path.relative_to(ROOT).as_posix()
         if rust_scan.test_file(relative) or relative in test_modules:
             continue
-        lines = give_ups(path.read_text(encoding="utf-8"))
-        if lines:
-            found[relative] = lines
-    return found
-
-
-def git(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, timeout=10)
-
-
-def raised(baseline: dict, ref: str) -> list:
-    """The numbers of `baseline` higher than the one `ref` holds for the file."""
-    if git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode != 0:
-        raise SystemExit(f"--base {ref}: not a commit this checkout has")
-    shown = git("show", f"{ref}:{BASELINE.relative_to(ROOT).as_posix()}")
-    if shown.returncode != 0:
-        return []  # The change that introduces the baseline.
-    base = json.loads(shown.stdout)
-    renames = {}
-    for line in git("diff", "-M", "--name-status", "--diff-filter=R", ref).stdout.splitlines():
-        _, old, new = line.split("\t")
-        renames[new] = old
-    out = []
-    for relative, count in sorted(baseline.items()):
-        allowed = base.get(relative, base.get(renames.get(relative, ""), 0))
-        if count > allowed:
-            out.append(f"{BASELINE.name}: {relative} is {count}, up from {allowed}; it only goes down")
-    return out
-
-
-def main(argv: list) -> int:
-    parser = argparse.ArgumentParser(description="Refuse a new place that gives up on a poisoned lock.")
-    parser.add_argument("--lower", action="store_true", help="bring the baseline down to what there is now")
-    parser.add_argument("--base", metavar="REF", help="also refuse a baseline number higher than REF's (CI: HEAD^1)")
-    args = parser.parse_args(argv)
-    found = measure()
-    baseline = json.loads(BASELINE.read_text())
-    if args.lower:
-        kept = {path: min(count, len(found[path])) for path, count in baseline.items() if path in found}
-        BASELINE.write_text(json.dumps(kept, indent=2, sort_keys=True) + "\n")
-        print(f"{BASELINE.name}: {sum(kept.values())} left")
-        return 0
-    failures = [
-        f"{path}: {len(lines)} place(s) give up on a poisoned lock; the baseline allows "
-        f"{baseline.get(path, 0)} (lines {', '.join(map(str, lines))})"
-        for path, lines in found.items() if len(lines) > baseline.get(path, 0)
-    ]
-    if args.base:
-        failures += raised(baseline, args.base)
+        for line, receiver in give_ups(path.read_text(encoding="utf-8")):
+            if (relative, receiver) in NOT_A_MUTEX:
+                unused.discard((relative, receiver))
+            else:
+                failures.append(f"{relative}:{line}: gives up on a poisoned lock")
     if failures:
-        print("\n".join(failures), file=sys.stderr)
-        print(
+        failures.append(
             "Take the lock with `recover::lock` (hide-core/src/recover.rs), or below hide-core with "
             "`.unwrap_or_else(PoisonError::into_inner)`, which go on after a panic; "
-            "docs/adr/0006-resident-process-ownership.md, A panic in the daemon.",
-            file=sys.stderr,
+            "docs/adr/0006-resident-process-ownership.md, A panic in the daemon."
         )
-        return 1
-    return 0
+    failures += [f"NOT_A_MUTEX: {path} takes no lock on `{receiver}` now; drop it" for path, receiver in sorted(unused)]
+    if failures:
+        print("\n".join(failures), file=sys.stderr)
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

@@ -25,6 +25,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use hide_core::recover::Resident;
 use serde_json::{Value, json};
 
 use crate::browser_control::BrowserControl;
@@ -86,9 +87,11 @@ impl ScreenNotes {
         let asked = Arc::new(AtomicUsize::new(0));
         let withdrawing = Arc::new(AtomicBool::new(false));
         let counts = (Arc::clone(&asked), Arc::clone(&withdrawing));
-        let spawned = std::thread::Builder::new()
-            .name("screen-notes".into())
-            .spawn(move || run(&taken, &control, &core, &counts));
+        // Kept outside the run, so the notes still waiting survive a panic.
+        let mut waiting = VecDeque::new();
+        let spawned = Resident::spawn("screen-notes", move || {
+            run(&taken, &control, &core, &counts, &mut waiting);
+        });
         if spawned.is_err() {
             hide_core::diagnostic!(json!({
                 "component": "ask_act",
@@ -174,8 +177,8 @@ fn run(
     control: &BrowserControl,
     core: &Weak<CoreHandle>,
     (asked, withdrawing): &(Arc<AtomicUsize>, Arc<AtomicBool>),
+    waiting: &mut VecDeque<(String, Value)>,
 ) {
-    let mut waiting: VecDeque<(String, Value)> = VecDeque::new();
     let asked_left = |body: &Value| {
         if body.get("asked").is_some() {
             asked.fetch_sub(1, Ordering::SeqCst);
@@ -190,7 +193,7 @@ fn run(
         let Some(core) = core.upgrade() else { return };
         match job {
             Ok(Job::Note { id, body }) => {
-                if let Some(gone) = keep(&mut waiting, id, body) {
+                if let Some(gone) = keep(waiting, id, body) {
                     asked_left(&gone);
                 }
             }
@@ -208,13 +211,19 @@ fn run(
             Err(RecvTimeoutError::Disconnected) => return,
         }
         let owners = control.owners();
-        waiting.retain(|(id, body)| {
-            let done = if !host_of(id).is_some_and(|pid| owners.contains(&pid)) {
+        for _ in 0..waiting.len() {
+            let Some((id, body)) = waiting.pop_front() else {
+                break;
+            };
+            // Uncounted while it is out of the line: a panic below gives this
+            // one note up, and its place with it.
+            asked_left(&body);
+            let done = if !host_of(&id).is_some_and(|pid| owners.contains(&pid)) {
                 // Its host went; the withdrawal its release asked for takes its question.
-                lost(id, "host_gone");
+                lost(&id, "host_gone");
                 true
             } else {
-                match control.host_call(SCREEN_PATH, body, NOTE_TIMEOUT, NOTE_ANSWER_BYTES) {
+                match control.host_call(SCREEN_PATH, &body, NOTE_TIMEOUT, NOTE_ANSWER_BYTES) {
                     Err(_) => false,
                     Ok(answer) => {
                         // The host no longer holds a request it was told was asked, or the
@@ -228,11 +237,13 @@ fn run(
                     }
                 }
             };
-            if done {
-                asked_left(body);
+            if !done {
+                if body.get("asked").is_some() {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                }
+                waiting.push_back((id, body));
             }
-            !done
-        });
+        }
     }
 }
 

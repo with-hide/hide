@@ -129,6 +129,11 @@ pub(super) enum Restored {
     /// (`ProjectedPane::no_agent`). The agent is no longer the pane's,
     /// so it is saved as nothing.
     NotResumed(NotResumed),
+    /// An agent a restore still owed the pane when its shell ended
+    /// ([`Topology::cut_resume`]): it does not run, but it is still the pane's
+    /// saved agent, and Retry or the next restore resumes it. Until then the
+    /// screen says the conversation is kept (`ProjectedPane::conversation_kept`).
+    Cut(NotResumed),
 }
 
 impl Restored {
@@ -136,7 +141,7 @@ impl Restored {
     fn saved(&self) -> Option<&PaneAgent> {
         match self {
             Self::Resume(agent) => Some(agent),
-            Self::NotResumed(_) => None,
+            Self::NotResumed(_) | Self::Cut(_) => None,
         }
     }
 }
@@ -1168,6 +1173,8 @@ impl Topology {
                     state.panes.push(ProjectedPane {
                         terminal_id: super::terminal_of_pane(&pane_id),
                         restore_error: pane.failed.clone(),
+                        conversation_kept: pane.failed.is_some()
+                            && matches!(pane.restored, Some(Restored::Cut(_))),
                         foreground_process: pane
                             .live
                             .facts
@@ -1702,7 +1709,9 @@ fn no_agent(pane: &Pane, listed: bool) -> Option<NoAgent> {
         return None;
     }
     match &pane.restored {
-        Some(Restored::NotResumed(left)) => Some(NoAgent::NotResumed(left.clone())),
+        Some(Restored::NotResumed(left) | Restored::Cut(left)) => {
+            Some(NoAgent::NotResumed(left.clone()))
+        }
         Some(Restored::Resume(_)) => None,
         None => (pane.live.facts.shell_foreground && pane.live.left.is_none())
             .then_some(NoAgent::Exited),
@@ -1816,7 +1825,7 @@ impl Topology {
             why: why.to_owned(),
         };
         held.agent = Some(saved);
-        held.restored = Some(Restored::NotResumed(left.clone()));
+        held.restored = Some(Restored::Cut(left.clone()));
         held.live = PaneLive::default();
         held.failed = Some(why.to_owned());
         Some(left)

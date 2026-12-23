@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 
 use hide_agent_hooks::mcp::Server;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::agent_kit::enabled;
@@ -63,8 +64,11 @@ pub const SKILL_BYTE_LIMIT: u64 = 32 * 1024 * 1024;
 const FORMAT: u32 = 1;
 
 /// What an item is.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "StoreItemKind")]
 pub enum ItemKind {
     Skill,
     Mcp,
@@ -80,8 +84,9 @@ impl ItemKind {
 }
 
 /// Where an item came from.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "StoreSource")]
 pub enum Source {
     /// A folder of a git repository (GitHub's, or any the account's git
     /// reaches), fetched at `commit`. `path` is the folder in the
@@ -143,8 +148,9 @@ impl Source {
 }
 
 /// The short version a row shows beside the name (B36).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+#[schemars(rename = "StoreVersion")]
 pub enum Version {
     /// A tag of the repository that names the commit.
     Tag(String),
@@ -178,7 +184,8 @@ impl Version {
 /// folder, since every agent that reads a folder sees what is in it: Claude
 /// (`~/.claude/skills` and each Claude profile's own), the shared folder and
 /// agy's. An MCP's is per agent, since each agent has its own settings file.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreColumn")]
 pub struct Column {
     /// The skill folder's code (`SkillDir::code`) or the agent's id.
     pub id: String,
@@ -191,7 +198,8 @@ pub struct Column {
 }
 
 /// One file of a skill, as the confirm screen lists it (B6).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreFile")]
 pub struct FileEntry {
     /// Relative to the skill's folder, `/` between names on every system.
     pub path: String,
@@ -221,7 +229,8 @@ pub enum ItemBody {
 
 /// The newest version a check found for a git item (D-33), kept until the
 /// next check or the update.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreLatest")]
 pub struct Latest {
     pub commit: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -316,8 +325,9 @@ impl StoreItem {
 }
 
 /// Why an entry went to the undo list.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "StoreTrashCause")]
 pub enum TrashCause {
     /// The operator deleted the item.
     Deleted,
@@ -411,8 +421,9 @@ impl StoreRecord {
 }
 
 /// The content a take-over card showed, with no key values (B6, B9, B20).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "StoreAdoptConfirmation")]
 pub enum AdoptConfirmation {
     Skill { digest: String },
     Mcp { server: Server },
@@ -431,7 +442,7 @@ impl AdoptConfirmation {
 /// The operator's change to a machine's store, one cell or button of the
 /// screen or one `hide skill` command. The wire and the device protocol
 /// carry it as it is.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum StoreChange {
     /// Read a source for the confirm screen (B3, B5): its skills land in
@@ -542,7 +553,8 @@ impl StoreChange {
 
 /// An item as one machine's store hands it to another's (B28): what the
 /// receiving store keeps of it, and its kind's content.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreCarriedItem")]
 pub struct CarriedItem {
     pub kind: ItemKind,
     pub name: String,
@@ -570,8 +582,9 @@ impl CarriedItem {
 /// [`Applier::export`] and [`Applier::import`]. No key value and no git
 /// credential is ever in it: the receiving machine types its own keys and
 /// reaches a repository with its own git.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "StoreCarried")]
 pub enum Carried {
     /// A skill's files.
     Skill { files: Vec<CarriedFile> },
@@ -603,7 +616,8 @@ impl Carried {
 }
 
 /// One file of a carried skill.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreCarriedFile")]
 pub struct CarriedFile {
     /// Relative to the skill's folder, `/` between names.
     pub path: String,
@@ -645,7 +659,7 @@ pub const COPY_BYTE_LIMIT: u64 = 30 * 1024 * 1024;
 /// Why a change was refused. Most changes refuse before anything is done;
 /// a take-over refused partway (an agent's copy it could not set aside)
 /// keeps what it had done, which the pass's report shows.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StoreRefusalCause {
     /// The item, entry, preview or copy it names is not there.
@@ -674,7 +688,8 @@ pub enum StoreRefusalCause {
 }
 
 /// How one change of a pass ended.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreChangeOutcome")]
 pub struct ChangeOutcome {
     pub change: StoreChange,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -686,7 +701,7 @@ pub struct ChangeOutcome {
     pub made: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StoreRefusal {
     pub cause: StoreRefusalCause,
     /// One sentence for the log and the CLI.
@@ -703,7 +718,8 @@ impl StoreRefusal {
 }
 
 /// One skill a source holds, as the confirm screen shows it (B3, B6).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreFoundSkill")]
 pub struct FoundSkill {
     pub name: String,
     /// Its folder in the repository or the chosen folder, `/` between
@@ -718,7 +734,8 @@ pub struct FoundSkill {
 }
 
 /// What a source answered (B3-B6).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StorePreview")]
 pub struct Preview {
     pub id: String,
     pub source: SourceSpec,
@@ -738,7 +755,8 @@ pub struct Preview {
 }
 
 /// What an update of a git item would change (B23).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreUpdateDiff")]
 pub struct UpdateDiff {
     pub id: String,
     pub item: String,
@@ -752,8 +770,9 @@ pub struct UpdateDiff {
 }
 
 /// One agent's cell of an item's row (B1).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "StoreCellState")]
 pub enum CellState {
     /// In every account of the agent.
     On,
@@ -776,8 +795,9 @@ pub enum CellState {
 
 /// Why a cell failed, for the screen to word in one short line; the
 /// kit's sentence is the cell's `reason` and the log's.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "StoreCellFailure")]
 pub enum CellFailure {
     /// The agent's file or folder is not in a shape Hide reads, so Hide
     /// left it untouched.
@@ -807,7 +827,8 @@ impl Failure {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreCell")]
 pub struct Cell {
     /// The [`Column::id`].
     pub column: String,
@@ -839,7 +860,8 @@ pub struct Cell {
 }
 
 /// One item's row.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreItem")]
 pub struct ItemReport {
     pub id: String,
     pub kind: ItemKind,
@@ -884,7 +906,8 @@ pub struct ItemReport {
 }
 
 /// One copy of an entry Hide did not write.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreFoundCopy")]
 pub struct FoundCopy {
     /// The place's key, which [`StoreChange::Adopt`] names.
     pub place: String,
@@ -909,7 +932,8 @@ pub struct FoundCopy {
 }
 
 /// An entry agents hold that Hide does not manage ('에이전트에만 있음', B19).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreUnmanaged")]
 pub struct Unmanaged {
     pub kind: ItemKind,
     pub name: String,
@@ -919,7 +943,8 @@ pub struct Unmanaged {
     pub same: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "StoreTrash")]
 pub struct TrashReport {
     pub id: String,
     pub kind: ItemKind,
@@ -929,7 +954,7 @@ pub struct TrashReport {
 }
 
 /// A machine's store after a pass or a read.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StoreReport {
     /// Each kind's columns, in the order its cells are.
     #[serde(default)]
@@ -974,7 +999,7 @@ pub struct StoreReport {
 }
 
 /// Why a whole pass did not run (`StoreReport::refused`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StorePassRefusal {
     /// The store's key secret its record needs is gone: every pass is

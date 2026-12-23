@@ -39,6 +39,7 @@ use hide_node_link::protocol::Call;
 use hide_session::label_transcript::{LabelTranscript, LabelTranscriptRequest};
 
 use crate::node_access::{LinkError, NodeLink, call_as};
+use crate::recover::lock;
 use crate::runtime::Runtime;
 use analyzer::LabelAnalyzer;
 use generator::LockPlace;
@@ -202,12 +203,9 @@ pub(crate) fn analysis_settings(
     runtime: &Weak<Mutex<Runtime>>,
     home: Option<&Path>,
 ) -> hide_ai::AiSettings {
-    let loaded = runtime.upgrade().and_then(|runtime| {
-        runtime
-            .lock()
-            .ok()
-            .and_then(|guard| guard.label_ai_settings())
-    });
+    let loaded = runtime
+        .upgrade()
+        .and_then(|runtime| lock(&runtime).label_ai_settings());
     if let Some(settings) = loaded {
         return settings;
     }
@@ -272,7 +270,7 @@ fn device_channel(device_id: &str, runtime: Weak<Mutex<Runtime>>) -> ChannelSour
     let device_id = device_id.to_owned();
     Box::new(move || {
         let runtime = runtime.upgrade().ok_or("runtime_gone")?;
-        let mut guard = runtime.lock().map_err(|_| "runtime_poisoned")?;
+        let mut guard = lock(&runtime);
         guard
             .node_link(&device_id)
             .map_err(|_| "device_helper_not_ready")
@@ -292,10 +290,7 @@ impl TranscriptSource for NodeTranscripts {
             .as_ref()
             .and_then(Weak::upgrade)
             .ok_or_else(|| ReadFailure::Unavailable("thread_read_unavailable".to_owned()))?;
-        let read = runtime
-            .lock()
-            .map_err(|_| ReadFailure::Unavailable("runtime_poisoned".to_owned()))?
-            .desk_thread_transcript(number, after);
+        let read = lock(&runtime).desk_thread_transcript(number, after);
         drop(runtime);
         match read {
             crate::runtime::ThreadRead::Ready(transcript) => Ok(*transcript),
