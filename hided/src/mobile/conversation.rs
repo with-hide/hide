@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hide_agent_adapter::AccountKey;
 use hide_core::engine::{EngineHandle, PaneSessionKind};
+use hide_core::recover::lock;
 use hide_session::thread::{
     HideCall, LetterAnswer, ThreadCursor, ThreadRead, ThreadRequest, read_pane_thread,
 };
@@ -902,7 +903,7 @@ impl Transcript {
 
     /// What changed since the last read.
     pub fn poll(&mut self) -> Result<Tail, ReadError> {
-        if self.older.lock().map_or(true, |older| older.stale) {
+        if lock(&self.older).stale {
             return Ok(Tail::Reset);
         }
         if self.apart {
@@ -998,10 +999,11 @@ impl Transcript {
                     ..Page::default()
                 };
                 self.remember_replies(&sent);
-                if let Ok(mut older) = self.older.lock()
-                    && older.oldest.is_some()
                 {
-                    older.remember_answers(&sent);
+                    let mut older = lock(&self.older);
+                    if older.oldest.is_some() {
+                        older.remember_answers(&sent);
+                    }
                 }
                 return Ok(Tail::Entries(sent));
             }
@@ -1142,10 +1144,7 @@ impl Pager {
     }
 
     fn page(&self, cursor: Option<u64>) -> Result<Page, ReadError> {
-        let mut older = self
-            .older
-            .lock()
-            .map_err(|_| ReadError::Refused("conversation_poisoned".to_owned()))?;
+        let mut older = lock(&self.older);
         if older.stale || (cursor.is_some() && cursor != older.oldest) {
             return Err(ReadError::Refused("conversation_cursor_stale".to_owned()));
         }

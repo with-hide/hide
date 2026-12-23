@@ -41,6 +41,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use hide_core::recover::lock;
 use hide_node_link::protocol::{Call, RootOpened, RootRef};
 use hide_node_link::{ErrorCode, LinkError, NodeLink, RootIdentity, call_as};
 use tokio::sync::{Notify, broadcast};
@@ -317,20 +318,20 @@ impl Watcher {
     }
 
     fn set(&self, target: Option<Target>) {
-        let mut asked = self.asked.lock().expect("watch asked");
+        let mut asked = lock(&self.asked);
         asked.0 = target;
         self.apply(&asked);
     }
 
     fn set_drawn(&self, drawn: bool) {
-        let mut asked = self.asked.lock().expect("watch asked");
+        let mut asked = lock(&self.asked);
         asked.1 = drawn;
         self.apply(&asked);
     }
 
     fn apply(&self, (asked, drawn): &(Option<Target>, bool)) {
         let target = if *drawn { asked.clone() } else { None };
-        let mut current = self.target.lock().expect("watch target");
+        let mut current = lock(&self.target);
         if *current == target {
             return;
         }
@@ -544,7 +545,7 @@ async fn run(
             _ = tokio::time::sleep(poll) => {}
             _ = target_changed.notified() => {}
         }
-        let Some(current) = target.lock().expect("watch target").clone() else {
+        let Some(current) = lock(&target).clone() else {
             watching = Watching::new(watched);
             failing = None;
             linked = None;
@@ -593,7 +594,7 @@ async fn run(
         .unwrap_or_else(|error| Err((format!("the watch worker ended: {error}"), false)));
         // A target that moved while the node answered is not what the answer
         // was for.
-        if target.lock().expect("watch target").as_ref() != Some(&current) {
+        if lock(&target).as_ref() != Some(&current) {
             continue;
         }
         let answer = match answer {

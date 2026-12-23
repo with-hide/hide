@@ -9,17 +9,9 @@
 //! connection only owns its own demand.
 
 use hide_core::links::ledger::BacklogOriginIdentity;
+use hide_core::recover::lock;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-
-/// Takes a hold's lock whether or not a caller's callback panicked under it.
-/// Every callback here (`announce`, `close`, `dispatch`) runs while the lock
-/// is held, and each hold changes its set before it calls out, so the set
-/// stays valid after a panic; refusing every later caller would turn one
-/// failed callback into a daemon that panics on each connection event.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
+use std::sync::{Mutex, MutexGuard};
 
 #[derive(Default)]
 pub struct ObservationDemand {
@@ -108,7 +100,7 @@ impl FocusDemand {
         screen: Option<FocusScreen>,
         announce: impl FnOnce(Option<FocusScreen>),
     ) -> Option<Option<FocusScreen>> {
-        let mut focused = self.focused.lock().expect("focus demand");
+        let mut focused = lock(&self.focused);
         let before = focused.last().map(|(_, screen)| *screen);
         let kept = focused.iter().position(|(held, _)| *held == connection);
         match (kept, screen) {
