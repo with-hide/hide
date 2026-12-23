@@ -1013,18 +1013,6 @@ impl SeatWorker {
         if self.given_up(send.ends) {
             return;
         }
-        if let Some(receipt) = &send.receipt
-            && let Err(reason) = receipt.wait(crate::latest_file::DISK_WAIT)
-        {
-            crate::diagnostic!(serde_json::json!({
-                "component":"desk", "kind":"desk.result_unsaved", "thread":send.thread, "code":reason
-            }));
-            self.tell(SeatReport::TurnEnded {
-                tag: send.tag,
-                outcome: TurnOutcome::Failed(None),
-            });
-            return;
-        }
         if !send.files.is_empty() && files_gone(send.node.as_ref(), &send.files) {
             self.tell(SeatReport::AttachmentsGone { tag: send.tag });
             self.tell(SeatReport::TurnEnded {
@@ -1034,6 +1022,21 @@ impl SeatWorker {
             return;
         }
         if !self.ready(&send.opening()) || self.given_up(send.ends) {
+            return;
+        }
+        // The turn's mark is on disk before its agent hears of it, so an end
+        // of Hide from here on finds the turn (ADR 0066, A turn under way).
+        // The write goes on while the session opens.
+        if let Some(receipt) = &send.receipt
+            && let Err(reason) = receipt.wait(crate::latest_file::DISK_WAIT)
+        {
+            crate::diagnostic!(serde_json::json!({
+                "component":"desk", "kind":"desk.turn_unsaved", "thread":send.thread, "code":reason
+            }));
+            self.tell(SeatReport::TurnEnded {
+                tag: send.tag,
+                outcome: TurnOutcome::Failed(None),
+            });
             return;
         }
         let history = if send.kind == hide_desk::commands::Kind::Message

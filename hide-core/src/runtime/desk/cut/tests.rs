@@ -1,0 +1,377 @@
+//! Hide ends while a bot works and starts again over the same files: the
+//! person is asked once, and what they answer goes once.
+
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::Receiver;
+
+use serde_json::{Value, json};
+
+use super::super::Report;
+use super::super::parent::tests::{Bot, ended};
+use super::super::seat::{SeatOrder, SeatReport, Send, TurnOutcome};
+use super::super::tests::{claude_options, opened_in, permission_with, send};
+use super::super::thread_call::tests::{call, started};
+use super::super::worker::Order;
+use crate::desk::AdapterId;
+use crate::model::{DeskApprovalState, DeskItem, DeskRunningWork, DeskThreadAsk, DeskThreadState};
+use crate::runtime::Runtime;
+
+/// This machine's Hide over the files under `root`.
+struct Hide<'a> {
+    root: &'a Path,
+    runtime: Runtime,
+    received: Receiver<Order>,
+}
+
+impl<'a> Hide<'a> {
+    fn start(root: &'a Path) -> Self {
+        let (runtime, received) = started(root);
+        Self {
+            root,
+            runtime,
+            received,
+        }
+    }
+
+    /// Hide ends, whatever runs, and starts again.
+    fn again(self) -> Self {
+        let root = self.root;
+        drop((self.runtime, self.received));
+        Self::start(root)
+    }
+
+    fn says(&mut self, send: Value) -> Result<Value, String> {
+        call(&mut self.runtime, json!({ "send": send }))
+    }
+
+    /// The messages handed to an agent since the last look.
+    fn sent(&self) -> Vec<Send> {
+        let orders = self.received.try_iter();
+        orders
+            .filter_map(|order| match order {
+                Order::Seat(_, SeatOrder::Send(send)) => Some(*send),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The one message handed to an agent, its session open.
+    fn works(&mut self) -> Send {
+        let mut sent = self.sent();
+        assert_eq!(sent.len(), 1, "one message goes");
+        let send = sent.remove(0);
+        let seat = self.runtime.desk.seats.of(send.thread).unwrap();
+        opened_in(&mut self.runtime, seat, AdapterId::CLAUDE);
+        send
+    }
+
+    fn report(&mut self, thread: u64, report: SeatReport) {
+        let seat = self.runtime.desk.seats.of(thread).unwrap();
+        self.runtime.desk_report(Report::Seat(seat, report));
+    }
+
+    fn ends(&mut self, send: &Send, text: &str) {
+        let (tag, text) = (send.tag, text.to_owned());
+        self.report(send.thread, SeatReport::Text { tag, text });
+        let outcome = TurnOutcome::Done;
+        self.report(send.thread, SeatReport::TurnEnded { tag, outcome });
+    }
+
+    fn items(&mut self, thread: u64) -> Vec<DeskItem> {
+        let loaded = self.runtime.load_for_call(Some(thread));
+        let body = self.runtime.desk.threads.body(thread).expect("its words");
+        let items = body.conversation.items.clone();
+        self.runtime.desk_thread_end_call(loaded);
+        items
+    }
+
+    /// Hide's questions about cut work in 내 차례.
+    fn asks(&self) -> Vec<DeskThreadAsk> {
+        let section = self.runtime.snapshot.desk_threads.as_deref().unwrap();
+        let asks = section.asks.iter();
+        asks.filter(|ask| ask.lost.is_some()).cloned().collect()
+    }
+
+    /// The cards of those questions that stand in thread `thread`.
+    fn cards(&mut self, thread: u64) -> Vec<(u64, Vec<String>)> {
+        let items = self.items(thread);
+        let cards = items.into_iter().filter_map(|item| match item {
+            DeskItem::Ask {
+                id,
+                choices,
+                answer: None,
+                replaced: false,
+                lost: Some(_),
+                ..
+            } => Some((id, choices)),
+            _ => None,
+        });
+        cards.collect()
+    }
+
+    /// Presses answer `at` of the one question that stands in `thread`.
+    fn press(&mut self, thread: u64, at: usize) -> Value {
+        let cards = self.cards(thread);
+        let [(card, choices)] = &cards[..] else {
+            panic!("one question stands: {cards:?}");
+        };
+        let press = json!({"thread": thread, "text": choices[at], "ask": card, "way": "choice"});
+        self.says(press.clone()).unwrap();
+        press
+    }
+
+    fn state(&self, thread: u64) -> DeskThreadState {
+        let line = self.runtime.desk.threads.line(thread).unwrap();
+        super::super::threads::desk_thread_state(line, &self.runtime.desk_thread_facts_of(thread))
+    }
+}
+
+/// The turn Hide's end cut stands as one question in its thread and in 내
+/// 차례, its open card closed, and nothing goes by itself, what waited
+/// behind it either. `이어서 시키기` goes once, ahead of that, says what
+/// happened and not the message again, which the conversation a new session
+/// is handed holds.
+#[test]
+fn a_cut_turn_is_asked_about_once_and_goes_on_once_ahead_of_what_waits() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.says(json!({"text": "배포 스크립트를 고쳐 줘"}))
+        .unwrap();
+    let turn = hide.works();
+    super::super::tests::ask_permission(&mut hide.runtime);
+    let grant = hide.runtime.desk.seats.get(0).unwrap().grant.unwrap();
+    hide.report(1, permission_with(grant, "rm -rf x", claude_options()));
+    hide.says(json!({"thread": turn.thread, "text": "끝나면 알려 줘"}))
+        .unwrap();
+
+    let mut hide = hide.again();
+    assert_eq!(hide.sent().len(), 0, "nothing goes by itself");
+    let asks = hide.asks();
+    assert_eq!(asks.len(), 1);
+    assert_eq!((asks[0].thread, asks[0].asker.as_deref()), (1, None));
+    assert_eq!(hide.state(1), DeskThreadState::Asking);
+    assert!(hide.items(1).iter().any(|item| matches!(
+        item,
+        DeskItem::Approval {
+            state: DeskApprovalState::Closed,
+            ..
+        }
+    )));
+
+    // Ended and started again before an answer, it is the same question.
+    let mut hide = hide.again();
+    assert_eq!(hide.asks(), asks);
+
+    let press = hide.press(1, 0);
+    assert_eq!(hide.says(press), Err("desk_ask_not_waiting".into()));
+    let goes_on = hide.works();
+    assert!(
+        goes_on.text.contains("Hide stopped in the middle") && !goes_on.text.contains("배포"),
+        "{}",
+        goes_on.text
+    );
+    let handed = goes_on.fresh_words(&hide.runtime).expect("a new session's");
+    assert!(handed.contains("배포 스크립트를 고쳐 줘"), "{handed}");
+    assert_eq!(hide.asks(), []);
+    hide.ends(&goes_on, "다 고쳤어요.");
+    let waited = hide.works();
+    assert_eq!(waited.text, "끝나면 알려 줘");
+    hide.ends(&waited, "네.");
+
+    let hide = hide.again();
+    assert_eq!((hide.sent().len(), hide.asks()), (0, vec![]));
+    assert_eq!(hide.state(1), DeskThreadState::Done);
+}
+
+/// Told to go on and ended again before a seat took it, it goes by itself
+/// at the next start, once; cut again while it goes on, it is asked again,
+/// once.
+#[test]
+fn told_to_go_on_it_goes_once_across_another_end_of_hide() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.says(json!({"text": "하나"})).unwrap();
+    hide.works();
+    let mut hide = hide.again();
+    // The one seat is another thread's.
+    hide.says(json!({"text": "둘"})).unwrap();
+    hide.works();
+    hide.press(1, 0);
+    assert_eq!(hide.sent().len(), 0, "it waits for the seat");
+
+    let mut hide = hide.again();
+    let goes_on = hide.works();
+    assert_eq!(goes_on.thread, 1);
+    assert!(goes_on.text.contains("Hide stopped in the middle"));
+    let asked: Vec<u64> = hide.asks().iter().map(|ask| ask.thread).collect();
+    assert_eq!(asked, [2], "its own turn is asked about, not the first");
+
+    let mut hide = hide.again();
+    assert_eq!(hide.sent().len(), 0);
+    let mut asked: Vec<u64> = hide.asks().iter().map(|ask| ask.thread).collect();
+    asked.sort_unstable();
+    assert_eq!(asked, [1, 2]);
+    assert_eq!(hide.cards(1).len(), 1);
+}
+
+/// `그만하기` sends nothing and leaves the thread at rest, over the next
+/// start too; what waited behind the turn goes on.
+#[test]
+fn left_it_sends_nothing_and_what_waited_goes() {
+    for waits in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut hide = Hide::start(root.path());
+        hide.says(json!({"text": "하나"})).unwrap();
+        hide.works();
+        if waits {
+            hide.says(json!({"thread": 1, "text": "둘"})).unwrap();
+        }
+        let mut hide = hide.again();
+        hide.press(1, 1);
+        if waits {
+            let next = hide.works();
+            assert_eq!(next.text, "둘");
+            hide.ends(&next, "했어요.");
+        }
+        assert_eq!(hide.sent().len(), 0);
+        assert_eq!(hide.state(1), DeskThreadState::Done);
+        let hide = hide.again();
+        assert_eq!((hide.sent().len(), hide.asks()), (0, vec![]));
+    }
+}
+
+/// Words of the operator's own go in place of both answers, written in the
+/// thread or in the main conversation's box, whose bot reads nothing while
+/// Hide asks; its next message waits for nothing more.
+#[test]
+fn words_of_their_own_go_in_place_of_the_answers() {
+    for main in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut hide = Hide::start(root.path());
+        let mut send = json!({"text": "하나"});
+        if main {
+            send["source"] = json!("conversation");
+        }
+        hide.says(send).unwrap();
+        let thread = hide.works().thread;
+        let mut hide = hide.again();
+        assert_eq!(hide.asks().len(), 1);
+        hide.says(json!({"thread": thread, "text": "그건 됐고 둘을 해 줘"}))
+            .unwrap();
+        assert_eq!((hide.asks(), hide.cards(thread)), (vec![], vec![]));
+        let turn = hide.works();
+        assert!(
+            turn.text.contains("Hide stopped in the middle")
+                && turn.text.contains("그건 됐고 둘을 해 줘"),
+            "{}",
+            turn.text
+        );
+        let said = hide.items(thread);
+        let said = said.iter().filter(
+            |item| matches!(item, DeskItem::User { text, .. } if text == "그건 됐고 둘을 해 줘"),
+        );
+        assert_eq!(said.count(), 1);
+    }
+}
+
+/// A turn the agent began by itself is asked about as a message's is.
+#[test]
+fn a_turn_the_agent_began_by_itself_is_asked_about() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.says(json!({"text": "찾아보고 알려 줘"})).unwrap();
+    let turn = hide.works();
+    hide.ends(&turn, "찾는 중이에요.");
+    let grant = hide.runtime.desk.seats.get(0).unwrap().grant.unwrap();
+    hide.report(
+        1,
+        SeatReport::OwnTurn {
+            tag: turn.tag + 1,
+            adapter: AdapterId::CLAUDE,
+            grant,
+        },
+    );
+    assert_eq!(hide.state(1), DeskThreadState::Thinking);
+    let mut hide = hide.again();
+    assert_eq!(hide.asks().len(), 1);
+    hide.press(1, 0);
+    let goes_on = hide.works();
+    assert_eq!(goes_on.resume.as_deref(), Some("claude-session"));
+}
+
+/// A question the bot put to the operator in the turn that was cut still
+/// stands, and its answer goes on with the work: Hide asks nothing beside
+/// it.
+#[test]
+fn a_question_of_the_bot_s_own_stands_in_place_of_hide_s() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.says(json!({"text": "배포해 줘"})).unwrap();
+    hide.works();
+    let grant = hide.runtime.desk.seats.get(0).unwrap().grant.unwrap();
+    let node = hide.runtime.node.as_str().to_owned();
+    let caller = crate::workspace_control::desk_caller_id(grant);
+    let choices = ["지금".to_owned(), "나중에".to_owned()];
+    hide.runtime
+        .desk_thread_ask_command(&node, &caller, "언제 할까요?", &choices, None)
+        .unwrap();
+    let mut hide = hide.again();
+    assert_eq!(hide.asks(), []);
+    hide.says(json!({"thread": 1, "text": "지금"})).unwrap();
+    let turn = hide.works();
+    assert!(turn.text.contains("언제 할까요?"), "{}", turn.text);
+}
+
+/// A turn Hide started on a session's letter is given the letter again, as
+/// before, and asks nothing: nothing took it. Its agent may have answered it
+/// or done half of it, so it is told to look first, that once.
+#[test]
+fn a_turn_a_letter_woke_is_given_it_again_and_asked_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let mut bot = Bot::stored(root.path());
+    bot.letter("request", "merge now?");
+    assert!(bot.sends()[0].1.contains("merge now?"));
+    let mut bot = bot.restart(root.path());
+    let sends = bot.sends();
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    let look = "do nothing that reached outside a second time";
+    assert!(
+        sends[0].1.contains("merge now?") && sends[0].1.contains(look),
+        "{}",
+        sends[0].1
+    );
+    assert_eq!(bot.asks(), []);
+    ended(&mut bot.runtime, 0, sends[0].0);
+    assert!(send(&mut bot.runtime, Some(1), json!({"text": "고마워"})));
+    let next = bot.sends();
+    assert!(!next[0].1.contains(look), "{}", next[0].1);
+}
+
+/// What hided reads for its idle exit: a bot is at work while its turn runs
+/// or its card waits, and while work it left running goes on, and a seat at
+/// rest is not.
+#[test]
+fn a_bot_is_at_work_until_its_turn_and_what_it_left_running_end() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    let at_work = hide.runtime.bots_at_work();
+    let works = || at_work.load(Ordering::SeqCst);
+    assert!(!works());
+    hide.says(json!({"text": "하나"})).unwrap();
+    assert!(works(), "from its start");
+    let turn = hide.works();
+    let grant = hide.runtime.desk.seats.get(0).unwrap().grant.unwrap();
+    let running = |rows: Value| SeatReport::Running {
+        grant,
+        work: serde_json::from_value::<DeskRunningWork>(json!({
+            "background": 1, "background_rows": rows,
+        }))
+        .unwrap(),
+    };
+    hide.report(1, running(json!([{"id": "b1", "task": "make test"}])));
+    hide.ends(&turn, "돌려 뒀어요.");
+    assert!(works(), "what it left running goes on");
+    hide.report(1, running(json!([])));
+    assert!(!works(), "its process rests in its seat");
+}

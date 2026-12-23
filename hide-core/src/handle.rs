@@ -1215,6 +1215,12 @@ impl Core {
         lock_recover(&self.runtime).automations_on()
     }
 
+    /// Whether a bot is at work (a turn, a card that waits, or work it left
+    /// running), read for the idle exit as [`Self::automations_on`] is.
+    pub fn bots_at_work(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        lock_recover(&self.runtime).bots_at_work()
+    }
+
     /// Standing bot connections and pending invite deadline, watched by the
     /// relay supervisor and bot door without waiting on the owner thread.
     pub fn bot_relay_demand(&self) -> tokio::sync::watch::Receiver<crate::access::BotRelayDemand> {

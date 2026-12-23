@@ -178,6 +178,16 @@ pub(in crate::runtime) struct Read {
     missions: Vec<MissionInput>,
 }
 
+impl Read {
+    pub(super) fn is_empty(&self) -> bool {
+        self.results.is_empty()
+            && self.letters.is_empty()
+            && self.ends.is_empty()
+            && self.asks.is_empty()
+            && self.missions.is_empty()
+    }
+}
+
 impl Runtime {
     /// Only delegation gives a thread ownership, for as long as the
     /// thread is present and the operator keeps Hide Bot on.

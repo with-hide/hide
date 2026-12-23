@@ -237,8 +237,8 @@ enum Command {
         caller: Option<String>,
         reply: Sender<Result<serde_json::Value, String>>,
     },
-    AutomationsOn {
-        reply: Sender<Arc<std::sync::atomic::AtomicBool>>,
+    IdleHolds {
+        reply: Sender<[Arc<std::sync::atomic::AtomicBool>; 2]>,
     },
     BotRelayDemand {
         reply: Sender<tokio::sync::watch::Receiver<hide_core::access::BotRelayDemand>>,
@@ -513,9 +513,10 @@ pub struct CoreHandle {
     /// What a shutdown ends, taken out by the first one, so a second
     /// shutdown or the `Drop` after it finds nothing left to close.
     running: Mutex<Option<Running>>,
-    /// Whether any automation is on: the daemon skips its idle exit while
-    /// one is (PRD automations D-19), read without the owner thread.
-    automations_on: Arc<std::sync::atomic::AtomicBool>,
+    /// What holds the daemon's idle exit, read without the owner thread:
+    /// whether any automation is on (PRD automations D-19), and whether a
+    /// bot is at work (ADR 0007, Lifetime).
+    idle_holds: [Arc<std::sync::atomic::AtomicBool>; 2],
     /// What the bots want of the relay and of the idle exit, watched by
     /// Mobile without waiting on the owner thread.
     bot_relay_demand: tokio::sync::watch::Receiver<hide_core::access::BotRelayDemand>,
@@ -1386,10 +1387,10 @@ impl CoreHandle {
             .map_err(|_| "automations_unavailable".to_owned())?
     }
 
-    /// Whether any automation is on (PRD automations D-19).
-    pub fn automations_on(&self) -> bool {
-        self.automations_on
-            .load(std::sync::atomic::Ordering::SeqCst)
+    /// Whether an automation is on or a bot is at work.
+    pub fn holds_idle(&self) -> bool {
+        let mut holds = self.idle_holds.iter();
+        holds.any(|hold| hold.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     /// What the bots want of the relay and of the idle exit.
@@ -1629,13 +1630,13 @@ impl CoreHandle {
         ready_rx
             .recv()
             .map_err(|_| "core owner thread exited before ready".to_owned())??;
-        let automations_on = {
+        let idle_holds = {
             let (reply, rx) = mpsc::channel();
             command_tx
-                .send(Command::AutomationsOn { reply })
+                .send(Command::IdleHolds { reply })
                 .map_err(|_| "core owner thread is gone".to_owned())?;
             rx.recv()
-                .map_err(|_| "core owner thread dropped the automations flag".to_owned())?
+                .map_err(|_| "core owner thread dropped what holds the idle exit".to_owned())?
         };
         let bot_relay_demand = {
             let (reply, rx) = mpsc::channel();
@@ -1657,7 +1658,7 @@ impl CoreHandle {
             engine,
             holders: pane_holders,
             running: Mutex::new(Some(Running { thread, local })),
-            automations_on,
+            idle_holds,
             bot_relay_demand,
         };
         handle.read_agent_definitions();
@@ -2768,8 +2769,8 @@ fn serve(
             } => {
                 let _ = reply.send(core.automation_with(call, screen, caller.as_deref()));
             }
-            Command::AutomationsOn { reply } => {
-                let _ = reply.send(core.automations_on());
+            Command::IdleHolds { reply } => {
+                let _ = reply.send([core.automations_on(), core.bots_at_work()]);
             }
             Command::BotRelayDemand { reply } => {
                 let _ = reply.send(core.bot_relay_demand());

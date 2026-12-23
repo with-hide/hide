@@ -878,6 +878,25 @@ fn a_run_whose_message_still_waits_after_a_stop_of_hide_begins_once() {
     assert!(work.sent().is_none(), "its message goes once");
 }
 
+/// A run whose turn an end of Hide cut failed, as its report tells, and Hide
+/// asks no question about it.
+#[test]
+fn a_run_cut_by_an_end_of_hide_failed_and_is_asked_nothing_about() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, first) = Work::new(root.path());
+    let grant = work.open(&first);
+    let id = work.add(grant, "#1");
+    work.run(&id);
+    work.end(&first, "watching", TurnOutcome::Done);
+    let run = work.sent().expect("the run's turn");
+    work.open(&run);
+    work.start_again(root.path());
+    work.tick();
+    assert_eq!(work.state(&id), "failed");
+    let line = work.core().desk.threads.line(1).cloned().unwrap();
+    assert!(line.cut_turn().is_none() && line.waiting_asks().next().is_none());
+}
+
 /// A run stopped or removed while its message waits behind another turn
 /// never runs, not even when the operator brings a cleared line back.
 #[test]

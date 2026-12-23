@@ -7450,9 +7450,10 @@ pub fn mount(seat: &crate::seat::SeatParts, state: AppState) -> tokio::task::Joi
         },
         // Mobile on with a phone paired: the phone may come back at any
         // time and push has to keep going (PRD D-10), and an automation on
-        // has to run at its time (PRD automations D-19). The idle clock
-        // starts over when both end.
-        move || mobile.keep_alive() || core.automations_on(),
+        // has to run at its time (PRD automations D-19). A bot at work is not
+        // to be cut for want of a window (ADR 0007). The idle clock starts
+        // over when they end.
+        move || mobile.keep_alive() || core.holds_idle(),
     );
     seat.mount(router(state));
     idle_task

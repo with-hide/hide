@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
+use super::cut::{CUT_HERE, LOOK_FIRST};
 use super::threads::{Facts, desk_thread_state};
 use crate::desk::thread_store::ThreadLine;
 use crate::desk::thread_store::talk::{
@@ -1292,6 +1293,26 @@ impl Runtime {
             .map(|handed| handed.prompt)
     }
 
+    /// Item `item` of thread `thread` worded for the bot whose turn an end
+    /// of Hide cut (`cut.rs`), its guest's on line `guest` or the thread's
+    /// own: the call it was answering, handed `again`, or what the person
+    /// answered.
+    pub(super) fn desk_worded_after_cut(
+        &self,
+        thread: u64,
+        item: u64,
+        guest: Option<u64>,
+        again: bool,
+    ) -> Option<String> {
+        let hand = Hand {
+            route: guest.map_or(Route::Lead, Route::Guest),
+            away: None,
+            again,
+        };
+        self.talk_handed(thread, item, hand)
+            .map(|handed| handed.prompt)
+    }
+
     /// What a bot is handed for item `item` of thread `thread` (PRD 3): a
     /// guest first gets what the thread said since it last read, cited as
     /// a first prompt's handover (64 KiB); then the item as a call, the
@@ -1425,18 +1446,21 @@ impl Runtime {
             Some(_) => self.desk_named_from_away(id),
             None => named_with_device(id),
         };
-        // The person said to go on with what a finished turn had left running,
-        // so there is no message to hand again.
-        let left_running = again && self.desk_lost_answer(thread, item) == Some(Some(0));
+        // The person said to go on, and there is no message to hand again:
+        // what a finished turn had left running, or a turn cut here.
+        let goes_on = self.desk_lost_answer(thread, item) == Some(Some(0));
         let words = match (answered, author, call) {
             _ if last => last_prompt(thread, talk?.total, caller, text),
             _ if pressed => more_prompt(thread, talk?, caller),
-            _ if left_running => format!(
+            _ if goes_on && away.is_some() => format!(
                 "[This machine stopped while work you had left running for thread #{thread} went \
-                 on, and it went with it. The operator asks you to go on: look at how far it got \
-                 before you do anything over.]"
+                 on, and it went with it. The operator asks you to go on: {LOOK_FIRST}]"
             ),
+            _ if goes_on => format!("[{CUT_HERE} The operator asks you to go on: {LOOK_FIRST}]"),
             // Hide asked it, not the bot, which hears what became of its work.
+            (Some((_, true)), ..) if away.is_none() => {
+                format!("[{CUT_HERE} The operator writes to you:]\n{text}")
+            }
             (Some((_, true)), ..) => format!(
                 "[This machine stopped while you worked for thread #{thread}, and that work went \
                  with it. The operator writes to you:]\n{text}"
@@ -1456,11 +1480,10 @@ impl Runtime {
             }
             _ => person_prompt(thread, caller, text),
         };
-        let words = if again && !left_running {
+        let words = if again && !goes_on {
             format!(
                 "[This machine stopped while you worked on the message below, and that work went \
-                 with it. The operator asks you to go on: look at how far it got before you do \
-                 anything over.]\n{words}"
+                 with it. The operator asks you to go on: {LOOK_FIRST}]\n{words}"
             )
         } else {
             words
@@ -2256,7 +2279,11 @@ impl Runtime {
         item: u64,
     ) -> Result<(), &'static str> {
         if let Some(choice) = self.desk_lost_answer(thread, item) {
-            return self.desk_away_lost_answered(thread, asker, item, choice);
+            return if crate::desk::thread_store::away::is_away(asker) {
+                self.desk_away_lost_answered(thread, asker, item, choice)
+            } else {
+                self.desk_cut_answered(thread, asker, item, choice)
+            };
         }
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         let route = self.talk_route(line, asker)?;
@@ -2589,6 +2616,96 @@ mod tests {
         );
         said(&mut runtime, room_seat, again.tag, "기존 사용자용이에요.");
         assert!(talk(&runtime, thread).ended.is_some());
+    }
+
+    /// A bot another bot called is cut by an end of Hide, as the thread's
+    /// lead the room's bot called and as a guest its lead called: the
+    /// question stands in that thread, under a guest's own name.
+    /// `이어서 시키기` hands it the same call, whose reply ends the talk
+    /// within the count it had; `그만하기` hands nothing and leaves the thread
+    /// at rest, waiting for no one, as with a bot of another device.
+    #[test]
+    fn a_called_bot_s_cut_turn_is_asked_about_in_its_thread_and_goes_on_as_that_call() {
+        use crate::model::DeskThreadState;
+        for (guest, go_on) in [(false, true), (false, false), (true, true), (true, false)] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = bots(root.path());
+            let thread = if guest {
+                call(&mut runtime, json!({"send": {"text": "공지 맞춰 줘"}})).unwrap();
+                let post = sent(&received);
+                let seat = runtime.desk.seats.of(post.thread).unwrap();
+                let lead = caller_in(&mut runtime, seat);
+                let calls = calling("b1", "공지 한 줄", "note", None);
+                run(&mut runtime, &lead, &calls).unwrap();
+                said(&mut runtime, seat, post.tag, "");
+                post.thread
+            } else {
+                let (room, seat, caller) = room_turn(&mut runtime, &received, "공지 맞춰 줘");
+                let calls = calling("b1", "공지 한 줄", "note", None);
+                let opened = run(&mut runtime, &caller, &calls).unwrap();
+                said(&mut runtime, seat, room.tag, "");
+                opened["thread"].as_u64().unwrap()
+            };
+            let work = sent(&received);
+            assert_eq!(work.thread != thread, guest);
+            let seat = runtime.desk.seats.of(work.thread).unwrap();
+            caller_in(&mut runtime, seat);
+
+            drop((runtime, received));
+            let (mut runtime, received) = started(root.path());
+            let asks = runtime.snapshot.desk_threads.as_deref().unwrap();
+            let [ask] = &asks.asks[..] else {
+                panic!("one question: {:?}", asks.asks);
+            };
+            assert!(ask.lost.is_some());
+            assert_eq!((ask.thread, ask.asker.as_deref()), (thread, Some("b1")));
+            let row = |runtime: &Runtime| {
+                let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+                let mut rows = section.rows.iter().chain(&section.live_rows);
+                rows.find(|row| row.number == thread).cloned().unwrap()
+            };
+            assert_eq!(row(&runtime).state, DeskThreadState::Asking);
+            let page = call(&mut runtime, json!({"read": {"thread": thread}})).unwrap();
+            let card = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["kind"] == "ask")
+                .unwrap()
+                .clone();
+            let text = card["choices"][usize::from(!go_on)].clone();
+            let press = json!({"thread": thread, "text": text, "ask": card["id"], "way": "choice"});
+            call(&mut runtime, json!({"send": press})).unwrap();
+            if go_on {
+                let again = sent(&received);
+                assert_eq!(again.thread, work.thread);
+                assert!(
+                    again.text.contains(LOOK_FIRST) && again.text.contains("공지 한 줄"),
+                    "{}",
+                    again.text
+                );
+                let seat = runtime.desk.seats.of(again.thread).unwrap();
+                caller_in(&mut runtime, seat);
+                said(&mut runtime, seat, again.tag, "한 줄로 줄였어요.");
+                assert_eq!(talk(&runtime, thread).used, 1, "the call it was");
+                assert!(talk(&runtime, thread).ended.is_some());
+            }
+            let sends = received.try_iter().filter(|order| {
+                matches!(
+                    order,
+                    Order::Seat(_, super::super::seat::SeatOrder::Send(_))
+                )
+            });
+            assert_eq!(sends.count(), 0);
+            let row = row(&runtime);
+            assert_eq!(row.state, DeskThreadState::Done, "{row:?}");
+            let taking = row.participants.iter();
+            assert!(
+                taking.clone().all(|one| one.state == DeskThreadState::Done),
+                "no one reads at work: {:?}",
+                row.participants
+            );
+        }
     }
 
     /// Review round 1 (#3, #4, #5): while its lead rests, a thread waits as

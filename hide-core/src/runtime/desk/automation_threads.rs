@@ -324,7 +324,7 @@ impl Runtime {
         let state = self.desk_thread_state_of(thread);
         let (line, body) = self.desk.threads.parts(thread)?;
         let ended = match line.run.as_ref().filter(|run| run.item == item) {
-            Some(run) => run.ended,
+            Some(_) => line.run_end(),
             None if body.queued.iter().any(|message| message.id == item) => {
                 // A line its process or its sign-in holds goes nowhere until
                 // the operator acts, whatever the lists read last.
@@ -405,8 +405,8 @@ impl Runtime {
     }
 
     /// The turn of thread `thread` ended as `state` and `cut` say, which its
-    /// run ends by.
-    pub(super) fn desk_run_turn_ended(
+    /// run ends by. The caller saves the line with what the turn left.
+    pub(super) fn desk_turn_over(
         &mut self,
         thread: u64,
         state: DeskReplyState,
@@ -417,11 +417,8 @@ impl Runtime {
             (DeskReplyState::Stopped, Some(SessionEnd::Interrupted)) => RunTurnEnd::Stopped,
             (DeskReplyState::Stopped, _) => RunTurnEnd::Failed,
         };
-        let run = self.desk.threads.line_mut(thread);
-        if run.is_some_and(|line| line.run_turn_ends(ended)) {
-            // A turn that leaves nothing in the conversation saves nothing
-            // else.
-            self.desk.threads.line_changed(thread);
+        if let Some(line) = self.desk.threads.line_mut(thread) {
+            line.turn_ends(ended);
         }
     }
 

@@ -1211,6 +1211,7 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || line.line_since_ms.is_some()
         || line.queued > 0
         || line.stopped.is_some()
+        || line.cut_turn().is_some()
         || line.open_ask().is_some()
         || facts.guest_work
 }
@@ -1379,7 +1380,7 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         // Its row stands for the mission on the lists (mission-147), which
         // runs on whatever stopped the thread's own agent.
         DeskThreadState::Working
-    } else if line.stopped.is_some() || line.paused {
+    } else if line.stopped.is_some() || line.paused || line.cut_turn().is_some() {
         DeskThreadState::Stopped
     } else if facts.spawned_working || facts.behind {
         DeskThreadState::Working
@@ -2543,6 +2544,22 @@ impl Runtime {
             .collect();
         self.desk.threads.evict(|number| kept.contains(&number));
         self.desk_asked_moved();
+        self.desk
+            .at_work
+            .store(self.desk_at_work(), std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether a bot is at work on this machine: a turn under way, a card
+    /// that waits, or work a turn left running that its agent's record names
+    /// (ADR 0007, Lifetime). A seat at rest is none, whatever its process.
+    fn desk_at_work(&self) -> bool {
+        let mut seats = self.desk.seats.iter();
+        seats.any(|(_, seat)| seat.busy() || seat.running.named())
+    }
+
+    /// The flag of [`Self::desk_at_work`] hided reads for its idle exit.
+    pub(crate) fn bots_at_work(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.desk.at_work)
     }
 
     /// The newest threads but `thread`, which a new session of it is told
@@ -3182,6 +3199,8 @@ impl Runtime {
         // Work of a bot of another device that went is asked about once its
         // thread holds no other question (PRD bot-other-device).
         changed |= self.desk_away_ask_lost();
+        // So is a turn an end of Hide cut (`cut.rs`).
+        changed |= self.desk_cut_asks();
         changed |= self.desk_fit_seats();
         changed |= self.desk_tell_refusals();
         // A line that can no longer go (its messages taken out) leaves the

@@ -639,12 +639,13 @@ impl Runtime {
                 };
                 // An answer to a bot's question goes on in its talk; only a
                 // work thread, which holds one, has one another bot asked.
+                // Hide's own about lost work goes on in it too.
                 let asked_by_bot = self
                     .desk
                     .threads
                     .line(thread)
                     .and_then(|line| line.ask.as_ref())
-                    .is_some_and(|ask| ask.by.is_some());
+                    .is_some_and(|ask| ask.by.is_some() || ask.lost.is_some());
                 let item = if self.desk_away_leads(thread) && send.to.is_empty() {
                     self.desk_away_led_reply(thread, &text, (send.mentions, files), answering)?
                 } else if send.to.is_empty() {

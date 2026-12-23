@@ -587,7 +587,7 @@ impl Runtime {
 }
 
 /// Card `item` says that another took its place.
-fn mark_replaced(body: &mut ThreadBody, item: u64) {
+pub(super) fn mark_replaced(body: &mut ThreadBody, item: u64) {
     let mut items = body.conversation.items.iter_mut();
     if let Some(DeskItem::Ask { replaced, .. }) = items.find(|card| card.id() == item) {
         *replaced = true;

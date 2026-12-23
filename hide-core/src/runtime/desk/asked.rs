@@ -322,8 +322,8 @@ impl Runtime {
 
     /// Keeps on each hidden seat's line whether work of its last message goes
     /// on after its turn, as its agent's record says it left some running
-    /// (`SeatReport::Running`) or the agent began a turn by itself; written
-    /// when it moves alone.
+    /// (`SeatReport::Running`); written when it moves alone. A turn its agent
+    /// began by itself is the line's own (`ThreadLine::turn`).
     fn desk_asked_behind(&mut self) {
         let moved: Vec<(u64, bool)> = self
             .desk
@@ -337,7 +337,7 @@ impl Runtime {
                         .seats
                         .of(line.number)
                         .and_then(|seat| self.desk.seats.get(seat))
-                        .is_some_and(|seat| seat.turn.is_some() || seat.running.named());
+                        .is_some_and(|seat| seat.running.named());
                 (behind != asked.behind).then_some((line.number, behind))
             })
             .collect();
@@ -767,6 +767,7 @@ impl Runtime {
             .iter()
             .filter(|line| {
                 line.ask.is_none()
+                    && line.turn.is_none()
                     && line.asked.as_ref().is_some_and(|asked| {
                         !asked.behind
                             && asked
