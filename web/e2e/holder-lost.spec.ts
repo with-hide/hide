@@ -42,7 +42,7 @@ test("a pane holder killed while Hide runs restarts the daemon once, which start
   const fixture = await startFixture();
   let daemon: Daemon | null = null;
   try {
-    daemon = await startHided(fixture, "holder-lost", undefined, { HIDE_PROCESS_OWNER_FD: undefined });
+    daemon = await startHided(fixture, "holder-lost", undefined, {}, false, { tied: false });
     const first = daemon;
     const [lost, kept] = fixture.panes;
     const before = { lost: recordOf(first, lost)!, kept: recordOf(first, kept)! };
@@ -60,6 +60,7 @@ test("a pane holder killed while Hide runs restarts the daemon once, which start
     });
     // The other pane's holder and program are the ones that ran before.
     expect(recordOf(first, kept)).toEqual(before.kept);
+    expect(() => process.kill(before.kept.program.pid, 0), "the other pane's program still runs").not.toThrow();
     expect(running(first)?.pid).toBe(next.pid);
   } finally {
     // The daemon that runs now is no child of this test, so it is stopped by name.

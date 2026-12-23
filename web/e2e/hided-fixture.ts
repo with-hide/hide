@@ -60,13 +60,13 @@ export type Daemon = {
  * descriptor 3 as its owner (`OwnerWatch`), so it ends, with what it started,
  * when the worker ends however it ends: a SIGKILL or an OOM kill runs no exit
  * callback. Windows passes an owner as a job, which Node cannot make.
- * A spec whose daemon starts its own successor unsets the variable in its
- * `extraEnv`: the successor would read the number of a channel it was not given.
+ * One not `tied` has no channel, as the daemon a person runs has none: a
+ * successor it starts would read the number of a channel it was not given.
  */
-function spawnDaemon(binary: string, env: NodeJS.ProcessEnv): ChildProcess {
+function spawnDaemon(binary: string, env: NodeJS.ProcessEnv, tied: boolean): ChildProcess {
   if (env.HOME && env.PATH) fixtureLoginShellPath(env.HOME, env.PATH);
-  if (process.platform === "win32") return spawn(binary, [], { env, stdio: ["ignore", "pipe", "pipe"] });
-  return spawn(binary, [], { env: { HIDE_PROCESS_OWNER_FD: "3", ...env }, stdio: ["ignore", "pipe", "pipe", "pipe"] });
+  if (process.platform === "win32" || !tied) return spawn(binary, [], { env, stdio: ["ignore", "pipe", "pipe"] });
+  return spawn(binary, [], { env: { ...env, HIDE_PROCESS_OWNER_FD: "3" }, stdio: ["ignore", "pipe", "pipe", "pipe"] });
 }
 
 /**
@@ -112,8 +112,10 @@ function keepHolderLogs(stateDir: string, file: string): void {
  * the fixture's private HOME and nowhere else.
  * `seedHideAi: false` leaves Hide AI unchosen, as a Mac that has never been asked is, for a spec
  * about the first-run rule.
+ * `tied: false` starts the daemon without this worker's owner channel, for a spec whose daemon starts
+ * its own successor; the spec then stops that successor itself.
  */
-export async function startHided(engine: DaemonEngine, label = "s2", homeOverride?: string, extraEnv: NodeJS.ProcessEnv = {}, bundled = false, options: { seedHideAi?: boolean } = {}): Promise<Daemon> {
+export async function startHided(engine: DaemonEngine, label = "s2", homeOverride?: string, extraEnv: NodeJS.ProcessEnv = {}, bundled = false, options: { seedHideAi?: boolean; tied?: boolean } = {}): Promise<Daemon> {
   // The daemon places pane-bootstrap.sock below this directory. Keep the
   // fixture root short enough for macOS's Unix socket path limit.
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hde-")));
@@ -131,7 +133,7 @@ export async function startHided(engine: DaemonEngine, label = "s2", homeOverrid
     fs.writeFileSync(aiFile, JSON.stringify({ provider: "claude" }));
   }
   if (bundled) linkBundle();
-  const daemon = await launch(engine, label, dir, home, "0", extraEnv, bundled ? bundledExecutable("hided") : undefined);
+  const daemon = await launch(engine, label, dir, home, "0", extraEnv, options.tied !== false, bundled ? bundledExecutable("hided") : undefined);
   if (engine.opened) {
     try {
       await engine.opened(daemon);
@@ -202,7 +204,7 @@ export function shortMinute(engine: DaemonEngine): NodeJS.ProcessEnv {
 /** 100 ms ticks a started daemon is given to write its state file and answer /health: 30 s, three times the product's own bound. */
 const START_WAIT_TICKS = 300;
 
-async function launch(engine: DaemonEngine, label: string, dir: string, home: string, port: string, extraEnv: NodeJS.ProcessEnv, bundledAt?: string): Promise<Daemon> {
+async function launch(engine: DaemonEngine, label: string, dir: string, home: string, port: string, extraEnv: NodeJS.ProcessEnv, tied: boolean, bundledAt?: string): Promise<Daemon> {
   const env = inheritedFixtureEnv();
   const statePath = path.join(dir, "hide", "hided.json");
   fs.rmSync(statePath, { force: true });
@@ -229,7 +231,7 @@ async function launch(engine: DaemonEngine, label: string, dir: string, home: st
     ...engine.daemonEnv,
     ...extraEnv,
   };
-  const child = spawnDaemon(binary, daemonEnv);
+  const child = spawnDaemon(binary, daemonEnv, tied);
   // A daemon that cannot be spawned (no debug build in this worktree) is an
   // error event; unheard, it kills the worker before any test cleanup runs.
   let spawnFailed = null as Error | null;
@@ -328,7 +330,7 @@ async function launch(engine: DaemonEngine, label: string, dir: string, home: st
             await beforeStart?.(path.join(dir, "hide"));
             // The next daemon takes over the directory and its removal.
             disown();
-            const restarted = await launch(engine, label, dir, home, String(state.port), extraEnv, bundledAt);
+            const restarted = await launch(engine, label, dir, home, String(state.port), extraEnv, tied, bundledAt);
             try {
               // /health proves the listener is back, not that the core has
               // adopted the holders and resolved its saved Workspace. Keep
