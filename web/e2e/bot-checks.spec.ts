@@ -66,6 +66,12 @@ const answered = async (held: Held, number: number) => (await read(held, number)
 const told = (page: Page, number: number) =>
   expect(page.locator(`[data-desk-find-scope="room"] [data-desk-result-thread="${number}"]`).first()).toBeVisible();
 
+/** What the stand-in in `seat` was last handed, nothing before its first turn: the page shows a turn before its agent has it. */
+const handed = (seat: string) => {
+  const file = path.join(seat, "last-prompt.txt");
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+};
+
 async function type(page: Page, words: string) {
   await page.locator('[data-desk-find-scope="room"] [data-desk-composer-input]').click();
   await page.keyboard.type(words);
@@ -331,7 +337,7 @@ test("what a told result asks stands once, on the bot's card, and a question put
     await screenshot(page, "checks-one-asking");
     await page.locator(`${CHECKS} [data-desk-check-act="choice-0"]`).click();
     await expect(page.locator(CHECKS)).toHaveCount(0);
-    expect(fs.readFileSync(path.join(held.seat, "last-prompt.txt"), "utf8"), "the bot hears whom it asked for").toContain(`#${list}`);
+    await expect.poll(() => handed(held.seat), "the bot hears whom it asked for").toContain(`#${list}`);
   } finally {
     held.daemon.stop();
     held.engine.stop();
@@ -365,7 +371,7 @@ test("a thread at its agent's limit says so and goes on with another agent, and 
     await page.locator('[data-desk-talk-continue-with="codex"]').click();
     await expect(checkOf(page, limited)).toHaveCount(0);
     await expect(page.locator('[data-desk-find-scope="side"] [data-desk-agent-from="codex"]')).toBeVisible();
-    expect(fs.readFileSync(path.join(codex, "last-prompt.txt"), "utf8")).toContain("PR 정리해 줘");
+    await expect.poll(() => handed(codex), "the other agent has the message").toContain("PR 정리해 줘");
     expect(await said(held, limited), "sent on once").toEqual(["PR 정리해 줘"]);
 
     nextTurn(held.seat, { nothing: true });
