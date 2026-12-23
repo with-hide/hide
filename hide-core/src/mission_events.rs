@@ -15,7 +15,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread::JoinHandle;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -24,6 +23,7 @@ use crate::latest_file::{may_save, read_capped, read_or_set_aside, write_bytes};
 use crate::missions::{
     AttentionReason, FixReason, HideAction, NodeStatus, OperatorAction, Strength,
 };
+use crate::recover::Resident;
 
 /// Events one mission keeps; past this the oldest goes (B21).
 pub const EVENT_LIMIT: usize = 500;
@@ -395,7 +395,7 @@ impl ReadBarrier {
 pub(crate) struct MissionEventStore {
     dir: PathBuf,
     shared: Arc<(Mutex<Pending>, Condvar)>,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<Resident>,
 }
 
 impl MissionEventStore {
@@ -423,16 +423,20 @@ impl MissionEventStore {
         let worker = {
             let shared = Arc::clone(&shared);
             let dir = dir.clone();
-            std::thread::Builder::new()
-                .name("hide-mission-events".to_owned())
-                .spawn(move || run(&shared, &dir, book))
-                .inspect_err(|error| {
-                    crate::diagnostic!(json!({
-                        "component": "missions", "kind": "mission_events.worker_failed",
-                        "message": error.to_string(),
-                    }));
-                })
-                .ok()
+            let mut writer = Writer {
+                files: book,
+                ..Writer::default()
+            };
+            Resident::spawn("hide-mission-events", move || {
+                run(&shared, &dir, &mut writer)
+            })
+            .inspect_err(|error| {
+                crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission_events.worker_failed",
+                    "message": error.to_string(),
+                }));
+            })
+            .ok()
         };
         Self {
             dir,
@@ -706,20 +710,35 @@ fn note_stills(
     }
 }
 
-fn run(
-    shared: &(Mutex<Pending>, Condvar),
-    dir: &Path,
-    mut files: Option<crate::mission_store::MissionFiles>,
-) {
+/// What the save thread holds between two passes, and over a panic: a history
+/// is written whole from `logs`, so one begun again without them would lose
+/// every act before it.
+#[derive(Default)]
+struct Writer {
+    files: Option<crate::mission_store::MissionFiles>,
+    logs: HashMap<String, EventLog>,
+    failing: std::collections::BTreeSet<String>,
+    book: Option<Arc<crate::missions::MissionBook>>,
+    leaving: Vec<crate::missions::Mission>,
+    book_failing: bool,
+    book_held: bool,
+    releasing: std::collections::BTreeSet<String>,
+    shelving: std::collections::BTreeSet<String>,
+}
+
+fn run(shared: &(Mutex<Pending>, Condvar), dir: &Path, writer: &mut Writer) {
     let (lock, wake) = shared;
-    let mut logs: HashMap<String, EventLog> = HashMap::new();
-    let mut failing: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut book: Option<Arc<crate::missions::MissionBook>> = None;
-    let mut leaving: Vec<crate::missions::Mission> = Vec::new();
-    let mut book_failing = false;
-    let mut book_held = false;
-    let mut releasing = std::collections::BTreeSet::new();
-    let mut shelving = std::collections::BTreeSet::new();
+    let Writer {
+        files,
+        logs,
+        failing,
+        book,
+        leaving,
+        book_failing,
+        book_held,
+        releasing,
+        shelving,
+    } = writer;
     loop {
         let (mut work, barrier, stop) = {
             let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -745,7 +764,7 @@ fn run(
                 logs.entry(id).or_insert(log);
             }
             if let Some(newer) = pending.book.take() {
-                book = Some(newer);
+                *book = Some(newer);
                 // Its pictures stay kept while the writer holds it.
                 pending.stills_writing = std::mem::take(&mut pending.stills_queued);
                 pending.stills_edit = pending.stills_edit.wrapping_add(1);
@@ -759,7 +778,7 @@ fn run(
             )
         };
         // A log whose write failed is written again with this pass.
-        for mission in &failing {
+        for mission in failing.iter() {
             work.entry(mission.clone()).or_default();
         }
         for (mission, work) in work {
@@ -819,16 +838,16 @@ fn run(
             }
         }
         let mut saved = false;
-        match (&book, files.as_mut()) {
+        match (&*book, files.as_mut()) {
             (Some(_), None) => {
-                book = None;
+                *book = None;
                 leaving.clear();
                 saved = true;
                 note_stills(lock, Default::default(), Default::default());
             }
             (Some(_), Some(_)) if !failing.is_empty() => {
-                if !book_held {
-                    book_held = true;
+                if !*book_held {
+                    *book_held = true;
                     crate::diagnostic!(json!({
                         "component": "missions", "kind": "missions.save_held",
                         "failing": failing.len(),
@@ -836,8 +855,8 @@ fn run(
                 }
             }
             (Some(waiting), Some(files)) => {
-                book_held = false;
-                let written = files.write(waiting, &mut leaving);
+                *book_held = false;
+                let written = files.write(waiting, leaving);
                 let held = match &written {
                     Ok(()) => Default::default(),
                     Err(_) => waiting.still_names(),
@@ -845,13 +864,13 @@ fn run(
                 note_stills(lock, files.stills_on_disk(), held);
                 match written {
                     Ok(()) => {
-                        book = None;
-                        book_failing = false;
+                        *book = None;
+                        *book_failing = false;
                         saved = true;
                     }
                     Err(reason) => {
-                        if !book_failing {
-                            book_failing = true;
+                        if !*book_failing {
+                            *book_failing = true;
                             crate::diagnostic!(json!({
                                 "component": "missions", "kind": "missions.save_failed",
                                 "message": reason,
@@ -864,7 +883,7 @@ fn run(
         }
         if saved {
             let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            for id in std::mem::take(&mut shelving) {
+            for id in std::mem::take(shelving) {
                 if !pending.leaving.iter().any(|mission| mission.id == id) {
                     pending.unsaved_shelved.remove(&id);
                 }

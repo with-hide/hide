@@ -722,13 +722,17 @@ enum Outcome {
 }
 
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
-pub(crate) fn run(runtime: Weak<Mutex<Runtime>>, client: Client, stop: Arc<AtomicBool>) {
-    let mut doorbell = Doorbell::default();
+pub(crate) fn run(
+    doorbell: &mut Doorbell,
+    runtime: &Weak<Mutex<Runtime>>,
+    client: &Client,
+    stop: &AtomicBool,
+) {
     while !stop.load(Ordering::Acquire) {
         let Some(owner) = runtime.upgrade() else {
             break;
         };
-        doorbell.pass(&owner, &client, &stop, now());
+        doorbell.pass(&owner, client, stop, now());
         drop(owner);
         thread::sleep(Duration::from_millis(250));
     }

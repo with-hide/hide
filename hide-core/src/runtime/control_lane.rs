@@ -366,7 +366,7 @@ impl Runtime {
     }
 
     /// The running job is done: starts the next waiting one, if any.
-    pub(super) fn advance_lane(&mut self) -> Option<LaneStart> {
+    pub(crate) fn advance_lane(&mut self) -> Option<LaneStart> {
         let job = self.next_lane_job()?;
         self.start_job(job)
     }

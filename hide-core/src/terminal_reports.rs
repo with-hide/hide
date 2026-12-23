@@ -6,11 +6,11 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
-use std::thread;
 
 use hide_node_link::terminal::{ReportSink, TerminalReport};
 
 use crate::handle::ChangeNotifier;
+use crate::recover::Resident;
 use crate::runtime::Runtime;
 
 /// Reports waiting for the runtime. Every report is a pane's state change, a
@@ -135,7 +135,7 @@ fn report_pane(report: &TerminalReport) -> Option<String> {
 /// The thread that applies reports, ended and joined with the core.
 pub(crate) struct ReportPump {
     queue: Arc<Queue>,
-    worker: Option<thread::JoinHandle<()>>,
+    worker: Option<Resident>,
 }
 
 impl ReportPump {
@@ -146,40 +146,38 @@ impl ReportPump {
     ) -> std::io::Result<Self> {
         let queue = reports.queue.take().expect("a report queue is pumped once");
         let pumped = Arc::clone(&queue);
-        let worker = thread::Builder::new()
-            .name("terminal-reports".into())
-            .spawn(move || {
-                loop {
-                    let (batch, stopping) = {
-                        let mut waiting = pumped.lock();
-                        while waiting.reports.is_empty() && !waiting.closed {
-                            waiting = pumped
-                                .arrived
-                                .wait(waiting)
-                                .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        }
-                        (
-                            Vec::from(std::mem::take(&mut waiting.reports)),
-                            waiting.closed,
-                        )
-                    };
-                    let Some(runtime) = runtime.upgrade() else {
-                        break;
-                    };
-                    if !batch.is_empty()
-                        && runtime
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .ingest_terminal_reports(batch)
-                    {
-                        notifier.notify();
+        let worker = Resident::spawn("terminal-reports", move || {
+            loop {
+                let (batch, stopping) = {
+                    let mut waiting = pumped.lock();
+                    while waiting.reports.is_empty() && !waiting.closed {
+                        waiting = pumped
+                            .arrived
+                            .wait(waiting)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
                     }
-                    if stopping {
-                        break;
-                    }
+                    (
+                        Vec::from(std::mem::take(&mut waiting.reports)),
+                        waiting.closed,
+                    )
+                };
+                let Some(runtime) = runtime.upgrade() else {
+                    break;
+                };
+                if !batch.is_empty()
+                    && runtime
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .ingest_terminal_reports(batch)
+                {
+                    notifier.notify();
                 }
-                pumped.close();
-            });
+                if stopping {
+                    break;
+                }
+            }
+            pumped.close();
+        });
         let worker = match worker {
             Ok(worker) => worker,
             Err(error) => {

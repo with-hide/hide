@@ -28,6 +28,7 @@ use super::seat::{self, SeatOrder, SeatReport};
 use crate::desk::DeskPlatform;
 use crate::handle::ChangeNotifier;
 use crate::model::DeskAgentState;
+use crate::recover::Resident;
 
 pub(super) enum Order {
     /// Look at every agent (its adapter, Node, its own CLI), and read the commands of each agent in
@@ -175,7 +176,8 @@ pub(super) fn start(
     tags: Arc<AtomicU64>,
 ) -> std::io::Result<Handle> {
     let (orders, received) = mpsc::channel();
-    let worker = Worker {
+    let mut worker = Worker {
+        ended: false,
         platform,
         reporter: Reporter { runtime, notifier },
         orders: orders.clone(),
@@ -188,9 +190,7 @@ pub(super) fn start(
         grants: Arc::new(AtomicU64::new(0)),
         tags,
     };
-    std::thread::Builder::new()
-        .name("hide-core-desk".into())
-        .spawn(move || worker.run(received))?;
+    Resident::spawn("hide-core-desk", move || worker.run(&received))?;
     Ok(Handle { orders })
 }
 
@@ -199,6 +199,8 @@ pub(super) fn start(
 pub(super) type OpenSessions = Arc<Mutex<BTreeMap<usize, AdapterId>>>;
 
 struct Worker {
+    /// Its last order came: a run after a panic takes no other.
+    ended: bool,
     platform: Arc<dyn DeskPlatform>,
     reporter: Reporter,
     /// The worker's own sender, for installs and the list reader.
@@ -229,12 +231,15 @@ struct Worker {
 }
 
 impl Worker {
-    fn run(mut self, received: Receiver<Order>) {
-        while let Ok(order) = received.recv() {
+    fn run(&mut self, received: &Receiver<Order>) {
+        while !self.ended
+            && let Ok(order) = received.recv()
+        {
             if matches!(order, Order::Shutdown) || self.reporter.gone() {
-                break;
+                self.ended = true;
+            } else {
+                self.handle(order);
             }
-            self.handle(order);
         }
         self.stop.store(true, Ordering::SeqCst);
         self.lists = None;

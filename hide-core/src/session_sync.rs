@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
-use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -17,6 +16,7 @@ use crate::model::{
     CheckoutSnapshot, PaneSnapshot, RemotePaneLayoutFrame, RemotePaneLayoutSnapshot,
     RemoteSessionSnapshot, StripTabSnapshot, TabSnapshot, WorkspaceRegistration, WorkspaceSnapshot,
 };
+use crate::recover::{Resident, lock};
 use crate::runtime::Runtime;
 use crate::sidebar::{
     SessionAgentPayload, SessionLayoutPayload, SessionPanePayload, SessionSnapshotPayload,
@@ -159,10 +159,7 @@ impl SessionSyncContext {
                     .runtime
                     .upgrade()
                     .ok_or_else(|| "the runtime has ended".to_owned())?;
-                let guard = runtime
-                    .lock()
-                    .map_err(|_| "the runtime lock is poisoned".to_owned())?;
-                Ok(guard.node().to_string())
+                Ok(lock(&runtime).node().to_string())
             }
             SessionSyncTarget::Remote { target_id, .. } => Ok(target_id.clone()),
         }
@@ -251,7 +248,7 @@ impl CatalogState {
 pub(crate) struct SessionSyncHandle {
     sender: Sender<CoordinatorMessage>,
     republish: Arc<RepublishFlags>,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<Resident>,
 }
 
 impl SessionSyncHandle {

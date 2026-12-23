@@ -40,7 +40,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::JoinHandle;
 
 use hide_agent_adapter::{AccountPath, NodeEnv, Place, Profile};
 use hide_desk::AdapterId;
@@ -50,6 +49,7 @@ use hide_desk::session::OpenError;
 use super::worker::{OpenSessions, Order, launch_for};
 use crate::agent_commands::{ReadMark, ReadMarks};
 use crate::desk::DeskPlaces;
+use crate::recover::Resident;
 
 /// What the worker hands the thread.
 pub(super) enum Wanted {
@@ -214,7 +214,7 @@ impl Schedule {
 pub(super) struct Reader {
     wanted: Option<Sender<Wanted>>,
     stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<Resident>,
 }
 
 impl Reader {
@@ -227,16 +227,14 @@ impl Reader {
     ) -> std::io::Result<Self> {
         let (wanted, received) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = Thread {
+        let mut thread = Thread {
             places,
             orders,
             open,
             stop: Arc::clone(&stop),
             schedule: Schedule::default(),
         };
-        let thread = std::thread::Builder::new()
-            .name("hide-core-desk-lists".into())
-            .spawn(move || thread.run(&received))?;
+        let thread = Resident::spawn("hide-core-desk-lists", move || thread.run(&received))?;
         Ok(Self {
             wanted: Some(wanted),
             stop,
@@ -272,7 +270,7 @@ struct Thread {
 }
 
 impl Thread {
-    fn run(mut self, received: &Receiver<Wanted>) {
+    fn run(&mut self, received: &Receiver<Wanted>) {
         loop {
             if self.stop.load(Ordering::SeqCst) {
                 return;

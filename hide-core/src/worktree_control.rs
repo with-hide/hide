@@ -4,6 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::{Engine, EngineError, SharedEngine, Wait};
+use crate::recover::Resident;
 use serde_json::json;
 
 use crate::checkout_owner::open::{OwnedTab, create_tab_in, open_owner_tab, replace_tab};
@@ -648,7 +649,7 @@ enum PurposeMirrorMessage {
 /// later token change makes a new intent.
 pub struct PurposeMirror {
     sender: SyncSender<PurposeMirrorMessage>,
-    worker: Option<thread::JoinHandle<()>>,
+    worker: Option<Resident>,
     observed: BTreeMap<(String, String, String), Option<String>>,
     issue_worktrees: BTreeSet<(String, String, String)>,
 }
@@ -662,9 +663,7 @@ impl PurposeMirror {
         node: Arc<dyn crate::node_access::NodeLink>,
     ) -> Result<Self, String> {
         let (sender, receiver) = sync_channel(Self::QUEUE_CAPACITY);
-        let worker = thread::Builder::new()
-            .name("hide-core-purpose-mirror".to_owned())
-            .spawn(move || {
+        let worker = Resident::spawn("hide-core-purpose-mirror", move || {
                 let git = NodeGit(node.as_ref());
                 while let Ok(message) = receiver.recv() {
                     let request = match message {

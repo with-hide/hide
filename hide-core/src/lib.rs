@@ -100,6 +100,7 @@ pub mod project_open;
 mod project_settings;
 mod reader;
 mod recent_closed;
+pub mod recover;
 pub mod remote;
 mod request_view;
 mod runtime;

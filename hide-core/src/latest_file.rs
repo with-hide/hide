@@ -14,6 +14,7 @@
 //! A value whose write failed (a full disk) stays the latest one: the next
 //! save replaces it, and the file writes it once more as it is dropped.
 
+use crate::recover::caught;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -205,6 +206,10 @@ impl<T: Send + 'static> Drop for LatestFile<T> {
     }
 }
 
+/// Why a write failed that panicked; its place is in the log's
+/// `core.panicked`.
+const PANICKED: &str = "the write panicked";
+
 fn write_latest<T>(
     shared: &Shared<T>,
     path: &Path,
@@ -223,7 +228,10 @@ fn write_latest<T>(
                 }
             }
         };
-        let written = write(path, &value, encode);
+        // A write that panics failed like any other: the value waits again and
+        // whoever waits for it is told.
+        let written =
+            caught(|| write(path, &value, encode)).unwrap_or_else(|_| Err(PANICKED.into()));
         let stopped = {
             let mut slot = shared.slot.lock().unwrap_or_else(PoisonError::into_inner);
             match &written {
@@ -685,15 +693,18 @@ fn write_each<T>(
             }
         };
         let path = &waiting.path;
-        let done = companions(path, waiting.value.as_ref()).and_then(|()| match &waiting.value {
-            Some(value) => write(path, value, encode).map(|()| committed(value)),
-            None => match std::fs::remove_file(path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    Err(format!("could not be removed: {error}"))
-                }
-                _ => Ok(()),
-            },
-        });
+        let done = caught(|| {
+            companions(path, waiting.value.as_ref()).and_then(|()| match &waiting.value {
+                Some(value) => write(path, value, encode).map(|()| committed(value)),
+                None => match std::fs::remove_file(path) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        Err(format!("could not be removed: {error}"))
+                    }
+                    _ => Ok(()),
+                },
+            })
+        })
+        .unwrap_or_else(|_| Err(PANICKED.into()));
         let mut keyed = shared.keyed.lock().unwrap_or_else(PoisonError::into_inner);
         keyed.writing = None;
         if let Err(reason) = done {
@@ -725,7 +736,7 @@ fn write_each<T>(
         shared.ended.notify_all();
         drop(keyed);
         for after in waiting.after {
-            after();
+            let _ = caught(after);
         }
     }
 }

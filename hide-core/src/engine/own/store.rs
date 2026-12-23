@@ -28,9 +28,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::recover::Resident;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -336,7 +336,7 @@ impl Saving {
 /// and dropping the saver writes the last change and ends it.
 pub(super) struct Saver {
     saving: Arc<Saving>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<Resident>,
 }
 
 impl Saver {
@@ -351,14 +351,17 @@ impl Saver {
     ) -> Result<Self, String> {
         let saving: Arc<Saving> = Arc::default();
         let thread_saving = Arc::clone(&saving);
-        let thread = std::thread::Builder::new()
-            .name("own-engine-save".to_owned())
-            .spawn(move || {
-                save_loop(&path, &thread_saving, &session, &written_now);
-                thread_saving.pending().ended = true;
-                thread_saving.written.notify_all();
-            })
-            .map_err(|error| format!("the session's saving thread did not start: {error}"))?;
+        let mut again = false;
+        let thread = Resident::spawn("own-engine-save", move || {
+            // The change a panic took unwritten is written now.
+            if std::mem::replace(&mut again, true) {
+                thread_saving.pending().changed = true;
+            }
+            save_loop(&path, &thread_saving, &session, &written_now);
+            thread_saving.pending().ended = true;
+            thread_saving.written.notify_all();
+        })
+        .map_err(|error| format!("the session's saving thread did not start: {error}"))?;
         Ok(Self {
             saving,
             thread: Some(thread),
