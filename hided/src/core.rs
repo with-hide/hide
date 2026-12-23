@@ -1297,8 +1297,8 @@ impl CoreHandle {
             .map_err(|_| "desk_thread_unavailable".to_owned())?
     }
 
-    /// `hide thread list|read|ask`, answered on the core's owner thread; an
-    /// ask is judged by the caller that runs it.
+    /// `hide thread list|read|ask|answer`, answered on the core's owner
+    /// thread; an ask and an answer are judged by the caller that runs them.
     pub fn desk_thread_command(
         &self,
         device: &str,
@@ -2725,6 +2725,9 @@ fn serve(
                         .map(hide_core::DeskThreadAnswer::ready),
                     hide_core::DeskThreadCommand::Ask { .. } => core
                         .desk_thread_ask(&device, &caller, &command)
+                        .map(hide_core::DeskThreadAnswer::ready),
+                    hide_core::DeskThreadCommand::Answer { thread, item, said } => core
+                        .desk_thread_answer(&device, &caller, (thread, item, said))
                         .map(hide_core::DeskThreadAnswer::ready),
                     _ => core.desk_thread_command(&device, &caller, &command),
                 });

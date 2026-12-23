@@ -103,7 +103,7 @@ function reportExit(child: ChildProcess, signal: NodeJS.Signals | null = null): 
 function candidate(close: (child: ChildProcess) => Promise<void>): ChildProcess {
   const child = new ChildProcess();
   children.push(child);
-  boundary.launch.mockResolvedValueOnce({ process: () => child, firstWindow: async () => ({}), evaluate: async () => undefined, close: () => close(child) });
+  boundary.launch.mockResolvedValueOnce({ process: () => child, firstWindow: async () => ({}), context: () => ({ on: () => undefined }), evaluate: async () => undefined, close: () => close(child) });
   return child;
 }
 
@@ -201,7 +201,7 @@ test("what a spec evaluates, and the quit of a close, wait for the host's curren
   const host = { app: { quit: () => { order.push("quit"); reportExit(child); child.emit("exit", 0, null); } } };
   const call = <T>(body: () => T): T => { try { return body(); } finally { order.push("work done"); } };
   boundary.launch.mockResolvedValueOnce({
-    process: () => child, firstWindow: async () => ({}),
+    process: () => child, firstWindow: async () => ({}), context: () => ({ on: () => undefined }),
     evaluate: async (body: (electron: unknown, arg: unknown) => unknown, arg: unknown) => call(() => body(host, arg)),
     close: async () => { call(() => host.app.quit()); },
   });
@@ -277,7 +277,7 @@ test("pending launches retain HOME and the seventeenth candidate is refused befo
   boundary.launch.mockImplementation(() => new Promise((resolve) => {
     const child = new ChildProcess();
     children.push(child);
-    complete.push(() => resolve({ process: () => child, firstWindow: async () => ({}), evaluate: async () => undefined, close: async () => { reportExit(child); } }));
+    complete.push(() => resolve({ process: () => child, firstWindow: async () => ({}), context: () => ({ on: () => undefined }), evaluate: async () => undefined, close: async () => { reportExit(child); } }));
   }));
   const run = privateHome("pending-candidates");
   const error = await teardown(async () => {

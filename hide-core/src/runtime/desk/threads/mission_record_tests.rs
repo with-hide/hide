@@ -96,6 +96,15 @@ fn a_thread_whose_two_missions_ask_names_the_first_asked_and_calls_for_both() {
         asking("m-old", "elsewhere", 10),
     ];
     conducting(&mut runtime, thread);
+    // Its bot tells of the question in words Hide AI reads as one too, which
+    // is no third thing to answer (verify round 1, O1).
+    let line = runtime.desk.threads.line_mut(thread).unwrap();
+    line.last_reply = Some(900);
+    line.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+        reply: 900,
+        line: "m-old?".into(),
+        question: true,
+    });
     runtime.refresh_desk_mission_calls();
     runtime.refresh_desk_jobs();
     runtime.compose_desk_threads();
@@ -115,11 +124,61 @@ fn a_thread_whose_two_missions_ask_names_the_first_asked_and_calls_for_both() {
         matches!(ask, Some(crate::model::DeskThreadAskKind::Mission { ref mission, .. }) if mission == "m-old"),
         "its line names the first asked: {ask:?}"
     );
+    let over = &runtime.snapshot.desk_threads.as_deref().unwrap().bots[0].checks;
+    let missions: Vec<_> = over
+        .iter()
+        .map(|check| match &check.what {
+            crate::model::DeskCheckKind::Mission { mission, line, .. } => {
+                (mission.as_str(), line.as_deref(), check.folds)
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        missions,
+        [
+            ("m-old", Some("m-old?"), false),
+            ("m-new", Some("m-new?"), false)
+        ],
+        "each stands over the main box, to be answered on it"
+    );
     let called = runtime.desk_thread_called_missions();
     assert!(
         called.contains("m-old") && called.contains("m-new"),
         "both call as the thread: {called:?}"
     );
+}
+
+/// Verify round 1, O1: the reply of the turn a mission asked in is no
+/// question of its own, also once the mission's is answered, and a reply of
+/// a later turn is.
+#[test]
+fn a_reply_beside_its_missions_question_never_stands_as_one_itself() {
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = desk(root.path(), &["b0"]);
+    runtime.start_test_desk();
+    let thread = runtime.test_thread();
+    runtime.test_thread_mission(thread, "m-1");
+    runtime.snapshot.missions.items = vec![asking("m-1", "elsewhere", 10)];
+    conducting(&mut runtime, thread);
+    let read = |runtime: &mut crate::runtime::Runtime, reply: u64, began_ms: u64| {
+        runtime.desk_label_carded(thread, reply, false, began_ms);
+        // Answered before Hide AI has read the reply.
+        runtime.snapshot.missions.items.clear();
+        runtime.desk.threads.line_mut(thread).unwrap().last_reply = Some(reply);
+        runtime.desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+            number: thread,
+            title: None,
+            working_line: None,
+            reply: Some(reply),
+            verdict: Some(("Which one?".into(), true)),
+            relayed: Vec::new(),
+        }]);
+        let line = runtime.desk.threads.line(thread).unwrap();
+        line.verdict.as_ref().unwrap().question
+    };
+    assert!(!read(&mut runtime, 900, 5));
+    assert!(read(&mut runtime, 901, 20), "a turn no mission asked in");
 }
 
 /// mission-147 (operator decision 2026-12-11): while a mission its line

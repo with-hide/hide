@@ -293,7 +293,7 @@ export type BoxWords = { label: string; to: string };
  * A conversation and its box. `head` stands over it; `top` leads its messages (a thread's quote of the message it started
  * from), `empty` fills a bot never talked to, `lines` stand under its messages. `posts` is its messages' menu.
  */
-export function DeskTalk({ target, side, talk, bot, face, look, words, sends, head, top = null, empty, lines, foot = null, posts, replies = false, box, actions, room, bar, onSent }: {
+export function DeskTalk({ target, side, talk, bot, face, look, words, sends, head, top = null, empty, lines, foot = null, main = false, checks = null, asked, posts, replies = false, box, actions, room, bar, onSent }: {
   target: TalkTarget;
   side: TalkSide;
   talk: TalkPage;
@@ -309,8 +309,14 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   /** `send` sends the words at once, or writes them in the box while nothing can be sent. */
   empty?: (send: (words: DeskDraft) => void) => ReactNode;
   lines?: MessageLines;
-  /** What Hide places at the conversation's foot, after every message: its automations' questions (round-3). */
+  /** What Hide places at the conversation's foot, after every message: the answers written here for another thread. */
   foot?: ReactNode;
+  /** A bot's main box, over which `checks` stands for its own questions too. */
+  main?: boolean;
+  /** `확인할 것` over a bot's main box (`useChecksTray`), in place of the questions a thread's tray has. */
+  checks?: ReactNode;
+  /** The conversation's own question cards that stand in `checks`, which it draws as a line. */
+  asked?: ReadonlySet<number>;
   posts: DeskPostMenu & { bot: string };
   /** Its first post heads the replies with `답글 N` under it: a thread that started from no message. */
   replies?: boolean;
@@ -439,9 +445,11 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
         return;
       }
       case "retry": {
-        // 다시 시도 sends the operator's last message before it again, with its files (B34): the newest they wrote here, or
-        // the first one, which the page keeps as its head rather than among the items. One that went straight into a
-        // thread of its own is not this conversation's to send.
+        // 다시 시도 sends the last message before it again, with its files (B34). In a thread the core picks it
+        // (`Runtime::desk_thread_retry`); in the main conversation it is the newest the operator wrote here, or the first
+        // one, which the page keeps as its head rather than among the items. One that went straight into a thread of its
+        // own is not this conversation's to send.
+        if (!centre) return send.again(null);
         const at = items.findIndex((item) => item.id === notice.id);
         const last = items.slice(0, at < 0 ? undefined : at).reverse().find((item) => item.kind === "user" && item.author?.kind !== "automation" && !ownThread(page.threads, item));
         if (last?.kind === "user") return send.again(last);
@@ -521,7 +529,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // thread does, never the Workspace (operator, thread #94, 2026-12-11).
   const mission = useThreadMission(thread ?? 0, row?.asking_missions ?? NO_MISSIONS, row?.missions ?? NO_MISSIONS, items, room.parts);
   const trayLines = useThreadTray({
-    question, folds: page?.question_folds ?? false, held: page?.held_question ?? null, head: trayHead, items, more: page?.more ?? false, earlier: read.earlier, reach, work,
+    question: main ? null : question, folds: page?.question_folds ?? false, held: main ? null : (page?.held_question ?? null), head: trayHead, items, more: page?.more ?? false, earlier: read.earlier, reach, work,
     onSessionAsk: (pane) => room.pane(pane, { answer: true }),
     // The mission's own card stands over the box (`mission.ask`), which the tray leaves its question to.
     onMission: null,
@@ -582,7 +590,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               days={centre}
               lines={lines}
               earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t(centre ? "desk.talk.earlier" : "desk.panel.earlier")}</Button> : null}
-              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} found={hitHeld ? hit : null} goTo={trayLines.goTo} onGoEnd={trayLines.onGoEnd} outsideReaches={outside} {...chatActions} missionAnswer={mission.missionAnswer}
+              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} found={hitHeld ? hit : null} goTo={trayLines.goTo} onGoEnd={trayLines.onGoEnd} outsideReaches={outside} asked={asked} {...chatActions} missionAnswer={mission.missionAnswer}
             />
             {quietLine && queued.length > 0 ? (
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col" data-desk-thread-queue={queued.length}>
@@ -616,8 +624,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
         {quote && quote.asks === undefined ? <QuoteBand quote={quote} onRemove={() => set(key, { quote: null })} /> : null}
         <div className="flex min-w-0 flex-col">
           {/* The one tray a session's conversation has too (`ThreadView`), with what the thread still runs. */}
-          {mission.ask}
-          <ThreadAsks asks={trayLines.asks} onGo={trayLines.onGo} onSet={foldAsk} answering={quote?.asks ?? null} onAnswer={target.kind === "thread" ? answerAsk : undefined} lit={trayLines.lit} gone={trayLines.gone} views={views} running={trayLines.running} />
+          {main ? null : mission.ask}
+          <ThreadAsks over={checks} asks={trayLines.asks} onGo={trayLines.onGo} onSet={foldAsk} answering={quote?.asks ?? null} onAnswer={target.kind === "thread" ? answerAsk : undefined} lit={trayLines.lit} gone={trayLines.gone} views={views} running={trayLines.running} />
           <div className="relative min-w-0" onFocus={paired ? entered : undefined}>
             <DraftComposer
               boxKey={key}

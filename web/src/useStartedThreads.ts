@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { startedByItem, toldThreads, withStarted, type StartedThreads } from "./talkLines";
+import { startedByItem, threadTitles, toldThreads, withStarted, type StartedThreads } from "./talkLines";
 import { callDeskThreads } from "./deskThreadCall";
 import { keepLines, keptThread } from "./keptThreads";
 import { useShellStore } from "./store";
@@ -12,11 +12,11 @@ const NONE: ReadonlyMap<number, DeskThreadRow> = new Map();
 /**
  * The threads started from the messages of bot `bot`'s conversation that this window holds, by message (contract B5). A
  * page carries the ones of its own items, and the section the newest fifty and every live one, so the newer copy of each
- * is drawn, and the automation threads its replies tell (`toldThreads`), whose lines stand under those replies too. One only a page carries goes stale when it changes out of the section's reach, so whenever a row of the bot
+ * is drawn, and with them the titles of the threads whose results its replies tell (`toldThreads`). One only a page carries goes stale when it changes out of the section's reach, so whenever a row of the bot
  * changes (`rows_rev`), or threads were swept, those are read again, and one no longer kept loses its line. A
  * conversation come back to starts from the lines it was left with (`keptThreads.ts`), read again if a row changed since.
  */
-export function useStartedThreads(bot: string, conversation: number | null, page: DeskThreadPage | null): StartedThreads {
+export function useStartedThreads(bot: string, conversation: number | null, page: DeskThreadPage | null): { started: StartedThreads; titles: ReadonlyMap<number, string> } {
   const rows = useShellStore((s) => s.deskThreads?.rows ?? NO_ROWS);
   const live = useShellStore((s) => s.deskThreads?.live_rows ?? NO_ROWS);
   const rev = useShellStore((s) => `${botThreads(s.deskThreads, bot)?.rows_rev ?? 0}:${s.deskThreads?.sweep_rev ?? 0}`);
@@ -65,8 +65,9 @@ export function useStartedThreads(bot: string, conversation: number | null, page
     if (conversation !== null && latest.current?.of === conversation) keepLines(conversation, { rows: latest.current.rows, gone: latest.current.gone, rev: readAt.current });
   }, [conversation]);
   return useMemo(() => {
-    if (conversation === null) return startedByItem([]);
+    if (conversation === null) return { started: startedByItem([]), titles: threadTitles([]) };
     const held = withStarted(withStarted(own?.rows ?? NONE, rows, conversation, told), live, conversation, told);
-    return startedByItem([...held.values()].filter((row) => rowBot(row) === bot && !(own?.gone.has(row.number) ?? false)), told, conversation);
+    const kept = [...held.values()].filter((row) => rowBot(row) === bot && !(own?.gone.has(row.number) ?? false));
+    return { started: startedByItem(kept, conversation), titles: threadTitles(kept) };
   }, [bot, conversation, own, rows, live, told]);
 }
