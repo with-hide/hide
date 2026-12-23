@@ -717,6 +717,7 @@ impl ThreadBody {
             settled_ask: self.settled_ask,
             heard: Vec::new(),
             turn: None,
+            given: Default::default(),
         }
     }
 

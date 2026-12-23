@@ -3532,9 +3532,9 @@ impl Runtime {
             return true;
         };
         self.desk_fold_told(number, &fold.read);
-        // An end of Hide cut the turn that had it already.
-        let again = self.desk.threads.line(number);
-        let fold = match again.is_some_and(|line| line.given_again) {
+        // An end of Hide cut the turn that had some of it already.
+        let before = self.desk.threads.body(number);
+        let fold = match before.is_some_and(|body| body.given.meets(&fold.read)) {
             true => Fold {
                 text: super::cut::given_again(&fold.text),
                 ..fold
@@ -4000,7 +4000,6 @@ mod tests {
             run: None,
             turn: None,
             unheard: None,
-            given_again: false,
             verdict: None,
             relayed: None,
             beside: None,
@@ -4354,6 +4353,7 @@ mod tests {
                 settled_ask: 0,
                 heard: Vec::new(),
                 turn: None,
+                given: Default::default(),
             };
             let source =
                 (source == Some(at as u64 + 1)).then_some(crate::model::DeskThreadSource::Hotkey);

@@ -1167,6 +1167,7 @@ impl Runtime {
             settled_ask: 0,
             heard: Vec::new(),
             turn: None,
+            given: Default::default(),
         };
         let seat_line = self.desk.threads.create(line, body);
         if let Some(line) = self.desk.threads.line_mut(host) {

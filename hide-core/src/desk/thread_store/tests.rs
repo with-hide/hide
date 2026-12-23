@@ -578,6 +578,7 @@ fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
         settled_ask: 0,
         heard: Vec::new(),
         turn: None,
+        given: Default::default(),
     });
     assert_eq!(line.files, 4);
     assert_eq!(line.attachments, files[..ROW_ATTACHMENTS]);
@@ -608,6 +609,7 @@ fn a_reply_preview_keeps_its_time_after_a_newer_operator_message() {
         settled_ask: 0,
         heard: Vec::new(),
         turn: None,
+        given: Default::default(),
     };
     line.last_at_ms = 1;
     line.summarize(&body);
@@ -651,6 +653,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
         settled_ask: 0,
         heard: Vec::new(),
         turn: None,
+        given: Default::default(),
     });
     assert_eq!(
         line.preview,
@@ -677,6 +680,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
         settled_ask: 0,
         heard: Vec::new(),
         turn: None,
+        given: Default::default(),
     });
     assert_eq!(
         line.preview,
@@ -743,6 +747,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             settled_ask,
             heard: Vec::new(),
             turn: None,
+            given: Default::default(),
         }
     };
     // Thread 1's index and body as a stop left them, read at a start.

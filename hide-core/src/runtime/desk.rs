@@ -2070,6 +2070,7 @@ impl Runtime {
             settled_ask: 0,
             heard: Vec::new(),
             turn: None,
+            given: Default::default(),
         };
         let id = body.conversation.next_id();
         let named = if centre {
@@ -5207,8 +5208,14 @@ impl Runtime {
                 {
                     mark.prompted = true;
                     line.unheard = None;
-                    line.given_again &= !read;
                     self.desk.threads.save_line();
+                }
+                if let Some(body) = self.desk.threads.body_mut(thread)
+                    && read
+                    && !body.given.is_empty()
+                {
+                    body.given = Default::default();
+                    self.desk.threads.save_body(thread);
                 }
                 return false;
             }
@@ -6593,6 +6600,7 @@ impl Runtime {
                 settled_ask: 0,
                 heard: Vec::new(),
                 turn: None,
+                given: Default::default(),
             },
         )
     }

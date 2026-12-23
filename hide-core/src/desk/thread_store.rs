@@ -474,12 +474,6 @@ pub(crate) struct ThreadLine {
     /// (`Runtime::desk_with_unheard`). An older Hide reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unheard: Option<u64>,
-    /// An end of Hide cut a turn that had been given what its sessions and
-    /// its bot's threads owe it, which is given again with a word that part
-    /// of it may be done, until an agent got that (`cut.rs`). An older Hide
-    /// reads past it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub given_again: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ThreadVerdict>,
     /// The reply its bot told in the main conversation, and the card there
@@ -902,7 +896,6 @@ impl ThreadLine {
             run: None,
             turn: None,
             unheard: None,
-            given_again: false,
             verdict: None,
             relayed: None,
             beside: None,
@@ -1627,6 +1620,12 @@ pub(crate) struct ThreadBody {
     /// its room over. An older Hide reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<Box<turn::TurnKept>>,
+    /// What an end of Hide cut a turn with, of what the thread's sessions and
+    /// its bot's threads owe it, after its agent got it: given again, it goes
+    /// with a word that part of it may be done, until an agent got that
+    /// (`cut.rs`). An older Hide reads past it.
+    #[serde(default, skip_serializing_if = "turn::TurnRead::is_empty")]
+    pub given: turn::TurnRead,
 }
 
 impl ThreadBody {
@@ -2391,6 +2390,7 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
         settled_ask: 0,
         heard: Vec::new(),
         turn: None,
+        given: Default::default(),
     };
     let mut line = ThreadLine {
         number,
@@ -2532,6 +2532,7 @@ impl ThreadBody {
             settled_ask: 0,
             heard: Vec::new(),
             turn: None,
+            given: Default::default(),
         }
     }
 

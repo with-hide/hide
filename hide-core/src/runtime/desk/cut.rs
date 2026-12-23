@@ -22,8 +22,9 @@ pub(super) const LOOK_FIRST: &str = "look at how far it got before you do anythi
 pub(super) const CUT_HERE: &str =
     "Hide stopped in the middle of your last turn here, and that turn was cut.";
 
-/// `had`, which the turn that was cut had been given already, as it is given
-/// again: its end is marked, since what follows it is new.
+/// `had`, some of which the turn that was cut had been given already
+/// (`ThreadBody::given`), as it is given again: its end is marked, since what
+/// follows it is new.
 pub(super) fn given_again(had: &str) -> String {
     format!(
         "[{CUT_HERE} It had what comes below, so part of it may be done: {LOOK_FIRST}]\n{}\n\

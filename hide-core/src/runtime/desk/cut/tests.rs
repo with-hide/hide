@@ -369,27 +369,6 @@ fn words_asked_over_a_window_go_in_its_place_with_what_it_held() {
     );
 }
 
-/// A message asked over another app's window that its agent never got goes
-/// again as it went, with what that window held.
-#[test]
-fn a_message_asked_over_a_window_goes_again_with_what_it_held() {
-    let root = tempfile::tempdir().unwrap();
-    let mut hide = Hide::start(root.path());
-    let context = "Slack · #general";
-    hide.says(json!({"text": "이거 답장 써 줘", "source": "hotkey", "context": context}))
-        .unwrap();
-    let turn = hide.opens();
-    assert!(turn.text.contains(context), "{}", turn.text);
-    let mut hide = hide.again();
-    hide.press(turn.thread, 0);
-    let again = hide.works();
-    assert!(
-        again.text.contains("이거 답장 써 줘") && again.text.contains(context),
-        "{}",
-        again.text
-    );
-}
-
 /// Words of the operator's own go in place of both answers, written in the
 /// thread or in the main conversation's box, whose bot reads nothing while
 /// Hide asks; its next message waits for nothing more.
@@ -563,7 +542,10 @@ fn a_turn_a_letter_woke_is_given_it_again_and_asked_nothing() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::stored(root.path());
         bot.letter("request", "merge now?");
-        assert!(bot.sends()[0].1.contains("merge now?"));
+        let sends = bot.sends();
+        assert!(sends[0].1.contains("merge now?"));
+        bot.runtime
+            .test_seat_report(SeatReport::Prompted { tag: sends[0].0 });
         if writes {
             assert!(send(&mut bot.runtime, Some(1), json!({"text": "새 부탁"})));
         }
@@ -591,6 +573,23 @@ fn a_turn_a_letter_woke_is_given_it_again_and_asked_nothing() {
         let next = bot.sends();
         assert!(!next[0].1.contains(look), "{}", next[0].1);
     }
+}
+
+/// A turn on a letter that was cut before its agent got anything did nothing
+/// to look at: the letter goes again as any that waits, and no later one
+/// comes with a word about it.
+#[test]
+fn a_letter_no_agent_got_goes_again_with_no_word_of_work_done() {
+    let look = "nothing that reached outside a second time";
+    let root = tempfile::tempdir().unwrap();
+    let mut bot = Bot::stored(root.path());
+    bot.letter("request", "merge now?");
+    assert_eq!(bot.sends().len(), 1);
+    let mut bot = bot.restart(root.path());
+    let sends = bot.sends();
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    assert!(sends[0].1.contains("merge now?"), "{}", sends[0].1);
+    assert!(!sends[0].1.contains(look), "{}", sends[0].1);
 }
 
 /// What hided reads for its idle exit: a bot is at work while its turn runs

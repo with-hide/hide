@@ -303,7 +303,12 @@ impl ThreadLine {
             for result in &mut body.conversation.results {
                 result.attempted &= !turn.woken;
             }
-            self.given_again |= turn.woken;
+            // What its agent never got is nothing it may have done.
+            if turn.prompted
+                && let Some(kept) = body.kept_of(&turn)
+            {
+                body.given = kept.read.clone();
+            }
             self.turn = Some(ThreadTurn {
                 cut: Some(DeskLostWork {
                     at_unix_ms: crate::links::now_ms(),
@@ -478,7 +483,36 @@ mod tests {
             ..turn
         };
         let line = settled(woken, &[user], false, false);
-        assert!(line.given_again && !line.held() && line.cut_turn().is_none());
+        assert!(!line.held() && line.cut_turn().is_none());
+    }
+
+    /// Only what a cut turn's agent got is told as given before: a turn that
+    /// never reached it left nothing half done.
+    #[test]
+    fn a_cut_turn_leaves_what_it_was_given_only_when_its_agent_got_it() {
+        let read = |letter: &str| TurnRead {
+            letters: vec![letter.into()],
+            ..TurnRead::default()
+        };
+        for prompted in [true, false] {
+            let mut line = ThreadLine::new(1, None, "", &[]);
+            let mut body = ThreadBody::lost(&mut line);
+            let turn = ThreadTurn {
+                woken: true,
+                at_ms: 3,
+                prompted,
+                ..ThreadTurn::default()
+            };
+            line.turn = Some(turn);
+            body.turn = Some(Box::new(TurnKept {
+                at_ms: 3,
+                read: read("a"),
+                ..TurnKept::default()
+            }));
+            line.settle_turn(&mut body, false);
+            assert_eq!(body.given.meets(&read("a")), prompted);
+            assert!(!body.given.meets(&read("b")), "a later letter is new");
+        }
     }
 
     /// The message of a turn a stop kept off the index left the line in the
