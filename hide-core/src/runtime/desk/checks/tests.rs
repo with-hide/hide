@@ -435,6 +435,20 @@ fn a_retry_after_the_process_ended_sends_the_message_it_cut_first() {
         };
         assert_eq!(stop.what, DeskCheckKind::Stopped);
         let since = stop.since_unix_ms;
+        if !answered_before {
+            // Put away, what waits still waits in the thread and can go.
+            let id = stop.id.clone();
+            for (status, stands) in [("dismissed", 0), ("open", 1)] {
+                assert!(event(
+                    &mut desk.runtime,
+                    "desk_ask_fold",
+                    json!({"id": id, "status": status}),
+                ));
+                assert_eq!(desk.checks().len(), stands);
+                let page = call(&mut desk.runtime, json!({"read": {"thread": thread}})).unwrap();
+                assert_eq!(page["queued"][0]["text"], "then the notes", "{page}");
+            }
+        }
         let retry = json!({"retry": {"thread": thread, "since": since}});
         call(&mut desk.runtime, retry).unwrap();
         assert!(desk.checks().is_empty());
