@@ -1072,6 +1072,15 @@ impl Automation {
         self.runs().find(|run| run.state.active())
     }
 
+    /// The thread the run going now is in: the one its message went to,
+    /// whatever its automation writes to since, else the one it is about to
+    /// wake.
+    pub fn running_thread(&self) -> Option<u64> {
+        let run = self.active_run()?;
+        let post = run.thread.as_ref();
+        post.map(|post| post.number).or(self.bot_run.thread)
+    }
+
     pub fn on(&self) -> bool {
         self.paused.is_none()
     }

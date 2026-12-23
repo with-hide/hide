@@ -1546,6 +1546,20 @@ async fn screen_loop(
                                     let _ = answers.send(answer.to_string()).await;
                                 });
                             }
+                            Ok(ClientAction::GuestClose(event)) => {
+                                // The node's answer is waited for off this
+                                // loop, which keeps the terminals moving.
+                                let guests = Arc::clone(&state.guests);
+                                let answers = device_frames_tx.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    let answer = guest_close_answer(&event, |pane| guests.close_pane(pane))
+                                        .unwrap_or_else(|code| Some(json!({"type":"error","payload":{},"message": code})));
+                                    if let Some(frame) = answer {
+                                        // A window that left has no one to tell.
+                                        let _ = answers.blocking_send(frame.to_string());
+                                    }
+                                });
+                            }
                             Ok(ClientAction::BrowserComment(event)) => {
                                 // A linked node's screen shows pages its own
                                 // machine's window holds, which this daemon's
@@ -3604,6 +3618,9 @@ enum ClientAction {
     /// Something the operator does about pairing (`pairing_*`), which the
     /// daemon's pairing answers for this client alone.
     Pairing(Value),
+    /// A window's close of a guest's pane (`guest_pane_close`), answered
+    /// once the guest's node said how it went.
+    GuestClose(Value),
     /// A `file_list` for a checkout on an SSH device, answered by its helper.
     DeviceListing(Value),
     /// Add a project's question for a machine's node: a folder under its
@@ -4022,14 +4039,7 @@ fn handle_client_text(
         // that may type into it ends it, after its confirm (the `Window`
         // class), and hears whether it did.
         Some("guest_pane_close") => {
-            let answer = guest_close_answer(&event, |pane| state.guests.close_pane(pane))
-                .map_err(str::to_owned)?;
-            return Ok(ClientAction::Replies(
-                answer
-                    .map(|frame| Message::Text(frame.to_string().into()))
-                    .into_iter()
-                    .collect(),
-            ));
+            return Ok(ClientAction::GuestClose(event));
         }
         Some(kind) if kind.starts_with("pairing_") => {
             return Ok(ClientAction::Pairing(event));

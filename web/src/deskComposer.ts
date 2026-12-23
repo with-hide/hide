@@ -598,17 +598,29 @@ export function sentAttachment(path: string, size: number | null = null): SentAt
 }
 
 /**
- * The files an operator's message attached, read from the front of its words: each a path in double quotes, as the computer types an
+ * One path in quotes at the front of `text`, as `typed_path` (`hide-shell/src/quote.rs`) writes it: a Windows path as it is in
+ * double quotes, or in single quotes with each quote PowerShell reads doubled; any other with its escapes. A record from before
+ * with-hide/hide issue 4376 holds a Windows path with each `\` doubled, which its first ones tell.
+ */
+const TYPED_PATH = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[A-Za-z]:|\/\/|\\\\)(?:[^'\u2018-\u201B]|(['\u2018-\u201B])\3)*)')(?: |$)/;
+
+function typedPath(double: string | undefined, single: string | undefined): string {
+  if (double === undefined) return single!.replace(/(['\u2018-\u201B])\1/g, "$1");
+  return /^(?:[A-Za-z]:\\|\\\\)(?!\\)/.test(double) ? double : double.replace(/\\(.)/g, "$1");
+}
+
+/**
+ * The files an operator's message attached, read from the front of its words: each a path in quotes, as the computer types an
  * attached file, then the words, with each file's path as written. A message that does not start with one is all words.
  */
 export function attachedOf(text: string): { paths: string[]; words: string } {
   const paths: string[] = [];
   let rest = text;
   for (;;) {
-    const match = /^"((?:[^"\\]|\\.)*)"(?: |$)/.exec(rest);
+    const match = TYPED_PATH.exec(rest);
     if (!match) break;
-    const path = match[1]!.replace(/\\(.)/g, "$1");
-    if (!/^(?:\/|[A-Za-z]:[\\/])/.test(path)) break;
+    const path = typedPath(match[1], match[2]);
+    if (!/^(?:\/|\\\\|[A-Za-z]:[\\/])/.test(path)) break;
     paths.push(path);
     rest = rest.slice(match[0].length);
   }

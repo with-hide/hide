@@ -1603,9 +1603,15 @@ impl Runtime {
         }
     }
 
+    /// Whether a thread's words are asked for and not here yet.
+    #[cfg(test)]
+    pub(super) fn desk_reads_a_body(&self) -> bool {
+        !self.desk.parent.loading.is_empty()
+    }
+
     /// A body read for the letters its thread is owed joins it, and the
     /// dispatch runs again.
-    fn desk_owed_body_read(
+    pub(super) fn desk_owed_body_read(
         &mut self,
         number: u64,
         body: Result<Option<crate::desk::thread_store::ThreadBody>, String>,
@@ -1614,12 +1620,15 @@ impl Runtime {
         if self.desk.threads.body(number).is_some() {
             return false;
         }
+        let unread = body.is_err();
         let read = super::DeskBodyRead {
             thread: number,
             body,
         };
         if self.desk_thread_read_in(Some(read)).is_none() {
-            return false;
+            // Its runs cannot be followed: they end rather than have it read
+            // again at every look of the clock.
+            return unread && self.automations_thread_unread(number);
         }
         // What waited for its words to go to another device goes now.
         if self

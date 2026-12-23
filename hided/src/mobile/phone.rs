@@ -7244,15 +7244,11 @@ mod tests {
         .unwrap()
         .unwrap();
         let folder = directory.path().join("state").join("attachments");
-        // Quoted for the shell as a terminal attachment pastes a path, the
-        // separators of Windows included.
+        // Quoted as a terminal attachment pastes a path, which this system
+        // spells.
         let quoted = |stage: &str, name: &str| {
-            let path = folder.join(format!("{stage}-{name}")).display().to_string();
-            let escaped: String = path
-                .chars()
-                .flat_map(|c| "\\\"$`".contains(c).then_some('\\').into_iter().chain([c]))
-                .collect();
-            format!("\"{escaped}\"")
+            let path = folder.join(format!("{stage}-{name}"));
+            format!("\"{}\"", path.display())
         };
         assert_eq!(
             words,
