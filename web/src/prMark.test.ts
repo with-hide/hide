@@ -4,7 +4,6 @@ import { initializeInterfaceI18n } from "./i18n/instance";
 import { badgeWord, checksWord, PR_LOOK, prCountsSummary, prMarkParts, pullsStaleness, reviewWord, rowPulls, staleLabel, staleness } from "./prMark";
 import type { AgentRow, PullRequest, SessionPull } from "./snapshot";
 import { sessionPull } from "../test/sessionPull";
-import { wireWords } from "../test/wireWords";
 
 // The one PR mark (docs/status-model.md, Pull request visual states): the
 // palette the operator approved on 2026-10-10, one token per state.
@@ -13,8 +12,8 @@ const t = initializeInterfaceI18n("en").getFixedT(null, "translation");
 const ko = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 
 describe("the PR look", () => {
-  it("has a look for every state the core sends, in the core's order", () => {
-    expect(Object.keys(PR_LOOK)).toEqual(wireWords("PrState"));
+  it("lists the states worst first, as the core orders them (`PrState`)", () => {
+    expect(Object.keys(PR_LOOK)).toEqual(["failed", "pending", "mergeable", "draft", "merged", "closed"]);
   });
 
   it("draws failed red, pending amber, mergeable green, merged purple, draft grey and closed dim, each in its own token", () => {

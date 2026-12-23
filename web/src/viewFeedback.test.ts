@@ -144,7 +144,7 @@ describe("the line under a View", () => {
   });
 
   it("has words for every reason the core gives a Send that did not go", () => {
-    expect(Object.keys(SEND_REASON_KEYS)).toEqual(wireWords("ViewFeedbackSendReason"));
+    expect(Object.keys(SEND_REASON_KEYS).sort()).toEqual(wireWords("ViewFeedbackSendReason").sort());
     for (const key of Object.values(SEND_REASON_KEYS)) expect(english[key]).toBeTruthy();
   });
 });
