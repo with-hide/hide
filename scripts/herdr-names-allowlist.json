@@ -24,6 +24,7 @@
     "NOTICE": {"max": 29, "reason": "attribution"},
     "README.md": {"max": 6, "reason": "measured"},
     "contracts/hided-ws.schema.json": {"max": 2, "reason": "import"},
+    "contracts/snapshot-types.schema.json": {"max": 2, "reason": "old-value"},
     "desktop/e2e/agent-tab-groups.spec.ts": {"max": 1, "reason": "test"},
     "desktop/e2e/device-kit.spec.ts": {"max": 8, "reason": "test"},
     "desktop/e2e/remote-workspace.spec.ts": {"max": 3, "reason": "test"},
