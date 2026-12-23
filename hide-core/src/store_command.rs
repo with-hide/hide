@@ -17,11 +17,11 @@ use hide_agent_hooks::mcp::Reach;
 use hide_kit::store::{
     CellState, ChangeOutcome, Column, ItemKind, ItemReport, SourceSpec, Version,
 };
-use schemars::JsonSchema;
-use schemars::r#gen::SchemaGenerator;
-use schemars::schema::Schema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::schema::answer_schema;
 
 /// The store refused the change; the detail is the store's cause and its
 /// sentence.
@@ -132,22 +132,20 @@ impl From<&ItemReport> for StoreLine {
 
 /// The schemas of the store's answers, for the CLI contract.
 pub fn answer_schemas() -> Vec<(&'static str, Value)> {
-    let schema = |root: schemars::schema::RootSchema| {
-        serde_json::to_value(root).expect("a schema serializes")
-    };
     vec![
-        ("store_list", schema(schemars::schema_for!(StoreList))),
-        ("store_item", schema(schemars::schema_for!(StoreShown))),
-        ("store_changed", schema(schemars::schema_for!(StoreChanged))),
+        ("store_list", answer_schema::<StoreList>()),
+        ("store_item", answer_schema::<StoreShown>()),
+        ("store_changed", answer_schema::<StoreChanged>()),
     ]
 }
 
-// The kit's store types carry no schema of their own: these describe what
-// they serialize to, their string values named by the wire enum list that
-// holds them (`contracts/snapshot-wire-enums.json`).
+// What the contract says of the kit's store types, looser than their own
+// schemas until its format changes (#4392): what they serialize to, their
+// string values named by the wire enum list that holds them
+// (`contracts/snapshot-wire-enums.json`).
 
 fn described(schema: Value) -> Schema {
-    serde_json::from_value(schema).expect("a schema literal")
+    Schema::try_from(schema).expect("a schema literal")
 }
 
 fn wire_enum(name: &str) -> Value {

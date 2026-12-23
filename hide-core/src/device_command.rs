@@ -172,7 +172,7 @@ pub struct Retried {
 
 /// The JSON Schema of [`Retried`], which `hide contract` publishes.
 pub fn retried_schema() -> serde_json::Value {
-    serde_json::to_value(schemars::schema_for!(Retried)).expect("a JSON Schema serializes")
+    crate::schema::answer_schema::<Retried>()
 }
 
 /// One device as `hide device` answers it (B29, B31): where its connection

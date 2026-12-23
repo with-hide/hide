@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 use hide_agent_adapter::AccountPath;
 use hide_agent_hooks::account::AccountAt;
 use hide_agent_hooks::mcp::{self, Keys, McpFile, Pin, Reach, Secret, Server, Transport};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -59,7 +60,7 @@ pub const PREVIEW_MINUTES: u64 = 60;
 
 /// An MCP server as the store keeps it: its name, how it is reached and the
 /// names of its keys, never a value.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct McpBody {
     pub server: Server,
 }
@@ -90,7 +91,7 @@ impl McpBody {
 /// It prints as `••••`, and a change kept after its pass holds it emptied
 /// ([`StoreChange::redacted`]); an empty one is a value not given, so a
 /// redacted change applied again changes no key.
-#[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub struct Sealed(String);
 
@@ -130,7 +131,8 @@ pub(crate) fn emptied(keys: &SentKeys) -> SentKeys {
 }
 
 /// One server of a paste the add screen offers (B8, B9).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "McpPastedServer")]
 pub struct PastedServer {
     pub server: Server,
     /// The variables and headers the paste gave a value; the values stay in
@@ -147,7 +149,7 @@ pub struct PastedServer {
 
 /// What a paste read as (B8): no server for a paste Hide cannot read, whose
 /// fields the operator fills.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct McpPreview {
     pub id: String,
     pub servers: Vec<PastedServer>,
@@ -155,7 +157,8 @@ pub struct McpPreview {
 }
 
 /// The server of a paste whose values an add takes.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "McpPastedPick")]
 pub struct PastedPick {
     pub preview: String,
     /// Its place in [`McpPreview::servers`].

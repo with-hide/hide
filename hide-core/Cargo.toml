@@ -29,7 +29,7 @@ pulldown-cmark = { version = "=0.13.6", default-features = false }
 regress = "=0.12.0"
 regex = "=1.13.1"
 rusqlite = { version = "=0.32.1", features = ["bundled"] }
-schemars = { version = "=0.8.22", features = ["preserve_order"] }
+schemars = { version = "=1.2.3", features = ["preserve_order"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["raw_value"] }
 sha2 = "=0.10.9"
@@ -41,6 +41,8 @@ workspace-hack = { version = "0.1", path = "../workspace-hack" }
 [dev-dependencies]
 hide-node = { path = "../hide-node" }
 hex = "=0.4.3"
+# Holds the snapshot types' contract to values serde wrote (src/schema.rs).
+jsonschema = { version = "=0.58.6", default-features = false }
 md5 = "=0.8.1"
 
 [lints.rust]

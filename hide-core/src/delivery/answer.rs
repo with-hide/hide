@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::ledger::Letter;
 use super::watch::Watch;
+use crate::schema::answer_schema;
 
 /// One registered agent, as `hide agent show`, `register`, `end` and `spawn`
 /// answer it.
@@ -449,22 +450,25 @@ pub struct Stopped {
 /// optional or defaulted field out of `required`.
 pub fn answer_schemas() -> Value {
     let mut schemas = json!({
-        "agent": schemars::schema_for!(AgentView),
-        "agent_show": schemars::schema_for!(AgentShow),
-        "agent_end": schemars::schema_for!(AgentEnd),
-        "spawn_end": schemars::schema_for!(SpawnEnd),
-        "spawn_show": schemars::schema_for!(SpawnShow),
-        "agent_list": schemars::schema_for!(AgentList),
-        "agent_register_check": schemars::schema_for!(RegisterCheck),
-        "ps": schemars::schema_for!(Ps),
-        "letter": schemars::schema_for!(Letter),
-        "inbox": schemars::schema_for!(Inbox),
-        "acknowledged": schemars::schema_for!(Acknowledged),
-        "watch": schemars::schema_for!(Watch),
-        "watch_list": schemars::schema_for!(Vec<Watch>),
-        "stopped": schemars::schema_for!(Stopped),
-        "ask_human": schemars::schema_for!(crate::coordination::human_turn::AskHumanAnswer),
+        "agent": answer_schema::<AgentView>(),
+        "agent_show": answer_schema::<AgentShow>(),
+        "agent_end": answer_schema::<AgentEnd>(),
+        "spawn_end": answer_schema::<SpawnEnd>(),
+        "spawn_show": answer_schema::<SpawnShow>(),
+        "agent_list": answer_schema::<AgentList>(),
+        "agent_register_check": answer_schema::<RegisterCheck>(),
+        "ps": answer_schema::<Ps>(),
+        "letter": answer_schema::<Letter>(),
+        "inbox": answer_schema::<Inbox>(),
+        "acknowledged": answer_schema::<Acknowledged>(),
+        "watch": answer_schema::<Watch>(),
+        "watch_list": answer_schema::<Vec<Watch>>(),
+        "stopped": answer_schema::<Stopped>(),
+        "ask_human": answer_schema::<crate::coordination::human_turn::AskHumanAnswer>(),
     });
+    // `end` answers what became of the pane, and the contract describes the
+    // agent's own `pane` there (#4392).
+    schemas["agent_end"]["properties"]["pane"] = schemas["agent"]["properties"]["pane"].clone();
     present(&mut schemas);
     schemas
 }

@@ -1,0 +1,760 @@
+/* Generated from contracts/snapshot-types.schema.json. */
+
+/**
+ * Whether the request is still running (`contracts/snapshot-wire-enums.json`:
+ * `profile_answer_state`).
+ */
+export type AgentProfileAnswerState = "pending" | "done" | "refused";
+/**
+ * How an agent reaches a server: by starting a program on this machine, or
+ * at an address.
+ */
+export type McpReach =
+  | {
+      kind: "local";
+      command: string;
+      args?: string[];
+      /**
+       * The variables the program is started with, by name; their values
+       * are [`Keys`].
+       */
+      env?: string[];
+    }
+  | {
+      kind: "remote";
+      transport: McpRemote;
+      url: string;
+      /**
+       * The headers every request carries, by name; their values are
+       * [`Keys`].
+       */
+      headers?: string[];
+    };
+/**
+ * The protocol a remote server speaks.
+ */
+export type McpRemote = "http" | "sse";
+/**
+ * A value the operator typed or pasted, on its way from the screen or
+ * another machine to a store: a key's value, or a paste that may hold one.
+ * It prints as `••••`, and a change kept after its pass holds it emptied
+ * ([`StoreChange::redacted`]); an empty one is a value not given, so a
+ * redacted change applied again changes no key.
+ */
+export type Sealed = string;
+/**
+ * The content a take-over card showed, with no key values (B6, B9, B20).
+ */
+export type StoreAdoptConfirmation =
+  | {
+      kind: "skill";
+      digest: string;
+    }
+  | {
+      kind: "mcp";
+      server: McpServer;
+    };
+/**
+ * The operator's change to a machine's store, one cell or button of the
+ * screen or one `hide skill` command. The wire and the device protocol
+ * carry it as it is.
+ */
+export type StoreChange =
+  | {
+      op: "inspect";
+      source: StoreSourceSpec;
+    }
+  | {
+      op: "install";
+      preview: string;
+      names: string[];
+    }
+  | {
+      op: "set";
+      item: string;
+      column?: string;
+      on: boolean;
+    }
+  | {
+      op: "delete";
+      item: string;
+    }
+  | {
+      op: "restore";
+      entry: string;
+    }
+  | {
+      op: "forget";
+      entry: string;
+    }
+  | {
+      op: "adopt";
+      kind: StoreItemKind;
+      name: string;
+      from?: string;
+      /**
+       * Every screen take-over binds Apply to its own card's content.
+       */
+      confirmed?: StoreAdoptConfirmation;
+    }
+  | {
+      op: "check_updates";
+    }
+  | {
+      op: "preview_update";
+      item: string;
+    }
+  | {
+      op: "update";
+      item: string;
+      commit: string;
+    }
+  | {
+      op: "receive";
+      item: StoreCarriedItem;
+    }
+  | {
+      op: "read_mcp";
+      text: Sealed;
+    }
+  | {
+      op: "add_mcp";
+      server: McpServer;
+      keys?: {
+        [k: string]: Sealed;
+      };
+      from?: McpPastedPick;
+    }
+  | {
+      op: "cancel_mcp";
+      preview: string;
+    }
+  | {
+      op: "set_mcp";
+      item: string;
+      server: McpServer;
+      keys?: {
+        [k: string]: Sealed;
+      };
+    };
+/**
+ * What the operator gave as a source (B3, B5).
+ */
+export type StoreSourceSpec =
+  | {
+      kind: "git";
+      url: string;
+    }
+  | {
+      kind: "folder";
+      path: string;
+    };
+/**
+ * What an item is.
+ */
+export type StoreItemKind = "skill" | "mcp";
+/**
+ * Where an item came from.
+ */
+export type StoreSource =
+  | {
+      kind: "git";
+      url: string;
+      path: string;
+      reference?: string;
+      commit: string;
+      tag?: string;
+    }
+  | {
+      kind: "folder";
+      path: string;
+    }
+  | {
+      kind: "copy";
+      from: string;
+    }
+  | {
+      kind: "pasted";
+    };
+/**
+ * What a kind carries of an item between machines, written and read by its
+ * [`Applier::export`] and [`Applier::import`]. No key value and no git
+ * credential is ever in it: the receiving machine types its own keys and
+ * reaches a repository with its own git.
+ */
+export type StoreCarried =
+  | {
+      kind: "skill";
+      files: StoreCarriedFile[];
+    }
+  | {
+      kind: "repository";
+    }
+  | {
+      kind: "mcp";
+      body: McpBody;
+    };
+/**
+ * Why a change was refused. Most changes refuse before anything is done;
+ * a take-over refused partway (an agent's copy it could not set aside)
+ * keeps what it had done, which the pass's report shows.
+ */
+export type StoreRefusalCause =
+  | "not_found"
+  | "no_skills"
+  | "no_access"
+  | "unreachable"
+  | "no_git"
+  | "too_large"
+  | "name_taken"
+  | "differs"
+  | "too_many"
+  | "unsupported"
+  | "failed";
+/**
+ * One install or update waiting on the operator's confirm, as the screen
+ * draws it: the source's preview or the update's diff are in the
+ * machine's store report under the ids named here.
+ */
+export type StoreAsk = {
+  /**
+   * The confirm's id, which `store_ask_answer` names and the asking
+   * agent's person's turn carries.
+   */
+  id: string;
+  device_id: string;
+  /**
+   * The asking agent's pane.
+   */
+  pane_id: string;
+  since_unix_ms: number;
+} & StoreAsk1;
+export type StoreAsk1 =
+  | {
+      what: "install";
+      preview: string;
+      names: string[];
+    }
+  | {
+      what: "update";
+      item: string;
+      diff: string;
+    }
+  | {
+      what: "add_mcp";
+      server: McpServer;
+    }
+  | {
+      what: "set_mcp";
+      item: string;
+      server: McpServer;
+    };
+/**
+ * One agent's cell of an item's row (B1).
+ */
+export type StoreCellState = "on" | "off" | "waiting" | "hand_written" | "failed" | "unsupported" | "agent_off";
+/**
+ * Why a cell failed, for the screen to word in one short line; the
+ * kit's sentence is the cell's `reason` and the log's.
+ */
+export type StoreCellFailure = "unreadable" | "unwritable" | "keys" | "pending";
+/**
+ * The short version a row shows beside the name (B36).
+ */
+export type StoreVersion =
+  | {
+      kind: "tag";
+      value: string;
+    }
+  | {
+      kind: "commit";
+      value: string;
+    }
+  | {
+      kind: "folder";
+    }
+  | {
+      kind: "copy";
+    }
+  | {
+      kind: "remote";
+    }
+  | {
+      kind: "npm_latest";
+    }
+  | {
+      kind: "pinned";
+      value: string;
+    }
+  | {
+      kind: "unpinned";
+    };
+/**
+ * Why a whole pass did not run (`StoreReport::refused`).
+ */
+export type StorePassRefusal = "keys_secret_gone" | "unreadable";
+/**
+ * Why an entry went to the undo list.
+ */
+export type StoreTrashCause =
+  | {
+      kind: "deleted";
+    }
+  | {
+      kind: "replaced";
+      place: string;
+      path: string;
+    };
+
+export interface SnapshotTypes {
+  AgentProfileAnswerState?: AgentProfileAnswerState;
+  McpBody?: McpBody;
+  McpPastedPick?: McpPastedPick;
+  McpPastedServer?: McpPastedServer;
+  McpPreview?: McpPreview;
+  McpReach?: McpReach;
+  McpRemote?: McpRemote;
+  McpServer?: McpServer;
+  Sealed?: Sealed;
+  StoreAdoptConfirmation?: StoreAdoptConfirmation;
+  StoreAnswer?: StoreAnswer;
+  StoreAsk?: StoreAsk;
+  StoreCarried?: StoreCarried;
+  StoreCarriedFile?: StoreCarriedFile;
+  StoreCarriedItem?: StoreCarriedItem;
+  StoreCell?: StoreCell;
+  StoreCellFailure?: StoreCellFailure;
+  StoreCellState?: StoreCellState;
+  StoreChange?: StoreChange;
+  StoreChangeOutcome?: StoreChangeOutcome;
+  StoreColumn?: StoreColumn;
+  StoreFile?: StoreFile;
+  StoreFoundCopy?: StoreFoundCopy;
+  StoreFoundSkill?: StoreFoundSkill;
+  StoreItem?: StoreItem;
+  StoreItemKind?: StoreItemKind;
+  StoreLatest?: StoreLatest;
+  StorePassRefusal?: StorePassRefusal;
+  StorePreview?: StorePreview;
+  StoreRefusal?: StoreRefusal;
+  StoreRefusalCause?: StoreRefusalCause;
+  StoreReport?: StoreReport;
+  StoreSource?: StoreSource;
+  StoreSourceSpec?: StoreSourceSpec;
+  StoreTrash?: StoreTrash;
+  StoreTrashCause?: StoreTrashCause;
+  StoreUnmanaged?: StoreUnmanaged;
+  StoreUpdateDiff?: StoreUpdateDiff;
+  StoreVersion?: StoreVersion;
+}
+/**
+ * An MCP server as the store keeps it: its name, how it is reached and the
+ * names of its keys, never a value.
+ */
+export interface McpBody {
+  server: McpServer;
+}
+/**
+ * One MCP server as Hide keeps it: its name in the agents' files and how it
+ * is reached.
+ */
+export interface McpServer {
+  name: string;
+  reach: McpReach;
+}
+/**
+ * The server of a paste whose values an add takes.
+ */
+export interface McpPastedPick {
+  preview: string;
+  /**
+   * Its place in [`McpPreview::servers`].
+   */
+  index: number;
+}
+/**
+ * One server of a paste the add screen offers (B8, B9).
+ */
+export interface McpPastedServer {
+  server: McpServer;
+  /**
+   * The variables and headers the paste gave a value; the values stay in
+   * the store.
+   */
+  given?: string[];
+  /**
+   * An item of that name is already in the store.
+   */
+  taken?: boolean;
+  /**
+   * The agents it would reach now (B9).
+   */
+  agents?: string[];
+}
+/**
+ * What a paste read as (B8): no server for a paste Hide cannot read, whose
+ * fields the operator fills.
+ */
+export interface McpPreview {
+  id: string;
+  servers: McpPastedServer[];
+  at_unix_ms: number;
+}
+/**
+ * What one store request came to (`status.store_answers`), as
+ * `status.agent_profile_answer` does for profiles: the request id it
+ * carried and the machine, then each of its changes' outcomes in order once
+ * the machine's store ran them. `refused` with no outcomes is a request that
+ * never reached the store; `refused` retains its cause and log sentence. A request from the screen
+ * and one from `hide skill` / `hide mcp` each find their own by id.
+ */
+export interface StoreAnswer {
+  request_id: string;
+  device_id: string;
+  state: AgentProfileAnswerState;
+  outcomes: StoreChangeOutcome[];
+  /**
+   * A refusal before any per-change outcome, such as a copy export limit.
+   */
+  refused?: StoreRefusal;
+}
+/**
+ * How one change of a pass ended.
+ */
+export interface StoreChangeOutcome {
+  change: StoreChange;
+  refused?: StoreRefusal;
+  /**
+   * What the change made for its asker to show, found by the request and
+   * never by time: an inspect's preview, a paste's MCP preview, an update
+   * preview's diff. Another request's reads never stand in for it.
+   */
+  made?: string;
+}
+/**
+ * An item as one machine's store hands it to another's (B28): what the
+ * receiving store keeps of it, and its kind's content.
+ */
+export interface StoreCarriedItem {
+  kind: StoreItemKind;
+  name: string;
+  /**
+   * Where it came from; a folder the receiving machine cannot follow
+   * arrives as a copy.
+   */
+  source: StoreSource;
+  on: boolean;
+  off_for?: string[];
+  latest?: StoreLatest;
+  content: StoreCarried;
+}
+/**
+ * The newest version a check found for a git item (D-33), kept until the
+ * next check or the update.
+ */
+export interface StoreLatest {
+  commit: string;
+  tag?: string;
+}
+/**
+ * One file of a carried skill.
+ */
+export interface StoreCarriedFile {
+  /**
+   * Relative to the skill's folder, `/` between names.
+   */
+  path: string;
+  executable?: boolean;
+  /**
+   * The file's bytes, base64.
+   */
+  data: string;
+}
+export interface StoreRefusal {
+  cause: StoreRefusalCause;
+  /**
+   * One sentence for the log and the CLI.
+   */
+  reason: string;
+}
+export interface StoreCell {
+  /**
+   * The [`Column::id`].
+   */
+  column: string;
+  state: StoreCellState;
+  /**
+   * Why, for a failed, waiting, hand-written or unsupported cell.
+   */
+  reason?: string;
+  /**
+   * What kind of failure a failed cell's is.
+   */
+  failure?: StoreCellFailure;
+  /**
+   * When the column's copy last changed (B17).
+   */
+  changed_at_unix_ms?: number;
+  /**
+   * The key of the place the state speaks of, which a change names:
+   * the one holding the operator's own copy of a hand-written cell
+   * (what [`StoreChange::Adopt`] takes over), the one that failed or
+   * waits, otherwise the first the column governs. `None` for a column
+   * with no place on this machine.
+   */
+  place?: string;
+  /**
+   * The real path of `place`, the agent's file or folder, for the
+   * screen to name.
+   */
+  path?: string;
+  /**
+   * A hand-written MCP cell's server as the agent's own file at `place`
+   * holds it, key-less: what taking it over brings in (B20).
+   */
+  server?: McpServer;
+}
+/**
+ * One cell column of a kind's rows (B1). A skill's switch is per skill
+ * folder, since every agent that reads a folder sees what is in it: Claude
+ * (`~/.claude/skills` and each Claude profile's own), the shared folder and
+ * agy's. An MCP's is per agent, since each agent has its own settings file.
+ */
+export interface StoreColumn {
+  /**
+   * The skill folder's code (`SkillDir::code`) or the agent's id.
+   */
+  id: string;
+  /**
+   * The agents the cell's switch reaches.
+   */
+  agents: string[];
+  /**
+   * Agents that read this column's folder as well as their own, so an
+   * item on here reaches them too.
+   */
+  also?: string[];
+}
+/**
+ * One file of a skill, as the confirm screen lists it (B6).
+ */
+export interface StoreFile {
+  /**
+   * Relative to the skill's folder, `/` between names on every system.
+   */
+  path: string;
+  size: number;
+  /**
+   * The system would run it, or it starts with `#!` (▲).
+   */
+  executable: boolean;
+}
+/**
+ * One copy of an entry Hide did not write.
+ */
+export interface StoreFoundCopy {
+  /**
+   * The place's key, which [`StoreChange::Adopt`] names.
+   */
+  place: string;
+  agents: string[];
+  /**
+   * The profiles whose account holds it, empty for the default account.
+   */
+  profiles?: string[];
+  path: string;
+  /**
+   * The folder a link there leads to (D-20).
+   */
+  link?: string;
+  /**
+   * Empty when the copy could not be read.
+   */
+  digest: string;
+  /**
+   * Why this copy cannot be taken over (too large, unreadable); the
+   * folder's other entries are listed as ever (B19).
+   */
+  refused?: string;
+  /**
+   * An MCP copy's server as this place holds it, key-less: what taking
+   * it over brings in (B20). None for a skill or an unreadable copy.
+   */
+  server?: McpServer;
+}
+/**
+ * One skill a source holds, as the confirm screen shows it (B3, B6).
+ */
+export interface StoreFoundSkill {
+  name: string;
+  /**
+   * Its folder in the repository or the chosen folder, `/` between
+   * names, empty for the root.
+   */
+  path: string;
+  description?: string;
+  digest: string;
+  /**
+   * An item of that name is already in the store.
+   */
+  taken?: boolean;
+}
+/**
+ * One item's row.
+ */
+export interface StoreItem {
+  id: string;
+  kind: StoreItemKind;
+  name: string;
+  /**
+   * The GitHub account a git source belongs to, whose kept picture is
+   * in [`StoreReport::avatars`].
+   */
+  owner?: string;
+  source: StoreSource;
+  version: StoreVersion;
+  update?: StoreVersion;
+  on: boolean;
+  /**
+   * The columns switched off while the item is on ([`StoreItem::off_for`]),
+   * so the screen sends a column's own switch, or tries a failed cell
+   * again, with what the operator last set there (B16, B26).
+   */
+  off_for?: string[];
+  folder_missing?: boolean;
+  /**
+   * A skill's description, as its `SKILL.md` gives it, for the unfolded
+   * row.
+   */
+  description?: string;
+  /**
+   * The skill's files, for Show files.
+   */
+  files?: StoreFile[];
+  /**
+   * The MCP server as the edit screen shows it: how it is reached and
+   * the names of its keys, never a value (B12, D-34).
+   */
+  server?: McpServer;
+  /**
+   * The names of the MCP server's keys that hold no value here, as a copy
+   * from another machine leaves them until they are typed (B28).
+   */
+  empty_keys?: string[];
+  /**
+   * What the agents' copies are compared with: a skill's files, or an MCP
+   * server's spec (never a key value). Another machine compares its own
+   * item with it, so a copy offers only what differs.
+   */
+  digest: string;
+  cells: StoreCell[];
+}
+/**
+ * What a source answered (B3-B6).
+ */
+export interface StorePreview {
+  id: string;
+  source: StoreSourceSpec;
+  /**
+   * The repository's address as git reads it, `None` for a folder.
+   */
+  url?: string;
+  commit?: string;
+  tag?: string;
+  reference?: string;
+  skills: StoreFoundSkill[];
+  /**
+   * The agents an installed skill would reach now (B6).
+   */
+  agents: string[];
+  at_unix_ms: number;
+}
+/**
+ * A machine's store after a pass or a read.
+ */
+export interface StoreReport {
+  /**
+   * Each kind's columns, in the order its cells are.
+   */
+  columns: {
+    mcp?: StoreColumn[];
+    skill?: StoreColumn[];
+  };
+  items: StoreItem[];
+  unmanaged: StoreUnmanaged[];
+  trash: StoreTrash[];
+  previews: StorePreview[];
+  diffs: StoreUpdateDiff[];
+  /**
+   * What MCP pastes read as, for the add screen (B8, B9).
+   */
+  mcp_previews?: McpPreview[];
+  checked_at_unix_ms?: number;
+  /**
+   * The store follows a folder, so a light pass every few seconds keeps
+   * the agents up with it (D-33).
+   */
+  follows?: boolean;
+  /**
+   * Each change of the pass, in order.
+   */
+  outcomes?: StoreChangeOutcome[];
+  /**
+   * The store could not be read or locked, so nothing was judged or
+   * changed; the sentence says why.
+   */
+  refused?: string;
+  /**
+   * What kind of refusal `refused` is, for the screen to word: the log
+   * keeps the sentence.
+   */
+  refusal?: StorePassRefusal;
+  /**
+   * The machine's home folder, for the screen to spell the paths under
+   * it with `~`.
+   */
+  home?: string;
+  /**
+   * The kept pictures of the items' GitHub owners ([`ItemReport::owner`]),
+   * as data addresses.
+   */
+  avatars?: {
+    [k: string]: string;
+  };
+}
+/**
+ * An entry agents hold that Hide does not manage ('에이전트에만 있음', B19).
+ */
+export interface StoreUnmanaged {
+  kind: StoreItemKind;
+  name: string;
+  copies: StoreFoundCopy[];
+  /**
+   * Every copy was read and has the same content; otherwise adoption
+   * asks which (B21).
+   */
+  same: boolean;
+}
+export interface StoreTrash {
+  id: string;
+  kind: StoreItemKind;
+  name: string;
+  at_unix_ms: number;
+  cause: StoreTrashCause;
+}
+/**
+ * What an update of a git item would change (B23).
+ */
+export interface StoreUpdateDiff {
+  id: string;
+  item: string;
+  from: StoreVersion;
+  to: StoreVersion;
+  commit: string;
+  /**
+   * The subjects of the commits between the two versions that touched the
+   * skill, newest first, at most 20.
+   */
+  summary: string[];
+  at_unix_ms: number;
+}
