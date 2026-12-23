@@ -34,7 +34,7 @@ use hide_node_link::holders::{
 };
 use hide_node_link::prompt::{PROMPT_SUBMIT_DELAY, prompt_text};
 
-use super::keys::PaneKey;
+use super::keys::{PaneKey, chord_bytes};
 use super::{
     AgentLaunch, AgentState, Answer, CreatedWorktree, DeliveryAgent, Engine, EngineError, Env,
     Gate, OpenedWorktree, PaneJoinResult, PanePlace, PaneProcessGroup, PaneProof, PaneSession,
@@ -143,7 +143,8 @@ struct Shared {
     /// place's, or this machine's for a test engine with no place.
     windows: bool,
     /// Facts a holder sent before its pane entered the topology (a pane
-    /// reserves its id and starts its holder first), laid on once it has.
+    /// reserves its id and starts its holder first) or before the restore
+    /// placed it, laid on once it has.
     /// The oldest goes first past [`EARLY_FACTS_CAP`].
     early: Mutex<Vec<(String, PaneFacts)>>,
     /// The panes whose agent a heal resumed, by the definition resumed
@@ -303,16 +304,17 @@ pub(crate) fn made_by_engine(id: &str) -> bool {
 
 /// The workspaces the engine whose folder is `engine_dir` saved, read as its
 /// open reads them, while no engine is open there.
-pub(crate) fn saved_workspaces(engine_dir: &std::path::Path) -> BTreeSet<String> {
-    restore::read(
+pub(crate) fn saved_workspaces(engine_dir: &std::path::Path) -> Result<BTreeSet<String>, String> {
+    let saved = restore::read(
         &hide_kit::layout::engine_session_in(engine_dir),
         &hide_kit::layout::engine_backups_in(engine_dir),
-    )
-    .to_saved()
-    .workspaces
-    .into_iter()
-    .map(|workspace| workspace.id)
-    .collect()
+    )?
+    .to_saved();
+    Ok(saved
+        .workspaces
+        .into_iter()
+        .map(|workspace| workspace.id)
+        .collect())
 }
 
 impl OwnEngine<'static> {
@@ -337,7 +339,8 @@ impl OwnEngine<'static> {
     pub(crate) fn open(holders: Arc<dyn PaneHolders>, place: Place) -> Result<Self, String> {
         let path = hide_kit::layout::engine_session_in(&place.engine_dir);
         let backups = hide_kit::layout::engine_backups_in(&place.engine_dir);
-        let topology = restore::read(&path, &backups);
+        let mut topology = restore::read(&path, &backups)?;
+        topology.await_restore();
         let saved = topology.panes().map(|(id, _)| id.to_owned()).collect();
         let mut engine = Self::with(topology, holders, Some(place), false)?;
         let session = Arc::clone(&engine.shared.topology);
@@ -718,7 +721,8 @@ impl OwnEngine<'_> {
 
     /// Lays what `pane`'s holder says of it on the pane: its folder, the
     /// agent its foreground runs and the state its screen shows. A pane not
-    /// yet in the topology keeps its latest facts until it enters.
+    /// yet in the topology keeps its latest facts until it enters, and a saved
+    /// one until the restore has taken its agent ([`Topology::takes_facts`]).
     fn pane_facts(&self, pane: &str, facts: &PaneFacts) {
         let catalog = self.shared.definitions.get();
         let applied = self.topology().apply_facts(pane, facts, &catalog);
@@ -850,7 +854,7 @@ impl OwnEngine<'_> {
             let topology = self.topology();
             let (entered, waiting): (Vec<_>, Vec<_>) = early
                 .drain(..)
-                .partition(|(pane, _)| topology.pane(pane).is_ok());
+                .partition(|(pane, _)| topology.takes_facts(pane));
             *early = waiting;
             entered
         };
@@ -1367,8 +1371,16 @@ impl OwnEngine<'_> {
     }
 
     /// Closes `pane`, whose program exited on its own; its holder ended
-    /// with it.
+    /// with it. One a restore had yet to bring its agent back to stays,
+    /// marked as a pane no holder runs, so a Retry or the next restore
+    /// resumes it ([`Topology::cut_resume`]).
     fn program_exited(&self, pane: &str) {
+        let cut = self.topology().cut_resume(pane, Instant::now());
+        if let Some(left) = cut {
+            self.say_not_resumed(&left);
+            self.changed();
+            return;
+        }
         // A pane the engine closed first, or never held, is left alone.
         let removed = self.topology().remove_pane(pane);
         if let Ok(closed) = removed {
@@ -1828,20 +1840,17 @@ pub(crate) fn types_keys(keys: &[&str]) -> bool {
     typed_keys(keys).is_ok()
 }
 
-/// The bytes of a single character, or the control byte of a Ctrl chord of
-/// a letter (`ctrl+o` or `ctrl-o`).
+/// The bytes of a single character, or of a key with modifiers
+/// ([`chord_bytes`]), a Ctrl chord of a letter also as `ctrl-o`.
 fn typed_bytes(key: &str) -> Option<Vec<u8>> {
     let mut chars = key.chars();
     if let (Some(single), None) = (chars.next(), chars.next()) {
         return Some(single.to_string().into_bytes());
     }
-    let lower = key.trim().to_ascii_lowercase();
-    let letter = lower
-        .strip_prefix("ctrl+")
-        .or_else(|| lower.strip_prefix("ctrl-"))?;
-    match letter.as_bytes() {
-        [letter @ b'a'..=b'z'] => Some(vec![letter & 0x1f]),
-        _ => None,
+    let lower = key.to_ascii_lowercase();
+    match lower.strip_prefix("ctrl-") {
+        Some(letter) => chord_bytes(&format!("ctrl+{letter}")),
+        None => chord_bytes(&lower),
     }
 }
 
@@ -3765,6 +3774,7 @@ mod tests {
     }
 
     mod creation;
+    mod interrupted_restore;
     mod rules_recovery;
 
     /// What a placement saw: each call, in order, with whether the pane's
@@ -4729,6 +4739,7 @@ mod tests {
                 &hide_kit::layout::engine_session_in(&place.engine_dir),
                 &hide_kit::layout::engine_backups_in(&place.engine_dir),
             )
+            .unwrap()
             .to_saved();
             let session = saved
                 .workspaces
@@ -5182,6 +5193,12 @@ mod tests {
             owner: 1,
             last_request: 0,
             closed: vec![exited.clone()],
+            // A shell with no agent is finished however it ended.
+            exited: vec![hide_node_link::holders::RecoverablePane {
+                pane: exited.clone(),
+                cwd: None,
+                incarnation: 1,
+            }],
             ended: vec![ended.clone()],
             present: vec![running.clone(), shown, unplaced.clone()],
             recoverable: Vec::new(),
@@ -5267,6 +5284,7 @@ mod tests {
             owner: 1,
             last_request: 0,
             closed: Vec::new(),
+            exited: Vec::new(),
             ended: Vec::new(),
             present: vec!["w2:p1".to_owned(), "w2:p3".to_owned()],
             recoverable: Vec::new(),
@@ -7444,6 +7462,10 @@ mod tests {
     /// The `agent.start` and `agent.prompt` refusals: a busy pane takes
     /// no start, and a prompt waits for the agent to show and not to ask.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows ends a pasted letter with other keys, which the engine contract runs in PowerShell"
+    )]
     fn a_busy_pane_takes_no_start_and_a_prompt_is_pasted_only_into_a_ready_agent() {
         use hide_node_link::holders::ScreenState;
         let holders = Arc::new(Holders::default());
@@ -8721,6 +8743,10 @@ mod tests {
     /// workspace; nothing is typed over the program, and the give-back is
     /// settled, so nothing waits for the next import.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_given_back_conversation_whose_pane_is_busy_resumes_in_a_new_tab_of_its_workspace() {
         let root = tempfile::tempdir().unwrap();
         let place = place(root.path());
@@ -8747,6 +8773,7 @@ mod tests {
             &hide_kit::layout::engine_session_in(&place.engine_dir),
             &hide_kit::layout::engine_backups_in(&place.engine_dir),
         )
+        .unwrap()
         .panes()
         .map(|(id, _)| id.to_owned())
         .collect();

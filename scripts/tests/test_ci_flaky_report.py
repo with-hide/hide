@@ -455,9 +455,9 @@ class Workflows(unittest.TestCase):
                     steps += 1
                     self.assertEqual(step.count("ci-flaky-report.py"), 1, f"{workflow.name}: {step.splitlines()[0]}")
         # The Rust lane reports from its build job's ignored tests and from
-        # each shard, and the Windows lane from its Rust tests and from each
-        # package's unit suite.
-        self.assertEqual(steps, 18)
+        # each shard, and the Windows lane from its Rust tests, its prepared
+        # tests and each package's unit suite.
+        self.assertEqual(steps, 19)
 
     def test_a_reported_rust_test_runs_with_its_output_captured(self):
         # Under `--no-capture` nextest's report holds "(stderr not captured)":
@@ -706,8 +706,11 @@ class NightlyFailures(unittest.TestCase):
 
     def test_the_split_windows_lane_keeps_its_issues_under_the_one_lanes_key(self):
         old = "verify / windows check"
-        for current, step in (("verify / windows check / compile", "Compile the workspace for Windows"),
-                              ("verify / windows check / rust tests", "Install kit, its Windows command shim and its pieces in profile accounts"),
+        for current, step in (("verify / windows check / build core tests", "Build and pack the tests"),
+                              ("verify / windows check / build other tests", "Build and pack the tests"),
+                              ("verify / windows check / core tests 2/2", "Test this shard's slice"),
+                              ("verify / windows check / other tests 3/3", "Test this shard's slice"),
+                              ("verify / windows check / prepared tests", "The core's own engine in Windows PowerShell"),
                               ("verify / windows check / web unit", "Web shell unit suite")):
             with self.subTest(current=current):
                 issue = {"number": 5, "body": f"<!-- nightly-failure:{old}:step {step} -->"}
@@ -715,10 +718,10 @@ class NightlyFailures(unittest.TestCase):
                                             issues=[issue], logs={1: "it failed"}))
                 self.assertEqual((github.opened(), github.commented()), ([], [5]))
 
-    def test_the_windows_lanes_old_issue_closes_only_when_its_three_jobs_pass(self):
+    def test_the_windows_lanes_old_issue_closes_only_when_every_job_of_it_passes(self):
         lane = "verify / windows check"
         issue = {"number": 5, "body": f"<!-- nightly-failure:{lane}:hide-core runtime::tests::x -->"}
-        names = [f"{lane} / compile", f"{lane} / rust tests", f"{lane} / web unit"]
+        names = [f"{lane} / {name}" for name in ("build core tests", "build other tests", "core tests 1/2", "other tests 1/3", "prepared tests", "web unit 1/2")]
         for index in range(len(names)):
             for conclusion in ("success", "failure", "cancelled", "skipped"):
                 with self.subTest(job=names[index], conclusion=conclusion):

@@ -3,14 +3,14 @@
 // thread's state and its mark; this only says where its line stands and how it reads, once, for every screen.
 
 import type { TFunction } from "i18next";
-import { threadTurnLine, type DeskJob, type ThreadTurnLine } from "./desk";
+import { threadTurnLine, type DeskJob, type LiveTurnFacts, type ThreadTurnLine } from "./desk";
 import { botThreads } from "./deskBots";
 import { askBot, seatBot, talkLineWords, type BotNames } from "./botTalk";
 import { deviceLine, workUnheard } from "./deviceBots";
 import { previewText } from "./deskThreads";
 import { missionCounts } from "./missions";
 import { deskAskLine, type AskOf } from "./ownAsks";
-import type { DeskItem, DeskLiveTurn, DeskThreadAsk, DeskThreadBlocked, DeskThreadRow, DeskThreadsSection, Mission } from "./snapshot";
+import type { DeskItem, DeskThreadAsk, DeskThreadBlocked, DeskThreadRow, DeskThreadsSection, Mission } from "./snapshot";
 import { childHold, childMissionLine, childSessionsLine } from "./threadChildWork";
 
 /** Bot `bot`'s lasting conversation; null before its first message. */
@@ -118,7 +118,7 @@ const BLOCKED = {
  * not installed), what it asks, read or not, its agent's turn or its wait for a seat, that its answer did not finish,
  * else Hide AI's line about its last reply. `ask` is its 내 차례 line, `resting` the same one once read.
  */
-export function lineWords(row: DeskThreadRow, at: { ask: LineAsk | null; resting: LineAsk | null; live: DeskLiveTurn | null; agent: string; jobs: Readonly<Record<string, DeskJob>>; /** The bots' names and the language, for a thread more than its room's bot takes part in (PRD bot-to-bot-talk 3). */ talk?: { names: BotNames; language: string } }, t: TFunction<"translation">): LineWords {
+export function lineWords(row: DeskThreadRow, at: { ask: LineAsk | null; resting: LineAsk | null; live: LiveTurnFacts | null; agent: string; jobs: Readonly<Record<string, DeskJob>>; /** The bots' names and the language, for a thread more than its room's bot takes part in (PRD bot-to-bot-talk 3). */ talk?: { names: BotNames; language: string } }, t: TFunction<"translation">): LineWords {
   const own = ownLineWords(row, at, t);
   if (!at.talk) return own;
   if (heldUp(row) === null) {
@@ -178,7 +178,7 @@ export function rowWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1]
   return overWork(words, more([line.named.title, hold && t(hold)].filter(Boolean).join(" · "), line.rest.length));
 }
 
-/** One reference for a thread everywhere, including a turn whose live start the phone does not receive. */
+/** One reference for a thread everywhere, including a turn whose live start is not known: a computer before `bot_turns` sends a phone none. */
 export function lineAt(row: DeskThreadRow, words: Pick<LineWords, "turn"> | null, ask: LineAsk | null): number {
   return words?.turn?.since ?? ask?.since_unix_ms ?? row.moved_at_unix_ms ?? row.last_reply_at_unix_ms ?? row.last_at_unix_ms;
 }

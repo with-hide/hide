@@ -64,8 +64,8 @@ use hide_core::engine::EngineHandle;
 use hide_relay_protocol::admission::PushOutcome;
 use phones::{PairRefusal, Phones};
 use projection::{
-    AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, PhoneNotices, PhonePrs, PhoneUsage,
-    Projection,
+    AgentKey, PhoneAutomations, PhoneBotTurns, PhoneBots, PhoneMissions, PhoneNotices, PhonePrs,
+    PhoneUsage, Projection,
 };
 use store::{
     ApnsRegistration, FcmRegistration, MobileSettings, Notifications, Opens, PhoneRecord, PushMode,
@@ -629,6 +629,30 @@ pub struct Config {
     pub page_stills: Arc<crate::page_stills::PageStills>,
 }
 
+/// Keys typed into a pane that a node refused after taking them, or whose
+/// connection ended before anything came back: the core's `last_error` of
+/// the kinds the desktop shows as its input-lost notice.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct KeysLost {
+    pub pane_id: String,
+    pub kind: &'static str,
+    occurred_at: u64,
+}
+
+impl KeysLost {
+    fn of(rest: &Value) -> Option<Self> {
+        let error = rest.pointer("/status/last_error")?;
+        let kind = error["kind"].as_str()?;
+        Some(Self {
+            pane_id: error["pane_id"].as_str()?.to_owned(),
+            kind: hide_node::terminal::KEYS_NOT_SENT
+                .into_iter()
+                .find(|known| *known == kind)?,
+            occurred_at: error["occurred_at"].as_u64()?,
+        })
+    }
+}
+
 pub struct Mobile {
     config: Config,
     inner: Mutex<Inner>,
@@ -650,6 +674,13 @@ pub struct Mobile {
     /// Hide Bot's bots, their rows and their 내 차례 lines a phone lists,
     /// built from the core's own `desk` and `desk_threads` sections.
     bots: watch::Sender<Arc<PhoneBots>>,
+    /// The keys typed into a pane that it told last were not sent or may not
+    /// have arrived: each phone with that pane open is told once.
+    keys_lost: watch::Sender<Option<KeysLost>>,
+    /// What each running Hide Bot turn does now, projected from the core's
+    /// `desk_live`, which moves with every word a turn writes: sent on only
+    /// when a step, a start or an end moved.
+    bot_turns: watch::Sender<Arc<PhoneBotTurns>>,
     /// The core's one notice list as a phone reads it (mission-135 phone):
     /// its missions', automations' and Hide Bot threads' items on the
     /// machines `projection` lists, and its 내 차례 count.
@@ -806,6 +837,8 @@ impl Mobile {
             prs: watch::channel(Arc::new(PhonePrs::default())).0,
             automations: watch::channel(Arc::new(PhoneAutomations::default())).0,
             bots: watch::channel(Arc::new(PhoneBots::default())).0,
+            keys_lost: watch::channel(None).0,
+            bot_turns: watch::channel(Arc::new(PhoneBotTurns::default())).0,
             notices: watch::channel(Arc::new(PhoneNotices::default())).0,
             usage: watch::channel(Arc::new(PhoneUsage::default())).0,
             look_budget: Arc::new(look_budget),
@@ -1217,6 +1250,31 @@ impl Mobile {
         });
     }
 
+    /// Tells the phones of keys a pane did not take (`KeysLost`), when `rest`
+    /// holds a failure they were not told of.
+    fn publish_keys_lost(&self, rest: &Value) {
+        let Some(lost) = KeysLost::of(rest) else {
+            return;
+        };
+        self.keys_lost.send_if_modified(|current| {
+            let fresh = current.as_ref() != Some(&lost);
+            if fresh {
+                *current = Some(lost);
+            }
+            fresh
+        });
+    }
+
+    fn publish_bot_turns(&self, turns: PhoneBotTurns) {
+        self.bot_turns.send_if_modified(|current| {
+            let moved = **current != turns;
+            if moved {
+                *current = Arc::new(turns);
+            }
+            moved
+        });
+    }
+
     /// Republishes Hide Bot's bots when they changed, and records when the
     /// rows first go over the frame's budget, not on every change while they
     /// stay over (the count is in the frame).
@@ -1285,6 +1343,14 @@ impl Mobile {
 
     pub fn subscribe_bots(&self) -> watch::Receiver<Arc<PhoneBots>> {
         self.bots.subscribe()
+    }
+
+    pub(super) fn subscribe_keys_lost(&self) -> watch::Receiver<Option<KeysLost>> {
+        self.keys_lost.subscribe()
+    }
+
+    pub fn subscribe_bot_turns(&self) -> watch::Receiver<Arc<PhoneBotTurns>> {
+        self.bot_turns.subscribe()
     }
 
     /// The bots and threads a phone may name in a request now.
@@ -3044,6 +3110,7 @@ impl Mobile {
                         true
                     }
                 });
+                self.publish_bot_turns(PhoneBotTurns::default());
                 self.publish_usage(PhoneUsage::default());
                 self.own_asks.send_replace(Arc::default());
                 tokio::select! {
@@ -3101,6 +3168,9 @@ impl Mobile {
             if desk_moved {
                 self.publish_bots(PhoneBots::project(desk.as_deref(), desk_threads.as_deref()));
             }
+            if let Some(section) = &payload.desk_live {
+                self.publish_bot_turns(PhoneBotTurns::project(section));
+            }
             let current_rest = &payload.current_rest;
             let usage_moved = payload.usage.is_some()
                 || current_rest.ui_state.revision > payload.have_revision
@@ -3121,6 +3191,7 @@ impl Mobile {
                     return;
                 }
                 Ok(true) => {
+                    self.publish_keys_lost(&rest);
                     let machines = other_machines(&rest);
                     let moved = {
                         let mut inner = self.lock();

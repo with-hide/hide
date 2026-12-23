@@ -10003,6 +10003,11 @@ pub struct LastErrorSnapshot {
     /// device's home itself, which the shell asks about in its own words.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub home: bool,
+    /// The pane a terminal's failure is about, as its row names it, so a
+    /// phone tells keys typed there that did not arrive only on that pane's
+    /// screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
 }
 
 impl Snapshot {

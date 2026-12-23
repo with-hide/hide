@@ -38,14 +38,11 @@ export type MessagePictures = {
   blocks: { src: string; at: number }[];
 };
 
-/** The files a message sent that this window still draws, then the images its record holds, each named `blockName`. */
-export function messagePictures(files: readonly SentAttachment[], blocks: readonly AcpContentBlock[], blockName: string): MessagePictures {
+/** The files a message sent that this window still draws, then the images its record holds, each named `blockName`: those that came with it, and those read back since (`readBack`, a phone's). */
+export function messagePictures(files: readonly SentAttachment[], blocks: readonly AcpContentBlock[], blockName: string, readBack: readonly string[] = []): MessagePictures {
   const images: PreviewImage[] = [];
   const placed = files.map((file) => (file.preview ? images.push({ src: file.preview, name: file.name }) - 1 : null));
-  const drawn = blocks.flatMap((block) => {
-    const src = threadImageSource(block);
-    return src ? [{ src, at: images.push({ src, name: blockName }) - 1 }] : [];
-  });
+  const drawn = [...blocks.map(threadImageSource), ...readBack].flatMap((src) => (src ? [{ src, at: images.push({ src, name: blockName }) - 1 }] : []));
   return { images, files: placed, blocks: drawn };
 }
 

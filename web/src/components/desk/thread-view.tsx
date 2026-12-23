@@ -16,7 +16,7 @@ import { useOutsidePressSurface } from "../ui/layer";
 import { Hint } from "../ui/tooltip";
 import { DeskComposer, SentAttachments } from "./desk-composer";
 import type { ComposerMenus } from "./composer-menus";
-import { lineFiles, sentWords, type ComposerTray } from "../../deskComposer";
+import { lineFiles, sentWords, type ComposerTray, type SentAttachment } from "../../deskComposer";
 import { sessionSent } from "./recall";
 import { DeskMissionChip } from "../mission-chip";
 import { WorkingLine } from "./working-line";
@@ -189,9 +189,14 @@ function UserLine({ line, found = null, device, pressOf, size }: { line: Extract
   const sent = useMemo(() => lineFiles(line, photo), [line, photo]);
   const { answers, words } = useMemo(() => splitSessionAnswer(sent.words), [sent.words]);
   const shown = useMemo(() => unquotedMentions(words), [words]);
-  const files = useSentPictures(sent.files, device);
+  const read = useSentPictures(sent.files, device);
+  // One the record holds is drawn as the record's own images are once it was read back, and is a file's mark until then.
+  const [files, readBack] = useMemo(() => {
+    const drawn = (file: SentAttachment) => file.record !== undefined && file.preview !== null;
+    return [read.filter((file) => !drawn(file)), read.flatMap((file) => (drawn(file) ? file.preview! : []))] as const;
+  }, [read]);
   // Its pictures open large over the window, one after another, held by the conversation rather than this row.
-  const pictures = useMemo(() => messagePictures(files, line.images, t("desk.thread.image")), [files, line.images, t]);
+  const pictures = useMemo(() => messagePictures(files, line.images, t("desk.thread.image"), readBack), [files, line.images, t, readBack]);
   const openPicture = useOpenPicture();
   const openAt = openPicture ? (at: number) => openPicture(pictures.images, at) : undefined;
   return (

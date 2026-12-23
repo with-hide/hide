@@ -323,7 +323,7 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
   }
 });
 
-async function connect(fakeTimers = false, hello: { thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean; bot_approval?: boolean; bot_stop?: boolean } = {}) {
+async function connect(fakeTimers = false, hello: { find?: boolean; thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean; bot_approval?: boolean; bot_stop?: boolean } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -1996,6 +1996,61 @@ it("goes on with the bot's one conversation, each thread a line under the messag
     // A frame with no room for the row says nothing of the state, so the page is read instead of standing on an old one.
     await serve(talking({ bot: { conversation: { number: TALK, rev: 1 } } }));
     expect(calls().slice(reads).map((one) => one.call)).toEqual([{ read: { thread: TALK } }]);
+  } finally {
+    await unmount();
+  }
+});
+
+// Issue 3697: the step the desktop's working line says, from the computer's `bot_turns`, on every line a working thread has.
+it("says what a working bot does now under its message, in its threads and at its conversation's foot, and falls back to thinking on a computer that sends no turns", async () => {
+  const phone = await connect();
+  const { q, serve, click, unmount } = phone;
+  const line = () => q('[data-desk-line="12"] [data-working-line]')?.textContent;
+  const foot = () => q('[data-desk-item="working"] [data-working-line]');
+  try {
+    const working = { state: "thinking", mark: "going" } as const;
+    await openTalk(phone, talking({ talk: working, rows: [started(12, 3, working)] }));
+    expect([line(), foot()?.textContent]).toEqual(["Thinking", "Thinking"]);
+    await serve({ type: "bot_turns", threads: { 12: { step: "other", since_unix_ms: NOW }, [TALK]: { step: null, writing: true, since_unix_ms: NOW } } });
+    expect([line(), foot()?.dataset.workingLine]).toEqual(["Running a command", "answering"]);
+    await click("[data-desk-head-now]");
+    expect(q('[data-phone-bot-item="12"] [data-working-line]')?.textContent).toBe("Running a command");
+    await serve({ type: "bot_turns", threads: {} });
+    expect(q('[data-phone-bot-item="12"] [data-working-line]')?.textContent).toBe("Thinking");
+  } finally {
+    await unmount();
+  }
+});
+
+// The desktop's find over a bot's conversation (`session_thread_find` with `bot`), whose hits a phone steps through itself.
+it("finds words in a bot's whole conversation, lights the hit shown, and reads back to one the page does not hold", async () => {
+  const phone = await connect(false, { find: true });
+  const { q, all, click, calls, type, answer, unmount } = phone;
+  const count = () => q("[data-phone-find-count]")?.textContent ?? null;
+  const lit = () => all("[data-desk-found]").map((row) => row.querySelector("[data-desk-message-hold]")?.getAttribute("data-desk-message-hold"));
+  const search = async (words: string) => {
+    await type("[data-phone-find-term]", words);
+    await act(async () => q("[data-phone-find]")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  };
+  try {
+    await openTalk(phone, talking(), talkPage({ more: true }));
+    await click("[data-phone-find-open]");
+    await search("  ");
+    const before = calls().length;
+    await search("check");
+    expect(calls().at(-1)!.call).toEqual({ find: { thread: TALK, term: "check" } });
+    expect(count()).toBe("Searching…");
+    await answer({ ok: true, value: { hits: [3, -2], truncated: true } });
+    expect([count(), lit()]).toEqual(["1/2+", ["3"]]);
+    await click('[data-phone-find-step="older"]');
+    // The older hit is further back than the page: the page before it is read, and the hit lit once it came.
+    expect(calls().slice(before + 1).map((one) => one.call)).toEqual([{ read: { thread: TALK, before: 2 } }]);
+    await answer({ ok: true, value: talkPage({ items: [said(-2, "check this first")] }) });
+    expect([count(), lit()]).toEqual(["2/2+", ["-2"]]);
+    await click('[data-phone-find-step="older"]');
+    expect([count(), lit()]).toEqual(["1/2+", ["3"]]);
+    await click("[data-phone-find-close]");
+    expect([q("[data-phone-find]"), lit()]).toEqual([null, []]);
   } finally {
     await unmount();
   }

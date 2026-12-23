@@ -3615,6 +3615,10 @@ pub enum DeskThreadCall {
     Threads(DeskThreadsRead),
     /// The find a list started is no longer wanted (`DeskThreadsRead::search`).
     ThreadsStop(DeskThreadsSearch),
+    /// The items of one thread whose words hold a term, newest first, by the
+    /// rule of a window's find in it (`session_thread_find` with `bot`): a
+    /// phone steps through them itself, so no window's find moves.
+    Find(DeskThreadFind),
     Cancel(DeskThreadCancel),
     /// ■ on a thread's turn, answered with the message it gives back to the
     /// box when the agent had done nothing yet (mission-135).
@@ -3662,6 +3666,13 @@ pub enum DeskThreadCall {
     /// the event is: `approval_unknown` for a card already answered or
     /// closed, `approval_option`, `approval_text`.
     Approval(DeskThreadApproval),
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadFind {
+    pub thread: u64,
+    pub term: String,
 }
 
 /// The answer to approval card `id` of thread `thread`.

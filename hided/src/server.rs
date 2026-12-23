@@ -8939,6 +8939,10 @@ mod tests {
     /// address is not the boundary's to judge, and a layout action other than
     /// navigate carries no address.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_file_address_reaches_the_core_only_under_a_checkout() {
         let home = tempfile::tempdir().unwrap();
         let checkout = home.path().join("check out");
@@ -8998,6 +9002,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_page_desk_opens_reaches_the_core_only_for_a_file_under_its_checkout() {
         let home = tempfile::tempdir().unwrap();
         let checkout = home.path().join("check out");
@@ -9140,6 +9148,10 @@ mod tests {
     /// A clone's folder is checked on the `$HOME` line before the core sees
     /// the event, and a `clone_target` question is answered on the same line.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn clone_events_meet_the_home_line() {
         let home = tempfile::tempdir().unwrap();
         let projects = home.path().join("projects");
@@ -9205,6 +9217,10 @@ mod tests {
     /// would be refused for, and the create itself is forwarded as the
     /// canonical path only when the folder is free or a leftover of its own.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_new_project_is_checked_on_the_home_line_before_its_folder_is_made() {
         let home = tempfile::tempdir().unwrap();
         let projects = home.path().join("projects");
@@ -9305,6 +9321,10 @@ mod tests {
     /// when the event carries the operator's confirmation of that path; the
     /// refusal before it says so and reads nothing there.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_folder_outside_home_is_forwarded_only_with_its_confirmation() {
         let home = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();

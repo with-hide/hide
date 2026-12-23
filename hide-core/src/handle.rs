@@ -1249,6 +1249,10 @@ impl Core {
             let read = lock_recover(&self.runtime).desk_threads_read(read)?;
             return Ok(DeskThreadAnswer::finding(read));
         }
+        if let crate::model::DeskThreadCall::Find(find) = &call {
+            let read = lock_recover(&self.runtime).desk_find_words(find.thread, &find.term);
+            return Ok(DeskThreadAnswer::finding(Box::new(read)));
+        }
         let thread = lock_recover(&self.runtime).desk_thread_call_target(&call);
         let read = self.desk_thread_begin_call(thread);
         let (value, changed, saving) = {

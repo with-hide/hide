@@ -141,11 +141,11 @@ STORES = {
     ),
     "hide-core/src/diagnostics.rs": (7, "the core's own log file"),
     "hide-core/src/engine/own/store.rs": (
-        8,
+        7,
         "the core's own engine's saved layout beside the core's state file "
-        "(PRD engine-bundle-3-core-owns D-6): read, written with the durable "
+        "(PRD engine-bundle-3-core-owns D-6): written with the durable "
         "writer's own access type, and a file it cannot use moved into its "
-        "backups folder, the newest three kept",
+        "backups folder, the newest three kept (read through latest_file)",
     ),
     "hide-core/src/herdr_import.rs": (
         10,

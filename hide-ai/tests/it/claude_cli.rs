@@ -137,6 +137,10 @@ fn a_completed_turn_reports_ledger_tokens_under_the_resolved_model() {
 /// reach the child, not merely the vector the backend builds. Dropping one
 /// produces a confident wrong answer, so the vector is the assertion.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn the_child_receives_the_system_prompt_and_the_emptied_tool_and_setting_sources() {
     with_mode("ok", || {
         let args_file = scratch("claude-args");
@@ -211,6 +215,10 @@ fn the_child_receives_the_system_prompt_and_the_emptied_tool_and_setting_sources
 /// (which Claude Code answers with a second turn through a synthetic tool),
 /// and the schema in the system prompt instead.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_plain_json_request_sends_no_schema_flag_and_names_the_schema_in_the_prompt() {
     with_mode("fenced_result", || {
         let args_file = scratch("claude-plain-args");
@@ -237,6 +245,10 @@ fn a_plain_json_request_sends_no_schema_flag_and_names_the_schema_in_the_prompt(
 /// Without a schema the shape is the router's to check, but a `result` that
 /// holds no JSON at all is an unusable answer, retried like any other.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_plain_json_result_without_json_is_invalid_output() {
     with_mode("prose_result", || {
         let request = AiRequest {

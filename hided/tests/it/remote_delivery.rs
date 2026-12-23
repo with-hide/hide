@@ -3,6 +3,7 @@
 //! mailbox.
 #![cfg(unix)]
 
+mod interrupted_restore;
 mod phone;
 
 use crate::support::remote_delivery as fixture;

@@ -29,6 +29,7 @@ impl NodeLink for HolderNode {
                 owner: 1,
                 last_request: 0,
                 closed: Vec::new(),
+                exited: Vec::new(),
                 ended: Vec::new(),
                 present: Vec::new(),
                 recoverable: Vec::new(),

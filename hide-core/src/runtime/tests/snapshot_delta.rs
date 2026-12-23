@@ -147,6 +147,7 @@ fn semantic_readers_converge_with_null_empty_reordering_and_future_reset() {
         request_id: None,
         confirm: None,
         home: false,
+        pane_id: None,
     });
     let active = runtime.snapshot_delta_payload(first.revision);
     runtime.snapshot.navigator.root_path = None;

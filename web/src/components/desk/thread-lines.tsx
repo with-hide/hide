@@ -15,7 +15,8 @@ import { namedText } from "../../deskQuote";
 import { lineWords, overWork, shownLines, type LineAsk } from "../../talkLines";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import type { DeskJob, DeskLiveTurn, DeskThreadRow, SessionPull } from "../../snapshot";
+import type { LiveTurnFacts } from "../../desk";
+import type { DeskJob, DeskThreadRow, SessionPull } from "../../snapshot";
 import { sameData, useSteady } from "../../steady";
 import { useUiStore } from "../../ui";
 import type { LineFailure } from "../../useThreadPresses";
@@ -56,7 +57,7 @@ const NO_MISSIONS: readonly string[] = [];
  * What the screen knows of a line's thread beside its row: its agent's turn now, and its 내 차례 line, read or not. `mission` is
  * what its mission does now in one line, where the screen draws that in place of the mission's own line (the phone, drawing 14).
  */
-type LineFacts = { live: DeskLiveTurn | null; ask: LineAsk | null; resting: LineAsk | null; mission?: string | null };
+type LineFacts = { live: LiveTurnFacts | null; ask: LineAsk | null; resting: LineAsk | null; mission?: string | null };
 
 /** Where the lines read what their rows do not carry, each a hook over one store: the window's, or the phone's, whose screen provides its own. */
 export type ThreadLineSource = {

@@ -18,7 +18,7 @@ import { outgoing } from "../deskComposer";
 import type { TalkMoreAnswer } from "../components/desk/bot-talk";
 import { keepThreadWindow } from "../threadHistory";
 import type { DeskAgentId } from "../snapshot";
-import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, PhoneThreadStopped, ServerFrame } from "./protocol";
+import type { FoundItems, BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, PhoneThreadStopped, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
 import { keepWords } from "./keptBoxes";
 import { heldRow, joinedDraft, patch, setBotDraft, startSent, threadLeft, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
@@ -62,6 +62,7 @@ type Waiting =
   | { kind: "list"; bot: string; rowsRev: number | null }
   | RoomRefresh
   | { kind: "threads"; settle: (page: PhoneThreadsPage | null) => void }
+  | { kind: "find"; thread: number; term: string }
   | { kind: "send"; from: BotBox; box: string; sent: Unanswered; unanswered: string }
   /** `새 주제로 시작`, which the core settles once however often it is pressed: its divider comes back with the page. */
   | { kind: "topic" }
@@ -198,6 +199,19 @@ export function readThreads(threads: Extract<BotThreadCall, { threads: unknown }
   return new Promise((settle) => {
     if (!call(requestId(), { threads }, { kind: "threads", settle })) settle(null);
   });
+}
+
+/** The find bar over thread `thread`: a term not searched yet, or one that found nothing, is searched by the computer; else the next older hit (`1`) or newer (`-1`) is shown, round from either end. */
+export function findInThread(thread: number, term: string, by: -1 | 1): void {
+  const held = usePhone.getState().botFind;
+  const find = held?.thread === thread && held.section.term === term ? held : null;
+  if (find?.section.searching) return;
+  if (find && find.hits.length > 0) {
+    const index = ((find.section.index - 1 + by + find.hits.length) % find.hits.length) + 1;
+    return patch({ botFind: { ...find, press: find.press + 1, section: { ...find.section, index } } });
+  }
+  if (!call(requestId(), { find: { thread, term } }, { kind: "find", thread, term })) return;
+  patch({ botFind: { thread, hits: [], press: held?.press ?? 0, section: { generation: 0, term, index: 0, total: 0, truncated: false, searching: true } } });
 }
 
 /** Only list replies update the room's cached rows, independently of the thread page. */
@@ -554,6 +568,13 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       } });
       return;
     }
+    case "find": {
+      const find = state.botFind;
+      if (find?.thread !== pending.thread || find.section.term !== pending.term) return;
+      const { hits, truncated, unavailable } = frame.ok ? (frame.value as FoundItems) : { hits: [], truncated: false, unavailable: "unavailable" as const };
+      patch({ botFind: { ...find, hits, press: find.press + 1, section: { ...find.section, index: Math.min(hits.length, 1), total: hits.length, truncated, searching: false, ...(unavailable ? { unavailable_reason: unavailable } : {}) } } });
+      return;
+    }
     case "threads":
       return pending.settle(frame.ok ? (frame.value as PhoneThreadsPage) : null);
     case "list": {
@@ -698,6 +719,8 @@ export function refuseWaitingBotCalls(): void {
   const still = (page: BotPage | null) => (page?.olderReading ? { ...page, olderReading: false } : page);
   patch({
     botSending: null,
+    // A search its answer never came for is asked again by the next press.
+    ...(state.botFind?.section.searching ? { botFind: null } : {}),
     botStopping: null,
     botRefusal: state.botSending ? { box: state.botSending.box, code: "offline" } : card ? { box: cardBox(card.thread, card.id), code: "offline" } : state.botRefusal,
     botPage: still(state.botPage),

@@ -5765,6 +5765,10 @@ mod tests {
     /// in another folder); with no link it is the core's machine, where
     /// bare `hide` starts Hide.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture's home is HOME, and Windows' is USERPROFILE"
+    )]
     fn a_plain_shell_asks_its_device_s_link_wherever_its_binary_lives() {
         use hide_node_link::panes::ProofAnswer;
         struct Events(std::sync::mpsc::Sender<serde_json::Value>);
