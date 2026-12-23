@@ -17,8 +17,9 @@
 //! The receiver gets the cells that changed since it last looked, at its
 //! turn start (the prompt pull, beside the plan hint) and in `hide inbox`,
 //! and both mark what they gave as seen (`take_status`). What each
-//! registration saw is the one thing kept, in the delivery ledger
-//! (`Ledger::status_seen`), written behind the memory copy this module reads.
+//! registration saw is kept in the delivery ledger (`Ledger::status_seen`),
+//! written behind the memory copy this module reads, and so is the news
+//! posted for it and not given yet (`Ledger::owed_notices`).
 //! A resting receiver is rung once for a cell it has neither seen nor been
 //! rung for in its episode (`status_rings_due`, `delivery::doorbell`), never
 //! for an update of one.
@@ -41,6 +42,7 @@ use serde_json::{Value, json};
 use super::Runtime;
 use crate::delivery::Actor;
 use crate::delivery::ledger::Ledger;
+use crate::delivery::owed_notices::{News, OwedNotices};
 use crate::missions::{MissionStatus, PendingWake};
 
 /// The most text one turn's changed cells take in the prompt's context,
@@ -175,6 +177,13 @@ pub(in crate::runtime) struct StatusCells {
     /// The episode of each subject each recipient was rung for since this
     /// core started.
     rung: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Whether the ledger's owed notices were taken up: once, from the first
+    /// ledger read. What it holds later is this memory's own copy.
+    owed_read: bool,
+    /// Whether what is owed may differ from what the ledger holds: a posted
+    /// cell moved, or a ledger was published since the two were compared
+    /// ([`Runtime::save_owed_notices`]).
+    owed_moved: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -339,6 +348,7 @@ impl Runtime {
             let ledger = self.delivery_ledger.clone().ok();
             let observations = &self.delivery_observations;
             let cells = &mut self.status_cells;
+            cells.owed_moved = true;
             cells
                 .posted
                 .retain(|(to, _), _| receiver_live(ledger.as_deref(), observations, to));
@@ -351,6 +361,7 @@ impl Runtime {
             }
         }
         let cells = &mut self.status_cells;
+        cells.owed_moved = true;
         cells.posted.insert(
             (key, subject.clone()),
             Posted {
@@ -415,6 +426,7 @@ impl Runtime {
         let before = posted.len();
         posted.retain(|(to, about), cell| keep(to, about, cell));
         if posted.len() != before {
+            self.status_cells.owed_moved = true;
             self.desk_mission_inputs_changed();
         }
     }
@@ -857,6 +869,7 @@ impl Runtime {
         if news.is_empty() {
             return;
         }
+        self.status_cells.owed_moved = true;
         self.status_cells.posted.retain(|(to, subject), posted| {
             !(to == recipient
                 && news
@@ -1118,16 +1131,126 @@ impl Runtime {
         }
     }
 
+    /// What Hide owes registered agents now, for `ledger` to keep: the news
+    /// not given yet and what a heal owes.
+    pub(in crate::runtime) fn owed_notices(&self, ledger: &Ledger) -> OwedNotices {
+        let mut owed = OwedNotices::default();
+        self.heal_letters.keep(&mut owed);
+        let mut news = self
+            .status_cells
+            .posted
+            .iter()
+            .filter(|((to, _), posted)| posted.cell.news && !to.starts_with("pane:"))
+            .peekable();
+        if news.peek().is_none() {
+            return owed;
+        }
+        let live: BTreeSet<&str> = ledger
+            .agents
+            .iter()
+            .filter(|record| !record.ended)
+            .map(|record| record.id.as_str())
+            .collect();
+        for ((to, subject), posted) in news.filter(|((to, _), _)| live.contains(to.as_str())) {
+            owed.news.entry(to.clone()).or_default().insert(
+                subject.clone(),
+                News {
+                    line: posted.cell.line.clone(),
+                    revision: posted.cell.revision,
+                    episode: posted.cell.episode,
+                },
+            );
+        }
+        owed
+    }
+
+    /// Takes up what a core before this one still owed, once, from the first
+    /// ledger this core reads: the news of each registration that is live
+    /// still, and what its heal owed.
+    pub(in crate::runtime) fn take_up_owed_notices(&mut self) {
+        let Ok(ledger) = self.delivery_ledger.clone() else {
+            return;
+        };
+        if std::mem::replace(&mut self.status_cells.owed_read, true) {
+            return;
+        }
+        // What is not taken up, since its receiver ended, leaves the ledger.
+        self.status_cells.owed_moved = true;
+        self.heal_letters.take_up(&ledger.owed_notices);
+        for (to, cells) in &ledger.owed_notices.news {
+            let Some(actor) = registered_actor(Some(&ledger), to) else {
+                continue;
+            };
+            for (subject, news) in cells {
+                self.status_cells
+                    .posted
+                    .entry((to.clone(), subject.clone()))
+                    .or_insert_with(|| Posted {
+                        actor: actor.clone(),
+                        cell: Cell {
+                            subject: subject.clone(),
+                            line: news.line.clone(),
+                            news: true,
+                            revision: news.revision,
+                            episode: news.episode,
+                            mid_turn: false,
+                        },
+                    });
+            }
+        }
+    }
+
+    /// A ledger was published: what it keeps as owed, and the registrations
+    /// anything can be owed to, may differ from the last one's.
+    pub(in crate::runtime) fn owed_ledger_published(&mut self) {
+        self.status_cells.owed_moved = true;
+    }
+
+    /// Writes what Hide owes behind to the ledger when the ledger holds
+    /// something else: compared with the ledger itself, so one read again
+    /// from its file is written over by what is owed now. They are compared
+    /// only once either moved. A write the store could not make is asked for
+    /// again when it next publishes a ledger.
+    pub(in crate::runtime) fn save_owed_notices(&mut self) {
+        let (Ok(ledger), Some(client)) =
+            (self.delivery_ledger.clone(), self.delivery_client.clone())
+        else {
+            return;
+        };
+        let moved = self.heal_letters.take_moved();
+        if !std::mem::take(&mut self.status_cells.owed_moved) && !moved {
+            return;
+        }
+        self.drop_ended_counts();
+        let owed = self.owed_notices(&ledger);
+        if owed == ledger.owed_notices {
+            return;
+        }
+        if let Err(code) = client.post(crate::delivery::worker::Effect::NoticesOwed(owed)) {
+            self.status_cells.owed_moved = true;
+            crate::diagnostic!(json!({
+                "component": "status", "kind": "status.owed_unsaved", "code": code,
+            }));
+        }
+    }
+
     /// Writes what registration `recipient` saw behind to the ledger; a
-    /// pane's is memory only.
+    /// pane's is memory only. What is owed goes with it, so the news it was
+    /// given leaves the ledger in the write that says it was seen.
     fn save_seen(&self, recipient: &str, seen: BTreeMap<String, u64>) {
         if recipient.starts_with("pane:") {
             return;
         }
+        let owed = self
+            .delivery_ledger
+            .as_deref()
+            .ok()
+            .map(|ledger| self.owed_notices(ledger));
         if let Some(client) = self.delivery_client.clone()
             && let Err(code) = client.post(crate::delivery::worker::Effect::StatusSeen {
                 recipient: recipient.to_owned(),
                 seen,
+                owed,
             })
         {
             crate::diagnostic!(json!({
