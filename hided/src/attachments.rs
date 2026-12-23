@@ -1132,6 +1132,32 @@ mod tests {
         assert_eq!(std::fs::read(&files[1].path).unwrap(), [9]);
     }
 
+    /// with-hide/hide#4377: names Windows refuses attach under names it can
+    /// store, two that would meet in one stay two files, and the longest
+    /// ordinary name of them keeps the shape a sent file is read back by.
+    #[test]
+    fn names_windows_refuses_attach_without_meeting_or_outgrowing_a_file_name() {
+        let (_dir, service) = attachments();
+        let long = format!("{}{}.png", "가".repeat(20), "?".repeat(32));
+        assert_eq!(long.len(), 96);
+        let names = ["a:b.txt", "a：b.txt", "a:b.txt", "NUL", "end.", long.as_str()];
+        let stages: Vec<String> = (0..names.len())
+            .map(|index| format!("0b7a3c52-9a1e-4f7d-8c2b-1a2b3c4d5e6f-{index}"))
+            .collect();
+        for (stage, name) in stages.iter().zip(names) {
+            service.begin(0, stage, name, 1, false).unwrap();
+            let byte = stage.as_bytes()[37];
+            assert_eq!(service.write(stage, &[byte], true), Ok(true));
+        }
+        let files = service.commit_named(&stages, &[]).unwrap();
+        for ((file, stage), name) in files.iter().zip(&stages).zip(names) {
+            assert_eq!(file.name, name);
+            assert_eq!(std::fs::read(&file.path).unwrap(), [stage.as_bytes()[37]]);
+            let stored = Path::new(&file.path).file_name().unwrap().to_str().unwrap();
+            assert!(hide_node_link::attachments::sent_name(stored), "{stored}");
+        }
+    }
+
     /// PRD desk-queue D-12, B21: a session input's files held for the
     /// agent's rest move to the folder for waiting input, which a new run
     /// keeps, and a hold the waiting files leave no room for is refused
