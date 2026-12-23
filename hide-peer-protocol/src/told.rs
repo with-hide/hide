@@ -38,7 +38,7 @@ pub const MAX_LINE_REPLY_BYTES: usize = 4 * 1024;
 /// The most bytes the missions of one list take together, which a sender
 /// keeps to so the list stays well within one message
 /// ([`crate::frame::MAX_MESSAGE`]); a line past it goes without its mission.
-pub const LINE_MISSIONS_BUDGET: usize = 192 * 1024;
+pub const LINE_MISSIONS_BUDGET: usize = 128 * 1024;
 
 /// The groups a machine tells of: the ones a person acts on.
 pub const GROUPS: [&str; 2] = ["needs_you", "done"];
@@ -160,6 +160,14 @@ pub struct WorkLine {
     /// whole: a change there is a change to this wire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission: Option<serde_json::Value>,
+    /// What a Hide Bot thread asks as its own row there reads it: `ask`,
+    /// `device_bot` and `lost` as its machine's phones receive them
+    /// (hide-core's `PhoneBotAsk`), and `bot`, the name of the bot whose room
+    /// it is in, absent where the title is that name. The reader words it by
+    /// the rule of its own rows; `detail` keeps its notice's words, which a
+    /// build before it draws. At most [`MAX_ROW_LINE_BYTES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<serde_json::Value>,
     /// The mark its own row there wears when its group alone does not say
     /// it: a thread's reply to read, finished (`done`) or cut (`unread`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -259,6 +267,10 @@ pub fn valid(told: &Told) -> bool {
                     && detail(line.detail.as_deref())
                     && line.place.as_deref().is_none_or(name)
                     && line.mark.as_deref().is_none_or(name)
+                    && line
+                        .ask
+                        .as_ref()
+                        .is_none_or(|ask| small_object(ask, MAX_ROW_LINE_BYTES))
                     && line
                         .reply
                         .as_ref()
@@ -531,6 +543,7 @@ mod tests {
         };
         let asks = lines(WorkLine {
             detail: Some(detail.clone()),
+            ask: Some(shape.clone()),
             ..line("bot", "")
         });
         let replies = lines(WorkLine {

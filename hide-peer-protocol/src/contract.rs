@@ -530,6 +530,7 @@ fn sample_told() -> crate::told::Told {
             changed_at_unix_ms: Some(0),
             place: Some(text()),
             mission: Some(serde_json::json!({})),
+            ask: Some(serde_json::json!({})),
             mark: Some(text()),
             reply: Some(serde_json::json!({})),
             run: Some(serde_json::json!({})),

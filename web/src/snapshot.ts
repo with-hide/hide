@@ -3409,6 +3409,11 @@ export type PeerWorkLine = {
   place?: string | null;
   /** A mission line's mission as that machine's phones receive it, which the shared mission rules word here; absent past its bytes and from a build before it. */
   mission?: MissionBrief | null;
+  /**
+   * What a Hide Bot line asks, as its own row there reads it, worded here as this computer's own row is (`deskAskLine`), with
+   * the name of the bot whose room it is in; absent from a build before it, which is worded by `detail`, its notice's words.
+   */
+  ask?: (Pick<DeskThreadAsk, "device_bot" | "lost"> & { bot?: string; ask: import("./ownAsks").DeskAskWords }) | null;
   /** The mark a thread's reply to read wears there, finished or cut; absent when its group says it. */
   mark?: string | null;
   /** A thread's last reply as its own row there reads it, worded here as this computer's own row is (`previewText`). */

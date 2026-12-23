@@ -1622,6 +1622,22 @@ fn a_machine_tells_its_asking_lines_by_the_id_their_notices_name() {
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].0, "bot");
     assert_eq!(lines, rung(&sender));
+    // What it asks goes as its own row reads it too, beside its notice's
+    // words, which name the bot and which an older build draws.
+    let mut work = own_work(&sender);
+    let bots = Arc::make_mut(&mut work.bots);
+    bots.asks[0].title = "Fix the login".into();
+    let words = serde_json::to_value(&bots.asks[0].ask).unwrap();
+    let line = crate::peer_work::told(&work).lines.remove(0);
+    assert_eq!(line.ask, Some(json!({"bot": "Hide", "ask": words})));
+    assert!(
+        line.detail
+            .is_some_and(|words| words.starts_with("Hide · "))
+    );
+    // A question of a bot whose name is the title names it once.
+    Arc::make_mut(&mut work.bots).asks[0].title = "Hide".into();
+    let line = crate::peer_work::told(&work).lines.remove(0);
+    assert_eq!(line.ask, Some(json!({"ask": words})));
 }
 
 /// mission-181: a thread's reply to read and a once automation's ended run

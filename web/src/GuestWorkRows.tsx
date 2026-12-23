@@ -22,7 +22,7 @@ import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerMachines,
 import { OWN_LINE_KINDS, type OwnLine } from "./remoteView";
 import { previewText } from "./deskThreads";
 import { LookLine } from "./automationMarks";
-import { quotedAnswer } from "./ownAsks";
+import { deskAskLine, quotedAnswer } from "./ownAsks";
 import { ownWindow } from "./pairing";
 import { RenderBoundary } from "./RenderBoundary";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -260,8 +260,9 @@ function doneLine(line: PeerLine["line"], t: ReturnType<typeof useInterfaceTrans
  * 읽을 것 (mission-135 peer, mission-181), drawn as this computer's own lines
  * of that group are: the turn mark, or the mark to read its machine draws, and
  * the kind's mark, the title and the time since it asked or its result came,
- * why it asks (a mission's in the words this computer's own mission rows use,
- * read from the mission it carried, `MissionAskLine`) or what it said
+ * why it asks (a mission's and a bot's in the words this computer's own rows of
+ * them use, read from the mission and the ask it carried, `MissionAskLine`,
+ * `deskAskLine`) or what it said
  * (`doneLine`), then the project, the bot or how the run ended (`LookLine`), and
  * that machine's chip. It opens on that
  * machine's screen as its notice does (`openComputerLine`), or that machine's
@@ -273,13 +274,16 @@ function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions:
   const kindWord = lineKindWord(t, line.kind);
   const [ask] = useMemo(() => (line.kind === "mission" && line.mission ? missionAsks([line.mission], [line.id]) : []), [line.kind, line.mission, line.id]);
   const done = group === "done" ? doneLine(line, t) : null;
-  const reason = ask ? [missionAskText(ask, t), missionAskMore(ask, t)].filter(Boolean).join(" · ") : (done ? done.text : group === "done" && line.run ? null : (line.detail ?? kindWord));
+  const reason = ask ? [missionAskText(ask, t), missionAskMore(ask, t)].filter(Boolean).join(" · ") : (done ? done.text : group === "done" && line.run ? null : ((line.ask ? deskAskLine(line.ask, t) : line.detail) || kindWord));
+  // Where a project stands: the bot that asks, on its own device's name when it is another device's, as this computer's row has it.
+  const from = line.ask?.device_bot;
+  const place = from ? `${from.name} · ${from.device}` : (line.ask?.bot ?? line.place);
   const tone = group === "done" ? (done?.tone ?? QUIET_LINE_TONE) : "text-warning";
   const open = ownLine(line);
   return (
     <li data-peer-machine={deviceId}>
       <RowButton
-        aria-label={[t("pairing.work.peerRowAria", { title: line.title, name: machine }), reason, line.place].filter(Boolean).join(", ")}
+        aria-label={[t("pairing.work.peerRowAria", { title: line.title, name: machine }), reason, place].filter(Boolean).join(", ")}
         data-peer-line={`${deviceId}:${line.kind}:${line.id}`}
         data-peer-group={group}
         data-task-focus="row"
@@ -300,7 +304,7 @@ function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions:
             ? <span aria-hidden="true" className="flex min-w-0 flex-1" data-peer-reason="true"><MissionAskLine ask={ask} className="min-w-0 flex-1" /></span>
             : reason ? <span aria-hidden="true" className={cn("min-w-0 truncate", tone)} data-peer-reason="true">{reason}</span> : null}
           foot={<>
-            {line.place ? <RowPlace data-peer-place={line.place}>{line.place}</RowPlace> : null}
+            {place ? <RowPlace data-peer-place={place}>{place}</RowPlace> : null}
             {line.run ? <span aria-hidden="true" className="flex min-w-0 shrink"><LookLine run={line.run} /></span> : null}
             <RowDevice label={machine} aria-hidden="true" />
           </>}

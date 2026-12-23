@@ -397,6 +397,7 @@
         "done"
       ],
       "line_fields": [
+        "ask",
         "changed_at_unix_ms",
         "detail",
         "id",
@@ -413,7 +414,7 @@
         "automation",
         "bot"
       ],
-      "line_missions_budget": 196608,
+      "line_missions_budget": 131072,
       "max_detail_chars": 400,
       "max_line_mission_bytes": 16384,
       "max_line_reply_bytes": 4096,

@@ -303,13 +303,13 @@ function byStanding({ row: left }: PeerRow, { row: right }: PeerRow): number {
 }
 
 /**
- * An entry with what it told past its words taken off: an agent row's line, turn and ask, a line's mission, reply and run. Those are
+ * An entry with what it told past its words taken off: an agent row's line, turn and ask, a line's mission, ask, reply and run. Those are
  * shaped by the telling machine's phone frames (hide-peer-protocol `told`), which a later build may change; drawn without
  * them, the entry is worded as from a build that told none, by its sentence, its status or its kind.
  */
 export function withoutToldShapes(entry: PeerEntry): PeerEntry {
   if ("row" in entry) return { ...entry, row: { ...entry.row, line: undefined, turn: undefined, ask: undefined } };
-  return { ...entry, line: { ...entry.line, mission: undefined, reply: undefined, run: undefined } };
+  return { ...entry, line: { ...entry.line, mission: undefined, ask: undefined, reply: undefined, run: undefined } };
 }
 
 /**

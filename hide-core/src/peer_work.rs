@@ -26,13 +26,14 @@ pub use hide_peer_protocol::told::{
 
 use crate::agent_state::notices::{Notice, NoticePlace, Notices, thread_rows};
 use crate::agent_state::phone::{
-    PhoneAgent, PhoneBots, PhoneMissions, Projection, pathless, phone_run,
+    PhoneAgent, PhoneBotAskKind, PhoneBots, PhoneMissions, Projection, pathless, phone_run,
 };
 use crate::agent_state::push::{LineKind, OwnAsks, TurnRow, bot_row};
 use crate::agent_state::{AgentGroup, notice_table};
 use crate::automations::{AutomationsSnapshot, RecordSnapshot};
 use crate::model::{
-    DeskJobsSnapshot, DeskThreadPreview, DeskThreadRow, DeskThreadSource, DeskThreadsSection,
+    DeskDeviceBot, DeskJobsSnapshot, DeskLostWork, DeskThreadPreview, DeskThreadRow,
+    DeskThreadSource, DeskThreadsSection,
 };
 use crate::whose_work::crosses;
 
@@ -259,7 +260,19 @@ fn line(item: &Notice, work: &OwnWork) -> Option<WorkLine> {
         }
         NoticePlace::Bot { thread, .. } => {
             let ask = work.bots.asks.iter().find(|ask| ask.thread == *thread)?;
-            Some(asking(&bot_row(&work.bots, ask)))
+            Some(WorkLine {
+                ask: small(Some(Asked {
+                    bot: work
+                        .bots
+                        .bot(&ask.bot)
+                        .map(|bot| clipped(&bot.name, MAX_NAME_CHARS))
+                        .filter(|name| *name != ask.title),
+                    ask: &ask.ask,
+                    device_bot: ask.device_bot.as_ref(),
+                    lost: ask.lost.as_ref(),
+                })),
+                ..asking(&bot_row(&work.bots, ask))
+            })
         }
         NoticePlace::Automation { id, .. } => {
             let section = work.automations.as_deref()?;
@@ -291,6 +304,19 @@ fn line(item: &Notice, work: &OwnWork) -> Option<WorkLine> {
         | NoticePlace::PeerLine { .. }
         | NoticePlace::PeerUpdate { .. } => None,
     }
+}
+
+/// What a Hide Bot line in 내 차례 asks, as its own row here reads it
+/// (`deskAskLine`), its notice's words apart ([`WorkLine::ask`]).
+#[derive(Serialize)]
+struct Asked<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot: Option<String>,
+    ask: &'a PhoneBotAskKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_bot: Option<&'a DeskDeviceBot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lost: Option<&'a DeskLostWork>,
 }
 
 /// A line in 내 차례 in the words its notice says.
