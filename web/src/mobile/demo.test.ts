@@ -4,10 +4,13 @@ import type { PhoneAgent } from "./protocol";
 import { listedAgents } from "./protocol";
 import { blockNetwork, type NetworkGuard } from "./demoNetworkGuard";
 import { HOSTS_KEY } from "./hosts";
+import { importAppFirst } from "./testPage";
 
 // The sample host as a person meets it: the hosted phone opened with `?demo`, read through the same store every screen reads. Only
 // the browser's WebSocket, fetch and clock are substituted, and the first two are substituted to fail, because the demo may use neither.
 let network: NetworkGuard;
+
+importAppFirst(() => import("./connection"));
 
 beforeEach(() => {
   vi.useFakeTimers();
