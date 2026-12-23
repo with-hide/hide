@@ -210,10 +210,9 @@ impl Reader {
         let reading = screen(owner, &read);
         // A failed read says nothing about the screen, so it is no miss and
         // the version waits for its next known-empty moment.
-        let check = reading.ok().and_then(|judged| {
+        let check = reading.ok().map(|judged| {
             let miss = judged.err().map(Miss::code);
-            let mut guard = lock(owner);
-            Some(guard.record_composer_check(read.agent, &read.version, miss, now))
+            lock(owner).record_composer_check(read.agent, &read.version, miss, now)
         });
         crate::diagnostic!(
             json!({"component":"delivery","kind":"composer.version_checked",

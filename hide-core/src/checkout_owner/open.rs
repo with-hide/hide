@@ -152,11 +152,7 @@ pub fn spawn_workspace_creation(
             let worktrees = context
                 .runtime
                 .upgrade()
-                .and_then(|runtime| {
-                    let read = lock(&runtime).worktree_catalog();
-                    drop(runtime);
-                    Some(read)
-                })
+                .map(|runtime| lock(&runtime).worktree_catalog())
                 .unwrap_or_default();
             // The node makes the folder and the repository, and answers the
             // real path the project is registered by. hided judged the path
