@@ -33,7 +33,7 @@ import {
   unstoredDeviceDrafts,
 } from "./settings";
 import { redact } from "./redact";
-import type { Device, DeviceHost, DeviceProblem, Kit, KitComponent, KitProblem, RemoteStatus } from "./snapshot";
+import type { Device, DeviceHost, DeviceProblem, Kit, KitComponent, KitProblem, KitWhy, RemoteStatus } from "./snapshot";
 
 // The English strings are what the sheet shipped with; the rules read the same under them.
 const t = initializeInterfaceI18n("en").getFixedT(null, "translation");
@@ -310,7 +310,7 @@ describe("unstoredDeviceDrafts (S5.5 B26, B44)", () => {
 
 describe("the install kit rows (PRD device-parity B7, B8, B27)", () => {
   const part = (id: KitComponent["id"], state: KitComponent["state"]): KitComponent => ({ id, label: id, state, why: null, location: null, repairs: false });
-  const kit = (problems: KitProblem[], unavailable: Kit["unavailable"] = null) => ({ unavailable, busy: false, components: [], agents: [], offers_reinstall: problems.length > 0, problems, shares_account_with: null });
+  const kit = (problems: KitProblem[], unavailable: Kit["unavailable"] = null) => ({ unavailable, busy: false, components: [], agents: [], offers_reinstall: problems.length > 0, problems, shares_account_with: null, refused: null, checking: false, check_failed: null, codex_daemon: null, codex_daemon_on: null, codex_daemon_off: null, profiles: null, store: null, store_new_session: [] });
 
   it("words each part's state", () => {
     expect(kitPartLine(part("coordination_retirement", "removed"))).toEqual({ text: "Removed", tone: "warn" });
@@ -318,16 +318,16 @@ describe("the install kit rows (PRD device-parity B7, B8, B27)", () => {
   });
 
   it("mentions only what the core says Reinstall repairs, and a part that is not on the machine says so once", () => {
-    const withReason = (id: KitComponent["id"], state: KitComponent["state"], cause: string): KitComponent => ({ ...part(id, state), why: { cause } });
+    const withReason = (id: KitComponent["id"], state: KitComponent["state"], cause: KitWhy["cause"]): KitComponent => ({ ...part(id, state), why: { cause } });
     expect(kitProblems(kit([]))).toEqual([]);
-    const broken = [{ label: "Codex hook", state: "failed" as const, why: { cause: "unreadable" } }, { label: "Grok hook", state: "removed" as const }];
+    const broken = [{ label: "Codex hook", state: "failed" as const, why: { cause: "unreadable" as const } }, { label: "Grok hook", state: "removed" as const, why: null }];
     expect(kitProblems(kit(broken)).map((problem) => problem.label)).toEqual(["Codex hook", "Grok hook"]);
     expect(kitProblems(kit(broken, "standalone"))).toEqual([]);
     expect(kitPartText(withReason("codex_hook", "absent", "agent_absent"))).toBe("Not on this machine");
     expect(kitPartText(withReason("codex_hook", "failed", "unreadable"))).toBe("Failed: Hide could not read what is there.");
     expect(kitPartText({ state: "outdated", why: { cause: "other_build", value: "/opt/hide/bin/hide-agent-hooks" } })).toBe("Outdated: It runs another Hide build: /opt/hide/bin/hide-agent-hooks");
     // A cause a newer helper named, or one sent without the value its sentence needs, leaves the state alone.
-    expect(kitPartText({ state: "failed", why: { cause: "from_a_newer_helper" } })).toBe("Failed");
+    expect(kitPartText({ state: "failed", why: { cause: "from_a_newer_helper" as never } })).toBe("Failed");
     expect(kitPartText({ state: "outdated", why: { cause: "other_build" } })).toBe("Outdated");
   });
 

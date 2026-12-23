@@ -120,7 +120,7 @@ export function LandingScene({ shot, theme }: LandingSceneParams) {
         linkPanel = landingPrLink(now, scene.agents, project.pull_requests.find((pull) => pull.number === 431)!);
       }
       const record = lane === "record" ? landingRecord(now, scene.agents) : null;
-      return { ...none, rest, agents: scene.agents, usage: landingUsage(now), linkPanel, sessionRecord: record ? { session: record.session, loading: false, failure: null, record } : null };
+      return { ...none, rest, agents: scene.agents, usage: landingUsage(now), linkPanel, sessionRecord: record ? { session: record.session, loading: false, failure: null, record, views_omitted: 0 } : null };
     }
     const step = BROWSER_STEPS[shot];
     if (step) {

@@ -40,7 +40,7 @@ export default function ViewSlotPart() {
   const { rest, tab, document } = useMemo(fixture, []);
   const actions = useMemo(() => createActions(() => true), []);
   useLayoutEffect(() => {
-    useShellStore.setState({ rest, agents: [], connection: "live", editor: { tabs: [tab], active_tab_id: tab.id }, documents: { [tab.id]: document } });
+    useShellStore.setState({ rest, agents: [], connection: "live", editor: { tabs: [tab], active_tab_id: tab.id, document: null, archive_detail: null, opening: [] }, documents: { [tab.id]: document } });
     useUiStore.setState({ screen: { kind: "workspace" }, stackFront: "view" });
   }, [rest, tab, document]);
   return (

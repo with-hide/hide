@@ -49,7 +49,7 @@ type State = (typeof AGENT_PROFILES_STATES)[number];
 
 const FEATURES: KitFeatureId[] = ["skill", "guidance", "letters", "bell", "memory", "sleep", "fork", "start", "titles"];
 const ok: KitPiece = { state: "installed", why: null, location: null, repairs: false };
-const kit = (id: string, label: string, sessions = 0): KitAgent => ({ id, label, availability: "available", enabled: true, chosen: true, skill: ok, hook: ok, partial: false, features: FEATURES.map((feature) => ({ id: feature, supported: true })), sessions, doc_url: "" });
+const kit = (id: string, label: string, sessions = 0): KitAgent => ({ id, label, availability: "available", enabled: true, chosen: true, skill: ok, hook: ok, partial: false, features: FEATURES.map((feature) => ({ id: feature, supported: true })), sessions, doc_url: "", update: null });
 
 const KIT: KitAgent[] = [kit("claude-code", "Claude Code", 12), kit("codex", "Codex", 3), kit("omp", "omp", 1), kit("antigravity", "Antigravity")];
 

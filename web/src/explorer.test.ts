@@ -55,7 +55,7 @@ function changes(entries: [string, ChangedFileStatus][]): ChangesSnapshot {
     selected_path: null,
     selected_committed: false,
     diff: null,
-    unavailable_reason: null,
+    unavailable_reason: null, stale_reason: null,
   };
 }
 

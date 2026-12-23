@@ -247,7 +247,7 @@ it("wears an Update needed badge for a copy too old for Hide, and its popover na
 });
 
 it("links the agent's install page when Hide cannot tell how the copy was installed", async () => {
-  const { unmount } = await mount(pane(not({ reason: "update_agent", can_reopen: false, update: { ...OLD, command: null } })));
+  const { unmount } = await mount(pane(not({ reason: "update_agent", can_reopen: false, update: { ...OLD, command: undefined } })));
   await open();
   expect(document.querySelector("[data-agent-update-command]")).toBeNull();
   expect(document.querySelector('[data-agent-update-docs="claude-code"]')?.getAttribute("href")).toMatch(/^https:\/\//);

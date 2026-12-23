@@ -76,7 +76,7 @@ function changes(): ChangesSnapshot {
   return {
     root_path: ROOT,
     entries: CHANGED.map(({ file, status, added, removed }) => ({ path: `${ROOT}/${file}`, relative_path: file, previous_relative_path: null, status, added_lines: added, removed_lines: removed })),
-    committed: [], base_branch: "main", selected_path: null, selected_committed: false, diff: null, unavailable_reason: null,
+    committed: [], base_branch: "main", selected_path: null, selected_committed: false, diff: null, unavailable_reason: null, stale_reason: null,
   };
 }
 

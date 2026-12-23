@@ -24,7 +24,7 @@ const agent = (id: string, label: string, availability: KitAgent["availability"]
   chosen: false,
   skill: { state: "off", why: null, location: null, repairs: false },
   hook: null,
-  doc_url: "https://example.test",
+  doc_url: "https://example.test", partial: false, features: [], sessions: null, update: null,
 });
 
 const provider = (id: string, label: string, agentId: string, ready: boolean) => ({ id, label, agent: agentId, state: ready ? "ready" : "needs_login", selectable: ready });
@@ -297,7 +297,7 @@ it("holds Continue while its pass runs, and names a failed agent with its reason
   await act(async () => { continueButton().click(); });
   await act(async () => { useShellStore.setState(state(true, AGENTS, [], { busy: true }, 2) as never); });
   expect(continueButton().disabled).toBe(true);
-  const failed = AGENTS.map((entry) => (entry.id === "codex" ? { ...entry, enabled: true, skill: { state: "failed" as const, why: { cause: "not_changed" }, location: "/x", repairs: true } } : { ...entry, enabled: entry.availability === "available" }));
+  const failed = AGENTS.map((entry) => (entry.id === "codex" ? { ...entry, enabled: true, skill: { state: "failed" as const, why: { cause: "not_changed" as const }, location: "/x", repairs: true } } : { ...entry, enabled: entry.availability === "available" }));
   await act(async () => { useShellStore.setState(state(true, failed, [], { busy: false }, 3) as never); });
   expect(continueButton().disabled).toBe(false);
   expect(document.querySelector('[data-first-run-failed="codex"]')?.textContent).toContain("Codex was not set up: Hide could not install or change it.");
@@ -318,7 +318,7 @@ it("keeps an agent too old for Hide on, says it needs an update and shows its co
   expect(document.querySelector('[data-first-run-update="codex"]')).toBeNull();
 
   await act(async () => { continueButton().click(); });
-  const refused = old.map((entry) => (entry.id === "claude-code" ? { ...entry, enabled: true, hook: { state: "failed" as const, why: { cause: "update_agent", value: "2.1.278" }, location: "/x", repairs: false } } : { ...entry, enabled: entry.availability === "available" }));
+  const refused = old.map((entry) => (entry.id === "claude-code" ? { ...entry, enabled: true, hook: { state: "failed" as const, why: { cause: "update_agent" as const, value: "2.1.278" }, location: "/x", repairs: false } } : { ...entry, enabled: entry.availability === "available" }));
   await act(async () => { useShellStore.setState(state(true, refused, [], { busy: false }, 2) as never); });
   expect(document.querySelector("[data-first-run-failed]")).toBeNull();
   expect(continueButton().textContent).not.toBe("Try again");

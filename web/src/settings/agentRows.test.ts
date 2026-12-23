@@ -1,10 +1,10 @@
 import { emptyScope } from "../../test/legacyAgentScope";
 import { describe, expect, it } from "vitest";
-import type { Device, Kit, KitAgent, KitPiece } from "../snapshot";
+import type { Device, Kit, KitAgent, KitPiece, KitWhy } from "../snapshot";
 import { agentHookWait, agentInstalled, agentLeftover, agentUnsupportedHere, systemName, checkFailedReason, docsUrl, agentMachines, agentProblems, agentStatus, installDocUrl, supportedAgents, SUPPORTED_AGENTS } from "./agentRows";
 
 // What the core's `reinstall_repairs` answers for a piece in this state.
-const piece = (state: KitPiece["state"], cause: string | null = null): KitPiece => ({ state, why: cause ? { cause } : null, location: null, repairs: ["outdated", "not_installed", "removed", "failed"].includes(state) && cause !== "update_agent" });
+const piece = (state: KitPiece["state"], cause: KitWhy["cause"] | null = null): KitPiece => ({ state, why: cause ? { cause } : null, location: null, repairs: ["outdated", "not_installed", "removed", "failed"].includes(state) && cause !== "update_agent" });
 const agent = (id: string, patch: Partial<KitAgent> = {}): KitAgent => ({
   id,
   label: id,
@@ -14,7 +14,7 @@ const agent = (id: string, patch: Partial<KitAgent> = {}): KitAgent => ({
   skill: piece("installed"),
   hook: null,
   doc_url: "https://example.test",
-  ...patch,
+  partial: false, features: [], sessions: null, update: null, ...patch,
 });
 const device = (patch: Partial<Device> & { agents?: KitAgent[]; unavailable?: Kit["unavailable"] }): Device => {
   const { agents = [], unavailable = null, ...rest } = patch;

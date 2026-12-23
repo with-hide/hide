@@ -11,7 +11,7 @@
 // view the desktop host lays over the screen, which a practice screen has
 // none of, and a heading is as easy to see change.
 
-import type { AgentRow, EditorDocumentSnapshot, EditorTabSnapshot, PaneHeader, ViewDisplaySnapshot } from "../../snapshot";
+import type { AgentRow, EditorDocumentSnapshot, EditorSnapshot, EditorTabSnapshot, PaneHeader, ViewDisplaySnapshot } from "../../snapshot";
 import type { CoreEvent, PracticeWorld, WorldSnapshot } from "../world";
 import { agent, applyDesk, deskSnapshot, rowRequest, rowState, shellScreen, type DeskModel, type PracticePane, type PracticePlace } from "./kit";
 
@@ -181,11 +181,11 @@ function view(model: FocusModel, base: NonNullable<WorldSnapshot["rest"]["worksp
 }
 
 /** The Editor's tab and document for the page, as the core sends them while the page is open. */
-function page(model: FocusModel): { editor?: { tabs: EditorTabSnapshot[]; active_tab_id: string }; documents?: Record<string, EditorDocumentSnapshot> } {
+function page(model: FocusModel): { editor?: EditorSnapshot; documents?: Record<string, EditorDocumentSnapshot> } {
   if (!model.pageOpen) return {};
   const tab: EditorTabSnapshot = { id: EDITOR_TAB, device_id: "local", workspace_id: PLACE.project, checkout_id: `${PLACE.project}:${PLACE.branch}`, path: PAGE_PATH, label: PAGE_FILE, kind: "file", diff_committed: null, markdown_live: true, wrap: false, dirty: false, preview: false };
   const document: EditorDocumentSnapshot = { path: PAGE_PATH, language: "markdown", document_kind: "markdown", contents_utf8: PAGES[model.stage]!, revision: `sha256:${model.stage}`, dirty: false, readonly_reason: null, conflict: null, save: null };
-  return { editor: { tabs: [tab], active_tab_id: EDITOR_TAB }, documents: { [EDITOR_TAB]: document } };
+  return { editor: { tabs: [tab], active_tab_id: EDITOR_TAB, document: null, archive_detail: null, opening: [] }, documents: { [EDITOR_TAB]: document } };
 }
 
 function snapshot(model: FocusModel, nowMs: number): WorldSnapshot {

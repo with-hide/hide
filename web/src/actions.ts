@@ -1983,7 +1983,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     herdrImport(action: "import" | "look" | "continue", device?: string) {
       dispatch({ schema_version: 2, kind: "herdr_import", payload: device === undefined ? { action } : { action, device } });
     },
-    saveFirstRunDraft(draft: { agents?: string[]; devices?: string[]; project_device?: string; project_form?: import("./snapshot").FirstRunProjectForm; way?: import("./snapshot").FirstRunWay | null }) {
+    saveFirstRunDraft(draft: { agents?: string[]; devices?: string[]; project_device?: string; project_form?: Partial<import("./snapshot").FirstRunProjectForm>; way?: import("./snapshot").FirstRunWay | null }) {
       dispatch({ schema_version: 2, kind: "first_run_draft", payload: draft });
     },
     listMachineProfiles() {
@@ -2481,8 +2481,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     openBranchCard(workspaceId: string, row: string, path?: string | null) {
       const state = ui();
       if (state.overviewOpen) state.setOverviewOpen(false);
-      const item = { kind: "branch", workspace_id: workspaceId, row, ...(path ? { path } : {}) } as const;
-      sendCardOpen(item, { schema_version: 2, kind: "detail_open", payload: { item } }, false);
+      const item = { kind: "branch", workspace_id: workspaceId, row } as const;
+      sendCardOpen({ ...item, path: path || null }, { schema_version: 2, kind: "detail_open", payload: { item: path ? { ...item, path } : item } }, false);
     },
 
     /**

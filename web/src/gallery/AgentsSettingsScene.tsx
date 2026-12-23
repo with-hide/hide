@@ -31,7 +31,7 @@ const agent = (id: string, label: string, over: Partial<KitAgent> = {}): KitAgen
   features: FEATURES.map((feature) => ({ id: feature, supported: true })),
   sessions: 0,
   doc_url: "",
-  ...over,
+  update: null, ...over,
 });
 
 function agents(state: string): KitAgent[] {

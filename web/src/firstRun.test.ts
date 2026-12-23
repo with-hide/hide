@@ -11,7 +11,7 @@ const agent = (id: string, overrides: Partial<KitAgent> = {}): KitAgent => ({
   skill: { state: "off", why: null, location: `/home/me/.${id}/skills/hide`, repairs: false },
   hook: null,
   doc_url: "https://example.test",
-  ...overrides,
+  partial: false, features: [], sessions: null, update: null, ...overrides,
 });
 
 const provider = (agentId: string, state: string): AiProvider => ({ id: agentId, label: agentId, agent: agentId, state, headline: "", message: null, installed: true, selectable: state === "ready", retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: true, models_unavailable_reason: null });

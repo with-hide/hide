@@ -22,7 +22,7 @@ const part = (id: KitComponent["id"], state: KitComponent["state"], over: Partia
 // The core's `problems`: each part Reinstall repairs, then what `over` adds.
 const kit = (components: KitComponent[], over: Partial<Kit> = {}): Kit => {
   const problems = [...components.filter((c) => c.repairs).map(({ label, state, why }) => ({ label, state, why })), ...(over.problems ?? [])];
-  return { unavailable: null, busy: false, components, agents: [], shares_account_with: null, ...over, problems, offers_reinstall: problems.length > 0 };
+  return { unavailable: null, busy: false, components, agents: [], shares_account_with: null, codex_daemon: null, codex_daemon_on: null, codex_daemon_off: null, checking: false, check_failed: null, refused: null, profiles: null, store: null, store_new_session: [], ...over, problems, offers_reinstall: problems.length > 0 };
 };
 
 const host: DeviceHost = { consent: "granted", helper_root: "~/.hide/host-helper", cli_dir: "~/.local/bin", contract: 3, bound_identity: "SHA256:abc", granted_at_unix_ms: 1, state: "ready", message: null, platform: "macos aarch64", helper_path: "~/.hide/host-helper/current/hided" };
@@ -107,7 +107,7 @@ it("grows the same line, with Reinstall, for an agent's hook the core says Reins
 });
 
 it("says a pass that stopped before changing anything once, naming the folder and what to change, and its Retry runs the pass again", async () => {
-  const refused = remote("mini", { kit: kit([], { refused: { cause: "unsafe", path: "/srv/shared", variable: null } }) });
+  const refused = remote("mini", { kit: kit([], { refused: { cause: "unsafe", path: "/srv/shared", variable: null, stop: null } }) });
   const view = await mount(state([refused]));
   const line = view.q('[data-kit-refused="mini"]')!;
   expect(line.textContent).toBe("✕Hide stopped before changing anything. Another account can change this, or it is a link: /srv/shared. Make it a folder only you can change, then try again." + "Retry");
@@ -116,7 +116,7 @@ it("says a pass that stopped before changing anything once, naming the folder an
   expect(sent(view.events, "kit_reinstall")).toEqual([{ schema_version: 2, kind: "kit_reinstall", payload: { device_id: "mini" } }]);
   await view.unmount();
 
-  const running = await mount(state([remote("mini", { kit: kit([], { busy: true, refused: { cause: "busy", path: null, variable: null } }) })]));
+  const running = await mount(state([remote("mini", { kit: kit([], { busy: true, refused: { cause: "busy", path: null, variable: null, stop: null } }) })]));
   expect((running.q('[data-kit-retry="mini"]') as HTMLButtonElement).disabled).toBe(true);
   await running.unmount();
 });
@@ -126,7 +126,7 @@ it("says a refusal it cannot name as stopped, with Retry, never an empty line; t
   expect(future.q('[data-kit-refused="mini"]')!.textContent).toBe("✕Hide stopped before changing anything, for a reason this version of Hide can't name. Update Hide, then try again." + "Retry");
   await future.unmount();
 
-  const projects = await mount(state([remote("mini", { kit: kit([], { refused: { cause: "projects", path: null, variable: null } }) })]));
+  const projects = await mount(state([remote("mini", { kit: kit([], { refused: { cause: "projects", path: null, variable: null, stop: null } }) })]));
   expect(projects.q('[data-kit-refused="mini"]')!.textContent).toContain("More projects are registered than it can check.");
   await projects.unmount();
 });

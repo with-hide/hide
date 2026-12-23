@@ -8,7 +8,7 @@
 
 import type { PrBoard, TaskCardScope } from "../agentScope";
 import type { NodeUsage, TaskCost } from "../generated/hided-ws";
-import type { AgentRow, Checkout, LinkSummaries, Device, EditorDocumentSnapshot, EditorTabSnapshot, MemoryRow, PrState, ProjectMemory, PullRequest, SidebarLens, SnapshotRest, ViewDisplaySnapshot, Workspace } from "../snapshot";
+import type { AgentRow, Checkout, LinkSummaries, Device, EditorDocumentSnapshot, EditorSnapshot, EditorTabSnapshot, MemoryRow, PrState, ProjectMemory, PullRequest, SidebarLens, SnapshotRest, ViewDisplaySnapshot, Workspace } from "../snapshot";
 import type { MobileState } from "../mobileSettings";
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
 import { overviewWorld, type OverviewWorld } from "./overviewSceneData";
@@ -272,7 +272,7 @@ export function withoutHideAi(scene: { rest: SnapshotRest; agents: AgentRow[] })
 const NOW_SKEW = 90_000;
 
 const MACHINE = (platform: string): NonNullable<Device["host"]> => ({ consent: "granted", helper_root: "~/.hide/host-helper", cli_dir: "~/.local/bin", contract: 3, bound_identity: "SHA256:example", granted_at_unix_ms: 1, state: "ready", message: null, platform, helper_path: "~/.hide/host-helper/current/hided" });
-const KIT: NonNullable<Device["kit"]> = { unavailable: null, busy: false, components: [{ id: "cli", label: "hide command", state: "installed", why: null, location: "~/.local/bin/hide", repairs: false }], agents: [], offers_reinstall: false, problems: [], shares_account_with: null };
+const KIT: NonNullable<Device["kit"]> = { unavailable: null, busy: false, components: [{ id: "cli", label: "hide command", state: "installed", why: null, location: "~/.local/bin/hide", repairs: false }], agents: [], offers_reinstall: false, problems: [], shares_account_with: null, codex_daemon: null, codex_daemon_on: null, codex_daemon_off: null, checking: false, check_failed: null, refused: null, profiles: null, store: null, store_new_session: [] };
 
 /** The sidebar of the attention shot with two more machines registered beside the core's, and one paired phone. */
 export function landingDevices(nowMs: number, width: number): { rest: SnapshotRest; agents: AgentRow[]; mobile: MobileState } {
@@ -431,7 +431,7 @@ export function landingSpecPdf(): Uint8Array {
  * is the desktop host's to draw, so the scene hands the shell a still of it
  * (`landing-invoices-<theme>.svg`).
  */
-export function landingBrowser(nowMs: number, width: number, step: BrowserStep): { rest: SnapshotRest; agents: AgentRow[]; editor: { tabs: EditorTabSnapshot[]; active_tab_id: string | null }; documents: Record<string, EditorDocumentSnapshot> } {
+export function landingBrowser(nowMs: number, width: number, step: BrowserStep): { rest: SnapshotRest; agents: AgentRow[]; editor: EditorSnapshot; documents: Record<string, EditorDocumentSnapshot> } {
   const scene = landingWorkspace(nowMs, width);
   const navigator = scene.rest.navigator!;
   const project = navigator.workspaces!.find((row) => row.id === "hide")!;
@@ -453,7 +453,7 @@ export function landingBrowser(nowMs: number, width: number, step: BrowserStep):
     },
     terminal: { headers: { [BROWSER_PANE]: { working: step < 3, notice: null, band: null } } },
   };
-  return { rest, agents: scene.agents, editor: { tabs: [file], active_tab_id: null }, documents: { [file.id]: document } };
+  return { rest, agents: scene.agents, editor: { tabs: [file], active_tab_id: null, document: null, archive_detail: null, opening: [] }, documents: { [file.id]: document } };
 }
 
 const MINUTE = 60_000;
