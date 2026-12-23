@@ -3969,6 +3969,7 @@ mod tests {
             seen: 0,
             run_read: 0,
             run: None,
+            turn: None,
             verdict: None,
             relayed: None,
             beside: None,

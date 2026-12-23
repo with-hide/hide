@@ -2121,7 +2121,7 @@ pub(super) mod tests {
         /// The core stops and starts again over the same files: the desk as
         /// its store wrote it, no body in memory, and the ledger as its file
         /// reads back.
-        fn restart(self, root: &std::path::Path) -> Self {
+        pub(in crate::runtime::desk) fn restart(self, root: &std::path::Path) -> Self {
             let Self {
                 runtime,
                 received,
