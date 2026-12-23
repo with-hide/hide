@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DeskItem, DeskThreadPage } from "../src/snapshot";
 import { deskCall, look } from "./bot-calls";
-import { nextTurn, prepareBotSeat, type SeatTurn } from "./bot-seat";
+import { die, nextTurn, prepareBotSeat, type SeatTurn } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
 import type { Stack } from "./hide-bot-stack";
 import { startHided } from "./hided-fixture";
@@ -206,6 +206,29 @@ test("the bot's own questions all stand, the newer answered first leaves the old
     await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("영상은 언제 올릴까요?");
     await page.locator(`${CHECKS} [data-desk-check-act="choice-0"]`).click();
     await expect(page.locator(CHECKS)).toHaveCount(0);
+  } finally {
+    held.daemon.stop();
+    held.engine.stop();
+  }
+});
+
+test("a thread whose process dies holds the message behind it, and one press sends the cut one and then that, each once", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const held = await start(page, "bot-checks-dies");
+  try {
+    const broken = await thread(held, "검사 돌려 줘", { dies: true });
+    const row = async () => (await read(held, broken)).row.state;
+    await expect.poll(row).toBe("thinking");
+    await deskCall(held, { send: { thread: broken, text: "끝나면 알려 줘", mentions: [] } });
+    die(held.seat);
+    await expect(checkOf(page, broken)).toHaveCount(1);
+    await expect.poll(row).toBe("stopped");
+    expect((await read(held, broken)).queued.map((one) => one.text), "it waits for the press").toEqual(["끝나면 알려 줘"]);
+    await page.locator(`${CHECKS} [data-desk-check-act="retry"]`).click();
+    await expect(page.locator(CHECKS)).toHaveCount(0);
+    await expect.poll(async () => (await read(held, broken)).items.filter((item) => item.kind === "reply" && item.state === "done").length).toBe(2);
+    expect(await said(held, broken)).toEqual(["검사 돌려 줘", "끝나면 알려 줘"]);
   } finally {
     held.daemon.stop();
     held.engine.stop();
