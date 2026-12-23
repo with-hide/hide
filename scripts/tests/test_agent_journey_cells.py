@@ -532,7 +532,8 @@ class BusyAndMenuLetters(unittest.TestCase):
         read = self.read(*(("assistant", held + "\n" + letter),) if texts is None else texts)
         read["events"][-1]["at"] = 20  # Merged sessions retain the first response time.
         args = dict(declared=["bell", "turn_end"], input_rungs=["typed"], rungs=[],
-                    sent_at=10, observed_at=40, responses=[
+                    sent_at=10, observed_at=40, activities=[("working", 5), ("stopped", 20), ("stopped", 35)],
+                    responses=[
                         {"generation": True, "schema": False, "answered": held, "at": 20},
                         {"generation": True, "schema": False, "answered": letter, "at": 30}])
         if route == "bell":
@@ -572,6 +573,16 @@ class BusyAndMenuLetters(unittest.TestCase):
             with self.subTest(changed=changed):
                 # A good provider trace cannot override broken Stop evidence.
                 self.assertEqual(self.busy(stops=changed)[0], cells.FAIL)
+
+    def test_a_letter_sent_after_the_held_turn_ended_measured_no_working_agent(self):
+        # Claude Code in every real-login run of 2026-12-14 to 16: its turn
+        # ended before the letter existed, and the bell of an agent at rest passed.
+        texts = (("assistant", "JOURNEY-00000001"), ("user", "bell"), ("assistant", "JOURNEY-00000002"))
+        for ended, status in ((9, cells.FAIL), (10, cells.PASS)):
+            rows = [("stopped", 1), ("working", 5), ("stopped", ended), ("working", 25), ("stopped", 35)]
+            with self.subTest(ended=ended):
+                verdict = self.busy(route="bell", texts=texts, responses=None, activities=rows)
+                self.assertEqual(verdict[0], status, verdict)
 
     def test_bell_still_needs_its_declared_rung_and_one_confirmed_delivery(self):
         texts = (("assistant", "JOURNEY-00000001"), ("user", "bell"), ("assistant", "JOURNEY-00000002"))
