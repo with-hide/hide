@@ -402,11 +402,7 @@ impl Panes {
         hide_platform::fs::private::create_dir_all(&records)
             .map_err(|error| format!("{} could not be made: {error}", records.display()))?;
         let owner = owner_of(state_dir)?;
-        let boot = match hide_platform::process::boot_id() {
-            Ok(boot) => Some(boot),
-            Err(error) if error.kind() == std::io::ErrorKind::Unsupported => None,
-            Err(error) => return Err(format!("this boot could not be named: {error}")),
-        };
+        let boot = this_boot()?;
         let panes = Self {
             home: home.to_owned(),
             state_dir: state_dir.to_owned(),
@@ -2573,6 +2569,16 @@ fn first_line(reader: impl std::io::Read + Send + 'static, limit: Duration) -> R
         Err(mpsc::RecvTimeoutError::Disconnected) => Report::Unreadable(std::io::Error::other(
             "the thread reading the report ended without an answer",
         )),
+    }
+}
+
+/// This boot of the machine, as a record names the one it was made in;
+/// `None` where the system names none.
+fn this_boot() -> Result<Option<String>, String> {
+    match hide_platform::process::boot_id() {
+        Ok(boot) => Ok(Some(boot)),
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => Ok(None),
+        Err(error) => Err(format!("this boot could not be named: {error}")),
     }
 }
 

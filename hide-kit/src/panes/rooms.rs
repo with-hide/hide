@@ -32,7 +32,7 @@ use serde_json::json;
 use super::{
     ANSWER_FOR_ITSELF, Asked, CLOSE_LIMIT, HOLDER_CAP, LEFTOVER_LIMIT, LOCK_RELEASE, Report,
     START_LIMIT, Sink, asked_to_end, dropped_connection, emit, end_holder_tree, first_line,
-    identity_said, millis, owner_of, start_reporting, wait_gone,
+    identity_said, millis, owner_of, start_reporting, this_boot, wait_gone,
 };
 use crate::{holders, layout};
 
@@ -247,14 +247,21 @@ impl Rooms {
         for room in self.recorded()? {
             let read = || room::read_record(&layout::bot_room_record(&self.state_dir, &room));
             let mut record = read();
-            if matches!(record, Ok(None)) {
-                continue;
+            match &record {
+                Ok(None) => continue,
+                // A room writes itself in once it listens, so only a record
+                // that already named it says that one not listening is over.
+                Ok(Some(record)) if record.holder.is_none() => {
+                    let age = now_unix_ms().saturating_sub(record.started_at_unix_ms);
+                    if Duration::from_millis(age) < START_LIMIT {
+                        continue;
+                    }
+                }
+                _ => {}
             }
-            // Asked after the record was read, which a start writes once its
-            // room listens, and read again once the room is found gone, which
-            // it is only after it wrote why it ended.
             let lives = self.lives(&room);
             if !lives {
+                // For why it ended, which it wrote before it was seen gone.
                 record = read();
             }
             let record = match record {
@@ -272,10 +279,6 @@ impl Rooms {
                     continue;
                 }
             };
-            let age = now_unix_ms().saturating_sub(record.started_at_unix_ms);
-            if record.holder.is_none() && Duration::from_millis(age) < START_LIMIT {
-                continue;
-            }
             if !lives {
                 self.settle_over(&record);
             }
@@ -501,11 +504,10 @@ impl Rooms {
 /// folder's identity and this boot, where the system names one.
 fn owner_here(state_dir: &Path) -> Result<String, String> {
     let folder = owner_of(state_dir)?;
-    match hide_platform::process::boot_id() {
-        Ok(boot) => Ok(format!("{folder}@{boot}")),
-        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => Ok(folder),
-        Err(error) => Err(format!("this boot could not be named: {error}")),
-    }
+    Ok(match this_boot()? {
+        Some(boot) => format!("{folder}@{boot}"),
+        None => folder,
+    })
 }
 
 /// A room's id: 16 hex digits no other room has, so a file name on every
