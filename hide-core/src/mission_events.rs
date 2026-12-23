@@ -332,6 +332,16 @@ struct Work {
     added: Vec<Arc<MissionEvent>>,
 }
 
+impl Work {
+    /// Adds what came after it for the same mission.
+    fn join(&mut self, newer: Work) {
+        self.removed |= newer.removed;
+        self.rewrite |= newer.rewrite;
+        self.released |= newer.released;
+        self.added.extend(newer.added);
+    }
+}
+
 /// The logs read at start, which the thread's own copies begin from, the
 /// work by mission, and the newest book to write after them.
 #[derive(Default)]
@@ -715,6 +725,9 @@ fn note_stills(
 /// every act before it.
 #[derive(Default)]
 struct Writer {
+    /// Taken up and not yet written: what a panic at one mission left of
+    /// the others.
+    work: BTreeMap<String, Work>,
     files: Option<crate::mission_store::MissionFiles>,
     logs: HashMap<String, EventLog>,
     failing: std::collections::BTreeSet<String>,
@@ -729,6 +742,7 @@ struct Writer {
 fn run(shared: &(Mutex<Pending>, Condvar), dir: &Path, writer: &mut Writer) {
     let (lock, wake) = shared;
     let Writer {
+        work,
         files,
         logs,
         failing,
@@ -740,9 +754,10 @@ fn run(shared: &(Mutex<Pending>, Condvar), dir: &Path, writer: &mut Writer) {
         shelving,
     } = writer;
     loop {
-        let (mut work, barrier, stop) = {
+        let (barrier, stop) = {
             let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            while pending.work.is_empty()
+            while work.is_empty()
+                && pending.work.is_empty()
                 && pending.book.is_none()
                 && pending.barrier.is_none()
                 && !pending.stop
@@ -771,17 +786,16 @@ fn run(shared: &(Mutex<Pending>, Condvar), dir: &Path, writer: &mut Writer) {
             }
             shelving.extend(pending.leaving.iter().map(|mission| mission.id.clone()));
             leaving.append(&mut pending.leaving);
-            (
-                std::mem::take(&mut pending.work),
-                pending.barrier.take(),
-                pending.stop,
-            )
+            for (mission, newer) in std::mem::take(&mut pending.work) {
+                work.entry(mission).or_default().join(newer);
+            }
+            (pending.barrier.take(), pending.stop)
         };
         // A log whose write failed is written again with this pass.
         for mission in failing.iter() {
             work.entry(mission.clone()).or_default();
         }
-        for (mission, work) in work {
+        while let Some((mission, work)) = work.pop_first() {
             let path = file(dir, &mission);
             let mut result = Ok(());
             if work.removed {
@@ -909,6 +923,48 @@ mod tests {
 
     fn event(at: u64) -> MissionEvent {
         MissionEvent::new(at, EventKind::Node).node("a")
+    }
+
+    /// A panic at one mission leaves the others it had taken up in the
+    /// writer's hands, with every history as it was.
+    #[test]
+    fn a_run_after_a_panic_writes_what_the_last_one_had_taken_up() {
+        let root = tempfile::tempdir().unwrap();
+        let mut log = EventLog::default();
+        log.push(event(1));
+        let mut writer = Writer {
+            logs: HashMap::from([("m1".to_owned(), log)]),
+            work: BTreeMap::from([(
+                "m1".to_owned(),
+                Work {
+                    added: vec![Arc::new(event(2))],
+                    ..Work::default()
+                },
+            )]),
+            ..Writer::default()
+        };
+        let mut pending = Pending {
+            stop: true,
+            ..Pending::default()
+        };
+        pending.work.insert(
+            "m1".to_owned(),
+            Work {
+                added: vec![Arc::new(event(3))],
+                ..Work::default()
+            },
+        );
+        run(
+            &(Mutex::new(pending), Condvar::new()),
+            root.path(),
+            &mut writer,
+        );
+        let mut whole = EventLog::default();
+        for at in 1..=3 {
+            whole.push(event(at));
+        }
+        let written = std::fs::read(file(root.path(), "m1")).unwrap();
+        assert_eq!(written, encode(&whole).unwrap());
     }
 
     /// The two books own different histories, even when a downgraded

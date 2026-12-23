@@ -826,10 +826,12 @@ fn route_refusal(error: &crate::node_access::LinkError) -> &str {
                 .message
                 .strip_prefix("session_checkpoint_invalid:")
                 .unwrap_or(&refused.message);
-            let coded = !code.is_empty()
+            // Every code a reader refuses with is words joined by `_`, some
+            // with a limit after `:`; a file's or a person's name is not.
+            let coded = code.contains('_')
                 && code
                     .bytes()
-                    .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b':' | b'.'));
+                    .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b':'));
             if coded { code } else { refused.code.as_str() }
         }
     }
@@ -1528,6 +1530,7 @@ mod tests {
                 refused(ErrorCode::Io, "session_open: a file: Permission denied"),
                 "io",
             ),
+            (refused(ErrorCode::NotFound, "notes.md"), "not_found"),
             (
                 refused(ErrorCode::Busy, "anything"),
                 "session_route_in_motion",

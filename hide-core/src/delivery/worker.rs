@@ -1433,7 +1433,7 @@ fn run(
     } else {
         LedgerStore::open(path).map(|(store, ledger, _)| (store, Arc::new(ledger)))
     };
-    if let Err(code) = &store {
+    if let (Err(code), false) = (&store, again) {
         crate::diagnostic!(
             json!({"component":"delivery","kind":"ledger.store_unavailable",
             "code":code})

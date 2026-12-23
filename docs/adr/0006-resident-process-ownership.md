@@ -56,10 +56,10 @@ It never ends itself to be started again, because most daemons have nobody who w
 The one way a daemon asks for its own restart, `holder_restart`, is admitted once in ten minutes, and a restart ends every running Hide Bot turn, screen and device connection, which one failed Git read is not worth.
 So nothing restarts in a loop after a panic, and the panes, which their holders run, are not touched.
 
-- Every panic of the process is one `core.panicked` record in the diagnostic log with the thread's name, the place (`file:line`) and how often that place has panicked, at its 1st, 2nd, 4th, 8th... panic, so a repeating one cannot push the rest of the log out.
+- Every panic of the process is one `core.panicked` record in the diagnostic log with the thread's name, the place (`file:line`) and how often that thread has panicked there, at its 1st, 2nd, 4th, 8th... time, so a repeating one cannot push the rest of the log out.
   The panic's message can hold a person's words, so it stays on stderr alone, as before.
 - A lock that a panic poisoned is taken all the same (`recover::lock`), which also clears the poison, so a place that still reads it as a failure works again within the next pass of any worker.
-  `scripts/check-poisoned-locks.py` counts those places per file against a baseline that only goes down.
+  `scripts/check-poisoned-locks.py` counts those places in every crate the daemon runs, per file, against a baseline that only goes down; a crate below `hide-core` takes the lock with `PoisonError::into_inner`, since it cannot call `recover`.
 - A worker that lives as long as the core runs again after its own panic (`recover::Resident`): after 1 s, then twice as long each time up to 60 s, and after 1 s again once a run lasted a minute.
   What the next run cannot read again is kept outside the run: the doorbell's rings, the fetches under way, the facts handed to the links worker, the missions' histories.
   Joining it, which its owner does at the core's stop, ends a rest at once and gives the work one last run, so a save that waited is still written.
@@ -73,4 +73,4 @@ What this leaves, accepted:
 - An event that panics halfway leaves the runtime half changed, and nothing checks it as a whole before it is saved.
   The letter ledger is safe: each change is made on a copy, checked and written before it is published.
   The UI state, the missions and the Hide Bot stores are written from the runtime as it is, so the half of the event that ran is saved by their next save; their readers refuse or set aside only what does not decode.
-- Work started once for one answer (a memory read, a thread's activity look) that panics leaves its "under way" mark, so that one read is not asked again until the core starts again.
+- Work started once for one answer that panics is recorded but not settled, so its "under way" mark stays until the core starts again: a memory read or a thread's activity look, and also work that carries the person's own, such as a waiting input line being typed, a file save or a mission's report letter.

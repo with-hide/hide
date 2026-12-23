@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::panic::{self, AssertUnwindSafe, PanicHookInfo, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -108,28 +108,33 @@ pub fn caught<T>(work: impl FnOnce() -> T) -> Result<T, Box<dyn Any + Send>> {
 }
 
 /// Records every panic of this process in its diagnostic log, caught or not,
-/// before the hook installed earlier runs.
+/// before the hook installed earlier runs. Asked again, it changes nothing.
 pub(crate) fn record_panics() {
-    let earlier = panic::take_hook();
-    panic::set_hook(Box::new(move |info| {
-        record(info);
-        earlier(info);
-    }));
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let earlier = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            record(info);
+            earlier(info);
+        }));
+    });
 }
 
 /// One record names the thread and the place, never the panic's message,
-/// which can hold a person's words. A place that panics again and again is
-/// recorded at its 1st, 2nd, 4th, 8th... panic, so it cannot push the rest
-/// of the log out.
+/// which can hold a person's words. A thread that panics at the same place
+/// again and again is recorded at its 1st, 2nd, 4th, 8th... panic there, so
+/// it cannot push the rest of the log out.
 fn record(info: &PanicHookInfo<'_>) {
-    static SEEN: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+    static SEEN: Mutex<BTreeMap<(String, String), u64>> = Mutex::new(BTreeMap::new());
+    let current = thread::current();
+    let name = current.name().unwrap_or_default();
     let at = info
         .location()
         .map(|place| format!("{}:{}", place.file(), place.line()))
         .unwrap_or_default();
     let times = {
         let mut seen = lock(&SEEN);
-        let times = seen.entry(at.clone()).or_default();
+        let times = seen.entry((name.to_owned(), at.clone())).or_default();
         *times += 1;
         *times
     };
@@ -137,7 +142,7 @@ fn record(info: &PanicHookInfo<'_>) {
         crate::diagnostic!(serde_json::json!({
             "component": "core",
             "kind": "core.panicked",
-            "thread": thread::current().name(),
+            "thread": name,
             "at": at,
             "times": times,
         }));
@@ -157,7 +162,7 @@ pub(crate) mod tests {
     pub(crate) fn panic_under(runtime: &Mutex<Runtime>) {
         let unwound = caught(|| {
             let _held = lock(runtime);
-            panic!("the words a person wrote");
+            panic!("planted");
         });
         assert!(unwound.is_err());
     }
@@ -177,7 +182,12 @@ pub(crate) mod tests {
         record_panics();
         let runtime = Arc::new(Mutex::new(crate::runtime::tests::runtime()));
         let (core, _) = crate::Core::for_runtime_fixture(Arc::clone(&runtime));
-        let ((), records) = capture(|| panic_under(&runtime));
+        let (_, records) = capture(|| {
+            caught(|| {
+                let _held = lock(&runtime);
+                panic!("the words a person wrote");
+            })
+        });
         assert!(runtime.is_poisoned());
         assert_eq!(records.len(), 1, "{records:?}");
         assert_eq!(records[0]["kind"], "core.panicked");
