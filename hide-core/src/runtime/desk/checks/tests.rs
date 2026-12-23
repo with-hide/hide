@@ -222,7 +222,12 @@ impl Desk {
             own: true,
         });
         self.runtime.snapshot.navigator.agents = vec![row];
+        // A resting thread's words leave memory once they are saved, and the
+        // read that brings them back to wake it runs on a core's own thread
+        // (`Runtime::desk_load_owed_bodies`), which none is here.
+        let loaded = self.runtime.load_for_call(Some(thread));
         self.runtime.desk_note_session_asks();
+        self.runtime.desk_thread_end_call(loaded);
         format!("desk:{thread}:{at}")
     }
 
