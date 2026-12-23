@@ -7,6 +7,7 @@ use crate::delivery::{
     worker::{Authority, Client, Effect},
 };
 use crate::engine::{Engine, EngineError, Wait};
+use crate::recover::{lock, try_lock};
 use crate::runtime::delivery::CoordinationContext;
 use crate::session_sync::ProjectedAgent;
 use hide_node_link::protocol::StartForm;
@@ -61,14 +62,13 @@ pub(super) struct StartLine {
 
 impl StartLine {
     pub(super) fn take() -> Result<Self, String> {
-        SPAWN
-            .try_lock()
+        try_lock(&SPAWN)
             .map(|line| Self {
                 _line: line,
                 core: None,
                 machine: None,
             })
-            .map_err(|_| SPAWN_BUSY.to_owned())
+            .ok_or_else(|| SPAWN_BUSY.to_owned())
     }
 
     /// Names the run's start `spawn`, whose agent runs on `machine`.
@@ -139,10 +139,9 @@ const FIRST_TURN: &str = "first_turn";
 const UNREAD: &str = "unread";
 
 /// Waits until no start holds this machine's start line, each holding it
-/// for the seconds a start takes. False for a line a panicked start
-/// poisoned, which refuses every start, so a caller does not wait on it.
-pub(crate) fn wait_for_spawn_line() -> bool {
-    SPAWN.lock().is_ok()
+/// for the seconds a start takes.
+pub(crate) fn wait_for_spawn_line() {
+    drop(lock(&SPAWN));
 }
 
 /// The refusal for a spawn whose machine already runs the most pane holders
@@ -3451,6 +3450,24 @@ fn overridden_later(kind: &str, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// A start that panics lets the start line go: the next start takes it,
+    /// and whoever waits for the line is answered.
+    #[test]
+    fn a_start_after_one_that_panicked_takes_the_line() {
+        let _turn = crate::recover::lock(&super::SPAWN_TURN);
+        let ended = std::thread::spawn(|| {
+            let _line = super::hold_start_line("spawn-1");
+            panic!("a start panics");
+        })
+        .join();
+        assert!(ended.is_err());
+        assert_eq!(super::running(), None);
+        let line = super::StartLine::take();
+        assert!(line.is_ok(), "the line is free again");
+        drop(line);
+        super::wait_for_spawn_line();
+    }
+
     /// A node's worker on a device starts only in a folder whose repository
     /// Hide read there with the id of its node's repository; one with
     /// another id or whose read failed is refused, and one not read yet is
