@@ -109,7 +109,7 @@ async fn a_bot_at_work_keeps_an_idle_daemon_until_it_rests() {
     let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
     let home = root.join("home");
     let state = root.join("state");
-    // Only an app's own daemon has the kit that switches an agent on.
+    // Only an app's own daemon has the kit that says an agent is on.
     let app = build_package(&root.join("app"));
     std::fs::create_dir_all(&home).unwrap();
     let agent = install(&home);
@@ -131,17 +131,6 @@ async fn a_bot_at_work_keeps_an_idle_daemon_until_it_rests() {
         serde_json::from_slice(&std::fs::read(state.join("hided.json")).unwrap()).unwrap();
 
     let mut window = Window::at(port, kept["token"].as_str().unwrap(), Some("web")).await;
-    window
-        .until("the kit's first-run choice", |frame| {
-            object(frame, &|one| one["agent_onboarding"] == "pending").map(|_| ())
-        })
-        .await;
-    window
-        .send(
-            "agent_onboarding_apply",
-            json!({"agents": [AGENT], "finish": true}),
-        )
-        .await;
     window
         .until("the bot's agent ready", |frame| {
             object(frame, &|one| one["id"] == AGENT && one["state"] == "ready").map(|_| ())
