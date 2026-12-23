@@ -10,11 +10,12 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { setAgentCopies } from "../agentAdapters";
 import type { PressedAnswer } from "../missionAnswer";
-import type { DeskAgentId, InputQueue, ThreadLeftover } from "../snapshot";
+import type { DeskAgentId, InputQueue, SessionThreadFindSection, ThreadLeftover } from "../snapshot";
+import type { LiveTurnFacts } from "../desk";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
-import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { GROUP_ORDER, askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import { GROUP_ORDER, askOf, askThread, inputFailure, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
 import { resultContent, sameContent, type LookContent } from "./lookContent";
 import { listOrder } from "./lookPages";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -22,6 +23,7 @@ import { NO_CHOICE, type StartChoice } from "./start";
 import { listScopeOf, ownRowsOf, type KindRows } from "./gather";
 import type { KeptFrame, KeptFrameType } from "./keptList";
 import { overReadings } from "./usageModel";
+import { reread, searched, type SessionFind } from "./sessionFind";
 import type { Away } from "./link";
 
 export type Screen =
@@ -204,6 +206,8 @@ export type Detail = {
   queue: InputQueue | null;
   /** The words the pane's terminal input holds, which the strip over the reply shows; null while it holds none or the computer sends none. */
   leftover: ThreadLeftover | null;
+  /** The find in its conversation, from its first search until its bar closes. */
+  find?: SessionFind | null;
   /**
    * A session that may leave a bounded list frame (a mission a Hide Bot thread started, mission-147), with its name, "" for
    * none. Kept from its first open, even while listed, and in back history: only the computer can say it is gone (`rows`
@@ -233,7 +237,7 @@ export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" 
 export const MAX_WAITING_KEYS = 8;
 
 /** What waits behind the input on its way, emptied: pressed for one pane on one connection, it goes to no other. */
-export const NOTHING_WAITS: { waitingKeys: readonly QuickKey[]; stopWaits: boolean } = { waitingKeys: [], stopWaits: false };
+export const NOTHING_WAITS: { waitingKeys: readonly string[]; stopWaits: boolean } = { waitingKeys: [], stopWaits: false };
 
 /**
  * A choice picked on an agent's ask (`askIdentity`): sending, sent, or refused with why. `inTerminal` says nothing more is sent
@@ -382,6 +386,10 @@ type PhoneState = {
   sessionAskFolds: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
   terminalKeys: boolean;
+  /** The computer takes a key with Ctrl, Alt or Shift, so the rows' keys are this phone's to choose. */
+  terminalChords: boolean;
+  /** The computer finds words in a whole conversation, so a conversation's head has a way to its find. */
+  finds: boolean;
   /** Whether the open computer sends the changed lines of a change list's files (`look_code` in its hello on this page); false until it says so, so a list from one before it is its names and counts alone. */
   looksCode: boolean;
   /** The agents' usage on the open computer, from its last `usage` frame; null until one came and from a computer that sends none. */
@@ -439,6 +447,10 @@ type PhoneState = {
    * none, so the 에이전트 tab's bot section stands only where a frame listed a bot. Kept across a lost connection, dimmed under the line once it is out of reach.
    */
   bots: PhoneBotsState | null;
+  /** The find open over a Hide Bot conversation or thread, its hits newest first; `press` moves with each step. */
+  botFind: { thread: number; section: SessionThreadFindSection; hits: readonly number[]; press: number } | null;
+  /** What each running turn does now, by thread, in the shape a working line reads (`threadTurnLine`); empty on a computer that sends none. */
+  botTurns: Readonly<Record<string, LiveTurnFacts>>;
   /** The screens a page opened from another tab returns to, newest last (`PhonePlace`); the bottom bar empties it. */
   backTrail: PhonePlace[];
   /** The bot open on the 에이전트 tab, and the one page open over its conversation: a thread, a new thread from a message (its item), or the bot's threads. */
@@ -489,7 +501,7 @@ type PhoneState = {
   pendingOpen: AgentKey | null;
   pendingInput: PendingInput | null;
   /** The keys tapped in the open detail's terminal behind the one on its way, in order: each is sent once the one before it was taken (`sendKey`). */
-  waitingKeys: readonly QuickKey[];
+  waitingKeys: readonly string[];
   /** ■ was pressed while something was on its way: it goes as soon as that is answered, and no key waits beside it (`sendInterrupt`). */
   stopWaits: boolean;
   inputError: Notice | null;
@@ -551,6 +563,8 @@ const initial: PhoneState = {
   sessionAskFolds: false,
   queues: false,
   terminalKeys: false,
+  terminalChords: false,
+  finds: false,
   looksCode: false,
   usage: null,
   files: [],
@@ -576,6 +590,8 @@ const initial: PhoneState = {
   sentLook: null,
   automationOpen: null,
   bots: null,
+  botTurns: {},
+  botFind: null,
   botOpen: null,
   threadOpen: null,
   startOpen: null,
@@ -684,8 +700,13 @@ export function applyFrame(frame: ServerFrame): void {
         sessionAskFolds: frame.session_ask_fold === true,
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
+        terminalChords: frame.terminal_chords === true,
+        finds: frame.find === true,
         looksCode: frame.look_code === true,
         unheard: heldFrames(state),
+        botTurns: {},
+        // A search ended with the connection that asked it: the next press searches the term again.
+        ...(state.detail?.find ? { detail: { ...state.detail, find: null } } : {}),
         // Usage and `look_code` came in one release: a computer put back to an older one sends neither, so its last usage goes.
         ...(frame.look_code === true ? {} : { usage: null }),
       });
@@ -735,6 +756,14 @@ export function applyFrame(frame: ServerFrame): void {
       });
       return;
     }
+    case "input_lost": {
+      // The keys behind the lost one were tapped over a screen it never reached.
+      if (state.detail && sameKey(state.detail.key, frame)) patch({ inputError: inputFailure(frame.kind), waitingKeys: [] });
+      return;
+    }
+    case "bot_turns":
+      patch({ botTurns: Object.fromEntries(Object.entries(frame.threads).map(([thread, turn]) => [thread, { text: turn.writing ? "…" : "", step: turn.step, loading: turn.loading, started_at_ms: turn.since_unix_ms }])) });
+      return;
     case "bots": {
       const bots: PhoneBotsState = { bots: frame.bots, agents: frame.agents && frame.added_agents ? [...frame.agents, ...frame.added_agents] : frame.agents, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable, device_bots: frame.device_bots };
       // A bot that left the list (deleted, or Hide Bot turned off) takes its room and its thread's page with it.
@@ -803,7 +832,15 @@ export function applyFrame(frame: ServerFrame): void {
       const current = detail.conversation === "none" ? null : detail.conversation;
       const conversation = frame.state === "ok" ? mergeConversation(current, frame) : "none";
       const running = frame.state !== "ok" ? null : frame.running === undefined ? detail.running : frame.running;
-      patch({ detail: { ...detail, conversation, running } });
+      const find = detail.find && conversation !== "none" && (frame.mode === "reset" || !frame.mode) ? reread(detail.find, conversation, frame.found) : detail.find;
+      patch({ detail: { ...detail, conversation, running, find } });
+      return;
+    }
+    case "found": {
+      const detail = state.detail;
+      if (!detail?.find || !sameKey(detail.key, frame) || !detail.conversation || detail.conversation === "none") return;
+      // The record was replaced under the search: the next press searches it again.
+      if (frame.unavailable === "record_changed" || frame.term === detail.find.section.term) patch({ detail: { ...detail, find: searched(detail.find, detail.conversation, frame) } });
       return;
     }
     case "ask": {
@@ -861,7 +898,7 @@ const NONE_SENT = {
   missions: { missions: null, missionsFailed: false, missionsOmitted: 0 },
   prs: { prs: null },
   automations: { automations: null, automationsZone: undefined },
-  bots: { bots: null },
+  bots: { bots: null, botTurns: {} },
   notices: { notices: null },
 } satisfies Record<ListFrameType, Partial<PhoneState>>;
 

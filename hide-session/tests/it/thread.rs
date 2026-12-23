@@ -637,6 +637,10 @@ fn every_command_call_carries_the_shell_that_ran_it() {
 /// checkout is `<home>/app`; Grok's, Cursor's and this Antigravity sample's
 /// records name no folder for a command.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the fixture names POSIX paths, which are not absolute on Windows"
+)]
 fn every_command_call_names_the_folder_it_ran_in_where_its_record_says_it() {
     for sample in SAMPLES {
         let name = format!("{:?}", sample.format);

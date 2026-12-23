@@ -39,7 +39,6 @@ import {
   type PhoneMessage,
   type PhoneMission,
   type Notice,
-  type QuickKey,
   type ServerFrame,
 } from "./protocol";
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
@@ -56,6 +55,7 @@ import type { LookContent } from "./lookContent";
 import { Acks, ASKS_ACKS } from "./acks";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost, transferEnded } from "./stills";
+import { searching, stepped } from "./sessionFind";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
@@ -460,6 +460,8 @@ function connect(): void {
       return;
     }
     applyFrame(frame);
+    // The hits are counted: the newest one is shown, where the phone holds it or as the computer brings it.
+    if (frame.type === "found") stepFind(1);
     if (frame.type === "looks") forgetUnlisted(frame);
     if (frame.type === "look_result" || frame.type === "look_changes") {
       settleLook();
@@ -990,6 +992,40 @@ export function loadOlder(): void {
   send({ type: "older", before });
 }
 
+/**
+ * The find bar's search or step (docs/ui-behavior/phone-app.md): a term not searched yet, or one that found nothing, is searched over
+ * the whole record by the computer; else the next older hit (`1`) or newer (`-1`) is shown.
+ */
+export function findInConversation(term: string, by: -1 | 1): void {
+  const detail = usePhone.getState().detail;
+  if (!detail || !detail.conversation || detail.conversation === "none") return;
+  const { find } = detail;
+  if (find?.section.term === term && find.section.searching) return;
+  if (find?.section.term === term && find.section.total > 0) return stepFind(by);
+  if (send({ type: "find", term })) patch({ detail: { ...detail, find: searching(term, find?.press ?? 0) } });
+}
+
+function stepFind(by: -1 | 1): void {
+  const detail = usePhone.getState().detail;
+  if (!detail?.find || detail.find.section.searching || !detail.conversation || detail.conversation === "none") return;
+  const { find, ask } = stepped(detail.find, detail.conversation, by);
+  if (ask === null) patch({ detail: { ...detail, find } });
+  else send({ type: "find", show: ask });
+}
+
+/** The find bar closed: nothing is lit, and the conversation stays where the last hit took it (`readLatest`). */
+export function endFind(): void {
+  const detail = usePhone.getState().detail;
+  if (!detail?.find) return;
+  send({ type: "find", term: "" });
+  patch({ detail: { ...detail, find: null } });
+}
+
+/** `최신으로`: the conversation's newest page again, after a hit took it elsewhere. */
+export function readLatest(): void {
+  send({ type: "find", latest: true });
+}
+
 let requestCounter = 0;
 /**
  * The last reply sent: the same words with the same files are the same reply, sent again under the same request id (B27); the files
@@ -1214,6 +1250,8 @@ export function sendReply(text: string): boolean {
     return false;
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is still the same reply's.
+  // What is said goes at the session's end, so the conversation goes back there from where a find took it.
+  if (detail.conversation && detail.conversation !== "none" && detail.conversation.apart) readLatest();
   const intent = `${text}\u0000${attached.ids.join(",")}`;
   const requestId = lastReply?.intent === intent ? lastReply.requestId : newRequestId();
   lastReply = { intent, files: attached.ids, requestId };
@@ -1231,20 +1269,19 @@ export function foldSessionAsk(key: AgentKey, id: string, status: "open" | "dism
  * A key tapped over the terminal. Keys tapped faster than the computer answers wait in order, at most `MAX_WAITING_KEYS`, and each
  * is sent once the one before it was taken, so `↓ ↓ Enter` picks the row two down however slow the link. Whatever waits is
  * forgotten when one is refused, the connection or the computer changes, or the detail closes or opens another pane, since a key
- * is pressed for the screen it was tapped over.
+ * is pressed for the screen it was tapped over. False when it was not taken: something else is on its way, or as many wait as may.
  */
-export function sendKey(key: QuickKey): void {
+export function sendKey(key: string): boolean {
   const { detail, pendingInput, waitingKeys, stopWaits } = usePhone.getState();
-  if (!detail || stopWaits) return;
-  if (pendingInput) {
-    if (pendingInput.kind === "key" && waitingKeys.length < MAX_WAITING_KEYS) patch({ waitingKeys: [...waitingKeys, key] });
-    return;
-  }
-  pressKey(detail.key, key, []);
+  if (!detail || stopWaits) return false;
+  if (!pendingInput) pressKey(detail.key, key, []);
+  else if (pendingInput.kind === "key" && waitingKeys.length < MAX_WAITING_KEYS) patch({ waitingKeys: [...waitingKeys, key] });
+  else return false;
+  return true;
 }
 
 /** Sends one key to the open detail's pane and leaves `waiting` behind it, in one change, so nothing else is sent between two of them. */
-function pressKey(pane: AgentKey, key: QuickKey, waiting: readonly QuickKey[]): void {
+function pressKey(pane: AgentKey, key: string, waiting: readonly string[]): void {
   const requestId = newRequestId();
   const sent = send({ type: "input", request_id: requestId, device_id: pane.device_id, pane_id: pane.pane_id, key });
   patch(sent ? { pendingInput: { requestId, kind: "key" }, waitingKeys: waiting, inputError: null } : { pendingInput: null, waitingKeys: [], inputError: inputFailure("offline") });
@@ -1319,7 +1356,7 @@ export function sendChoice(choice: string): void {
   const sent = send(choiceMessage(detail.key, ask, choice, requestId));
   patch(
     sent
-      ? { pendingInput: { requestId, kind: "choice" }, answering: { ...state.answering, [requestId]: identity }, answers: sending }
+      ? { pendingInput: { requestId, kind: "choice" }, inputError: null, answering: { ...state.answering, [requestId]: identity }, answers: sending }
       : { answers: withAnswer(state.answers, identity, { choice, state: "failed", notice: inputFailure("offline"), inTerminal: false }) ?? state.answers },
   );
 }
@@ -1395,8 +1432,9 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   // Words left in the terminal's input, which the strip over the reply says itself: no line repeats it once the
   // strip stands, and until it does (the detail's next read, a moment later) the line says why the reply stayed.
   const strip = reason === "terminal_empty" || (reason === "terminal_holds" && usePhone.getState().detail?.leftover != null);
-  // A stop that was taken leaves the line the input before it was refused with.
-  const said = pending.kind === "interrupt" ? usePhone.getState().inputError : null;
+  // What was sent took its own line away, so one that stands now came after it: keys the pane did not take (`input_lost`), or, for
+  // a stop that was taken, what the input before it was refused with.
+  const said = usePhone.getState().inputError;
   patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? said : inputFailure(reason, takesLines(usePhone.getState())) });
   if (pending?.kind === "text") {
     const detail = usePhone.getState().detail;

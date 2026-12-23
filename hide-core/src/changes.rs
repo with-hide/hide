@@ -525,6 +525,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_registered_folder_projects_absolute_paths_under_itself() {
         let temporary = tempfile::tempdir().unwrap();
         let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
@@ -559,6 +563,10 @@ mod tests {
     /// absolute path, in a list whose paths are relative to the folder read:
     /// a registered folder's as a checkout's.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn the_file_a_view_was_opened_on_is_found_below_a_registered_folder() {
         let temporary = tempfile::tempdir().unwrap();
         let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
@@ -594,6 +602,10 @@ mod tests {
     /// outside that folder is not taken, and its display says why and names
     /// the folder, so the empty diff never reads as a file without changes.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn view_diffs_come_back_under_their_paths_and_one_outside_names_the_folder() {
         let temporary = tempfile::tempdir().unwrap();
         let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();

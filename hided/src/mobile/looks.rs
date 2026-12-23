@@ -484,6 +484,26 @@ pub fn sent_request(message: &Value) -> Result<SentRequest<'_>, Malformed> {
     Ok(SentRequest { request_id, name })
 }
 
+/// Reads a `still_open` that names `picture`: a request id and the name a
+/// message of the open conversation was sent with, a token's hex digits.
+pub fn picture_request(message: &Value) -> Result<(&str, &str), Malformed> {
+    let fields = message.as_object().ok_or(Malformed::Invalid)?;
+    if let Some(name) = fields
+        .keys()
+        .find(|name| !["type", "request_id", "picture"].contains(&name.as_str()))
+    {
+        return Err(Malformed::Beyond(name.chars().take(32).collect()));
+    }
+    let word = |field: &str| message.get(field).and_then(Value::as_str);
+    let name = word("picture")
+        .filter(|name| name.len() == 24 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or(Malformed::Invalid)?;
+    let request_id = word("request_id")
+        .filter(|id| valid_request_id(id))
+        .ok_or(Malformed::Invalid)?;
+    Ok((request_id, name))
+}
+
 /// The kept pictures a mission frame lists on its steps: a connection keeps
 /// the set of the frame it last sent, and a phone reads only a picture that
 /// frame showed it, never one a name could guess or another connection saw.
@@ -692,6 +712,38 @@ pub fn open_sent(mobile: &Arc<Mobile>, outlet: &Outlet, request: &SentRequest<'_
             Err(state) => {
                 outlet.answer(result(&id, &name, state)).await;
             }
+        }
+    });
+    Transfer { task }
+}
+
+/// Starts sending a picture of the operator's own that only the open
+/// conversation's record holds, such as one pasted into the agent's own
+/// input, by the name its message was sent with (`Transcript::picture`).
+pub fn open_picture(
+    mobile: &Arc<Mobile>,
+    outlet: &Outlet,
+    (request_id, name): (&str, &str),
+    pane_id: &str,
+) -> Transfer {
+    outlet.pace.begin(request_id);
+    let (mobile, outlet) = (Arc::clone(mobile), outlet.clone());
+    let (id, name, pane_id) = (request_id.to_owned(), name.to_owned(), pane_id.to_owned());
+    let task = tokio::spawn(async move {
+        let wanted = name.clone();
+        let read =
+            tokio::task::spawn_blocking(move || super::phone::picture(&mobile, &pane_id, &wanted))
+                .await
+                .unwrap_or(None);
+        match read {
+            Some(bytes) if bytes.len() as u64 > IMAGE_CAP => {
+                outlet.answer(result(&id, &name, "too_large")).await;
+            }
+            Some(bytes) => {
+                let total = bytes.len() as u64;
+                send_read(&id, &name, "image", Read::file(bytes, total), &outlet).await;
+            }
+            None => outlet.answer(result(&id, &name, "not_found")).await,
         }
     });
     Transfer { task }

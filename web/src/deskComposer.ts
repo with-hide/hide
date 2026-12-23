@@ -580,7 +580,7 @@ export function keepSent(stage: string, name: string, image: Blob | string | nul
  * when it kept one, and the name Hide gave the file when its path has one, by which a picture is read back
  * (`useSentPictures`).
  */
-export type SentAttachment = { name: string; size: number | null; preview: string | null; stored: string | null };
+export type SentAttachment = { name: string; size: number | null; preview: string | null; stored: string | null; /** What a picture only the session's record holds, such as one pasted into the agent's own input, is read back by (`recordPicture`); a phone's alone, which is sent no bytes with the message. */ record?: string };
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** The staged file name hided makes: `<stage>-<name>`, the stage a UUID and, from a composer, the file's place in its send. */
@@ -625,13 +625,14 @@ export function sentWords(text: string): { files: SentAttachment[]; words: strin
  * The files an operator's line sent: the quoted paths a composer typed before its words, then each file the record names by its
  * path with no picture in it (what a phone is sent of a picture its agent recorded beside the words, as Codex does); where it
  * names none, one `photo` for each picture the record holds that this page was not sent the bytes of (a phone is sent a
- * picture's type alone), a picture the record left out for its size drawing nothing.
+ * picture's type and, from a computer that reads it back, its name in the record), a picture the record left out for its size
+ * drawing nothing.
  */
 export function lineFiles(line: { text: string; images: readonly AcpContentBlock[] }, photo: string): { files: SentAttachment[]; words: string } {
   const typed = sentWords(line.text);
   const named = line.images.flatMap((block) => (block.type === "image" && !block.data && block.uri ? [sentAttachment(block.uri)] : []));
   const files = [...typed.files, ...named];
   // A picture the record left out for its size is no one's to draw, here or anywhere (`_meta.hide.truncated`).
-  const unsent = files.length > 0 ? [] : line.images.flatMap((block) => (block.type === "image" && !block.data && !block.uri && !block._meta?.hide?.truncated ? [{ name: photo, size: null, preview: null, stored: null }] : []));
+  const unsent = files.length > 0 ? [] : line.images.flatMap((block) => (block.type === "image" && !block.data && !block.uri && !block._meta?.hide?.truncated ? [{ name: photo, size: null, preview: null, stored: null, ...(block._meta?.hide?.picture ? { record: block._meta.hide.picture } : {}) }] : []));
   return { files: [...files, ...unsent], words: typed.words };
 }

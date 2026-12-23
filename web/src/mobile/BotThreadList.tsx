@@ -291,11 +291,12 @@ function ThreadItem({ row, found = null, onOpen }: { row: PhoneThreadRow; found?
   const { t, i18n } = useInterfaceTranslation();
   const ask = usePhone((s) => s.bots?.asks?.find((one) => asksIn(one, row.number)) ?? null);
   const resting = usePhone((s) => s.bots?.resting?.find((one) => asksIn(one, row.number)) ?? null);
+  const live = usePhone((s) => s.botTurns[row.number] ?? null);
   const mission = useMissionWords(row.missions);
   const desk = useMemo(() => deskRowOf(row), [row]);
   const names = useTalkNames(row, true);
   // Bots talking to bots read on its line as on the desktop's, another bot leading it wearing its face (PRD bot-to-bot-talk 3).
-  const said = lineWords(desk, { live: null, ask, resting, agent: agentProductName(row.agent) ?? "", jobs: NO_JOBS, talk: { names, language: i18n.language } }, t);
+  const said = lineWords(desk, { live, ask, resting, agent: agentProductName(row.agent) ?? "", jobs: NO_JOBS, talk: { names, language: i18n.language } }, t);
   const lead = lineFaceBot(desk);
   const words = overWork(said, mission);
   return (

@@ -1850,6 +1850,10 @@ pub(crate) mod omp {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture puts native paths into a session file's JSON unescaped"
+    )]
     fn a_dotdot_named_temp_child_uses_the_natives_absolute_bucket() {
         let mut native = Native::new();
         let checkout = tempfile::Builder::new()

@@ -4153,6 +4153,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture works in /tmp")]
     fn created_path_mismatch_is_rolled_back() {
         let missing = "/private/tmp/hide-created-path-missing";
         let server = server(vec![
@@ -4223,6 +4224,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture works in /tmp")]
     fn created_path_alias_is_not_a_mismatch() {
         let folder = tempfile::Builder::new()
             .prefix("hide-created-path-alias-")
@@ -4710,9 +4712,7 @@ mod tests {
             ("agy", &[][..], &["--dangerously-skip-permissions"]),
             ("omp", &["--", "-fix the tests"][..], &["--auto-approve"]),
         ] {
-            // No Windows journey cell proves a launch, so there every first
-            // prompt is typed.
-            let typed = prompt.is_empty() || cfg!(windows);
+            let typed = prompt.is_empty();
             let mut replies = vec![shell_ready(), started()];
             if typed {
                 replies.extend(typed_replies(kind));

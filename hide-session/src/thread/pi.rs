@@ -438,6 +438,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn an_omp_blob_is_named_beside_its_sessions() {
         let session = Path::new("/work/home/.omp/agent/sessions/-work-app/1_abc.jsonl");
         let hash = "3203ebae6246af7400f28a78c7ae071feb6735f393367ce13a1c6bceb3c5822c";

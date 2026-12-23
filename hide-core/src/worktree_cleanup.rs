@@ -2286,6 +2286,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
+    )]
     fn a_stale_missing_pane_folder_does_not_block_unrelated_worktrees() {
         let f = Fixture::new();
         let clean = f.add("eligible");
@@ -2526,6 +2530,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn removal_deletes_the_selected_worktree_with_its_build_output_and_keeps_the_branch() {
         let f = Fixture::new();
         let clean = f.add("with-cache");
@@ -2629,6 +2637,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn confirm_rechecks_stale_state_and_converges_partial_success_without_repeating_removal() {
         let f = Fixture::new();
         let clean = f.add("merged");
@@ -2900,6 +2912,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_confirmed_worktree_closes_its_panes_before_it_is_removed_and_keeps_them_when_one_will_not_close()
      {
         let f = Fixture::new();

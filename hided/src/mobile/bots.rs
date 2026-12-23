@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::projection::PhoneBots;
+use super::projection::{PhoneBotTurns, PhoneBots};
 use super::{InputState, Mobile, Reservation};
 use hide_core::agent_state::phone::{
     PhoneThreadPage, PhoneThreadStopped, PhoneThreadsPage, rows_of_wire,
@@ -36,6 +36,12 @@ pub(super) fn bots_frame(bots: &PhoneBots) -> Value {
     let mut frame = serde_json::to_value(bots).unwrap_or_else(|_| json!({}));
     frame["type"] = json!("bots");
     frame
+}
+
+/// What each running turn does now, beside the rows (`PhoneBotTurns`); a
+/// bundle before it passes the frame by.
+pub(super) fn turns_frame(turns: &PhoneBotTurns) -> Value {
+    json!({"type": "bot_turns", "threads": turns.threads})
 }
 
 /// The calls a phone makes, and nothing else of a window's: no chips, no bot
@@ -58,6 +64,12 @@ enum Call {
         since: Option<u64>,
     },
     Threads(Threads),
+    /// The items of a thread whose words hold a term, newest first, which
+    /// the phone steps through itself.
+    Find {
+        thread: u64,
+        term: String,
+    },
     Send(Box<Send>),
     /// `새 주제로 시작` in a bot room (mission-163), the desktop's own
     /// `topic`: settled by the core, which places one divider however often
@@ -122,6 +134,7 @@ impl Call {
             Call::Read { .. }
             | Call::List { .. }
             | Call::Threads(_)
+            | Call::Find { .. }
             | Call::Topic { .. }
             | Call::Stop { .. }
             | Call::StopTaken { .. }
@@ -214,6 +227,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             "bot": read.bot, "place": if read.outside { "outside" } else { "room" },
             "find": read.find, "from": read.from, "since": read.since,
         }}),
+        Call::Find { thread, term } => json!({"find": {"thread": thread, "term": term}}),
         Call::Topic { bot } if listed(bot) => json!({"topic": {"bot": bot}}),
         Call::TalkMore { thread } => json!({"talk_more": {"thread": thread}}),
         Call::Retry { thread, since } => {
@@ -288,6 +302,8 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         Call::Threads(_) => {
             serde_json::to_value(PhoneThreadsPage::of_wire(value).map_err(|_| "unavailable")?)
         }
+        // Numbers, a flag and a reason word: nothing of the thread's words.
+        Call::Find { .. } => Ok(value),
         Call::Stop { .. } => {
             serde_json::to_value(PhoneThreadStopped::of_wire(value).map_err(|_| "unavailable")?)
         }

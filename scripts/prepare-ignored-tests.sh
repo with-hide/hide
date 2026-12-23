@@ -22,12 +22,16 @@ set -euo pipefail
 _repository=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$_repository"
 
-# The holder a test starts its panes from, under the name the tests read.
-bash scripts/verify-cargo.sh build -p hide-holder --bin hide-holder
-case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) export HIDE_TEST_HOLDER_BIN="$_repository/target/debug/hide-holder.exe" ;;
-    *) export HIDE_TEST_HOLDER_BIN="$_repository/target/debug/hide-holder" ;;
-esac
+# The holder a test starts its panes from, under the name the tests read. A
+# caller whose archive holds one names it (`windows-check.yml`), and nothing is
+# compiled for it.
+if [ -z "${HIDE_TEST_HOLDER_BIN:-}" ]; then
+    bash scripts/verify-cargo.sh build -p hide-holder --bin hide-holder
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) export HIDE_TEST_HOLDER_BIN="$_repository/target/debug/hide-holder.exe" ;;
+        *) export HIDE_TEST_HOLDER_BIN="$_repository/target/debug/hide-holder" ;;
+    esac
+fi
 
 # The `hide` a start with a first input runs on the pane's machine (`hide
 # agent exec --prompt-file`), which an engine test's node names beside it.

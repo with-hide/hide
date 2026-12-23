@@ -371,7 +371,8 @@ pub(crate) fn name(
                 host,
                 None,
                 number,
-                Some(folder.to_string_lossy().into_owned()),
+                // As the project folders it is matched with are spelled.
+                Some(hide_platform::path::to_wire_lossy(folder)),
             );
         }
         (None, Place::Unknown) => {}
@@ -492,6 +493,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The folder of a project and its neighbours, absolute on this system.
+    const WORK: &str = if cfg!(windows) { "C:/work" } else { "/work" };
+
+    fn work(name: &str) -> String {
+        format!("{WORK}/{name}")
+    }
+
     // The cases below are POSIX shell calls; the PowerShell ones name their
     // syntax.
     fn tool_call(input: &Value, folder: Option<&str>) -> Vec<NamedPr> {
@@ -512,11 +520,11 @@ mod tests {
     /// PowerShell script.
     #[test]
     fn a_powershell_call_is_read_in_its_own_syntax() {
-        let powershell = |input: Value| super::tool_call(&input, Some("/work"), Syntax::PowerShell);
+        let powershell = |input: Value| super::tool_call(&input, Some(WORK), Syntax::PowerShell);
         let in_app = vec![NamedPr {
             repository: None,
             number: 5,
-            folder: Some("/work/app".into()),
+            folder: Some(work("app")),
             host: None,
         }];
         for command in [
@@ -535,7 +543,7 @@ gh pr view 5",
         assert_eq!(
             tool_call(
                 &json!({"command": ["powershell.exe", "-Command", r"cd .\app; gh pr view 5"]}),
-                Some("/work")
+                Some(WORK)
             ),
             in_app
         );
@@ -748,23 +756,26 @@ gh pr view 5",
     #[test]
     fn a_number_alone_belongs_to_the_folder_the_call_ran_in() {
         assert_eq!(
-            shell_call("cd ../app-review && gh pr view 5"),
+            tool_call(
+                &json!({"command": "cd ../app-review && gh pr view 5"}),
+                Some(&work("app"))
+            ),
             vec![NamedPr {
                 repository: None,
                 number: 5,
-                folder: Some("/work/app-review".into()),
+                folder: Some(work("app-review")),
                 host: None,
             }]
         );
         assert_eq!(
             tool_call(
-                &json!({"cmd": "gh pr diff 5", "workdir": "/work/other"}),
-                Some("/work/app")
+                &json!({"cmd": "gh pr diff 5", "workdir": work("other")}),
+                Some(&work("app"))
             ),
             vec![NamedPr {
                 repository: None,
                 number: 5,
-                folder: Some("/work/other".into()),
+                folder: Some(work("other")),
                 host: None,
             }]
         );
@@ -794,6 +805,32 @@ gh pr view 5",
             shell_call("cd ~/x && gh pr view 5 --repo acme/app"),
             vec![at("acme/app", 5)]
         );
+    }
+
+    /// A folder named by Windows' `\` is answered as the project folders it
+    /// is matched with are spelled, or its pull request joins no project.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_folder_is_answered_in_the_wire_spelling() {
+        for (command, folder) in [
+            ("gh pr view 5", "C:/work/app"),
+            (r"cd ..\review; gh pr view 5", "C:/work/review"),
+        ] {
+            assert_eq!(
+                super::tool_call(
+                    &json!({ "command": command }),
+                    Some(r"C:\work\app"),
+                    Syntax::PowerShell
+                ),
+                vec![NamedPr {
+                    repository: None,
+                    number: 5,
+                    folder: Some(folder.into()),
+                    host: None,
+                }],
+                "{command}"
+            );
+        }
     }
 
     /// The review of #1859: the four pull requests mission-13's record lost
