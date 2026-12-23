@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byMachine, guestFoldInFront, guestHead, guestPaneRefuses, guestPanes, guestPlaces, guestsOutside, guestTabs, isGuestPaneId, NO_CHECKOUT_ROWS, peerEntries, peerRows } from "./guestWork";
+import { byMachine, guestFoldInFront, guestHead, guestPaneRefuses, guestPanes, guestPlaces, guestsOutside, guestTabs, isGuestPaneId, NO_CHECKOUT_ROWS, peerCount, peerMachines, peerOrder, peerRows } from "./guestWork";
 import type { SnapshotRest, Workspace } from "./snapshot";
 
 const KEY = "cd".repeat(32);
@@ -156,7 +156,7 @@ describe("a connected machine's own Needs You and Done (PRD device-connect-iroh 
   });
 
   // mission-135 peer: which lines stand is the core's notice list; their words are the machine's told lines.
-  it("lists a machine's own lines after its agent rows, as the core's list stands them", () => {
+  it("lists a machine's agent rows and those of its own lines the core's list stands", () => {
     const state = told([{ id: "w1:p1", group: "needs_you" }]);
     const work = state.navigator!.peer_work![0]!;
     work.lines_needs_you = 2;
@@ -167,19 +167,69 @@ describe("a connected machine's own Needs You and Done (PRD device-connect-iroh 
     const line = (kind: string, id: string) => ({ kind: "peer_own_line", place: { kind: "peer_line" as const, device: "windows", line: kind, id }, group: "needs_you" as const, alerts: { dot: false, count: true, push: true } });
     // The list stands the mission alone: a told line the core does not list is not drawn.
     state.navigator!.notices = { items: [line("mission", "mission-1")], tiles: [] };
-    const entries = peerEntries(state, "needs_you");
-    expect(entries.map((entry) => ("row" in entry ? entry.row.id : `${entry.line.kind}:${entry.line.title}`))).toEqual(["w1:p1", "mission:Ship it"]);
+    const shown = (group: "needs_you" | "done") => peerMachines(state, group).flatMap((machine) => peerOrder(machine, group, "sidebar"));
+    const entries = shown("needs_you");
+    expect(entries.map((entry) => ("row" in entry ? entry.row.id : `${entry.line.kind}:${entry.line.title}`))).toEqual(["mission:Ship it", "w1:p1"]);
     expect(peerRows(state, "needs_you").map(({ row }) => row.id)).toEqual(["w1:p1"]);
-    expect(peerEntries(state, "done")).toEqual([]);
+    expect(shown("done")).toEqual([]);
     // Its lines to read come from their own told list, whatever id one shares with a line that asks (mission-181).
     work.lines_done = 1;
     work.done_lines = [{ kind: "bot", id: "ask-3", title: "#3 Merged" }];
     state.navigator!.notices.items.push({ ...line("bot", "ask-3"), kind: "peer_done_line", group: "done" });
-    expect(peerEntries(state, "done").map((entry) => ("line" in entry ? [entry.group, entry.line.title] : null))).toEqual([["done", "#3 Merged"]]);
-    expect(peerEntries(state, "needs_you")).toHaveLength(2);
+    expect(shown("done").map((entry) => ("line" in entry ? [entry.group, entry.line.title] : null))).toEqual([["done", "#3 Merged"]]);
+    expect(shown("needs_you")).toHaveLength(2);
     // A machine of a build before the lines: its agent rows alone.
     delete work.lines;
     delete work.lines_needs_you;
-    expect(peerEntries(state, "needs_you").map((entry) => ("row" in entry ? entry.row.id : entry.line.id))).toEqual(["w1:p1"]);
+    expect(shown("needs_you").map((entry) => ("row" in entry ? entry.row.id : entry.line.id))).toEqual(["w1:p1"]);
+  });
+
+  // Told by another computer in the order its own lists stand its rows: the newest row on top, its lines apart (`told.rs`).
+  const machine = () => {
+    const state = told([
+      { id: "done", group: "done" },
+      { id: "talked", group: "needs_you" },
+      { id: "asked", group: "needs_you" },
+    ]);
+    const work = state.navigator!.peer_work![0]!;
+    // `talked` worked last, and `asked` asked last: the 프로젝트 list stands them by the first, the 태스크 list by the second.
+    Object.assign(work.rows![0]!, { changed_at_unix_ms: 40, request_since_unix_ms: 40, standing: "02|a" });
+    Object.assign(work.rows![1]!, { changed_at_unix_ms: 90, request_since_unix_ms: 10, standing: "00|b" });
+    Object.assign(work.rows![2]!, { changed_at_unix_ms: 80, request_since_unix_ms: 30, standing: "00|a" });
+    work.needs_you = 2;
+    work.lines = [{ kind: "bot", id: "newest", title: "", changed_at_unix_ms: 50 }, { kind: "bot", id: "middle", title: "", changed_at_unix_ms: 20 }];
+    work.lines_needs_you = 2;
+    work.done_lines = [{ kind: "bot", id: "old", title: "", changed_at_unix_ms: 5 }, { kind: "bot", id: "new", title: "", changed_at_unix_ms: 60 }];
+    work.lines_done = 11;
+    const item = (group: "needs_you" | "done") => ({ id }: { id: string }) => ({ kind: "peer_own_line", place: { kind: "peer_line" as const, device: "windows", line: "bot", id }, group, alerts: { dot: false, count: true, push: false } });
+    state.navigator!.notices = { items: [...work.lines.map(item("needs_you")), ...work.done_lines.map(item("done"))], tiles: [] };
+    return state;
+  };
+  const stood = (state: SnapshotRest, group: "needs_you" | "done", list: "tasks" | "sidebar") =>
+    peerMachines(state, group).flatMap((one) => peerOrder(one, group, list)).map((entry) => ("row" in entry ? entry.row.id : entry.line.id));
+
+  it("stands a machine's rows and lines together as each of its own two lists does", () => {
+    const state = machine();
+    expect(stood(state, "needs_you", "sidebar")).toEqual(["newest", "middle", "talked", "asked"]);
+    expect(stood(state, "needs_you", "tasks")).toEqual(["newest", "asked", "middle", "talked"]);
+    // In 읽을 것 the 프로젝트 list stands the lines by time among the rows, and the 태스크 list before them.
+    expect(stood(state, "done", "sidebar")).toEqual(["new", "done", "old"]);
+    expect(stood(state, "done", "tasks")).toEqual(["new", "old", "done"]);
+  });
+
+  it("keeps the told order of a machine whose build tells no place in its lists, its lines still by time", () => {
+    const state = machine();
+    for (const row of state.navigator!.peer_work![0]!.rows!) {
+      delete row.standing;
+      delete row.request_since_unix_ms;
+    }
+    expect(stood(state, "needs_you", "tasks")).toEqual(["talked", "asked", "newest", "middle"]);
+  });
+
+  it("counts what the machine counts, past what it told", () => {
+    const state = machine();
+    expect(peerCount(peerMachines(state, "needs_you"))).toBe(4);
+    expect(peerCount(peerMachines(state, "done"))).toBe(12);
+    expect(peerMachines(null, "done")).toEqual([]);
   });
 });

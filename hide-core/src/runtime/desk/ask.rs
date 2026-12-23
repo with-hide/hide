@@ -211,9 +211,16 @@ impl Runtime {
         if self.desk.threads.exempt(seat_thread)
             && let Some(line) = self.desk.threads.line(thread)
             && !line.is_conversation()
-            && line.ask.as_ref().is_some_and(|ask| ask.by != asker)
+            && let Some(ask) = line.ask.as_ref().filter(|ask| ask.by != asker)
         {
-            return Err("desk_ask_stands".into());
+            // The operator put it away, or it waits on their list.
+            let away = line.folds(ask.item);
+            return Err(if away {
+                "desk_ask_put_away"
+            } else {
+                "desk_ask_stands"
+            }
+            .into());
         }
         if self.desk.threads.retry_full_history(thread) {
             return Err("desk_ask_unsaved".into());

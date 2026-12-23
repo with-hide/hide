@@ -1019,7 +1019,11 @@ fn automation_past_phone_frame() -> Cells {
             } else {
                 format!("a{at:03}")
             };
-            automation(&id, false, paused("login_expired"))
+            // The last one stopped last, so it is among the newest a paired
+            // machine is told of.
+            let mut stopped = paused("login_expired");
+            stopped["paused"]["at_unix_ms"] = json!(at + 1);
+            automation(&id, false, stopped)
         })
         .collect();
     let runtime = automations(book);
@@ -1386,12 +1390,11 @@ fn every_kind_stands_in_the_core_s_lists_where_the_notice_table_says() {
     let mut wrong = Vec::new();
     let mut checked = Vec::new();
     for &kind in NoticeKind::ALL {
-        let row = notice_table::row(kind);
         for (surface, shows) in observed(kind) {
             let gap = notice_table::known_gap(kind, surface);
             let expected = match gap {
                 Some(gap) if gap.decider == Decider::Core => gap.today,
-                _ => row.on(surface),
+                _ => notice_table::on(kind, surface),
             };
             if shows != expected {
                 wrong.push(format!(
@@ -1619,6 +1622,22 @@ fn a_machine_tells_its_asking_lines_by_the_id_their_notices_name() {
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].0, "bot");
     assert_eq!(lines, rung(&sender));
+    // What it asks goes as its own row reads it too, beside its notice's
+    // words, which name the bot and which an older build draws.
+    let mut work = own_work(&sender);
+    let bots = Arc::make_mut(&mut work.bots);
+    bots.asks[0].title = "Fix the login".into();
+    let words = serde_json::to_value(&bots.asks[0].ask).unwrap();
+    let line = crate::peer_work::told(&work).lines.remove(0);
+    assert_eq!(line.ask, Some(json!({"bot": "Hide", "ask": words})));
+    assert!(
+        line.detail
+            .is_some_and(|words| words.starts_with("Hide · "))
+    );
+    // A question of a bot whose name is the title names it once.
+    Arc::make_mut(&mut work.bots).asks[0].title = "Hide".into();
+    let line = crate::peer_work::told(&work).lines.remove(0);
+    assert_eq!(line.ask, Some(json!({"ask": words})));
 }
 
 /// mission-181: a thread's reply to read and a once automation's ended run
@@ -1723,7 +1742,8 @@ fn a_machine_tells_what_it_has_to_read_in_its_own_rows_words() {
 }
 
 /// docs/CODE_REVIEW.md, Reviewing a cap: past the lines a machine tells, the
-/// newest replies are the ones told, and the count says how many there are.
+/// newest replies are the ones told, the newest on top as its own lists stand
+/// them, and the count says how many there are.
 #[test]
 fn a_machine_tells_the_newest_of_more_replies_than_it_may() {
     let (sender, thread) = replied();
@@ -1766,7 +1786,10 @@ fn a_machine_tells_the_newest_of_more_replies_than_it_may() {
     assert!(crate::peer_work::valid(&told));
     assert_eq!(u64::from(told.lines_done), past);
     let ids: Vec<_> = told.done_lines.iter().map(|line| line.id.clone()).collect();
-    let newest: Vec<_> = (7..=past).map(|number| format!("desk:{number}")).collect();
+    let newest: Vec<_> = (7..=past)
+        .rev()
+        .map(|number| format!("desk:{number}"))
+        .collect();
     assert_eq!(ids, newest);
 }
 

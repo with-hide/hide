@@ -18,7 +18,7 @@ import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { childrenOf } from "./components/agent-tree-popover";
 import { AgentPrMark } from "./components/pr-mark";
 import { MissionChip } from "./components/mission-chip";
-import { RowPlace, SessionRowBody } from "./components/session-row";
+import { RowDevice, RowPlace, SessionRowBody } from "./components/session-row";
 import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
@@ -26,7 +26,6 @@ import { automationOwnAsks, deskOwnAsks, listedRests, listedWorks, missionOwnAsk
 import { noticesOf } from "./notices";
 import { SidebarPeerUpdateRow } from "./components/sidebar-peer-update-row";
 import { SidebarDeskAskRow, SidebarDeskThreadRow, useFrontDeskAsks, useFrontDeskReads } from "./components/sidebar-desk-ask-row";
-import { DeviceChip } from "./components/device-chip";
 import { RowLineText } from "./components/row-line-text";
 import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
@@ -61,7 +60,8 @@ import { useShallow } from "zustand/react/shallow";
 import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
 import { useUiStore } from "./ui";
 import { ToolLabel } from "./components/tool-mark";
-import { PeerWorkRows, usePeerEntries } from "./GuestWorkRows";
+import { PeerWorkRows, usePeerMachines } from "./GuestWorkRows";
+import { peerCount } from "./guestWork";
 import { ListMotion, motionKey } from "./components/list-motion";
 
 const NO_FOLDS: string[] = [];
@@ -164,10 +164,11 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, prOnly), [scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, prOnly]);
   const prCount = list.prCount;
   // A connected machine's own rows and lines are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49, mission-135 peer):
-  // the same entries the groups draw (`usePeerEntries`), so a machine that tells only its own line is drawn too.
+  // the same machines the groups draw (`usePeerMachines`), so a machine that tells only its own line is drawn too.
   // The work another machine started here is not: it is that machine's, in its own list, and stands only in the 프로젝트 tab (B10).
-  const peerCount = usePeerEntries("needs_you").length + usePeerEntries("done").length;
-  const otherMachines = !prOnly && peerCount > 0;
+  const peersTurn = usePeerMachines("needs_you");
+  const peersDone = usePeerMachines("done");
+  const otherMachines = !prOnly && peersTurn.length + peersDone.length > 0;
   const noProject = rest !== null && projects.every((project) => project.device_id !== deviceId);
   const unresponsive = rest !== null && !connected ? (rest.navigator?.devices?.find((device) => device.id === deviceId) ? machineName(rest.navigator?.devices, deviceId, t) : deviceId) : null;
   const listEmpty = list.total === 0 && list.groups.length === 0 && list.resting.length === 0 && list.rests.length === 0 && list.cleanup.length === 0 && list.archived.length === 0 && !otherMachines;
@@ -390,7 +391,7 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, prOnly, b
 /** Another machine's rows of a state this computer has none in: the state's name, their count and the rows (PRD device-connect-iroh D-50). */
 function PeerSection({ state, actions }: { state: "needs_you" | "done"; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const count = usePeerEntries(state).length;
+  const count = peerCount(usePeerMachines(state));
   if (count === 0) return null;
   const name = groupLabel(state, t);
   return (
@@ -457,10 +458,10 @@ function GroupHead({ group, stack }: { group: TaskGroup; stack: number }) {
   const { t } = useInterfaceTranslation();
   // A connected machine's own rows of the state are drawn under it, so the head counts them too (PRD device-connect-iroh D-50).
   const peerGroup = group.state === "needs_you" || group.state === "done" ? group.state : null;
-  const peers = usePeerEntries(peerGroup ?? "needs_you");
+  const peers = usePeerMachines(peerGroup ?? "needs_you");
   if (group.state) {
     const name = groupLabel(group.state, t);
-    const count = rowCount(group.bands) + (peerGroup ? peers.length : 0);
+    const count = rowCount(group.bands) + (peerGroup ? peerCount(peers) : 0);
     return (
       <h3 data-section-sticky="true" className={STICKY_TASK_HEAD} style={stackTop(stack)} data-task-group-head={group.state} data-motion-key={motionKey("head", group.key)}>
         <RowButton data-task-focus="group" aria-label={`${name} ${count}`} onClick={(event) => goToHead(event.currentTarget.parentElement!, stack)}
@@ -771,7 +772,7 @@ function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions):
     </span> : null;
   const foot = place || entry.device || look ? <>
     {place}
-    {entry.device ? <DeviceChip label={entry.device} className="max-w-2/5" /> : null}
+    {entry.device ? <RowDevice label={entry.device} /> : null}
     {look ? <LookChip look={look} onOpen={() => actions.openLook(agent.pane_id, look)} /> : null}
   </> : null;
   return { detail, foot, below: human ? <HumanTurnDone turn={human} actions={actions} className="mt-xxs" /> : null };
@@ -866,7 +867,7 @@ function ChildRow({ parent, child, depth, place, open, selected, disabled, actio
         // Inside the tree its project is the root's, so line three is only another checkout's branch, another device and the View it opened.
         foot={child.state.branch_badge || device || child.look ? <>
           {child.state.branch_badge ? <BranchPart agent={child} branch={child.state.branch_badge} /> : null}
-          {device ? <span className="flex min-w-0 max-w-2/5" data-task-device={device}><DeviceChip label={device} /></span> : null}
+          {device ? <RowDevice label={device} data-task-device={device} /> : null}
           {child.look ? <LookChip look={child.look} onOpen={() => actions.openLook(child.pane_id, child.look!)} /> : null}
         </> : null}
       >

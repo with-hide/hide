@@ -242,6 +242,9 @@ test("a thread whose process dies holds the message behind it, and one press sen
   }
 });
 
+/** A question whose words are longer than the part is tall on a phone. */
+const LONG_ASK = `언제 낼까요? 화요일이면 검수가 하루 있고, 금요일이면 사흘 있어서 문서까지 손볼 수 있어요.\n\n${"늦게 내면 고친 것을 한 번 더 써 볼 수 있지만, 기다리는 사람이 하루 더 기다려요. ".repeat(8)}`;
+
 test("the phone shows the same questions on two lines, answers one in the thread that asked, puts one away and back, and folds", async ({ page, browser }) => {
   test.setTimeout(150_000);
   const relay = await startLoopbackRelay();
@@ -251,7 +254,7 @@ test("the phone shows the same questions on two lines, answers one in the thread
     held = await start(page, "bot-checks-phone", relay.env);
     const issue = await thread(held, "지표 확인해 줘", { ask: "이 버그, 이슈로 남길까요?", choices: ["남기기", "그만두기"], only: true });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
-    const release = await thread(held, "릴리스 준비해 줘", { ask: "언제 낼까요? 화요일이면 검수가 하루 있고, 금요일이면 사흘 있어서 문서까지 손볼 수 있어요.", choices: ["화요일", "금요일"], only: true });
+    const release = await thread(held, "이번 주 릴리스에 들어갈 것을 모두 모아서 준비해 줘", { ask: LONG_ASK, choices: ["화요일", "금요일"], only: true });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
     const broken = await thread(held, "검사 돌려 줘", { fails: "network" });
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
@@ -276,6 +279,27 @@ test("the phone shows the same questions on two lines, answers one in the thread
     await part.locator("[data-desk-checks-head]").tap();
     await expect(part.locator("[data-desk-checks-list]")).toBeVisible();
     await screenshot(phone, "checks-phone-light");
+
+    // Opened in the middle, a question longer than the part keeps its buttons in sight and its time on one line; its last
+    // words are read by scrolling the part, over the buttons.
+    await row(release).tap();
+    const act = part.locator('[data-desk-check-act="choice-0"]');
+    await expect(act).toHaveText("화요일");
+    await expect(act).toBeInViewport({ ratio: 1 });
+    const inPart = () => part.evaluate((node) => {
+      const list = node.querySelector("[data-desk-checks-list]")!;
+      const acts = node.querySelector("[data-desk-check-acts]")!.getBoundingClientRect();
+      const words = node.querySelector("[data-desk-check-question]")!.getBoundingClientRect();
+      const ago = node.querySelector("[data-desk-thread-ask-ago]")!;
+      return { longer: words.bottom > acts.top, below: acts.bottom - list.getBoundingClientRect().bottom, agoLines: Math.round(ago.getBoundingClientRect().height / parseFloat(getComputedStyle(ago).lineHeight)) };
+    });
+    const opened = await inPart();
+    expect(opened).toMatchObject({ longer: true, agoLines: 1 });
+    expect(opened.below).toBeLessThanOrEqual(1);
+    await part.locator("[data-desk-checks-list]").evaluate((list) => { list.scrollTop = list.scrollHeight; });
+    expect((await inPart()).longer, "its last words stand over the buttons").toBe(false);
+    await screenshot(phone, "checks-phone-long-light");
+    await row(issue).tap();
 
     await part.locator("[data-desk-check-dismiss]").tap();
     await expect(page.locator(CHECKS), "put away on the desktop too").toHaveAttribute("data-desk-checks", "2");

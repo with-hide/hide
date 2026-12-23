@@ -6,13 +6,14 @@
 //! beside its own. The machine that answers for the work is the only source:
 //! [`told`] reads this core's one notice list (`agent_state::notices`) and
 //! decides nothing of its own. Which kinds go, and in which group, is the
-//! notice table's (`notice_table::Row::other_machine`), and whose work may go
+//! notice table's (`notice_table::told`), and whose work may go
 //! is `whose_work::crosses`; this file adds each item's words. hided sends it
 //! on the connection, and the receiving hided hands it to its core as one
 //! `peer_work` event per machine, replaced whole. What was received is never
 //! sent on, rings nothing here (`whose_work::Whose::TheirsAway`) and goes
 //! when the machine is no longer connected.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -25,13 +26,14 @@ pub use hide_peer_protocol::told::{
 
 use crate::agent_state::notices::{Notice, NoticePlace, Notices, thread_rows};
 use crate::agent_state::phone::{
-    PhoneAgent, PhoneBots, PhoneMissions, Projection, pathless, phone_run,
+    PhoneAgent, PhoneBotAskKind, PhoneBots, PhoneMissions, Projection, pathless, phone_run,
 };
 use crate::agent_state::push::{LineKind, OwnAsks, TurnRow, bot_row};
 use crate::agent_state::{AgentGroup, notice_table};
 use crate::automations::{AutomationsSnapshot, RecordSnapshot};
 use crate::model::{
-    DeskJobsSnapshot, DeskThreadPreview, DeskThreadRow, DeskThreadSource, DeskThreadsSection,
+    DeskDeviceBot, DeskJobsSnapshot, DeskLostWork, DeskThreadPreview, DeskThreadRow,
+    DeskThreadSource, DeskThreadsSection,
 };
 use crate::whose_work::crosses;
 
@@ -64,22 +66,12 @@ fn within(value: Option<impl Serialize>, most: usize) -> Option<serde_json::Valu
     (fits && value.is_object()).then_some(value)
 }
 
-/// The newest [`MAX_ROWS`] of `items` in the order they stand, by since when
-/// each stands; the counts say how many more there are.
-fn newest<T>(items: Vec<T>, since: impl Fn(&T) -> Option<u64>) -> Vec<T> {
-    let past = items.len().saturating_sub(MAX_ROWS);
-    if past == 0 {
-        return items;
-    }
-    let mut oldest: Vec<usize> = (0..items.len()).collect();
-    oldest.sort_by_key(|&at| since(&items[at]));
-    let left: HashSet<usize> = oldest.into_iter().take(past).collect();
-    items
-        .into_iter()
-        .enumerate()
-        .filter(|(at, _)| !left.contains(at))
-        .map(|(_, item)| item)
-        .collect()
+/// The newest [`MAX_ROWS`] of `lines`, the newest on top as this machine's own
+/// lists stand them; the counts say how many more there are.
+fn newest(mut lines: Vec<WorkLine>) -> Vec<WorkLine> {
+    lines.sort_by_key(|line| Reverse(line.changed_at_unix_ms));
+    lines.truncate(MAX_ROWS);
+    lines
 }
 
 fn row(agent: &PhoneAgent, group: &str) -> WorkRow {
@@ -111,6 +103,8 @@ fn row(agent: &PhoneAgent, group: &str) -> WorkRow {
             .map(|detail| clipped(detail, MAX_DETAIL_CHARS)),
         read: agent.read,
         changed_at_unix_ms: agent.changed_at_unix_ms,
+        request_since_unix_ms: agent.request_since_unix_ms,
+        standing: agent.standing.clone(),
         line,
         turn,
         ask: small(agent.ask.as_ref()),
@@ -175,8 +169,9 @@ impl OwnWork {
 
 /// What this core tells the machines that may open it: every item of its
 /// notice list the notice table tells them of, when its work may go there
-/// (`whose_work::crosses`), counted in the group it stands in, and the newest
-/// [`MAX_ROWS`] of each with their words. An item whose words its section no
+/// (`whose_work::crosses`), counted in the group it stands in, and the top
+/// [`MAX_ROWS`] of its rows and of each group's lines with their words, in the
+/// order this machine's own lists stand them. An item whose words its section no
 /// longer holds is counted alone, as its own machine's list draws none for it.
 ///
 /// A mission line carries the project it works in and the mission as this
@@ -200,9 +195,7 @@ pub fn told(work: &OwnWork) -> Told {
             _ => None,
         };
         let tool = agent.is_some_and(|agent| agent.tool.is_some());
-        if notice_table::row(item.kind).other_machine.is_none()
-            || !crosses(item.place.whose(&work.here), tool)
-        {
+        if notice_table::told(item.kind).is_none() || !crosses(item.place.whose(&work.here), tool) {
             continue;
         }
         let done = item.group == AgentGroup::Done;
@@ -234,9 +227,12 @@ pub fn told(work: &OwnWork) -> Told {
             lines.push(line);
         }
     }
-    told.rows = newest(rows, |row| row.changed_at_unix_ms);
-    told.lines = newest(asking, |line| line.changed_at_unix_ms);
-    told.done_lines = newest(read, |line| line.changed_at_unix_ms);
+    // The notice list holds the rows as the lists stand them, 내 차례's first
+    // and each group's newest on top (`turn::sort_agents`).
+    rows.truncate(MAX_ROWS);
+    told.rows = rows;
+    told.lines = newest(asking);
+    told.done_lines = newest(read);
     let mut budget = LINE_MISSIONS_BUDGET;
     for line in &mut told.lines {
         if line.kind == LineKind::Mission.as_str() {
@@ -264,7 +260,19 @@ fn line(item: &Notice, work: &OwnWork) -> Option<WorkLine> {
         }
         NoticePlace::Bot { thread, .. } => {
             let ask = work.bots.asks.iter().find(|ask| ask.thread == *thread)?;
-            Some(asking(&bot_row(&work.bots, ask)))
+            Some(WorkLine {
+                ask: small(Some(Asked {
+                    bot: work
+                        .bots
+                        .bot(&ask.bot)
+                        .map(|bot| clipped(&bot.name, MAX_NAME_CHARS))
+                        .filter(|name| *name != ask.title),
+                    ask: &ask.ask,
+                    device_bot: ask.device_bot.as_ref(),
+                    lost: ask.lost.as_ref(),
+                })),
+                ..asking(&bot_row(&work.bots, ask))
+            })
         }
         NoticePlace::Automation { id, .. } => {
             let section = work.automations.as_deref()?;
@@ -296,6 +304,19 @@ fn line(item: &Notice, work: &OwnWork) -> Option<WorkLine> {
         | NoticePlace::PeerLine { .. }
         | NoticePlace::PeerUpdate { .. } => None,
     }
+}
+
+/// What a Hide Bot line in 내 차례 asks, as its own row here reads it
+/// (`deskAskLine`), its notice's words apart ([`WorkLine::ask`]).
+#[derive(Serialize)]
+struct Asked<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot: Option<String>,
+    ask: &'a PhoneBotAskKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_bot: Option<&'a DeskDeviceBot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lost: Option<&'a DeskLostWork>,
 }
 
 /// A line in 내 차례 in the words its notice says.
@@ -461,6 +482,7 @@ mod tests {
             "navigator": { "agents": [
                 agent("w1:p1", "needs_you", json!({
                     "state": {
+                        "request_since": 5,
                         "line": {"text": "Which branch?", "mode": "request", "tone": {"kind": "warning"}},
                         "ask": {"verb": "question", "what": "Which branch?", "more": 0},
                     },
@@ -506,6 +528,10 @@ mod tests {
             .find(|agent| agent.pane_id == "w1:p1")
             .unwrap();
         assert!(phone.line.is_some());
+        // Where it stands in this machine's own lists goes as its phones have it.
+        assert!(phone.standing.is_some());
+        assert_eq!(told.rows[0].standing, phone.standing);
+        assert_eq!(told.rows[0].request_since_unix_ms, Some(5));
         assert_eq!(told.rows[0].line, serde_json::to_value(&phone.line).ok());
         assert_eq!(
             told.rows[0].ask,
@@ -514,7 +540,8 @@ mod tests {
         assert!(valid(&told));
     }
 
-    /// The counts are every row; the rows stop at the cap.
+    /// The counts are every row; the rows stop at the cap, those on top of
+    /// this machine's own list kept.
     #[test]
     fn rows_stop_at_the_cap_and_the_counts_do_not() {
         let panes: Vec<String> = (0..MAX_ROWS + 5).map(|at| format!("w1:p{at}")).collect();
@@ -528,7 +555,8 @@ mod tests {
             .collect();
         let told = told(&work(json!({"navigator": {"agents": agents}}), &items));
         assert_eq!(told.needs_you as usize, MAX_ROWS + 5);
-        assert_eq!(told.rows.len(), MAX_ROWS);
+        let ids: Vec<_> = told.rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, panes[..MAX_ROWS]);
         assert!(valid(&told));
     }
 

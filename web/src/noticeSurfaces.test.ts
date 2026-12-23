@@ -4,7 +4,7 @@ import type { PeerUpdateLine } from "./agentScope";
 import { botGroupTurn } from "./threadTabs";
 import { botTileDot, botTiles } from "./deskBots";
 import { tileCounts } from "./devices";
-import { peerEntries } from "./guestWork";
+import { peerMachines } from "./guestWork";
 import { missionEntry } from "./missionList";
 import { missionTurn } from "./missions";
 import { noticeItem } from "./noticeStandIn";
@@ -247,7 +247,7 @@ function observe({ family, world }: Fixture): Record<string, Cell> {
   const notices = rest.navigator!.notices!;
   const rests = listedRests(notices, automations, deskThreads, LOCAL);
   const works = listedWorks(notices, deskThreads, LOCAL);
-  const peers = [...peerEntries(rest, "needs_you").map(() => "needs_you"), ...peerEntries(rest, "done").map(() => "done")];
+  const peers = (["needs_you", "done"] as const).flatMap((group) => peerMachines(rest, group).flatMap(({ rows, lines }) => [...rows, ...lines].map(() => group)));
   if (family !== "agent") {
     const listed = taskList(null, LOCAL, new Map(), [], "status", [], [...asks, ...works], [], rests);
     cells.sidebar = groupOf([...asks.map(ownAskGroup), ...peers]);

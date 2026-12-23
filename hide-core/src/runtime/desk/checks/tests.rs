@@ -1472,8 +1472,8 @@ fn a_thread_that_only_asked_returns_nothing_until_its_answer() {
 }
 
 /// The bot told of a result asks in that thread what the thread's own card
-/// asks already, its card put away or not: it is refused, and the card stands
-/// with its choices and its answer goes back to the thread. A question the bot
+/// asks already, its card put away or not: it is refused, told which of the
+/// two it is, and the card stands with its choices and its answer goes back to the thread. A question the bot
 /// put there itself it may ask anew.
 #[test]
 fn a_bot_takes_no_place_of_a_question_its_thread_asks() {
@@ -1487,7 +1487,12 @@ fn a_bot_takes_no_place_of_a_question_its_thread_asks() {
             desk.fold(&id, "dismissed");
         }
         let (told, bot) = desk.told();
-        let refused = Err("desk_ask_stands".into());
+        let code = if away {
+            "desk_ask_put_away"
+        } else {
+            "desk_ask_stands"
+        };
+        let refused = Err(code.into());
         let again = desk.stands_for(bot, "Tuesday or Friday?", Some(job.thread));
         assert_eq!(again, refused, "{away}");
         desk.end_silent(&told);

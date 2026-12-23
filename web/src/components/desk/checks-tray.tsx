@@ -51,6 +51,8 @@ export type CheckPresses = {
 
 /** The part's height at most, its lines and room for them; on a short screen less than half of it. */
 const MOST = "max-h-[min(calc(12lh+var(--spacing-lg)),40dvh)]";
+/** The open card's buttons at most, half of the part, so its words always have the other half; more of them scroll in their own box. */
+const BUTTONS_MOST = "max-h-[min(calc(6lh+var(--spacing-sm)),20dvh)]";
 
 /** The phone's presses, a finger's height whatever the words. */
 const TOUCH = "min-h-(--size-touch-target)";
@@ -79,9 +81,10 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   const { lines, isAway, putAway, bringBack } = useAwayAsks(named, presses.onFold ?? (() => undefined));
   const [picked, setPicked] = useState<string | null>(null);
   const keyboard = useKeptKeyboard();
-  if (lines.length === 0 && more === 0) return null;
   const open = lines.filter((line) => !isAway(line.id));
   const shown = open.find((line) => line.id === (answering ?? picked)) ?? open[0];
+  const list = useOpenInSight(shown?.id, folded);
+  if (lines.length === 0 && more === 0) return null;
   const phone = size === "phone";
   const count = open.length + more;
   return (
@@ -98,7 +101,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
         />
       ) : null}
       {folded && count > 0 ? null : (
-        <ol className={cn("min-w-0 overflow-y-auto overscroll-contain", MOST)} data-desk-checks-list="true">
+        <ol ref={list} className={cn("min-w-0 overflow-y-auto overscroll-contain", MOST)} data-desk-checks-list="true">
           {lines.map((line) => {
             const check = checks.find((one) => one.id === line.id);
             return (
@@ -114,6 +117,20 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
       )}
     </section>
   );
+}
+
+/** Brings question `shown` to the top of the list's view as it opens, unless all of it is in sight already: a longer one's buttons stand at the view's end. */
+function useOpenInSight(shown: string | undefined, folded: boolean) {
+  const ref = useRef<HTMLOListElement>(null);
+  useLayoutEffect(() => {
+    const list = ref.current;
+    const card = list?.querySelector("[data-desk-check]");
+    if (!list || !card) return;
+    const view = list.getBoundingClientRect();
+    const at = card.getBoundingClientRect();
+    if (at.top < view.top || at.bottom > view.bottom) list.scrollTop += at.top - view.top;
+  }, [shown, folded]);
+  return ref;
 }
 
 /**
@@ -212,7 +229,7 @@ function OpenCheck({ check, own, answering, agents, now, missionCard, presses, p
     <div className={cn("flex min-w-0 flex-col gap-xs px-md py-sm", answering && "bg-warning/10")}>
       <div className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
         {check.automation ? <AutoLineMark className="text-warning" /> : null}
-        <Button variant="text-link" size="inline" className="min-w-0 gap-xxs text-caption" onClick={goes} disabled={thread === null && (phone || what.kind !== "automation_stopped")} data-desk-check-open={thread ?? "none"}>
+        <Button variant="text-link" size="inline" className="min-w-0 shrink gap-xxs text-caption" onClick={goes} disabled={thread === null && (phone || what.kind !== "automation_stopped")} data-desk-check-open={thread ?? "none"}>
           <span className="min-w-0 truncate">{thread === null || own ? check.title : `#${thread} ${check.title}`}</span>
           <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
         </Button>
@@ -226,9 +243,17 @@ function OpenCheck({ check, own, answering, agents, now, missionCard, presses, p
       </div>
       <p className="min-w-0 whitespace-pre-wrap break-keep text-subhead text-foreground" data-desk-check-question="true">{words.line}</p>
       {words.note || words.words ? <AskedWords note={words.note} words={words.words} /> : null}
-      <div className="flex min-w-0 flex-wrap items-center gap-sm pt-xxs">{buttons}</div>
-      {waits !== null ? <CardWaits device={waits} /> : null}
-      {refused ? <p role="alert" className="text-caption text-destructive" data-desk-check-refused="true">{refused}</p> : null}
+      {/* The buttons stay in sight while the words over them scroll. Every tint of the part is laid again on the page's
+          ground, since each lets what is behind it through: the tray's, the part's, and the answered card's own. */}
+      <div className="sticky bottom-0 -mx-md -mb-sm bg-background" data-desk-check-acts="true">
+        <div className="bg-code-block">
+          <div className={cn("flex min-w-0 flex-col gap-xs overflow-y-auto bg-linear-to-r from-warning/10 to-warning/10 px-md pt-xxs pb-sm", BUTTONS_MOST, answering && "bg-warning/10")}>
+            <div className="flex min-w-0 flex-wrap items-center gap-sm">{buttons}</div>
+            {waits !== null ? <CardWaits device={waits} /> : null}
+            {refused ? <p role="alert" className="text-caption text-destructive" data-desk-check-refused="true">{refused}</p> : null}
+          </div>
+        </div>
+      </div>
     </div>
   );
   return (
