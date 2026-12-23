@@ -147,6 +147,24 @@
         {
           "kind": "change",
           "text": {
+            "en": "Bots open fewer threads. Research and small edits finish right in the conversation; only big work that takes days, or work you ask to be a thread, moves to one.",
+            "ko": "봇이 스레드를 덜 열어요. 조사나 작은 고침은 대화에서 바로 끝내고, 며칠 걸리는 큰일이나 스레드로 해 달라고 한 일만 스레드로 옮겨요.",
+            "zh-CN": "机器人打开的线程更少了。调查和小修改直接在对话里完成；要花好几天的大工作，或你要求用线程做的事，才会放进线程。",
+            "ja": "ボットが開くスレッドが減りました。調べものや小さな修正は会話の中で終え、何日もかかる大きな仕事や、スレッドでと頼んだ仕事だけをスレッドに移します。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "The first button over a bot's message is now Reply: it quotes the message, and you answer right in the conversation. Open a thread only when you want one.",
+            "ko": "봇 말 위에 뜨는 첫 버튼이 '답하기'예요. 누르면 그 말을 인용해 대화에서 바로 답할 수 있고, 스레드는 필요할 때만 열면 돼요.",
+            "zh-CN": "机器人消息上方的第一个按钮现在是“回复”：引用那条消息，直接在对话里回答。需要时再打开线程。",
+            "ja": "ボットのメッセージの上に出る最初のボタンが「返信」になりました。そのメッセージを引用して、会話の中ですぐ答えられます。スレッドは必要なときだけ開けます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
             "en": "A bot's room opens pictures as tabs beside the conversation, its Overview lists the last threads while the bot rests, and pressing a tab again goes back to its list.",
             "ko": "봇 방에서 그림이 대화 옆 탭으로 열려요. 봇이 쉴 때는 개요에 최근 스레드가 보이고, 보고 있는 탭을 다시 누르면 목록으로 돌아가요.",
             "zh-CN": "机器人房间里的图片会在对话旁的标签中打开。机器人空闲时，概览会列出最近的线程；再按一次当前标签就能回到列表。",
@@ -214,6 +232,15 @@
             "ko": "사용 통계에 봇 자동화가 무엇으로 깨어나고 어떻게 알리는지, 볼 것을 찾았는지가 더해졌어요. 이름과 내용은 보내지 않고, 통계는 설정에서 끌 수 있어요.",
             "zh-CN": "使用统计新增了机器人自动化由什么唤醒、如何通知，以及是否有所发现，但从不包含名称和内容。可以在设置中关闭统计。",
             "ja": "利用統計に、ボットの自動化が何で起き、どう知らせ、何かを見つけたかが加わりました。名前や内容は送りません。統計は設定でオフにできます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Work a bot or an automation finished on another computer that runs its own Hide now shows under Unread here too. Press it to go there; it goes once you read it.",
+            "ko": "Hide가 따로 도는 다른 컴퓨터에서 봇이나 자동화가 끝낸 일도 이 컴퓨터의 '읽을 것'에 떠요. 누르면 그 자리로 가고, 읽으면 사라져요.",
+            "zh-CN": "另一台运行着自己 Hide 的电脑上，机器人或自动化完成的工作也会出现在这台电脑的“待读”里。点击即可前往，读过后就会消失。",
+            "ja": "別の Hide が動くコンピュータでボットや自動化が終えた仕事も、こちらの「未読」に出ます。押すとその場所へ移り、読むと消えます。"
           }
         },
         {
