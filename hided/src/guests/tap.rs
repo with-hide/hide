@@ -582,12 +582,11 @@ impl GuestTap {
         }
     }
 
-    /// A key for `pane` that no connected tap took: refused to the screens
-    /// once a window per pane, and counted after that.
-    fn refuse_key(&self, pane: &str) {
+    /// A key for `pane` that no connected tap took at `now`: refused to the
+    /// screens once a window per pane, and counted after that.
+    fn refuse_key(&self, pane: &str, now: Instant) {
         let tell = {
             let mut state = lock(&self.state);
-            let now = Instant::now();
             let tell =
                 state.refused.refuse(pane, "terminal.input_discarded", now) == Refusal::Report;
             for counted in state.refused.due(now) {
@@ -705,7 +704,7 @@ impl TerminalNode for GuestTap {
             },
         };
         if !self.send(&frame) {
-            self.refuse_key(&pane);
+            self.refuse_key(&pane, Instant::now());
         }
     }
 
@@ -942,12 +941,16 @@ pub(crate) mod tests {
         let root = short_root();
         let file = root.path().join("h").join(panes::FILE);
         let (tap, _drawn, _changed, refused) = reporting_tap(&file);
-        for _ in 0..3 {
-            tap.type_into(
-                KeyTarget::Pane("w1:p1".into()),
-                ScreenInput::Keys(b"ls\r".to_vec()),
-                1,
-            );
+        let typed = Instant::now();
+        tap.type_into(
+            KeyTarget::Pane("w1:p1".into()),
+            ScreenInput::Keys(b"ls\r".to_vec()),
+            1,
+        );
+        // The keys after it are in its window by the time they are given,
+        // however long the first one's refusal took to tell.
+        for _ in 0..2 {
+            tap.refuse_key("w1:p1", typed);
         }
         let report = refused.recv_timeout(WITHIN).expect("the key was refused");
         assert!(matches!(
