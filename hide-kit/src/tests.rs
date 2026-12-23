@@ -1,8 +1,9 @@
 //! The kit against a HOME fixture. Nothing here
 //! reads or writes the account running the tests.
 //!
-//! The fixture runs on every system, and so do the cases of the accounts
-//! profiles run in (`profile_cases`). The rest drive the kit against a
+//! The fixture runs on every system, and so do the cases of the agents
+//! (`agent_cases`, `retired_cases`), of the accounts profiles run in
+//! (`profile_cases`) and of the store. The rest drive the kit against a
 //! stand-in daemon on a Unix socket and with shell scripts for the programs
 //! it installs and asks, so they run where those do.
 
@@ -15,9 +16,7 @@ use std::sync::Arc;
 #[cfg(unix)]
 use std::sync::Mutex;
 
-use serde_json::Value;
-#[cfg(unix)]
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 #[cfg(windows)]
@@ -25,15 +24,12 @@ use crate::stand_ins;
 #[cfg(unix)]
 use stand_ins::program;
 
-#[cfg(unix)]
 mod agent_cases;
 #[cfg(unix)]
 mod codex_trust_cases;
 #[cfg(unix)]
-#[cfg(unix)]
 mod kit_cases;
 mod profile_cases;
-#[cfg(unix)]
 mod retired_cases;
 #[cfg(unix)]
 #[path = "../../hide-platform/tests/it/stand_ins.rs"]
@@ -120,16 +116,39 @@ fn executable(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A program named `name` in `folder` that does nothing, spelled as the
-/// system finds it by that name: a shell script on Unix, a batch file on
-/// Windows, where `PATHEXT` finds `<name>.cmd`.
+/// Where a program named `name` stands in `folder`, spelled as the system
+/// finds it by that name: Windows' `PATHEXT` finds `<name>.cmd`.
+fn program_file(folder: &Path, name: &str) -> PathBuf {
+    folder.join(if cfg!(windows) {
+        format!("{name}.cmd")
+    } else {
+        name.to_owned()
+    })
+}
+
+/// A program named `name` in `folder` that does nothing: a shell script on
+/// Unix, a batch file on Windows.
 fn installed(folder: &Path, name: &str) {
+    let file = program_file(folder, name);
     #[cfg(unix)]
-    executable(&folder.join(name), "#!/bin/sh\n");
+    executable(&file, "#!/bin/sh\n");
     #[cfg(windows)]
     {
         std::fs::create_dir_all(folder).unwrap();
-        std::fs::write(folder.join(format!("{name}.cmd")), "@exit /b 0\r\n").unwrap();
+        std::fs::write(file, "@exit /b 0\r\n").unwrap();
+    }
+}
+
+/// The same, printing `line` whatever it is asked, as a CLI asked for its
+/// version does.
+fn answering(folder: &Path, name: &str, line: &str) {
+    let file = program_file(folder, name);
+    #[cfg(unix)]
+    program(&file, &format!("#!/bin/sh\necho '{line}'\n"));
+    #[cfg(windows)]
+    {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(file, format!("@echo {line}\r\n")).unwrap();
     }
 }
 
@@ -255,7 +274,12 @@ impl Fixture {
         &self.target.home
     }
 
-    #[cfg(unix)]
+    /// The folder the operator's own programs stand in, the only one a test
+    /// searches.
+    fn programs(&self) -> PathBuf {
+        self.home().join(".local/bin")
+    }
+
     fn settings(&self) -> String {
         std::fs::read_to_string(self.home().join(".claude/settings.json")).unwrap()
     }
