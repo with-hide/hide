@@ -92,14 +92,15 @@ test("work a killed Hide cut is one question in its thread, over the main box an
     expect(tookTurn(held.seat)).toBe(true);
     expect((await read(held, fix)).items.flatMap((item) => (item.kind === "user" ? [item.text] : []))).toEqual(["이어서 시키기", "끝나면 알려 줘"]);
 
-    // `그만하기` sends nothing of the cut work: the next thing the agent hears is what waited.
+    // `그만하기` sends nothing of the cut work: the one thing the agent answers is what waited.
+    // The stand-in's next turn is asked for once the main bot told the first thread's result, a turn of its own.
+    await expect(page.locator(`[data-desk-find-scope="room"] [data-desk-result-thread="${fix}"]`).first()).toBeVisible();
     const search = await works(held, "로그 찾아 줘", "그럼 이것만 봐 줘");
     await killed(held, page);
     await page.locator(`${CHECKS} [data-desk-check-act="choice-1"]`).click();
     await expect(page.locator(CHECKS)).toHaveCount(0);
-    await expect.poll(async () => (await read(held, search)).items.filter((item) => item.kind === "reply" && item.state === "done").length).toBe(1);
-    expect(prompt(held)).toContain("그럼 이것만 봐 줘");
-    expect(prompt(held)).not.toContain("Hide stopped in the middle");
+    await expect.poll(async () => (await read(held, search)).row.state).toBe("done");
+    expect((await read(held, search)).items.flatMap((item) => (item.kind === "user" || (item.kind === "reply" && item.state === "done") ? [item.text] : []))).toEqual(["그만하기", "그럼 이것만 봐 줘", "Done"]);
   } finally {
     await context?.close();
     held.daemon.stop();

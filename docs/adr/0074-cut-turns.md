@@ -47,6 +47,7 @@ In a main conversation, whose bot otherwise judges what typed words answer, the 
 
 What the person decided is written in the body beside the message that goes on (`cut_id` in `ThreadBody::heard`), before the index lets the mark go, so a stop between the two sends once and asks nothing again.
 A turn that goes on is a turn as any other, so one cut again is asked about again.
+A new topic asked for while the cut turn ran (`topic_due`) stands after the turn that goes on; the operator's next words begin it instead, and one asked for while the question stands leaves the cut turn with it.
 
 A bot another bot called has its question in the thread it was called in, a guest's under the guest's name.
 `이어서 시키기` hands it the same call, whose reply ends the talk within the count it had; `그만하기` leaves the thread at rest with no word to the bot that called, as with a bot of another device.

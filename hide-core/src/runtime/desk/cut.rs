@@ -47,6 +47,13 @@ impl Runtime {
         }
     }
 
+    /// Whether the turn question `ask` of thread `line` is about is still cut.
+    pub(super) fn desk_still_cut(&self, line: &ThreadLine, ask: &ThreadAsk) -> bool {
+        Self::desk_cut_line(line, ask.by.as_deref())
+            .and_then(|seat| self.desk.threads.line(seat)?.cut_turn())
+            .is_some_and(|(_, cut)| Some(cut) == ask.lost)
+    }
+
     /// Stands the question of each cut turn that has none, and takes down
     /// one whose turn is no longer cut (its bot left the thread). A guest's
     /// stands in the thread it takes part in, under its name. Whether any
@@ -58,12 +65,7 @@ impl Runtime {
             .filter(|line| threads.body(line.number).is_some())
             .flat_map(|line| {
                 line.waiting_asks()
-                    .filter(|ask| asks_of_cut(ask))
-                    .filter(|ask| {
-                        Self::desk_cut_line(line, ask.by.as_deref())
-                            .and_then(|seat| threads.line(seat)?.cut_turn())
-                            .is_none_or(|(_, cut)| Some(cut) != ask.lost)
-                    })
+                    .filter(|ask| asks_of_cut(ask) && !self.desk_still_cut(line, ask))
                     .map(|ask| (line.number, ask.item))
             })
             .collect();

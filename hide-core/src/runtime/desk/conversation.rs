@@ -412,6 +412,11 @@ impl Runtime {
             return false;
         };
         let due = std::mem::take(&mut line.topic_due);
+        // The operator moved on from a turn an end of Hide cut, whose
+        // question goes with it (`cut.rs`).
+        if line.cut_turn().is_some() {
+            line.turn = None;
+        }
         // Nothing said since the last divider, a model line or a notice
         // aside, is the topic already begun.
         let begun = match body.conversation.items.iter().rev().find(|item| {

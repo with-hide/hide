@@ -288,6 +288,44 @@ fn words_of_their_own_go_in_place_of_the_answers() {
     }
 }
 
+/// A new topic asked for while the main conversation's turn ran, which an
+/// end of Hide cut: the turn that goes on is of the topic before, so the
+/// divider stands after it, and a next message begins the new one with no
+/// word of the old.
+#[test]
+fn a_new_topic_asked_for_in_a_cut_turn_stands_after_it_or_leaves_it() {
+    for go_on in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let mut hide = Hide::start(root.path());
+        hide.says(json!({"text": "표 만들어 줘", "source": "conversation"}))
+            .unwrap();
+        let room = hide.works().thread;
+        call(&mut hide.runtime, json!({"topic": {}})).unwrap();
+        let mut hide = hide.again();
+        assert_eq!(hide.asks().len(), 1);
+        let topics = |hide: &mut Hide| {
+            let items = hide.items(room);
+            let topics = items
+                .iter()
+                .filter(|item| matches!(item, DeskItem::Topic { .. }));
+            topics.count()
+        };
+        if go_on {
+            hide.press(room, 0);
+            let turn = hide.works();
+            assert!(turn.text.contains("Hide stopped in the middle"));
+            assert_eq!(topics(&mut hide), 0);
+            hide.ends(&turn, "만들었어요.");
+        } else {
+            hide.says(json!({"text": "여행 짜 줘", "source": "conversation"}))
+                .unwrap();
+            assert_eq!(hide.works().text, "여행 짜 줘");
+            assert_eq!((hide.asks(), hide.cards(room)), (vec![], vec![]));
+        }
+        assert_eq!(topics(&mut hide), 1);
+    }
+}
+
 /// A turn the agent began by itself is asked about as a message's is.
 #[test]
 fn a_turn_the_agent_began_by_itself_is_asked_about() {

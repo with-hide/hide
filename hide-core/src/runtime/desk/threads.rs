@@ -3435,8 +3435,13 @@ impl Runtime {
             return false;
         }
         // A divider whose turn ended before a restart stands before the
-        // next message (mission-163).
-        self.desk_place_due_topic(number);
+        // next message (mission-163), but after the turn a restart cut that
+        // goes on.
+        let next = self.desk.threads.body(number);
+        let next = next.and_then(|body| body.queued.first()).map(|one| one.id);
+        if next.is_none_or(|item| self.desk_lost_answer(number, item) != Some(Some(0))) {
+            self.desk_place_due_topic(number);
+        }
         let Some((line, body)) = self.desk.threads.parts(number) else {
             return false;
         };

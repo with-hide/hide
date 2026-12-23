@@ -2283,6 +2283,14 @@ impl Runtime {
         } else {
             hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
         };
+        // A new topic asked for in a turn an end of Hide cut begins with the
+        // operator's next words, which are none in that turn's place.
+        if ask.is_none() && prompt.is_none() && author.is_operator() {
+            let line = self.desk.threads.line(thread);
+            if line.is_some_and(|line| line.cut_turn().is_some()) {
+                self.desk_place_due_topic(thread);
+            }
+        }
         // A reply pressed on the question card is its answer whatever its
         // words, folded or not; one from the box answers the waiting
         // question only when it is words, so an agent's command still runs
@@ -2295,7 +2303,7 @@ impl Runtime {
         // that turn's place, in a main box and over a folded card alike.
         let of_cut = |line: &ThreadLine| {
             let mut asks = line.waiting_asks();
-            let cut = asks.find(|ask| cut::asks_of_cut(ask))?;
+            let cut = asks.find(|ask| cut::asks_of_cut(ask) && self.desk_still_cut(line, ask))?;
             author.is_operator().then_some(cut.item)
         };
         let answered = match ask {

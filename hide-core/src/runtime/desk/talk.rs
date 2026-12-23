@@ -2105,7 +2105,7 @@ impl Runtime {
     /// What the person chose, when item `item` of thread `thread` answers
     /// Hide's question about lost work: a choice's place, or none for words
     /// of their own.
-    fn desk_lost_answer(&self, thread: u64, item: u64) -> Option<Option<u32>> {
+    pub(super) fn desk_lost_answer(&self, thread: u64, item: u64) -> Option<Option<u32>> {
         let body = self.desk.threads.body(thread)?;
         body.conversation.items.iter().find_map(|one| match one {
             DeskItem::Ask {
