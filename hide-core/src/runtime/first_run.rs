@@ -25,7 +25,9 @@ impl Runtime {
     /// (an Include past its bounds) proves nothing.
     pub(super) fn first_run_has_devices(&self) -> bool {
         let profiles = &self.snapshot.status.machine_profiles;
-        profiles.state != "ready" || !profiles.profiles.is_empty() || profiles.truncated
+        profiles.state != crate::model::MachineProfilesState::Ready
+            || !profiles.profiles.is_empty()
+            || profiles.truncated
     }
 
     pub(super) fn settle_first_run_devices(&mut self) -> bool {
