@@ -2209,11 +2209,38 @@ impl Runtime {
         self.desk
             .agents
             .insert(agent, (DeskAgentState::Preparing, None));
-        self.push_notice(thread, DeskNotice::Preparing, Some(agent), None);
+        self.push_preparing(thread, agent);
         self.order(Order::Install {
             adapter: agent,
             asked: false,
         });
+    }
+
+    /// Thread `thread` says that `agent`'s adapter is on its way, unless it
+    /// says so already: a fetch an end of Hide cut goes on in the line it
+    /// had. A line stands until an item after it answers it, as the window
+    /// draws it (`noticeSettled`).
+    fn push_preparing(&mut self, thread: u64, agent: AdapterId) {
+        let Some(body) = self.desk.threads.body(thread) else {
+            return;
+        };
+        let last = body.conversation.items.iter().rev().find(|item| {
+            matches!(
+                item,
+                DeskItem::User { .. }
+                    | DeskItem::Reply { .. }
+                    | DeskItem::Notice { .. }
+                    | DeskItem::Ask { lost: Some(_), .. }
+            )
+        });
+        let said = matches!(
+            last,
+            Some(DeskItem::Notice { notice: DeskNotice::Preparing, agent: said, .. })
+                if *said == Some(agent)
+        );
+        if !said {
+            self.push_notice(thread, DeskNotice::Preparing, Some(agent), None);
+        }
     }
 
     /// A reply in thread `thread`: it goes now when nothing stands before
@@ -4740,7 +4767,7 @@ impl Runtime {
                 // (`desk_fetch_adapter`); a `다시 받기` the operator pressed
                 // is answered where it was pressed.
                 if asked && let Some(thread) = self.desk_agent_thread(adapter) {
-                    self.push_notice(thread, DeskNotice::Preparing, Some(adapter), None);
+                    self.push_preparing(thread, adapter);
                 }
             }
             Report::Unread {
