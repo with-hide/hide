@@ -389,7 +389,7 @@ pub struct SessionMetadata {
     pub analysed_end: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkAuthor {
     #[default]
@@ -400,8 +400,9 @@ pub enum WorkAuthor {
 /// One message a session was sent, as its record keeps it. A letter (a
 /// Hide envelope, or the doorbell's `🦉` line) names its sender and is no
 /// request of the operator's (D-18, D-19).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "WorkRequest")]
 pub struct RecordedRequest {
     pub offset: u64,
     pub at_unix_ms: u64,
@@ -478,7 +479,7 @@ pub struct WorkChapter {
 }
 
 /// How a turn ended and its one line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct TurnOutcome {
     pub end: LabelEnd,
     pub line: String,
@@ -487,7 +488,7 @@ pub struct TurnOutcome {
 
 /// The record's top state (D-10): the last turn that was not stopped by a
 /// usage limit, and the limit's line when the newest turn was.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct RecordStatus {
     pub end: LabelEnd,
     pub line: String,
@@ -523,7 +524,7 @@ pub enum SettledState {
 
 /// What a flow's result line shows, newest knowledge first (PRD
 /// session-record-fact-status D-01, D-02, D-04).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FlowResult {
     /// Its last finished turn, else its last turn a limit did not stop,
@@ -540,7 +541,7 @@ pub enum FlowResult {
 
 /// One goal flow (D-03, D-05): the requests sent while it was open, placed
 /// by time, and for a past flow the result of its turns (D-11).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct WorkFlow {
     pub id: String,
     pub name: String,
@@ -552,7 +553,7 @@ pub struct WorkFlow {
     pub result: Option<FlowResult>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MissedKind {
     /// Read only from records `context_label.v9` wrote; v10 no longer asks
@@ -566,7 +567,7 @@ pub enum MissedKind {
     Ask,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MissedStatus {
     Open,
@@ -585,7 +586,7 @@ pub enum MissedStatus {
     Folded,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MissedWork {
     pub id: String,
     pub kind: MissedKind,
@@ -830,7 +831,7 @@ pub struct LedgerContext {
     pub newest_offset: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct WorkOutput {
     pub kind: String,
     pub repository: String,
@@ -851,7 +852,7 @@ pub struct WorkOutput {
     pub settled_at_unix_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct SessionRecord {
     pub session: SessionIdentity,
     pub title: String,
@@ -900,7 +901,8 @@ pub struct SessionRecord {
     pub missed: Vec<MissedWork>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[schemars(rename = "SessionRecordSection")]
 pub struct SessionRecordSnapshot {
     pub session: Option<SessionIdentity>,
     pub loading: bool,
@@ -916,7 +918,7 @@ pub struct SessionRecordSnapshot {
     pub views_omitted: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct SessionWorkSummary {
     pub session: SessionIdentity,
     pub title: String,
@@ -977,7 +979,7 @@ impl LedgerUpdate {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct SessionSearchHit {
     pub session: SessionIdentity,
     pub title: String,
@@ -992,7 +994,7 @@ pub struct SessionSearchHit {
     pub request_count: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionSearchMatch {
     pub kind: String,
     pub text: String,
@@ -1001,7 +1003,7 @@ pub struct SessionSearchMatch {
 }
 
 /// A total order even when devices/providers reuse a native session id.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionSearchCursor {
     pub at_unix_ms: u64,
@@ -1010,7 +1012,7 @@ pub struct SessionSearchCursor {
     pub session_id: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SessionSearchOptions {
     pub request_id: Option<String>,
@@ -1041,7 +1043,7 @@ impl SessionSearchOptions {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionSearchStatus {
     Current,
@@ -1066,7 +1068,7 @@ pub struct SessionSearchPage {
     pub next_cursor: Option<SessionSearchCursor>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct OutputCreator {
     pub source: SessionIdentity,
     pub kind: String,
@@ -1084,7 +1086,8 @@ pub struct OutputCreator {
     pub last_read_at_unix_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[schemars(rename = "SessionWorkSearch")]
 pub struct SessionSearchSnapshot {
     pub query: String,
     pub options: SessionSearchOptions,

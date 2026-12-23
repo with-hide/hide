@@ -30,6 +30,7 @@
 //! action is one change (B18). The caps are the core's; the shell enforces
 //! pixel minimums on top of them because only it has the geometry.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// View areas one checkout's layout may hold at once.
@@ -63,7 +64,7 @@ pub const MAX_BROWSER_TITLE_CHARS: usize = 512;
 /// The page a browser display shows when it has nothing else to show.
 pub const BLANK_PAGE: &str = "about:blank";
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DisplayKind {
     File,

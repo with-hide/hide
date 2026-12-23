@@ -7,6 +7,7 @@
 //! close (D-02, B10). A record lives in `core-state.json` beside the
 //! dormant sleep records and is counted apart from them (D-18).
 
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -510,16 +511,39 @@ pub enum AdmitRefusal {
 /// Protected sessions leave too little room for the incoming record.
 pub const ARCHIVE_FULL: &str = "The archive is full and cannot make enough room while sessions are still in use. Nothing was closed.";
 
+/// Where an archived root stands, as its row draws it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchivedPhase {
+    Archiving,
+    CloseFailed,
+    Unknown,
+    Archived,
+    Deleting,
+}
+
+/// Where bringing an archived member back stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchivedResume {
+    Archived,
+    Queued,
+    Starting,
+    Failed,
+    Unknown,
+    Resumed,
+}
+
 /// One archived root as the 태스크 list and the record draw it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ArchivedSession")]
 pub struct ArchivedSessionSnapshot {
     pub id: String,
     pub device_id: String,
     pub project_root: String,
     pub project_label: String,
     pub checkout_path: String,
-    /// `archiving`, `close_failed`, `unknown`, `archived` or `deleting`.
-    pub phase: &'static str,
+    pub phase: ArchivedPhase,
     /// Whether this row stands in `보관됨`; otherwise the root is live and
     /// the archived members show in its record (B24).
     pub listed: bool,
@@ -530,7 +554,8 @@ pub struct ArchivedSessionSnapshot {
     pub members: Vec<ArchivedMemberSnapshot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "ArchivedMember")]
 pub struct ArchivedMemberSnapshot {
     pub session: crate::links::ledger::SessionIdentity,
     pub agent_kind: String,
@@ -539,12 +564,11 @@ pub struct ArchivedMemberSnapshot {
     pub parent_session_id: Option<String>,
     pub last_line: Option<String>,
     pub pulls: Vec<ArchivedPullSnapshot>,
-    /// `archived`, `queued`, `starting`, `failed`, `unknown` or `resumed`.
-    pub resume: &'static str,
+    pub resume: ArchivedResume,
     pub reason: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct ArchivedPullSnapshot {
     pub url: String,
     /// `url` as its host's unit names it, which the screen compares and
@@ -565,13 +589,13 @@ impl ArchiveRecord {
     ) -> ArchivedSessionSnapshot {
         let root = self.root();
         let phase = if self.deleting {
-            "deleting"
+            ArchivedPhase::Deleting
         } else {
             match self.phase {
-                ArchivePhase::Saving | ArchivePhase::Closing => "archiving",
-                ArchivePhase::CloseFailed => "close_failed",
-                ArchivePhase::CloseUnknown => "unknown",
-                ArchivePhase::Archived => "archived",
+                ArchivePhase::Saving | ArchivePhase::Closing => ArchivedPhase::Archiving,
+                ArchivePhase::CloseFailed => ArchivedPhase::CloseFailed,
+                ArchivePhase::CloseUnknown => ArchivedPhase::Unknown,
+                ArchivePhase::Archived => ArchivedPhase::Archived,
             }
         };
         ArchivedSessionSnapshot {
@@ -594,12 +618,16 @@ impl ArchiveRecord {
                 })
                 .map(|member| {
                     let (resume, reason) = match &member.resume {
-                        Resume::Idle => ("archived", None),
-                        Resume::Queued { .. } => ("queued", None),
-                        Resume::Starting { .. } | Resume::Confirming { .. } => ("starting", None),
-                        Resume::Failed { reason, .. } => ("failed", Some(reason.clone())),
-                        Resume::Unknown { .. } => ("unknown", None),
-                        Resume::Done { .. } => ("resumed", None),
+                        Resume::Idle => (ArchivedResume::Archived, None),
+                        Resume::Queued { .. } => (ArchivedResume::Queued, None),
+                        Resume::Starting { .. } | Resume::Confirming { .. } => {
+                            (ArchivedResume::Starting, None)
+                        }
+                        Resume::Failed { reason, .. } => {
+                            (ArchivedResume::Failed, Some(reason.clone()))
+                        }
+                        Resume::Unknown { .. } => (ArchivedResume::Unknown, None),
+                        Resume::Done { .. } => (ArchivedResume::Resumed, None),
                     };
                     ArchivedMemberSnapshot {
                         session: crate::links::ledger::SessionIdentity {

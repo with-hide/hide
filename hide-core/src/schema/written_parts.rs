@@ -16,14 +16,27 @@ use serde_json::{Value, json};
 use super::*;
 
 mod disk;
+mod links;
+mod memory;
 mod overview_graph;
+mod plans;
+mod pulls;
 mod store;
 
 /// A value beside the name of its type in the contract.
 type Written = (&'static str, Value);
 
 fn all() -> Vec<Written> {
-    [disk::written(), overview_graph::written(), store::written()].concat()
+    [
+        disk::written(),
+        links::written(),
+        memory::written(),
+        overview_graph::written(),
+        plans::written(),
+        pulls::written(),
+        store::written(),
+    ]
+    .concat()
 }
 
 fn value(written: impl Serialize) -> Value {

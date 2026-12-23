@@ -859,7 +859,8 @@ pub struct OpenedViewSnapshot {
 /// D-40). It names the View by the checkout that holds it, and carries only
 /// what Hide already holds about it: an open document's first lines, never
 /// a read or a capture made for the tile.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "RecordView")]
 pub struct RecordViewSnapshot {
     pub device_id: String,
     /// The checkout whose View list holds it.
@@ -10895,30 +10896,6 @@ mod wire_enum_tests {
         assert_wire(&contract, "agent_status_code", &codes);
         checked.insert("agent_status_code");
 
-        use crate::labels::analysis::LabelEnd;
-        let ends = [
-            LabelEnd::Working,
-            LabelEnd::Question,
-            LabelEnd::Blocked,
-            LabelEnd::Done,
-            LabelEnd::Waiting,
-            LabelEnd::Unfinished,
-            LabelEnd::Limited,
-        ];
-        for variant in ends {
-            match variant {
-                LabelEnd::Working
-                | LabelEnd::Question
-                | LabelEnd::Blocked
-                | LabelEnd::Done
-                | LabelEnd::Waiting
-                | LabelEnd::Unfinished
-                | LabelEnd::Limited => {}
-            }
-        }
-        assert_wire(&contract, "label_end", &ends);
-        checked.insert("label_end");
-
         use hide_session::turns::UserTurnKind;
         let user_turns = [UserTurnKind::PlanApproval, UserTurnKind::Question];
         for variant in user_turns {
@@ -11047,25 +11024,6 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "editor_tab_kind", &tab_kinds);
         checked.insert("editor_tab_kind");
-
-        let document_kinds = [
-            DocumentKind::Text,
-            DocumentKind::Markdown,
-            DocumentKind::Image,
-            DocumentKind::Pdf,
-            DocumentKind::Binary,
-        ];
-        for variant in document_kinds {
-            match variant {
-                DocumentKind::Text
-                | DocumentKind::Markdown
-                | DocumentKind::Image
-                | DocumentKind::Pdf
-                | DocumentKind::Binary => {}
-            }
-        }
-        assert_wire(&contract, "document_kind", &document_kinds);
-        checked.insert("document_kind");
 
         let sections = [
             RightPanelSection::Overview,
@@ -11803,54 +11761,6 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "kit_state_variable", &state_variables);
         checked.insert("kit_state_variable");
-        use crate::links::{FileState, IssueSource, LinkTarget, SessionRole};
-        let files = [FileState::Present, FileState::Missing, FileState::Unknown];
-        for variant in files {
-            match variant {
-                FileState::Present | FileState::Missing | FileState::Unknown => {}
-            }
-        }
-        assert_wire(&contract, "link_file_state", &files);
-        checked.insert("link_file_state");
-
-        let sources = [IssueSource::Closes, IssueSource::Hide];
-        for variant in sources {
-            match variant {
-                IssueSource::Closes | IssueSource::Hide => {}
-            }
-        }
-        assert_wire(&contract, "link_issue_source", &sources);
-        checked.insert("link_issue_source");
-
-        let roles = [
-            SessionRole::Created,
-            SessionRole::Worked,
-            SessionRole::Reviewed,
-        ];
-        for variant in roles {
-            match variant {
-                SessionRole::Created | SessionRole::Worked | SessionRole::Reviewed => {}
-            }
-        }
-        assert_wire(&contract, "link_session_role", &roles);
-        checked.insert("link_session_role");
-
-        // An internally tagged enum: its `kind` is the wire string.
-        let targets = [
-            LinkTarget::Pr { number: 1 },
-            LinkTarget::Issue { key: "k".into() },
-        ];
-        let kinds = targets
-            .iter()
-            .map(|target| {
-                match target {
-                    LinkTarget::Pr { .. } | LinkTarget::Issue { .. } => {}
-                }
-                serde_json::to_value(target).unwrap()["kind"].clone()
-            })
-            .collect::<Vec<_>>();
-        assert_wire(&contract, "link_target_kind", &kinds);
-        checked.insert("link_target_kind");
 
         use crate::agent_state::tally::tasks::TaskState as OverviewTaskState;
         let task_states = [
@@ -12511,79 +12421,6 @@ mod wire_enum_tests {
                 .collect();
             assert_wire(&contract, "mission_node_work", &states);
             checked.insert("mission_node_work");
-        }
-
-        {
-            use crate::plans::{Output, Review, StepStatus};
-            let statuses = [
-                StepStatus::Planned,
-                StepStatus::Working,
-                StepStatus::Done,
-                StepStatus::Dropped,
-            ];
-            for variant in statuses {
-                match variant {
-                    StepStatus::Planned
-                    | StepStatus::Working
-                    | StepStatus::Done
-                    | StepStatus::Dropped => {}
-                }
-            }
-            assert_wire(&contract, "plan_step_status", &statuses);
-            checked.insert("plan_step_status");
-            let reviews = [Review::Approved, Review::Proposed];
-            for variant in reviews {
-                match variant {
-                    Review::Approved | Review::Proposed => {}
-                }
-            }
-            assert_wire(&contract, "plan_review", &reviews);
-            checked.insert("plan_review");
-            let outputs = [Output::Pr, Output::File, Output::None];
-            for variant in outputs {
-                match variant {
-                    Output::Pr | Output::File | Output::None => {}
-                }
-            }
-            assert_wire(&contract, "plan_output", &outputs);
-            checked.insert("plan_output");
-            use crate::plans::{DelegationState, Evidence};
-            let states = [
-                DelegationState::Working,
-                DelegationState::Reported,
-                DelegationState::Blocked,
-                DelegationState::Closed,
-            ];
-            for variant in states {
-                match variant {
-                    DelegationState::Working
-                    | DelegationState::Reported
-                    | DelegationState::Blocked
-                    | DelegationState::Closed => {}
-                }
-            }
-            assert_wire(&contract, "plan_delegation_state", &states);
-            checked.insert("plan_delegation_state");
-            // An evidence's kind is its tag on the wire.
-            let evidence = [
-                Evidence::Pr {
-                    repo: String::new(),
-                    number: 1,
-                },
-                Evidence::File {
-                    path: String::new(),
-                },
-            ];
-            let kinds: Vec<serde_json::Value> = evidence
-                .iter()
-                .map(|variant| match variant {
-                    Evidence::Pr { .. } | Evidence::File { .. } => {
-                        serde_json::to_value(variant).unwrap()["kind"].clone()
-                    }
-                })
-                .collect();
-            assert_wire(&contract, "plan_evidence_kind", &kinds);
-            checked.insert("plan_evidence_kind");
         }
 
         let session = crate::links::ledger::SessionIdentity {

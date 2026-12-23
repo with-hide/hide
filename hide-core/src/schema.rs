@@ -87,6 +87,15 @@ fn snapshot_parts(generator: &mut SchemaGenerator) {
     // A project's Memory, and what the operator does with a card.
     generator.subschema_for::<crate::model::MemorySnapshot>();
     generator.subschema_for::<crate::model::MemoryAction>();
+    // Links, work records and the archive.
+    generator.subschema_for::<crate::links::LinkPanelSnapshot>();
+    generator.subschema_for::<crate::links::LinkSummariesSnapshot>();
+    generator.subschema_for::<crate::links::ledger::SessionRecordSnapshot>();
+    generator.subschema_for::<crate::links::ledger::SessionWorkSummary>();
+    generator.subschema_for::<crate::links::ledger::SessionSearchSnapshot>();
+    generator.subschema_for::<crate::session_archive::ArchivedSessionSnapshot>();
+    // Each pane's own plan.
+    generator.subschema_for::<crate::runtime::plans::PlansSnapshot>();
 }
 
 /// The name two of `types` asked for: schemars calls the second `<name>2`.

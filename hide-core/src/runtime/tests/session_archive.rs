@@ -511,7 +511,7 @@ fn a_delete_that_cannot_reach_the_record_keeps_the_row_and_one_that_does_removes
     );
     assert_eq!(
         runtime.snapshot.navigator.archived_sessions[0].phase,
-        "deleting"
+        crate::session_archive::ArchivedPhase::Deleting
     );
     assert!(runtime.ingest_archive_record_deleted(id.clone(), Ok(())));
     assert!(record(&runtime).is_none(), "gone once the save holds it");

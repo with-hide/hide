@@ -427,7 +427,7 @@ fn github_search_snapshot() -> GithubSearchSnapshot {
     }
 }
 
-fn session_identity() -> SessionIdentity {
+pub(super) fn session_identity() -> SessionIdentity {
     SessionIdentity {
         device_id: text("device_id"),
         agent: text("agent"),
@@ -466,7 +466,7 @@ fn backlog_undo_snapshot() -> BacklogUndoSnapshot {
     }
 }
 
-fn thread_source() -> ThreadSource {
+pub(super) fn thread_source() -> ThreadSource {
     ThreadSource {
         bot: text("bot"),
         bot_name: text("bot_name"),
@@ -650,7 +650,7 @@ fn session_pulls() -> SessionPulls {
     }
 }
 
-fn pr_group() -> PrGroup {
+pub(super) fn pr_group() -> PrGroup {
     PrGroup {
         child: Some(session_identity()),
         name: text("name"),
@@ -665,7 +665,7 @@ fn repo_pr() -> RepoPr {
     }
 }
 
-fn pr_settlement() -> PrSettlement {
+pub(super) fn pr_settlement() -> PrSettlement {
     PrSettlement {
         state: SettledState::Merged,
         numbers: vec![1],

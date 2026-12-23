@@ -1925,7 +1925,7 @@ impl Runtime {
                     .as_ref()
                     .is_some_and(|id| self.archive_deletes_sent.contains(id))
                 {
-                    row.phase = "deleting";
+                    row.phase = crate::session_archive::ArchivedPhase::Deleting;
                 }
                 // Members kept by a partial close or a failed resume show in
                 // their live root's record; once that root is gone on a
@@ -1949,8 +1949,10 @@ impl Runtime {
                                 .iter()
                                 .any(|(machine, kind, session, _)| root.is(machine, kind, session))
                     });
-                row.listed |=
-                    root_gone && row.members.iter().any(|member| member.resume != "resumed");
+                row.listed |= root_gone
+                    && row.members.iter().any(|member| {
+                        member.resume != crate::session_archive::ArchivedResume::Resumed
+                    });
             }
             rows
         };
