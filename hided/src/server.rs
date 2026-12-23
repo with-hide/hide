@@ -1875,7 +1875,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "That machine already runs the most panes Hide keeps open there (the detail names the machine and the count); end finished agents on it with hide agent end <id>, which closes their panes, then run the same command again with the same intent"
         }
         "pane_close_failed" => {
-            "The registration or start ended and holds no place, but the engine did not close its pane; run the same command again to close it"
+            "The registration or start ended and holds no place, but its pane was not closed and its agent may still run: the conversation could not be saved (check the free space of Hide's disk) or the engine did not close it; run the same command again to close it, or ask the operator to close the pane with its ✕, which waits for no save"
         }
         "composer_not_empty" => {
             "Someone is typing in the recipient's input, so nothing was typed or recorded; send it again without --force, and it is delivered once they submit"

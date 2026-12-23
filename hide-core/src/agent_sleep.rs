@@ -357,9 +357,8 @@ pub struct SleepRecord {
     /// starts until then, since the agent may still run there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub end_unread: bool,
-    /// The end waits for this record to be on disk
-    /// ([`AgentSleepStore::take_saved_ends`]). It is this process's own
-    /// wait, so the file does not carry it.
+    /// The end waits for this record to be on disk (`Runtime::after_saved`).
+    /// It is this process's own wait, so the file does not carry it.
     #[serde(skip)]
     pub end_waits_for_save: bool,
     /// The existing read-axis engine mark that scopes `ended_seq`.
@@ -640,27 +639,6 @@ impl AgentSleepStore {
                 record.ended_seq = record.state_change_seq;
             }
         }
-    }
-
-    /// Takes the ends that waited for the save of `saved`, each pane with
-    /// when its end was asked for. One asked for after `saved` was read
-    /// waits for the next save.
-    pub fn take_saved_ends(&mut self, saved: &Self) -> Vec<(String, u64)> {
-        self.records
-            .iter_mut()
-            .filter(|(pane_id, record)| {
-                record.end_waits_for_save
-                    && saved.records.get(*pane_id).is_some_and(|written| {
-                        written.end_waits_for_save
-                            && written.session_id == record.session_id
-                            && written.since_unix_ms == record.since_unix_ms
-                    })
-            })
-            .map(|(pane_id, record)| {
-                record.end_waits_for_save = false;
-                (pane_id.clone(), record.since_unix_ms)
-            })
-            .collect()
     }
 
     /// Reconciles the records of one machine with its session and adds a row
@@ -1787,30 +1765,6 @@ mod tests {
             "state sequences are only comparable within the engine that issued them"
         );
         assert!(store.records.is_empty());
-    }
-
-    /// An end asked for while an earlier save is under way waits for the
-    /// save that holds its own record.
-    #[test]
-    fn an_end_starts_once_and_only_after_the_save_that_holds_its_record() {
-        let mut store = AgentSleepStore::default();
-        let begin = |store: &mut AgentSleepStore, pane: &str, since| {
-            let record = SleepRecord::ending(&agent(pane), None, since).unwrap();
-            store.records.insert(pane.into(), record);
-        };
-        begin(&mut store, "w1:p1", 1);
-        let first = store.clone();
-        begin(&mut store, "w1:p2", 1);
-        assert_eq!(store.take_saved_ends(&first), [("w1:p1".to_owned(), 1)]);
-        let second = store.clone();
-        assert_eq!(
-            store.take_saved_ends(&second),
-            [("w1:p2".to_owned(), 1)],
-            "the first is not started again"
-        );
-        // The pane's record was dropped and begun again since the save.
-        begin(&mut store, "w1:p1", 2);
-        assert!(store.take_saved_ends(&first).is_empty());
     }
 
     #[test]

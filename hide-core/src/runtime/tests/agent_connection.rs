@@ -3,6 +3,7 @@
 //! D-23). Expected answers come from the PRD, not from the projector.
 
 use super::*;
+use crate::agent_sleep_engine::EndError;
 use crate::model::{
     PaneConnectionReason, PaneConnectionSnapshot, PaneLayoutNodeSnapshot, PaneLayoutSnapshot,
     PaneReopenFailure, PaneReopenSnapshot,
@@ -363,7 +364,7 @@ fn reopen_runs_once_per_pane_and_a_refusal_leaves_the_pane_as_it_was() {
         Err(ReopenFailure {
             code: PaneReopenFailure::EndRefused,
             detail: "the agent did not hand the terminal back".into(),
-            ended: false,
+            end: Some(Err(EndError::Failed("refused".into()))),
         }),
     ));
     assert_eq!(
@@ -431,9 +432,9 @@ fn a_pane_whose_reopen_runs_goes_to_sleep_only_once_it_is_done() {
     assert!(asleep(&runtime), "the reopen is done");
 }
 
-/// An agent that was ended and could not be started again has no row for the
-/// pane's chip to hang the failure on, so the failure is published once as
-/// the snapshot's error; a refusal that left the agent in place is not.
+/// An agent that was ended and could not be started again keeps its row,
+/// asleep, and since the row does not say why, the failure is published once
+/// as the snapshot's error; a refusal that left the agent in place is not.
 #[test]
 fn a_reopen_that_ended_the_agent_and_could_not_start_it_is_still_published() {
     let mut runtime = runtime();
@@ -442,27 +443,31 @@ fn a_reopen_that_ended_the_agent_and_could_not_start_it_is_still_published() {
     runtime.ingest_hook_diagnosis(diagnosis(installed(), installed()));
     feed(&mut runtime, &[("w1:p1", "claude", false)]);
     assert!(reopen(&mut runtime, "w1:p1"));
+    runtime
+        .note_reopen("w1:p1")
+        .expect("its row is put down before the end");
 
-    // The engine ended the agent: the pane is still there with no agent row.
+    // The engine ended the agent, and lists none in the pane.
     let mut ended = session(&[("w1:p1", "claude", false)]);
     ended["agents"] = serde_json::json!([]);
     runtime.ingest_session(Ok(
         crate::sidebar::owned_label_fixture(ended).expect("session payload")
     ));
-    assert_eq!(
-        reopen_of(&runtime, "w1:p1"),
-        None,
-        "a pane without an agent has no chip to carry anything"
-    );
     assert!(runtime.ingest_pane_reopen(
         "w1:p1",
         Err(ReopenFailure {
             code: PaneReopenFailure::StartRefused,
             detail: "agent_name_taken: name is used".into(),
-            ended: true,
+            end: Some(Ok(1)),
         }),
     ));
 
+    let slept = |runtime: &Runtime| {
+        let agents = &runtime.snapshot.navigator.agents;
+        let row = agents.iter().find(|agent| agent.pane_id == "w1:p1")?;
+        row.sleep.as_ref().map(|sleep| sleep.state.clone())
+    };
+    assert_eq!(slept(&runtime).as_deref(), Some("sleeping"));
     let error = runtime
         .snapshot
         .status
@@ -489,7 +494,7 @@ fn a_reopen_that_ended_the_agent_and_could_not_start_it_is_still_published() {
         Err(ReopenFailure {
             code: PaneReopenFailure::EndRefused,
             detail: "refused".into(),
-            ended: false,
+            end: Some(Err(EndError::Failed("refused".into()))),
         }),
     ));
     assert!(runtime.snapshot.status.last_error.is_none());
@@ -1017,6 +1022,160 @@ fn a_reopen_through_the_worker_waits_for_the_engine_to_release_the_name() {
     );
     let first_start = methods.iter().position(|m| *m == "start_agent").unwrap();
     assert!(methods[..first_start].iter().all(|m| *m != "start_agent"));
+}
+
+/// Two Claude panes, the second with a conversation a reopen resumes.
+fn resumable() -> serde_json::Value {
+    let mut payload = session(&[("w1:p1", "claude", true), ("w1:p2", "claude", false)]);
+    payload["agents"][1]["agent_session"]["value"] = "11111111-1111-4111-8111-111111111111".into();
+    payload
+}
+
+/// [`resumable`] with neither pane heard, ready to be reopened on `engine`
+/// with its state saved on the save thread, as a running daemon does.
+fn unheard_on(engine: &Fake) -> SharedRuntime {
+    let mut runtime = runtime();
+    kit_rows(&mut runtime, None);
+    runtime.ingest_hook_diagnosis(diagnosis(installed(), installed()));
+    runtime.ingest_session(Ok(
+        crate::sidebar::owned_label_fixture(resumable()).expect("session payload")
+    ));
+    for pane in runtime
+        .snapshot
+        .navigator
+        .workspaces
+        .iter_mut()
+        .flat_map(|workspace| workspace.checkouts.iter_mut())
+        .flat_map(|checkout| checkout.tabs.iter_mut())
+        .flat_map(|tab| tab.panes.iter_mut())
+    {
+        pane.cwd = std::env::temp_dir().to_string_lossy().into_owned();
+    }
+    let shared = SharedRuntime::new(runtime);
+    {
+        let mut guard = shared.lock().unwrap();
+        let mut live = engine.live();
+        live.runtime = shared.weak();
+        guard.live = Some(live);
+        guard.install_worker_context(shared.weak(), crate::handle::ChangeNotifier::noop());
+    }
+    shared
+}
+
+/// The daemon dies at any moment of a reopen, from the key that ends the
+/// agent to the start of the new one: what the disk held then draws the
+/// agent's row, whether or not the engine still lists it.
+#[test]
+fn a_daemon_that_dies_at_any_moment_of_a_reopen_starts_again_with_the_row() {
+    let read = Arc::new(Mutex::new(None::<PathBuf>));
+    let state = Arc::clone(&read);
+    let (tell, moments) = std::sync::mpsc::channel();
+    let mut ended = false;
+    let fake = FakeEngine::start(move |method, _| {
+        let disk = state
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|path| std::fs::read(path).ok());
+        tell.send((method, disk)).unwrap();
+        match method {
+            "agent_state" => reply(fake::agent_state(&reopened_agent())),
+            "delivery_agent" => reply(fake::delivery_agent(&reopened_agent())),
+            "pane_processes" => reply(fake::processes(&serde_json::json!({
+                "shell_pid": 42, "foreground_process_group_id": if ended { 42 } else { 4242 },
+                "foreground_processes": [{"pid": 42, "name": "zsh"}]
+            }))),
+            "read_screen" => reply(crate::engine::PaneText {
+                text: String::new(),
+                truncated: false,
+            }),
+            "send_keys" => {
+                ended = true;
+                reply(())
+            }
+            "start_agent" => reopened_start(),
+            "renew_holder" => reply(hide_node_link::holders::HolderRenewal::Current),
+            other => panic!("unexpected {other}"),
+        }
+    });
+    let shared = unheard_on(&fake);
+    *read.lock().unwrap() = Some(shared.lock().unwrap().state_path.clone());
+    assert!(reopen(&mut shared.lock().unwrap(), "w1:p2"));
+    wait(&shared, "the reopen to settle", |runtime| {
+        !matches!(
+            runtime.pane_reopens.get("w1:p2"),
+            Some(PaneReopenSnapshot::Pending)
+        )
+    });
+    {
+        let guard = shared.lock().unwrap();
+        assert_eq!(guard.pane_reopens.get("w1:p2"), None, "it was reopened");
+        assert!(guard.snapshot.ui_state.agent_sleep.records.is_empty());
+        assert!(guard.input_gate().admit("w1:p2").is_ok(), "it takes input");
+    }
+
+    let moments = moments
+        .try_iter()
+        .skip_while(|(method, _)| *method != "send_keys")
+        .collect::<Vec<_>>();
+    assert!(moments.iter().any(|(method, _)| *method == "start_agent"));
+    for (moment, disk) in moments {
+        for listed in [false, true] {
+            let place = tempfile::tempdir().unwrap();
+            let state = place.path().join("core-state.json");
+            if let Some(disk) = &disk {
+                std::fs::write(&state, disk).unwrap();
+            }
+            let mut payload = resumable();
+            if !listed {
+                payload["agents"].as_array_mut().unwrap().truncate(1);
+            }
+            let mut restarted = super::agent_sleep::restarted_on(&state);
+            restarted.begin_read_connection(None);
+            restarted.ingest_session(Ok(
+                crate::sidebar::owned_label_fixture(payload).expect("session payload")
+            ));
+            assert!(
+                restarted
+                    .snapshot
+                    .navigator
+                    .agents
+                    .iter()
+                    .any(|agent| agent.pane_id == "w1:p2"),
+                "no row after a daemon that died at {moment}, the engine listing it: {listed}"
+            );
+        }
+    }
+}
+
+/// A reopen the disk refuses to note ends nothing: the agent runs on, its
+/// pane takes input and says the reopen failed.
+#[test]
+fn a_reopen_that_cannot_be_noted_leaves_the_agent_running() {
+    let fake = FakeEngine::absent();
+    let shared = unheard_on(&fake);
+    // A file stands where the state's folder has to be.
+    let place = tempfile::tempdir().unwrap();
+    let blocked = place.path().join("not-a-folder");
+    std::fs::write(&blocked, b"").unwrap();
+    {
+        let mut guard = shared.lock().unwrap();
+        guard.state_path = blocked.join("core-state.json");
+        assert!(reopen(&mut guard, "w1:p2"));
+    }
+    wait(&shared, "the reopen to settle", |runtime| {
+        reopen_of(runtime, "w1:p2")
+            == Some(PaneReopenSnapshot::Failed {
+                reason: PaneReopenFailure::EndRefused,
+            })
+    });
+    assert!(
+        !fake.methods().contains(&"agent_state"),
+        "the end's first step reads the agent"
+    );
+    let guard = shared.lock().unwrap();
+    assert!(guard.snapshot.ui_state.agent_sleep.records.is_empty());
+    assert!(guard.input_gate().admit("w1:p2").is_ok(), "it takes input");
 }
 
 /// The pane's agent as the reopen reads it before touching it.
