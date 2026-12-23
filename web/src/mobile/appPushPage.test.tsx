@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { importAppFirst } from "./testPage";
 
 // The page inside the app with only what the app's host provides substituted: Capacitor's bridge with a stand-in of
 // the Android app's `HidePush` and `HideKeychain`, and the encrypted socket to the computer (the Noise relay is proved
@@ -44,6 +45,8 @@ let permission = "unknown";
 
 let root: Root;
 let host: HTMLElement;
+
+importAppFirst(() => Promise.all([import("./connection"), import("./appPush"), import("./SettingsScreen"), import("./language")]));
 
 beforeEach(() => {
   FakeSocket.all = [];

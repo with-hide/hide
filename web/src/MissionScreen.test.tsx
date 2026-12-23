@@ -320,8 +320,10 @@ describe("opening a mission (B2, B13, D-04; operator decision 2026-11-09)", () =
     expect(useUiStore.getState().screen).toEqual({ kind: "missions" });
     expect(useUiStore.getState().missions).toMatchObject({ deviceId: "mini", selected: "mission-9" });
     expect(events.filter((event) => event.kind === "focus_device").map((event) => event.payload)).toEqual([{ device_id: "mini" }]);
-    // The sidebar row always opens the table on the device in front, every project and 끝남 folded.
-    act(() => useUiStore.getState().setMissions({ projectId: "w2", closedAll: true }));
+  });
+
+  it("opens the table from the sidebar row on the device in front, every project and 끝남 folded", async () => {
+    const { actions } = await mount({ place: { deviceId: "mini", selected: "mission-9", projectId: "w2", closedAll: true } });
     act(() => actions.openMissions());
     expect(useUiStore.getState().missions).toEqual(MISSION_ENTRY);
   });
@@ -331,8 +333,10 @@ describe("opening a mission (B2, B13, D-04; operator decision 2026-11-09)", () =
     act(() => actions.showMissionOnScreen("mission-1"));
     expect(useUiStore.getState().missions.projectId).toBeNull();
     expect(q('[data-mission-list-row="mission-1"]')?.getAttribute("aria-current")).toBe("true");
-    act(() => actions.showMissionOnScreen("mission-3"));
-    act(() => useUiStore.getState().setMissions({ projectId: "w2" }));
+  });
+
+  it("keeps a chip that holds the mission (B10)", async () => {
+    const { actions } = await mount({ place: { projectId: "w2" } });
     act(() => actions.showMissionOnScreen("mission-3"));
     expect(useUiStore.getState().missions.projectId).toBe("w2");
   });
