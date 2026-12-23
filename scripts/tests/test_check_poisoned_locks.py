@@ -31,7 +31,9 @@ GOES_ON = [
     "let guard = runtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner());",
     "let guard = match runtime.lock() { Ok(guard) => guard, Err(poisoned) => poisoned.into_inner() };",
     "let mut pending = self.lock(); pending.go();",
+    "let held = self.lock()?;",
     "let guard = wake.wait_timeout(guard, wait(1)).unwrap_or_else(PoisonError::into_inner).0;",
+    "let guard = wake.wait_timeout(guard, wait(1)).map(|(guard, _)| guard).unwrap_or_else(|p| p.into_inner().0);",
     "// let guard = runtime.lock().unwrap();",
     "let text = \"runtime.lock().unwrap()\";",
 ]
@@ -78,6 +80,17 @@ class PoisonedLocks(unittest.TestCase):
             with self.subTest(body):
                 _, check = self.tree(body, {})
                 self.assertEqual(self.run_check(check), (0, ""))
+
+    def test_every_crate_the_daemon_runs_is_read(self):
+        root, check = self.tree("", {})
+        for tree in check.TREES:
+            self.assertTrue((ROOT / tree).is_dir(), tree)
+        below = root / "hide-node/src/link.rs"
+        below.parent.mkdir(parents=True)
+        below.write_text("fn run() { let guard = held.lock().unwrap(); }\n")
+        code, err = self.run_check(check)
+        self.assertEqual(code, 1)
+        self.assertIn("hide-node/src/link.rs", err)
 
     def test_the_baseline_only_goes_down(self):
         for name, value in {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}.items():

@@ -5,14 +5,15 @@ A panic while a thread holds a lock poisons it for the rest of the process. The
 daemon goes on after a panic, so a place that reads the poison as a failure
 (`let Ok(guard) = runtime.lock() else { return }`, `.lock().ok()?`,
 `.lock().unwrap()`) stops working for good while the app looks alive. A lock is
-taken with `recover::lock`, or with `PoisonError::into_inner` where a condvar
-wait hands the guard back.
+taken with `recover::lock`; a crate below `hide-core`, and a condvar wait that
+hands the guard back, take it with `PoisonError::into_inner`.
 
-Read here: the production Rust of `hide-core/src` and `hided/src`; comments,
-literals and test code are left out. Counted: `lock()`, `try_lock()`,
+Read here: the production Rust of every crate the daemon runs (`TREES`);
+comments, literals and test code are left out. Counted: `lock()`, `try_lock()`,
 `wait_timeout(...)`, `wait_while(...)` and `wait_timeout_while(...)` whose result
-is matched on, unwrapped or turned into an error or a default. `wait(...)` is not
-read, since a child, a ticket and a condvar all spell it so.
+is matched on, unwrapped or turned into an error or a default. `self.lock()` is a
+type's own method, not a mutex. `wait(...)` is not read, since a child, a ticket
+and a condvar all spell it so.
 
 `scripts/poisoned-locks-baseline.json` holds how many each file has today, never a
 line number. A file fails when it has more; `--lower` brings the numbers down, and
@@ -31,9 +32,17 @@ import rust_scan  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "scripts" / "poisoned-locks-baseline.json"
-TREES = ("hide-core/src", "hided/src")
+TREES = tuple(
+    f"{crate}/src"
+    for crate in (
+        "hide-agent-adapter", "hide-agent-hooks", "hide-ai", "hide-core", "hide-desk", "hide-holder-protocol",
+        "hide-host", "hide-kit", "hide-memory", "hide-node", "hide-node-link", "hide-peer", "hide-peer-iroh",
+        "hide-peer-protocol", "hide-platform", "hide-project", "hide-relay-protocol", "hide-screen-rules",
+        "hide-session", "hide-shell", "hide-voice", "hided",
+    )
+)
 
-TAKEN = re.compile(r"\.\s*(?:(?:try_)?lock\s*\(\s*\)|wait_(?:timeout_while|timeout|while)\s*(?=\())")
+TAKEN = re.compile(r"(?<!\bself)\.\s*(?:(?:try_)?lock\s*\(\s*\)|wait_(?:timeout_while|timeout|while)\s*(?=\())")
 GIVES_UP = re.compile(
     r"\s*(?:\?|\.\s*(?:ok|err|map|map_err|map_or|map_or_else|and_then|is_ok|is_err|is_ok_and|is_err_and"
     r"|expect|unwrap|unwrap_or|unwrap_or_default|unwrap_or_else|ok_or|ok_or_else|or_else)\b)"
@@ -66,6 +75,10 @@ def give_ups(raw: str) -> list:
         if after:
             method = after.group(0).strip()
             opening = code.find("(", after.end())
+            if method.endswith("map"):  # `.map(|(guard, _)| guard)` before the same recovery
+                rest = GIVES_UP.match(code, closing(code, opening))
+                if rest and rest.group(0).strip().endswith("unwrap_or_else"):
+                    method, opening = "unwrap_or_else", code.find("(", rest.end())
             if method.endswith("unwrap_or_else") and "into_inner" in code[opening:closing(code, opening)]:
                 continue
         else:
@@ -140,7 +153,8 @@ def main(argv: list) -> int:
     if failures:
         print("\n".join(failures), file=sys.stderr)
         print(
-            "Take the lock with `recover::lock` (hide-core/src/recover.rs), which goes on after a panic; "
+            "Take the lock with `recover::lock` (hide-core/src/recover.rs), or below hide-core with "
+            "`.unwrap_or_else(PoisonError::into_inner)`, which go on after a panic; "
             "docs/adr/0006-resident-process-ownership.md, A panic in the daemon.",
             file=sys.stderr,
         )
