@@ -3776,7 +3776,7 @@
                     "type": "object"
                 },
                 "PsState": {
-                    "description": "The row's mark as every surface draws it (docs/status-model.md, The mark), `disconnected` for a row on a device that does not answer, `closed` for a registration whose pane was closed for Reopen closed, `background` for a registration whose agent moved its conversation to its own background session outside its pane, and `ended` for an ended registration.",
+                    "description": "The row's mark as every surface draws it (docs/status-model.md, The mark), `disconnected` for a row on a device that does not answer, `closed` for a registration whose pane was closed for Reopen closed or waits for Retry with its shell gone, `background` for a registration whose agent moved its conversation to its own background session outside its pane, and `ended` for an ended registration.",
                     "enum": [
                         "turn",
                         "look",
@@ -15488,7 +15488,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:ddb17d13d4c28c145efb8a4263bd04243c291a999e841bc923a2f52015fb8c71",
+    "digest": "sha256:ed3603117abd106006c794e6eb04286eb65cd8403366862c452a4991eb648435",
     "envelopes": {
         "access": {
             "answer": "value",

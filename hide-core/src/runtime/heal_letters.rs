@@ -23,10 +23,11 @@
 //! (`Body::Children`), once each has an outcome: it came back
 //! (`Lost::Back`: it reported after its resume, or its engine is done with
 //! it and its registration stands) or its engine could not resume it
-//! (`Lost::NotWoken`); a child whose registration ended before its line
-//! could go is said there too (`Lost::NotTold`). A mission worker the
-//! engine could not resume is its Conductor's `worker_ended` raise already,
-//! so it is not said twice.
+//! (`Lost::NotWoken`), one whose pane still holds it for a Retry included,
+//! which is said again as `Lost::Back` once it does; a child whose
+//! registration ended before its line could go is said there too
+//! (`Lost::NotTold`). A mission worker the engine could not resume is its
+//! Conductor's `worker_ended` raise already, so it is not said twice.
 //!
 //! Every line is owed to a registration, never to a pane, so a line never
 //! reaches another agent that took the pane; it stays owed until the ledger
@@ -459,20 +460,33 @@ impl Runtime {
         }
     }
 
-    /// The registrations the engine could not resume: each leaves its
-    /// parent's count and its line to go on, and its parent is told by name,
-    /// once, unless it is a mission's worker, whose Conductor hears it as
-    /// `worker_ended`.
+    /// The registrations the engine could not resume and that end: each
+    /// loses its line to go on, and its parent is told
+    /// ([`Self::tell_not_woken`]).
     pub(in crate::runtime) fn heal_not_woken(&mut self, ended: &[String]) {
+        for id in ended {
+            self.heal_letters.owed_mut().remove(&format!("go-on:{id}"));
+        }
+        self.tell_not_woken(ended);
+    }
+
+    /// The registrations whose agent did not come back: each leaves its
+    /// parent's count, and its parent is told by name, once, unless it is a
+    /// mission's worker, whose Conductor hears it as `worker_ended`. One its
+    /// pane still holds keeps its line to go on for the Retry that brings it
+    /// back, which its parent hears as it does of any resume.
+    pub(in crate::runtime) fn tell_not_woken(&mut self, lost: &[String]) {
+        if lost.is_empty() {
+            return;
+        }
         let Ok(ledger) = self.delivery_ledger.clone() else {
             return;
         };
-        for id in ended {
+        for id in lost {
             let Some(record) = ledger.agents.iter().find(|record| &record.id == id) else {
                 continue;
             };
             let letters = &mut self.heal_letters;
-            letters.owed_mut().remove(&format!("go-on:{id}"));
             let Some(parent) = &record.parent else {
                 continue;
             };
@@ -589,7 +603,7 @@ impl Runtime {
 
     /// Whether `device`'s engine names `pane` (its own id) healing and the
     /// core still reads it so.
-    fn still_healing(&self, device: &str, pane: &str) -> bool {
+    pub(in crate::runtime) fn still_healing(&self, device: &str, pane: &str) -> bool {
         self.heal_letters
             .healing
             .get(device)

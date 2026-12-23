@@ -1050,6 +1050,84 @@ fn a_device_child_not_resumed_in_its_resumes_publish_is_counted_with_its_parent(
     );
 }
 
+/// with-hide/hide#4435: a child whose shell ended before it rested, its pane
+/// holding it for a Retry, reads closed and its parent is told once that it
+/// could not be woken. Retry says one more resume of the same registration:
+/// the parent hears it came back, and the child gets the one line to go on it
+/// was owed since the cut.
+#[test]
+fn a_child_its_pane_holds_is_told_not_woken_once_and_back_after_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = runtime();
+    let node = runtime.node().as_str().to_owned();
+    let parent = actor(&node, "w1:p9", "s-9");
+    let child = actor(&node, "w1:p1", "s-1");
+    registered(
+        &mut runtime,
+        vec![
+            record("agent-9", &parent, None),
+            record("agent-1", &child, Some("agent-9")),
+        ],
+    );
+    started_with(&mut runtime, root.path(), &[("w1:p1", "s-1", true)]);
+    heal(&mut runtime, &node, &["w1:p1".to_owned()], 1_000);
+    let read = |held: bool, other: &str| {
+        let mut read: crate::sidebar::SessionSnapshotPayload =
+            serde_json::from_value(serde_json::json!({
+                "panes": [{"pane_id": "w1:p1"}, {"pane_id": "w1:p9"}, {"pane_id": other}],
+                "agents": [{"id": "w1:p9", "pane_id": "w1:p9", "agent": "claude",
+                    "agent_status": "idle", "state_change_seq": 1, "lineage_session": "s-9"}],
+            }))
+            .unwrap();
+        read.panes[0].no_agent = held.then(|| {
+            crate::session_sync::NoAgent::Kept(crate::session_sync::NotResumed {
+                pane_id: "w1:p1".into(),
+                agent: "claude-code".into(),
+                session: None,
+                why: "the pane's shell ended (fixture)".into(),
+            })
+        });
+        read
+    };
+    let life = |runtime: &Runtime| super::closed_registrations::life_of(runtime, "agent-1");
+    // The shell ends; a read of another pane's change after it says nothing new.
+    for other in ["w1:p2", "w1:p3"] {
+        runtime.note_healing(&node, &[], 2_000);
+        runtime.observe_delivery_laid(&node, &read(true, other), Some("scope"), None);
+        assert!(runtime.delivery_registrations_gone().is_empty());
+        assert_eq!(life(&runtime), crate::delivery::answer::Runtime::Closed);
+        // What a mission's and a plan's cap leave out, and a mission reads as
+        // no worker, as for an agent closed for Reopen closed.
+        assert!(runtime.closed_registration_ids().contains("agent-1"));
+        let told = admit(&mut runtime);
+        if other == "w1:p2" {
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert_eq!(told[0].0, "w1:p9");
+            assert!(told[0].1.starts_with("Could not wake"), "{}", told[0].1);
+        } else {
+            assert!(told.is_empty(), "told once: {told:?}");
+        }
+    }
+
+    heal(&mut runtime, &node, &["w1:p1".to_owned()], 3_000);
+    runtime.observe_delivery_laid(&node, &read(false, "w1:p3"), Some("scope"), None);
+    assert_eq!(life(&runtime), crate::delivery::answer::Runtime::Running);
+    assert!(runtime.closed_registration_ids().is_empty());
+    runtime.hook_after_heal(&node, "w1:p1", true);
+    observe(&mut runtime, &child);
+    let mut told = admit(&mut runtime);
+    told.sort();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(
+        told[0],
+        (
+            "w1:p1".to_owned(),
+            "Carry on with the work that was cut off.".to_owned()
+        )
+    );
+    assert!(told[1].1.starts_with("Resumed: 1"), "{}", told[1].1);
+}
+
 /// A core on the state folder `state`: a parent and its children, registered
 /// on this machine as `agent-9` and `agent-1`, `agent-2`, in the ledger that
 /// folder keeps.

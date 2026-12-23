@@ -485,6 +485,10 @@ impl Runtime {
         let Some(panes) = &read.panes else {
             return true;
         };
+        // Its pane holds it with no shell running, so nothing of it works.
+        if read.keeps(record) {
+            return false;
+        }
         let left = self.seen_agents.left(&record.id);
         if !panes.contains(&record.pane) {
             return left.is_none() && !self.registrations_gone.contains_key(&record.id);
