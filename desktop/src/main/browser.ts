@@ -2358,13 +2358,16 @@ export class BrowserViews {
    * unloaded, by its record, or an outside page by `grant`, which hided read from the core's
    * display, since no inventory row names it; this window holds the grant while a tab stands on it.
    * A file page, of a checkout or outside, loads again only for a file capability (`file`).
+   * An outside page takes the time of this load as its stamp, as the core's stamps are times
+   * (`next_browser_load`): shown after it, the page stands as the agent left it, and only a
+   * later open loads its file again.
    */
   async cdpRevive(scope: CdpScope, file: boolean, grant?: string): Promise<"none" | "loaded" | "failed"> {
     const window = this.window;
     if (!window || !scope.display_id) return "none";
     const key = viewKey(scope.workspace, scope.display_id);
     const record: Unloaded | undefined = grant === undefined ? this.unloaded.get(key)
-      : file && this.externals.pageUrl(grant) ? { workspace: scope.workspace, id: scope.display_id, area_id: scope.area_id, url: "", load: 0, device: null, bounds: null } : undefined;
+      : file && this.externals.pageUrl(grant) ? { workspace: scope.workspace, id: scope.display_id, area_id: scope.area_id, url: "", load: this.idle.now(), device: null, bounds: null } : undefined;
     if (!record || record.area_id !== scope.area_id || this.cdpAreas.get(key) !== scope.area_id) return "none";
     if (!file && isFileAddress(record.url)) return "none";
     let page = this.pages.get(key);

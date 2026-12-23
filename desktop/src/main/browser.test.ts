@@ -862,7 +862,18 @@ describe("unloading hidden pages (PRD browser-tab-idle-unload)", () => {
       expect(await subject.cdpRevive(outside, false, grant)).toBe("none");
       expect(created).toHaveLength(1);
       expect(await subject.cdpRevive(outside, true, grant)).toBe("loaded");
-      expect(created[1]).toEqual({ id: "outside", area_id: "a1", url: "", load: 0, rect: null, visible: false, grant });
+      const now = created[1]!.load as number;
+      expect(now).toBeGreaterThan(0);
+      expect(created[1]).toEqual({ id: "outside", area_id: "a1", url: "", load: now, rect: null, visible: false, grant });
+      // Shown for the open the agent's load came after, the page stands as it is; a later open loads its file again.
+      const standing = page("outside", { applied: now, grant, partition: (Reflect.get(subject, "externals") as ExternalFiles).partition(grant)!, fileRestricted: false, state: { url: "", loading: false, failure: null } });
+      const load = vi.fn();
+      Reflect.set(subject, "load", load);
+      const shown = (stamp: number) => Reflect.get(subject, "refresh").call(subject, standing.source, {}, workspace, { id: "outside", area_id: "a1", url: "", load: stamp, rect: null, visible: true, grant }) as { changed: boolean };
+      expect(shown(now - 33).changed).toBe(false);
+      expect(load).not.toHaveBeenCalled();
+      expect(shown(now + 1).changed).toBe(true);
+      expect(load).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
       fs.rmSync(root, { recursive: true, force: true });
