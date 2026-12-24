@@ -2660,11 +2660,11 @@ mod tests {
         assert!(stalls(&m, Some(&merged), false, &[false], &[]).is_empty());
     }
 
-    /// Operator decision 2026-12-24: a pull request stands idle only while
-    /// nothing says who moves it next. An agent of the node at work, a CI
-    /// that runs or cannot be read, a place in the merge queue or one the
-    /// host has not said, an approval the branch rule asks for, a conflict,
-    /// or a wait, a question or a raise the mission records each answer it.
+    /// Operator decision 2026-12-24: a pull request stands still only while
+    /// nothing says who moves it next. A CI that runs or cannot be read, a
+    /// place in the merge queue or one the host has not said, an approval the
+    /// branch rule asks for, a conflict, or a wait, a question or a raise the
+    /// mission records each answer it.
     #[test]
     fn a_pull_request_stands_still_only_while_nothing_holds_it() {
         let still = || {
