@@ -1546,6 +1546,28 @@ it("pages past the phone items it keeps, shows a history gap and returns from th
   }
 });
 
+// The pages held end before the thread does once its newest gave way to older ones: a refresh keeps them, the way back does not.
+it("reads the newest page in place of the held ones from the way back to the end", async () => {
+  const { q, serve, click, calls, answer, store, unmount } = await connect();
+  try {
+    const threads = await import("./botThreads");
+    const said = (id: number) => ({ kind: "user" as const, id, text: `post ${id}`, at_ms: NOW, mentions: [], files: [] });
+    const held = () => threads.pageItems(store.usePhone.getState().botPage!).map((item) => item.id);
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: { ...page(), items: [said(10), said(11)], newer: true } });
+    await act(async () => { threads.readThread(12); });
+    await answer({ ok: true, value: { ...page(), items: [said(90), said(91)], more: true } });
+    expect(held()).toEqual([10, 11]);
+    await click("[data-thread-latest]");
+    expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
+    await answer({ ok: true, value: { ...page(), items: [said(90), said(91)], more: true } });
+    expect([held(), q("[data-thread-latest]")]).toEqual([[90, 91], null]);
+  } finally {
+    await unmount();
+  }
+});
+
 // with-hide/hide issue 4185: the desktop's own `지금 전달`, a finger's height tall, where the computer says the running turn takes it.
 it("gives a waiting message to the running turn from its button, where the page offers it", async () => {
   const { q, all, serve, click, calls, answer, unmount } = await connect();
