@@ -809,9 +809,12 @@ fn words_typed_into_a_running_turn_hold_the_rest_until_a_turn_took_them() {
         (None, false),
         (Some("hook"), true),
         (Some("hook"), false),
+        (Some("hook at rest"), true),
         (Some("record"), false),
     ] {
         let case = format!("shown by {proof:?}, begins {begins}");
+        // The turn may end between the typing and what shows the words.
+        let ends_first = proof == Some("hook at rest");
         let mut team = Team::new(["idle"; 4]);
         team.stop();
         turn(&mut team, "working");
@@ -821,6 +824,9 @@ fn words_typed_into_a_running_turn_hold_the_rest_until_a_turn_took_them() {
         team.tick(10 * RECORD_WAIT_MS);
         let words = team.halt().telling().expect("still on their way");
         assert!(!words.unconfirmed, "its turn runs");
+        if ends_first {
+            turn(&mut team, "done");
+        }
         if proof == Some("record") {
             team.conductor_records(line);
             team.tick(0);
@@ -836,7 +842,11 @@ fn words_typed_into_a_running_turn_hold_the_rest_until_a_turn_took_them() {
             team.runtime.halt_words_prompted(&conductor, &digest(&line));
             assert!(team.halt().telling().is_none(), "{case}");
         }
-        turn(&mut team, "done");
+        if ends_first {
+            team.tick(0);
+        } else {
+            turn(&mut team, "done");
+        }
         if proof.is_none() {
             team.tick(RECORD_WAIT_MS + 1_000);
             assert!(team.halt().telling().unwrap().unconfirmed);
