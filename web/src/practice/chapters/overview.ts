@@ -8,19 +8,18 @@ export default chapter<TourModel>({
   number: 1,
   version: 6,
   world: TOUR_WORLD,
-  quest: true,
   preview: "zones",
   steps: [
-    { id: "parts", zones: true, side: "center" },
-    { id: "left", target: "[data-sidebar-box] [data-sidebar]", side: "right" },
-    { id: "lenses", quest: true, target: "[data-sidebar-lens]", side: "right", command: "toggle_sidebar_lens", done: (model) => model.seen.length === 2 },
-    { id: "search", quest: true, target: "[data-sidebar-search]", side: "right", command: "search", gesture: { click: true }, done: (model) => model.searched, afterClose: true },
+    { id: "parts", zones: true },
+    { id: "left", target: "[data-sidebar-box] [data-sidebar]" },
+    { id: "lenses", quest: true, target: "[data-sidebar-lens]", command: "toggle_sidebar_lens", done: (model) => model.seen.length === 2 },
+    { id: "search", quest: true, target: "[data-sidebar-search]", command: "search", gesture: { click: true }, done: (model) => model.searched, afterClose: true },
     // While the palette is up it holds the keyboard and the guide stays here; the next step comes when Esc or ⏎ closes it.
-    { id: "center", target: "[data-agent-area]", side: "right" },
+    { id: "center", target: "[data-agent-area]" },
     // The lane starts closed; the tool rail opens it on the tool pressed.
-    { id: "lane", quest: true, target: '[data-lane-tool="project"]', side: "left", gesture: { click: true }, done: (model) => model.tool === "project" },
-    { id: "tools", target: "[data-lane-tool]", side: "left" },
-    { id: "devices", target: "[data-device-rail]", side: "right" },
-    { id: "end", zones: true, side: "center" },
+    { id: "lane", quest: true, target: '[data-lane-tool="project"]', gesture: { click: true }, done: (model) => model.tool === "project" },
+    { id: "tools", target: "[data-lane-tool]" },
+    { id: "devices", target: "[data-device-rail]" },
+    { id: "end", zones: true },
   ],
 });

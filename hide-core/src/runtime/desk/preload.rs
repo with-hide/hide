@@ -9,8 +9,8 @@
 //! would open another process now, and opens one for each box that has
 //! none while the seats leave room (`Seats::preload_room`). A message from
 //! its box hands the seat to its thread as its ordinary seat
-//! (`desk_preload_sent`). A seat that rested past the session sleep setting
-//! closes on the minute, unless its box is written in (`desk_sleep_seats`).
+//! (`desk_preload_sent`). A seat that rested long enough closes on the
+//! minute, unless its box is written in (`desk_sleep_seats`).
 
 use serde::Deserialize;
 use serde_json::json;
@@ -508,9 +508,10 @@ impl Runtime {
         }
     }
 
-    /// Closes every seat that rested past the session sleep setting
-    /// (`agent_sleep_after_hours`, mission-132), the minute decision's
-    /// part for Hide Bot, never while it is Off: a thread's seat gives its
+    /// Closes every seat that rested as long as it may ([`Seats::rested`]: 30
+    /// minutes with nothing running, else the session sleep setting,
+    /// `agent_sleep_after_hours`), the minute decision's part for Hide Bot,
+    /// never while that setting is Off: a thread's seat gives its
     /// process up and loads its session on its next message (D-08). A seat
     /// whose box a window writes in stays, since the operator's words are
     /// on their way to it (review round 1, m1). Whether anything closed.
@@ -521,7 +522,7 @@ impl Runtime {
         if self.desk.worker.is_none() {
             return false;
         }
-        let after_ms = u64::from(hours) * 60 * 60 * 1000;
+        let sleep_ms = u64::from(hours) * 60 * 60 * 1000;
         let keeps = |thread: u64| {
             self.desk.writing.holds(&DeskBox::Thread(thread))
                 || self
@@ -533,7 +534,7 @@ impl Runtime {
         let rested: Vec<usize> = self
             .desk
             .seats
-            .rested(after_ms, now_ms, keeps)
+            .rested(sleep_ms, now_ms, keeps)
             .into_iter()
             .filter(|seat| {
                 self.desk
@@ -1642,6 +1643,93 @@ mod tests {
         assert!(runtime.desk_sleep_seats(since + 48 * HOUR));
         assert_eq!(ends(&orders(&received)), vec![seat], "let go: it sleeps");
         assert_eq!(runtime.desk.seats.of_post("hide"), Some(preload));
+    }
+
+    /// Seat `seat`'s record says its agent runs `pieces` of work in the
+    /// background, or proves that it runs none (`idle`).
+    fn runs(runtime: &mut Runtime, seat: usize, pieces: u32, idle: bool) {
+        let grant = runtime.desk.seats.get(seat).unwrap().grant.unwrap();
+        let work = crate::model::DeskRunningWork {
+            background: pieces,
+            ..Default::default()
+        };
+        report(runtime, seat, SeatReport::Running { grant, work, idle });
+    }
+
+    /// A seat its record proves nothing runs in closes after half an hour
+    /// whatever hours the sleep setting says, and one that runs work, or that
+    /// nothing is proven of, only after those hours; off closes neither, and
+    /// one whose box is written in stays.
+    #[test]
+    fn a_seat_with_nothing_running_closes_after_half_an_hour_and_any_other_after_the_setting() {
+        const HALF: u64 = HOUR / 2;
+        for hours in [1_u32, 12, 24] {
+            let setting = u64::from(hours) * HOUR;
+            for (says, closes_after) in [
+                (Some((0, true)), HALF),
+                (Some((1, false)), setting),
+                (Some((0, false)), setting),
+                (None, setting),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let (mut runtime, received) = seated(root.path(), 8);
+                let thread = post(&mut runtime, "a");
+                let seat = runtime.desk.seats.of(thread).unwrap();
+                let tag = runtime.desk_turn_tag(seat).unwrap();
+                opened(&mut runtime, seat, tag, "claude-kept", 701);
+                done(&mut runtime, seat);
+                if let Some((pieces, idle)) = says {
+                    runs(&mut runtime, seat, pieces, idle);
+                }
+                orders(&received);
+                let held = runtime.desk.seats.get(seat).unwrap();
+                let rested = held.idle_since_ms.unwrap_or(held.quiet_since_ms);
+
+                runtime.snapshot.ui_state.agent_sleep_after_hours = None;
+                assert!(!runtime.desk_sleep_seats(rested + 72 * HOUR), "off: never");
+                runtime.snapshot.ui_state.agent_sleep_after_hours = Some(hours);
+                typing(&mut runtime, json!({"thread": thread}), true);
+                assert!(!runtime.desk_sleep_seats(rested + 72 * HOUR), "written in");
+                typing(&mut runtime, json!({"thread": thread}), false);
+                assert!(
+                    !runtime.desk_sleep_seats(rested + closes_after - 1),
+                    "{says:?} of {hours} h: too early"
+                );
+                assert!(ends(&orders(&received)).is_empty());
+                assert!(
+                    runtime.desk_sleep_seats(rested + closes_after),
+                    "{says:?} of {hours} h"
+                );
+                assert_eq!(ends(&orders(&received)), vec![seat]);
+            }
+        }
+    }
+
+    /// Work that ended long after its turn leaves the agent half an hour to
+    /// wake and tell of it: rest counts from when nothing runs, not from the
+    /// turn before.
+    #[test]
+    fn a_seat_whose_work_just_ended_rests_from_then() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = seated(root.path(), 8);
+        let thread = post(&mut runtime, "a");
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        let tag = runtime.desk_turn_tag(seat).unwrap();
+        opened(&mut runtime, seat, tag, "claude-kept", 701);
+        done(&mut runtime, seat);
+        runs(&mut runtime, seat, 1, false);
+        // The turn ended forty minutes ago.
+        let held = runtime.desk.seats.get_mut(seat).unwrap();
+        held.quiet_since_ms -= 40 * 60 * 1000;
+        runs(&mut runtime, seat, 0, true);
+        orders(&received);
+        let ended = runtime.desk.seats.get(seat).unwrap().idle_since_ms;
+        let ended = ended.expect("nothing runs");
+        runtime.snapshot.ui_state.agent_sleep_after_hours = Some(12);
+        assert!(!runtime.desk_sleep_seats(ended), "its work just ended");
+        assert!(!runtime.desk_sleep_seats(ended + HOUR / 2 - 1));
+        assert!(runtime.desk_sleep_seats(ended + HOUR / 2));
+        assert_eq!(ends(&orders(&received)), vec![seat]);
     }
 
     /// Mission-132 c1: a post that waited for a seat counts its working

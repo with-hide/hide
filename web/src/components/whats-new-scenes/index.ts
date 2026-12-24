@@ -1,6 +1,6 @@
 // The What's new scenes by the name a release's highlight gives as its
 // `drawing`. A main feature's pull request adds its scene here
-// (CONTRIBUTING.md, A main feature brings its practice, its scene and its measure).
+// (CONTRIBUTING.md, A main feature brings its scene, its measure and its place in the practice).
 
 import { CONVERSATION_LOOP_MS, CONVERSATION_STILL_MS, ConversationScene } from "./conversation";
 import { ANSWER_LOOP_MS, ANSWER_STILL_MS, AnswerScene } from "./answer";

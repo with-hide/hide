@@ -775,7 +775,7 @@ export class DesktopHost {
         saveChoices: (choices) => saveUpdateChoices(file, choices),
       },
       this.log,
-      { ...readUpdateChoices(file), feedOverride: this.env.updateFeedUrl },
+      { ...readUpdateChoices(file), feedOverride: this.env.updateFeed },
     );
     this.updates = updates;
     updates.onChange((status) => {
@@ -1972,7 +1972,7 @@ export class DesktopHost {
     window.once("ready-to-show", () => this.present(window, true));
     window.on("closed", () => {
       if (this.practice === window) this.practice = null;
-      // Leaving the practice, by its Back to Hide or the window's own close, lands on the real Hide.
+      // Leaving the practice, by its End practice or the window's own close, lands on the real Hide.
       if (this.window && !this.window.isDestroyed()) this.present(this.window, true);
     });
     const contents = window.webContents;

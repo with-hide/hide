@@ -176,8 +176,8 @@ The seats together may hold half the machine's memory (`max_seats_rss_bytes`, re
 The fit step at the head of `desk_dispatch` is the one place a seat closes for the cap or the memory: while more seats hold a thread than the cap (`cap_lowered`, B27), or the seats hold more than that total (`memory_total`, B28), the seat a box opened ahead of a post closes first, then the quietest seat that is not busy, then the next while still past.
 A busy seat never closes there, and since the fit runs after every report, it closes once its work ends.
 A closed seat's thread gives the seat up without a stop and loads its session on its next message.
-A seat that rests past the session sleep setting (`agent_sleep_after_hours`: 12 h by default, 1 to 24 h, or off) closes at the minute decision that puts sessions to sleep (`slept`, `desk_sleep_seats`), unless it is busy, its thread can go or its box is written in; with the setting off no seat closes for rest.
-Rest counts from the end of the seat's last turn, or from the open a box asked for.
+A seat that rested 30 minutes with [nothing running](0018-agent-definition-files.md), else the session sleep setting (1 to 24 h, or off), closes at the minute decision that puts sessions to sleep (`slept`, `desk_sleep_seats`), unless it is busy, its thread can go or its box is written in; off, none does.
+Rest counts from the seat's last turn's end or a box's open, the 30 minutes from when nothing runs if later.
 Hide Bot off closes every seat that holds a thread or a box's open (`labs_off`), its turn cancelled and its cards closed; the threads, their waiting messages and the seat line stay, and on starts them again (D-19).
 The log names each step by seat and thread (D-23): `desk.preload_started`, `desk.seat_started` (`preloaded` when a box opened it), `desk.seat_wait`, and `desk.seat_closed` with its reason, which for a process that ended on its own is its end (`crashed`, `cap_crossed`).
 

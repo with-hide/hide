@@ -373,7 +373,7 @@ ANALYTICS = "hide-core/src/product_analytics.rs"
 def check_practice_chapters_are_named(root):
     """A chapter added under `web/src/practice/chapters/` without its name in
     `PracticeChapter::of` would count nothing (CONTRIBUTING.md, A main feature
-    brings its practice, its scene and its measure)."""
+    brings its scene, its measure and its place in the practice)."""
     try:
         named = practice_chapters(analytics_source(root))
     except ShapeError as error:

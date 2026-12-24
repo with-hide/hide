@@ -956,6 +956,40 @@ fn a_bot_over_work_it_left_running_is_taken_over() {
     }
 }
 
+/// What a process an earlier Hide left started before the turn it was taken
+/// over in is on no list, so it rests for the sleep setting's hours even once
+/// its record names nothing running, whether its agent loads a session again
+/// or not.
+#[test]
+fn a_process_an_earlier_hide_left_never_closes_after_half_an_hour() {
+    const HOUR: u64 = 60 * 60 * 1000;
+    for loads in [true, false] {
+        let first = First::works("build it");
+        let (id, grant) = (first.send.prompt, first.grant);
+        let mut note = note(first.send.thread, grant);
+        note.loads = loads;
+        first.room.rooms().note("r1", &note.written()).unwrap();
+        let next = first.again().read();
+        next.room.say(Side::Program, &ended(id));
+        next.wait("its turn to end", |runtime| {
+            let line = runtime.desk.threads.line(next.thread).unwrap();
+            line.turn.is_none()
+        });
+        let mut runtime = next.runtime.lock().unwrap();
+        let seat = runtime.desk.seats.of(next.thread).unwrap();
+        let idle = SeatReport::Running {
+            grant,
+            work: Default::default(),
+            idle: true,
+        };
+        runtime.desk_report(Report::Seat(seat, idle));
+        runtime.snapshot.ui_state.agent_sleep_after_hours = Some(12);
+        let rested = runtime.desk.seats.get(seat).unwrap().quiet_since_ms;
+        assert!(!runtime.desk_sleep_seats(rested + 12 * HOUR - 1), "{loads}");
+        assert!(runtime.desk_sleep_seats(rested + 12 * HOUR), "{loads}");
+    }
+}
+
 /// Hide is killed again while it takes the room over, before and after it
 /// read it: the third one goes on the same.
 #[test]

@@ -31,7 +31,8 @@ class PackageTypecheck(unittest.TestCase):
                      "release-binaries"):
             shutil.copyfile(ROOT / f"desktop/scripts/{name}.mjs", scripts / f"{name}.mjs")
         (self.repo / "scripts").mkdir()
-        shutil.copyfile(ROOT / "scripts/check-release-assets.mjs", self.repo / "scripts/check-release-assets.mjs")
+        for name in ["check-release-assets.mjs", "update-signature.mjs"]:
+            shutil.copyfile(ROOT / "scripts" / name, self.repo / "scripts" / name)
         # device-helpers.mjs reads every device kit from its contract,
         # app-identity.mjs the Mac app's identity from its own, and
         # agent-desktop.mjs the screen reader's pin from its own.
