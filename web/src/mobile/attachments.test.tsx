@@ -322,13 +322,9 @@ const pressIn = (selector: string) => act(async () => inSheet(selector)!.click()
 async function openStart(files?: boolean) {
   const phone = await openDetail({ attachments: true });
   const connection = await import("./connection");
-  const { StartSheet } = await import("./StartSheet");
-  // The sheet is the list's; the detail stands here, so it is drawn beside it.
-  const beside = pageRoot(document.createElement("div"));
-  await act(async () => beside.render(<StartSheet />));
   await act(async () => connection.openStartSheet());
   await phone.serve(startCatalog(files));
-  return { ...phone, connection, unmount: async () => { await act(async () => beside.unmount()); await phone.unmount(); } };
+  return { ...phone, connection };
 }
 
 it("starts an agent with the files picked in the start sheet once they are in, keeps them through a refusal and a lost upload, and lets them go once it started", async () => {

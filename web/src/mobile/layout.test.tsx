@@ -25,12 +25,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("lowers a list's head while the list is off its top, and lets the line under it go with the list", async () => {
-  await render(<div data-phone-scroller=""><ScreenHead title="모든 기기" line={<span data-line="">컴퓨터 2대</span>} /></div>);
+it("lowers a list's head while the list is off its top", async () => {
+  await render(<div data-phone-scroller=""><ScreenHead title="모든 기기" /></div>);
   const box = q("[data-phone-scroller]");
   const head = q("header");
   expect(head.dataset.scrolled).toBe("false");
-  expect(head.contains(q("[data-line]"))).toBe(false);
   const to = (top: number) => act(async () => { box.scrollTop = top; box.dispatchEvent(new Event("scroll")); });
   await to(40);
   expect(head.dataset.scrolled).toBe("true");

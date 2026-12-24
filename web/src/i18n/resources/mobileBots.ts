@@ -115,13 +115,13 @@ const ja = {
   "mobile.bots.askLabel": "{{name}} への新しい投稿",
   "mobile.bots.modelHint": "モデルはデスクトップで変更します",
   "mobile.bots.omitted": "以前のスレッド {{count}} 件はここに表示されません · デスクトップで確認してください",
-  "mobile.bots.unreadable": "コンピューターがボットの一覧を読み込めませんでした · デスクトップで確認してください",
+  "mobile.bots.unreadable": "コンピュータがボットの一覧を読み込めませんでした · デスクトップで確認してください",
   "mobile.bots.answering": "回答を送信中…",
   "mobile.bots.approval": "{{card}} の確認がデスクトップで待っています",
-  "mobile.bots.refusal.offline": "送れませんでした: 今はコンピューターに届きません · 書いた内容は残っています",
+  "mobile.bots.refusal.offline": "送れませんでした: 今はコンピュータに届きません · 書いた内容は残っています",
   "mobile.bots.refusal.inFlight": "まだ送信中です。少ししてから確認してください。",
-  "mobile.bots.refusal.gone": "このボットやスレッドはもうコンピューターにありません",
-  "mobile.bots.refusal.off": "コンピューターでボットがオフになっています",
+  "mobile.bots.refusal.gone": "このボットやスレッドはもうコンピュータにありません",
+  "mobile.bots.refusal.off": "コンピュータでボットがオフになっています",
   "mobile.bots.refusal.tooLong": "スマートフォンから送るには長すぎます · 短くしてください",
   "mobile.bots.refusal.unansweredFull": "応答のない送信が多すぎます · 接続後にそのうちの一つを送り直してください",
   "mobile.bots.refusal.busy": "ほかのリクエストを処理中です · 少し後でもう一度送ってください",
@@ -137,7 +137,7 @@ const ja = {
   "mobile.bots.threadsNone": "まだスレッドがありません",
   "mobile.bots.search": "タイトル、最初の言葉、#番号",
   "mobile.bots.missionPlain": "ミッション",
-  "mobile.bots.signInThere": "ログインはパソコンで行ってください",
+  "mobile.bots.signInThere": "ログインはコンピュータで行ってください",
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 export const mobileBotsCatalogs = { en: mobileBotsEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof mobileBotsEnglish>;

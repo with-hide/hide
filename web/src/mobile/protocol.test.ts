@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import table from "../../../contracts/notice-surfaces.json";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { AGENT_UNLISTED, MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, OWN_LINE_OF, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
+import { AGENT_UNLISTED, MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, listedAgents, machinesName, mergeConversation, messageTime, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, OWN_LINE_OF, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
 
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 
@@ -125,13 +125,6 @@ describe("staleTags", () => {
     ];
     expect(staleTags(["local|root"], groups)).toEqual([]);
     expect(staleTags(["local|root"], [{ group: "seen", count: 1, rows: [{ kind: "agent", ...agent("seen", "root") }] }])).toEqual(["local|root"]);
-  });
-});
-
-describe("header", () => {
-  it("counts the other phones beside the Mac's name", () => {
-    expect(headerLine(korean, "mac", 1)).toBe("mac · 폰 1대 더 연결됨");
-    expect(headerLine(korean, "mac", 0)).toBe("mac");
   });
 });
 

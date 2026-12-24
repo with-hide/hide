@@ -4,38 +4,56 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { HostPicker } from "./HostPicker";
 import type { PhoneDevice } from "./protocol";
-import { patch } from "./store";
+import { patch, usePhone } from "./store";
 
 afterEach(() => { patch({ devices: [], connected: false, demo: false }); vi.unstubAllGlobals(); });
 
-// The home head is one line: the computer's name without `.local`, its connection dot, and `+N` for the devices the Mac shows
-// through it, while its accessible name keeps the full `name + devices` that a screen reader and a test press it by.
-it("draws the home head on one line with the name, the dot and +N for the devices shown through the Mac", async () => {
+async function drawn(node: React.ReactNode): Promise<{ container: HTMLElement; end: () => Promise<void> }> {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  await act(async () => root.render(node));
+  return { container, end: async () => { await act(async () => root.unmount()); container.remove(); } };
+}
+
+// The head is the computer's name without `.local` and nothing else, while its accessible name keeps the full `name + devices` that a
+// screen reader and a test press it by, and its description says whether it is connected.
+it("draws the computer's name alone in the head, whatever it reaches and however it is connected", async () => {
   const devices: PhoneDevice[] = [
     { device_id: "local", label: null, local: true, connected: true, needs_you: 1, working: 0 },
     { device_id: "mini", label: "Mac mini", connected: true, needs_you: 0, working: 0, link: "ssh" },
     { device_id: "window", label: "window", connected: false, needs_you: 0, working: 0, link: "ssh" },
   ];
   patch({ devices, connected: true, demo: false });
-  const container = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(container);
-  await act(async () => root.render(<HostPicker name="hoyeonui-MacBookPro.local" />));
+  const { container, end } = await drawn(<HostPicker name="hoyeonui-MacBookPro.local" />);
   try {
     const head = container.querySelector<HTMLElement>("[data-phone-host-picker]")!;
+    const said = () => document.getElementById(head.getAttribute("aria-describedby")!)?.textContent;
     expect(head.getAttribute("aria-label")).toBe("hoyeonui-MacBookPro.local + Mac mini");
-    expect(head.textContent).toBe("hoyeonui-MacBookPro+1");
-    expect(head.querySelector("[data-phone-head-dot]")?.getAttribute("data-phone-head-dot")).toBe("on");
-    expect(document.getElementById(head.getAttribute("aria-describedby")!)?.textContent).toBe("Connected");
-    // Being reached again, the one dot of the head breathes in the connection dot's place.
-    await act(async () => patch({ connected: false, away: "retrying" }));
-    expect(head.querySelectorAll("[data-phone-head-dot], [data-phone-link-dot]")).toHaveLength(1);
-    expect(head.querySelector("[data-phone-link-dot]")).not.toBeNull();
-    await act(async () => patch({ away: "reconnecting", devices: devices.slice(0, 1) }));
-    expect(head.querySelector("[data-phone-head-dot]")?.getAttribute("data-phone-head-dot")).toBe("off");
-    expect(head.querySelector("[data-phone-head-through]")).toBeNull();
+    expect(head.textContent).toBe("hoyeonui-MacBookPro");
+    expect(said()).toBe("Connected");
+    await act(async () => patch({ connected: false, away: "reconnecting" }));
+    expect(head.textContent).toBe("hoyeonui-MacBookPro");
+    expect(said()).toBe("Not connected");
   } finally {
-    await act(async () => root.unmount());
-    container.remove();
+    await end();
+  }
+});
+
+// H3: the demo's sheet ends with Settings too, which nothing else opens.
+it.each([["a computer's", false], ["the demo's", true]])("opens Settings from the foot of %s device sheet, which goes down", async (_, demo) => {
+  patch({ connected: true, demo, settingsOpen: false });
+  const { container, end } = await drawn(<HostPicker name="Mac" />);
+  try {
+    await act(async () => container.querySelector<HTMLElement>("[data-phone-host-picker]")!.click());
+    const open = () => document.querySelector<HTMLElement>('[data-phone-device-sheet][data-state="open"]');
+    const presses = [...open()!.querySelectorAll<HTMLElement>("[data-slot=sheet-body] button")];
+    expect(presses.at(-1)!.getAttribute("data-phone-settings-open")).toBe("true");
+    await act(async () => presses.at(-1)!.click());
+    expect(usePhone.getState().settingsOpen).toBe(true);
+    expect(open()).toBeNull();
+  } finally {
+    patch({ settingsOpen: false });
+    await end();
   }
 });
