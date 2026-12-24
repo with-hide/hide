@@ -75,10 +75,10 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     await expect(head.locator('[data-mission-pill="halted"]')).toHaveText("멈춤");
     // Its agent's own interrupt, and nothing else, was typed into each pane.
     await expect.poll(() => [typed(lead, before.lead), typed(pane, before.worker)], { timeout: 20_000 }).toEqual(["\x1b", "\x1b"]); // wait-ok: the interrupt reaches both panes, each on its own worker
-    // The stand-ins rest as an interrupted agent does.
-    await setAgentState(daemon, lead, "idle");
+    // The stand-ins rest as an interrupted agent does, the worker first, since the Conductor waits on it.
     await setAgentState(daemon, pane, "idle");
-    await expect(cells).toHaveAttribute("data-progress-cells", "stopped planned", { timeout: 20_000 }); // wait-ok: the core reads both agents at rest
+    await setAgentState(daemon, lead, "idle");
+    await expect(cells).toHaveAttribute("data-progress-cells", "stopped waiting", { timeout: 20_000 }); // wait-ok: the core reads both agents at rest
     await expect(map.locator("[data-mission-halt-agent]")).toHaveCount(0);
 
     // A letter to the worker rings nobody, before and after the daemon starts again.
@@ -106,6 +106,8 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     await page.keyboard.type(words);
     await screenshot(page, "mission-halt-words");
     await page.keyboard.press("Enter");
+    // The stand-in is typed its commands and submits none, so Hide reads a draft there and waits; the operator sends past it.
+    await map.locator("[data-mission-halt-now]").click();
     await expect.poll(() => typed(lead).split(words).length - 1, { message: "the words typed into the Conductor's pane", timeout: 60_000 }).toBe(1); // wait-ok: the words in the Conductor's pane once its input is free
     await screenshot(page, "mission-halt-told");
     await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a second delivery would be typed at the next minute pass");

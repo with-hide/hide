@@ -1160,7 +1160,13 @@ impl Runtime {
             }
             HaltStage::Telling { words, typed } => {
                 let typing = *typed || self.missions.answers_typing.contains(&mission.id);
-                let hold = self.missions.answers_held.get(&mission.id).copied();
+                let hold = self.missions.answers_held.get(&mission.id).map(|hold| {
+                    if self.missions.answers_forced.get(&mission.id) == Some(&words.key) {
+                        AnswerHold::Forced
+                    } else {
+                        *hold
+                    }
+                });
                 HaltStageView::Telling {
                     words: words.text.clone(),
                     state: (!thread).then_some(if typing {

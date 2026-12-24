@@ -115,10 +115,12 @@ it("shows the words on their way, brings them back into the field to write again
     expect(map.q("[data-mission-pill]")?.textContent).toBe("Stopped");
     expect(map.q("[data-mission-halt-words]")?.textContent).toBe("Skip the search screen");
     expect(map.q("[data-mission-halt-resend]")).toBeNull();
+    await map.press("[data-mission-halt-now]");
     await map.core(telling({ state: "unconfirmed" }));
     await map.press("[data-mission-halt-resend]");
     await map.press("[data-mission-halt-rewrite]");
     expect(map.sent()).toEqual([
+      ["mission_answer", { mission: "mission-1", key: 9, now: true }],
       ["mission_go_on", { mission: "mission-1", key: 9, text: "Skip the search screen" }],
       ["mission_halt", { mission: "mission-1" }],
     ]);

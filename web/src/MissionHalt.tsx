@@ -6,7 +6,7 @@ import { Textarea } from "./components/ui/textarea";
 import type { MessageKey } from "./i18n/catalogs";
 import { useInterfaceTranslation } from "./i18n/client";
 import { composingKey } from "./keys";
-import { HOLD_WORD } from "./missionAnswer";
+import { canSendNow, HOLD_WORD } from "./missionAnswer";
 import type { Mission, MissionHalt, MissionHaltPlan } from "./snapshot";
 
 // The operator's stop of a whole mission (operator decision 2026-12-24;
@@ -78,6 +78,9 @@ export function HaltBox({ mission, actions, focus, onFocus }: { mission: Mission
           <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground" data-mission-halt-delivery={stage.state ?? "thread"}>{t(word)}</span>
           {unconfirmed ? (
             <Button size="sm" variant="secondary" onClick={() => actions.goOnMission(mission.id, halt.key, stage.words)} data-mission-halt-resend="true">{t("mission.banner.resend")}</Button>
+          ) : null}
+          {canSendNow(stage.state, stage.hold) ? (
+            <Button size="sm" variant="ghost" onClick={() => actions.answerMission(mission.id, halt.key, { now: true })} data-mission-halt-now="true">{t("mission.banner.now")}</Button>
           ) : null}
           <Button
             size="sm" variant="ghost" data-mission-halt-rewrite="true"

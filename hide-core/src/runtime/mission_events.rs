@@ -665,7 +665,8 @@ impl Runtime {
         Ok(true)
     }
 
-    /// The operator's `지금 보내기` for the answer it gave: the doorbell
+    /// The operator's `지금 보내기` for the answer it gave, or for the words
+    /// a stopped mission goes on with: the doorbell
     /// judges it as a forced letter from its next pass, typing it past the
     /// Conductor's work, the quiet period and a draft that reads empty, and
     /// never over text on its screen. Only an answer the doorbell holds can
@@ -675,9 +676,8 @@ impl Runtime {
         let waiting = self.missions.book.get(id).is_some_and(|mission| {
             mission.status.open()
                 && mission
-                    .answer
-                    .as_ref()
-                    .is_some_and(|answer| answer.key == key && !answer.unconfirmed)
+                    .to_type()
+                    .is_some_and(|(answer, _)| answer.key == key && !answer.unconfirmed)
         }) && self.missions.answers_held.contains_key(id)
             && !self.missions.answers_typing.contains(id);
         if !waiting || self.missions.answers_forced.insert(id.to_owned(), key) == Some(key) {
