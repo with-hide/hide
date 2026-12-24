@@ -90,7 +90,7 @@ afterEach(() => {
 const HOUR = 60 * 60_000;
 const gate = (state: "ahead" | "open" | "passed", look: string, over: Record<string, unknown> = {}) => ({ state, look, ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: null, said: null, ...over });
 
-it("counts the gates still ahead on the list row in grey, lists them over a plan that waits for approval, and draws each step's strip as the desktop does", async () => {
+it("counts the gates still ahead on the list row in grey, lists them over a plan that waits for approval, and shows an open one as the operator's turn on its step's card", async () => {
   const since = Date.now() - 26 * HOUR;
   const items = [
     mission("m-plan", { status: "planning", started_at_unix_ms: null, nodes: [node("a", "planned", { gate: gate("ahead", "the cause written down") }), node("b", "planned", { gate: gate("ahead", "two screen drafts") })] }),
@@ -109,6 +109,7 @@ it("counts the gates still ahead on the list row in grey, lists them over a plan
     expect(container.querySelector('[data-phone-tab="missions"]')!.getAttribute("data-phone-tab-count")).toBeNull();
 
     await click('[data-phone-mission="m-plan"]');
+    await click('[data-phone-mission-map-toggle="map"]');
     expect([...container.querySelectorAll("[data-mission-gate-row]")].map((row) => row.textContent)).toEqual([
       "the cause written downStep a",
       "two screen draftsStep b",
@@ -117,14 +118,15 @@ it("counts the gates still ahead on the list row in grey, lists them over a plan
     await click('[data-phone-back="missions"]');
 
     await click('[data-phone-mission="m-run"]');
-    await click("[data-phone-mission-map-toggle]");
+    const card = (key: string) => container.querySelector(`[data-mission-node="${key}"]`)!;
+    const state = (key: string) => card(key).querySelector("[data-node-state]")?.textContent ?? null;
+    expect([state("a"), state("b"), state("c")]).toEqual([null, "Needs you", null]);
+    // What each gate looks at, how long it waits and how it was passed are in the card's name.
+    expect(card("b").getAttribute("aria-label")).toContain("two screen drafts · Needs you · Waiting long");
+    expect(card("c").getAttribute("aria-label")).toMatch(/the merged screen$/);
+    expect(card("a").getAttribute("aria-label")).toContain("Answered on the phone · “Go on”");
+    await click('[data-phone-mission-map-toggle="map"]');
     expect(container.querySelector("[data-mission-gates]")).toBeNull();
-    expect(container.querySelector('[data-mission-node="b"] [data-node-gate]')?.getAttribute("data-node-gate")).toBe("open");
-    expect(container.querySelector('[data-mission-node="b"] [data-node-gate-long]')?.textContent).toBe(" · Waiting long");
-    expect(container.querySelector('[data-mission-node="c"] [data-node-gate]')?.getAttribute("data-node-gate")).toBe("ahead");
-    expect(container.querySelector('[data-mission-node="c"] [data-node-gate-long]')).toBeNull();
-    expect(container.querySelector('[data-mission-node="a"] [data-node-gate]')?.getAttribute("data-node-gate")).toBe("passed");
-    expect(container.querySelector('[data-mission-node="a"] [data-node-gate-via]')?.textContent).toBe("Answered on the phone · “Go on”");
   } finally {
     await unmount();
   }
@@ -139,18 +141,20 @@ it("keeps the later planned review visible after a two-step plan starts, without
   try {
     await click('[data-phone-tab="missions"]');
     await click('[data-phone-mission="m-start"]');
-    await click("[data-phone-mission-map-toggle]");
+    await click('[data-phone-mission-map-toggle="map"]');
     expect(container.querySelector("[data-mission-gate-row]")?.textContent).toContain("the finished screen");
     await serve({ type: "missions", failed: false, items: [{ ...planned, status: "running", started_at_unix_ms: 2_000, nodes: [
       { ...planned.nodes[0]!, status: "working" },
       planned.nodes[1]!,
     ] }] });
+    await click('[data-phone-mission-map-toggle="steps"]');
     const later = container.querySelector('[data-mission-node="later"]');
     expect(later?.textContent).toContain("Step later");
-    expect(later?.querySelector('[data-node-gate="ahead"]')?.textContent).toBe("the finished screen");
+    expect(later?.getAttribute("aria-label")).toContain("the finished screen");
+    expect(later?.hasAttribute("data-node-yours")).toBe(false);
     // It is not begun: it says what it waits for, not where its work stands.
     expect(later?.getAttribute("data-node-status")).toBe("planned");
-    expect(container.querySelector("[data-dependency-graph]")?.getAttribute("data-dependency-edges")).toBe("2");
+    expect(container.querySelector("[data-dependency-graph]")?.getAttribute("data-dependency-edges")).toBe("1");
     await click('[data-phone-back="missions"]');
     expect(container.querySelector('[data-phone-tab="missions"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     expect(container.querySelector('[data-phone-mission="m-start"] [data-mission-row-gates]')?.textContent).toBe("1");

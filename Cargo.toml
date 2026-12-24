@@ -22,6 +22,7 @@ members = [
     "hide-session",
     "hide-screen-rules",
     "hide-shell",
+    "hide-tls",
     "hide-voice",
     "hide-vt",
     "hided",

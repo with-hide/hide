@@ -276,7 +276,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           </div>
         ) : null}
       </div>
-      {talking ? <TalkSheet phase={talkPhase(talking.state, talking.session, answering || sending)} line={spoken} onEnd={dictation!.endTalk} /> : null}
+      {dictation ? <TalkSheet phase={talking ? talkPhase(talking.state, talking.session, answering || sending) : null} line={spoken} onEnd={dictation.endTalk} /> : null}
       {notice ? (
         <p role="alert" className="-mt-sm pb-md text-body text-destructive" data-phone-bot-refusal={tooLong ? "too_long" : (refusal ?? undefined)}>
           {notice}
