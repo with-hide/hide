@@ -182,6 +182,86 @@ fn a_removal_git_made_is_removed_when_its_readback_cannot_list_worktrees() {
     assert!(!output(&root, &["worktree", "list", "--porcelain"]).contains("linked"));
 }
 
+/// One branch whose upstream Git cannot follow ends `git for-each-ref` for
+/// every ref, as an empty `branch.<name>.remote` does to Git 2.51
+/// (with-hide/hide#4466): the worktrees on other branches keep their state,
+/// and the one on that branch says why in Git's words.
+#[test]
+fn one_branch_git_cannot_follow_leaves_the_other_worktrees_their_state() {
+    const CHILD_ROOT: &str = "HIDE_TEST_BROKEN_BRANCH_ROOT";
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        let facts = hide_host::worktrees::read(
+            Path::new(&root),
+            &Default::default(),
+            None,
+            None,
+            &hide_host::worktrees::Measured::default(),
+            hide_host::worktrees::Remeasure::Every,
+        )
+        .unwrap();
+        assert_eq!(facts.branches, ["broken", "linked", "main"]);
+        let row = |branch: &str| {
+            facts
+                .worktrees
+                .iter()
+                .find(|row| row.branch.as_deref() == Some(branch))
+                .unwrap()
+        };
+        for (branch, upstream) in [("main", "no_upstream"), ("linked", "pushed")] {
+            let row = row(branch);
+            assert_eq!(row.unavailable_reason, None, "{branch}");
+            assert_eq!(row.upstream_state, upstream, "{branch}");
+            assert_eq!(row.merged, Some(true), "{branch}");
+        }
+        let reason = row("broken").unavailable_reason.as_deref().unwrap();
+        assert!(reason.contains("planted: no such remote"), "{reason}");
+        return;
+    }
+    let (fixture, root, _) = linked_worktree(0);
+    git(
+        &root,
+        &["remote", "add", "origin", "https://example.invalid/r"],
+    );
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&root, &["branch", "-q", "-u", "origin/main", "linked"]);
+    let broken = fixture.path().join("broken");
+    git(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "broken",
+            broken.to_str().unwrap(),
+        ],
+    );
+    with_stand_in_git(
+        "worktrees::one_branch_git_cannot_follow_leaves_the_other_worktrees_their_state",
+        r#"let asked = |word: &str| args.iter().any(|arg| arg == word);
+    let upstream = args.iter().any(|arg| arg.to_string_lossy().contains("%(upstream)"));
+    if upstream && (asked("refs/heads") || asked("refs/heads/broken")) {
+        eprintln!("fatal: planted: no such remote");
+        std::process::exit(128);
+    }"#,
+        &[(CHILD_ROOT, root.as_os_str())],
+    );
+}
+
+/// A removal the host stops because Git cannot read the worktree carries
+/// Git's words to the caller.
+#[test]
+fn a_removal_git_cannot_recheck_says_why() {
+    let (_fixture, root, linked) = linked_worktree(0);
+    let index = output(&linked, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::write(Path::new(index.trim()).join("index"), "not an index").unwrap();
+    let stopped = hide_host::worktrees::check_removal(&removal(&root, &linked)).unwrap_err();
+    let hide_node_link::worktrees::RemovalStop::StateUnreadable { reason } = stopped.stop else {
+        panic!("{stopped:?}");
+    };
+    assert!(reason.contains("index file"), "{reason}");
+}
+
 fn removal(root: &Path, linked: &Path) -> ConfirmedRemoval {
     ConfirmedRemoval {
         repository_root: root.to_string_lossy().into_owned(),
