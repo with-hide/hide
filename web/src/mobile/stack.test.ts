@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { followStack, KEPT_UNDER, type Stack } from "./stack";
-import { backState, closeMission, closeSettings, openAutomation, openBot, openBotAsk, openMission, openSettings, openThread, patch, placeOf, placesBack, popBack, pressTab, resetForHost, setTab, startSent, openStart, usePhone, type Detail } from "./store";
+import { backState, closeMission, closeSettings, openAutomation, openBot, openBotAsk, openMission, openSettings, openThread, overAgent, patch, placeOf, placesBack, popBack, pressTab, resetForHost, setTab, startSent, openStart, usePhone, type Detail } from "./store";
 
 // Which screens the phone draws follows the store alone: these say, for what a person does, which screen comes in or goes and which
 // stay under it.
@@ -72,6 +72,25 @@ describe("the phone's stack of screens", () => {
     expect(said(back)).toEqual({ top: "agent:local|a", under: ["list:agents"], leaving: "mission:m1", motion: "pop" });
     expect(back.top.id).toBe(agent);
     expect(usePhone.getState().detail).toMatchObject({ conversation: "none", find: null });
+  });
+
+  it("slides another agent in over the conversation it was opened from, which going back shows again", () => {
+    patch({ detail: detail("a", { conversation: "none" }) });
+    const agent = drawn().top.id;
+    usePhone.setState((state) => ({ backTrail: overAgent(state, { device_id: "local", pane_id: "b" }).backTrail, detail: detail("b", { over: true }) }));
+    expect(said(drawn())).toEqual({ top: "agent:local|b", under: ["agent:local|a", "list:agents"], leaving: null, motion: "push" });
+    // A page opened from there goes back to that agent, and the agent to the first.
+    openMission("m1");
+    patch({ detail: null });
+    expect(said(drawn())).toMatchObject({ top: "mission:m1", under: ["agent:local|b", "agent:local|a", "list:agents"] });
+    popBack();
+    expect(said(drawn())).toMatchObject({ top: "agent:local|b", under: ["agent:local|a", "list:agents"], motion: "pop" });
+    expect(placeOf(backState(usePhone.getState()))).toMatchObject({ kind: "agent", key: { pane_id: "a" } });
+    popBack();
+    const back = drawn();
+    expect(said(back)).toMatchObject({ top: "agent:local|a", under: ["list:agents"], motion: "pop" });
+    expect(back.top.id).toBe(agent);
+    expect(usePhone.getState()).toMatchObject({ detail: { conversation: "none" }, backTrail: [] });
   });
 
   it("changes nothing for a frame, so no screen is drawn for one", () => {

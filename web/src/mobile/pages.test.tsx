@@ -83,6 +83,50 @@ it("keeps an agent's words and conversation under the pull request opened from i
   expect(socket.sent.map((message) => message.type)).toEqual(["open"]);
 });
 
+it("goes back from an agent opened in a conversation to that conversation, as it stood", async () => {
+  const { on, click, said, serve, socket, connection } = await open();
+  await click(`[data-phone-agent="${AGENT}"]`);
+  await serve(said("The guide is tidy."));
+  const first = on("[data-phone-detail]")!;
+  await act(async () => connection.openDetail({ device_id: "local", pane_id: "b" }));
+  expect(on("[data-phone-detail]")!.dataset.phoneDetail).toBe("local|b");
+  socket.sent = [];
+  await click("[data-phone-back]");
+  expect(on("[data-phone-detail]")).toBe(first);
+  expect(socket.sent).toMatchObject([{ type: "open", pane_id: "a" }]);
+  await click("[data-phone-back]");
+  expect(on("[data-phone-tabs]")).not.toBeNull();
+  // One a notification opened over it stands in its place, and goes back to the list under it.
+  await click(`[data-phone-agent="${AGENT}"]`);
+  await act(async () => connection.openNoticed({ device_id: "local", pane_id: "b" }));
+  await click("[data-phone-back]");
+  expect(on("[data-phone-tabs]")).not.toBeNull();
+});
+
+it("asks for the page before what it holds in the computer's own numbers, past the ones it held already", async () => {
+  const { click, serve, socket, connection, store } = await open();
+  const page = (from: number, to: number, first: number, mode: "reset" | "older", before: number | null): ServerFrame => ({ type: "conversation", device_id: "local", pane_id: "a", state: "ok", mode, parts: {}, sessions: {}, before,
+    updates: Array.from({ length: to - from }, (_, at) => ({ id: first + at, update: { sessionUpdate: "agent_message_chunk", messageId: `w${from + at}`, content: { type: "text", text: `word ${from + at}` } } })) });
+  const held = () => { const conversation = store.usePhone.getState().detail!.conversation; return conversation && conversation !== "none" ? conversation.updates.length : 0; };
+  const asked = () => socket.sent.filter((message) => message.type === "older").map((message) => message.before);
+  await click(`[data-phone-agent="${AGENT}"]`);
+  await serve(page(20, 30, 1000, "reset", 1000));
+  await act(async () => connection.loadOlder());
+  await serve(page(10, 20, 990, "older", 990));
+  await click("[data-phone-detail-pr]");
+  await click("[data-phone-back]");
+  // Three more were said while it was covered: the newest page starts at another message under the same number.
+  await serve(page(23, 33, 1000, "reset", 1000));
+  expect(held()).toBe(23);
+  await act(async () => connection.loadOlder());
+  expect(asked()).toEqual([1000, 1000]);
+  // That page was held already, all but what stands before it: the one before is asked for at once.
+  await serve(page(13, 23, 990, "older", 990));
+  expect(asked()).toEqual([1000, 1000, 990]);
+  await serve(page(3, 13, 980, "older", null));
+  expect(held()).toBe(30);
+});
+
 it("does not hold a sheet open under the screen a notification opened over it", async () => {
   const { on, click, connection } = await open();
   await click("[data-phone-host-picker]");

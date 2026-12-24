@@ -15,7 +15,7 @@ import type { LiveTurnFacts } from "../desk";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { GROUP_ORDER, askOf, askThread, inputFailure, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
+import { GROUP_ORDER, askOf, askThread, inputFailure, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, rejoined, renumbered, sameKey, type OwnListed } from "./protocol";
 import { resultContent, sameContent, type LookContent } from "./lookContent";
 import { listOrder } from "./lookPages";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -57,7 +57,7 @@ export type PhonePlace =
   | { kind: "pr"; key: string }
   | { kind: "automation"; id: string }
   | BotPlace
-  | { kind: "agent"; key: AgentKey; view: DetailTab; offList?: string; under: Exclude<PhonePlace, { kind: "agent" }> };
+  | { kind: "agent"; key: AgentKey; view: DetailTab; offList?: string; over?: true; under: Exclude<PhonePlace, { kind: "agent" }> };
 
 /**
  * A page of a bot, one at a time (contract B21 on the phone): its lasting conversation, a thread, a new thread written from message
@@ -197,6 +197,10 @@ export type Detail = {
   moreAskedAt: number | null;
   conversation: Conversation | "none" | null;
   olderAskedAt: number | null;
+  /** How far the conversation's numbers stand from the computer's own of this reading (`rejoined`); a page before one is asked for by the computer's. */
+  shift?: number;
+  /** Opened from another agent's conversation, to which its back returns (`backTrail`); absent, it closes to the page under it. */
+  over?: true;
   looks: Looks | null;
   look: Viewing | null;
   /** What the agent asks on its own screen, from a computer that answers; null otherwise. */
@@ -844,10 +848,14 @@ export function applyFrame(frame: ServerFrame): void {
       const detail = state.detail;
       if (!detail || !sameKey(detail.key, frame)) return;
       const current = detail.conversation === "none" ? null : detail.conversation;
-      const conversation = frame.state === "ok" ? mergeConversation(current, frame) : "none";
+      // Read anew, it goes on from what the phone held of it, so the place being read stays where it is.
+      const anew = frame.state === "ok" && (frame.mode === "reset" || !frame.mode);
+      const joined = anew ? rejoined(current, frame) : null;
+      const shift = anew ? (joined?.shift ?? 0) : (detail.shift ?? 0);
+      const conversation = frame.state !== "ok" ? "none" : (joined?.conversation ?? mergeConversation(current, renumbered(frame, shift)));
       const running = frame.state !== "ok" ? null : frame.running === undefined ? detail.running : frame.running;
       const find = detail.find && conversation !== "none" && (frame.mode === "reset" || !frame.mode) ? reread(detail.find, conversation, frame.found) : detail.find;
-      patch({ detail: { ...detail, conversation, running, find } });
+      patch({ detail: { ...detail, conversation, shift, running, find } });
       return;
     }
     case "found": {
@@ -1056,7 +1064,7 @@ export function followBotAddress(state: PhoneState, previous: PhoneState): void 
 /** The screen on view now, as the back record keeps it; Settings is no place of its own, since it opens only over a list. */
 export function placeOf(state: PhoneState): PhonePlace {
   const under = pageOf(state);
-  return state.detail ? { kind: "agent", key: state.detail.key, view: state.detail.tab, ...(state.detail.offList === undefined ? {} : { offList: state.detail.offList }), under } : under;
+  return state.detail ? { kind: "agent", key: state.detail.key, view: state.detail.tab, ...(state.detail.offList === undefined ? {} : { offList: state.detail.offList }), ...(state.detail.over ? { over: true as const } : {}), under } : under;
 }
 
 function pageOf(state: PhoneState): Exclude<PhonePlace, { kind: "agent" }> {
@@ -1122,7 +1130,7 @@ function detailOf(place: PhonePlace): Detail | null {
   if (place.kind !== "agent") return null;
   const left = readOf.get(place)?.detail;
   // A search ended with the connection's read of that conversation.
-  return left && sameKey(left.key, place.key) ? { ...left, find: null } : unreadDetail(place.key, place.view, place.offList);
+  return left && sameKey(left.key, place.key) ? { ...left, find: null } : { ...unreadDetail(place.key, place.view, place.offList), ...(place.over ? { over: true as const } : {}) };
 }
 
 /** Where a page's own back goes when no screen it was opened from is recorded; null for a list, which has none. */
@@ -1150,11 +1158,11 @@ export function placesBack(state: PhoneState): StackPlace[] {
     const at: PhonePlace = place;
     // A list has no back of its own: what was recorded under one is reached from no control.
     if (at.kind === "list") break;
-    if (at.kind === "agent") place = at.under;
+    if (at.kind === "agent" && !at.over) place = at.under;
     else if (trail.length > 0) {
       place = trail.at(-1)!;
       trail = trail.slice(0, -1);
-    } else place = homeOf(at);
+    } else place = at.kind === "agent" ? at.under : homeOf(at);
     if (place) places.push(place);
   }
   return places;
@@ -1162,11 +1170,17 @@ export function placesBack(state: PhoneState): StackPlace[] {
 
 /** The store as going back once from the screen on view leaves it, for drawing the screen under it before anyone goes there. */
 export function backState(state: PhoneState): PhoneState {
-  if (state.detail) return { ...state, detail: null };
+  if (state.detail && !(state.detail.over && state.backTrail.length > 0)) return { ...state, detail: null };
   if (state.settingsOpen) return { ...state, settingsOpen: false };
   const place = state.backTrail.at(-1) ?? homeOf(pageOf(state));
   if (!place) return state;
   return { ...state, ...placeFields(state, place), detail: detailOf(place), backTrail: state.backTrail.slice(0, -1) };
+}
+
+/** The back record as another agent's conversation opens over the one on view, which its own back returns to. */
+export function overAgent(state: PhoneState, key: AgentKey): Pick<PhoneState, "backTrail"> & { over: boolean } {
+  const over = state.detail !== null && !sameKey(state.detail.key, key);
+  return { over, backTrail: over ? trailTo(state, { kind: "agent", key, view: "conversation", under: pageOf(state) }) : state.backTrail };
 }
 
 /** What puts `place` on view, every other page on its tab closed; an agent's detail over it is its caller's (`popBack`). */

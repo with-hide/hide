@@ -44,7 +44,7 @@ import { NO_CHOICE, delegateSelection, mayHaveStarted, selectionOf, startFailure
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind } from "../snapshot";
 import type { QueueAction } from "../actions";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, unreadDetail, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, overAgent, patch, popBack, putLook, resetForHost, setListScope, unreadDetail, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
@@ -472,7 +472,10 @@ function connect(): void {
       applyFrame(frame);
       return;
     }
+    const held = heldUpdates();
     applyFrame(frame);
+    // A page the phone held already, from before the conversation was read anew: the one before it is what was asked for.
+    if (frame.type === "conversation" && frame.mode === "older" && frame.updates?.length && heldUpdates() === held) loadOlder();
     // The hits are counted: the newest one is shown, where the phone holds it or as the computer brings it.
     if (frame.type === "found") stepFind(1);
     if (frame.type === "looks") forgetUnlisted(frame);
@@ -587,6 +590,9 @@ function openPending(): void {
 export function openNoticed(key: AgentKey): void {
   const own = ownTarget(key);
   patch({ unpressed: usePhone.getState().unpressed + 1 });
+  // What a notice opens takes the place of an agent's detail, as it stands over none.
+  const open = usePhone.getState().detail;
+  if (open && !(own === null && sameKey(open.key, key))) closeDetail();
   if (!own) {
     // A session no frame holds (a thread's mission session past the frame's room, mission-147) opens by its address; the
     // computer says whether it is gone.
@@ -595,7 +601,6 @@ export function openNoticed(key: AgentKey): void {
     openDetail(key, listed?.mark === "look" ? "looks" : "conversation", listed || !state.groups ? undefined : "");
     return;
   }
-  if (usePhone.getState().detail) closeDetail();
   if (own.kind === "list") setPhoneTab("agents");
   else if (own.kind === "bot") openBotAsk(own.id);
   else if (own.kind === "mission") openMission(own.id);
@@ -632,9 +637,10 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation", offLi
   offList ??= foldedAgents(state.folded).find((one) => sameKey(one, key))?.title;
   dropTransfer();
   if (!sameKey(state.detail?.key ?? null, key)) dropFilesOf(REPLY_BAR);
+  const { over, backTrail } = overAgent(state, key);
   // The detail is drawn over every page, a thread's 볼 것 among them, and owns the 볼 것 on screen (`lookOn`): a thread's list left up
   // under it, its read just dropped, is closed, so a View pressed in the detail is the agent's.
-  patch({ pendingOpen: null, detail: unreadDetail(key, tab, offList), threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
+  patch({ pendingOpen: null, backTrail, detail: { ...unreadDetail(key, tab, offList), ...(over ? { over: true as const } : {}) }, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
   send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view: "conversation", thread: true, background_end: true, turn_end: true });
 }
@@ -668,6 +674,12 @@ export function goBack(fallback: () => void): void {
   dropTransfer();
   patch({ pendingOpen: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
   reopenDetail();
+}
+
+/** The back of an agent's detail: to the conversation it was opened from, else to the page under it. */
+export function leaveDetail(): void {
+  if (usePhone.getState().detail?.over) goBack(closeDetail);
+  else closeDetail();
 }
 
 export function closeDetail(): void {
@@ -999,6 +1011,12 @@ export function loadMore(): void {
   send({ type: "more" });
 }
 
+/** How many updates the open detail holds of its conversation. */
+function heldUpdates(): number {
+  const conversation = usePhone.getState().detail?.conversation;
+  return conversation && conversation !== "none" ? conversation.updates.length : 0;
+}
+
 /** Asks for the page of messages before the oldest one held, once per page and up to MAX_MESSAGES and MAX_UPDATES. */
 export function loadOlder(): void {
   const detail = usePhone.getState().detail;
@@ -1007,7 +1025,7 @@ export function loadOlder(): void {
   const before = conversation.before;
   if (before === null || messageCount(conversation) >= MAX_MESSAGES || conversation.updates.length >= MAX_UPDATES || detail.olderAskedAt === before) return;
   patch({ detail: { ...detail, olderAskedAt: before } });
-  send({ type: "older", before });
+  send({ type: "older", before: before - (detail.shift ?? 0) });
 }
 
 /**

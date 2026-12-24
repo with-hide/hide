@@ -174,6 +174,8 @@ export async function startPhoneRelay(port = 0) {
     answer: false, otherPhones: 0,
     /** What the session's conversation holds, in place of its one line; and what waits over the bot's main box (`확인할 것`). */
     spoken: null as { id: number; who: "you" | "agent"; text: string; truncated: boolean; at_ms: number }[] | null, checks: false,
+    /** How many messages the agent's conversation holds, sent as a computer sends a thread: numbered anew from its newest page at each open, 30 to a page. */
+    threadMessages: 0,
     /** What the answer to opening a View waits on, so a spec sees the phone's own copy of it stand first. */
     lookHeld: null as Promise<void> | null };
   // What the phone uploaded, by stage: its name and bytes once it ended.
@@ -185,6 +187,8 @@ export async function startPhoneRelay(port = 0) {
     return upload.name;
   }, () => state.threadMade, () => state.tray, () => state.botAuthors, () => state.botTalk, () => state.switch, () => state.checks);
   const wire = { binaryFrames: 0 };
+  /** Where the conversation was read back to on this open. */
+  let read = { end: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
   const pump = async () => {
@@ -268,7 +272,15 @@ export async function startPhoneRelay(port = 0) {
       if (state.threadMade) await send(id, { type: "prs", projects: [prProject()], items: [pr(MADE_PR.number, { title: MADE_PR.title, url: MADE_PR.url })], feedback: null });
       await send(id, notices());
     } else if (data.type === "ping") await send(id, { type: "pong", id: Number(data.id) });
-    else if (data.type === "open" || data.type === "view") {
+    else if (state.threadMessages > 0 && (data.type === "open" || data.type === "older")) {
+      const end = data.type === "open" ? state.threadMessages : read.end;
+      const from = Math.max(0, end - 30);
+      const first = data.type === "open" ? 1000 : Number(data.before) - (end - from);
+      read = { end: from };
+      await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: data.type === "open" ? "reset" : "older",
+        updates: Array.from({ length: end - from }, (_, at) => ({ id: first + at, update: { sessionUpdate: "agent_message_chunk", messageId: `said-${from + at}`, content: { type: "text", text: `Message ${from + at + 1}\n\nwith a second line to read` }, _meta: { hide: { at_ms: 1_000_000 + (from + at) * 60_000 } } } })), parts: {}, sessions: {}, before: from > 0 ? first : null } as ServerFrame);
+      await send(id, { type: "rows", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", text: state.rows, lines: 1, more: false });
+    } else if (data.type === "open" || data.type === "view") {
       await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: state.spoken ?? [
         { id: 1, who: "agent", text: "The encrypted connection is ready.", truncated: false, at_ms: 1 },
         ...(state.said === null ? [] : [{ id: 2, who: "you" as const, text: state.said, truncated: false, at_ms: Date.now() - 60_000 }]),

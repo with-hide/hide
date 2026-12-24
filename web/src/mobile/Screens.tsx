@@ -9,7 +9,7 @@ import { AutomationDetail } from "./AutomationDetail";
 import { BotRoom } from "./BotRoom";
 import { BotStart, BotThread } from "./BotThread";
 import { BotThreadList } from "./BotThreadList";
-import { closeDetail, pairNow } from "./connection";
+import { leaveDetail, pairNow } from "./connection";
 import { Detail } from "./Detail";
 import { VersionScreen } from "./HostList";
 import { HOST_LIST_LINK } from "./hosts";
@@ -49,7 +49,7 @@ export function Screens() {
   if (screen === "refused") return <Guidance refused />;
   if (screen === "unpaired") return <Guidance refused={false} />;
   // A worker or a Conductor opened from a mission step is the agent's own detail, on either tab (B36).
-  if (detail) return <Detail onBack={closeDetail} />;
+  if (detail) return <Detail onBack={leaveDetail} />;
   // Settings opens from the button at the top of every list (PRD Hide Bot 2 B35), over whichever tab it was pressed on.
   if (settingsOpen) return <SettingsScreen onBack={closeSettings} />;
   // A page asked for before its computer's list came, or one the kept list is from before, waits on that list's screen, head and tabs drawn.

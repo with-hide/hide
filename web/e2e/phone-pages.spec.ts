@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 import { serveAppHost } from "./phone-app-host";
 import { servePhoneDist } from "./loopback-relay.ts";
-import { atRest } from "./phone-relay-fixture";
+import { atRest, pairRelay, relayTest } from "./phone-relay-fixture";
 
 test.use({ viewport: { width: 390, height: 600 }, locale: "en-US", hasTouch: true, isMobile: true });
 
@@ -232,4 +232,49 @@ test("a browser keeps its own back swipe: a finger from the edge moves nothing t
     await finger(page, fromEdge(300), async () => { expect((await stands(page)).front).toBe(0); });
     await expect(onView(page, "[data-phone-detail]")).toBeVisible();
   } finally { await page.goto("about:blank"); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
+});
+
+// The computer numbers a conversation anew each time it is opened, so what was read in it is found again by its words (`rejoined`).
+relayTest("a conversation read back in stands where it was read after a mission opened from it, while the agent went on", async ({ page, relay }) => {
+  relay.state.conductor = true;
+  relay.state.threadMessages = 60;
+  await pairRelay(page, relay);
+  await onView(page, '[data-phone-agent="test-device|pane-one"]').tap();
+  await expect(onView(page, "[data-phone-conversation]")).toContainText("Message 60");
+  await atRest(page);
+  /** The message at the conversation's top edge and how far from it, once both have stood still for ten frames; `by` px further up first. */
+  const reading = (by = 0) => page.evaluate(async (by) => {
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[data-phone-page="top"] [data-scroll-anchor]')];
+    let box = rows()[0]!.parentElement!;
+    while (!/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement!;
+    if (by > 0) {
+      // As a finger does: the conversation lets go of its end on the move, not on the scroll.
+      box.dispatchEvent(new WheelEvent("wheel", { deltaY: -by, bubbles: true }));
+      box.scrollTop -= by;
+    }
+    const at = () => {
+      const edge = box.getBoundingClientRect().top;
+      const row = rows().find((one) => one.getBoundingClientRect().bottom > edge)!;
+      return `${/Message \d+/.exec(row.textContent!)?.[0]} ${Math.round(row.getBoundingClientRect().top - edge)}`;
+    };
+    let last = at();
+    for (let still = 0; still < 10; still += 1) {
+      await new Promise((done) => requestAnimationFrame(done));
+      if (at() !== last) { last = at(); still = -1; }
+    }
+    return last;
+  }, by);
+  // Read back past the page it opened with, into the one before it.
+  let read = await reading();
+  for (let up = 0; up < 12 && Number(/\d+/.exec(read)![0]) > 24; up += 1) read = await reading(400);
+  expect(Number(/\d+/.exec(read)![0])).toBeLessThanOrEqual(24);
+  await onView(page, "[data-phone-detail-mission]").tap();
+  await atRest(page);
+  relay.state.threadMessages = 64;
+  await onView(page, "[data-phone-back]").tap();
+  await atRest(page);
+  await expect.poll(() => relay.received.filter((message) => message.type === "open").length).toBe(2);
+  // What was said meanwhile has come, and nothing moved.
+  await expect(onView(page, "[data-phone-conversation]")).toHaveAttribute("data-phone-conversation", "64");
+  expect(await reading()).toBe(read);
 });
