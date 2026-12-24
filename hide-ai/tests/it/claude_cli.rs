@@ -882,7 +882,8 @@ fn each_models_default_effort_is_the_one_the_cli_says_for_it() {
 }
 
 /// A CLI that does not say the efforts (one from before either request, one
-/// that ends there, one that never answers) leaves the list as it was before
+/// that ends there, one that never answers, one behind a wrapper that reads
+/// its whole input first, one slow to give its list) leaves the list as it was before
 /// they were asked, in the account's own home and in a profile's, and one
 /// that never answers holds it no longer than the efforts' own bound.
 #[test]
@@ -917,6 +918,8 @@ fn a_cli_that_says_no_effort_leaves_the_list_and_its_default_as_they_were() {
         ("switch_unknown", opus),
         ("switch_ends", opus),
         ("switch_silent", opus),
+        ("whole_input", opus),
+        ("list_slow", opus),
     ] {
         for run in [hide_ai::ItemRun::default(), profile.clone()] {
             with_mode(mode, || {

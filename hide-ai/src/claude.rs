@@ -83,6 +83,11 @@ const MODELS_TTL: Duration = Duration::from_secs(600);
 /// The `initialize` request answers from the CLI's own state without a model
 /// turn; the bound covers a cold Node start on a loaded machine.
 const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the list is waited for with stdin open for what is asked after
+/// it. The CLI answers in about 0.1 s (2.1.358, 2026-12-24); past this, stdin
+/// closes, so a wrapper that reads its whole input before it starts the CLI,
+/// and a CLI slow to start, still give the list, without its efforts.
+const LIST_PATIENCE: Duration = Duration::from_secs(2);
 /// How long the default model and the efforts of all the listed models
 /// together may take once the list is in hand, so a CLI that is slow to say
 /// them, or never does, holds the list no longer than this.
@@ -368,7 +373,10 @@ impl ClaudeCliBackend {
                 deadline: MODELS_TIMEOUT,
             },
             &CancelToken::new(),
-            EFFORTS_TIMEOUT,
+            runner::Patience {
+                first: LIST_PATIENCE,
+                rest: EFFORTS_TIMEOUT,
+            },
             &mut |line| read.hear(line),
         );
         match (read.models, run) {
@@ -393,7 +401,8 @@ impl ClaudeCliBackend {
 /// service, so none is made. A second request is read before the switch is
 /// done, so each waits for the last one's answer. The list and the default
 /// model are in hand before the first switch, and stand whatever comes of it;
-/// everything after the list has [`EFFORTS_TIMEOUT`] in all.
+/// everything after the list has [`EFFORTS_TIMEOUT`] in all. A list that takes
+/// longer than [`LIST_PATIENCE`] comes without efforts.
 #[derive(Default)]
 struct ModelsRead {
     models: Option<Vec<Model>>,
@@ -425,10 +434,6 @@ impl ModelsRead {
             .pointer("/response/request_id")
             .and_then(Value::as_str)
         {
-            Some("hide-models") => match parse_models(line) {
-                Some(models) => self.models = Some(models),
-                None => return ControlFlow::Break(()),
-            },
             Some("hide-default-model") => {
                 self.runs = applied("model");
                 self.settled = true;
@@ -450,7 +455,13 @@ impl ModelsRead {
                 }
                 self.at += 1;
             }
-            _ => return ControlFlow::Continue(None),
+            // The list is known by what it holds: a wrapper's own answer may
+            // name no request.
+            id => match parse_models(line) {
+                Some(models) => self.models = Some(models),
+                None if id == Some("hide-models") => return ControlFlow::Break(()),
+                None => return ControlFlow::Continue(None),
+            },
         }
         match &self.models {
             Some(models) if self.settled => match models.get(self.at) {

@@ -134,18 +134,24 @@ ENV_SEEN = [
 # settings_unknown refuses the request, as a CLI from before it, and
 # settings_silent never answers it; for the first
 # `set_model`, switch_unknown refuses it, as a CLI from before that one,
-# switch_ends ends there and switch_silent never answers. A `set_model` of a model the list does not have asks the service in the real
+# switch_ends ends there and switch_silent never answers. whole_input reads
+# stdin to its end before it answers anything, as a wrapper that collects its
+# input does, and list_slow answers its first request after three seconds.
+# A `set_model` of a model the list does not have asks the service in the real
 # CLI, so here it fails the run.
 if "--input-format" in ARGS:
     def next_request():
         """The next control request, answered one at a time as the CLI does."""
-        line = sys.stdin.readline()
+        line = given.pop(0) if given else sys.stdin.readline()
         if line and (path := os.environ.get("FAKE_STDIN_FILE")):
             with open(path, "a", encoding="utf-8") as handle:
                 handle.write(line)
         return json.loads(line)["request"] if line else None
 
+    given = sys.stdin.readlines() if MODE == "whole_input" else []
     next_request()
+    if MODE == "list_slow":
+        time.sleep(3)
     if path := os.environ.get("FAKE_ENV_FILE"):
         with open(path, "w", encoding="utf-8") as handle:
             json.dump({name: os.environ.get(name) for name in ENV_SEEN}, handle)

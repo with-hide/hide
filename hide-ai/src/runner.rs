@@ -174,28 +174,41 @@ pub(crate) fn run(spec: &Spec<'_>, cancel: &CancelToken) -> Result<Run, RunError
 /// empty text writes nothing and starts the bound of what is still to come.
 pub(crate) type Reply<'a> = &'a mut dyn FnMut(&str) -> ControlFlow<(), Option<String>>;
 
+/// How long [`converse`] keeps a child's stdin open, within the spec's own
+/// deadline.
+#[derive(Clone, Copy)]
+pub(crate) struct Patience {
+    /// Until the first reply. Past it stdin closes, as [`run`] closes it at
+    /// once: a child that reads its whole input before it answers then does,
+    /// `reply` still hears it, and nothing more is written.
+    pub first: Duration,
+    /// For everything after the first reply. A child that is not done by then
+    /// is ended, as at the deadline, and what `reply` heard is the caller's.
+    pub rest: Duration,
+}
+
 /// [`run`] for a child whose stdin stays open after the spec's own text while
-/// `reply` has more to ask. What comes after its first reply has `limit` in all,
-/// within the spec's own deadline; a child that
-/// is not done by then is ended, as at the deadline, and what `reply` heard
-/// is the caller's.
+/// `reply` has more to ask.
 pub(crate) fn converse(
     spec: &Spec<'_>,
     cancel: &CancelToken,
-    limit: Duration,
+    patience: Patience,
     reply: Reply<'_>,
 ) -> Result<Run, RunError> {
-    run_answering(spec, cancel, Some((limit, reply)))
+    run_answering(spec, cancel, Some((patience, reply)))
 }
 
-/// The open stdin of a [`converse`] child and what it printed so far.
+/// The stdin of a [`converse`] child and what it printed so far.
 struct Talk<'a> {
-    stdin: ChildStdin,
+    /// None once closed; the child is still heard.
+    stdin: Option<ChildStdin>,
     heard: Receiver<Vec<u8>>,
     /// The start of a line whose end has not come.
     line: Vec<u8>,
     reply: Reply<'a>,
-    limit: Duration,
+    /// When stdin closes if nothing was replied by then.
+    close_at: Instant,
+    rest: Duration,
     /// When everything has to be over; none before its first reply.
     until: Option<Instant>,
 }
@@ -205,19 +218,40 @@ impl Talk<'_> {
     /// line. A break ends the talk: nothing more is asked, or the child
     /// closed one of the two pipes, which its exit then explains.
     fn step(&mut self, limit: Duration) -> ControlFlow<()> {
-        match self.heard.recv_timeout(limit) {
-            Ok(piece) => self.line.extend(piece),
-            Err(RecvTimeoutError::Timeout) => return ControlFlow::Continue(()),
-            Err(RecvTimeoutError::Disconnected) => return ControlFlow::Break(()),
+        if self.until.is_none() && Instant::now() >= self.close_at {
+            self.stdin = None;
         }
+        match self.heard.recv_timeout(limit) {
+            Ok(piece) => self.hear(piece),
+            Err(RecvTimeoutError::Timeout) => ControlFlow::Continue(()),
+            Err(RecvTimeoutError::Disconnected) => ControlFlow::Break(()),
+        }
+    }
+
+    /// Hears what is left of a child that closed its stdout, which may have
+    /// come together with its end.
+    fn finish(mut self) {
+        self.stdin = None;
+        while let Ok(piece) = self.heard.try_recv() {
+            if self.hear(piece).is_break() {
+                return;
+            }
+        }
+    }
+
+    fn hear(&mut self, piece: Vec<u8>) -> ControlFlow<()> {
+        self.line.extend(piece);
         while let Some(end) = self.line.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = self.line.drain(..=end).collect();
             let Some(next) = (self.reply)(&String::from_utf8_lossy(&line))? else {
                 continue;
             };
-            self.until.get_or_insert(Instant::now() + self.limit);
-            let sent = self.stdin.write_all(next.as_bytes());
-            if sent.and_then(|()| self.stdin.flush()).is_err() {
+            let Some(stdin) = &mut self.stdin else {
+                continue;
+            };
+            self.until.get_or_insert(Instant::now() + self.rest);
+            let sent = stdin.write_all(next.as_bytes());
+            if sent.and_then(|()| stdin.flush()).is_err() {
                 return ControlFlow::Break(());
             }
         }
@@ -229,7 +263,7 @@ impl Talk<'_> {
 fn run_answering(
     spec: &Spec<'_>,
     cancel: &CancelToken,
-    reply: Option<(Duration, Reply<'_>)>,
+    reply: Option<(Patience, Reply<'_>)>,
 ) -> Result<Run, RunError> {
     let mut command = spec.binary.command();
     if let Environment::Login = spec.environment {
@@ -287,12 +321,13 @@ fn run_answering(
         }
         // With nothing more to ask the prompt is complete, and dropping the
         // pipe is the EOF that starts the turn.
-        talk = reply.zip(heard).map(|((limit, reply), heard)| Talk {
-            stdin,
+        talk = reply.zip(heard).map(|((patience, reply), heard)| Talk {
+            stdin: Some(stdin),
             heard,
             line: Vec::new(),
             reply,
-            limit,
+            close_at: Instant::now() + patience.first,
+            rest: patience.rest,
             until: None,
         });
     }
@@ -301,6 +336,9 @@ fn run_answering(
     loop {
         match incoming.try_recv() {
             Ok(drained) => {
+                if let Some(talk) = talk.take() {
+                    talk.finish();
+                }
                 if drained.truncated {
                     kill(&mut child);
                     return Err(RunError::OutputTooLarge);
