@@ -229,10 +229,10 @@ fn run_agent_fork_with_registration(
         )?,
     )
     .map_err(String::from)?;
-    let launch_words = crate::fork::forkable(request.agent)
+    let start = crate::fork::forkable(request.agent)
         .and_then(|row| row.start)
         .ok_or("this agent has no fork")?;
-    let mut args = launch_words.fork_arguments(&request.session_id);
+    let mut args = start.fork_arguments(&request.session_id);
     args.extend(choice);
     let mut made_pane = None;
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<String, String> {
@@ -332,14 +332,8 @@ fn run_agent_fork_with_registration(
         .map(|started| started.pane_id)
         .map_err(start_error_message);
         let started = started.and_then(|pane_id| {
-            if let Some(command) = launch_words.fork_command {
-                super::antigravity::fork_typed(
-                    mutation_engine,
-                    node,
-                    request,
-                    &pane_id,
-                    command,
-                )?;
+            if start.forks_by_command() {
+                super::antigravity::fork_typed(mutation_engine, node, request, &pane_id)?;
             }
             Ok(pane_id)
         });
@@ -970,7 +964,6 @@ mod tests {
                 &node,
                 &request,
                 "child-pane",
-                "/fork",
             );
             // Eight erases of eight reach the limit of 64.
             let mut stuck = vec!["pane_agent_status", "pane_agent_status", "read_screen"];

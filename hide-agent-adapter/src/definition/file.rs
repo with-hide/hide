@@ -148,8 +148,8 @@ fn check_sign_in(name: &str, sign_in: &SignIn) -> Result<(), String> {
 /// How Hide starts, forks, quits and first types to an agent (`[launch]`): an
 /// agent whose file has this table is one Hide starts, puts to sleep, wakes
 /// and forks. In the words of a start `{}` stands for the value, in a fork's
-/// `{session}` for the conversation. Every field but the two marked optional
-/// is written out, so a new agent's file answers each question.
+/// `{session}` for the conversation. Every field is
+/// written out, so a new agent's file answers each question.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LaunchFile {
@@ -167,16 +167,10 @@ pub struct LaunchFile {
     /// spelling the CLI takes, the one Hide types first; the prompt is the one
     /// word after it, so a prompt that starts with `-` is never an option.
     pub prompt: Vec<String>,
-    /// The words that open a conversation as a new one.
+    /// The words that open a conversation as a new one; the words of the
+    /// file's resume for a CLI that has none and forks by a command typed into
+    /// the conversation it resumed.
     pub fork: Vec<String>,
-    /// For a CLI that forks only by a command: what is typed once `fork` has
-    /// opened the conversation. Optional.
-    #[serde(default)]
-    pub fork_command: Option<String>,
-    /// The options the CLI takes again with the later one winning, so a
-    /// start's own may stand beside the operator's. Optional.
-    #[serde(default)]
-    pub later_wins: Vec<String>,
     /// The key that makes the idle agent quit on its own, as the operator
     /// quits it, or `false` for an agent that is put to sleep by closing its
     /// pane. A sleep in the agent's pane presses it first, so the agent puts
@@ -338,11 +332,7 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
     if launch.prompt.is_empty() {
         return Err(format!("{name}: launch.prompt is empty"));
     }
-    options("later_wins", &launch.later_wins)?;
     check_words(name, "launch.fork", &launch.fork, 1)?;
-    if let Some(command) = &launch.fork_command {
-        check_command(name, "launch.fork_command", command)?;
-    }
     if let Some(quit) = launch.quit.value()
         && (!QUIT_KEY_NAMES.contains(&quit.key.as_str()) || quit.again.trim().is_empty())
     {
@@ -395,10 +385,6 @@ pub struct Session {
     /// of the operator's.
     #[serde(default)]
     pub goal_command: bool,
-    /// The records write one model call several times as it grows, so a later
-    /// record of a call replaces what was counted for it.
-    #[serde(default)]
-    pub repeats_calls: bool,
     /// The session records prove which background tasks still run and when
     /// a new process began, so a turn that rests with one running waits on
     /// it (PRD agent-blocked-state B18, D-26). Claude Code's and agy's do;

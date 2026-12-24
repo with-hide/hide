@@ -164,6 +164,7 @@ python3 scripts/check-poisoned-locks.py  # no place in the daemon that stops wor
 python3 scripts/check-ai-prompt-language.py
 python3 scripts/check-agent-screen-rules.py          # a changed built-in [screen] raised its version and has a captured screen
 python3 scripts/check-device-kits-single-source.py   # a device platform is named only in contracts/device-kits.json
+python3 scripts/check-agent-seam.py                  # an agent is named only in its definition file, its own code and the script's listed exceptions
 bash scripts/check-agent-folders.sh                 # an agent's account folder is named only in its definition's [account] and its own modules
 python3 scripts/check-docs.py                        # every Markdown file stays within 60 KB or on its exception list, every docs/adr/ record and guide piece keeps its fields, and each table of contents links its pieces
 python3 scripts/check-retired-spellings.py           # no retired hide spelling in a tracked text file (contracts/hide-cli.json's retired_words and retired_for)

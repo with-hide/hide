@@ -53,8 +53,6 @@ full_access = [
 # After the word that ends the options.
 prompt = ["--"]
 fork = ["fork", "{session}"]
-# A configuration override given again overrides the one before it.
-later_wins = ["-c"]
 # 0.165.0 quits on the first press into an empty composer and asks for none;
 # this is the hint it showed while it did ask (measured 2026-10-29).
 quit = { key = "ctrl+c", again = "again to quit" }

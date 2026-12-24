@@ -471,9 +471,6 @@ native_proof = false
 proof_reference = "path"
 reports_path = false
 goal_command = true
-# It writes successive views of one message, each with that call's usage so far
-# (`hide-core/src/usage_ledger/store/stream.rs`).
-repeats_calls = true
 wake_devices = true
 background_ends = true
 background_known = true

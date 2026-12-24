@@ -119,5 +119,5 @@ background_ends = true
 # copy's follow-up).
 [sign_in]
 run = "omp login"
-# The first run only says that omp is installed.
+# Its login files are not measured, so the first run only says it is installed.
 checked = false

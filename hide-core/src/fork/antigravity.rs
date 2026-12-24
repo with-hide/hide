@@ -1,6 +1,6 @@
 //! agy's own way of making a fork: it has no option that opens a conversation
-//! as a new one, only a command typed into the one resumed (`[launch]
-//! fork_command` in its definition file).
+//! as a new one, only a command typed into the one resumed
+//! (`Launch::forks_by_command`).
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,7 +35,7 @@ fn at_rest(status: &crate::agent_state::agent_turn::Screen) -> bool {
 
 /// agy forks only through its `/fork` command (agy 1.4.0, PRD
 /// antigravity-first-class D-07). The fork's pane resumed the source
-/// conversation; this types `command`, that `/fork`, once the engine reads agy at rest there
+/// conversation; this types `/fork` once the engine reads agy at rest there
 /// ([`at_rest`]), finds
 /// the conversation `/fork` made in agy's index on the pane's node, and
 /// reports it to the engine, which would keep the source's id until the next
@@ -48,7 +48,6 @@ pub(super) fn fork_typed(
     node: &dyn crate::node_access::NodeLink,
     request: &ForkRequest,
     pane_id: &str,
-    command: &str,
 ) -> Result<(), String> {
     let cwd = request
         .cwd
@@ -90,7 +89,7 @@ pub(super) fn fork_typed(
         return Err("agy started working before /fork could be typed".into());
     }
     engine
-        .submit_text(CONTROL_WAIT, pane_id, command)
+        .submit_text(CONTROL_WAIT, pane_id, "/fork")
         .map_err(failed("pane.send_input"))?;
     let deadline = Instant::now() + FORK_WAIT;
     let forked = loop {

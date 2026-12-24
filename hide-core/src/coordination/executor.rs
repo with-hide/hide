@@ -3388,9 +3388,11 @@ fn with_permission(
             crate::agent_permission::full_access(kind)
                 .iter()
                 .filter(|option| {
-                    option
-                        .first()
-                        .is_none_or(|name| overridden_later(kind, name) || !named(name))
+                    // An option whose own words give its name twice is one the
+                    // CLI takes again, the later winning (Codex's `-c`).
+                    option.first().is_none_or(|name| {
+                        option.iter().filter(|word| *word == name).count() > 1 || !named(name)
+                    })
                 })
                 .flat_map(|option| option.iter().map(|word| (*word).to_owned()))
                 .collect()
@@ -3399,14 +3401,6 @@ fn with_permission(
     };
     start.extend(args);
     start
-}
-
-/// Whether `kind`'s CLI takes an option named `name` again with the later one
-/// winning, as its definition says (`[launch] later_wins`).
-fn overridden_later(kind: &str, name: &str) -> bool {
-    hide_agent_adapter::builtin_adapter(kind)
-        .and_then(|row| row.start)
-        .is_some_and(|start| start.later_wins.contains(&name))
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Generates each built-in agent definition's identity, and how Hide starts
-//! the agent and reads its sessions, as constants from `agents/*.toml`, so `AgentAdapter` and every caller read the TOML's
-//! values with no second copy in Rust. Each file goes through the same
+//! the agent and reads its sessions, as constants from `agents/*.toml`, so
+//! `AgentAdapter` and every caller read the TOML's values with no second copy
+//! in Rust. Each file goes through the same
 //! check of its fields as the operator's files (`src/definition/file.rs`),
 //! so a built-in file that fails one fails the build; only the file's name
 //! is checked here, since only the build maps a file to a constant. The
@@ -106,14 +107,12 @@ fn launch(
         None => "None".to_owned(),
     };
     Ok(format!(
-        "Some(Launch {{ model: &{:?}, effort: &{:?}, efforts: &{:?}, full_access: {full_access}, prompt: &{:?}, resume: &{resume:?}, fork: &{:?}, fork_command: {:?}, later_wins: &{:?}, quit: {quit}, sleeps_without_session: {}, resume_reports_session: {}, brief_after_session: {}, turn_takes_brief: {}, prompt_hook_records: {}, one_paste: Systems::{:?} }})",
+        "Some(Launch {{ model: &{:?}, effort: &{:?}, efforts: &{:?}, full_access: {full_access}, prompt: &{:?}, resume: &{resume:?}, fork: &{:?}, quit: {quit}, sleeps_without_session: {}, resume_reports_session: {}, brief_after_session: {}, turn_takes_brief: {}, prompt_hook_records: {}, one_paste: Systems::{:?} }})",
         launch.model,
         launch.effort,
         if launch.effort.is_empty() { &[] } else { efforts },
         launch.prompt,
         launch.fork,
-        launch.fork_command,
-        launch.later_wins,
         launch.sleeps_without_session,
         launch.resume_reports_session,
         launch.brief_after_session,

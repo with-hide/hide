@@ -312,8 +312,10 @@ impl SessionFormat {
     pub const fn has_goal_command(self) -> bool {
         self.records().goal_command
     }
-    pub const fn repeats_calls(self) -> bool {
-        self.records().repeats_calls
+    /// Whether the agent's records write one model call several times as it
+    /// grows, so a later record of a call replaces what was counted for it.
+    pub fn repeats_calls(self) -> bool {
+        self.adapter().usage.tokens == usage::Support::Supported(usage::TokenSource::ClaudeTranscript)
     }
     /// Whether Hide counts the agent's tokens from its records.
     pub const fn counts_usage(self) -> bool {
@@ -336,8 +338,6 @@ pub struct Launch {
     pub prompt: &'static [&'static str],
     pub resume: &'static [&'static str; 2],
     pub fork: &'static [&'static str],
-    pub fork_command: Option<&'static str>,
-    pub later_wins: &'static [&'static str],
     /// `None` for an agent whose pane a sleep closes.
     pub quit: Option<Quit>,
     pub sleeps_without_session: bool,
@@ -401,6 +401,12 @@ impl Launch {
     /// The words that open `session` again.
     pub fn resume_arguments(&self, session: &str) -> Vec<String> {
         with_session(self.resume, session)
+    }
+
+    /// Whether the agent has no words of its own for a fork, so they only
+    /// open the conversation again and the fork is a command typed into it.
+    pub fn forks_by_command(&self) -> bool {
+        self.fork == self.resume
     }
 
     /// The words that open `session` as a new conversation.
