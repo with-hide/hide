@@ -47,7 +47,8 @@ import { AskCardView } from "./AskCard";
 import { BoxFoot, OverBox, TALK_SHARE } from "./TalkRoom";
 import { phoneBots, phoneLines } from "./messages";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
-import { attachPicked, pickFiles } from "./pickFiles";
+import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
+import { pickInto } from "./pickFiles";
 import { removeFile, REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
 import {
   agentWorking,
@@ -660,6 +661,8 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const queue = usePhone((s) => s.detail?.queue ?? null);
   // Words left in the terminal's input: the strip over the reply, as over the desktop's box; `터미널에서 고치기` opens the terminal.
   const leftover = usePhone((s) => s.detail?.leftover ?? null);
+  // The words go after what is written, unsent; a reply to the terminal is typed.
+  const dictation = usePhoneDictation(keys || agentKey === null ? null : `phone:reply:${agentKey.device_id}|${agentKey.pane_id}`, () => (agentKey ? usePhone.getState().replyDrafts[keyTag(agentKey)]?.text ?? "" : ""), setText);
   const reply = about ? replyAbout(about.name, text) : answers ? sessionAnswer(answers.text, t("desk.asks.answered"), text) : text;
   const tooLong = useMemo(() => (agentKey ? replyProblem(reply, lines, agentKey, files.length) === "too_long" : false), [reply, lines, agentKey, files.length]);
   const blocked = disabled || pending !== null;
@@ -685,9 +688,12 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
           </>
         ) : null}
         <div className="relative min-w-0">
-        <Composer
+        {dictation?.session ? <DictationBox dictation={dictation} /> : <Composer
           value={text}
-          onChange={setText}
+          onChange={(value) => {
+            dictation?.typed();
+            setText(value);
+          }}
           onSubmit={() => sendReply(reply)}
           lines={lines}
           placeholder={
@@ -696,7 +702,8 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
           disabled={ended}
           away={offline}
           over={keys && chords ? { shown: holding && !ended, field: (look) => <HeldKeyField className={look} off={ended} /> } : undefined}
-          lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { void pickFiles().then((picked) => attachPicked(REPLY_BAR, picked)); }} /> : undefined}
+          lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => pickInto(REPLY_BAR)} /> : undefined}
+          trail={dictation && !ended ? <DictateButton dictation={dictation} sending={pending?.kind === "text"} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{
             "aria-label": t("mobile.reply"),
@@ -706,14 +713,14 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
           send={{ "data-phone-send": "true" }}
           onStop={queues && working && !ask ? () => sendInterrupt() : undefined}
           stopping={stopWaits || pending?.kind === "interrupt"}
-        />
+        />}
         </div>
       </div>
       {shown ? (
         <p role="alert" className="-mt-sm break-keep pb-md text-body text-destructive" data-phone-input-error="true">
           {noticeText(t, shown)}
         </p>
-      ) : null}
+      ) : <DictationLine dictation={dictation} className="-mt-sm pb-md" />}
     </BoxFoot>
   );
 }

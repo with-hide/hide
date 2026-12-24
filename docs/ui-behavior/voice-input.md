@@ -1,7 +1,7 @@
 # Dictation and talk mode in a message box
 
-- Code: `web/src/voice/`, `web/src/components/desk/voice-parts.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/components/desk/caret-line.ts`, `web/src/DeskTalk.tsx`, `web/src/talkSend.ts`, `web/src/ask/AskApp.tsx`, `web/src/ask/ask.ts`, `web/src/mobile/botDesk.ts`, `web/src/actions.ts`, `web/src/ws.ts`, `web/src/shortcuts.ts`, `web/src/host.ts`, `web/src/hostAsk.ts`, `web/src/remoteView.ts`, `web/src/i18n/resources/voice.ts`, `web/src/gallery/voiceScene.ts`, `desktop/native/live-speech/`, `desktop/scripts/macos-helpers.mjs`, `desktop/src/main/liveSpeech.ts`, `desktop/src/preload/liveSpeech.ts`, `desktop/src/main/pagePermissions.ts`, `desktop/src/main/host.ts`, `desktop/src/main/ask/askHost.ts`, `desktop/src/main/remoteScreens.ts`, `desktop/scripts/package.mjs`, `contracts/app-identity.json`
-- On the phone: `web/src/voice/onDevice.ts`, `web/src/mobile/appSpeech.ts`, `web/src/mobile/appBridge.ts` (`speech`), `web/src/mobile/BotBox.tsx`, `web/src/mobile/BotTalk.tsx`, `web/src/mobile/botThreads.ts` (`talkBot`), `mobile/ios/App/HideShell/Sources/HideShell/HideSpeechPlugin.swift`, `mobile/android/app/src/main/java/me/grab/hide/android/HideSpeechPlugin.java`, `mobile/ios/App/App/Info.plist` and its `InfoPlist.strings`, `mobile/android/app/src/main/AndroidManifest.xml`, `hided/src/mobile/bots.rs` (`Send::spoken`), `hided/src/mobile/phone.rs` (the hello's `spoken`)
+- Code: `web/src/voice/`, `web/src/components/desk/voice-parts.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/components/desk/thread-panel.tsx`, `web/src/components/desk/caret-line.ts`, `web/src/DeskTalk.tsx`, `web/src/talkSend.ts`, `web/src/ask/AskApp.tsx`, `web/src/ask/ask.ts`, `web/src/mobile/botDesk.ts`, `web/src/actions.ts`, `web/src/ws.ts`, `web/src/shortcuts.ts`, `web/src/host.ts`, `web/src/hostAsk.ts`, `web/src/remoteView.ts`, `web/src/i18n/resources/voice.ts`, `web/src/gallery/voiceScene.ts`, `desktop/native/live-speech/`, `desktop/scripts/macos-helpers.mjs`, `desktop/src/main/liveSpeech.ts`, `desktop/src/preload/liveSpeech.ts`, `desktop/src/main/pagePermissions.ts`, `desktop/src/main/host.ts`, `desktop/src/main/ask/askHost.ts`, `desktop/src/main/remoteScreens.ts`, `desktop/scripts/package.mjs`, `contracts/app-identity.json`
+- On the phone: `web/src/voice/onDevice.ts`, `web/src/mobile/appSpeech.ts`, `web/src/mobile/appBridge.ts` (`speech`), `web/src/mobile/Dictation.tsx`, `web/src/mobile/BotBox.tsx`, `web/src/mobile/BotTalk.tsx`, `web/src/mobile/Detail.tsx`, `web/src/mobile/StartSheet.tsx`, `web/src/mobile/botThreads.ts` (`talkBot`), `mobile/ios/App/HideShell/Sources/HideShell/HideSpeechPlugin.swift`, `mobile/android/app/src/main/java/me/grab/hide/android/HideSpeechPlugin.java`, `mobile/ios/App/App/Info.plist` and its `InfoPlist.strings`, `mobile/android/app/src/main/AndroidManifest.xml`, `hided/src/mobile/bots.rs` (`Send::spoken`), `hided/src/mobile/phone.rs` (the hello's `spoken`)
 - Talk mode's post mark: `hide-core/src/model/desk.rs` (`DeskItem::User::spoken`, `DeskThreadSend::spoken`, `DeskSnapshot::spoken_posts`), `hide-core/src/runtime/desk.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/agent_state/tally/phone/bot_thread.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 - Engine: `hide-voice/`, `hided/src/voice.rs`, the wire in `contracts/hided-ws.schema.json` (`voice`), and [ADR 0069](../adr/0069-dictation-on-this-machine.md)
@@ -9,9 +9,10 @@
 ## What it does
 
 A person speaks into the message box and the box fills with the words; sending stays theirs.
-The bot room's box, a Hide Bot thread's box and the small window of Hide & Peek dictate, all through the one `DeskComposer` with a dictation key (`voice`), and so do a bot's boxes in the phone app, with the phone's own recognizer ([On the phone](#on-the-phone)); a session's box does not yet.
+The bot room's box, a Hide Bot thread's box, a session's conversation box, beside Desk and over its pane alike, and the small window of Hide & Peek dictate, all through the one `DeskComposer` with a dictation key (`voice`), and so do the phone app's boxes, with the phone's own recognizer ([On the phone](#on-the-phone)).
+A terminal takes keys, not dictated words, on the desktop and the phone alike.
 The sound goes to the Hide that serves the window, which turns it into text on that computer and keeps none of it ([ADR 0069](../adr/0069-dictation-on-this-machine.md)): another machine's screen in the desktop window dictates on the machine whose window has the microphone, and the words go where the box sends.
-The usage statistics count the first use of a UTC day that produced text as `hide_feature_used:voice`, never the words: the daemon tells the core when a session's words came out (`hided/src/voice.rs`, `Dictation::used`), and the core counts a spoken message as it lands (`desk_thread_send`), which covers the phone's talk mode.
+The usage statistics count the first use of a UTC day that produced text as `hide_feature_used:voice`, never the words: the daemon tells the core when a session's words came out (`hided/src/voice.rs`, `Dictation::used`), and the core counts a spoken message as it lands (`desk_thread_send`), which covers the phone's talk mode; a dictation on the phone happens there alone, so the computer counts none.
 
 ## The button and the chord
 
@@ -160,9 +161,9 @@ Talk rides dictation's one controller and the engine's one session per machine (
 
 ## On the phone
 
-The iOS and the Android app dictate and talk in a bot's boxes, its conversation's and a thread's, with the phone's own speech recognition and the phone's own voice (approved mockup section 4, operator 2026-12-18).
+The iOS and the Android app dictate in a bot's boxes, an agent's reply field over its conversation and its Views, and the start sheet, and talk in a bot's boxes, its conversation's and a thread's, with the phone's own speech recognition and the phone's own voice (approved mockup section 4, operator 2026-12-18; an agent's boxes, operator 2026-12-24).
 No sound leaves the phone for the computer: the recognizer hands the page words, which fill the box or go as an ordinary message.
-The hosted site in a phone's browser, and an app built before this, draw no 🎤, since only the app has the recognizer (`appSpeechAvailable`, the `HideSpeech` plugin); a card's answer and a new thread started from a message do not talk, as on the computer.
+The hosted site in a phone's browser, and an app built before this, draw no 🎤, since only the app has the recognizer (`appSpeechAvailable`, the `HideSpeech` plugin); a card's answer, a new thread started from a message, an agent's reply and the start sheet do not talk, as on the computer.
 
 ### The plugin
 
@@ -179,6 +180,7 @@ In the page the plugin takes the engine's place in the one voice controller (`se
 ### Dictation
 
 🎤 stands in the box after the field and before send, a round touch target; it presses as on the computer.
+The start sheet's words stay bare: the words heard stand in their place, the listening row in the line's under them, and the files attached stay between.
 The first press asks the system's own questions, and nothing is downloaded: iOS asks for the microphone, then for speech recognition, each with the app's sentence (`NSMicrophoneUsageDescription`, `NSSpeechRecognitionUsageDescription`, in English and Korean, the languages the app ships); Android asks for the microphone (`RECORD_AUDIO`).
 While it listens the box shows the words as the phone writes them, word by word, the last word muted while the phone may still correct it (`VoiceWords`, the session's `tentative`), and under them ✕, the lime dot, the waveform, the time and a round lime ✓ (`VoiceBar size="phone"`).
 ✓, or 🎤 again, waits up to three seconds for the last words and puts them after what the box held, with a space between, unsent; ✕ ends it with nothing put in. The two-minute cap and its line are the computer's.

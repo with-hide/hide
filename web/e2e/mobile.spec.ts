@@ -851,11 +851,11 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await expect(project).not.toHaveAttribute("data-phone-start-target", "", { timeout: 20_000 });
     // This machine is not named: only another device is.
     await expect(sheet.locator("[data-phone-start-device]")).toHaveCount(0);
-    await expect(sheet.locator('[data-phone-start-kind="claude"]')).toBeVisible();
+    await expect(sheet.locator('[data-phone-start-agent="claude"]')).toBeVisible();
     await expect(sheet.locator('[data-phone-start-submit="true"]')).toBeDisabled();
     // B46: the Korean text and a long checkout name stay inside the phone's width.
     await sheet.locator('[data-phone-start-text="true"]').fill("첫 지시 확인용 문장입니다. 아주 긴 한국어 문장이 줄을 바꿔도 시트 밖으로 나가지 않아야 합니다.");
-    for (const control of ["project", "kind", "model"]) {
+    for (const control of ["project", "agent", "submit"]) {
       const box = await sheet.locator(`[data-phone-start-${control}]`).boundingBox();
       expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true);
     }
@@ -866,21 +866,17 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     const projects = phone.locator('[data-phone-start-list="project"]');
     await expect(projects.locator("[data-phone-start-option]", { hasText: "Home" })).toHaveCount(0);
     await projects.locator("[data-phone-start-option]", { hasText: "fixture" }).first().tap();
-    await expect(sheet.locator('[data-phone-start-side="words"]')).toBeVisible();
-    const model = sheet.locator("[data-phone-start-model]");
-    await expect(model).toBeEnabled({ timeout: 20_000 });
-    // The desktop's names in the desktop's order, the default first with what it runs.
-    await expect(model).toHaveText("Default · Opus 5.5");
-    await expect(sheet.locator("[data-phone-start-effort]")).toHaveText("Default · high");
-    await model.tap();
+    await expect(sheet.locator('[data-phone-sheet-side="words"]')).toBeVisible();
+    const agent = sheet.locator("[data-phone-start-agent]");
+    // What the default runs, and on its page the desktop's names in the desktop's order, the default first.
+    await expect(agent).toHaveText("Opus 5.5· high", { timeout: 20_000 });
+    await agent.tap();
     await expect(phone.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.5", "Opus 5.5", "Sonnet 5.5"]);
     await phone.locator('[data-phone-start-model-option="opus"]').tap();
-    await expect(model).toHaveAttribute("data-phone-start-model", "opus");
-    // The effort stands beside the model, and what is chosen is what the desktop's and every phone's next start opens on.
-    const effort = sheet.locator("[data-phone-start-effort]");
-    await effort.tap();
-    await phone.locator('[data-phone-start-effort-option="high"]').tap();
-    await expect(effort).toHaveAttribute("data-phone-start-effort", "high");
+    // The effort stands under the models, and what is chosen is what the desktop's and every phone's next start opens on.
+    await phone.locator('[data-phone-start-effort-option="low"]').tap();
+    await phone.locator("[data-phone-sheet-back]").tap();
+    await expect(agent).toHaveText("Opus 5.5· low");
     const rows = phone.locator("[data-phone-agent]");
     const listed = await rows.count();
     await sheet.locator('[data-phone-start-submit="true"]').tap();
@@ -892,8 +888,8 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     // B44: the text was spent by the start; the remembered model is now the sheet's; offline keeps a new draft.
     await phone.locator('[data-phone-start="true"]').tap();
     await expect(sheet.locator('[data-phone-start-text="true"]')).toHaveValue("");
-    await expect(model).toHaveAttribute("data-phone-start-model", "opus", { timeout: 20_000 });
-    await expect(sheet.locator("[data-phone-start-effort]")).toHaveAttribute("data-phone-start-effort", "high");
+    await expect(agent).toHaveAttribute("data-model", "opus", { timeout: 20_000 });
+    await expect(agent).toHaveAttribute("data-effort", "low");
     await sheet.locator('[data-phone-start-text="true"]').fill("오프라인 초안");
     await phoneContextA.setOffline(true);
     const reconnect = relay.cutPhones();

@@ -5,7 +5,7 @@
 
 ## Files a phone attaches
 
-A reply's files travel in the phone's own application messages, inside the same Noise session and the same relay budgets as every other phone frame; the relay sees only envelopes and has no message of its own for them.
+A reply's files, a start's and a bot post's travel in the phone's own application messages, inside the same Noise session and the same relay budgets as every other phone frame; the relay sees only envelopes and has no message of its own for them.
 `hided/src/mobile/uploads.rs` owns the frames and their numbers, and `web/src/mobile/uploads.ts` mirrors them.
 A phone offers files only to a computer whose `hello` carries `attachments: true`; an older computer never sees these frames, and an older phone bundle ignores the field, so `PHONE_PROTOCOL` stays 5.
 
@@ -17,7 +17,7 @@ A phone offers files only to a computer whose `hello` carries `attachments: true
 | `attach_cancel` | `stage` | `attach_ack {stage, cancelled: true}` once the stage and its file are dropped |
 
 Every upload frame is answered exactly once; a refusal is `attach_ack {stage, failed}` with the store's reason (`too_large`, `too_many_files`, `batch_too_large`, `staging_full`, `size_mismatch`, `invalid_request` and the store's others); a frame that names no stage of the phone's shape is refused as a request is, with no `attach_ack`.
-The stages a reply attaches go in its `input` as `stages`, at most eight and each once, beside its `text` (which may be empty), and a Hide Bot post's in its `bot_thread` `send` the same way to a computer whose `hello` carries `sent_files: true`; hided commits them from the store when the reply is written, and answers `attachment_lost` for a stage the store no longer holds, which the phone uploads again under a new stage before it sends again.
+The stages a reply attaches go in its `input` as `stages`, at most eight and each once, beside its `text` (which may be empty), and a Hide Bot post's in its `bot_thread` `send` the same way to a computer whose `hello` carries `sent_files: true`, and a start's in its `start_agent` to a target whose `start_catalog` row says `files: true`; hided commits them from the store when the reply is written or the start leaves for the core, and answers `attachment_lost` for a stage the store no longer holds, which the phone uploads again under a new stage before it sends again.
 
 Pacing keeps every hop inside its cap without a new limit:
 

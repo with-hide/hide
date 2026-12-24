@@ -1,7 +1,7 @@
-// The files attached to the message being written (Doop 08, 09), on the open detail's reply bar and on each Hide Bot box, every box
-// holding its own (`ComposerFile.box`, contract B22): each one uploaded to the computer as soon as it is picked, one at a time, in `attach_chunk` frames of one phone
-// message each (hided/src/mobile/uploads.rs owns the frames and their numbers), and sent with the words as one `input` or one
-// `bot_thread` send naming their stages. The computer answers every upload frame once, so the phone counts the
+// The files attached to the message being written (Doop 08, 09), on the open detail's reply bar, in the start sheet and on each Hide
+// Bot box, every box holding its own (`ComposerFile.box`, contract B22): each one uploaded to the computer as soon as it is picked,
+// one at a time, in `attach_chunk` frames of one phone message each (hided/src/mobile/uploads.rs owns the frames and their numbers),
+// and sent with the words as one `input`, `start_agent` or `bot_thread` send naming their stages. The computer answers every upload frame once, so the phone counts the
 // frames of every kind it has out on the connection, whichever file they belong to, and keeps at most `WINDOW` unanswered: it never
 // fills the eight frames hided takes from it at once, not even across a cancel and the next file. A lost connection takes the
 // computer's copies with it (hided releases a connection's uploads no reply committed), so every file not yet sent is uploaded again
@@ -34,7 +34,7 @@ const NAME_BYTES = 96;
 /** A file on the reply bar: a photo shows its thumbnail, any other file its name and size. */
 export type ComposerFile = {
   id: string;
-  /** The box it was picked in: the reply bar (`REPLY_BAR`) or a bot's (`boxKey`). */
+  /** The box it was picked in: the reply bar (`REPLY_BAR`), the start sheet (`START_BOX`) or a bot's (`boxKey`). */
   box: string;
   name: string;
   /** The bytes that leave the phone: a photo's after it was made smaller. */
@@ -201,6 +201,9 @@ export function dropFiles(): void {
 /** The open detail's reply bar, as the box its files are picked in; a Hide Bot box is its `boxKey`. */
 export const REPLY_BAR = "reply";
 
+/** The start sheet's words, whose files start with them. */
+export const START_BOX = "start";
+
 /** The files picked in `box` go, with their uploads: the detail closed, or its message was cleared. Every other box's stay. */
 export function dropFilesOf(box: string): void {
   generation += 1;
@@ -355,7 +358,7 @@ export function reuploadFiles(box: string): void {
 }
 
 /**
- * The computer took the files `ids` with the words that named them, a session's reply or a bot's post: they leave the bar, a file
+ * The computer took the files `ids` with the words that named them, a session's reply, a start's or a bot's post: they leave the bar, a file
  * picked since stays, and each photo is kept by its stage with the bytes that went up, as the desktop keeps what it sent
  * (`keepSent`), so the message draws it at once and opens it large.
  */

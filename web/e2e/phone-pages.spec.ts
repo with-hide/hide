@@ -229,9 +229,13 @@ test("going back closes an open sheet, then the page, then leaves the app, which
   await expect(page.locator('[data-phone-tab="prs"]')).toBeVisible();
   await expect.poll(calls).toEqual(["back:false", "back:true", "back:false"]);
   expect(await back()).toBe(false);
-  // A sheet turned to a list of its own turns back first.
+  // A sheet turned to a page of its own, who starts or a list, turns back first.
   await page.locator('[data-phone-tab="agents"]').tap();
   await onView(page, "[data-phone-start]").tap();
+  await sheet.locator("[data-phone-start-agent]").tap();
+  await expect(sheet.locator("[data-phone-agent-page]")).toBeInViewport();
+  expect(await back()).toBe(true);
+  await expect(sheet.locator("[data-phone-start-agent]")).toBeInViewport();
   await sheet.locator("[data-phone-start-project]").tap();
   await expect(sheet.locator("[data-phone-start-search]")).toBeInViewport();
   expect(await back()).toBe(true);

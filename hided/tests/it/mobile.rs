@@ -1201,7 +1201,7 @@ async fn a_start_from_an_unadmitted_phone_is_refused_and_nothing_reaches_the_cor
     let answer = daemon
         .running
         .mobile
-        .start_agent(&phone_id, &start("revoked-1"))
+        .start_agent(0, &phone_id, &start("revoked-1"))
         .await;
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["reason"], "revoked");
@@ -1302,6 +1302,44 @@ async fn a_repeated_start_request_id_starts_once_and_returns_the_first_answer() 
         after.iter().all(|value| before.contains(value)),
         "a second start reached the core: {after:?}"
     );
+    daemon.stop();
+}
+
+/// A start that names a file this computer does not hold reaches no core and
+/// keeps no claim, so the same start goes once its file is up; its repeat is
+/// answered from the first and asks for the file no more.
+#[tokio::test]
+async fn a_start_whose_file_is_gone_starts_nothing_until_the_file_is_up_again() {
+    let dir = tempfile::tempdir().unwrap();
+    seed_project(dir.path());
+    let mut daemon = Daemon::start(dir.path()).await;
+    let (mut socket, qr, _phone_id, _credential) = daemon.paired_phone().await;
+    let _ = &qr;
+    let catalog = open_sheet(&mut socket).await;
+    assert_eq!(catalog["targets"][0]["files"], true, "{catalog}");
+    let stage = "01234567-0123-4123-8123-0123456789ab";
+    let start = |stage: &str| json!({"type": "start_agent", "request_id": "files-1", "text": "이 화면처럼", "target": first_target(&catalog), "kind": "claude", "stages": [stage]});
+    send_phone(&mut socket, start(stage)).await;
+    let lost = start_result(&mut socket, "files-1").await;
+    assert_eq!(lost["reason"], "attachment_lost", "{lost}");
+    let answers = core_answers(&mut daemon.shell, "files-1", Duration::from_millis(500)).await;
+    assert!(answers.is_empty(), "the core saw it: {answers:?}");
+
+    for frame in [
+        json!({"type": "attach_begin", "stage": stage, "name": "shot.png", "size": 3}),
+        json!({"type": "attach_chunk", "stage": stage, "seq": 0, "data": "UE5H"}),
+        json!({"type": "attach_end", "stage": stage}),
+    ] {
+        send_phone(&mut socket, frame).await;
+    }
+    send_phone(&mut socket, start(stage)).await;
+    let first = start_result(&mut socket, "files-1").await;
+    assert_ne!(first["reason"], "attachment_lost", "{first}");
+    let before = core_answers(&mut daemon.shell, "files-1", Duration::from_millis(500)).await;
+    assert!(!before.is_empty(), "the core never saw the start");
+    // A phone back from a lost connection names its file by a new stage.
+    send_phone(&mut socket, start("11111111-1111-4111-8111-111111111111")).await;
+    assert_eq!(start_result(&mut socket, "files-1").await, first);
     daemon.stop();
 }
 

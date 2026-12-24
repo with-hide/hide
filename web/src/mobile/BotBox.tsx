@@ -7,10 +7,9 @@
 // dictates and talks (docs/ui-behavior/voice-input.md, On the phone) with the desktop box's voice parts at the phone's size.
 
 import { useEffect, type ReactNode } from "react";
-import { TalkButton, TalkSheet, VoiceBar, VoiceButton, VoiceWords, voiceLine, Waveform } from "../components/desk/voice-parts";
-import { clearVoiceLine, hasOwnVoice, useVoiceStore } from "../voice/dictation";
+import { TalkButton, TalkSheet } from "../components/desk/voice-parts";
+import { hasOwnVoice } from "../voice/dictation";
 import { talkBusy, talkPhase } from "../voice/talk";
-import { useVoiceBox } from "../voice/useVoiceBox";
 import { agentProductName } from "../agentAdapters";
 import { PhoneContextMeter } from "../components/desk/context-meter";
 import { agentContinues, ContinueWith } from "../components/desk/continue-with";
@@ -24,10 +23,10 @@ import { deskBoxSends, deskChosenAgent, deskSendRefusal } from "../deskBox";
 import { answeredThread } from "../deskQuote";
 import type { TalkBotFace } from "../deviceBots";
 import { withParticle } from "../i18n/particle";
-import { cn } from "../lib/utils";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
-import { attachPicked, pickFiles } from "./pickFiles";
+import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
+import { pickInto } from "./pickFiles";
 import { boxKey, botSendFits, selectBot, sendBot, talkBot, type BotBox } from "./botThreads";
 import { Composer } from "./layout";
 import { BoxFoot, OverBox } from "./TalkRoom";
@@ -154,12 +153,6 @@ export function phoneVoiceKey(box: BotBox): string | null {
 /** Whether a bot's box talks: the bot's conversation and a thread, not a new thread started from a message. */
 const TALKS: ReadonlySet<BotBox["kind"]> = new Set(["talk", "post", "reply"]);
 
-/** The sound's loudness as the microphone hears it, for the listening row. */
-function HeardWave() {
-  const levels = useVoiceStore((s) => s.levels);
-  return <Waveform levels={levels} />;
-}
-
 /** Gives the keyboard to box `box`: within the press, as a phone's browser raises it for nothing later, and again once a sheet over it let go of it. */
 export function focusBotBox(box: string): void {
   const give = () => [...document.querySelectorAll<HTMLElement>("[data-phone-bot-input]")].find((field) => field.dataset.phoneBotInput === box)?.focus();
@@ -210,17 +203,12 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const nextName = next === null ? null : (agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);
   // Dictation fills the box after what is written, unsent; talk sends each turn itself, marked spoken.
   const voiceKey = phoneVoiceKey(box);
-  const dictation = useVoiceBox(voiceKey, (words) => {
-    const now = usePhone.getState().botDrafts[key]?.text ?? "";
-    setBotDraft(key, { text: now && !/\s$/u.test(now) ? `${now} ${words}` : `${now}${words}` });
-  }, TALKS.has(box.kind) ? talkBot(box) : undefined);
-  const dictating = dictation?.session ?? null;
+  const dictation = usePhoneDictation(voiceKey, () => usePhone.getState().botDrafts[key]?.text ?? "", (next) => setBotDraft(key, { text: next }), TALKS.has(box.kind) ? talkBot(box) : undefined);
   const talking = dictation?.talk ?? null;
   const talkingNow = talking !== null;
   useEffect(() => {
     if (answering && talkingNow && voiceKey) talkBusy(voiceKey);
   }, [answering, talkingNow, voiceKey]);
-  const spoken = dictation?.line ? voiceLine(dictation.line, null, { onDownload: nothing, onCancelDownload: nothing }, t, i18n.language) : null;
   return (
     <>
     <OverBox>{tray}</OverBox>
@@ -235,16 +223,11 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
         ) : null}
         <BotPicks box={box} boxKey={key} draft={draft} />
         <div className="relative min-w-0">
-        {dictating ? (
-          <div className="flex min-w-0 flex-col gap-xs rounded-xl border border-input bg-input py-sm pr-sm pl-lg" data-phone-voice-box={dictating.phase}>
-            <VoiceWords session={dictating} className="min-h-(--size-touch-target) text-title" />
-            <VoiceBar size="phone" session={dictating} wave={<HeardWave />} onStop={dictation!.stop} onCancel={dictation!.cancel} />
-          </div>
-        ) : (
+        {dictation?.session ? <DictationBox dictation={dictation} /> : (
         <Composer
           value={text}
           onChange={(value) => {
-            if (voiceKey) clearVoiceLine(voiceKey);
+            dictation?.typed();
             setBotDraft(key, { text: value });
           }}
           onSubmit={() => sendBot(box, words, draft, next)}
@@ -252,9 +235,9 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           placeholder={stuck ? t("desk.talk.blockedWrite") : quote?.asks !== undefined ? t("desk.asks.write") : placeholder}
           disabled={false}
           away={away}
-          lead={takesFiles ? <AttachButton disabled={away} onPick={() => { void pickFiles().then((picked) => attachPicked(key, picked)); }} /> : undefined}
+          lead={takesFiles ? <AttachButton disabled={away} onPick={() => pickInto(key)} /> : undefined}
           sendDisabled={away || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
-          trail={dictation ? <VoiceButton size="phone" chord={null} on={false} downloading={null} onPress={dictation.press} /> : undefined}
+          trail={dictation ? <DictateButton dictation={dictation} /> : undefined}
           sendPlace={dictation?.talks && !says && !stuck && !away && sends ? <TalkButton size="phone" chord={null} onPress={dictation.talkPress} /> : undefined}
           input={{
             "aria-label": label,
@@ -275,13 +258,13 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           </div>
         ) : null}
       </div>
-      {dictation ? <TalkSheet phase={talking ? talkPhase(talking.state, talking.session, answering || sending) : null} line={spoken} onEnd={dictation.endTalk} /> : null}
+      {dictation ? <TalkSheet phase={talking ? talkPhase(talking.state, talking.session, answering || sending) : null} line={dictation.spoken} onEnd={dictation.endTalk} /> : null}
       {notice ? (
         <p role="alert" className="-mt-sm pb-md text-body text-destructive" data-phone-bot-refusal={tooLong ? "too_long" : (refusal ?? undefined)}>
           {notice}
         </p>
-      ) : spoken ? (
-        <p role="status" className={cn("-mt-sm pb-md text-body break-keep", spoken.warns ? "text-warning" : "text-muted-foreground")} data-phone-voice-line={dictation?.line ?? undefined}>{spoken.words}</p>
+      ) : dictation?.spoken ? (
+        <DictationLine dictation={dictation} className="-mt-sm pb-md" />
       ) : answeredThread(quote) !== null ? (
         <p role="status" className="-mt-sm pb-md text-body text-muted-foreground" data-phone-bot-goes-to={answeredThread(quote)}>{t("desk.asks.goesTo", { thread: answeredThread(quote)! })}</p>
       ) : nextName !== null ? (

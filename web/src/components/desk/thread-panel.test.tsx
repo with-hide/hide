@@ -17,6 +17,7 @@ import { SCENE_BOTS } from "../../gallery/botFixtures";
 import { useShellStore } from "../../store";
 import { receiveThreadInputResult } from "../../sessionDraftSends";
 import { useUiStore } from "../../ui";
+import { configureVoice, receiveVoiceFrame, useVoiceStore } from "../../voice/dictation";
 import { NO_SESSION_DRAFTS, SESSION_DRAFT_BYTES } from "../../sessionDrafts";
 import { TooltipProvider } from "../ui/tooltip";
 import { forgetCatalogs } from "../../agentPicker";
@@ -31,6 +32,14 @@ import { drawPreview } from "../../previewDraw";
 
 // A test window has no image decoder: a tile's picture is stood in once the file's bytes arrived.
 vi.mock("../../previewDraw", () => ({ drawPreview: vi.fn(async () => ({ state: "picture", picture: "data:image/jpeg;drawn", pages: null, seconds: null })) }));
+
+// The microphone is the window's, which a test has none of (docs/ui-behavior/voice-input.md).
+vi.mock("../../voice/microphone", async (load) => ({
+  ...(await load<typeof import("../../voice/microphone")>()),
+  microphoneSupported: () => microphone.supported,
+  openMicrophone: async () => ({ finish: async () => undefined, close: () => undefined }),
+}));
+const microphone = vi.hoisted(() => ({ supported: false }));
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 
@@ -2810,4 +2819,51 @@ it("answers a question of the tray from the box: its band, the question typed be
   const line = container.querySelector<HTMLElement>('[data-desk-thread-line="user"]')!;
   expect(line.querySelector("[data-desk-quote]")?.textContent).toBe("Replied to a question다시 돌릴까요?");
   expect(line.querySelector("[data-desk-thread-words]")?.textContent).toBe("응, 돌려 줘");
+});
+
+// docs/ui-behavior/voice-input.md: a session's box, beside Desk and over its pane alike, dictates as a bot's does.
+it("dictates into the session's box by 🎤 and its chord, keeps the words as the pane's draft, and sends nothing", async () => {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+  const without = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
+  expect(without.container.querySelector("textarea")).not.toBeNull();
+  expect(without.container.querySelector("[data-voice-button]"), "a page that cannot record").toBeNull();
+  await act(async () => without.root.unmount());
+  mounted = [];
+
+  microphone.supported = true;
+  const asked: string[] = [];
+  const before = configureVoice({
+    events: {
+      voiceModelRead: () => true, voiceModelWarm: () => true, voiceModelDownload: () => true, voiceModelDownloadCancel: () => undefined,
+      voiceStart: () => (asked.push("start"), true), voiceStop: () => void asked.push("stop"), voiceCancel: () => void asked.push("cancel"),
+    },
+    sendAudio: () => undefined,
+  });
+  onTestFinished(() => { microphone.supported = false; });
+  try {
+    receiveVoiceFrame({ type: "voice_model", payload: { state: "ready", percent: null, reason: null, size_bytes: 1 } });
+    const { container, type, box } = await mount();
+    await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
+    await type("고마워.");
+    const chord = async (target: HTMLElement) => {
+      await act(async () => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", metaKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+        await new Promise((done) => setTimeout(done, 0));
+      });
+    };
+    await chord(box());
+    const session = useVoiceStore.getState().session!;
+    expect(session.box).toBe("session:w1:p2");
+    expect(container.querySelector("[data-voice-bar='listening']")).not.toBeNull();
+    await act(async () => receiveVoiceFrame({ type: "voice_final", payload: { session: session.id, text: "문구도 봐 줘", capped: false } }));
+    expect(box().value).toBe("고마워. 문구도 봐 줘");
+    expect(useUiStore.getState().sessionDrafts.find((draft) => draft.pane === "w1:p2")?.text).toBe("고마워. 문구도 봐 줘");
+    expect(events).toEqual([]);
+    expect(asked).toEqual(["start"]);
+    expect(container.querySelector("[data-voice-button]")).not.toBeNull();
+  } finally {
+    await act(async () => void configureVoice(before));
+  }
 });

@@ -459,9 +459,9 @@ test("start and wake use the same encrypted command path", async ({ page, relay 
   await expect(page.locator("[data-phone-sleep]")).toHaveCount(0);
   await page.locator("[data-phone-back]").click();
   await page.locator("[data-phone-start]").click();
-  // The computer is one from before its lists and efforts: a bare default over its models' ids, and no effort to choose or send.
-  await expect(page.locator("[data-phone-start-model]")).toHaveText("Default");
-  await expect(page.locator("[data-phone-start-effort]")).toHaveCount(0);
+  // The computer is one from before its lists, its efforts and a start's files: a bare default, no effort to send and no `+`.
+  await expect(page.locator("[data-phone-start-agent]")).toHaveText("Default");
+  await expect(page.locator("[data-phone-start-sheet] [data-phone-attach]")).toHaveCount(0);
   await page.locator("[data-phone-start-text]").fill("Start the next task");
   await page.locator("[data-phone-start-submit]").click();
   await expect(page.locator("[data-phone-start-sheet]")).toHaveCount(0);
@@ -469,46 +469,54 @@ test("start and wake use the same encrypted command path", async ({ page, relay 
   const started = relay.received.filter((frame) => frame.type === "start_agent");
   expect(started).toMatchObject([{ text: "Start the next task", target: "checkout-one", kind: "claude" }]);
   expect(started[0]).not.toHaveProperty("effort");
+  expect(started[0]).not.toHaveProperty("stages");
 });
 
 test.describe("the start sheet", () => {
   test.use({ hasTouch: true, isMobile: true });
 
-  // docs/ui-behavior/phone-app.md, the start sheet: the menus open over their words with the keyboard left in the text, the project
-  // list slides over the words in the same sheet, and the model and effort chosen are what the start names.
-  test("chooses in place with the desktop's names, turns to its lists inside the sheet, and sends the effort", async ({ page, relay }) => {
-    relay.state.starts = NEWER_STARTS;
+  // docs/ui-behavior/phone-app.md, the start sheet: the project list and who starts slide over the words in the same sheet, the
+  // words keep the keyboard as they come back, and the model, the effort and the files chosen are what the start names.
+  test("turns to its lists and to who starts inside the sheet, and sends the effort and the files picked", async ({ page, relay }) => {
+    relay.state.starts = { ...NEWER_STARTS, targets: [{ id: "checkout-one", device_id: "test-device", place: "project · main", device_label: null, connected: true, files: true }] };
+    relay.state.attachments = true;
     await pair(page, relay);
     await page.locator("[data-phone-start]").tap();
     const text = page.locator("[data-phone-start-text]");
-    const model = page.locator("[data-phone-start-model]");
-    const effort = page.locator("[data-phone-start-effort]");
-    await expect(model).toHaveText("Default · Opus 5.6");
-    await expect(effort).toHaveText("Default · xhigh");
+    const agent = page.locator("[data-phone-start-agent]");
+    const side = page.locator("[data-phone-sheet-side]");
+    const back = page.locator("[data-phone-sheet-back]");
+    await expect(agent).toHaveText("Opus 5.6· xhigh");
     await text.fill("Start the next task");
-    await model.tap();
+    await agent.tap();
+    await expect(side).toHaveAttribute("data-phone-sheet-side", "page");
     await expect(page.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.6", "Opus 5.6", "Sonnet 5.6"]);
-    await expect(text).toBeFocused();
     await page.locator('[data-phone-start-model-option="sonnet"]').tap();
-    await expect(text).toBeFocused();
-    await expect(effort).toHaveText("Default · high");
-    await effort.tap();
+    await expect(page.locator('[data-phone-start-effort-option="high"]')).toHaveAttribute("aria-checked", "true");
     await page.locator('[data-phone-start-effort-option="max"]').tap();
-    await expect(effort).toHaveText("max");
+    // Every choice in reach of the page, and none of them past the screen's edge.
+    await expect(page.locator('[data-phone-start-effort-option="max"]')).toBeInViewport({ ratio: 1 });
+    await back.tap();
+    await expect(text).toBeFocused();
+    await expect(agent).toHaveText("Sonnet 5.6· max");
 
-    const side = page.locator("[data-phone-start-side]");
     await page.locator("[data-phone-start-project]").tap();
-    await expect(side).toHaveAttribute("data-phone-start-side", "list");
+    await expect(side).toHaveAttribute("data-phone-sheet-side", "page");
     await expect(page.locator("[data-phone-start-list] [data-phone-start-option]")).toBeInViewport();
     await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(1);
-    await page.locator("[data-phone-start-list-back]").tap();
-    await expect(side).toHaveAttribute("data-phone-start-side", "words");
+    await back.tap();
+    await expect(side).toHaveAttribute("data-phone-sheet-side", "words");
     await expect(text).toBeFocused();
     await expect(text).toHaveValue("Start the next task");
 
+    const picker = page.waitForEvent("filechooser");
+    await page.locator("[data-phone-start-sheet] [data-phone-attach]").tap();
+    await (await picker).setFiles({ name: "sheet.csv", mimeType: "text/csv", buffer: Buffer.from("total,1\n") });
+    await expect(page.locator('[data-phone-start-sheet] [data-phone-attached="ready"]')).toHaveCount(1);
+
     await page.locator("[data-phone-start-submit]").tap();
     await expect(page.locator("[data-phone-start-sheet]")).toHaveCount(0);
-    expect(relay.received.filter((frame) => frame.type === "start_agent")).toMatchObject([{ kind: "claude", model: "sonnet", effort: "max" }]);
+    expect(relay.received.filter((frame) => frame.type === "start_agent")).toMatchObject([{ kind: "claude", model: "sonnet", effort: "max", stages: [relay.received.find((frame) => frame.type === "attach_begin")!.stage] }]);
   });
 });
 

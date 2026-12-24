@@ -12,6 +12,7 @@ import type { PhonePr, PhonePrFeedback, ServerFrame } from "./protocol";
 import { freshPage, importPhoneApp, pageRoot, pairOn, ON_VIEW } from "./testPage";
 
 vi.hoisted(() => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
@@ -372,9 +373,8 @@ it("hands a pull request to an agent with the desktop card's prompt, the remembe
     expect(prompt.value).toContain("Fix the failed CI and change requests of PR #1 (feat/change-1): Change 1");
     expect(prompt.value).toContain("- web-e2e https://ci.example/1");
     expect(prompt.value).toContain("- tansfil: Rename it");
-    expect(q("[data-phone-pr-delegate-kind]")!.getAttribute("data-phone-pr-delegate-kind")).toBe("codex");
-    expect(q("[data-phone-pr-delegate-model]")!.getAttribute("data-phone-pr-delegate-model")).toBe("gpt");
-    expect(q("[data-phone-pr-delegate-effort]")!.textContent).toBe("high");
+    expect(q("[data-phone-pr-delegate-agent]")!.getAttribute("data-phone-pr-delegate-agent")).toBe("codex");
+    expect(q("[data-phone-pr-delegate-agent]")!.textContent).toBe("gpt· high");
     expect(q("[data-phone-pr-delegate-branch]")!.textContent).toBe("feat/change-1");
 
     await typeInto(prompt, `${prompt.value}\nAlso update the docs.`);

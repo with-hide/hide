@@ -273,7 +273,7 @@ function ThreadColumn({ job, updates, parts, reading = false, failure = null, fo
     />
     <ThreadView
       job={job} running={job.activity === "working"} views={null} lines={lines} reading={reading} failure={failure} bots={bots}
-      composer={{ value: text, tray: sceneTray(files), focused, onChange: setText, onSend: noop, bar: (
+      composer={{ value: text, tray: sceneTray(files), focused, voice: `session:${job.id}`, onChange: setText, onSend: noop, bar: (
         // The session's bar (mission-106): the agent fixed, its model and effort menus.
         <SessionAgentBar
           agent={{ kind: job.agent_kind ?? "claude", label: "Claude" }}
