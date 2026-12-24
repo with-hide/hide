@@ -916,13 +916,18 @@ fn opening_a_project_overview_restarts_only_its_git_and_pr_reads() {
             .as_deref(),
         Some("main")
     );
+    // The overtaken answer is newer than what is shown, so it is shown, and
+    // the wait for the read of the second opening goes on.
     let previous_catalog = runtime.worktree_catalog.clone();
-    assert!(!runtime.ingest_worktrees_answer(
-        crate::model::WorktreeCatalogSnapshot::default(),
-        0,
-        worktrees_current
-    ));
-    assert_eq!(runtime.worktree_catalog, previous_catalog);
+    let mut overtaken = previous_catalog.clone();
+    overtaken.projects[0].default_branch = Some("develop".to_owned());
+    assert!(runtime.ingest_worktrees_answer(overtaken, 0, worktrees_current));
+    assert_eq!(
+        runtime.worktree_catalog.projects[0]
+            .default_branch
+            .as_deref(),
+        Some("develop")
+    );
     assert!(runtime.snapshot.git_worktrees_loading);
     let github_current = first_request == runtime.github_request();
     assert!(!github_current);

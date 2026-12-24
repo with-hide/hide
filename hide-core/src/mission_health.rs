@@ -234,6 +234,9 @@ fn node_acts(
     // The node is judged again with a follow-up held, never finished past
     // it.
     let attached = attach_acts(mission, &facts.pulls, at, node, pulls, acts);
+    // The worker's own work outside the node, until someone chose to leave
+    // it there.
+    let mut unplanned = false;
     // A pull request the worker opened that no node holds, on a branch
     // that is not the node's (B9).
     for &number in &fact.own_prs {
@@ -258,13 +261,14 @@ fn node_acts(
                 Some(number),
                 None,
             );
+            unplanned |= !left(node, AttentionReason::UnplannedPr, Some(number));
         }
     }
     if attached {
         return;
     }
     if node.prs.is_empty() {
-        if pr_less_done(mission, node, fact) && !resumed(node) {
+        if pr_less_done(mission, node, fact) && !resumed(node) && !unplanned {
             acts.push(Act::Done { node: at });
         }
         return;
@@ -365,10 +369,19 @@ fn node_acts(
     if !ready {
         return;
     }
-    if fact.unmet.is_empty() {
+    // Lines recorded on work none of the node's pull requests brought to its
+    // base prove nothing of what merged (with-hide/hide#4467): the node waits
+    // for the pull request that carries it, which `attach_pr` clears them on.
+    // That is a cause of its own beside a line left open at the merge, and
+    // for a pull request that waits on the operator too.
+    if fact.unmet.is_empty()
+        && let Some(reason) = node.apart_reason()
+    {
+        raise(acts, node, at, reason, node.current_pr(), None);
+    } else if fact.unmet.is_empty() {
         // A node a person took back to work stays there until it holds
         // another pull request.
-        if !resumed(node) {
+        if !resumed(node) && !unplanned {
             acts.push(Act::Done { node: at });
         }
     } else if merged && fact.unmet != [crate::mission_criteria::GATE_KEY] {
@@ -521,6 +534,9 @@ fn still_holds(
         // A follow-up pull request the node holds open answers the merge:
         // the line it left is being worked, and that pull request's own
         // merge is judged on its own.
+        AttentionReason::WorkUnlinked | AttentionReason::WorkUnread => {
+            node.apart_reason() == Some(attention.reason)
+        }
         AttentionReason::MergedUnproven => {
             !fact.unmet.is_empty()
                 && facts
@@ -639,6 +655,17 @@ fn raised_before(
             .attention
             .as_ref()
             .is_some_and(|attention| attention.cause() == cause)
+}
+
+/// Whether `reason` was raised for the node and someone settled it without
+/// ending its fact: what they left as it is holds nothing back.
+fn left(node: Node<'_>, reason: AttentionReason, pr: Option<u32>) -> bool {
+    let cause = cause_key(reason, pr, None);
+    node.handled.contains(&cause)
+        && node
+            .attention
+            .as_ref()
+            .is_none_or(|attention| attention.cause() != cause)
 }
 
 /// Whether a node of `node`'s repository holds pull request `number` of
@@ -1682,6 +1709,38 @@ mod tests {
                 pr: Some(12),
                 agent: None,
             }]
+        );
+    }
+
+    /// A merged node whose worker has an open pull request no node holds is
+    /// not finished past it, until whoever was asked left it outside.
+    #[test]
+    fn an_unplanned_pull_request_keeps_a_merged_node_open_until_it_is_left_outside() {
+        let mut m = running(&["a"]);
+        m.nodes[0].prs = vec![7];
+        let pulls = listed(vec![
+            pull(7, "feat/a", PullRequestBadge::Merged),
+            pull(12, "next/a", PullRequestBadge::Open),
+        ]);
+        let own = || NodeFacts {
+            worker: Some(WorkerLife::Running),
+            own_prs: vec![12],
+            ..Default::default()
+        };
+        let raised = Act::Raise {
+            node: 0,
+            reason: AttentionReason::UnplannedPr,
+            pr: Some(12),
+            agent: None,
+        };
+        assert_eq!(evaluate(&m, &facts(Some(&pulls), vec![own()])), [raised]);
+        m.nodes[0].attention = Some(attention(AttentionReason::UnplannedPr, Some(12)));
+        assert!(m.nodes[0].note_handled(cause_key(AttentionReason::UnplannedPr, Some(12), None)));
+        assert!(evaluate(&m, &facts(Some(&pulls), vec![own()])).is_empty());
+        m.nodes[0].attention = None;
+        assert_eq!(
+            evaluate(&m, &facts(Some(&pulls), vec![own()])),
+            [Act::Done { node: 0 }]
         );
     }
 

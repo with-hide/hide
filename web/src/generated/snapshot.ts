@@ -104,7 +104,9 @@ export type MissionAttentionReason =
   | "ci_failed"
   | "mission_cancelled"
   | "node_dropped"
-  | "wait_expired";
+  | "wait_expired"
+  | "work_unlinked"
+  | "work_unread";
 /**
  * What was typed, for the notice and the row: a spawn's brief or a letter.
  */
@@ -3328,6 +3330,7 @@ export type RemovalNotice =
 export type RemovalStop =
   | {
       code: "registration_unreadable";
+      reason: string;
     }
   | {
       code: "not_registered";
@@ -3351,6 +3354,7 @@ export type RemovalStop =
     }
   | {
       code: "state_unreadable";
+      reason: string;
     }
   | {
       code: "changed";

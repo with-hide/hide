@@ -608,13 +608,10 @@ impl Runtime {
         removals: u64,
         current: bool,
     ) -> bool {
-        // Keep the visible values on an Overview refresh. An initial read has
-        // no values to preserve, so accept its slightly old answer and let the
-        // already queued current read correct it; otherwise a moving request
-        // can starve the first catalog entirely.
-        if !current && !self.worktree_catalog.projects.is_empty() {
-            return false;
-        }
+        // An answer something overtook is still newer than the catalog, and
+        // the read already queued corrects it. Waiting for one nothing
+        // overtook left a busy machine's catalog, and the removals it judges,
+        // on an old answer for as long as something moved during every read.
         self.removed_worktrees
             .retain(|(settled, _)| *settled > removals);
         for project in &mut catalog.projects {

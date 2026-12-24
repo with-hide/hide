@@ -87,15 +87,22 @@ it("opens another computer's own line on that computer's screen as its notice do
           navigator: {
             devices: [{ id: "mini", kind: "remote", label: "Mac mini", state: "ready", peer_key: key, agent_scope: { raised: [] } }],
             peers: [{ key, device_id: "mini", name: "Mac mini", connected: true, opens: "active" }],
-            peer_work: [{ device_id: "mini", key, needs_you: 0, done: 0, lines_needs_you: 2, lines: [
+            peer_work: [{ device_id: "mini", key, needs_you: 0, done: 0, lines_needs_you: 3, lines: [
               { kind: "mission", id: "mission-1", title: "Ship it" },
               { kind: "mission", id: "mission-2", title: "Payments", place: "herdr-ide", mission: {
                 id: "mission-2", status: "running", decision: "Where should refunds live?", answer: null, answer_failed: null, landing_order: [],
                 created_at_unix_ms: 1, closed_at_unix_ms: null, conductor_letters: null, safety_net: null, skipped_alone: [], question: null,
                 asks: [{ kind: "decision", since_unix_ms: 1 }], conductor: { present: true }, nodes: [],
               } },
+              // A raise crosses under the reason the 1.5.2 app knows, its own beside it (`released_reason` in the core).
+              { kind: "mission", id: "mission-3", title: "Wire", mission: {
+                id: "mission-3", status: "running", decision: null, answer: null, answer_failed: null, landing_order: [],
+                created_at_unix_ms: 1, closed_at_unix_ms: null, conductor_letters: null, safety_net: null, skipped_alone: [], question: null,
+                asks: [{ kind: "attention", node: "api", since_unix_ms: 1 }], conductor: { present: false },
+                nodes: [{ key: "api", title: "API", kind: "change", depends_on: [], status: "working", blocked: null, pr: 7, pr_state: "merged", landing: null, attention: { reason: "merged_unproven", raised_as: "work_unlinked", pr: 7, to: "operator", since_unix_ms: 1 } }],
+              } },
             ] }],
-            notices: { items: ["mission-1", "mission-2"].map((id) => ({ kind: "peer_own_line", place: { kind: "peer_line", device: "mini", line: "mission", id }, group: "needs_you", alerts: { dot: false, count: true, push: true } })), tiles: [] },
+            notices: { items: ["mission-1", "mission-2", "mission-3"].map((id) => ({ kind: "peer_own_line", place: { kind: "peer_line", device: "mini", line: "mission", id }, group: "needs_you", alerts: { dot: false, count: true, push: true } })), tiles: [] },
           },
         },
       } as never);
@@ -108,6 +115,7 @@ it("opens another computer's own line on that computer's screen as its notice do
     const carried = document.querySelector('[data-peer-line="mini:mission:mission-2"]')!;
     expect(carried.querySelector('[data-ask-line="mission"]')?.textContent).toBe("Where should refunds live?");
     expect(carried.querySelector("[data-peer-place]")?.textContent).toBe("herdr-ide");
+    expect(document.querySelector('[data-peer-line="mini:mission:mission-3"] [data-ask-line="mission"]')?.textContent).toBe("API · The new work's pull request is not linked yet");
     await act(async () => row.click());
     expect(go.mock.calls).toEqual([[{ device: "mini", key, work: { op: "open", line: { kind: "mission", id: "mission-1" } } }]]);
   } finally {

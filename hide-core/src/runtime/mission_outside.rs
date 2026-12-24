@@ -1261,14 +1261,14 @@ impl Runtime {
 }
 
 /// Runs one fixed git command in the project on its node.
-type Git<'a> = dyn Fn(GitCommand) -> Result<String, String> + 'a;
+pub(super) type Git<'a> = dyn Fn(GitCommand) -> Result<String, String> + 'a;
 
 /// A base as one read compares every branch judged against it with: its
 /// commit locally and as last fetched, each resolved once so every node of
 /// the read is judged against the same commits.
-struct Main {
-    name: String,
-    commit: String,
+pub(super) struct Main {
+    pub(super) name: String,
+    pub(super) commit: String,
 }
 
 /// The answers to `asks`, on the read's worker.
@@ -1355,7 +1355,7 @@ fn branch_of(watch: &Watch) -> Option<&str> {
 /// The commit of the base `main` locally and as last fetched; a repository
 /// with no remote has no `origin/<main>`, and only both missing leaves
 /// nothing to compare with.
-fn resolve_mains(git: &Git, main: &str) -> Result<Vec<Main>, String> {
+pub(super) fn resolve_mains(git: &Git, main: &str) -> Result<Vec<Main>, String> {
     let mains: Vec<Main> = [main.to_owned(), format!("origin/{main}")]
         .into_iter()
         .filter_map(|name| {
@@ -1433,7 +1433,7 @@ fn branch_head(git: &Git, branch: &str) -> Result<String, String> {
 }
 
 /// Whether one of `mains` holds `commit`.
-fn held(git: &Git, mains: &[Main], commit: &str) -> Result<bool, String> {
+pub(super) fn held(git: &Git, mains: &[Main], commit: &str) -> Result<bool, String> {
     let mut known = false;
     for main in mains {
         if let Ok(count) = git(GitCommand::CountCommits {

@@ -13,7 +13,7 @@ import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
 import type { DrawnSleep } from "../sleep";
-import type { Automation, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationRecord, AutomationRun, AutomationSchedule, AutomationUntil, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, InputQueueFailure, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
+import type { MissionAttentionReason, MissionHeldNode, MissionSafetyNet, Automation, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationRecord, AutomationRun, AutomationSchedule, AutomationUntil, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, InputQueueFailure, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { QueueAction } from "../actions";
 import type { Check } from "../checks";
 import type { AcpSessionUpdate, DeskSelection, SessionEndKind } from "../desk";
@@ -279,19 +279,31 @@ export type PhoneChecker = { kind: "review" | "verify"; agent: string; state: Mi
  * A step as the frame carries it (PRD node-presets D-11): a general step of the `research` or `verify` preset keeps that preset's
  * name as its kind, so a bundle from before general steps names it as before, and a Hide from before them sends only those names.
  */
-export type PhoneMissionNodeOnWire = Omit<PhoneMissionNode, "kind"> & { kind: PhoneMissionNode["kind"] | "research" | "verify" | "external" };
-export type PhoneMissionOnWire = Omit<PhoneMission, "nodes"> & { nodes: PhoneMissionNodeOnWire[] };
+export type PhoneMissionNodeOnWire = Omit<PhoneMissionNode, "kind" | "attention"> & { kind: PhoneMissionNode["kind"] | "research" | "verify" | "external"; attention: (NonNullable<PhoneMissionNode["attention"]> & RaisedAs) | null };
+type NetOnWire = Omit<MissionSafetyNet, "nodes"> & { nodes: (MissionHeldNode & RaisedAs)[] };
+export type PhoneMissionOnWire = Omit<PhoneMission, "nodes" | "safety_net"> & { nodes: PhoneMissionNodeOnWire[]; safety_net?: NetOnWire | null };
+/** A raise whose `reason` is the one the 1.5.2 app knows in place of a newer one, which `raised_as` names (`released_reason` in the core). */
+type RaisedAs = { raised_as?: MissionAttentionReason };
+
+/** A raise by its own reason, whatever older one it crossed under. */
+function ownReason<T extends { reason: string }>(raise: T & RaisedAs): T {
+  const { raised_as: own, ...rest } = raise;
+  return (own ? { ...rest, reason: own } : rest) as T;
+}
 
 /**
  * The frame's missions with every step read as this bundle names it: an old kind name is a general step of that preset, and a
- * waiting step, which the frame still names `external` for a bundle from before waits (PRD core-wait D-18), is `wait`.
+ * waiting step, which the frame still names `external` for a bundle from before waits (PRD core-wait D-18), is `wait`; and a
+ * raise by its own reason (`ownReason`).
  */
 export function missionsOnWire(items: readonly PhoneMissionOnWire[]): PhoneMission[] {
-  return items.map((mission) => ({
+  return items.map(({ safety_net: net, ...mission }) => ({
     ...mission,
-    nodes: mission.nodes.map((node) =>
-      node.kind === "research" || node.kind === "verify" ? { ...node, kind: "general", preset: node.kind } : { ...node, kind: node.kind === "external" ? "wait" : node.kind },
-    ),
+    ...(net !== undefined ? { safety_net: net && { ...net, nodes: net.nodes.map(ownReason) } } : {}),
+    nodes: mission.nodes.map((sent) => {
+      const node = { ...sent, attention: sent.attention && ownReason(sent.attention) };
+      return node.kind === "research" || node.kind === "verify" ? { ...node, kind: "general", preset: node.kind } : { ...node, kind: node.kind === "external" ? "wait" : node.kind };
+    }),
   }));
 }
 
