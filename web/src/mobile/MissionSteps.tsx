@@ -15,6 +15,7 @@ import { ImagePreview, type PreviewImage } from "../components/conversation/imag
 import { useElapsed, useMinuteClock } from "../components/elapsed";
 import { MissionNodeMark } from "../components/mission-node-mark";
 import { CHECKER_SESSION_TONE, SessionLine, useSessionRole, type SessionRole, type SessionTone } from "../components/mission-session-line";
+import { useWaitWords } from "../components/mission-hold";
 import { StatusMark } from "../components/status-mark";
 import { RowButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -71,6 +72,7 @@ function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionN
   // A waiting step says what it waits for, or once it failed how and whose turn that is, as its map card does (option A, operator decision on with-hide/hide pull request 2848; PRD core-wait D-15-D-17).
   const minute = useMinuteClock();
   const waits = useMemo(() => waitCard(line, look, minute, repo), [line, look, minute, repo]);
+  const paused = useWaitWords(node.wait);
   const result = branch || waits || line.kind === "wait" ? null : resultLine(line);
   // The list's row counts a merge that is the operator's now as their turn too: it has no band to draw it in.
   const turn = owed || mergeDue;
@@ -79,6 +81,9 @@ function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionN
   // A step nobody has started yet is its title alone (Doop 14).
   const text = turn
     ? [why ?? word, t("agents.mark.turn")].join(" · ")
+    // What holds a step up while it is nobody's turn here stands before what it does: the map's small card has no room for it.
+    : paused ? paused.full
+    : reason && !waits ? reason
     : look === "waiting" && !asleep ? null
       // A change at work leads with its repository while no pull request names it, as the card's line does (PRD mission-multi-repo D-18).
       : look === "working" ? [branch && !branch.pr ? branch.repo : null, agent?.title, word, elapsed].filter(Boolean).join(" · ")

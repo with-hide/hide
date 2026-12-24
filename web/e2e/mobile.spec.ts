@@ -968,27 +968,18 @@ test("the phone's mission page ends each step in the desktop's line to the missi
     // A mission's row is the same row part as a session's (mission-131).
     await expect(phone.locator('[data-phone-mission] [data-session-row-body="phone"]').first()).toBeVisible();
     await phone.locator("[data-phone-mission]").first().tap();
-    // The page opens on its step list (Doop 14); the cards and their lines are the map's, one press away.
-    await expect(phone.locator('[data-phone-mission-view="steps"]')).toBeVisible();
-    await phone.locator("[data-phone-mission-map-toggle]").tap();
-
+    // It asks nothing, so the page opens on its map: a card names its pull request, and its accessible name where its work goes.
     await expect(phone.locator("[data-mission-destination]")).toHaveAttribute("data-mission-destination", "main");
     const card = (key: string) => phone.locator(`[data-mission-node="${key}"]`);
-    // Pull request #31, ready as GitHub answered, after #32: the PR list's mergeable mark, the newest number and the other's count, to `main`, the operator's merge ahead.
-    const line = (key: string) => card(key).locator("[data-node-line]");
-    await expect(line("schema")).toHaveAttribute("data-line-mark", "mergeable", { timeout: 30_000 }); // wait-ok: GitHub's answer for #31 reaches the phone's frame
-    await expect(line("schema")).toHaveText("#31 +1→main");
-    await expect(line("schema")).toHaveAttribute("data-line-person", "ahead");
-    await expect(card("schema").locator("[data-node-merge-turn]")).toHaveCount(0);
-    await expect(card("schema")).toHaveAttribute("aria-label", /Where it goes: #31 \+1 → main · Mergeable · You merge it/);
+    // Pull request #31, ready as GitHub answered, after #32: the newest number and the other's count, to `main`, the operator's merge ahead and not yet their turn.
+    await expect(card("schema")).toHaveAttribute("aria-label", /Where it goes: #31 \+1 → main · Mergeable · You merge it/, { timeout: 30_000 }); // wait-ok: GitHub's answer for #31 reaches the phone's frame
+    await expect(card("schema").locator("[data-line-pr]")).toHaveText("#31 +1");
+    await expect(card("schema").locator("[data-node-state]")).toHaveCount(0);
     // A waiting pull request and branch say what they wait for in one sentence (option A of the operator's decision on pull
-    // request 2848): the pull request's mark lit by GitHub's answer, `pull` until it came (the fake answers #34 open with its
-    // checks passing), the branch to the default branch the catalog read; research ends in its kind.
-    await expect(line("outside").locator("[data-line-icon]")).toHaveAttribute("data-line-mark", "mergeable", { timeout: 30_000 }); // wait-ok: GitHub's answer for #34 reaches the phone's frame
-    await expect(line("outside")).toHaveText("if #34 merges");
-    await expect(line("lib")).toHaveText("if feat/lib lands in main");
-    await expect(line("cause")).toHaveAttribute("data-node-line", "result");
-    await expect(line("cause")).toHaveText("Research");
+    // request 2848), the branch to the default branch the catalog read; research ends in its kind.
+    await expect(card("outside")).toHaveAttribute("aria-label", /if #34 merges/);
+    await expect(card("lib")).toHaveAttribute("aria-label", /if feat\/lib lands in main/);
+    await expect(card("cause")).toHaveAttribute("aria-label", /Research$/);
     const spills = await phone.locator("[data-mission-node]").evaluateAll((cards) => cards.flatMap((one) => {
       const right = one.getBoundingClientRect().right + 1;
       const out = one.scrollWidth > one.clientWidth + 1 || [...one.querySelectorAll("[data-node-foot] *")].some((part) => part.getBoundingClientRect().right > right);

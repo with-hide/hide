@@ -23,6 +23,15 @@ function samples(d: string): { x: number; y: number }[] {
 }
 
 describe("a mission map's top-down flow", () => {
+  it("stands the parts nothing joins as many cards across as asked, the next under them, and a chain beside them as one part", async () => {
+    const small = (id: string): NodeBox => ({ id, width: 104, height: 88 });
+    const place = (edges: { from: string; to: string }[]) => placeGraph(new ELK(), ["a", "b", "c", "d", "e", "f", "g"].map(small), edges, { betweenLayers: 40, betweenNodes: 8 }, "down", "free", 3);
+    const alone = await place([]);
+    expect(alone.width).toBe(3 * 104 + 2 * 8);
+    expect([...alone.nodes.values()].map(({ x, y }) => [x, y])).toEqual([[0, 0], [112, 0], [224, 0], [0, 96], [112, 96], [224, 96], [0, 192]]);
+    expect((await place([{ from: "a", to: "b" }, { from: "b", to: "c" }])).width).toBeLessThanOrEqual(3 * 104 + 2 * 8);
+  });
+
   it("puts a node below what it waits on and routes every edge in square legs that never cross a card", async () => {
     const nodes = ["cause", "fix", "api", "screen", "report"].map(card);
     const edges = [

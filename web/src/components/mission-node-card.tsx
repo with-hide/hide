@@ -92,7 +92,7 @@ export function MissionNodeCard({ node, accessory, tab, remote = false, ...card 
       size={size} node={node} look={look} yours={yours} pace={pace} failed={failed}
       mark={waits ? <WaitStateMark state={waits.state} label={word} /> : undefined}
       title={(
-        <span className={cn("min-w-0 flex-1 text-body font-semibold", size === "phone" ? "line-clamp-2 break-keep wrap-anywhere" : "truncate", waits ? "text-subtle-foreground" : (look === "external" || look === "cancelled" || look === "waiting") && "text-muted-foreground", look === "dropped" && "text-muted-foreground line-through")} data-node-title="true">
+        <span className={cn("min-w-0 flex-1 text-body font-semibold", size === "phone" ? "line-clamp-2 break-keep" : "truncate", waits ? "text-subtle-foreground" : (look === "external" || look === "cancelled" || look === "waiting") && "text-muted-foreground", look === "dropped" && "text-muted-foreground line-through")} data-node-title="true">
           {node.title}
         </span>
       )}
@@ -124,7 +124,8 @@ function SmallCardRows({ facts: { look, word, yours, failed, mergeDue, doing, wa
       {agent || branch?.pr || done ? (
         <span className="mt-auto flex min-w-0 items-center gap-xs text-caption text-muted-foreground" data-node-foot="true">
           {agent ? <span className="flex shrink-0" aria-hidden="true" data-node-worker-mark="true"><AgentMark kind={agent} /></span> : null}
-          {branch?.pr ? <span className="min-w-0 truncate" data-line-pr="true">{linePrLabel(branch.pr)}</span> : null}
+          {branch?.pr && branch.repo ? <span className="min-w-0 truncate" data-line-repo="true">{branch.repo}</span> : null}
+          {branch?.pr ? <span className="shrink-0" data-line-pr="true">{linePrLabel(branch.pr)}</span> : null}
           {done ? <CheckIcon aria-label={word} className="ml-auto size-(--size-icon) shrink-0 text-mission-done" data-node-done="true" /> : null}
         </span>
       ) : null}
