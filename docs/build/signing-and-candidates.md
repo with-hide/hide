@@ -1,6 +1,6 @@
 # Signing, release candidates and the asset gate
 
-- Code: `desktop/scripts/macos-signing.mjs`, `desktop/resources/entitlements/`, `.github/workflows/release-candidate.yml`, `scripts/release-candidate.mjs`, `scripts/check-release-assets.mjs`
+- Code: `desktop/scripts/macos-signing.mjs`, `desktop/resources/entitlements/`, `.github/workflows/release-candidate.yml`, `scripts/release-candidate.mjs`, `scripts/check-release-assets.mjs`, `scripts/update-signature.mjs`
 - Index: [BUILD.md](../BUILD.md)
 
 ## Developer ID signing
@@ -108,6 +108,22 @@ To bring the runner back after the hook stopped it, read why in the system log, 
 When the Mac mini does not answer (a queued `compile (macos)` waits up to a day for it), cancel the candidate and dispatch it again with `macos_runner: hosted`, which compiles the same binaries on GitHub's `macos-15`, free for this public repository, and the receipt checks them the same way.
 The private publisher's signing job has the same choice, but a hosted macOS minute of a private repository counts ten times against the plan and the organization's Actions budget is $0, so it starts only after the operator raises that budget.
 
+## Update signatures
+
+An installed app takes an update only when the release's update file is signed with one of the two public keys in `UPDATE_PUBLIC_KEYS` of `scripts/update-signature.mjs`: the one in use, and a spare whose private key is never in GitHub.
+The publisher signs with the first of the two only; a spare that has to sign moves to the first place first, with a new spare after it.
+`scripts/update-signature.mjs` is the one owner of the format, for the app, the gate and the private publisher: `<update file>.sig` holds the base64 of an Ed25519 signature over the update file's name and exact bytes, which name the version and every installer's SHA-512.
+The app checks it inside electron-updater's own read of the file (`desktop/src/main/signedFeed.ts`), so the bytes that were checked are the ones the download follows, and refuses a file whose version is not the tag's.
+Public runs make no signature: the private publisher signs the three update files in a job of their own, the only one that reads the key, and then assembles the packages and checks each signature against them; the gate refuses a release whose signature is missing or by another key, because no app that asks for one could take that release.
+An app passes over a release with no signature and takes the next signed one above it; one signed with a key the app does not hold reads as a failed look until a newer one it accepts is out.
+A release therefore needs the public source it is made from to carry both keys, and a source from before them, or with a key the publisher does not sign with, is refused.
+`HIDE_UPDATE_FEED_URL` does not skip the check: a feed on this machine is checked against the one key `HIDE_UPDATE_FEED_KEY` has to name beside it, which `desktop/e2e/packaged-update.spec.ts` makes and throws away.
+Whoever can set those two already runs code as the account; a release cannot set either.
+
+The signature covers the desktop app's own update and nothing else a release carries.
+A device kit is still checked only against `device-bundles.json` of the same release, and the script that installs the `hide` command alone against that file of the latest one ([Install only the hide command](../install/install-release.md#install-only-the-hide-command)).
+A core reads only its own version's release, which GitHub keeps from changing once published; signing that manifest too is the next step.
+
 ## Release asset gate
 
 Official release assets use a `vX.Y.Z` or `vX.Y.Z-rc.N` tag (`N` at least 1, no leading zeros) whose source commit is already an ancestor of protected `main`.
@@ -117,8 +133,8 @@ Its packages report the version without the `v`, such as `0.4.0-rc.1`, and are n
 The publisher assembles all three systems' packages before `node scripts/release-draft.mjs <tag> <event-commit-sha> <directory>` prepares the matching draft.
 A release that fixes a problem no one should keep running requires the update of every older app by naming the oldest version that may keep running in its notes, `<!-- hide-min-version: X.Y.Z -->`, never above its own version; the line can be added after publishing with `gh release edit <tag> --notes-file <file>`, and removed the same way ([INSTALL.md: Update](../INSTALL.md#update)).
 The file-only entrypoint is `node scripts/check-release-assets.mjs <tag> <directory> [release-pages.json]`.
-The directory must contain exactly that tag's twenty files (`expectedAssetNames`): the macOS ARM64 dmg and zip, the Windows x64 `setup.exe`, the Linux x64 deb and rpm, one SHA-256 sidecar per installer, `latest-mac.yml`, `latest.yml`, `latest-linux.yml`, the zip's and the setup's `.blockmap`, the device kit of every platform `contracts/device-kits.json` carries and `device-bundles.json`.
-The gate rejects a missing target, extra or mixed-version files, symbolic links, empty files, an incorrectly named sidecar, and a mismatched digest, and reads each update file strictly: its version must be the tag's, and every file it names must be in the release with the SHA-512 digest and size it states, since the app's updater refuses a download that differs; hashing streams bytes rather than retaining each package in memory.
+The directory must contain exactly that tag's twenty-three files (`expectedAssetNames`): the macOS ARM64 dmg and zip, the Windows x64 `setup.exe`, the Linux x64 deb and rpm, one SHA-256 sidecar per installer, `latest-mac.yml`, `latest.yml`, `latest-linux.yml` and a `.sig` beside each, the zip's and the setup's `.blockmap`, the device kit of every platform `contracts/device-kits.json` carries and `device-bundles.json`.
+The gate rejects a missing target, extra or mixed-version files, symbolic links, empty files, an incorrectly named sidecar, and a mismatched digest, and reads each update file strictly: its version must be the tag's, and every file it names must be in the release with the SHA-512 digest and size it states, since the app's updater refuses a download that differs; it also checks each update file's signature as the app does ([Update signatures](#update-signatures)); hashing streams bytes rather than retaining each package in memory.
 Before any release write, the writer checks that the current tag still resolves to the event commit; the workflow passes its contents-write token as `GH_TOKEN`.
 A missing credential, moved tag, or failed initial API read blocks preparation before writes; package workflow artifacts remain available.
 An API failure after an append may leave a partial or complete draft, including an upload whose success response was lost.

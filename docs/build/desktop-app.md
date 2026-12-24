@@ -110,7 +110,7 @@ It signs the Mac programs for the app, makes `hide-device-macos-aarch64-<app-ver
 The Mac kit needs no notarization: files a core uploads over ssh carry no quarantine attribute, so Gatekeeper never assesses them.
 It must publish the four archives and `device-bundles.json` on the **same public `v<app-version>` release** as the Mac app, which must be immutable.
 Do not re-sign or repack an archive after the manifest is made, and do not substitute output from another source or run: a kit made again would not be the same bytes, and every kit download of that release would be refused.
-The public release validator and draft writer require 20 assets in total: the existing 15 installers, checksums, updater files and blockmaps, plus a kit for every platform of the contract and their manifest.
+The public release validator and draft writer require 23 assets in total: the 15 installers, checksums, updater files and blockmaps and the three updater files' signatures, plus a kit for every platform of the contract and their manifest.
 They refuse a release short of a kit before anything else, verify that the manifest names this release and source and every platform of the contract with each kit's files, and verify each kit's size and SHA-256 against the manifest; draft preparation also requires its source commit to match the release event before any GitHub request.
 The private workflow is maintained outside this repository; the public producer and package run do not establish that publishing is connected or a release has shipped.
 
