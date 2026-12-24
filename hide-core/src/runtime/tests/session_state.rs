@@ -545,7 +545,7 @@ fn pane_header_leads_with_the_request_only_while_its_row_shows_the_turn() {
 }
 
 /// A question stays the operator's turn after they look at the pane: the
-/// band is marked read and keeps asking until a reply moves the agent on.
+/// band keeps asking, the same as before, until a reply moves the agent on.
 #[test]
 fn a_read_question_keeps_its_band_until_it_is_answered() {
     use crate::agent_state::{RequestVerb, header};
@@ -558,8 +558,11 @@ fn a_read_question_keeps_its_band_until_it_is_answered() {
     agent.state.verb = RequestVerb::Answer;
     let unread = header::of(&pane, Some(&agent), None, None).band.unwrap();
     assert_eq!(
-        (unread.kind, unread.read),
-        (header::BandKind::Answer, false)
+        (unread.kind, unread.reason.as_deref()),
+        (
+            header::BandKind::Answer,
+            Some("배포 전에 main에 먼저 머지할까요?")
+        )
     );
     // Reading the pane takes the Answer verb away from the row (Seen), but
     // the question has not been answered.
@@ -567,15 +570,7 @@ fn a_read_question_keeps_its_band_until_it_is_answered() {
     for verb in [RequestVerb::Idle, RequestVerb::Review] {
         agent.state.verb = verb;
         let read = header::of(&pane, Some(&agent), None, None).band.unwrap();
-        assert_eq!(
-            (read.kind, read.read, read.reason.as_deref()),
-            (
-                header::BandKind::Answer,
-                true,
-                Some("배포 전에 main에 먼저 머지할까요?")
-            ),
-            "{verb:?}"
-        );
+        assert_eq!(read, unread, "{verb:?}");
     }
     // The reply puts the agent to work, and the band goes.
     agent.state.verb = RequestVerb::Working;
