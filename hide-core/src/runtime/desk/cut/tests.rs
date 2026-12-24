@@ -44,10 +44,14 @@ impl<'a> Hide<'a> {
         Self::start(root)
     }
 
-    /// The Hide that starts over the files as they are at this moment, copied
-    /// to `to`: what a kill now would leave.
+    /// The Hide that starts over the threads and bots as their files are at
+    /// this moment, copied to `to`: what a kill now would leave.
     fn killed_now(&self, to: &'a Path) -> Self {
-        copy(&self.root.join("state"), &to.join("state"));
+        let (state, copied) = (self.root.join("state"), to.join("state"));
+        let threads = hide_kit::layout::desk_threads_dir;
+        copy(&threads(&state), &threads(&copied));
+        let bots = hide_kit::layout::desk_bots_store;
+        std::fs::copy(bots(&state), bots(&copied)).unwrap();
         Self::start(to)
     }
 
@@ -151,8 +155,7 @@ impl<'a> Hide<'a> {
     }
 }
 
-/// Copies folder `from` to `to`; a file its writer moves away meanwhile is
-/// not there to a start either.
+/// Copies folder `from` to `to`.
 fn copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
@@ -160,8 +163,8 @@ fn copy(from: &Path, to: &Path) {
         let to = to.join(entry.file_name());
         if entry.file_type().unwrap().is_dir() {
             copy(&entry.path(), &to);
-        } else if let Err(error) = std::fs::copy(entry.path(), &to) {
-            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+        } else {
+            std::fs::copy(entry.path(), &to).unwrap();
         }
     }
 }
