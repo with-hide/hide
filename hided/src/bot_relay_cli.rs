@@ -9,7 +9,8 @@
 //!
 //! What a failure says a caller to do is one of: the Mac's Hide is off
 //! (`hide_offline`), the relay or the network let go (`relay_unreachable`
-//! before the request went, `relay_answer_lost` after), no seat or turn now
+//! before the request went, `relay_answer_lost` after), the relay's
+//! certificate is not trusted here (`relay_certificate_untrusted`), no seat or turn now
 //! (`relay_busy`), the Mac no longer has the invite's key
 //! (`bot_invite_stale`), or the two ends do not read each other
 //! (`relay_version_mismatch`).
@@ -23,9 +24,10 @@ use hide_relay_protocol::frame::MAX_FRAME;
 use hide_relay_protocol::noise::Session;
 use serde_json::Value;
 use tokio::time::Instant;
-use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+
+use crate::mobile::relay::CERTIFICATE_UNTRUSTED;
 
 const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 const IO_DEADLINE: Duration = Duration::from_secs(10);
@@ -144,13 +146,16 @@ async fn exchange_async(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
         .max_frame_size(Some(MAX_FRAME));
-    let (mut socket, _) = tokio::time::timeout(
-        CONNECT_DEADLINE,
-        connect_async_with_config(relay_url, Some(config), true),
-    )
-    .await
-    .map_err(|_| RelayRefusal::lost(false))?
-    .map_err(|_| RelayRefusal::lost(false))?;
+    let mut socket = tokio::time::timeout(CONNECT_DEADLINE, crate::wss::connect(relay_url, config))
+        .await
+        .map_err(|_| RelayRefusal::lost(false))?
+        .map_err(|error| {
+            if hide_tls::certificate_refused(&error) {
+                RelayRefusal::known(CERTIFICATE_UNTRUSTED, false)
+            } else {
+                RelayRefusal::lost(false)
+            }
+        })?;
 
     // 1. Join the Mac's room as a phone-shaped peer (D6).
     let join_text = ClientMessage::Phone {

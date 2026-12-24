@@ -25,7 +25,8 @@ function fixture(state: string): MobileState {
   const now = Date.now();
   const reason = state === "outdated" ? "unsupported_version" : state === "cap" ? "daily_limit" : undefined;
   const qr = `https://app.withhide.dev/#pair=${btoa(JSON.stringify({v:2,name:"Home computer",device_key:"A".repeat(43),noise_key:"B".repeat(43),room:"C".repeat(43),code:"D".repeat(22)}))}`;
-  const down = ["retrying", "outdated", "cap"].includes(state);
+  const untrusted = state === "untrusted";
+  const down = untrusted || ["retrying", "outdated", "cap"].includes(state);
   const phones: PhoneRow[] = state === "empty" ? []
     : state === "full" ? [0, 1, 2, 3].map((n) => phone(`gallery-phone-${n}`, n === 0 ? "iPhone" : `iPhone ${n + 1}`, {}, now))
     : [
@@ -35,7 +36,7 @@ function fixture(state: string): MobileState {
       ...(state === "rescan" ? [phone("gallery-old", "iPad", { connected: false, rescan: true, notifications: "off", last_seen_ms: now - 4 * DAY, revoke_at_ms: now + 3 * DAY }, now)] : []),
     ];
   return {
-    relay: { state: state === "empty" ? "off" : reason ? "refused" : state === "retrying" ? "retrying" : state === "connecting" ? "connecting" : "connected", reason },
+    relay: { state: state === "empty" ? "off" : reason ? "refused" : untrusted || state === "retrying" ? "retrying" : state === "connecting" ? "connecting" : "connected", reason: untrusted ? "relay_certificate_untrusted" : reason },
     url: "https://app.withhide.dev/", qr: state === "qr" || state === "expired" ? qr : null,
     code_expires_at_ms: state === "qr" ? now + 300_000 : state === "expired" ? now - 1_000 : null,
     phones, max_phones:4, push_mode:"app_closed", now_ms:now,

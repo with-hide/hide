@@ -120,6 +120,7 @@ pub mod watch;
 mod work_names;
 pub mod workspace_cli;
 pub mod worktree_cli;
+mod wss;
 
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};

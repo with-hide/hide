@@ -19,6 +19,8 @@ publish = false
 futures-util = "=0.3.34"
 hide-peer = { path = "../hide-peer" }
 hide-peer-protocol = { path = "../hide-peer-protocol" }
+# Whose certificates the relay's connection accepts.
+hide-tls = { path = "../hide-tls" }
 iroh = { version = "=1.5.0", default-features = false, features = ["tls-ring"] }
 iroh-mdns-address-lookup = "=0.6.1"
 noq = { version = "=1.5.0", default-features = false }

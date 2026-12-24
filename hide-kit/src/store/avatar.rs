@@ -157,10 +157,11 @@ pub(crate) fn keep_only(dir: &Path, used: &BTreeSet<&str>) {
 }
 
 fn fetch(owner: &str) -> Result<Vec<u8>, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(DEADLINE))
-        .build()
-        .into();
+    let agent = hide_tls::https::agent(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(DEADLINE))
+            .build(),
+    );
     let mut response = agent
         .get(&format!("https://github.com/{owner}.png?size=64"))
         .call()
