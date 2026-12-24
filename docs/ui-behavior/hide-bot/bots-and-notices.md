@@ -89,7 +89,7 @@ Return on such a line opens the thread with the reply box focused.
 A typed ⌘K finds the loaded threads and bots and opens the chosen thread or room.
 A thread with an open question matches its words and opens with the reply box focused.
 [Search keyboard navigation](../navigation.md#search-keyboard-navigation) owns the complete list and shortcuts.
-A line that appears rings once from hided's one notifier, under the notifications switch, its first post as the title and `Hide Bot · <what it asks>` as the body; a line that goes takes its notice back, and a click opens the thread as the line does, keyboard in the reply box.
+A line that appears rings once from hided's one notifier, under the notifications switch, its first post as the title and `Hide Bot · <what it asks>` as the body (Hide's question about work that was cut names the bot itself, so its words stand alone); a line that goes takes its notice back, and a click opens the thread as the line does, keyboard in the reply box.
 
 ## Settings
 
