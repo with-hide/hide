@@ -323,7 +323,7 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
   }
 });
 
-async function connect(fakeTimers = false, hello: { find?: boolean; thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean; bot_approval?: boolean; bot_stop?: boolean } = {}) {
+async function connect(fakeTimers = false, hello: { find?: boolean; thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean; bot_approval?: boolean; bot_stop?: boolean; ask_fold?: boolean; ask_fold_many?: boolean } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -2635,7 +2635,7 @@ it("stands what waits over a bot's main box, answers its thread by the card, and
     await click('[data-phone-bot="deploy"] button');
     expect(q("[data-desk-checks]")?.dataset.deskChecks).toBe("2");
     expect(q("[data-desk-check-question]")?.textContent).toBe("Make a new signing key?");
-    expect(q("[data-desk-check-row='desk:14:9'] .line-clamp-2"), "a folded one takes two lines").not.toBeNull();
+    expect(q("[data-desk-check-words].line-clamp-2"), "a folded one takes two lines").not.toBeNull();
 
     const calls = () => FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_thread").map((message) => message.call);
     await click("[data-desk-check-row='desk:14:9']");
@@ -2657,6 +2657,33 @@ it("stands what waits over a bot's main box, answers its thread by the card, and
     expect(Object.keys(localStorage).filter((key) => key.startsWith("hide.phone.checks."))).toHaveLength(1);
     await serve(frame([]));
     expect(q("[data-desk-checks]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+// Operator, 2026-12-24: one press puts several away. A computer that takes several in one message gets one, one before it a
+// message for each, and one that keeps no fold shows no way to put any away.
+it.each([
+  ["takes several in one message", { ask_fold: true, ask_fold_many: true }, [{ ids: ["desk:12:40", "desk:14:9"] }]],
+  ["takes one at a time", { ask_fold: true }, [{ id: "desk:12:40" }, { id: "desk:14:9" }]],
+  ["keeps no fold", {}, null],
+] as const)("puts all that waits over a bot's main box away on a computer that %s", async (_, hello, sent) => {
+  const { q, serve, click, unmount } = await connect(false, hello);
+  try {
+    await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks: CHECKS })], asks: [] } as ServerFrame);
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    expect(q("[data-desk-checks]")?.dataset.deskChecks).toBe("2");
+    if (sent === null) {
+      expect([q("[data-desk-checks-dismiss-all]"), q("[data-desk-check-dismiss]")]).toEqual([null, null]);
+      return;
+    }
+    const folds = () => FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_ask_fold");
+    await click("[data-desk-checks-dismiss-all]");
+    expect(folds()).toEqual(sent.map((one) => ({ type: "bot_ask_fold", ...one, status: "dismissed" })));
+    await click("[data-desk-check-undo]");
+    expect(folds().slice(sent.length)).toEqual(sent.map((one) => ({ type: "bot_ask_fold", ...one, status: "open" })));
   } finally {
     await unmount();
   }

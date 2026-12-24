@@ -10,11 +10,14 @@ import { clientI18n } from "../i18n/translator";
 import { isInterfaceLanguage } from "../i18n/locale";
 import { PracticeApp } from "./PracticeApp";
 
-/** The desktop host, standing in: it names its kind and OS, keeps no page and answers nothing. */
+/**
+ * The desktop host, standing in: it names its kind and OS, keeps no page and answers nothing. A name it does not know
+ * answers both as a call and as a part with calls of its own, since the host grows both (`askHotkey.onStatus`).
+ */
 export function standInHost(platform: string): HostBridge {
-  const quiet = (name: string) => (name.startsWith("on") ? () => () => {} : () => Promise.resolve(null));
-  const part = <T extends object>(fixed: Record<string, unknown>): T => new Proxy(fixed, { get: (target, name) => (typeof name !== "string" || name === "then" ? undefined : name in target ? target[name] : quiet(name)) }) as T;
-  return part<HostBridge>({ kind: "electron", platform, browser: part({}), updates: part({}), whatsNew: part({}) });
+  const part = <T extends object>(fixed: T): T => new Proxy(fixed, { get: (target, name) => (typeof name !== "string" || name === "then" ? undefined : name in target ? Reflect.get(target, name) : quiet(name)) });
+  const quiet = (name: string): object => part(name.startsWith("on") ? () => () => {} : () => Promise.resolve(null));
+  return part({ kind: "electron", platform }) as HostBridge;
 }
 
 export function mountPractice(root: Root, params: URLSearchParams) {
