@@ -23,9 +23,9 @@ Until then the resting steps stay stopped everywhere, and the mission's row, its
 
 An agent that is not at rest under the stop is named in the box with why, and opens on a press: its device is not connected, it has no key that stops it, its interrupt was not confirmed, work it left in the background still runs, or it works again since the operator typed to it.
 `다시 멈추기` beside them tries again; it is not offered for background work alone, which no key ends.
-A node whose worker is not seen at rest is drawn working, never stopped.
+A node whose worker is not seen at rest, or has work of its own left running, is drawn working, never stopped.
 
-A resting node's cell, card, edges and step draw the stopped grey a stopped worker's do ([The mission screen](missions.md#the-mission-screen)); its card says since when and not why, since the head does, and the summary beside the map lists them under `멈춤 N` with where each stopped, apart from a step whose worker is still at work.
+A resting node's cell, card, edges and step draw the stopped grey a stopped worker's do ([The mission screen](missions.md#the-mission-screen)); its card says since when and not why, since the head does, and the summary beside the map lists them under `멈춤 N` with where each stopped, apart from a step whose worker is still at work, and says `모두 쉬는 중` for its workers once every one rests.
 Every chip of the mission wears the stopped colour with the grey pause a delay has, its name saying `내가 멈춤` (`heldBy`, `missionStalled`), the mission's list row has a still mark and the line `내가 멈춤`, and the thread of a Hide Bot that conducts it reads stopped.
 The stop adds no row to 내 차례 and no notice, and a worker's prompt or the safety net does not raise the mission there while it stands; a decision already open stays.
 

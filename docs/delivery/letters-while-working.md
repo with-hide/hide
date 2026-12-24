@@ -136,8 +136,10 @@ Regression owners: `hide-core/src/runtime/tests/awaited_letters.rs`, `a_letter_o
 
 ### A letter to an agent of a stopped mission
 
-While the operator holds a whole mission stopped, no bell rings for its Conductor, its workers and checkers or an agent one of them started, `--now` and `--force` included, nor does a status ring or an answer to a decision (`Hold::Halted`, `Runtime::halt_holds_bell`; [mission-halt.md](../ui-behavior/mission-halt.md)).
-The letter stays pending with its bells unspent and is judged again from when the mission goes on; nothing expires it meanwhile.
+While the operator holds a whole mission stopped, no bell rings for its Conductor, its workers and checkers or an agent one of them started, `--now` and `--force` included, nor does a status ring, an answer to a decision, a brief typed again or the operator's own line that waits for a turn to end (`Hold::Halted`, `Runtime::line_clear`; [mission-halt.md](../ui-behavior/mission-halt.md)).
+The engine types a line of Hide's only with the answer of that one last look (`PromptBy::Letter`, `engine::Clear`), so no path can type one without asking it.
+The letter stays pending with its bells unspent and is judged again from when the mission goes on; nothing expires it meanwhile, though a `request` still waits for its answer no longer than its 24 hours.
+The brief of an agent whose start was under way when the operator stopped is not typed: the start answers `mission_stopped`, the agent rests, and the same command types the brief once the mission goes on.
 The agent's prompt and tool hooks are handed no letter and no status cell, so a prompt the operator types to one of them moves that agent alone; `hide inbox` still reads.
 A letter or a cell does not wake one that sleeps, none of them is put to sleep, and `hide pane send` into its pane is refused `pane_mission_stopped`.
 When the mission goes on with the operator's words, those are typed into the Conductor first and its letters after them, and the other agents are let go once the turn that took the words ended normally with nothing asked.
