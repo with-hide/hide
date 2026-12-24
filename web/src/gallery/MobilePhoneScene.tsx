@@ -9,7 +9,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { useFollowInterfaceLanguage, useInterfaceTranslation } from "../i18n/translator";
 import { DeviceConnecting } from "../mobile/HostList";
 import { AddScreen } from "../mobile/StartScreens";
-import { ListScreen } from "../mobile/App";
+import { ListScreen } from "../mobile/ListScreen";
 import { SettingsScreen } from "../mobile/SettingsScreen";
 import { TalkBots } from "../components/desk/bot-talk";
 import { PHONE_TALK_BOTS } from "../mobile/botDesk";
@@ -29,15 +29,17 @@ import { oneThreadRuns } from "./BotAutomationScene";
 import { DEVICE_BOT_MOMENTS, deviceMoment } from "./deviceBotData";
 import { noticeItem } from "../noticeStandIn";
 import type { Away } from "../mobile/link";
+import { NO_CHOICE } from "../mobile/start";
 import { patch, usePhone, type BotDraft, type BotPage } from "../mobile/store";
 import "../mobile/mobile.css";
+import { PhonePartsScene } from "./PhonePartsScene";
 import { PRESETS_MISSION, RELEASE_MISSION, phoneMissions } from "./mobilePhoneMissionsData";
 import { AGENT_PR, FAILED_PR, READY_PR, phoneFeedback, phonePrs } from "./mobilePhonePrsData";
 import { ASKING, START_ITEM, TALK, phoneBotAutomations, phoneBotTalk, trailerMission } from "./mobilePhoneBotData";
 import { PHONE_FILLED, PHONE_VOICE_SCENES, phoneVoiceStandIn, usePhoneVoiceScene, type PhoneVoiceSceneState } from "./voiceScene";
 import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneTerminalDetail, phoneLookDetail, phoneLookGroups, phoneUsage, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
 
-export type PhoneSceneState = "phone-automation" | "phone-automation-asking" | "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-start" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-notices" | "phone-find" | "phone-keys" | "phone-bot-thread" | "phone-bot-queued" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older" | BotToBotPhoneScene | DevicePhoneScene;
+export type PhoneSceneState = "phone-parts" | "phone-ask" | "phone-asks" | "phone-automation" | "phone-automation-asking" | "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-start" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-notices" | "phone-find" | "phone-keys" | "phone-bot-thread" | "phone-bot-queued" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older" | BotToBotPhoneScene | DevicePhoneScene;
 
 /** A bot's lasting conversation (drawings 14-1 to 14-5): the conversation, a new thread written from a message, a thread that asks, its threads, and its box while its agent is signed out. */
 const PHONE_TALK_SCENES = ["phone-bot-talk", "phone-bot-talk-start", "phone-bot-talk-thread", "phone-bot-talk-threads", "phone-bot-talk-blocked", "phone-bot-auto", "phone-bot-auto-list", ...PHONE_VOICE_SCENES.map((one) => one.state)] as const;
@@ -51,11 +53,23 @@ type PhonePrScene = (typeof PHONE_PR_SCENES)[number];
 const PR_PAGE: Partial<Record<PhoneSceneState, string>> = { "phone-pr": READY_PR, "phone-pr-agent": AGENT_PR, "phone-pr-merge": READY_PR, "phone-pr-delegate": FAILED_PR };
 
 /** The core's own start catalog for a hand-over: the kind and model the desktop remembered. */
+/** What a computer sends of its agents' lists: the names its own picker shows, and what a start that names none runs. */
+const CLAUDE_LIST = {
+  models: ["opus", "fable", "sonnet", "haiku"],
+  model_labels: { opus: "Opus 5.6", fable: "Fable 5.2", sonnet: "Sonnet 5.6", haiku: "Haiku 5.5" },
+  cli_default_model: "opus",
+  model_efforts: { opus: { default: "xhigh" }, fable: { default: "xhigh" }, sonnet: { default: "high" }, haiku: { default: "medium" } },
+};
+const START_LISTS: NonNullable<StartCatalog["agents"]> = [
+  { agent: "claude-code", device_id: null, state: "ready", ...CLAUDE_LIST, profile_models: [{ profile: "회사", ...CLAUDE_LIST }] },
+  { agent: "codex", device_id: null, state: "ready", models: ["gpt-6-luna", "gpt-5.6-luna"], cli_default_model: "gpt-6-luna", model_efforts: { "gpt-6-luna": { default: "medium" }, "gpt-5.6-luna": { default: "low" } }, profile_models: [] },
+];
 const CATALOG = {
   targets: [],
   core_platform: "macos aarch64",
-  kinds: [{ id: "claude", models: ["opus", "sonnet"] }, { id: "codex", models: ["gpt-5"] }],
-  remembered: { kind: "claude", models: { claude: "opus" } },
+  kinds: [{ id: "claude", models: ["opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "codex", models: ["gpt-6-luna"], efforts: ["minimal", "low", "medium", "high", "xhigh"] }],
+  agents: START_LISTS,
+  remembered: { kind: "claude", models: {} },
 };
 
 /** The start sheet's (`phone-start`): a project whose machine lists a second Claude account, which its starts run in. */
@@ -189,7 +203,7 @@ function reviewAsk(): PhoneBotAsk {
 }
 
 /** The scene names this component draws: the list, the device sheet, the missions tab and a mission (its decision with nothing to look at, or with Views linked to it), the PR tab and the 볼 것 tab with its viewers. */
-export const PHONE_SCENES: readonly string[] = ["phone-automation", "phone-automation-asking", "phone-connecting", "phone-add", "phone-list", "phone-agents-no-bots", "phone-gathered", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-start", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", "phone-mission-net", "phone-mission-net-parent", "phone-mission-net-old", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-conversation-rail", "phone-conversation-notices", "phone-find", "phone-keys", "phone-bot-thread", "phone-bot-queued", "phone-bot-room", ...PHONE_TALK_SCENES, "phone-bot-model", "phone-bot-model-long", "phone-bot-model-older", ...BOT_TO_BOT_PHONE, ...DEVICE_PHONE];
+export const PHONE_SCENES: readonly string[] = ["phone-parts", "phone-ask", "phone-asks", "phone-automation", "phone-automation-asking", "phone-connecting", "phone-add", "phone-list", "phone-agents-no-bots", "phone-gathered", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-start", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", "phone-mission-net", "phone-mission-net-parent", "phone-mission-net-old", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-conversation-rail", "phone-conversation-notices", "phone-find", "phone-keys", "phone-bot-thread", "phone-bot-queued", "phone-bot-room", ...PHONE_TALK_SCENES, "phone-bot-model", "phone-bot-model-long", "phone-bot-model-older", ...BOT_TO_BOT_PHONE, ...DEVICE_PHONE];
 
 /** The `-cut` states: a list hided cut to fit one relay message, with the line that counts what it left out. */
 const CUT = { agents: 37, missions: 3 };
@@ -208,7 +222,9 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
   const cut = state.endsWith("-cut");
   const look = (PHONE_LOOK_SCENES as readonly string[]).includes(state) ? (state as PhoneLookScene) : null;
   const leftover = state === "phone-leftover";
-  const conversation = state === "phone-conversation" || state === "phone-conversation-rail" || state === "phone-conversation-notices" || state === "phone-find" || state === "phone-keys";
+  // What the session asked over its reply bar: one question, or three of which one is long and one the conversation no longer holds.
+  const asks = state === "phone-ask" ? 1 : state === "phone-asks" ? 3 : 0;
+  const conversation = state === "phone-conversation" || state === "phone-conversation-rail" || state === "phone-conversation-notices" || state === "phone-find" || state === "phone-keys" || asks > 0;
   const talkScene = (PHONE_TALK_SCENES as readonly string[]).includes(state);
   const missionPage = state === "phone-mission" || state === "phone-mission-views" || state === "phone-mission-presets" || state.startsWith("phone-mission-net");
   // The safety net's card on the release mission (mission-144 E4): the core's choices, after a parent got it first, or an older core's.
@@ -220,7 +236,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
   useLayoutEffect(() => {
     const before = usePhone.getState();
     // An ended agent is no longer in the list, which is what makes its detail say it ended (B28).
-    const groups = look === "phone-look-ended" ? [] : look || leftover || conversation ? phoneLookGroups() : phoneGroups();
+    const groups = look === "phone-look-ended" ? [] : look || leftover || conversation ? phoneLookGroups(asks) : phoneGroups();
     const prs = phonePrs();
     const prKey = PR_PAGE[state] ?? null;
     const page = prKey ? prs.items.find((candidate) => candidate.key === prKey) ?? null : null;
@@ -236,7 +252,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
       // The core's notice list: 내 차례's agents and the review bot's question, which the list stands among them by when each asked.
       notices: state === "phone-agents-no-bots" ? null : { omitted: 0, needs_you: (groups.find((group) => group.group === "needs_you")?.count ?? 0) + 1, items: [noticeItem("bot_thread_asks", { kind: "bot", device: "local", bot: "review", thread: 31 }, "needs_you")] },
       // The magnifier in a conversation's head, and the keys over the terminal with Ctrl and Alt.
-      finds: state === "phone-find", terminalKeys: state === "phone-keys", terminalChords: state === "phone-keys",
+      sessionAskFolds: asks > 0, finds: state === "phone-find", terminalKeys: state === "phone-keys", terminalChords: state === "phone-keys",
       tab: state.startsWith("phone-mission") ? "missions" : state.startsWith("phone-pr") ? "prs" : "agents",
       settingsOpen: state.startsWith("phone-settings"),
       missions: phoneMissions({ views: state === "phone-mission-views", withPresets: state === "phone-mission-presets", net }), missionsFailed: false, missionsOmitted: cut ? CUT.missions : 0, missionOpen: missionPage ? opened : null,
@@ -246,7 +262,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
       startCatalog: state === "phone-pr-delegate" ? CATALOG : state === "phone-start" ? START_CATALOG : null,
       ...(state === "phone-start" ? { startSheet: { ...before.startSheet, open: true } } : {}),
       prDelegate: state === "phone-pr-delegate" && page
-        ? { key: page.key, prompt: "", edited: false, choice: { target: null, kind: null, model: undefined }, feedbackId: "gallery-feedback", pending: null, error: null }
+        ? { key: page.key, prompt: "", edited: false, choice: NO_CHOICE, feedbackId: "gallery-feedback", pending: null, error: null }
         : null,
     });
     // The thread's row in the frame and its page already read at that row's revision, so the page reads nothing.
@@ -312,7 +328,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
     <TooltipProvider>
       <TalkBots.Provider value={PHONE_TALK_BOTS}>
       <div className={missionPage || state === "phone-prs" || state in PR_PAGE ? "h-screen w-full bg-background text-foreground" : "min-h-screen w-full bg-background text-foreground"} data-gallery-scene="mobile" data-scene-ready={ready ? "true" : undefined}>
-        {state === "phone-bot-room" ? (
+        {state === "phone-parts" ? <PhonePartsScene /> : state === "phone-bot-room" ? (
           <div className="flex h-screen flex-col">
             <BotRoom bot={PHONE_BOT} />
           </div>

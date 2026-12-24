@@ -2313,10 +2313,11 @@ impl Mobile {
         else {
             return refused("invalid_request");
         };
-        let model = match message.get("model") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(model)) => Some(model.as_str()),
-            Some(_) => return refused("invalid_request"),
+        let (Ok(model), Ok(effort)) = (
+            start::chosen(message, "model"),
+            start::chosen(message, "effort"),
+        ) else {
+            return refused("invalid_request");
         };
         let catalog = Arc::clone(&self.catalog.borrow());
         let core = Arc::clone(&self.config.core);
@@ -2329,6 +2330,7 @@ impl Mobile {
                     target,
                     kind,
                     model,
+                    effort,
                 },
                 &catalog,
                 self.answers.subscribe(),

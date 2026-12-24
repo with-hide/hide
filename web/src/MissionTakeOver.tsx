@@ -43,6 +43,7 @@ export function MissionTakeOver({ mission, actions, disabled = false, className 
         target: { checkoutPath: mission.checkout_path },
         ...(mission.device_id !== node ? { deviceId: mission.device_id } : {}),
         provider: session.provider,
+        launch: null,
         resumeSessionId: session.sessionId,
         requestId,
         confirmOnly,

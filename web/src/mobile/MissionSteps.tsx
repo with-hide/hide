@@ -1,5 +1,5 @@
-// The mission page's steps as a list (Doop 14), the page's default view; the
-// desktop graph (`PhoneMissionMap`) waits behind the head's map button. A
+// The mission page's steps as a list (Doop 14), the view a mission that asks
+// something opens on; the head's button turns it to the map (`PhoneMissionMap`). A
 // step's row is its mark, its title and its pull request, then one line:
 // what the operator owes it, how long its worker has worked on it, or where
 // its work goes. Where a step stands is `stepState` (`missionModel.ts`), the
@@ -15,6 +15,7 @@ import { ImagePreview, type PreviewImage } from "../components/conversation/imag
 import { useElapsed, useMinuteClock } from "../components/elapsed";
 import { MissionNodeMark } from "../components/mission-node-mark";
 import { CHECKER_SESSION_TONE, SessionLine, useSessionRole, type SessionRole, type SessionTone } from "../components/mission-session-line";
+import { useWaitWords } from "../components/mission-hold";
 import { StatusMark } from "../components/status-mark";
 import { RowButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -26,7 +27,7 @@ import { PR_LOOK } from "../prMark";
 import type { PrState } from "../snapshot";
 import { statusText } from "../agentStatus";
 import { openDetail } from "./connection";
-import { TwoLineRow } from "./layout";
+import { SectionHead, TwoLineRow } from "./layout";
 import { shortIssueName } from "../components/mission-issues";
 import { stepState, usePhoneBranchLine } from "./missionModel";
 import type { AgentKey, PhoneMission, PhoneMissionNode, PhonePicture } from "./protocol";
@@ -37,10 +38,7 @@ export function MissionSteps({ mission }: { mission: PhoneMission }) {
   const omitted = mission.nodes_omitted ?? 0;
   return (
     <section className="pt-lg" data-phone-mission-steps="true" data-phone-mission-view="steps">
-      <h2 className="flex gap-sm pb-xs text-subhead text-muted-foreground">
-        <span>{t("mobile.mission.steps")}</span>
-        {mission.nodes.length > 0 ? <span className="font-mono">{mission.nodes.length}</span> : null}
-      </h2>
+      <SectionHead title={t("mobile.mission.steps")} count={mission.nodes.length || null} />
       {omitted > 0 ? (
         <p className="text-body text-muted-foreground" data-phone-mission-steps-omitted={omitted}>{t("mobile.mission.stepsOmitted", { count: omitted })}</p>
       ) : mission.nodes.length === 0 ? (
@@ -74,6 +72,7 @@ function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionN
   // A waiting step says what it waits for, or once it failed how and whose turn that is, as its map card does (option A, operator decision on with-hide/hide pull request 2848; PRD core-wait D-15-D-17).
   const minute = useMinuteClock();
   const waits = useMemo(() => waitCard(line, look, minute, repo), [line, look, minute, repo]);
+  const paused = useWaitWords(node.wait);
   const result = branch || waits || line.kind === "wait" ? null : resultLine(line);
   // The list's row counts a merge that is the operator's now as their turn too: it has no band to draw it in.
   const turn = owed || mergeDue;
@@ -82,6 +81,9 @@ function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionN
   // A step nobody has started yet is its title alone (Doop 14).
   const text = turn
     ? [why ?? word, t("agents.mark.turn")].join(" · ")
+    // What holds a step up while it is nobody's turn here stands before what it does: the map's small card has no room for it.
+    : paused ? paused.full
+    : reason && !waits ? reason
     : look === "waiting" && !asleep ? null
       // A change at work leads with its repository while no pull request names it, as the card's line does (PRD mission-multi-repo D-18).
       : look === "working" ? [branch && !branch.pr ? branch.repo : null, agent?.title, word, elapsed].filter(Boolean).join(" · ")
@@ -106,7 +108,7 @@ function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionN
       aria-expanded={unfolds ? open : undefined}
       data-phone-step={node.key}
       data-phone-step-turn={turn || undefined}
-      className={cn("min-h-(--size-touch-target) rounded-none border-l-2 px-lg py-md hover:bg-transparent active:bg-accent", turn ? "border-mission-hold" : "border-transparent", turn && !pictured && "bg-mission-hold/10", pictured && "min-w-0 flex-1 pr-md")}
+      className={cn("min-h-(--size-touch-target) rounded-none border-l-2 px-lg py-md hover:bg-transparent", turn ? "border-mission-hold" : "border-transparent", turn && !pictured && "bg-mission-hold/10", pictured && "min-w-0 flex-1 pr-md")}
       onClick={() => {
         if (unfolds) setFolded(open);
         else if (agent) openDetail({ device_id: agent.device_id, pane_id: agent.pane_id });
@@ -165,7 +167,7 @@ function StepSession({ role, row, agent, run, status, tone }: { role: SessionRol
   return (
     <li>
       <RowButton
-        className="min-h-(--size-touch-target) rounded-none py-xs pr-lg pl-[calc(var(--spacing-lg)+var(--size-agent-mark)+var(--spacing-sm))] text-body hover:bg-transparent active:bg-accent"
+        className="min-h-(--size-touch-target) rounded-none py-xs pr-lg pl-[calc(var(--spacing-lg)+var(--size-agent-mark)+var(--spacing-sm))] text-body hover:bg-transparent"
         aria-label={`${t("mission.session.open", { role: name })} · ${status}`}
         aria-disabled={!held}
         onClick={() => { if (held) openDetail({ device_id: held.device_id, pane_id: held.pane_id }); }}

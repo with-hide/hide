@@ -72,3 +72,22 @@ it("starts a new agent at once for a Conductor with no conversation to resume", 
     expect(String(view.starts()[0]!.prompt)).toContain("hide mission take mission-1");
   } finally { await view.unmount(); }
 });
+
+it("starts that agent with the model and effort remembered for it, less an effort its model does not take", async () => {
+  const view = await mount(gone(null));
+  const remember = async (model: string) => act(async () => useShellStore.setState((state) => ({ rest: {
+    ...state.rest!,
+    ui_state: { agent_start: { kind: "claude", models: { claude: model }, efforts: { claude: "max" } } },
+    status: { background_ai: { providers: [{ agent: "claude-code", device_id: null, state: "ready", models: ["opus", "haiku"], model_efforts: { haiku: { takes: ["low"] } } }] } },
+  } as unknown as SnapshotRest })));
+  try {
+    await remember("opus");
+    await act(async () => view.button().click());
+    expect(view.starts().at(-1)).toMatchObject({ provider: "claude", model: "opus", effort: "max" });
+    await view.refuse(view.starts().at(-1)!.request_id);
+    await remember("haiku");
+    await act(async () => view.button().click());
+    expect(view.starts().at(-1)).toMatchObject({ provider: "claude", model: "haiku" });
+    expect(view.starts().at(-1)).not.toHaveProperty("effort");
+  } finally { await view.unmount(); }
+});

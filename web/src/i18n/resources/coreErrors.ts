@@ -41,6 +41,7 @@ export const coreErrorsEnglish = {
 
   "coreError.start.busy": "Another task is still running. Try again once it finishes.",
   "coreError.start.unknownModel": "This model is not available. Choose another model.",
+  "coreError.start.unknownEffort": "This agent does not take this effort. Choose another one.",
   "coreError.start.invalidPrompt": "The first request has characters that cannot be sent, or it is too long. Change it and start again.",
   "coreError.start.invalidResume": "This conversation cannot be resumed. Refresh its session record and try again.",
   "coreError.start.checkoutGone": "This checkout is no longer listed. Choose another one.",
@@ -194,6 +195,7 @@ const ko = {
 
   "coreError.start.busy": "다른 작업이 아직 진행 중이에요. 끝난 뒤 다시 시도하세요.",
   "coreError.start.unknownModel": "이 모델은 쓸 수 없어요. 다른 모델을 고르세요.",
+  "coreError.start.unknownEffort": "이 에이전트는 이 생각 깊이를 쓸 수 없어요. 다른 것을 고르세요.",
   "coreError.start.invalidPrompt": "첫 요청에 보낼 수 없는 문자가 있거나 너무 길어요. 고친 뒤 다시 시작하세요.",
   "coreError.start.invalidResume": "이 대화는 이어 시작할 수 없어요. 세션 기록을 새로 고친 뒤 다시 시도하세요.",
   "coreError.start.checkoutGone": "이 체크아웃은 더 이상 목록에 없어요. 다른 체크아웃을 고르세요.",
@@ -347,6 +349,7 @@ const ja = {
 
   "coreError.start.busy": "別の処理がまだ実行中です。終わってからもう一度お試しください。",
   "coreError.start.unknownModel": "このモデルは使用できません。別のモデルを選んでください。",
+  "coreError.start.unknownEffort": "このエージェントではこの思考の深さを使えません。別のものを選んでください。",
   "coreError.start.invalidPrompt": "最初の依頼に送れない文字が含まれているか、長すぎます。直してからもう一度開始してください。",
   "coreError.start.invalidResume": "この会話は再開できません。セッション記録を更新してからもう一度お試しください。",
   "coreError.start.checkoutGone": "このチェックアウトは一覧にありません。別のものを選んでください。",
@@ -500,6 +503,7 @@ const zhCN = {
 
   "coreError.start.busy": "另一项操作仍在进行。完成后请重试。",
   "coreError.start.unknownModel": "此模型不可用。请选择其他模型。",
+  "coreError.start.unknownEffort": "此智能体不支持这个思考深度。请选择其他思考深度。",
   "coreError.start.invalidPrompt": "第一条请求包含无法发送的字符，或者过长。请修改后重新开始。",
   "coreError.start.invalidResume": "无法恢复此对话。请刷新会话记录后重试。",
   "coreError.start.checkoutGone": "此检出目录已不在列表中。请选择其他检出目录。",

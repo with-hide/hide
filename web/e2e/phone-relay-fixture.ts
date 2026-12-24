@@ -100,6 +100,16 @@ export const agent: PhoneAgent = {
   demand: "question", emphasized: true, holds_notification: true,
 };
 
+/** What a computer from before its lists and efforts sends of who a start can name: the agents and their models' ids. */
+const OLDER_STARTS = { kinds: [{ id: "claude", models: ["opus"] }], remembered: { kind: "claude", models: {} } };
+
+/** The same from a computer that sends its own picker's lists and takes an effort (`hided/src/mobile/start.rs`). */
+export const NEWER_STARTS = {
+  kinds: [{ id: "claude", models: ["opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "grok", models: [], efforts: [] }],
+  agents: [{ agent: "claude-code", device_id: null, state: "ready", models: ["opus", "sonnet"], model_labels: { opus: "Opus 5.6", sonnet: "Sonnet 5.6" }, cli_default_model: "opus", model_efforts: { opus: { default: "xhigh" }, sonnet: { default: "high" } }, profile_models: [] }],
+  remembered: { kind: "claude", models: {} },
+};
+
 export async function startPhoneRelay(port = 0) {
   const peer = await devicePeer();
   const pairing = JSON.parse(Buffer.from(peer.qr.split("#pair=")[1]!, "base64url").toString()) as { room: string; name: string; code: string; noise_key: string };
@@ -111,7 +121,7 @@ export async function startPhoneRelay(port = 0) {
   const errors: string[] = [];
   const active = new Map<number, WebSocket>();
   let nextConnection = 1;
-  const state = { protocol: PHONE_PROTOCOL, offline: false, refusal: "", sleeping: false, push: false, notifications: "unasked" as "unasked" | "on" | "off", dropInputReply: false, refuseMission: "", html: null as string | null, rows: "terminal output from device", refuseAppRegistration: false, look: null as FixtureLook | null,
+  const state = { protocol: PHONE_PROTOCOL, starts: OLDER_STARTS as Record<string, unknown>, offline: false, refusal: "", sleeping: false, push: false, notifications: "unasked" as "unasked" | "on" | "off", dropInputReply: false, refuseMission: "", html: null as string | null, rows: "terminal output from device", refuseAppRegistration: false, look: null as FixtureLook | null,
     /** The Mac's explicit interface language, and whether it reaches a device over SSH, as an `agents` frame says them. */
     interfaceLanguage: null as string | null, reached: false,
     /** The computer's name as its hello says it, so two rooms read apart; the pairing's own name until a test sets one. */
@@ -162,6 +172,8 @@ export async function startPhoneRelay(port = 0) {
     tray: false,
     /** The computer takes a reply of several lines, as every one from 1.2.12 on does (`answer` in its hello); and how many more phones it has. */
     answer: false, otherPhones: 0,
+    /** What the session's conversation holds, in place of its one line; and what waits over the bot's main box (`확인할 것`). */
+    spoken: null as { id: number; who: "you" | "agent"; text: string; truncated: boolean; at_ms: number }[] | null, checks: false,
     /** What the answer to opening a View waits on, so a spec sees the phone's own copy of it stand first. */
     lookHeld: null as Promise<void> | null };
   // What the phone uploaded, by stage: its name and bytes once it ended.
@@ -171,7 +183,7 @@ export async function startPhoneRelay(port = 0) {
     if (!upload?.ended) return undefined;
     state.sent.set(`${stage}-${upload.name}`, Buffer.concat(upload.parts));
     return upload.name;
-  }, () => state.threadMade, () => state.tray, () => state.botAuthors, () => state.botTalk, () => state.switch);
+  }, () => state.threadMade, () => state.tray, () => state.botAuthors, () => state.botTalk, () => state.switch, () => state.checks);
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
@@ -257,7 +269,7 @@ export async function startPhoneRelay(port = 0) {
       await send(id, notices());
     } else if (data.type === "ping") await send(id, { type: "pong", id: Number(data.id) });
     else if (data.type === "open" || data.type === "view") {
-      await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: [
+      await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: state.spoken ?? [
         { id: 1, who: "agent", text: "The encrypted connection is ready.", truncated: false, at_ms: 1 },
         ...(state.said === null ? [] : [{ id: 2, who: "you" as const, text: state.said, truncated: false, at_ms: Date.now() - 60_000 }]),
       ], before: null });
@@ -326,7 +338,7 @@ export async function startPhoneRelay(port = 0) {
       if (state.dropInputReply) { state.offline = true; active.get(id)?.close(); return; }
       await send(id, { type: "input_result", request_id: String(data.request_id), ok: true, reason: null });
     }
-    else if (data.type === "start_sheet" && data.open) await send(id, { type: "start_catalog", targets: [{ id: "checkout-one", device_id: "test-device", place: "project · main", device_label: null, connected: true }], core_platform: "macos aarch64", kinds: [{ id: "claude", models: [] }], remembered: { kind: "claude", models: {} } });
+    else if (data.type === "start_sheet" && data.open) await send(id, { type: "start_catalog", targets: [{ id: "checkout-one", device_id: "test-device", place: "project · main", device_label: null, connected: true }], core_platform: "macos aarch64", ...state.starts });
     else if (data.type === "start_agent") await send(id, { type: "start_result", request_id: String(data.request_id), ok: true, reason: null, device_id: agent.device_id, pane_id: agent.pane_id });
     else if (data.type === "answer_mission") await send(id, { type: "mission_result", request_id: String(data.request_id), mission: String(data.mission), ok: !state.refuseMission, reason: state.refuseMission || null });
     else if (data.type === "bot_thread" && state.botRoom) {
@@ -372,6 +384,8 @@ export async function startPhoneRelay(port = 0) {
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });
     const actualPort = (server.address() as { port: number }).port;
     return { relayEndpoints: new Map([[pairing.room, `ws://127.0.0.1:${actualPort}/ws`]]), origin: `http://127.0.0.1:${actualPort}`, wsUrl: `ws://127.0.0.1:${actualPort}/ws`, qr: peer.qr, pairing, credential, received, appliedInputs, plaintext, errors, state, wire,
+      /** Sends `frame` to every phone connected now, as hided does when something moves on the computer. */
+      tell: async (frame: ServerFrame) => { for (const id of active.keys()) await send(id, frame); },
       disconnect: () => { for (const socket of active.values()) socket.close(); },
       stop: async () => { for (const socket of relay.clients) socket.terminate(); relay.close(); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await peer.stop(); },
     };

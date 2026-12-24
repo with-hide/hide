@@ -1054,6 +1054,9 @@ pub(super) struct AgentStartInCheckoutPayload {
     /// default (PRD home-device-rail D-18).
     #[serde(default)]
     pub(super) model: Option<String>,
+    /// The reasoning effort it is started with; absent is its own default.
+    #[serde(default)]
+    pub(super) effort: Option<String>,
     /// The start surface's own id for this request, stamped on the task
     /// receipt and on a refusal so that surface reads its own answer.
     #[serde(default)]
@@ -1106,6 +1109,9 @@ pub(super) struct CreateWorktreePayload {
     /// The model the agent CLI is started with; absent is its own default.
     #[serde(default)]
     pub(super) model: Option<String>,
+    /// The reasoning effort it is started with; absent is its own default.
+    #[serde(default)]
+    pub(super) effort: Option<String>,
     /// The start comes from a surface that is not the operator's own screen
     /// (the phone): the tab is made and listed, but the desktop's visible tab,
     /// keyboard focus and the engine's focus stay where they are.
@@ -1397,6 +1403,9 @@ pub(super) struct PrDelegatePayload {
     /// The model the agent CLI is started with; absent is its own default.
     #[serde(default)]
     pub(super) model: Option<String>,
+    /// The reasoning effort it is started with; absent is its own default.
+    #[serde(default)]
+    pub(super) effort: Option<String>,
     /// The id the page follows this start's answer by, as for any start.
     #[serde(default)]
     pub(super) request_id: Option<String>,

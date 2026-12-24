@@ -111,15 +111,12 @@ describe("a parent's children on the list", () => {
 });
 
 describe("the children chip on an agent's detail", () => {
-  it("leads the state strip, opens the children in a sheet, and a child's row there opens that child", async () => {
+  it("stands on the head's second line, opens the children in a sheet, and a child's row there opens that child", async () => {
     const parent = agent("p", { children: kids(2), descendants: { asking: 0, working: 2, done: 0 }, line: { text: "Reviewing", mode: "news", tone: "subtle" } });
     const { container, unmount } = await mount([working([parent])]);
     try {
       await act(async () => openDetail({ device_id: "local", pane_id: "p" }));
-      const strip = container.querySelector("[data-phone-status-strip]")!;
-      const chip = strip.querySelector<HTMLElement>('[data-phone-children-toggle="local|p"]')!;
-      // It leads the strip, where the desktop pane header's turn row draws it.
-      expect(strip.firstElementChild).toBe(chip);
+      const chip = container.querySelector("[data-phone-head-line]")!.querySelector<HTMLElement>('[data-phone-children-toggle="local|p"]')!;
       expect(chip.getAttribute("aria-expanded")).toBe("false");
       await act(async () => chip.click());
       const sheet = document.querySelector('[data-phone-children-sheet="local|p"]')!;

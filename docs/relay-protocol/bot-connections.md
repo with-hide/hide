@@ -78,6 +78,7 @@ The outside command says what to do about a failure with its code:
 | --- | --- |
 | `hide_offline` | The Mac is not registered in the room (`refused {reason: "device_offline"}` from the relay), or it left while the command ran. |
 | `relay_unreachable` | The relay could not be reached, or the socket closed before the request went; nothing ran on the Mac. |
+| `relay_certificate_untrusted` | The relay answered with a certificate neither Hide nor this computer trusts, as it does behind a proxy that inspects TLS ([ADR 0075](../adr/0075-outbound-tls-trust.md)); nothing ran on the Mac. |
 | `relay_answer_lost` | The request went and its answer did not arrive; the same command, with the same `--intent`, is safe to run again. |
 | `relay_busy` | Either cap above, a full room, or the relay's own limits. |
 | `bot_invite_stale` | The Mac does not answer to the Noise key the invite named, so the connection needs a new code. |

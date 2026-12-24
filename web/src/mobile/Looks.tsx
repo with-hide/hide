@@ -4,7 +4,7 @@
 // through the others. The phone holds no path: a row is a View id, and hided finds the file (D-16).
 
 import { StatusMark } from "../components/status-mark";
-import { AppWindowIcon, ChevronLeftIcon, ChevronRightIcon, FileDiffIcon, FileIcon, FileKeyIcon, FileLockIcon, FileTextIcon, FileWarningIcon, FileXIcon, GlobeIcon, ImageIcon, LaptopIcon, Loader2Icon, MonitorOffIcon, RefreshCwIcon } from "lucide-react";
+import { AppWindowIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FileDiffIcon, FileIcon, FileKeyIcon, FileLockIcon, FileTextIcon, FileWarningIcon, FileXIcon, GlobeIcon, ImageIcon, LaptopIcon, Loader2Icon, MonitorOffIcon, RefreshCwIcon } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Elapsed, useElapsed } from "../components/elapsed";
 import { Button } from "../components/ui/button";
@@ -18,7 +18,9 @@ import { ChangesBody, Counts } from "./LookChanges";
 import { lookPlace, type LookPlace } from "./lookPages";
 import { OfflineText } from "./OfflineText";
 import { useKeptTop } from "./keptTop";
+import { ViewsChipFace } from "../components/desk/output-shelf";
 import { PageHead } from "./layout";
+import { PhoneChip } from "./parts";
 import { renderMarkdown } from "./markdown";
 import { deviceNameOf, splitLooks, type LookKind, type LookRow } from "./protocol";
 import { outOfReach, quietRetry, usePhone, type LookCopy, type Looks, type Viewing } from "./store";
@@ -56,7 +58,7 @@ export type PdfPage = { at: number; total: number };
 
 /**
  * A View full screen (mission-177, frames ② to ⑦), one viewer wherever it was pressed: its head with its name, what it is and
- * `‹ 2/4 ›` through the others of its list, a line saying how old the copy on screen is when it is not the computer's own now, then
+ * `⌃ 2/4 ⌄` through the others of its list, a line saying how old the copy on screen is when it is not the computer's own now, then
  * its content. `children` stand between the head and the content.
  */
 export function LookScreen({ look, rows, back, children }: { look: Viewing; rows: readonly LookRow[]; back: LookBack; children?: ReactNode }) {
@@ -118,22 +120,25 @@ function ViewingFacts({ row, content, page }: { row: Pick<LookRow, "kind" | "pub
   );
 }
 
-/** `‹ 2/4 ›`: the View before and after in the order it was pressed in, off at each end; never a swipe, which a wide page and a PDF take. */
+/**
+ * `⌃ 2/4 ⌄`: the View before and after in the order it was pressed in, off at each end, in a track of its own as a mail reader pages
+ * its letters: up and down, never a second `‹` beside the page's back. Never a swipe, which a wide page and a PDF take.
+ */
 function Pager({ place }: { place: LookPlace }) {
   const { t } = useInterfaceTranslation();
-  const step = (row: LookRow | null, label: string, Icon: typeof ChevronLeftIcon, tag: string) => (
-    <Button variant="ghost" size="icon" className="size-(--size-touch-target) text-foreground" aria-label={label} disabled={row === null} data-phone-look-page={tag} onClick={() => row && pageLook(row)}>
+  const step = (row: LookRow | null, label: string, Icon: typeof ChevronUpIcon, tag: string) => (
+    <Button variant="ghost" size="icon" className="size-(--size-touch-target) rounded-full text-foreground" aria-label={label} disabled={row === null} data-phone-look-page={tag} onClick={() => row && pageLook(row)}>
       <Icon aria-hidden="true" className="size-(--size-icon-lg)" />
     </Button>
   );
   return (
-    <div className="-mr-md flex items-center" data-phone-look-pager={`${place.at}/${place.total}`}>
-      {step(place.previous, t("mobile.look.previous"), ChevronLeftIcon, "previous")}
+    <div className="ml-sm flex items-center rounded-full bg-secondary" data-phone-look-pager={`${place.at}/${place.total}`}>
+      {step(place.previous, t("mobile.look.previous"), ChevronUpIcon, "previous")}
       <span role="status" className="font-mono text-body text-muted-foreground">
         <span aria-hidden="true">{place.at}/{place.total}</span>
         <span className="sr-only">{t("mobile.look.place", { at: place.at, total: place.total })}</span>
       </span>
-      {step(place.next, t("mobile.look.next"), ChevronRightIcon, "next")}
+      {step(place.next, t("mobile.look.next"), ChevronDownIcon, "next")}
     </div>
   );
 }
@@ -161,6 +166,19 @@ function CopyLine({ copy, renewing }: { copy: LookCopy; renewing: boolean }) {
   );
 }
 
+/** `뷰 N` on a head's second line, an agent's and a bot's thread's: the desktop's face in the phone's chip, opening the 볼 것 list; `on` while that list stands under this very head. */
+export function LooksChip({ count, unseen, on, onPress, ...data }: { count: number; unseen: boolean; on?: boolean; onPress: () => void } & Record<`data-${string}`, string | number | undefined>) {
+  const { t } = useInterfaceTranslation();
+  const name = t("desk.views.chip", { count });
+  return (
+    <Button variant="ghost" className="-my-sm h-auto min-h-(--size-touch-target) shrink-0 px-none py-none font-normal hover:bg-transparent" aria-label={unseen ? `${name}, ${t("desk.outputs.unseen")}` : name} aria-pressed={on} onClick={onPress} {...data}>
+      <PhoneChip className={on ? "bg-selected text-foreground" : "text-subtle-foreground"}>
+        <ViewsChipFace count={count} unseen={unseen} icon="size-(--size-icon) shrink-0" />
+      </PhoneChip>
+    </Button>
+  );
+}
+
 /**
  * The Views a turn opened, under its words (frame ①): each as the 볼 것 list has it now, its kind's mark, its name and what it is, with
  * the 볼 것 dot while it is not looked at.
@@ -177,7 +195,7 @@ export function LookCards({ rows, onPress }: { rows: readonly LookRow[]; onPress
         return (
           <li key={row.id}>
             <RowButton
-              className="min-h-(--size-touch-target) gap-md rounded-lg border border-border bg-card px-md py-sm active:bg-accent"
+              className="min-h-(--size-touch-target) gap-md rounded-lg border border-border bg-card px-md py-sm"
               aria-label={lookLabel(t, row, word)}
               data-phone-turn-look={row.id}
               data-phone-look-unseen={row.unseen ? "true" : "false"}
@@ -247,7 +265,7 @@ export function LookItem({ row, onPress }: { row: LookRow; onPress: () => void }
       aria-label={lookLabel(t, row, word)}
       data-phone-look={row.id}
       data-phone-look-unseen={row.unseen ? "true" : "false"}
-      className="min-h-(--size-touch-target) gap-md rounded-none px-none py-md hover:bg-transparent active:bg-accent"
+      className="min-h-(--size-touch-target) gap-md rounded-none px-none py-md hover:bg-transparent"
       onClick={onPress}
     >
       <Tile row={row} />
