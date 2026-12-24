@@ -100,6 +100,12 @@ impl ThreadCursor {
     }
 }
 
+/// Reasons a page passed something over ([`ThreadPage::skipped`]) that may
+/// have been where background work started ([`ThreadPage::may_hide_work`]).
+const LINE_CAPACITY: &str = "line_capacity";
+const RECORD_UNPARSABLE: &str = "record_unparsable";
+const BACKGROUND_START_UNKNOWN: &str = "background_start_unknown";
+
 /// One page of a session's thread.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ThreadPage {
@@ -134,6 +140,17 @@ pub struct ThreadPage {
     /// which proves nothing.
     #[serde(default, skip_serializing_if = "Replies::is_none")]
     pub replied: Replies,
+}
+
+impl ThreadPage {
+    /// Whether the page passed over a record it could not read, or a call that
+    /// may leave work the records do not follow: background work may have
+    /// started there that no update of the page names.
+    pub fn may_hide_work(&self) -> bool {
+        [LINE_CAPACITY, RECORD_UNPARSABLE, BACKGROUND_START_UNKNOWN]
+            .iter()
+            .any(|reason| self.skipped.contains_key(*reason))
+    }
 }
 
 /// Which page of a session a read asks for.
@@ -429,7 +446,7 @@ fn read_lines(
     .map_err(|_| "thread_file_unreadable".to_owned())?;
     let mut thread = Thread::new(ends).at_home(home);
     if page.contents.is_empty() && page.start_offset < page.end_offset {
-        thread.skip("line_capacity");
+        thread.skip(LINE_CAPACITY);
     }
     let mut records = Vec::new();
     for (at, line) in page.records() {
@@ -438,7 +455,7 @@ fn read_lines(
         }
         match serde_json::from_str::<Value>(line) {
             Ok(record) => records.push((at, record)),
-            Err(_) => thread.unreadable("record_unparsable"),
+            Err(_) => thread.unreadable(RECORD_UNPARSABLE),
         }
     }
     // A page that does not start the file begins at the first record a page
@@ -538,7 +555,7 @@ fn read_lines_from(
             None => break,
             Some(Frame::Over { ended, .. }) => {
                 if ended {
-                    thread.skip("line_capacity");
+                    thread.skip(LINE_CAPACITY);
                 }
             }
             Some(Frame::Record { start, bytes }) => {
@@ -551,7 +568,7 @@ fn read_lines_from(
                         break;
                     }
                     Ok(record) => records.push(record),
-                    Err(_) => thread.unreadable("record_unparsable"),
+                    Err(_) => thread.unreadable(RECORD_UNPARSABLE),
                 }
             }
         }

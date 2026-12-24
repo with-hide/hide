@@ -46,6 +46,12 @@ fn max_seats_rss_bytes() -> u64 {
     })
 }
 
+/// How long a seat rests before it closes once nothing runs in it (operator
+/// decision 2026-12-24): its process holds about 270 MB, and its thread's
+/// session loads again in about a second. Shorter than every choice of the
+/// session sleep setting, whose Off alone keeps it.
+pub(super) const IDLE_REST_MS: u64 = 30 * 60 * 1000;
+
 /// The seats' memory together where the machine's memory cannot be read:
 /// the fixed total before it was half the machine's.
 pub(super) const FALLBACK_SEATS_RSS_BYTES: u64 = 8 * 1024 * 1024 * 1024;
@@ -75,7 +81,8 @@ pub(super) enum Close {
     /// The device it worked for had its grant to open this machine paused
     /// (PRD bot-other-device): what it left running ends with it.
     GrantPaused,
-    /// It rested past the session sleep setting (mission-132).
+    /// It rested [`IDLE_REST_MS`] with nothing running, or past the session
+    /// sleep setting (mission-132).
     Slept,
     /// It was opened ahead of a post whose box is no longer written in
     /// (mission-132).
@@ -117,8 +124,8 @@ pub(super) struct Host {
 /// which the process opened with. Its one owner is the seat; it is let go
 /// once a message of its box comes, which makes the seat its thread's
 /// ordinary one, and closed with its process when the box is no longer
-/// written in, its pick moved on, it rested past the sleep setting or its
-/// open failed.
+/// written in, its pick moved on, it rested as long as it may
+/// ([`Seats::rested`]) or its open failed.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Preload {
     pub(super) for_box: DeskBox,
@@ -183,6 +190,11 @@ pub(super) struct Seat {
     /// record last said (`SeatReport::Running`); it goes with the process,
     /// which ends that work with it.
     pub(super) running: crate::model::DeskRunningWork,
+    /// Since when its agent's record proves that nothing it started still runs
+    /// in the background (`record::Record::nothing_runs`), so its process ends
+    /// no work with it. An empty [`Seat::running`] alone does not say so: the
+    /// record may be unread, or its agent one that leaves such work unsaid.
+    pub(super) idle_since_ms: Option<u64>,
     /// Its open process's agent takes a message into the turn it runs.
     pub(super) steers: bool,
     /// The waiting message given to its running turn whose answer is still
@@ -195,6 +207,10 @@ pub(super) struct Seat {
     /// Its open process was left by an earlier Hide and its agent loads a
     /// session again ([`Seat::outdated`]).
     pub(super) reopens: bool,
+    /// Its open process was left by an earlier Hide, so its record is followed
+    /// only from the turn it was taken over in and says nothing of what the
+    /// process started before.
+    pub(super) left: bool,
 }
 
 impl Seat {
@@ -217,6 +233,18 @@ impl Seat {
         self.reopens && !self.running.named()
     }
 
+    /// When it has rested as long as it may: [`IDLE_REST_MS`] after both its
+    /// last turn ended and its record proved that nothing runs, so work that
+    /// ends late leaves its agent that long to go on by itself; `sleep_ms`,
+    /// the session sleep setting's, after the turn while nothing is proven, as
+    /// of a process an earlier Hide left ([`Seat::left`]).
+    fn rested_at(&self, sleep_ms: u64) -> u64 {
+        match self.idle_since_ms.filter(|_| !self.left) {
+            Some(idle) => self.quiet_since_ms.max(idle).saturating_add(IDLE_REST_MS),
+            None => self.quiet_since_ms.saturating_add(sleep_ms),
+        }
+    }
+
     /// Lets its process go: the seat holds no session, identity or measure
     /// until the next process opens in it, and nothing opened ahead of a
     /// post.
@@ -233,8 +261,10 @@ impl Seat {
         self.preload = None;
         self.opening = None;
         self.running = crate::model::DeskRunningWork::default();
+        self.idle_since_ms = None;
         self.steers = false;
         self.reopens = false;
+        self.left = false;
     }
 
     /// Whether it holds a thread or a box written in.
@@ -390,13 +420,13 @@ impl Seats {
         Some(self.empty())
     }
 
-    /// The seats that rested `after_ms` or longer at `now_ms` (mission-132,
-    /// the session sleep setting): held, not busy, not wanted by their
-    /// thread (`keeps`), and quiet since their last turn ended or their
-    /// preload opened that long ago.
+    /// The seats that rested as long as they may at `now_ms`
+    /// ([`Seat::rested_at`], with the session sleep setting's `sleep_ms`):
+    /// held, not busy, not wanted by their thread (`keeps`), and quiet since
+    /// their last turn ended or their preload opened.
     pub(super) fn rested(
         &self,
-        after_ms: u64,
+        sleep_ms: u64,
         now_ms: u64,
         keeps: impl Fn(u64) -> bool,
     ) -> Vec<usize> {
@@ -408,7 +438,7 @@ impl Seats {
                     && !seat.busy()
                     && seat.thread.is_none_or(|thread| !keeps(thread))
                     && seat.quiet_since_ms > 0
-                    && now_ms.saturating_sub(seat.quiet_since_ms) >= after_ms
+                    && now_ms >= seat.rested_at(sleep_ms)
             })
             .map(|(at, _)| at)
             .collect()
@@ -724,6 +754,20 @@ mod tests {
             seats.rested(2 * hour, 3 * hour - 1, |_| false),
             Vec::<usize>::new()
         );
+        // With nothing running each rests its half hour alone, the busy and
+        // the wanted one still not, nor one an earlier Hide left.
+        for seat in 0..4 {
+            seats.get_mut(seat).unwrap().idle_since_ms = Some(1);
+        }
+        let half = 3 * hour + IDLE_REST_MS;
+        assert_eq!(seats.rested(12 * hour, half - 1, |_| false), vec![0, 3]);
+        assert_eq!(
+            seats.rested(12 * hour, half, |thread| thread == 1),
+            vec![1, 3]
+        );
+        // Whether its agent loads a session again or not.
+        seats.get_mut(1).unwrap().left = true;
+        assert_eq!(seats.rested(12 * hour, half, |_| false), vec![0, 3]);
         seats.get_mut(0).unwrap().quiet_since_ms = 0;
         assert_eq!(
             seats.rested(2 * hour, 3 * hour, |_| true),

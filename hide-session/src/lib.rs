@@ -389,6 +389,11 @@ impl Agent {
     pub fn reports_background_ends(self) -> bool {
         self.format().reports_background_ends()
     }
+    /// Whether Hide can know all the work it runs in the background: its
+    /// definition file's `[session] background_known`.
+    pub fn knows_background(self) -> bool {
+        self.format().knows_background()
+    }
     pub const fn has_session_file(self) -> bool {
         self.format().has_session_file()
     }
