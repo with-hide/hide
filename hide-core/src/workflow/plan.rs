@@ -12,7 +12,7 @@ use crate::mission_repos::{NODE_REPO_STAGE_LIMIT, RepoPlan, Repository};
 use crate::missions::{
     CAP_LIMIT, DEPENDENCY_LIMIT, Delivery, GateInput, GateWhen, LINE_LIMIT, MissionScope,
     NODE_LIMIT, NodeInput, NodeKind, OPERATOR_MERGE_CHARS, PlanInput, Preset, STEP_CHARS,
-    STEP_LIMIT, TITLE_LIMIT, TOUCH_LIMIT, check_worker, preset_row, takes_model, valid_line,
+    STEP_LIMIT, TITLE_LIMIT, TOUCH_LIMIT, check_worker, preset_row, takes_model, text_fault,
     valid_text,
 };
 use crate::model::InterfaceLanguage;
@@ -176,6 +176,52 @@ fn check_node_repos<'a>(
     node_repository(repositories, repos).ok_or_else(|| "mission_repo_unknown".to_owned())
 }
 
+/// Refuses a text of the plan `text_fault` finds wrong, by its name.
+fn check_text(name: &str, value: Option<&str>, limit: usize) -> Result<(), String> {
+    match value.and_then(|value| text_fault(value, limit)) {
+        Some(fault) => Err(crate::coordination::refusal(
+            "mission_text_invalid",
+            &format!("{name} {fault}"),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// A node's words and lists within their limits, each refusal naming the
+/// node and what of it is wrong (with-hide/hide#4468).
+fn check_node_texts(node: &NodeInput) -> Result<(), String> {
+    let key = &node.key;
+    check_text(&format!("{key}: title"), Some(&node.title), TITLE_LIMIT)?;
+    for (at, line) in node.criteria.iter().enumerate() {
+        check_text(
+            &format!("{key}: criteria {}", at + 1),
+            Some(line),
+            LINE_LIMIT,
+        )?;
+    }
+    check_text(
+        &format!("{key}: change"),
+        node.change.as_deref(),
+        LINE_LIMIT,
+    )?;
+    for (list, count, limit) in [
+        ("depends_on", node.depends_on.len(), DEPENDENCY_LIMIT),
+        ("issues", node.issues.len(), TOUCH_LIMIT),
+        ("paths", node.paths.len(), TOUCH_LIMIT),
+    ] {
+        if count > limit {
+            return Err(crate::coordination::refusal(
+                "mission_text_invalid",
+                &format!("{key}: {list} has {count} entries, at most {limit}"),
+            ));
+        }
+    }
+    for (at, path) in node.paths.iter().enumerate() {
+        check_text(&format!("{key}: paths {}", at + 1), Some(path), LINE_LIMIT)?;
+    }
+    Ok(())
+}
+
 /// The blueprint `input` makes of `before`, the blueprint of a run that
 /// stands as `run`, or why it is refused. A plan replaces the one before it
 /// whole: a node keeps its run while its key stays, a planned node left out
@@ -190,13 +236,14 @@ pub(crate) fn plan(
     if input.nodes.len() > NODE_LIMIT {
         return Err("mission_too_many_nodes".into());
     }
-    if !valid_line(&input.title, TITLE_LIMIT)
-        || !valid_line(&input.github, TITLE_LIMIT)
-        || !valid_line(&input.check, LINE_LIMIT)
-        || !valid_line(&input.strength_why, LINE_LIMIT)
-    {
-        return Err("mission_text_invalid".into());
-    }
+    check_text("plan.title", input.title.as_deref(), TITLE_LIMIT)?;
+    check_text("plan.github", input.github.as_deref(), TITLE_LIMIT)?;
+    check_text("plan.check", input.check.as_deref(), LINE_LIMIT)?;
+    check_text(
+        "plan.strength_why",
+        input.strength_why.as_deref(),
+        LINE_LIMIT,
+    )?;
     if input
         .destination
         .as_deref()
@@ -217,12 +264,17 @@ pub(crate) fn plan(
     {
         return Err("mission_destination_invalid".into());
     }
-    if input
-        .repos
-        .values()
-        .any(|repo| !valid_line(&repo.check, LINE_LIMIT) || !valid_line(&repo.path, LINE_LIMIT))
-    {
-        return Err("mission_text_invalid".into());
+    for (key, repo) in &input.repos {
+        check_text(
+            &format!("plan.repos.{key}.check"),
+            repo.check.as_deref(),
+            LINE_LIMIT,
+        )?;
+        check_text(
+            &format!("plan.repos.{key}.path"),
+            repo.path.as_deref(),
+            LINE_LIMIT,
+        )?;
     }
     if input.cap.is_some_and(|cap| !(1..=CAP_LIMIT).contains(&cap)) {
         return Err("mission_cap_out_of_range".into());
@@ -232,19 +284,7 @@ pub(crate) fn plan(
         if crate::dag::admit_key(&mut keys, &node.key).is_err() {
             return Err("mission_node_key_invalid".into());
         }
-        if !valid_text(&node.title, TITLE_LIMIT)
-            || node
-                .criteria
-                .iter()
-                .any(|line| !valid_text(line, LINE_LIMIT))
-            || !valid_line(&node.change, LINE_LIMIT)
-            || node.depends_on.len() > DEPENDENCY_LIMIT
-            || node.issues.len() > TOUCH_LIMIT
-            || node.paths.len() > TOUCH_LIMIT
-            || node.paths.iter().any(|path| !valid_text(path, LINE_LIMIT))
-        {
-            return Err("mission_text_invalid".into());
-        }
+        check_node_texts(node)?;
         check_node_kind(node)?;
         let repository =
             check_node_repos(node, &planned_repos(before, node), context.repositories)?;
@@ -882,6 +922,85 @@ mod tests {
         let mut input = node(key, NodeKind::General, &[]);
         input.preset = Some(Preset::Deploy);
         input
+    }
+
+    /// with-hide/hide#4468: a text or a list past its limit names the node,
+    /// what of it is wrong and the limit, and never the text itself.
+    #[test]
+    fn a_plan_text_refusal_names_what_is_wrong_and_the_limit() {
+        let refused = |change: &dyn Fn(&mut PlanInput)| {
+            let mut input = plan_of(vec![node("wire", NodeKind::Change, &[])]);
+            change(&mut input);
+            let refused = plan(&empty(), &RunSummary::default(), &input, &context(1)).unwrap_err();
+            let (code, detail) = crate::coordination::split_refusal(&refused);
+            assert_eq!(code, "mission_text_invalid");
+            detail.expect("the refusal says what is wrong").to_owned()
+        };
+        let many = |count: usize| (0..count).map(|at| format!("n{at}")).collect::<Vec<_>>();
+        let list = |field: &'static str, values: serde_json::Value| {
+            move |input: &mut PlanInput| {
+                let mut node = serde_json::to_value(&input.nodes[0]).unwrap();
+                node[field] = values.clone();
+                input.nodes[0] = serde_json::from_value(node).unwrap();
+            }
+        };
+        assert_eq!(
+            refused(&list("depends_on", serde_json::json!(many(17)))),
+            "wire: depends_on has 17 entries, at most 16"
+        );
+        assert_eq!(
+            refused(&list(
+                "issues",
+                serde_json::json!((1..=33).collect::<Vec<_>>())
+            )),
+            "wire: issues has 33 entries, at most 32"
+        );
+        assert_eq!(
+            refused(&list("paths", serde_json::json!(many(33)))),
+            "wire: paths has 33 entries, at most 32"
+        );
+        assert_eq!(
+            refused(&list("paths", serde_json::json!(["src", " "]))),
+            "wire: paths 2 is empty"
+        );
+        assert_eq!(
+            refused(&|input| input.nodes[0].criteria = vec!["it works".into(), "a".repeat(601)]),
+            "wire: criteria 2 is 601 bytes, at most 600"
+        );
+        assert_eq!(
+            refused(&|input| input.nodes[0].title = "a\u{7}b".into()),
+            "wire: title holds a control character"
+        );
+        assert_eq!(
+            refused(&|input| input.nodes[0].change = Some(String::new())),
+            "wire: change is empty"
+        );
+        assert_eq!(
+            refused(&|input| input.check = Some("c".repeat(601))),
+            "plan.check is 601 bytes, at most 600"
+        );
+        assert_eq!(
+            refused(&|input| {
+                input.repos.insert(
+                    "api".into(),
+                    crate::mission_repos::RepoInput {
+                        path: Some(String::new()),
+                        destination: None,
+                        check: None,
+                    },
+                );
+            }),
+            "plan.repos.api.path is empty"
+        );
+        // Sixteen dependencies stay within the limit: what is wrong then is
+        // that the plan does not hold them.
+        let mut input = plan_of(vec![node("wire", NodeKind::Change, &[])]);
+        list("depends_on", serde_json::json!(many(16)))(&mut input);
+        let refused = plan(&empty(), &RunSummary::default(), &input, &context(1)).unwrap_err();
+        assert_eq!(
+            crate::coordination::split_refusal(&refused).0,
+            "mission_dependency_unknown"
+        );
     }
 
     /// D-19: a replan answers the blueprint and what it changed, and keeps

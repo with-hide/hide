@@ -1707,11 +1707,15 @@ impl Core {
         let shelved = lock_recover(&self.runtime).shelved_files(&command);
         let visiting = shelved.map(crate::mission_store::ShelfRead::read);
         // The repositories a plan names are read on the mission's machine
-        // here, off the lock too (PRD mission-multi-repo D-3).
+        // here, off the lock too (PRD mission-multi-repo D-3), and so is the
+        // folder a worker's record is made in.
         let asks = lock_recover(&self.runtime).plan_repository_asks(device, caller, &command);
-        let reads = asks
+        let repositories = asks
             .map(crate::runtime::missions::PlanRepositoryAsk::read)
             .unwrap_or_default();
+        let ask = lock_recover(&self.runtime).record_work_ask(device, caller, &command);
+        let work = ask.map(crate::runtime::mission_work::WorkAsk::read);
+        let reads = crate::runtime::missions::CommandReads { repositories, work };
         let (answer, changed) = lock_recover(&self.runtime)
             .mission_command_read(device, caller, expected, command, visiting, reads)?;
         if changed {

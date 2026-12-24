@@ -13,9 +13,9 @@ import { tileMonogram } from "./tileMonogram";
 import type { MessageKey } from "./i18n/catalogs";
 import { noticesOf } from "./notices";
 import type { PeerWorkLine as ToldLine, PeerWorkRow as ToldRow } from "./generated/snapshot";
-import type { PhoneAgent } from "./mobile/protocol";
+import type { PhoneAgent, PhoneMissionOnWire } from "./mobile/protocol";
 import { standByTime, type DeskAskWords } from "./ownAsks";
-import type { AgentRow, AgentWait, AutomationRun, DeskThreadAsk, DeskThreadRow, GuestPanes, MissionBrief, PeerWork, RowMark, RowTurn, SnapshotRest, Workspace } from "./snapshot";
+import type { AgentRow, AgentWait, AutomationRun, DeskThreadAsk, DeskThreadRow, GuestPanes, PeerWork, RowMark, RowTurn, SnapshotRest, Workspace } from "./snapshot";
 import { standItems } from "./taskList";
 
 /** One pane of another machine's work on this computer, as a row and a tab draw it. */
@@ -253,7 +253,8 @@ export type PeerWorkRow = Omit<ToldRow, "line" | "turn" | "ask" | "wait"> & {
   wait?: AgentWait;
 };
 export type PeerWorkLine = Omit<ToldLine, "mission" | "ask" | "reply" | "run"> & {
-  mission?: MissionBrief;
+  /** The mission as that machine's phone frame carries it, which `missionsOnWire` reads. */
+  mission?: PhoneMissionOnWire;
   /** What a Hide Bot line asks, as its own row there reads it, with the name of the bot whose room it is in. */
   ask?: Pick<DeskThreadAsk, "device_bot" | "lost"> & { bot?: string; ask: DeskAskWords };
   /** A thread's last reply as its own row there reads it. */

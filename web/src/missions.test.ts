@@ -578,7 +578,7 @@ describe("the operator's turn (PRD mission-map-git-criteria B18, B20, B25; PRD m
   it("gives at most one turn item for one cause on five nodes, whatever the raise's reason, with or without a Conductor (hide-private docs/missions.md, the principle of 2026-11-11)", () => {
     const gone = { pane_id: "p1", name: "c", agent_kind: "claude", session: null, present: false, takes_answers: false };
     // The reasons only the operator settles stay theirs per node: a gate reached with no Conductor, and a Conductor's failure from before.
-    const operatorFirst: Record<MissionAttentionReason, boolean> = { merged_unproven: false, worker_ended: false, pr_closed: false, unplanned_pr: false, conductor_failed: true, wake_refused: false, close_refused: false, human_gate: true, not_started: false, warning_stood: false, wait_stood: false, ci_failed: false, mission_cancelled: false, node_dropped: false, wait_expired: false };
+    const operatorFirst: Record<MissionAttentionReason, boolean> = { merged_unproven: false, worker_ended: false, pr_closed: false, unplanned_pr: false, conductor_failed: true, wake_refused: false, close_refused: false, human_gate: true, not_started: false, warning_stood: false, wait_stood: false, ci_failed: false, mission_cancelled: false, node_dropped: false, wait_expired: false, work_unlinked: false, work_unread: false };
     const wrong: string[] = [];
     for (const reason of MISSION_ATTENTION_REASONS) {
       const keys = ["a", "b", "c", "d", "e"];
@@ -780,6 +780,15 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     expect(attentionWords(node("n", { kind: "wait", delivery: null, wait_target: { pr: 44 }, external: { pr: 44 }, attention: raised("conductor", "pr_closed", 44) }), t)?.why).toBe("PR #44 closed without a merge");
     expect(attentionWords(node("n", { attention: raised("operator", "unplanned_pr", 50) }), t)?.why).toBe("Unplanned PR #50");
     expect(eventWords({ at_unix_ms: 1, kind: "raised", node: "n", reason: "pr_closed", pr: 44 }, t, pullRefs([])).line).toBe("PR #44 closed without a merge");
+  });
+
+  it("says what a line recorded on other work waits for, with no merge it cannot vouch for (with-hide/hide#4467)", () => {
+    const ko = initializeInterfaceI18n("ko").getFixedT(null, "translation");
+    expect(attentionReasonText("work_unlinked", 7, ko)).toBe("새 작업의 PR이 아직 연결되지 않음");
+    expect(attentionReasonText("work_unread", 7, ko)).toBe("완료 기준을 어느 작업에서 기록했는지 읽지 못함");
+    expect(attentionReasonText("merged_unproven", 7, ko)).toBe("PR #7 머지됨, 통과 안 된 완료 기준이 있음");
+    // One a newer core added has no words here, and asks for a look rather than end the whole screen.
+    expect(attentionReasonText("a_reason_of_a_newer_core" as MissionAttentionReason, 7, ko)).toBe("확인 필요");
   });
 
   it("draws the missions the device scope names as their one Needs You row, in its order, each leading with what the core says was asked first and naming the next after the count (mission-126 A1)", () => {

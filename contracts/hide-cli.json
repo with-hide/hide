@@ -3313,6 +3313,46 @@
             ],
             "type": "object"
         },
+        "mission_recorded": {
+            "properties": {
+                "mission": {
+                    "type": "object"
+                },
+                "not_counted": {
+                    "properties": {
+                        "commit": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "judged_by": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "line": {
+                            "type": "string"
+                        },
+                        "next_action": {
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "line",
+                        "commit",
+                        "judged_by",
+                        "next_action"
+                    ],
+                    "type": "object"
+                }
+            },
+            "required": [
+                "mission"
+            ],
+            "type": "object"
+        },
         "mission_settings": {
             "properties": {
                 "settings": {
@@ -10386,7 +10426,8 @@
         },
         {
             "answers": [
-                "mission"
+                "mission",
+                "mission_recorded"
             ],
             "arguments": [
                 {
@@ -15512,7 +15553,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:ec5fce19bdc396a3c2e504b010776882cfdc96b2e950dffcca7380c3cba9faee",
+    "digest": "sha256:014fba611feab9b88ce97d4c93f7017846a69e71e1c87ba92fec3af099c639d9",
     "envelopes": {
         "access": {
             "answer": "value",

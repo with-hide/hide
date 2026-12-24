@@ -514,6 +514,13 @@ pub enum AttentionReason {
     NodeDropped,
     /// A waiting node passed its deadline (D-07).
     WaitExpired,
+    /// Every line passes, but one was recorded on work that is in none of
+    /// the node's pull requests (`NodeState::apart`): the new work's pull
+    /// request is not on the node.
+    WorkUnlinked,
+    /// Every line passes, but Hide could not read which work one was
+    /// recorded on (`NodeState::apart`).
+    WorkUnread,
 }
 
 impl AttentionReason {
@@ -542,7 +549,9 @@ impl AttentionReason {
     pub fn choices(self, conductor: bool) -> Vec<OperatorAction> {
         use OperatorAction::{Attach, Done, Drop, Leave, Resume};
         let own: &[OperatorAction] = match self {
-            Self::MergedUnproven | Self::CloseRefused => &[Done],
+            Self::MergedUnproven | Self::CloseRefused | Self::WorkUnlinked | Self::WorkUnread => {
+                &[Done]
+            }
             Self::WorkerEnded
             | Self::PrClosed
             | Self::WakeRefused
@@ -593,6 +602,8 @@ impl AttentionReason {
             Self::MissionCancelled => "mission_cancelled",
             Self::NodeDropped => "node_dropped",
             Self::WaitExpired => "wait_expired",
+            Self::WorkUnlinked => "work_unlinked",
+            Self::WorkUnread => "work_unread",
         }
     }
 }
@@ -884,6 +895,22 @@ pub struct Worker {
     pub effort: Option<String>,
     #[serde(default)]
     pub effort_auto: bool,
+}
+
+/// The work one of a node's lines was recorded on, kept with the node while
+/// the pull requests it holds are the ones it held then
+/// (`runtime::mission_work`, with-hide/hide#4467).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct LineWork {
+    /// The line's key.
+    pub line: String,
+    /// The commit it was recorded for; none when Hide could not read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// The pull request of the node that held the commit; none when none
+    /// did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<u32>,
 }
 
 /// The GitHub facts of a node's pull request as Hide last told the
@@ -1488,6 +1515,12 @@ pub struct NodeState {
     pub review: Option<String>,
     /// The node's finish lines (PRD mission-map-git-criteria D-09).
     pub criteria: Vec<Criterion>,
+    /// The work its worker recorded its passed lines on, at most one entry a
+    /// line; none for a line recorded on a commit its base already had, by
+    /// the Conductor or by an earlier build. Emptied when a pull request
+    /// joins the node (`attach_pr`): its lines are then for the work of every
+    /// one it holds. An older build ignores the field.
+    pub line_work: Vec<LineWork>,
     /// The first prompt the node's worker was spawned on, kept when the
     /// Conductor binds the worker: the delivery ledger lets its letter go a
     /// day after it finished, and the panel shows the brief as long as the
@@ -1735,6 +1768,7 @@ impl NodeState {
             reported: None,
             review: None,
             criteria: Vec::new(),
+            line_work: Vec::new(),
             brief: None,
             wait_outcome: None,
             reopened: 0,
@@ -1886,8 +1920,58 @@ impl NodeState {
         self.pr_seen.iter().find(|seen| seen.number == number)
     }
 
+    /// Keeps `work` as what line `line` was last recorded on, or forgets
+    /// what it held; whether that changed anything.
+    pub(crate) fn note_line_work(&mut self, line: &str, work: Option<LineWork>) -> bool {
+        let mut next: Vec<LineWork> = self
+            .line_work
+            .iter()
+            .filter(|kept| kept.line != line)
+            .filter(|kept| self.criteria.iter().any(|line| line.key == kept.line))
+            .cloned()
+            .chain(work)
+            .collect();
+        next.sort_by(|a, b| a.line.cmp(&b.line));
+        let moved = next != self.line_work;
+        self.line_work = next;
+        moved
+    }
+
+    /// The passed lines recorded on work that none of the node's pull
+    /// requests brings to its base: a commit none of them held, one Hide
+    /// could not read, or one of a pull request closed without its merge.
+    /// Hide does not finish the node by itself while there is one
+    /// (`mission_health::evaluate`); its Conductor still may.
+    pub(crate) fn apart(&self) -> impl Iterator<Item = &LineWork> {
+        self.line_work.iter().filter(|work| {
+            work.pr
+                .is_none_or(|number| self.seen(number).is_some_and(|seen| seen.closed))
+                && self.criteria.iter().any(|line| {
+                    line.key == work.line
+                        && line.state == crate::mission_criteria::CriterionState::Pass
+                })
+        })
+    }
+
+    /// Why Hide raises the node for `apart`: a commit known to be in none of
+    /// its pull requests, else one it could not read; none without either.
+    pub(crate) fn apart_reason(&self) -> Option<AttentionReason> {
+        let unlinked = self.apart().any(|work| work.commit.is_some());
+        let unread = self.apart().next().is_some();
+        match (unlinked, unread) {
+            (true, _) => Some(AttentionReason::WorkUnlinked),
+            (false, true) => Some(AttentionReason::WorkUnread),
+            (false, false) => None,
+        }
+    }
+
     /// Makes `number` the node's current pull request, keeping the others.
+    /// One it did not hold is taken to carry the work its lines were recorded
+    /// on, without asking Git, so none is recorded again for it.
     pub(crate) fn attach_pr(&mut self, number: u32) {
+        if !self.prs.contains(&number) {
+            self.line_work.clear();
+        }
         self.prs.retain(|pr| *pr != number);
         self.prs.push(number);
     }
@@ -4083,11 +4167,25 @@ fn double<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 pub use crate::dag::valid_key;
 
 pub(crate) fn valid_text(value: &str, limit: usize) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= limit
-        && !value
-            .chars()
-            .any(|c| c.is_control() && c != '\n' && c != '\t')
+    text_fault(value, limit).is_none()
+}
+
+/// What keeps `value` from being a text of at most `limit` bytes, in words a
+/// refusal gives after the text's name; never the text itself, which may
+/// carry a secret.
+pub(crate) fn text_fault(value: &str, limit: usize) -> Option<String> {
+    if value.trim().is_empty() {
+        Some("is empty".into())
+    } else if value.len() > limit {
+        Some(format!("is {} bytes, at most {limit}", value.len()))
+    } else if value
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        Some("holds a control character".into())
+    } else {
+        None
+    }
 }
 
 /// A report's conclusion: its first line with anything but blanks and

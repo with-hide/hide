@@ -104,7 +104,9 @@ export type MissionAttentionReason =
   | "ci_failed"
   | "mission_cancelled"
   | "node_dropped"
-  | "wait_expired";
+  | "wait_expired"
+  | "work_unlinked"
+  | "work_unread";
 /**
  * What was typed, for the notice and the row: a spawn's brief or a letter.
  */
