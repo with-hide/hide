@@ -48,7 +48,7 @@ fn main() {
         let constant = parsed.id.to_uppercase().replace('-', "_");
         writeln!(
             out,
-            "pub(crate) const {constant}: Builtin = Builtin {{ id: {id:?}, name: {display:?}, executables: &{executables:?}, aliases: &{aliases:?}, home: {home}, hooks: Hooks::{hooks:?}, title_command: {title:?}, price_provider: {price:?}, launch: {launch}, input: {input}, session: {session}, start_args: &{start:?}, resume_session: {resume}, resume_last: {last}, text: include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/agents/{name}\")) }};",
+            "pub(crate) const {constant}: Builtin = Builtin {{ id: {id:?}, name: {display:?}, executables: &{executables:?}, aliases: &{aliases:?}, home: {home}, hooks: Hooks::{hooks:?}, title_command: {title:?}, price_provider: {price:?}, launch: {launch}, find: {find}, input: {input}, session: {session}, start_args: &{start:?}, resume_session: {resume}, resume_last: {last}, text: include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/agents/{name}\")) }};",
             id = parsed.id,
             aliases = parsed.aliases.unwrap_or_default(),
             home = option(parsed.home),
@@ -56,6 +56,7 @@ fn main() {
             price = parsed.price_provider,
             launch = launch(name, parsed.launch, &parsed.efforts, parsed.resume_session.as_deref())
                 .unwrap_or_else(|e| fail(e)),
+            find = find(parsed.find),
             input = input(parsed.input),
             session = session(parsed.session),
             start = parsed.start_args.unwrap_or_default(),
@@ -140,14 +141,43 @@ fn input(input: file::Input) -> String {
     )
 }
 
-/// A file's `[session]` as the same constant: its `Debug` form is its Rust
-/// form but for the reference's path.
-fn session(session: Option<file::Session>) -> String {
-    match session {
-        Some(session) => format!("Some({session:?})")
-            .replace("proof_reference: ", "proof_reference: ProofReference::"),
+fn find(find: Option<file::FindFile>) -> String {
+    let Some(find) = find else {
+        return "None".to_owned();
+    };
+    let view = match find.already_open {
+        Some(view) => format!(
+            "Some(AlreadyOpen {{ footer: {:?}, keys: &{:?} }})",
+            view.footer, view.keys
+        ),
         None => "None".to_owned(),
-    }
+    };
+    format!(
+        "Some(Find {{ open: &{:?}, already_open: {view} }})",
+        find.open
+    )
+}
+
+fn session(session: Option<file::Session>) -> String {
+    let Some(file::Session {
+        jsonl,
+        turns,
+        tool_failures,
+        native_proof,
+        proof_reference,
+        reports_path,
+        waits_while_working,
+        goal_command,
+        wake_devices,
+        background_ends,
+        background_known,
+    }) = session
+    else {
+        return "None".to_owned();
+    };
+    format!(
+        "Some(Session {{ jsonl: {jsonl}, turns: {turns}, tool_failures: {tool_failures}, native_proof: {native_proof}, proof_reference: ProofReference::{proof_reference:?}, reports_path: {reports_path}, waits_while_working: {waits_while_working}, goal_command: {goal_command}, wake_devices: {wake_devices}, background_ends: {background_ends}, background_known: {background_known} }})"
+    )
 }
 
 fn option(words: Option<Vec<String>>) -> String {

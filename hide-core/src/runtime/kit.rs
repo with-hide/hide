@@ -1780,12 +1780,7 @@ impl Runtime {
                 state
                     .components
                     .iter()
-                    .filter(|part| {
-                        matches!(
-                            part.id,
-                            ComponentId::ClaudeCodeHook | ComponentId::CodexHook
-                        ) && part.state.needs_attention()
-                    })
+                    .filter(|part| part.id.is_hook() && part.state.needs_attention())
                     .map(|part| part.id)
                     .collect()
             })

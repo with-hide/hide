@@ -30,6 +30,11 @@ price_provider = "openai"
 [input]
 arrow_after = "windows"
 
+# Its own search over its conversation. F3 finds over the full transcript and
+# stays open when pressed again; Enter steps and Ctrl+P goes back (0.157).
+[find]
+open = ["f3"]
+
 # How Hide starts, forks, quits and first types to this agent
 # (docs/adr/0018-agent-definition-files.md).
 [launch]

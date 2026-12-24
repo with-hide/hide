@@ -29,7 +29,7 @@ pub use hide_screen_rules::{Asks, Rules, State};
     reason = "build.rs reads the rest through its own copy of this module"
 )]
 mod file;
-use crate::Launch;
+use crate::{Find, Launch};
 pub use file::{
     ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, CommandSlot, Desk, Hooks,
     Input, Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS, LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES,
@@ -56,6 +56,8 @@ pub struct Builtin {
     /// The provider the public price table lists the agent's models under.
     pub price_provider: Option<&'static str>,
     pub launch: Option<Launch>,
+    /// The agent's own search over its conversation (`[find]`).
+    pub find: Option<Find>,
     pub input: Input,
     pub session: Option<Session>,
     pub start_args: &'static [&'static str],
@@ -89,7 +91,7 @@ impl Builtin {
 
 pub(crate) mod builtin {
     use super::{Builtin, Hooks, Input, ProofReference, Session, Systems};
-    use crate::{FullAccess, Launch, Quit};
+    use crate::{AlreadyOpen, Find, FullAccess, Launch, Quit};
     include!(concat!(env!("OUT_DIR"), "/builtin.rs"));
 }
 

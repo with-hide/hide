@@ -314,9 +314,11 @@ impl SessionFormat {
     }
     /// Whether the agent's records write one model call several times as it
     /// grows, so a later record of a call replaces what was counted for it.
-    pub fn repeats_calls(self) -> bool {
-        self.adapter().usage.tokens
-            == usage::Support::Supported(usage::TokenSource::ClaudeTranscript)
+    pub const fn repeats_calls(self) -> bool {
+        match self.adapter().usage.tokens {
+            usage::Support::Supported(source) => source.repeats_calls(),
+            usage::Support::Unsupported(_) => false,
+        }
     }
     /// Whether Hide counts the agent's tokens from its records.
     pub const fn counts_usage(self) -> bool {
@@ -402,12 +404,6 @@ impl Launch {
     /// The words that open `session` again.
     pub fn resume_arguments(&self, session: &str) -> Vec<String> {
         with_session(self.resume, session)
-    }
-
-    /// Whether the agent has no words of its own for a fork, so they only
-    /// open the conversation again and the fork is a command typed into it.
-    pub fn forks_by_command(&self) -> bool {
-        self.fork == self.resume
     }
 
     /// The words that open `session` as a new conversation.
@@ -540,10 +536,19 @@ impl Launch {
     }
 }
 
+/// The agent's own search over its conversation (`[find]`;
+/// `definition::FindFile` says what each field means).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FindDialect {
-    ClaudeTranscript,
-    CodexTranscript,
+pub struct Find {
+    pub open: &'static [&'static str],
+    pub already_open: Option<AlreadyOpen>,
+}
+
+/// The view of [`Find`] that its opening keys would close again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AlreadyOpen {
+    pub footer: &'static str,
+    pub keys: &'static [&'static str],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -778,7 +783,6 @@ pub struct AgentAdapter {
     pub start: Option<Launch>,
     /// Safety declaration for keyless journeys only; never changes a real login HOME.
     pub fake_home: journey::FakeHome,
-    pub find: Option<FindDialect>,
     pub usage: usage::UsageDeclaration,
     pub doc_url: &'static str,
     pub install_url: &'static str,
@@ -794,6 +798,13 @@ impl AgentAdapter {
     /// its screen rules ([`definition::builtin_account`]).
     pub fn account_rule(&self) -> Option<&'static definition::AccountRule> {
         definition::builtin_account(self.id)
+    }
+
+    /// Whether a profile of the agent can hold an account of its own: the
+    /// definition tells its accounts apart by a folder or a name.
+    pub fn keeps_profile_accounts(&self) -> bool {
+        self.account_rule()
+            .is_some_and(|rule| rule.by != definition::By::None)
     }
 
     /// The shape of the agent's MCP file ([`AccountPath::Mcp`]), `None`

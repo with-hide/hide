@@ -9,7 +9,7 @@
 ### Agent adapters
 
 `hide-agent-adapter` is the data-only leaf shared by the hook helper, session readers, kit, core, daemon and device helper.
-One static row per supported agent declares its canonical id and aliases, labels and programs (read from its [definition file](0018-agent-definition-files.md#agent-definition-files)), skill location, installation and hook dialects, session format, find and usage selectors, links and logo id, and points at that file's constants for how Hide starts the agent and reads its sessions.
+One static row per supported agent declares its canonical id and aliases, labels and programs (read from its [definition file](0018-agent-definition-files.md#agent-definition-files)), skill location, installation and hook dialects, session format, usage selectors, links and logo id, and points at that file's constants for how Hide starts the agent and reads its sessions.
 Prompt intake, spawn refusal, subagent counts, Memory, bell eligibility and passive tool-result observation are independent fields: gaining a prompt hook does not make an agent a bell target or make its session readable.
 Every row must choose a native or plugin observation dialect, or explicitly declare observation unsupported with a reason.
 Guidance, automatic Memory injection and native titles also require an explicit supported route or reader, or an absence with its reason, repository evidence and closure condition, using the same `Support` sum type as usage.

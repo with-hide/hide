@@ -755,11 +755,8 @@ pub fn usage_account(
     let kind = hide_agent_adapter::ADAPTERS
         .iter()
         .find(|row| row.usage.limit_sources().any(|read| read == source))
-        .expect("every limits source is an agent's declared one");
-    if kind
-        .account_rule()
-        .is_none_or(|rule| rule.by == hide_agent_adapter::definition::By::None)
-    {
+        .ok_or_else(|| refused(format!("no agent declares the limits source {source:?}")))?;
+    if !kind.keeps_profile_accounts() {
         return Err(refused(format!(
             "{} keeps no profile accounts",
             kind.engine_kind

@@ -3,7 +3,21 @@ mod antigravity;
 mod claude;
 mod codex;
 use super::model::{Cause, LimitReading, Scope, WindowKind, WindowOutcome, WindowReading};
+use crate::usage::UsagePaths;
 use hide_agent_adapter::usage::{LimitSource, Presence};
+use std::path::PathBuf;
+
+/// The folder a read of `source` runs in: Claude's working folder, or the
+/// default Codex home.
+pub(super) fn root(paths: &UsagePaths, source: LimitSource) -> Option<PathBuf> {
+    match source {
+        LimitSource::ClaudeUsage => paths.claude_cwd.clone(),
+        LimitSource::CodexUsage => paths.codex_home.clone(),
+        // agy's `/usage` reads no workspace; it runs in Hide's own folder as
+        // Claude's does.
+        LimitSource::AntigravityUsage => paths.claude_cwd.clone(),
+    }
+}
 
 pub(super) fn parse(source: LimitSource, body: &str, now_s: u64) -> Result<LimitReading, Cause> {
     match source {

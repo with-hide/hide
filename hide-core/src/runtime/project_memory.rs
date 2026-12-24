@@ -1261,10 +1261,7 @@ impl Runtime {
             && (kit.unavailable.is_some()
                 || kit.refused.is_some()
                 || kit.components.iter().any(|part| {
-                    matches!(
-                        part.id,
-                        hide_kit::ComponentId::ClaudeCodeHook | hide_kit::ComponentId::CodexHook
-                    ) && part.state == hide_kit::ComponentState::Failed
+                    part.id.is_hook() && part.state == hide_kit::ComponentState::Failed
                 }));
         if failed && let Some(workspace) = self.project_memory.enable_after_hook_update.take() {
             self.memory_action_failed(

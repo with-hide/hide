@@ -38,6 +38,8 @@ class AgentSeam(unittest.TestCase):
             "a variant of another list": "agent == hide_session::Agent::Antigravity",
             "an arm of a new list": "match self { Self::Codex => 1 }",
             "a new agent's variant": "key == AgentId::NewComer",
+            "a variant that starts with the name": "source == LimitSource::CodexUsage",
+            "an arm that starts with the name": "match id { ComponentId::CodexHook => 1, _ => 2 }",
         }
         for what, code in rust.items():
             with self.subTest(what):
@@ -63,6 +65,25 @@ class AgentSeam(unittest.TestCase):
                     result = check({file: f"\n{code}\n"})
                     self.assertEqual(result.returncode, 1, result.stdout)
                     self.assertIn(f"{file}:2: ", result.stderr)
+
+    def test_a_list_of_agents_declared_in_common_code_fails_however_its_arms_are_named(self):
+        for what, code in {
+            "names": "enum Lane { Codex, Other }",
+            "first words": "pub enum Source {\n    /// One.\n    CodexUsage { at: u64 },\n    AntigravityUsage(u8),\n}",
+            "globbed": "#[derive(Debug)]\nenum Lane { Antigravity, Codex }\nuse Lane::*;\nfn f(l: Lane) -> u8 { match l { Codex => 1, _ => 2 } }",
+        }.items():
+            with self.subTest(what):
+                result = check({"hide-core/src/common.rs": f"{code}\n"})
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("a list of agents declared", result.stderr)
+
+    def test_a_variant_of_one_agents_own_and_a_plain_enum_pass(self):
+        result = check({"hide-core/src/common.rs":
+                        "enum Why { Gone, CodexUnread }\nenum Color { Cursor, Text }\n"
+                        "fn f(w: PaneReopenFailure) -> bool { w == PaneReopenFailure::CodexUnread }\n"
+                        "fn g(d: crate::codex_launch::CodexDaemon) -> bool { d == crate::codex_launch::CodexDaemon::Unknown }\n"
+                        "fn h(e: Event) -> bool { matches!(e, Event::CursorMoved) }\n"})
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_an_agents_own_file_a_declared_owner_and_sample_data_may_name_it(self):
         leak = 'fn f() { kind == "codex" || key == AgentId::Codex; }\n'

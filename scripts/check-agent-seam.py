@@ -10,9 +10,10 @@ files named below
 
 - spells an agent's name as a whole string: its id, an alias or a program of
   a definition file (`"codex"`, `"agy"`);
-- Rust names one agent's variant of an enum (`AgentId::Codex`,
-  `SessionFormat::Pi`, `Self::Grok`), or takes the variants of an agent list
-  in by a `use` that hides it (`use AgentId::*`);
+- Rust names one agent's variant of an enum, whole or as its first word
+  (`AgentId::Codex`, `SessionFormat::Pi`, `LimitSource::CodexUsage`), takes the
+  variants of an agent list in by a `use` that hides it (`use AgentId::*`), or
+  declares a list of agents of its own (`enum Lane { Claude, Codex }`);
 - TypeScript keys an object by an agent (`{ codex: … }`).
 
 The names come from the definition files, so a new agent is covered with no
@@ -78,7 +79,12 @@ OWNERS = {
     # Hide AI, Desk and the limits readers.
     "hide-ai/src/registry.rs": "each agent's Hide AI backend, one registration per agent",
     "hide-desk/src/adapter.rs": "each agent's ACP route and what its ACP server does its own way, one registration per agent",
+    "hide-core/src/usage/limits/mod.rs": "which parser and folder a limits source reads with",
     "hide-host/src/usage.rs": "the readers of Claude Code's and Codex's limits, run on the node",
+    # Drawings of two agents at work, one or two of them fixed by name.
+    "web/src/MissionStartGuide.tsx": "how a mission is started from each of two agents, and a drawing of one",
+    "web/src/components/first-run-ways.tsx": "the first run's drawing of two agents side by side",
+    "web/src/components/kind-help-dialog.tsx": "the help's drawing of a mission's workers",
     # The install kit.
     "hide-kit/src/agent_kit.rs": "installs and removes each agent's hook, plugin, skill and trust",
     "hide-kit/src/agents.rs": "the kit's row of each agent: which hook piece and skill folder it installs",
@@ -91,6 +97,19 @@ OWNERS = {
     "hide-kit/src/targets.rs": "each account's hook piece, Claude Code's and Codex's being kit components",
 }
 
+# A variant that names one agent because the thing it names is that agent's
+# alone, as a wire or a store carries it, with why. Any file may name these.
+OWN_VARIANTS = {
+    "Call::AntigravityFork": "agy's fork, which its node makes from agy's own index; a call of the node link",
+    "Call::AntigravityForkMark": "agy's fork, which its node makes from agy's own index; a call of the node link",
+    "Event::CodexDaemonDisable": "Codex's shared server, which no other agent has; the wire names it",
+    "PaneConnectionReason::CodexSharedServer": "Codex's shared server, which no other agent has; the wire names it",
+    "PaneReopenFailure::CodexUnread": "Codex's shared server, which no other agent has; the wire names it",
+    "PartCause::CodexUntrusted": "Codex runs a hook only once the operator trusts it; the wire names it",
+    "Self::AntigravityFork": "agy's fork, which its node makes from agy's own index; a call of the node link",
+    "Self::AntigravityForkMark": "agy's fork, which its node makes from agy's own index; a call of the node link",
+}
+
 # Sample data: what a test, a demo, a practice world or a drawing shows.
 SAMPLES = (
     "hide-core/src/schema/snapshot/written_parts/",
@@ -99,9 +118,6 @@ SAMPLES = (
     "web/src/gallery/",
     "web/src/i18n/resources/practice/",
     "web/src/components/whats-new-scenes/",
-    "web/src/components/first-run-ways.tsx",
-    "web/src/components/kind-help-dialog.tsx",
-    "web/src/MissionStartGuide.tsx",
     "web/src/mobile/demoData.ts",
 )
 
@@ -159,6 +175,26 @@ def pascal(name: str) -> str:
     return "".join(part[:1].upper() + part[1:] for part in re.split(r"[-_.]", name))
 
 
+def lists_of_agents(text: str, names: set):
+    """Where `text`, with its literals and comments blanked, declares an enum
+    that lists agents: one variant that is an agent's name, or two that start
+    with different ones. `Cursor` alone is a word."""
+    agents = {pascal(name) for name in names}
+    for match in re.finditer(r"\benum\s+\w+[^{;]*\{", text):
+        depth, position, body = 1, match.end(), []
+        while position < len(text) and depth:
+            char = text[position]
+            depth += (char in "{([") - (char in "})]")
+            if depth == 1 and char not in "})]":
+                body.append(char)
+            position += 1
+        variants = re.findall(r"(?:^|,)\s*(?:#\s*)*(\w+)", "".join(body))
+        starts = {agent for variant in variants for agent in agents
+                  if re.fullmatch(rf"{agent}(?:[A-Z]\w*)?", variant)}
+        if (starts.intersection(variants) - {"Cursor"}) or len(starts) > 1:
+            yield match.start()
+
+
 def rules(names: set) -> tuple:
     either = "|".join(sorted(map(re.escape, names), key=len, reverse=True))
     variant = "|".join(sorted({pascal(name) for name in names}, key=len, reverse=True))
@@ -166,6 +202,8 @@ def rules(names: set) -> tuple:
         ("an agent's name", re.compile(rf'(?<![\w#])b?"(?:{either})"|\br#*"(?:{either})"#*')),
         ("one agent's variant", re.compile(
             rf"\b(?!(?:{'|'.join(NOT_AGENTS)})::)\w+::(?:{variant})\b")),
+        ("a variant that starts with an agent's name", re.compile(
+            rf"(?<![\w])(?:Self|[A-Z]\w*)::(?!Cursor)(?:{variant})[A-Z]\w*\b")),
         ("an agent list taken in whole", re.compile(
             rf"\b{LISTS}::(?:\*|\{{[^}}]*\b(?:{variant})\b)")),
     )
@@ -223,27 +261,34 @@ def scan(root: pathlib.Path) -> tuple:
         # Most files name no agent even in a comment, so only the rest are
         # read for what is code.
         raw = path.read_text(encoding="utf-8", errors="replace")
-        if not any(pattern.search(raw) for _, pattern in by_kind[kind]):
+        if not any(pattern.search(raw) for _, pattern in by_kind[kind]) and not (
+                kind == "rust" and re.search(r"\benum\b", raw)):
             continue
         text = rust_text(raw) if kind == "rust" else web_text(raw)
         lines = text.split("\n")
-        for what, pattern in by_kind[kind]:
-            for match in pattern.finditer(text):
-                number = text.count("\n", 0, match.start()) + 1
-                line = lines[number - 1].strip()
-                if relative in OWNERS:
-                    used.add(relative)
-                elif line in KNOWN_LINES.get(relative, ()):
-                    used.add((relative, line))
-                else:
-                    leaks.append(f"{relative}:{number}: {what}: {line}")
+        found = [(what, match.start(), match.group(0)) for what, pattern in by_kind[kind]
+                 for match in pattern.finditer(text)]
+        if kind == "rust":
+            found += [("a list of agents declared", start, "")
+                      for start in lists_of_agents(rust_scan.strip(text), names)]
+        for what, start, word in found:
+            number = text.count("\n", 0, start) + 1
+            line = lines[number - 1].strip()
+            if word in OWN_VARIANTS:
+                used.add(word)
+            elif relative in OWNERS:
+                used.add(relative)
+            elif line in KNOWN_LINES.get(relative, ()):
+                used.add((relative, line))
+            else:
+                leaks.append(f"{relative}:{number}: {what}: {line}")
     return sorted(set(leaks), key=lambda leak: (leak.split(":")[0], int(leak.split(":")[1]))), used
 
 
 def main() -> int:
     root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent.parent).resolve()
     leaks, used = scan(root)
-    declared = set(OWNERS) | {(file, line) for file, known in KNOWN_LINES.items() for line in known}
+    declared = set(OWNERS) | set(OWN_VARIANTS) | {(file, line) for file, known in KNOWN_LINES.items() for line in known}
     stale = [] if len(sys.argv) > 1 else sorted(map(str, declared - used))
     if leaks:
         print("An agent named outside its definition file and its own code:", file=sys.stderr)

@@ -1,6 +1,5 @@
 //! agy's own way of making a fork: it has no option that opens a conversation
-//! as a new one, only a command typed into the one resumed
-//! (`Launch::forks_by_command`).
+//! as a new one, only a command typed into the one resumed.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,6 +23,13 @@ const ERASE_LIMIT: usize = 64;
 /// may have spent the fork's opening wait on a slow start, the case the
 /// stray answer comes with.
 const CLEAR_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether `kind` is the agent whose fork is made here: its `[launch] fork`
+/// only resumes the conversation.
+pub(super) fn forks(kind: &str) -> bool {
+    hide_agent_adapter::builtin_adapter(kind)
+        .is_some_and(|row| row.key == hide_agent_adapter::AgentId::Antigravity)
+}
 
 /// Whether an agent's status reads it at rest, ready for what is typed:
 /// `idle`, or `done`, a rest after work, as the engine's start wait reads both.

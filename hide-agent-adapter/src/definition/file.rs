@@ -48,7 +48,7 @@ struct File {
     pub hooks: Option<Hooks>,
     /// The reasoning efforts the agent takes, in its own order: the one list
     /// its start (`[launch] effort`) and a running session (`[switch]
-    /// effort`) offer. The built-in files' alone, like the four below.
+    /// effort`) offer. The built-in files' alone, like the five below.
     #[serde(default)]
     pub efforts: Option<Vec<String>>,
     /// For an agent that titles no session itself: the command whose name for
@@ -64,6 +64,9 @@ struct File {
     /// ([`LaunchFile`]).
     #[serde(default)]
     pub launch: Option<LaunchFile>,
+    /// The agent's own search over its conversation ([`FindFile`]).
+    #[serde(default)]
+    pub find: Option<FindFile>,
     /// What typed text needs around it ([`Input`]).
     #[serde(default)]
     pub input: Option<Input>,
@@ -168,8 +171,8 @@ pub struct LaunchFile {
     /// word after it, so a prompt that starts with `-` is never an option.
     pub prompt: Vec<String>,
     /// The words that open a conversation as a new one; the words of the
-    /// file's resume for a CLI that has none and forks by a command typed into
-    /// the conversation it resumed.
+    /// file's resume for a CLI that has none, whose fork code of its own makes
+    /// in the conversation resumed.
     pub fork: Vec<String>,
     /// The key that makes the idle agent quit on its own, as the operator
     /// quits it, or `false` for an agent that is put to sleep by closing its
@@ -268,6 +271,46 @@ impl Systems {
             Self::Windows => windows,
         }
     }
+}
+
+/// The agent's own search over its conversation (`[find]`), for one that keeps
+/// its conversation inside itself, where the engine holds no history to search
+/// (`hide-core/src/agent_find.rs`). The keys are the engine's names, and every
+/// one is a mode switch in the agent: none submits, interrupts or edits what
+/// the operator typed.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FindFile {
+    /// The keys that open the search from the agent's prompt.
+    pub open: Vec<String>,
+    /// Set when the opening keys toggle a view the operator may still be in,
+    /// so a second press would close it again.
+    #[serde(default)]
+    pub already_open: Option<AlreadyOpenFile>,
+}
+
+/// The agent's search view as its screen shows it: the agent reports its mode
+/// nowhere else, so its own footer is the only witness.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AlreadyOpenFile {
+    /// Text only that view draws on screen.
+    pub footer: String,
+    /// The keys that start a new search from inside that view.
+    pub keys: Vec<String>,
+}
+
+fn check_find(name: &str, find: &FindFile) -> Result<(), String> {
+    let view = find.already_open.as_ref();
+    let keys = |keys: &[String]| !keys.is_empty() && keys.iter().all(|key| !key.trim().is_empty());
+    if !keys(&find.open)
+        || view.is_some_and(|view| view.footer.trim().is_empty() || !keys(&view.keys))
+    {
+        return Err(format!(
+            "{name}: find names the keys that open the search, and for a view already open its footer and keys"
+        ));
+    }
+    Ok(())
 }
 
 /// What the text Hide types for an agent needs around it (`[input]`), before
@@ -1035,6 +1078,7 @@ pub struct Fields {
     pub title_command: Option<String>,
     pub price_provider: Option<String>,
     pub launch: Option<LaunchFile>,
+    pub find: Option<FindFile>,
     pub input: Input,
     pub start_args: Option<Vec<String>>,
     pub start_ready: Option<String>,
@@ -1054,10 +1098,50 @@ pub struct Fields {
     pub logo: Option<String>,
 }
 
+/// What only a built-in agent's file may say: each was measured or checked on
+/// the agent's own screens before it shipped.
+const BUILTIN_ONLY: [&str; 12] = [
+    "answer",
+    "desk",
+    "switch",
+    "interrupt",
+    "session",
+    "sign_in",
+    "efforts",
+    "title_command",
+    "price_provider",
+    "launch",
+    "input",
+    "find",
+];
+
+/// Refuses an operator's file that says one of [`BUILTIN_ONLY`], whole or
+/// not, before its fields are read, so a table with a field left out is told
+/// that it may not stand there and not that it lacks one. A file of another
+/// schema or that is no TOML is left to the reading that says so.
+fn refuse_builtin_only(name: &str, text: &str) -> Result<(), String> {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Ok(());
+    };
+    if table.get("schema").and_then(toml::Value::as_integer) != Some(i64::from(SCHEMA)) {
+        return Ok(());
+    }
+    match BUILTIN_ONLY
+        .iter()
+        .find(|field| table.contains_key(**field))
+    {
+        Some(field) => Err(format!("{name}: {field} is for the built-in agents' files")),
+        None => Ok(()),
+    }
+}
+
 /// Parse one file and check every field it carries: the one reading of a
 /// definition, for built-in files and the operator's alike. A refusal is one
 /// line that starts with the file's `name`.
 pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
+    if origin == Origin::User {
+        refuse_builtin_only(name, text)?;
+    }
     let mut file: File = toml::from_str(text).map_err(|error| {
         let error = error.to_string();
         let line = error.lines().next().unwrap_or_default().to_owned();
@@ -1078,33 +1162,11 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     if origin == Origin::Builtin && file.based_on.is_some() {
         return Err(format!("{name}: based_on is for the operator's files"));
     }
-    // Each table is checked on the agent's own screens before it ships.
-    if origin == Origin::User && file.answer.is_some() {
-        return Err(format!("{name}: answer is for the built-in agents' files"));
-    }
     if let Some(answer) = &file.answer {
         check_answer(name, answer)?;
     }
-    if origin == Origin::User && file.desk.is_some() {
-        return Err(format!("{name}: desk is for the built-in agents' files"));
-    }
     if let Some(desk) = &file.desk {
         check_desk(name, desk)?;
-    }
-    if origin == Origin::User && file.switch.is_some() {
-        return Err(format!("{name}: switch is for the built-in agents' files"));
-    }
-    if origin == Origin::User {
-        let builtin_only = [
-            ("efforts", file.efforts.is_some()),
-            ("title_command", file.title_command.is_some()),
-            ("price_provider", file.price_provider.is_some()),
-            ("launch", file.launch.is_some()),
-            ("input", file.input.is_some()),
-        ];
-        if let Some((field, _)) = builtin_only.iter().find(|(_, set)| *set) {
-            return Err(format!("{name}: {field} is for the built-in agents' files"));
-        }
     }
     if let Some(efforts) = &file.efforts {
         let taken = file
@@ -1127,6 +1189,9 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     if let Some(launch) = &file.launch {
         check_launch(name, launch, &efforts)?;
     }
+    if let Some(find) = &file.find {
+        check_find(name, find)?;
+    }
     if let Some(command) = &file.title_command {
         check_command(name, "title_command", command)?;
     }
@@ -1137,19 +1202,8 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
             "{name}: price_provider {provider:?} is not a provider's id"
         ));
     }
-    if origin == Origin::User && file.interrupt.is_some() {
-        return Err(format!(
-            "{name}: interrupt is for the built-in agents' files"
-        ));
-    }
     if let Some(interrupt) = &file.interrupt {
         check_interrupt(name, interrupt)?;
-    }
-    if origin == Origin::User && file.session.is_some() {
-        return Err(format!("{name}: session is for the built-in agents' files"));
-    }
-    if origin == Origin::User && file.sign_in.is_some() {
-        return Err(format!("{name}: sign_in is for the built-in agents' files"));
     }
     if let Some(sign_in) = &file.sign_in {
         check_sign_in(name, sign_in)?;
@@ -1228,6 +1282,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         title_command: file.title_command,
         price_provider: file.price_provider,
         launch: file.launch,
+        find: file.find,
         input: file.input.unwrap_or_default(),
         start_args: start.args,
         start_ready: start.ready,
@@ -2200,8 +2255,16 @@ mod tests {
         }
         assert!(builtin(&SESSION.replace("\"id\"", "\"file\"")).is_err());
         assert!(builtin("[input]\narrow_after = \"linux\"\n").is_err());
+        assert!(builtin("[find]\nopen = [\"f3\"]\n").is_ok());
+        assert!(builtin("[find]\nopen = []\n").is_err());
+        assert!(builtin("[find]\nopen = [\"/\"]\nalready_open = { keys = [\"/\"] }\n").is_err());
         for table in [
             LAUNCH,
+            // Not whole, and still told where it may not stand.
+            "[launch]\nmodel = []\n",
+            "[session]\nwake_devices = true\n",
+            "[sign_in]\nrun = \"x\"\n",
+            "[find]\nopen = [\"f3\"]\n",
             "[input]\nfocus_report = true\n",
             "efforts = [\"low\"]\n",
             "title_command = \"/name\"\n",

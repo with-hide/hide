@@ -51,7 +51,7 @@ fn all_core_gates_accept_the_same_aliases_without_enabling_other_agents() {
             );
             assert_eq!(
                 crate::agent_find::agent_find(&spelling).is_some(),
-                row.find.is_some(),
+                row.definition.find.is_some(),
                 "{}: find",
                 row.id
             );

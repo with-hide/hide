@@ -516,6 +516,15 @@ fn launch(id: AgentId) -> hide_agent_adapter::Launch {
     id.adapter().start.unwrap()
 }
 
+/// The wire and store name `SessionFormat::name` gives, which statistics and
+/// the Memory hook read, is the one it serializes as.
+#[test]
+fn every_session_format_is_named_as_it_serializes() {
+    for format in hide_agent_adapter::SessionFormat::supported() {
+        assert_eq!(serde_json::json!(format), format.name());
+    }
+}
+
 #[test]
 fn every_start_dialect_takes_only_the_model_and_effort_it_declares_and_refuses_unsafe_values() {
     for row in ADAPTERS.iter().filter(|row| row.start.is_some()) {

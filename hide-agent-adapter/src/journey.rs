@@ -331,14 +331,6 @@ fn release_checked_scenes(row: &super::AgentAdapter) -> u32 {
         .count() as u32
 }
 
-/// Whether a profile can run the agent in an account of its own: its
-/// definition moves the account by a folder or a name.
-fn moves_account(row: &super::AgentAdapter) -> bool {
-    use crate::definition::By;
-    row.account_rule()
-        .is_some_and(|rule| matches!(rule.by, By::Folder | By::Name))
-}
-
 pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
     super::ADAPTERS.iter().map(|row| {
         let start = row.start.is_some();
@@ -369,7 +361,7 @@ pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
             fork: start,
             title: start && row.titles.is_some(),
             usage: start && matches!(row.usage.tokens, super::usage::Support::Supported(_)),
-            profile: start && moves_account(row),
+            profile: start && row.keeps_profile_accounts(),
         };
         // The turns a run starts: the first prompt in the trusted and the
         // never-trusted start, the launch brief's start, the question about the Memory card the start
@@ -447,7 +439,7 @@ pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
             input: row.input.iter().map(|rung| rung.name()).collect(),
             account_vars: row
                 .account_rule()
-                .filter(|_| moves_account(row))
+                .filter(|_| row.keeps_profile_accounts())
                 .map_or_else(Vec::new, |rule| {
                     rule.vars.iter().map(|var| var.name.as_str()).collect()
                 }),

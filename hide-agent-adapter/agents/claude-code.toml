@@ -32,6 +32,12 @@ price_provider = "anthropic"
 [start]
 ready = "live_prompt_box"
 
+# Its own search over its conversation. Ctrl+O toggles the transcript, where `/`
+# searches, `n` and `N` step and the footer counts (2.1, fullscreen renderer).
+[find]
+open = ["ctrl+o", "/"]
+already_open = { footer = "Showing detailed transcript", keys = ["/"] }
+
 # How Hide starts, forks, quits and first types to this agent
 # (docs/adr/0018-agent-definition-files.md).
 [launch]

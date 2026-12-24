@@ -327,7 +327,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             InputRung::Typed,
         ],
         start: Some(defs::CLAUDE_CODE.launch()),
-        find: Some(FindDialect::ClaudeTranscript),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: Support::Supported(LimitSource::ClaudeUsage),
@@ -422,7 +421,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             InputRung::Typed,
         ],
         start: Some(defs::CODEX.launch()),
-        find: Some(FindDialect::CodexTranscript),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: Support::Supported(LimitSource::CodexUsage),
@@ -536,7 +534,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             InputRung::Typed,
         ],
         start: Some(defs::GROK.launch()),
-        find: None,
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: absent(
@@ -639,7 +636,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // is none, `--` or not (measured 2026-11-02), so its brief is typed.
         input: TYPED_ONLY,
         start: Some(defs::PI.launch()),
-        find: None,
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: absent(
@@ -755,7 +751,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             InputRung::Typed,
         ],
         start: Some(defs::OMP.launch()),
-        find: None,
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: absent(
@@ -892,7 +887,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // a hidden start flag and a port read from its log: not declared.
         input: TYPED_ONLY,
         start: Some(defs::ANTIGRAVITY.launch()),
-        find: None,
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: Support::Supported(LimitSource::AntigravityUsage),
@@ -976,7 +970,6 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
     composer: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
     input: TYPED_ONLY,
     start: None,
-    find: None,
     usage: UsageDeclaration {
         limits: LimitDeclaration {
             five_hour: absent(
