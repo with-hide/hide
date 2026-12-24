@@ -18,25 +18,6 @@ pub(crate) fn forkable(agent_kind: &str) -> Option<&'static AgentAdapter> {
     hide_agent_adapter::builtin_adapter(agent_kind).filter(|row| row.start.is_some())
 }
 
-// Until #4487 is in main: agent_start.rs, which it holds, still names these.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ForkableAgent {
-    Claude,
-    Codex,
-    Grok,
-    Pi,
-    Omp,
-    Antigravity,
-}
-
-#[cfg(test)]
-impl ForkableAgent {
-    pub(crate) fn kind(self) -> &'static str {
-        ["claude", "codex", "grok", "pi", "omp", "agy"][self as usize]
-    }
-}
-
 /// Where the operator put the fork when they chose it (PRD
 /// fork-operator-root D-02): `Fork agent` opens it in a new tab right of the
 /// source's tab, `Fork agent to the side` splits right inside the source's

@@ -163,7 +163,7 @@ impl Runtime {
             && catalog_items.iter().any(|item| {
                 item.adapter
                     .start
-                    .is_some_and(|dialect| !dialect.options().model.is_empty())
+                    .is_some_and(|start| !start.model.is_empty())
                     && self.item_unread(item, machine)
             });
         let mut items: Vec<Value> = catalog_items
@@ -321,15 +321,14 @@ impl Runtime {
     /// The catalog's row of one item on `machine`.
     fn catalog_row(&self, item: &Item<'_>, machine: &str, on_core: bool, timed_out: bool) -> Value {
         let adapter = item.adapter;
-        let options = adapter
+        let start = adapter
             .start
-            .map(|dialect| dialect.options())
             .expect("a catalog item is an agent Hide starts");
         let reported = self.catalog_kit_agent(machine, adapter.id);
         let installed =
             reported.map(|agent| agent.availability == hide_kit::Availability::Available);
         let provider = self.provider_on(machine, adapter.id);
-        let takes_model = !options.model.is_empty();
+        let takes_model = !start.model.is_empty();
         let models = if !takes_model {
             Models::none()
         } else if self.item_unread(item, machine) {
@@ -387,7 +386,7 @@ impl Runtime {
             "models_unavailable_reason": models.reason,
             "models_from_default": models.from_default,
             "cli_default_model": models.default,
-            "efforts": options.efforts,
+            "efforts": start.efforts,
             "signed_in": signed_in,
             "weekly_used_percent": weekly.map(|(used, _)| used),
             "weekly_resets_at_ms": weekly.and_then(|(_, resets)| resets),

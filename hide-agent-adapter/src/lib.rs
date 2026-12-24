@@ -360,11 +360,6 @@ pub struct Quit {
 }
 
 impl Launch {
-    // Until #4487 is in main: the files it holds still ask by this name.
-    pub const fn options(self) -> Self {
-        self
-    }
-
     /// How the first interactive prompt is given at the start, `{}` replaced
     /// by the prompt, which the native CLI holds through its own start
     /// screens.

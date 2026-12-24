@@ -203,8 +203,7 @@ impl Catalog {
                 "models": models,
                 // The efforts a start of it takes, none for an agent that
                 // takes no effort at its start.
-                "efforts": adapter.and_then(|adapter| adapter.start)
-                    .map_or(&[][..], |dialect| dialect.options().efforts),
+                "efforts": adapter.map_or(&[][..], |adapter| adapter.efforts()),
             }));
         }
         catalog
