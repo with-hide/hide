@@ -688,6 +688,61 @@ fn words_that_may_not_have_arrived_are_not_taken_by_another_turn() {
     assert!(matches!(team.halt().stage, HaltStage::Planning { .. }));
 }
 
+/// A question the Conductor left open before the stop still leads its row,
+/// and holds nobody once the turn that took the words asked nothing; one
+/// that turn asked does.
+#[test]
+fn only_a_question_of_the_turn_that_took_the_words_holds_the_rest() {
+    use crate::model::{AskSubject, OpenAskSnapshot, OpenAsksSnapshot};
+    for (asked_since, holds) in [(false, false), (true, true)] {
+        let mut team = Team::new(["idle"; 4]);
+        team.stop();
+        team.go_on("Only the token table");
+        next_millisecond(); // the typing comes later than the last turn
+        team.words_typed();
+        next_millisecond(); // the turn begins later than the typing
+        team.becomes(CONDUCTOR, "working");
+        team.tick(0);
+        let HaltStage::Planning { since_unix_ms } = team.halt().stage else {
+            panic!("the turn took the words");
+        };
+        team.becomes(CONDUCTOR, "done");
+        team.row(CONDUCTOR, |row| {
+            let at_unix_ms = if asked_since {
+                since_unix_ms + 1
+            } else {
+                since_unix_ms - 1
+            };
+            row.demand = "question".into();
+            row.ask_subject = Some(AskSubject::OpenAsk {
+                id: "ask-1".into(),
+                line: "Which key?".into(),
+                quote: None,
+            });
+            row.open_asks = Some(OpenAsksSnapshot {
+                session: serde_json::from_value(json!({
+                    "device_id": crate::node::TEST_NODE, "agent": "claude", "session_id": "s"
+                }))
+                .unwrap(),
+                items: vec![OpenAskSnapshot {
+                    id: "ask-1".into(),
+                    text: "Which key?".into(),
+                    at_unix_ms,
+                    quote: None,
+                }],
+            });
+        });
+        team.tick(0);
+        assert_eq!(
+            team.view().map(|view| view.stage),
+            holds.then_some(HaltStageView::Planning {
+                waits_on: HaltPlan::Question
+            }),
+            "asked since: {asked_since}"
+        );
+    }
+}
+
 /// Typed words no turn took in time are not confirmed either, and the
 /// operator's second send types them once more.
 #[test]

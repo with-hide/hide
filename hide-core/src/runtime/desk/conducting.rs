@@ -109,10 +109,12 @@ impl Runtime {
 
     /// What the plan of a mission going on waits on while thread `number`,
     /// which took the operator's words in a turn that ended done, changes it:
-    /// none once it rests with nothing asked.
+    /// none once it rests with nothing asked since `since`; a question it
+    /// left open before is not that turn's.
     pub(in crate::runtime) fn desk_halt_plan(
         &self,
         number: u64,
+        since: u64,
     ) -> Option<super::super::mission_halt::HaltPlan> {
         use super::super::mission_halt::HaltPlan;
         use crate::desk::thread_store::ThreadStopped;
@@ -120,7 +122,7 @@ impl Runtime {
         if self.desk_turn_runs(number) {
             return Some(HaltPlan::Conductor);
         }
-        if line.open_ask().is_some() || line.open_verdict().is_some() {
+        if line.open_asks().any(|ask| ask.at_ms >= since) || line.open_verdict().is_some() {
             return Some(HaltPlan::Question);
         }
         if let Some(stopped) = line.stopped {

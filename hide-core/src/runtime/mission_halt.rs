@@ -801,7 +801,7 @@ impl Runtime {
             return Some(HaltPlan::Question);
         }
         if let Some(thread) = self.conductor_thread(actor) {
-            return self.desk_halt_plan(thread);
+            return self.desk_halt_plan(thread, since);
         }
         if !self.device_answers(&actor.device_id) {
             return Some(HaltPlan::Conductor);
@@ -809,8 +809,16 @@ impl Runtime {
         let Some(row) = self.agent_row(&actor.pane_id) else {
             return Some(HaltPlan::Conductor);
         };
-        let asks = matches!(row.demand.as_str(), "question" | "approval")
-            || row.blocked
+        // A question an earlier turn left open is not one the turn that took
+        // the words asks, though it still leads the row.
+        let asks = row.blocked
+            || match &row.ask_subject {
+                Some(crate::model::AskSubject::OpenAsk { .. }) => row
+                    .open_asks
+                    .as_ref()
+                    .is_none_or(|open| open.items.iter().any(|ask| ask.at_unix_ms >= since)),
+                _ => matches!(row.demand.as_str(), "question" | "approval"),
+            }
             || row.human_turn.is_some()
             || row.declared_human_turn.is_some();
         match row.turn.phase {
@@ -1155,7 +1163,7 @@ impl Runtime {
                 HaltStageView::Planning {
                     waits_on: self
                         .conductor_thread(&mission.conductor.actor)
-                        .and_then(|number| self.desk_halt_plan(number))
+                        .and_then(|number| self.desk_halt_plan(number, words.at_unix_ms))
                         .unwrap_or(HaltPlan::Interrupted),
                 }
             }
