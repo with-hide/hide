@@ -47,11 +47,12 @@ export function KeyChooser({ chosen, onChoose }: { chosen: string | null; onChoo
         <div className={cn("flex flex-col", GAP)} role="group" aria-label={t("mobile.keys.now")} data-phone-keys-now={keys.length}>
           {inRows(keys).map((row) => <div key={row[0]} className={ROWS}><KeyRow>{row.map((key) => <Button key={key} variant={key === picked ? "tint" : "secondary"} aria-label={keyName(key, t)} aria-pressed={key === picked} className={CELL} data-phone-chosen-key={key} onClick={() => onChoose(key)}><KeyFace name={key} /></Button>)}</KeyRow></div>)}
         </div>
-        <div className="grid grid-cols-3 gap-[calc(var(--spacing-xs)+var(--spacing-xxs))] pt-sm">
-          <Button variant="outline" className="h-(--size-touch-target) bg-transparent text-body font-normal" disabled={!picked || keys[0] === picked} data-phone-key-move="forward" onClick={() => move(-1)}>{t("mobile.keys.forward")}</Button>
-          <Button variant="outline" className="h-(--size-touch-target) bg-transparent text-body font-normal" disabled={!picked || keys.at(-1) === picked} data-phone-key-move="back" onClick={() => move(1)}>{t("mobile.keys.back")}</Button>
+        {/* Three alike, the last on a line of its own once their words no longer fit side by side. */}
+        <div className={cn(ROWS, "pt-sm")}>
+          <Button variant="outline" className="h-(--size-touch-target) min-w-max grow basis-[30%] bg-transparent px-xs text-body font-normal" disabled={!picked || keys[0] === picked} data-phone-key-move="forward" onClick={() => move(-1)}>{t("mobile.keys.forward")}</Button>
+          <Button variant="outline" className="h-(--size-touch-target) min-w-max grow basis-[30%] bg-transparent px-xs text-body font-normal" disabled={!picked || keys.at(-1) === picked} data-phone-key-move="back" onClick={() => move(1)}>{t("mobile.keys.back")}</Button>
           {/* The last key stays: holding one is the way back here. */}
-          <Button variant="outline" className="h-(--size-touch-target) bg-transparent text-body font-normal" disabled={!picked || keys.length === 1} data-phone-key-remove="true" onClick={remove}>{t("mobile.keys.remove")}</Button>
+          <Button variant="outline" className="h-(--size-touch-target) min-w-max grow basis-[30%] bg-transparent px-xs text-body font-normal" disabled={!picked || keys.length === 1} data-phone-key-remove="true" onClick={remove}>{t("mobile.keys.remove")}</Button>
         </div>
         <p className={HEAD}>{t("mobile.keys.more")}</p>
         <div className={cn("flex flex-col", GAP)} role="group" aria-label={t("mobile.keys.more")}>
@@ -61,7 +62,8 @@ export function KeyChooser({ chosen, onChoose }: { chosen: string | null; onChoo
         <form className={ROWS} onSubmit={(event) => { event.preventDefault(); if (made && !keys.includes(made) && !full) { add(made); setTyped(""); } }}>
           <KeyRow>
           {MODIFIERS.map((one) => <Button key={one} type="button" variant={held.includes(one) ? "tint" : "secondary"} aria-label={keyName(one, t)} aria-pressed={held.includes(one)} className={CELL} data-phone-make-held={one} onClick={() => setHeld(held.includes(one) ? held.filter((kept) => kept !== one) : [...held, one])}><KeyFace name={one} /></Button>)}
-          <Input size={1} value={typed} aria-label={t("mobile.keys.character")} autoCapitalize="none" autoComplete="off" autoCorrect="off" className="h-(--size-mobile-key) px-none text-center text-title" data-phone-make-key="true" onChange={(event) => { const key = typedKey(typed, event.target.value); setTyped(key?.length === 1 ? key.toUpperCase() : ""); }} />
+          {/* It asks its row for a finger's width, never for the widest letter of the font, which some systems give a field of one character. */}
+          <Input size={1} value={typed} aria-label={t("mobile.keys.character")} autoCapitalize="none" autoComplete="off" autoCorrect="off" className="h-(--size-mobile-key) w-(--size-touch-target) min-w-full px-none text-center text-title" data-phone-make-key="true" onChange={(event) => { const key = typedKey(typed, event.target.value); setTyped(key?.length === 1 ? key.toUpperCase() : ""); }} />
           <Button type="submit" className="col-span-2 h-(--size-mobile-key) px-xs text-body" disabled={!made || full || keys.includes(made)} data-phone-make-add="true">{made ? t("mobile.keys.add", { key: keyLabel(made) }) : t("mobile.keys.addNone")}</Button>
           </KeyRow>
         </form>

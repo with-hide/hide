@@ -354,6 +354,7 @@ impl Side {
                             .collect(),
                         ..Default::default()
                     },
+                    idle: false,
                 },
             ));
         });

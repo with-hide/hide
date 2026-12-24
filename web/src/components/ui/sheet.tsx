@@ -137,10 +137,10 @@ function BottomSheet({ dim, className, children }: { dim: RefObject<HTMLElement 
   );
 }
 
-/** A sheet's head. In a sheet from the bottom it is one row, the title and an action of the sheet's own at the right, that stays while the rest scrolls. */
+/** A sheet's head. In a sheet from the bottom it is one row, the title and an action of the sheet's own at the right, with a description under them, and stays while the rest scrolls. */
 function SheetHeader({ className, ...props }: ComponentProps<"div">) {
   const bottom = useContext(FromBottom);
-  return <div data-slot="sheet-header" className={cn("flex flex-col gap-xs p-md", className, bottom && "sticky top-0 z-10 -mx-xl shrink-0 flex-row items-center justify-between gap-md bg-dialog px-xl pt-none pb-md")} {...props} />;
+  return <div data-slot="sheet-header" className={cn("flex flex-col gap-xs p-md", className, bottom && "sticky top-0 z-10 -mx-xl shrink-0 flex-row flex-wrap items-center justify-between gap-x-md bg-dialog px-xl pt-none pb-md")} {...props} />;
 }
 
 function SheetFooter({ className, ...props }: ComponentProps<"div">) {
@@ -149,11 +149,13 @@ function SheetFooter({ className, ...props }: ComponentProps<"div">) {
 
 function SheetTitle({ className, ...props }: ComponentProps<typeof SheetPrimitive.Title>) {
   const bottom = useContext(FromBottom);
-  return <SheetPrimitive.Title data-slot="sheet-title" className={cn("text-title font-semibold text-foreground", className, bottom && "px-none pt-none text-headline font-semibold text-foreground")} {...props} />;
+  return <SheetPrimitive.Title data-slot="sheet-title" className={cn("text-title font-semibold text-foreground", className, bottom && "min-w-0 px-none pt-none text-headline font-semibold text-foreground [[data-slot=sheet-header]>&]:flex-1")} {...props} />;
 }
 
 function SheetDescription({ className, ...props }: ComponentProps<typeof SheetPrimitive.Description>) {
-  return <SheetPrimitive.Description data-slot="sheet-description" className={cn("text-body text-subtle-foreground", className)} {...props} />;
+  const bottom = useContext(FromBottom);
+  // In a bottom sheet's head it is a line of its own, under the title and the action.
+  return <SheetPrimitive.Description data-slot="sheet-description" className={cn("text-body text-subtle-foreground", className, bottom && "[[data-slot=sheet-header]>&]:order-last [[data-slot=sheet-header]>&]:basis-full")} {...props} />;
 }
 
 export { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger };

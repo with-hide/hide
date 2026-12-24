@@ -8,19 +8,21 @@
 import { chapter } from "../chapter";
 import { CONNECT_WORLD, HOST, paired, type ConnectModel } from "../worlds/connect";
 
+/** The window the machine is added in; the card stands beside it. */
+const DIALOG = "[data-add-device-dialog]";
+
 export default chapter<ConnectModel>({
   id: "connect",
   number: 7,
   version: 3,
   since: "1.2.12",
   world: CONNECT_WORLD,
-  quest: true,
   preview: "switch",
   steps: [
-    { id: "add", quest: true, target: "[data-rail-add]", side: "right", scene: 1500, gesture: { click: true }, shown: '[data-add-choice="ssh"]' },
-    { id: "ssh", target: '[data-add-choice="ssh"]', side: "left", gesture: { click: true }, shown: `[data-ssh-host="${HOST}"]` },
+    { id: "add", quest: true, target: "[data-rail-add]", scene: 1500, gesture: { click: true }, shown: '[data-add-choice="ssh"]' },
+    { id: "ssh", target: '[data-add-choice="ssh"]', about: DIALOG, gesture: { click: true }, shown: `[data-ssh-host="${HOST}"]` },
     // Hide reads the Host once, then says it runs Hide and offers 서버로 연결.
-    { id: "host", quest: true, target: `[data-ssh-host="${HOST}"]`, side: "left", gesture: { click: true }, shown: '[data-add-device="connect"]' },
-    { id: "connect", quest: true, target: '[data-add-device="connect"]', side: "left", gesture: { click: true }, done: paired },
+    { id: "host", quest: true, target: `[data-ssh-host="${HOST}"]`, about: DIALOG, gesture: { click: true }, shown: '[data-add-device="connect"]' },
+    { id: "connect", quest: true, target: '[data-add-device="connect"]', about: DIALOG, gesture: { click: true }, done: paired },
   ],
 });

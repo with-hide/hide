@@ -24,8 +24,10 @@ Only an app that has this behavior follows the line: 1.2.8 and earlier show an o
 
 Settings > About shows the update row under the hide version: up to date with when it last looked and **Check now**, looking, downloading with its progress, ready with **Restart now**, or that it could not look or download with **Check again**; the reason is in the app's log.
 **Check for updates…** in the app menu on macOS, or the Help menu on Windows and Linux, opens that row and looks at once.
-A download whose SHA-512 digest does not match the release's update file is discarded and nothing is installed; on macOS the update must also carry the same Developer ID signature as the app.
-Windows and Linux releases are unsigned, so there the digest in the release's update file is the only check of where an update came from.
+On macOS, Windows and Linux alike the release's update file must be signed with one of two keys the app was built with, one in use and one spare, and must name the version the release is tagged with; that file names the installer's SHA-512 digest, so the signature covers what is installed.
+A release with no signature is passed over, and an update whose signature is not by one of those keys reads as a look that failed: nothing is downloaded, an update that was ready stays ready, and the app keeps its version.
+A download whose digest does not match the signed update file is discarded and nothing is installed; on macOS the update must also carry the same Developer ID signature as the app.
+An app from before the signatures reads the same files as ever and checks only the digest, so the protection starts with the update after the first version that has it.
 
 The **Get preview versions (rc)** switch in About, off at first, also takes release candidates (`v<version>-rc.<n>`) from the next check on.
 Turning it off never installs a lower version: an app on a release candidate waits for the next stable release above it.
