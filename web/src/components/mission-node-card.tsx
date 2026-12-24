@@ -120,7 +120,7 @@ function SmallCardRows({ facts: { look, word, yours, failed, mergeDue, doing, wa
   const done = look === "done" && !state;
   return (
     <>
-      {state ? <span className={cn("min-w-0 truncate text-micro font-semibold", state.tone)} data-node-state="true">{state.text}</span> : null}
+      {state ? <span className={cn("min-w-0 line-clamp-2 text-micro font-semibold break-keep", state.tone)} data-node-state="true">{state.text}</span> : null}
       {agent || branch?.pr || done ? (
         <span className="mt-auto flex min-w-0 items-center gap-xs text-micro text-muted-foreground" data-node-foot="true">
           {agent ? <span className="flex shrink-0" aria-hidden="true" data-node-worker-mark="true"><AgentMark kind={agent} /></span> : null}
