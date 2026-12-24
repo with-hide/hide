@@ -787,6 +787,8 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     expect(attentionReasonText("work_unlinked", 7, ko)).toBe("새 작업의 PR이 아직 연결되지 않음");
     expect(attentionReasonText("work_unread", 7, ko)).toBe("완료 기준을 어느 작업에서 기록했는지 읽지 못함");
     expect(attentionReasonText("merged_unproven", 7, ko)).toBe("PR #7 머지됨, 통과 안 된 완료 기준이 있음");
+    // One a newer core added has no words here, and asks for a look rather than end the whole screen.
+    expect(attentionReasonText("a_reason_of_a_newer_core" as MissionAttentionReason, 7, ko)).toBe("확인 필요");
   });
 
   it("draws the missions the device scope names as their one Needs You row, in its order, each leading with what the core says was asked first and naming the next after the count (mission-126 A1)", () => {

@@ -6,6 +6,7 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { missionOpen } from "../missions";
+import type { MissionAttentionReason } from "../snapshot";
 import { missionEntries } from "./missionModel";
 import type { PhoneMission, PhoneMissionNode, ServerFrame } from "./protocol";
 import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
@@ -486,6 +487,33 @@ it("draws the raises its Conductor has not settled as one safety net card with a
     await click('[data-phone-back="missions"]');
     await click('[data-phone-mission="m-net"]');
     expect(container.querySelector('[data-phone-mission-decided="folded"]')).not.toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+// A Mac updated before its phone sends reasons the phone has no words for: the step asks for a look and everything beside it
+// draws. A newer reason crosses under the one the 1.5.2 app knows, and this app reads its own (`released_reason` in the core).
+it("draws a mission raised for a reason it has no words for, and reads a newer reason that crossed under an older one", async () => {
+  const now = Date.now();
+  const unknown = "a_reason_of_a_newer_core" as MissionAttentionReason;
+  const unlinked = { reason: "merged_unproven" as const, raised_as: "work_unlinked" as const, pr: 7, since_unix_ms: now - 25 * 60_000 };
+  const newer = { reason: unknown, pr: null, since_unix_ms: now - 25 * 60_000 };
+  const held = [{ key: "a", title: "Step a", ...newer }, { key: "b", title: "Step b", ...unlinked }];
+  const one = mission("m-newer", {
+    conductor: { present: false, takes_answers: false, name: "Conductor", agent_kind: "claude", agent: null },
+    nodes: [node("a", "working", { attention: { ...newer, to: "conductor" } }), node("b", "working", { pr: 7, attention: { ...unlinked, to: "conductor" } }), node("c", "done")],
+    safety_net: { conductor_present: false, since_unix_ms: now - 25 * 60_000, nodes: held },
+  });
+  const { container, click, unmount } = await connect([one, mission("m-beside", { nodes: [node("a", "working")] })]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    expect([...container.querySelectorAll("[data-phone-mission]")].map((row) => row.getAttribute("data-phone-mission")).sort()).toEqual(["m-beside", "m-newer"]);
+    await click('[data-phone-mission="m-newer"]');
+    expect([...container.querySelectorAll("[data-phone-held-step]")].map((row) => row.textContent)).toEqual(["Step aNeeds a look · for 25m", "Step bThe new work's pull request is not linked yet · for 25m"]);
+    const line = (key: string) => container.querySelector(`[data-phone-step="${key}"] [data-phone-step-line]`)?.textContent;
+    expect([line("a"), line("b")]).toEqual(["Conductor's turn · Needs a look", "Conductor's turn · The new work's pull request is not linked yet"]);
+    expect(container.querySelector('[data-phone-step="c"]')).not.toBeNull();
   } finally {
     await unmount();
   }
