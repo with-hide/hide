@@ -34,7 +34,7 @@ The core takes the question off the row on every surface ([status-model.md](../s
 ### The sheet
 
 The whole row is one button the keyboard reaches once, behind its words: a press, or focus, opens the sheet over the row at the pane's width, so the head itself seems to grow down over the terminal; `접기`, Esc and a press outside close it, and the keyboard moves in and out as in the turn card (`usePaneLayer`, `web/src/PaneTurnCard.tsx`).
-It lists every question whole: the band's ask first when it is none of the kept ones, then the kept ones oldest first, each with when it was asked and `×`, and the ones put away struck through in their place with `되돌리기` while the row stands.
+It lists every question whole: the band's ask first when it is none of the kept ones, then the kept ones oldest first, each with when it was asked and `×`, and the ones put away struck through in their place, among questions one turn asked too, with `되돌리기` while the row stands.
 Under them stand the request they answer, `내 요청` or `요청` when another agent sent it, and `기록 열기`: the turns before, the agent's answer and the letters are the session record's to show.
 It holds no field and no choice, because the pane under it takes the answer.
 

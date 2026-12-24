@@ -742,11 +742,11 @@ it("makes the whole row one trigger behind its words, its own controls keeping t
   } finally { await unmount(); }
 });
 
-/** An agent whose turn ended on a question Hide keeps, beside an older one, as the core sends its row and its pane's header. */
+/** An agent whose turn ended on two questions Hide keeps, asked at one moment, as the core sends its row and its pane's header. */
 function askingAgent(): { agent: AgentRow; value: PaneHeader } {
   const agent = turnAgent();
   agent.device_id = "";
-  agent.open_asks = { session: { device_id: "local", agent: "claude", session_id: "s1" }, items: [{ id: "m1", text: "Which cards should go?", at_unix_ms: 2_500 }, { id: "m2", text: "Custom viewer now or later?", at_unix_ms: 2_600 }] };
+  agent.open_asks = { session: { device_id: "local", agent: "claude", session_id: "s1" }, items: [{ id: "m1", text: "Which cards should go?", at_unix_ms: 2_500 }, { id: "m2", text: "Custom viewer now or later?", at_unix_ms: 2_500 }] };
   return { agent, value: { working: false, notice: null, band: { kind: "answer", reason: "Which cards should go?", since_unix_ms: 2_500, action: null, more: 0 }, request: { text: "Rework the overview", images: 0 }, progress: null } };
 }
 
@@ -783,6 +783,10 @@ it("puts a question away from the row, shows the next, and offers the last one b
     await press("[data-pane-ask-away]");
     expect(said(), "the next one stands before the core has answered").toEqual(["To check", "Custom viewer now or later?"]);
     await draw(["m2"]);
+    await press("[data-pane-ask-open]");
+    const listed = [...document.querySelectorAll<HTMLElement>("[data-pane-ask-sheet=solo] [data-pane-ask-line]")];
+    expect(listed.map((line) => [line.dataset.paneAskLine, line.dataset.away]), "put away, it keeps its place among questions asked at one moment").toEqual([["m1", "true"], ["m2", undefined]]);
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-pane-ask-fold]")!.click());
     await press("[data-pane-ask-away]");
     await draw([]);
     expect(said(), "nothing asks, and the last one can still come back").toEqual(["To check", "Custom viewer now or later?"]);
@@ -809,10 +813,10 @@ it("opens every question whole over the row, puts one away and brings it back th
     // The band's question is one of the kept ones, so it is listed once.
     expect([...sheet()!.querySelectorAll("[data-pane-ask-line] p")].map((words) => words.textContent)).toEqual(["Which cards should go?", "Custom viewer now or later?"]);
     expect(sheet()!.querySelector("[data-pane-ask-request]")?.textContent).toBe("Rework the overview");
-    await act(async () => line("m2").querySelector<HTMLButtonElement>("[data-pane-ask-away]")!.click());
-    expect(line("m2").dataset.away).toBe("true");
-    await act(async () => line("m2").querySelector<HTMLButtonElement>("[data-pane-ask-undo]")!.click());
-    expect(line("m2").dataset.away).toBeUndefined();
+    await act(async () => line("m1").querySelector<HTMLButtonElement>("[data-pane-ask-away]")!.click());
+    expect(line("m1").dataset.away).toBe("true");
+    await act(async () => line("m1").querySelector<HTMLButtonElement>("[data-pane-ask-undo]")!.click());
+    expect(line("m1").dataset.away).toBeUndefined();
     expect(events.map((event) => (event.payload as { status: string }).status)).toEqual(["dismissed", "open"]);
     await act(async () => sheet()!.querySelector<HTMLButtonElement>("[data-pane-ask-fold]")!.click());
     expect(sheet()).toBeNull();
