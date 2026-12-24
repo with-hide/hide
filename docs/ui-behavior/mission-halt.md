@@ -18,6 +18,7 @@ With a Conductor Hide cannot type to (`conductor.takes_answers`), or none, the b
 With words, the pill stays `멈춤` while the box shows them on their way, with what they wait for in the words an answer to a decision uses, and `다시 적기`, which stops the mission again with the words back in the field; words whose delivery was not confirmed offer `다시 보내기`.
 Once the Conductor has them the head reads `진행 중` with `모두 멈추기` again, and the box is one line saying what the others wait on: the Conductor changing the plan, the operator's answer to its question, or that its turn ended on an error, at its usage limit or interrupted before the plan changed.
 The line goes when the others go on.
+Until then the resting steps stay stopped everywhere, and the mission's row, its Conductor pane's second line and its bot thread's line say the same thing short (`haltLine`): `Conductor가 계획을 고치는 중`, `내 답을 기다리는 중`, or that the Conductor stopped before the plan changed; the row's mark moves only while the Conductor works.
 
 An agent that is not at rest under the stop is named in the box with why, and opens on a press: its device is not connected, it has no key that stops it, its interrupt was not confirmed, work it left in the background still runs, or it works again since the operator typed to it.
 `다시 멈추기` beside them tries again; it is not offered for background work alone, which no key ends.

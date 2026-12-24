@@ -12,7 +12,7 @@ import { notice } from "../test/notices";
 import type { PhoneMission, PhoneMissionNode } from "./mobile/protocol";
 import { forgetCatalogs } from "./agentPicker";
 import { MISSION_ATTENTION_REASONS, type AgentRow, type MissionNodePr, type BackgroundAi, type Device, type Mission, type MissionAttention, type MissionAttentionReason, type MissionCriterion, type MissionEvent, type MissionLanding, type MissionNode, type PullRequest, type SnapshotRest } from "./snapshot";
-import type { MissionBlocked, MissionEventKind, MissionFixReason, MissionHideAction, MissionLandingAction, MissionLettersHeldFor, MissionMergeBy, MissionMergeStep, MissionNodeKind, MissionNodeStatus, MissionOperatorAction, MissionScope, MissionStatus, MissionStrength, MissionWarningKind } from "./snapshot";
+import type { MissionBlocked, MissionEventKind, MissionFixReason, MissionHaltPlan, MissionHideAction, MissionLandingAction, MissionLettersHeldFor, MissionMergeBy, MissionMergeStep, MissionNodeKind, MissionNodeStatus, MissionOperatorAction, MissionScope, MissionStatus, MissionStrength, MissionWarningKind } from "./snapshot";
 import { wireWords } from "../test/wireWords";
 import { blankMission, blankMissionNode } from "./blankRows";
 
@@ -1122,7 +1122,15 @@ describe("missionTurn", () => {
     expect(rowMark(missionEntry(mission("m", { nodes: [node("a", { status: "planned" })] }), () => null, held()))).toBe("waiting");
     // One the operator stopped stands still, whatever its steps say, and its line says who stopped it.
     const stopped = missionEntry(mission("m", { nodes: [node("a", { status: "working" })], halt: { key: 9, since_unix_ms: 1, stage: { at: "stopped" }, moving: [] } }), () => null, held());
-    expect([rowMark(stopped), rowLine(stopped.mission, stopped.lead)?.kind]).toEqual(["waiting", "halted"]);
+    expect([rowMark(stopped), rowLine(stopped.mission, stopped.lead)]).toEqual(["waiting", { kind: "halted", line: "mission.halt.byYou" }]);
+    // Going on with words it says what its resting steps wait on, never one of them as the step at work; it moves only while the Conductor works.
+    const planning = (waits_on: MissionHaltPlan) => {
+      const entry = missionEntry(mission("m", { nodes: [node("a", { status: "working", work: { state: "stopped", cause: null, since_unix_ms: 1 } })], halt: { key: 9, since_unix_ms: 1, stage: { at: "planning", waits_on }, moving: [] } }), () => null, held());
+      return [rowMark(entry), rowLine(entry.mission, entry.lead), liveNodes(entry.mission)];
+    };
+    expect(planning("conductor")).toEqual(["going", { kind: "halted", line: "mission.halt.line.conductor" }, []]);
+    expect(planning("question")).toEqual(["waiting", { kind: "halted", line: "mission.halt.line.question" }, []]);
+    expect(planning("limit")).toEqual(["waiting", { kind: "halted", line: "mission.halt.line.stuck" }, []]);
     expect(rowMark(missionEntry(mission("m", { status: "done" }), () => null, held()))).toBeNull();
     // An answer kept for an earlier question answers nothing of the one asked now.
     expect(missionTurn(mission("m", { decision: "Which base?", question, answer: { key: 1, text: "old", option: null, state: "waiting" } }), true)).toBe("decision");

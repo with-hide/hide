@@ -14,7 +14,7 @@ import { MissionNumber, useWorkerRow, ResultTail } from "./missionParts";
 import { nodeDestination, nodeRepoName } from "./missionRepos";
 import { allAgents } from "./paneAgents";
 import { heldBy, useDelayWords } from "./components/mission-hold";
-import { liveNodes, missionCells, missionHalted, missionNumber, missionOfPane, missionOpen, missionResults, missionTally, missionTone, nodeMark, paneChipWords, stageWord, TURN_WORDS, type PaneChipState } from "./missions";
+import { liveNodes, missionCells, missionHalted, missionNumber, missionOfPane, missionOpen, missionResults, missionTally, missionTone, nodeMark, paneChipWords, stageWord, startedNodes, TURN_WORDS, type PaneChipState } from "./missions";
 import { PanePlanChip, usePaneChipPopover } from "./PanePlanChip";
 import { machineName } from "./screenMachine";
 import { useMissionListed } from "./notices";
@@ -229,7 +229,7 @@ function EndedHead({ mission }: { mission: Mission }) {
 
 function OpenBody({ mission, onConversation }: { mission: Mission; onConversation: () => void }) {
   const { t } = useInterfaceTranslation();
-  const live = liveNodes(mission);
+  const live = startedNodes(mission);
   const deciding = mission.decision !== null && missionOpen(mission);
   return (
     <>

@@ -32,6 +32,13 @@ describe("a bot thread's mission line", () => {
     expect(childProgress(running, "work")).toEqual({ done: 1, working: 2, total: 4 });
   });
 
+  it("holds still once the operator stopped it, saying so, and names no step at work until it goes on", () => {
+    const rest = (one: MissionNode) => (one.status === "working" ? { ...one, work: { state: "stopped" as const, cause: null, since_unix_ms: 1 } } : one);
+    const stopped = mission({ nodes: NODES.map(rest), halt: { key: 9, since_unix_ms: 1, stage: { at: "stopped" }, moving: [] } });
+    expect(childMissionLine(stopped, false, t)).toEqual({ state: "work", moving: false, words: "Stopped by you", more: 0 });
+    expect(childProgress(stopped, "work")).toEqual({ done: 1, working: 0, total: 4 });
+  });
+
   it("holds still on the operator's to-do while it waits on them, the decision's words", () => {
     const asking = mission({ nodes: NODES, decision: "Pick a draft", asks: [{ kind: "decision", since_unix_ms: 1 }] });
     expect(childMissionLine(asking, true, t)).toEqual({ state: "turn", moving: false, words: "Pick a draft", more: 0 });

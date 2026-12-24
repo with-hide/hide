@@ -4,7 +4,7 @@ import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { planNowLine } from "../plans";
 import type { TFunction } from "i18next";
-import { attentionReasonText, cardLine, escalationWhy, holdReason, missionHalted, missionOpen, missionPulls, missionResultCounts, nodePace, nodeRepo, nodeSteps, pullKey, pullRefs, skipWords, stageWord, summaryGroups, type HoldReason, type MissionPulls } from "../missions";
+import { attentionReasonText, cardLine, escalationWhy, holdReason, missionOpen, missionPulls, missionResultCounts, nodeHalted, nodePace, nodeRepo, nodeSteps, pullKey, pullRefs, skipWords, stageWord, summaryGroups, type HoldReason, type MissionPulls } from "../missions";
 import { useWorkerEscalation } from "../missionWorkers";
 import type { Mission, MissionAttentionTo, MissionNode, MissionSkip } from "../snapshot";
 import { formatElapsed, useElapsed } from "./elapsed";
@@ -104,8 +104,8 @@ function OpenRows({ mission, onSelect }: { mission: Mission; onSelect: (key: str
     return words?.to === "operator" ? [] : [{ node, words }];
   });
   const going = [...held, ...working.map((node) => ({ node, words: null }))];
-  // Under the operator's stop a step counts as stopped once its worker rests; one still at work stays in progress.
-  const rests = (node: MissionNode) => missionHalted(mission) && nodePace(mission, node) !== "working";
+  // Under the operator's stop a step counts as stopped once its worker rests, until it goes on; one still at work stays in progress.
+  const rests = (node: MissionNode) => nodeHalted(mission, node);
   const groups = [
     { field: "working", name: "mission.summary.working", rows: going.filter(({ node }) => !rests(node)) },
     { field: "stopped", name: "mission.halt.summary", rows: going.filter(({ node }) => rests(node)) },

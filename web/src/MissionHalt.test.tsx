@@ -137,6 +137,9 @@ it("runs again while the Conductor changes the plan, saying what the others wait
     expect(map.q("[data-mission-pill]")?.textContent).toBe("Running");
     expect(map.q("[data-mission-halt-stop]")).not.toBeNull();
     expect(map.q("[data-mission-halt-plan]")?.textContent).toBe("The Conductor is changing the plan · everyone goes on after that");
+    // The others still rest, so the summary counts their steps as stopped.
+    expect(map.q('[data-mission-summary-row="stopped"]')?.textContent).toContain("Stopped 1");
+    expect(map.q('[data-mission-summary-row="working"]')).toBeNull();
     await map.core(planning("question"));
     expect(map.q("[data-mission-halt-plan]")?.textContent).toBe("Everyone goes on once you answer the Conductor");
     await map.core(planning("end"));
