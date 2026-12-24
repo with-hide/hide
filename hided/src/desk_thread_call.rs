@@ -176,7 +176,8 @@ const KEYED_MAX: usize = 64;
 /// most [`KEYED_MAX`] run or wait at once, past which a call is refused
 /// `desk_thread_unavailable`, and the newest [`KEYED_MAX`] finished answers
 /// are kept; a call that committed nothing keeps no answer, so it runs
-/// again in full. A restart of hided empties its staging folder, so a
+/// again in full, and so does one whose message the core has and could not
+/// write (`UNSAVED`), whose check then answers with that message. A restart of hided empties its staging folder, so a
 /// stage sent again after one is `unknown_stage`, which the window answers
 /// by uploading the files again under the same key; the core's own record
 /// of the key then answers what was made, or the new stages make it once.
@@ -524,6 +525,10 @@ fn key(call: &Value) -> Option<String> {
 
 const INVALID: &str = "desk_thread_call_invalid";
 
+/// The core took the call and its files did not reach the disk
+/// (`hide_core::DeskThreadAnswer::settle`).
+const UNSAVED: &str = "desk_thread_unsaved";
+
 /// The call; `committed` turns true once its stages are committed.
 fn run(mut call: Value, calls: &impl Calls, committed: &Cell<bool>) -> Result<Value, Refused> {
     for kind in ["bot_create", "bot_edit"] {
@@ -578,14 +583,22 @@ fn run(mut call: Value, calls: &impl Calls, committed: &Cell<bool>) -> Result<Va
     // it and named in the refusal, as a taken-back post's are.
     calls
         .call(hide_core::DeskThreadCall::Send(send))
-        .map_err(|code| match calls.hold(files.clone()) {
-            Ok(()) => Refused { code, kept: files },
-            Err(reason) => {
-                hide_core::diagnostic!(json!({
-                    "component": "desk", "kind": "desk.thread_files_not_held",
-                    "code": code, "reason": reason,
-                }));
-                code.into()
+        .map_err(|code| {
+            // The core has this message with its files and could not write it:
+            // the same key asked again is answered by it, not by this refusal.
+            if code == UNSAVED {
+                committed.set(false);
+                return code.into();
+            }
+            match calls.hold(files.clone()) {
+                Ok(()) => Refused { code, kept: files },
+                Err(reason) => {
+                    hide_core::diagnostic!(json!({
+                        "component": "desk", "kind": "desk.thread_files_not_held",
+                        "code": code, "reason": reason,
+                    }));
+                    code.into()
+                }
             }
         })
 }
@@ -869,6 +882,43 @@ mod tests {
             .map(|file| file.path.clone())
             .collect();
         assert_eq!(held, ["/desk/a.png"]);
+    }
+
+    /// A message with files the core took and could not write is asked for
+    /// again under its key, so the core answers with the one it has: the
+    /// refusal is not remembered, and the box is given no files to send in
+    /// another message.
+    #[test]
+    fn a_message_with_files_that_was_not_saved_is_asked_of_the_core_again() {
+        let core = Recorded {
+            refuse_send: Some("desk_thread_unsaved"),
+            ..Recorded::default()
+        };
+        let sent = event(json!({"send": {"text": "봐 줘", "intent": "k", "stages": ["a.png"]}}));
+        let refused = json!({"request_id": "r1", "ok": false, "code": "desk_thread_unsaved"});
+        assert_eq!(answer(&sent, &core)["payload"], refused);
+        assert!(core.held.lock().unwrap().is_empty());
+
+        let core = Recorded {
+            made: Some(json!({"thread": 4})),
+            keyed: core.keyed,
+            ..Recorded::default()
+        };
+        let taken = json!({"request_id": "r1", "ok": true, "value": {"thread": 4}});
+        assert_eq!(answer(&sent, &core)["payload"], taken);
+
+        // A thread's reply is named by its item, and its stages, which are
+        // gone, are not asked for again.
+        let core = Recorded {
+            made: Some(json!({"thread": 2, "item": 9})),
+            gone: vec!["a.png"],
+            keyed: core.keyed,
+            ..Recorded::default()
+        };
+        let reply =
+            json!({"send": {"thread": 2, "text": "봐 줘", "intent": "r", "stages": ["a.png"]}});
+        assert_eq!(answer(&event(reply), &core)["payload"]["ok"], true);
+        assert!(core.commits.lock().unwrap().is_empty());
     }
 
     #[test]

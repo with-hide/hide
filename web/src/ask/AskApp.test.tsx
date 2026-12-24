@@ -977,9 +977,9 @@ it("takes what went out of the box wherever the window is when the answer comes,
   await type("질문");
   await press("Enter");
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-fold]")!.click());
-  // Back from the pill before the core took it.
+  // Back from the pill before the core took it: the words went with the press.
   await act(async () => push(cameBack("p1")));
-  expect(box().value).toBe("질문");
+  expect(box().value).toBe("");
   await act(async () => answers[0]!(taken));
   await settle();
   expect(box().value).toBe("");
@@ -997,13 +997,14 @@ it("takes what went out of the box wherever the window is when the answer comes,
   await act(async () => answers[1]!(taken));
   await settle();
   expect(box().value).toBe("셋째");
-  // Refused after it came back: the words stay, and the box says why.
+  // Refused after it came back: the words are there again, before those typed since, and the box says why.
   await press("Enter");
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-fold]")!.click());
   await act(async () => push(cameBack("p2")));
+  await type("넷째");
   await act(async () => answers[2]!({ ok: false, code: "queue_full" }));
   await settle();
-  expect(box().value).toBe("셋째");
+  expect(box().value).toBe("셋째\n넷째");
   expect(document.querySelector("[data-desk-composer-notice]")?.textContent).toBeTruthy();
 });
 

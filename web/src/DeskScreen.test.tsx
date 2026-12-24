@@ -1743,13 +1743,13 @@ describe("Hide Bot's room", () => {
     expect(box.scrollTop).toBe(3072);
   });
 
-  it("keeps a message to the bot in the box until the core takes it, says why when it refuses, and stays in the conversation (B11, B22)", async () => {
+  it("takes a message to the bot out of the box as it is sent, gives it back with why when the core refuses, and stays in the conversation (B11, B22)", async () => {
     setBox(ROOM, { text: "ask @session(w1:p2 fixer)", mentions: [fixer] });
     await render(desk());
     const answer = holdSend();
     await press("[data-desk-composer-send]");
     expect(posts()).toEqual([{ ...TO_TALK, text: "ask @session(w1:p2 fixer)", mentions: [fixer] }]);
-    expect(held(ROOM)?.draft.text).toBe("ask @session(w1:p2 fixer)");
+    expect(held(ROOM)?.draft.text).toBe("");
 
     await answer({ ok: false, code: "desk_posts_full" });
     expect(held(ROOM)?.draft.text).toBe("ask @session(w1:p2 fixer)");
@@ -1772,19 +1772,22 @@ describe("Hide Bot's room", () => {
 
   // Review round 1: the box compared the words it sent with themselves, so
   // words typed while the post was on its way were wiped with it.
-  it("keeps words typed while a post is on its way, and empties the box when they did not change", async () => {
+  it("keeps words typed while a post is on its way, without the post's own, and gives those back before them when it is refused", async () => {
     setBox(ROOM, { text: "first", mentions: [] });
     await render(desk());
     let answer = holdSend();
     await press("[data-desk-composer-send]");
-    await act(async () => setBox(ROOM, { text: "first and more", mentions: [] }));
+    // The next key lands in an empty box: the post's words are not sent a second time with it.
+    expect(document.body.querySelector("[data-desk-composer-input]")?.textContent).toBe("");
+    await act(async () => setBox(ROOM, { text: "more", mentions: [] }));
     await answer({ ok: true, value: { thread: 1 } });
-    expect(held(ROOM)?.draft.text).toBe("first and more");
+    expect(held(ROOM)?.draft.text).toBe("more");
 
     answer = holdSend();
     await press("[data-desk-composer-send]");
-    await answer({ ok: true, value: { thread: 2 } });
-    expect(held(ROOM)?.draft).toBeUndefined();
+    await act(async () => setBox(ROOM, { text: "last", mentions: [] }));
+    await answer({ ok: false, code: "desk_posts_full" });
+    expect(held(ROOM)?.draft.text).toBe("more\nlast");
   });
 
   // threads' wire (letter-54584): a send refused after hided took its files
