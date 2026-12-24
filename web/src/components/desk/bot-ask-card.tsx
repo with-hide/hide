@@ -132,7 +132,7 @@ export function AskSaid({ name, at, away, question, note, words, ...said }: { na
 
 /** One press of such a question, its words cut to the row; the first is the warning fill. */
 export function AskAct({ label, first = false, touch, disabled, onPress, ...data }: { label: string; first?: boolean; touch: boolean; disabled: boolean; onPress: () => void } & Record<`data-${string}`, string | number>) {
-  return <Button variant={first ? "ask" : "secondary"} size="sm" className={cn("max-w-full", touch && TOUCH)} disabled={disabled} onClick={onPress} {...data}><span className="min-w-0 truncate">{label}</span></Button>;
+  return <Button variant={first ? "ask" : "secondary"} size="sm" className={cn("max-w-full", touch && cn(TOUCH, "min-w-(--size-touch-target)"))} disabled={disabled} onClick={onPress} {...data}><span className="min-w-0 truncate">{label}</span></Button>;
 }
 
 /** `×` at the end of a question: put away with no answer. */

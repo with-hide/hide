@@ -51,7 +51,9 @@ function useTrayFold(several: boolean): [boolean, () => void] {
   return [open, () => setUnfolded(!open)];
 }
 
-/** A finger's height on the phone, reaching past the row's own room so the row stays as tall as its words. */
+/** On the phone every row of the tray is a finger's height. */
+const TOUCH_PRESS_ROWS = "[&_[data-tray-head]]:min-h-(--size-touch-target) [&_[data-desk-thread-ask-row]]:min-h-(--size-touch-target) [&_[data-desk-view-row]]:min-h-(--size-touch-target) [&_[data-running-row]]:min-h-(--size-touch-target)";
+/** And a press inside a row, reaching past the row's own room so the row stays as tall as its words. */
 const TOUCH_PRESS = "-my-sm min-h-(--size-touch-target) min-w-(--size-touch-target)";
 
 /** A row under a head: from the head's words, closer together than the heads (`py-xs`, a head's `py-sm`). */
@@ -143,7 +145,7 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
   return (
     <div className={tucked ? "shrink-0 -mb-md" : "shrink-0 mb-xs"}>
       <div
-        className={cn("flex min-w-0 flex-col overflow-hidden border bg-code-block text-body", over === null ? "border-hairline" : "border-hairline has-[[data-desk-checks-head]]:border-warning/50", tucked ? "rounded-t-lg border-b-0 pb-md" : "rounded-lg")}
+        className={cn("flex min-w-0 flex-col overflow-hidden border bg-code-block text-body", over === null ? "border-hairline" : "border-hairline has-[[data-desk-checks-head]]:border-warning/50", tucked ? "rounded-t-lg border-b-0 pb-md" : cn("rounded-lg", TOUCH_PRESS_ROWS))}
         data-desk-thread-asks={open.length}
         data-desk-thread-asks-open={several ? String(listOpen) : undefined}
       >

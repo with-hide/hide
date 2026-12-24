@@ -435,7 +435,8 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
   picked?: string | null;
 }) {
   const { t } = useInterfaceTranslation();
-  const inWindow = useContext(ChatSize) === "window";
+  const chat = useContext(ChatSize);
+  const inWindow = chat === "window";
   const { quote, words } = splitQuote(text);
   const said = (
     <>
@@ -448,7 +449,7 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
     <div className="min-w-0 whitespace-pre-wrap break-keep text-foreground" data-desk-user-words="true">{said}</div>
   ) : (
     <div className={cn("min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground", mine && MINE_BUBBLE)} data-desk-user-words={mine ? "mine" : "true"}>
-      <FoldedWords found={found !== null}>{said}</FoldedWords>
+      <FoldedWords found={found !== null} touch={chat === "phone"}>{said}</FoldedWords>
     </div>
   );
   if (inWindow) {

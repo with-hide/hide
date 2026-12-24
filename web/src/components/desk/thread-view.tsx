@@ -36,7 +36,7 @@ import { splitSessionAnswer } from "../../deskQuote";
 import { PostTools, QuoteBlock, type PostAction } from "./post-menu";
 import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink, type RailSize } from "../conversation/rail";
+import { PHONE_REACH, RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink, type RailSize } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
@@ -281,9 +281,6 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       return foot(row.live);
   }
 }
-
-/** A session's name pressed on the phone: a touch target tall (`--size-touch-target`), its line where it stood. */
-const PHONE_REACH = "-my-[calc((var(--size-touch-target)_-_1lh)_/_2)] py-[calc((var(--size-touch-target)_-_1lh)_/_2)]";
 
 /**
  * The operator's line that draws nothing: no words, no file it sent and no picture this window can show, as a picture

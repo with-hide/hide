@@ -202,7 +202,8 @@ export function Detail({ onBack }: { onBack: () => void }) {
         lead={agent ? <AgentLead agent={agent} /> : null}
         title={agent?.title ?? detail?.offList ?? ""}
         action={(
-          <span className="flex items-center gap-xs">
+          // Over the line under it, so a press at the cells' lower edge is theirs.
+          <span className="relative flex items-center gap-xs">
             {finds && showsConversation ? <FindButton last={false} open={finding} onPress={() => setFinding(!finding)} /> : null}
             {hasConversation || hasLooks ? <ViewSwitch tab={tab} conversation={hasConversation} /> : null}
           </span>
@@ -211,7 +212,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
         {detail ? (
           <AgentLine agent={agent ?? null} state={!sleep}>
             {agent && !sleep ? <DetailChildrenChip key={`${agent.device_id}|${agent.pane_id}`} agent={agent} /> : null}
-            {hasLooks ? <LooksChip count={detail.looks!.rows.length} unseen={unseen > 0} on={tab === "looks"} onPress={() => setTab(tab === "looks" ? detail.view : "looks")} data-phone-view="looks" data-state={tab === "looks" ? "active" : "inactive"} /> : null}
+            {hasLooks ? <LooksChip count={detail.looks!.rows.length} unseen={unseen > 0} on={tab === "looks"} onPress={() => setTab("looks")} data-phone-view="looks" data-state={tab === "looks" ? "active" : "inactive"} /> : null}
             <DetailLinks agentKey={detail.key} />
           </AgentLine>
         ) : null}

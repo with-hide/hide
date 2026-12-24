@@ -12,9 +12,9 @@ test.use({ viewport: { width: 390, height: 844 }, locale: "en-US" });
 test.describe("narrow heads", () => {
   test.use({ viewport: { width: 320, height: 700 }, hasTouch: true, isMobile: true });
 
-  // UI_BEHAVIOR.md, The phone app: the detail's title wraps beside its chips and the strip's children chip stays in the screen on
+  // UI_BEHAVIOR.md, The phone app: the detail's title and the chips under it, the children's among them, stay in the screen on
   // a narrow phone (I-17), and a View's head keeps its name, what it is and its pages inside the screen however long the name (I-65).
-  test("a detail's title, chips and strip and a View's head stay inside a 320-wide screen without overlapping", async ({ page, relay }) => {
+  test("a detail's title and chips and a View's head stay inside a 320-wide screen without overlapping", async ({ page, relay }) => {
     await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
     await page.locator('[data-phone-agent="local|a1"]').tap();
     const title = page.locator("[data-phone-detail] header h1").first();
@@ -24,20 +24,17 @@ test.describe("narrow heads", () => {
     const [a, b] = [await title.boundingBox(), await chips.boundingBox()];
     const apart = a!.x + a!.width <= b!.x || b!.x + b!.width <= a!.x || a!.y + a!.height <= b!.y || b!.y + b!.height <= a!.y;
     expect(apart, "the chips never sit on the title").toBe(true);
-    const childrenChip = page.locator('[data-phone-status-strip] [data-phone-children-toggle="local|a1"]');
+    const childrenChip = page.locator('[data-phone-head-line] [data-phone-children-toggle="local|a1"]');
     await expect(childrenChip).toBeVisible();
     expect((await childrenChip.boundingBox())!.x).toBeGreaterThanOrEqual(0);
     const spill = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await spill()).toBeLessThanOrEqual(0);
-    // The operator's words are a message of their own, as the desktop's are, in the phone's form (option B, operator 2026-12-07): the
-    // `나` face beside the name on the head row, and the words under it from the same inset, inside the screen.
+    // The operator's words are a bubble at the right, as in a bot's conversation, with no face, name or time (mission-184).
     const mine = (await page.locator('[data-desk-thread-line="user"] p').first().boundingBox())!;
-    const face = (await page.locator('[data-desk-message="me"] [data-message-face="head"]').first().boundingBox())!;
-    expect(mine.y).toBeGreaterThanOrEqual(face.y + face.height);
-    expect(Math.abs(mine.x - face.x)).toBeLessThanOrEqual(1);
+    await expect(page.locator('[data-desk-message="me"] [data-desk-message-head]')).toHaveCount(0);
     // At the message's own 16 px inset, with no second padding round the list.
-    expect(Math.abs(mine.x - 16)).toBeLessThanOrEqual(1);
-    expect(mine.x + mine.width).toBeLessThanOrEqual(320);
+    expect(Math.abs(320 - 16 - mine.x - mine.width)).toBeLessThanOrEqual(1);
+    expect(mine.width).toBeLessThanOrEqual(320 * 0.72);
 
     await page.locator('[data-phone-back="true"]').tap();
     await page.locator('[data-phone-agent="local|a2"]').tap();

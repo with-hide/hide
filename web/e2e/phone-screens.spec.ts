@@ -129,13 +129,13 @@ test("에이전트 holds 내 차례 above the working agent in one list with the
   for (const tab of ["missions", "prs"]) await expect(page.locator(`[data-phone-tab="${tab}"]`)).not.toHaveAttribute("data-phone-tab-count");
 });
 
-test("a screen's head is the pane head's three rows, and back returns to where a screen was opened from (c3)", async ({ page, relay }) => {
+test("a session's head is two lines, and back returns to where a screen was opened from (c3)", async ({ page, relay }) => {
   relay.state.conductor = true;
   relay.state.missionAsk = true;
   relay.state.bots = true;
   await pairRelay(page, relay);
 
-  // The session screen: back, status, logo and title on one line; project and the mission chip; then its tabs, full width.
+  // The session screen: back, status, logo, title and the conversation and terminal cells on one line; under it the state, the mission chip and the project.
   await page.locator('[data-phone-group="needs_you"] [data-phone-agent="test-device|pane-one"]').tap();
   const detail = page.locator('[data-phone-detail="test-device|pane-one"]');
   await expect(detail).toBeVisible();
@@ -150,8 +150,8 @@ test("a screen's head is the pane head's three rows, and back returns to where a
   expect(backBox.x).toBeLessThan(leadBox.x);
   expect(leadBox.x).toBeLessThan(titleBox.x);
   expect(lineBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
-  expect(viewsBox.y).toBeGreaterThanOrEqual(lineBox.y + lineBox.height - 1);
-  expect(viewsBox.width).toBeGreaterThan(390 * 0.8);
+  expect(viewsBox.x).toBeGreaterThan(titleBox.x + titleBox.width - 1);
+  expect(viewsBox.y).toBeLessThan(lineBox.y);
   await screenshot(page, "phone-screens-session");
 
   // A mission opened from the session's chip: the system back returns to the session, then the session's back to 에이전트.
