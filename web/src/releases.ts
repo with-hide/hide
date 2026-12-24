@@ -17,11 +17,11 @@ export const VERSION_LIMIT = 100;
 
 /**
  * The drawings a highlight can name: a feature's own scene
- * (`components/whats-new-scenes/`), else one of the practice cards' moves
- * (`PracticePreviewKind`). `components/whats-new.tsx` holds this list equal to
+ * (`components/whats-new-scenes/`), else one of the small moves
+ * (`components/release-moves.tsx`). `components/whats-new.tsx` holds this list equal to
  * the two at compile time; the desktop host reads this file without JSX.
  */
-export const RELEASE_DRAWINGS = ["conversation", "automation", "pair", "skills", "bots", "hide-bots", "bot-automation", "bot-call", "bot-mission", "mission-repos", "connect", "gitlab", "answer", "phone", "devices", "connections", "local-hide", "voice", "hide-peek", "attachments", "mission", "zones", "split", "switch", "rows", "children", "search", "lane", "focus"] as const;
+export const RELEASE_DRAWINGS = ["conversation", "automation", "pair", "skills", "bots", "hide-bots", "bot-automation", "bot-call", "bot-mission", "mission-repos", "connect", "gitlab", "answer", "phone", "devices", "connections", "local-hide", "voice", "hide-peek", "attachments", "mission", "split", "rows", "children", "search"] as const;
 export type ReleaseDrawing = (typeof RELEASE_DRAWINGS)[number];
 
 export type Words<T> = { en: T } & Partial<Record<Exclude<InterfaceLanguage, "en">, T>>;

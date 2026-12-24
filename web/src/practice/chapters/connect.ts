@@ -1,4 +1,4 @@
-// Flow 7: another computer, added over SSH as the What's new devices card
+// Another computer, added over SSH as the What's new devices card
 // shows it. The learner presses Add device on the device rail, picks SSH 서버,
 // chooses the Host `home-server`, which runs Hide, and presses 서버로 연결: the
 // two connect, the window closes and the machine's row in Settings › Devices
@@ -13,11 +13,9 @@ const DIALOG = "[data-add-device-dialog]";
 
 export default chapter<ConnectModel>({
   id: "connect",
-  number: 7,
+  number: 6,
   version: 3,
-  since: "1.2.12",
   world: CONNECT_WORLD,
-  preview: "switch",
   steps: [
     { id: "add", quest: true, target: "[data-rail-add]", scene: 1500, gesture: { click: true }, shown: '[data-add-choice="ssh"]' },
     { id: "ssh", target: '[data-add-choice="ssh"]', about: DIALOG, gesture: { click: true }, shown: `[data-ssh-host="${HOST}"]` },

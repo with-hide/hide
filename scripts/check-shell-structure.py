@@ -391,8 +391,8 @@ def check_practice_chapters_are_named(root):
         if found is None:
             return [f"{path.name} names no chapter id"]
         ids[path.name] = found
-    if len(ids) < 8:
-        return [f"{folder.relative_to(root)} holds {len(ids)} chapters, expected at least 8: {sorted(ids.values())}"]
+    if len(ids) < 5:
+        return [f"{folder.relative_to(root)} holds {len(ids)} chapters, expected at least 5: {sorted(ids.values())}"]
     return [
         f"practice chapter `{chapter}` ({name}) has no name in PracticeChapter::of"
         for name, chapter in ids.items() if chapter not in named

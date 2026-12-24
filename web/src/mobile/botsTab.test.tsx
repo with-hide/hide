@@ -1868,7 +1868,7 @@ it("shows No Conductor without a link even if the computer still names the delet
     await serve({ ...BOTS, rows: [], asks: [] });
     await serve({ type: "missions", items: [{ ...MADE_MISSION, conductor }], failed: false });
     await act(async () => store.openMission("m7"));
-    expect(q("[data-phone-mission-conductor]")?.textContent).toBe("No Conductor");
+    expect(q("[data-phone-mission-state]")?.textContent).toBe("No Conductor");
     expect(q("[data-phone-mission-chat]")).toBeNull();
   } finally { await unmount(); }
 });
@@ -1901,7 +1901,7 @@ it.each(["thread", "opens", "bot_conductor"] as const)("opens the mission from M
     await serve({ ...BOTS, asks: [ask] } as ServerFrame);
     await click("[data-phone-bot-ask] button");
     expect(q('[data-phone-mission-page="m7"]')).not.toBeNull();
-    expect(q("[data-phone-mission-chat]")?.textContent).toContain("#12");
+    expect(q("[data-phone-mission-chat]")?.getAttribute("aria-label")).toContain("#12");
     await click("[data-phone-mission-chat]");
     expect(store.usePhone.getState()).toMatchObject({ tab: "agents", botOpen: "deploy", threadOpen: 12 });
   } finally { await unmount(); }

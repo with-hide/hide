@@ -509,6 +509,139 @@ fn an_open_async_question_under_a_working_hook_is_a_question_and_holds_the_lette
     assert_eq!(seen.waited, Err(Hold::AwaitingOperator));
 }
 
+/// The next sync pass over the same pane, at the engine's state `seq`, an
+/// hour after anyone typed; what the row and the doorbell then read.
+fn next_pass(
+    runtime: &mut Runtime,
+    actor: &crate::delivery::Actor,
+    witnesses: &Witnesses,
+    seq: u64,
+) -> Seen {
+    if let Some(turn) = witnesses.hook {
+        hook_reports(runtime, witnesses.kind, turn);
+    }
+    let (payload, overlay) = sync_inputs_at(witnesses, seq, false);
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    let row = runtime
+        .snapshot
+        .navigator
+        .agents
+        .iter()
+        .find(|row| row.pane_id == PANE)
+        .expect("the agent is a row");
+    let (activity, demand, blocked) = (row.activity.clone(), row.demand.clone(), row.blocked);
+    let later = unix_milliseconds() + 3_600_000;
+    Seen {
+        activity,
+        demand,
+        blocked,
+        fresh: verdict(runtime, actor, later, later),
+        waited: verdict(runtime, actor, later - 3_600_000, later),
+    }
+}
+
+/// Codex 0.179.0 keeps `Action Required` in its title while a question it
+/// asked beside its work stands, and takes it off when the operator answers
+/// or skips it; a skip writes nothing to the session file, which goes on
+/// holding the question open. The operator's report of 2026-12-24: a mission
+/// held its Conductor's letters for an approval nobody was asked for. The
+/// question is over once the screen goes on without it, and stays over when
+/// the turn ends.
+#[test]
+fn a_question_skipped_on_the_screen_is_over_on_the_row_and_for_the_letter() {
+    let asked = Witnesses {
+        kind: "codex",
+        engine_status: "blocked",
+        hook: Some(HookTurn::Working),
+        session: &[Read::AsyncQuestion],
+    };
+    let (mut runtime, actor) = synced(&asked);
+    let standing = next_pass(&mut runtime, &actor, &asked, 4);
+    assert_eq!(standing.demand, "question");
+    assert_eq!(standing.waited, Err(Hold::AwaitingOperator));
+
+    let skipped = next_pass(
+        &mut runtime,
+        &actor,
+        &Witnesses {
+            engine_status: "working",
+            ..asked
+        },
+        5,
+    );
+    assert_eq!(
+        (skipped.activity.as_str(), skipped.demand.as_str()),
+        ("working", "none")
+    );
+    assert_eq!(skipped.waited, Ok(()));
+
+    let ended = next_pass(
+        &mut runtime,
+        &actor,
+        &Witnesses {
+            kind: "codex",
+            engine_status: "idle",
+            hook: Some(HookTurn::Done),
+            session: &[Read::AsyncQuestion],
+        },
+        6,
+    );
+    assert_eq!(
+        (ended.activity.as_str(), ended.demand.as_str()),
+        ("stopped", "none")
+    );
+    assert_eq!(ended.waited, Ok(()));
+}
+
+/// The turn's end takes an unanswered question off Codex's screen as well,
+/// and the operator has still not answered it: it stays theirs, and the
+/// letter waits for it.
+#[test]
+fn a_question_the_turn_ended_on_stays_the_operators() {
+    let asked = Witnesses {
+        kind: "codex",
+        engine_status: "blocked",
+        hook: Some(HookTurn::Working),
+        session: &[Read::AsyncQuestion],
+    };
+    let (mut runtime, actor) = synced(&asked);
+    let ended = next_pass(
+        &mut runtime,
+        &actor,
+        &Witnesses {
+            engine_status: "idle",
+            hook: Some(HookTurn::Done),
+            ..asked
+        },
+        5,
+    );
+    assert_eq!(
+        (ended.activity.as_str(), ended.demand.as_str()),
+        ("stopped", "question")
+    );
+    assert_eq!(ended.waited, Err(Hold::AwaitingOperator));
+}
+
+/// Codex sends its permission request before the reviewer that may answer it
+/// (`approvals_reviewer = "auto_review"`), and then shows no dialog: while
+/// its screen reads it at work the request asks the operator nothing, and
+/// the letter follows the work.
+#[test]
+fn a_permission_request_codex_reviews_itself_asks_the_operator_nothing() {
+    let seen = pass(&Witnesses {
+        kind: "codex",
+        engine_status: "working",
+        hook: Some(HookTurn::Waiting),
+        session: &[Read::Begun],
+    });
+    assert_eq!(
+        (seen.activity.as_str(), seen.demand.as_str(), seen.blocked),
+        ("working", "none", false)
+    );
+    assert_eq!(seen.fresh, Err(Hold::Working));
+    assert_eq!(seen.waited, Ok(()));
+}
+
 /// Mission-23 disagreement 4: a plan approval read from how the last turn
 /// ended is over once the hook says the agent works again; the row shows no
 /// approval and the letter follows the work.

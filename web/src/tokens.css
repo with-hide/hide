@@ -181,7 +181,6 @@
   --color-practice-keycap-ink: var(--practice-keycap-ink);
   --color-practice-zone-view: var(--practice-zone-view);
   --color-practice-zone-work: var(--practice-zone-work);
-  --color-practice-zone-project: var(--practice-zone-project);
 }
 
 :root {
@@ -402,6 +401,7 @@
   --size-turn-card: 520px;
   --size-turn-card-answer: 320px;
   --size-mission-node: 224px;
+  --size-mission-node-phone: 112px;
   --size-mission-node-gap: 24px;
   --size-mission-layer-gap: 40px;
   --size-mission-band: 3px;
@@ -766,7 +766,6 @@
   --practice-keycap-ink: #1d1a14;
   --practice-zone-view: #a9cfe2;
   --practice-zone-work: #c3bbe3;
-  --practice-zone-project: #e6cf98;
 }
 
 .dark {
@@ -910,7 +909,6 @@
   --practice-keycap-ink: #1d1a14;
   --practice-zone-view: #a9cfe2;
   --practice-zone-work: #c3bbe3;
-  --practice-zone-project: #e6cf98;
 }
 
 /* The Hide color theme: the document root carries .palette-hide beside its mode class. */
