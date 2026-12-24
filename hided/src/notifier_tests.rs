@@ -622,7 +622,7 @@ fn a_start_rings_only_what_no_hide_before_it_could() {
         let state = directory.path();
         let mut last = Notifier::new(Rung::load(state));
         last.observe(&list(&[agent("w1:p2", true, stood)]), at, now);
-        last.reach(false, at, now);
+        last.reach(false, at);
         last.observe(&before, at, now);
         if !told {
             last.reset();
@@ -660,13 +660,13 @@ fn a_wait_for_a_place_goes_on_through_starts_and_does_not_begin_again() {
         let state = directory.path();
         let mut notices = Notifier::new(Rung::load(state));
         notices.observe(&list(&[]), at, now);
-        notices.reach(false, at, now);
+        notices.reach(false, at);
         notices.observe(&waiting, at, now);
         // A start each three minutes, and none has a place.
         for minutes in [3, 6, 9] {
             notices.save().expect("a write owed").run();
             notices = Notifier::new(Rung::load(state));
-            notices.reach(false, at, now + minutes * 60_000);
+            notices.reach(false, at);
             notices.observe(&waiting, at, now + minutes * 60_000);
         }
         notices.save().expect("a write owed").run();
@@ -695,12 +695,24 @@ fn a_wait_for_a_place_goes_on_while_the_computer_sleeps() {
     for (had_place, rings) in [(false, 0), (true, 1)] {
         let mut notices = notifier();
         notices.observe(&list(&[]), at, MS);
-        notices.reach(had_place, at, MS);
+        notices.reach(had_place, at);
         notices.observe(&waiting, at, MS);
-        notices.reach(true, at, slept);
+        notices.reach(true, at);
         let pass = notices.observe(&waiting, at + SETTLE, slept);
         assert_eq!(pass.rings.len(), rings, "had a place: {had_place}");
         assert_eq!(notices.next_due(), None);
+    }
+    // Its place went while the computer slept: its time runs from when it
+    // entered. A clock set back in between gives it no more.
+    for (woke, later, rings) in [(slept, slept, 0), (MS - 9_000_000, MS - 8_000_000, 0)] {
+        let mut notices = notifier();
+        notices.observe(&list(&[]), at, MS);
+        notices.observe(&waiting, at, MS);
+        notices.reach(false, at);
+        notices.observe(&waiting, at, woke);
+        notices.reach(true, at);
+        let pass = notices.observe(&waiting, at + SETTLE, later);
+        assert_eq!(pass.rings.len(), rings, "woke at {woke}");
     }
 }
 
@@ -715,7 +727,7 @@ fn a_wait_whose_line_a_start_never_listed_is_kept_for_the_next() {
     let waiting = list(&[agent("w1:p1", true, now - 60_000)]);
     let mut notices = Notifier::new(Rung::load(state));
     notices.observe(&list(&[]), at, now);
-    notices.reach(false, at, now);
+    notices.reach(false, at);
     notices.observe(&waiting, at, now);
     notices.save().expect("a write owed").run();
     let mut between = Notifier::new(Rung::load(state));
@@ -738,10 +750,10 @@ fn a_line_that_waited_is_no_longer_said_to_wait_when_it_rings() {
     let waiting = list(&[agent("w1:p1", true, now)]);
     let mut notices = Notifier::new(Rung::load(state));
     notices.observe(&list(&[]), at, now);
-    notices.reach(false, at, now);
+    notices.reach(false, at);
     notices.observe(&waiting, at, now);
     notices.save().expect("it waits").run();
-    notices.reach(true, at + SETTLE, now);
+    notices.reach(true, at + SETTLE);
     assert!(notices.observe(&waiting, at + SETTLE, now).rings.is_empty());
     notices.save().expect("it waits no longer").run();
     assert_eq!(

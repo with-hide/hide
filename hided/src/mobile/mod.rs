@@ -3674,7 +3674,7 @@ fn notice_pass(
     };
     let peer_notices = desktop.peer_notices();
     let reached = phone_mode.is_some() || desktop.rests_phone();
-    notifier.reach(reached, at, unix_ms);
+    notifier.reach(reached, at);
     // Withdraw before expiring handoffs, so an answered row never falls
     // through to the next place in the same pass (B71).
     let pass = (notifier.seeded() || read).then(|| notifier.observe(list, at, unix_ms));
@@ -3715,7 +3715,7 @@ fn notice_pass(
         // A computer that said nothing may have shown it, and it never rings
         // twice.
         if refused && nowhere(&placed) {
-            notifier.not_placed(&ring, at, unix_ms);
+            notifier.not_placed(&ring, at);
             continue;
         }
         record_ring(notifier, &mut judged, ring, &placed, phone, true);
@@ -3728,7 +3728,7 @@ fn notice_pass(
             notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS)
         });
         if nowhere(&placed) {
-            notifier.not_placed(&ring, at, unix_ms);
+            notifier.not_placed(&ring, at);
             continue;
         }
         let phone =

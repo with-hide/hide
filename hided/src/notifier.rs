@@ -160,16 +160,31 @@ struct Gone {
     asks: Vec<String>,
 }
 
-/// A line's asks that never rang, each with until when, by the clock on the
-/// wall, it may wait for a place that can take it; none for one that has had a
-/// place since it entered. The wall's clock goes on while the computer sleeps
-/// and through a start of Hide.
-type Waits = BTreeMap<String, Option<u64>>;
-
-/// A wait that begins at `unix_ms`.
-fn wait_from(unix_ms: u64) -> u64 {
-    unix_ms + VANISHED_TTL.as_millis() as u64
+/// How long an ask that never rang may wait for a place that can take it, from
+/// when it entered, by the wall's clock, which goes on while the computer
+/// sleeps and through a start of Hide.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Wait {
+    until_unix_ms: u64,
+    /// There was no place for it at some time since it entered: only then is
+    /// it old news past its time.
+    waited: bool,
 }
+
+impl Wait {
+    /// The latest time one that enters at `unix_ms` waits until; a clock set
+    /// back gives none more.
+    fn latest(unix_ms: u64) -> u64 {
+        unix_ms + VANISHED_TTL.as_millis() as u64
+    }
+
+    fn over(&self, unix_ms: u64) -> bool {
+        self.waited && self.until_unix_ms <= unix_ms
+    }
+}
+
+/// A line's asks that never rang.
+type Waits = BTreeMap<String, Wait>;
 
 #[derive(Debug)]
 struct Batch {
@@ -245,21 +260,16 @@ impl Notifier {
     /// lines that enter wait together, which the file says; a place that
     /// comes gives them a settle window more, by when the file says they wait
     /// no longer, so a Hide that ends as they ring never has them ring again.
-    pub fn reach(&mut self, reached: bool, at: Instant, unix_ms: u64) {
+    pub fn reach(&mut self, reached: bool, at: Instant) {
         if self.reached == reached {
             return;
         }
         self.reached = reached;
         if let Some(batch) = &mut self.pending {
             batch.due = at + SETTLE;
-            if !reached {
-                let asks = batch
-                    .rows
-                    .iter_mut()
-                    .flat_map(|(_, asks)| asks.values_mut());
-                for until in asks {
-                    until.get_or_insert(wait_from(unix_ms));
-                }
+            let asks = batch.rows.iter_mut();
+            for wait in asks.flat_map(|(_, asks)| asks.values_mut()) {
+                wait.waited |= !reached;
             }
             self.rung.touch();
         }
@@ -267,7 +277,7 @@ impl Notifier {
 
     /// `ring` found no place after all: its lines wait again, as if they had
     /// not rung, for the rest of their time.
-    pub fn not_placed(&mut self, ring: &Ring, at: Instant, unix_ms: u64) {
+    pub fn not_placed(&mut self, ring: &Ring, at: Instant) {
         let asks = ring.asks.iter().flat_map(|(_, asks)| asks.keys());
         self.rung.forget(asks);
         let batch = self.pending.get_or_insert_with(|| Batch {
@@ -277,7 +287,13 @@ impl Notifier {
         for (key, asks) in &ring.asks {
             let asks = asks.iter();
             let asks: Waits = asks
-                .map(|(ask, until)| (ask.clone(), until.or(Some(wait_from(unix_ms)))))
+                .map(|(ask, wait)| {
+                    let waited = Wait {
+                        waited: true,
+                        ..*wait
+                    };
+                    (ask.clone(), waited)
+                })
                 .collect();
             match batch.rows.iter_mut().find(|(row, _)| row == key) {
                 Some((_, waits)) => waits.extend(asks),
@@ -456,11 +472,11 @@ impl Notifier {
     /// those the Hide before it left whose line the list has not held yet.
     fn waits(&self) -> Vec<(String, u64)> {
         let rows = self.pending.iter().flat_map(|batch| &batch.rows);
-        let asks: BTreeMap<&String, &Option<u64>> = rows.flat_map(|(_, asks)| asks).collect();
+        let asks: BTreeMap<&String, &Wait> = rows.flat_map(|(_, asks)| asks).collect();
         let left = self.left.iter().flat_map(|left| &left.waits);
         let left = left.filter(|(ask, _)| !asks.contains_key(ask) && !self.rung.contains(ask));
         let now = asks.iter().filter(|_| !self.reached);
-        now.filter_map(|(ask, until)| Some(((*ask).clone(), (**until)?)))
+        now.map(|(ask, wait)| ((*ask).clone(), wait.until_unix_ms))
             .chain(left.map(|(ask, until)| (ask.clone(), *until)))
             .collect()
     }
@@ -566,6 +582,7 @@ impl Notifier {
     /// ask that waited for a place as the Hide before this one ended has the
     /// rest of its time.
     fn enter(&mut self, list: &TurnList, at: Instant, unix_ms: u64) {
+        let latest = Wait::latest(unix_ms);
         let mut entered = 0;
         for row in list.rows() {
             if !row.rings(|ask| self.rung.contains(ask)) {
@@ -589,10 +606,14 @@ impl Notifier {
                 waits.entry(ask.clone()).or_insert_with(|| {
                     entered += 1;
                     let left = self.left.as_ref().and_then(|left| left.waits.get(ask));
-                    let from_now = wait_from(unix_ms);
-                    left.map(|until| *until.min(&from_now))
-                        .or((!self.reached).then_some(from_now))
+                    Wait {
+                        until_unix_ms: left.copied().unwrap_or(latest),
+                        waited: left.is_some() || !self.reached,
+                    }
                 });
+            }
+            for wait in waits.values_mut() {
+                wait.until_unix_ms = wait.until_unix_ms.min(latest);
             }
         }
         if entered > 0 {
@@ -700,11 +721,7 @@ impl Notifier {
         let mut asks = Vec::new();
         let mut old = 0;
         for (row, waits) in ringing {
-            let new = |ask: &str| {
-                waits
-                    .get(ask)
-                    .is_some_and(|until| until.is_none_or(|until| until > unix_ms))
-            };
+            let new = |ask: &str| waits.get(ask).is_some_and(|wait| !wait.over(unix_ms));
             if !self.admit(&row.asks) {
                 continue;
             }
@@ -714,7 +731,7 @@ impl Notifier {
             }
             lines.push((row, row.worded(|ask| !new(ask))));
             let news = waits.iter().filter(|(ask, _)| new(ask));
-            let news = news.map(|(ask, until)| (ask.clone(), *until)).collect();
+            let news = news.map(|(ask, wait)| (ask.clone(), *wait)).collect();
             asks.push((row.key().clone(), news));
         }
         if old > 0 {
