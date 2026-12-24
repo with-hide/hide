@@ -1,7 +1,7 @@
-// The phone keeps its header and answer controls around the shared desktop mission graph.
+// A mission's page on the phone: its head, then its map in small cards (`PhoneMissionMap`) or its list, where what it asks is answered.
 
 import { CheckIcon, ChevronRightIcon, CircleAlertIcon, FilePlusIcon, ListIcon, NetworkIcon, ThumbsUpIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useElapsed } from "../components/elapsed";
 import { GatePlanList } from "../components/mission-gate";
 import { MissionDestinationTag } from "../components/mission-options";
@@ -20,11 +20,10 @@ import { DECISION_VIEWS_SHOWN, decisionAnswered, gatesAhead, missionCells, missi
 import { answerMission, askMissionMaterial, goBack, openDetail, reopenMissionView, settleMissionAnswer, settleMissionNet } from "./connection";
 import { PhoneMissionMap } from "./PhoneMissionMap";
 import { MissionSteps } from "./MissionSteps";
-import { Composer, PageHead } from "./layout";
+import { Composer, PageHead, SectionHead } from "./layout";
 import { ConnectionLine } from "./OfflineText";
 import { phoneSteps, progress } from "./missionModel";
-import { BotFace } from "./BotFace";
-import { AgentStatusMark, useThreadBot } from "./parts";
+import { useThreadBot } from "./parts";
 import type { MissionHeldNode, MissionSafetyNet, MissionSkip } from "../snapshot";
 import { noticeText, rowOpens, type PhoneDecisionView, type PhoneMission } from "./protocol";
 import { agentOf, answerSentFor, closeMission, missionOf, openThread, outOfReach, setMissionDraft, setMissionFold, usePhone } from "./store";
@@ -34,14 +33,13 @@ export function MissionDetail() {
   const dim = usePhone(outOfReach);
   // A mission that left the record while its page was open is gone with it; the store closes the page on the next frame.
   if (!mission) return null;
-  return <Page mission={mission} dim={dim} />;
+  return <Page key={mission.id} mission={mission} dim={dim} />;
 }
 
 function Page({ mission, dim }: { mission: PhoneMission; dim: boolean }) {
   const { t } = useInterfaceTranslation();
   const open = missionOpen(mission);
   const { done, total } = progress(mission);
-  const stateWord = open ? (mission.conductor.present ? t("mobile.mission.conductor") : t("mission.noConductor")) : t(STATE_PILL[mission.status]);
   const conductorRow = usePhone((s) => open && !mission.conductor.present ? null : agentOf(s.groups, mission.conductor.agent, s.folded));
   // As on the map, only a present thread Conductor opens. Older Macs put its address on the agent row.
   const thread = (mission.conductor.present ? mission.conductor.thread : null) ?? (conductorRow ? rowOpens(conductorRow) : null);
@@ -49,9 +47,17 @@ function Page({ mission, dim }: { mission: PhoneMission; dim: boolean }) {
   const agent = conductorRow ? mission.conductor.agent : null;
   const onConductor = thread && bot ? () => openThread(bot.id, thread.thread) : agent ? () => openDetail(agent) : null;
   const asking = open && mission.decision !== null;
-  // A finished mission whose steps stayed on the Mac has no progress to count.
-  const stepsOmitted = mission.nodes_omitted ?? 0;
-  const [map, setMap] = useState(false);
+  const net = open ? (mission.safety_net ?? null) : null;
+  // What the list has to answer, in one line: an answer on its way asks nothing more.
+  const ask = asking && !decisionAnswered(mission) ? t("mobile.mission.decision") : net ? safetyNetLine(net, t) : null;
+  // A finished mission whose steps stayed on the Mac has no progress to count, and no map.
+  const stepsOmitted = (mission.nodes_omitted ?? 0) > 0;
+  const mapped = mission.nodes.length > 0 && !stepsOmitted;
+  // A mission that asks opens on the list, where the answer is; any other opens on its map. What comes later never turns the page by itself.
+  const [wanted, setWanted] = useState<"map" | "list">(ask ? "list" : "map");
+  const map = mapped && wanted === "map";
+  // The count says `끝남` already, so a word leads it only where it says more: a cancelled mission, one with no count, or one nobody conducts.
+  const stateWord = open ? (mission.conductor.present ? null : t("mission.noConductor")) : stepsOmitted || mission.status === "cancelled" ? t(STATE_PILL[mission.status]) : null;
   const destinations = headDestinations(mission);
   const named = destinations.some((to) => to.repo != null);
   return (
@@ -62,23 +68,21 @@ function Page({ mission, dim }: { mission: PhoneMission; dim: boolean }) {
         line={
           // One line (Doop 14): the branch gives way first and is cut with `…`, then the Conductor's words; the count never shrinks.
           <span className="flex min-w-0 flex-1 items-center gap-x-xs overflow-hidden whitespace-nowrap">
-            {onConductor ? null : (
-              <span className="flex min-w-0 shrink items-center gap-xs" data-phone-mission-conductor={mission.conductor.present ? "present" : "none"}>
-                {bot ? <BotFace bot={bot} size="mark" /> : open && mission.conductor.present && conductorRow ? <AgentStatusMark agent={conductorRow} /> : null}
-                <span className="min-w-0 truncate">{stateWord}</span>
-              </span>
-            )}
-            {stepsOmitted > 0 ? null : <span className="shrink-0" data-phone-mission-progress="true">{onConductor ? null : "· "}{t("mobile.mission.progress", { done, total })}</span>}
+            {stateWord ? <span className="min-w-0 shrink truncate" data-phone-mission-state={open ? "conductor" : mission.status}>{stateWord}</span> : null}
+            {stepsOmitted ? null : <span className="shrink-0" data-phone-mission-progress="true">{stateWord ? "· " : null}{t("mobile.mission.progress", { done, total })}</span>}
             {/* Where the results go as the desktop's head names it, in the line's own text (Doop 14), only while a step lands there and the Mac sent the branch (PRD mission-destination D-18, D-38, B17); one repository's branch stays on this line. */}
             {named ? null : destinations.map((to) => <MissionDestinationTag key={to.key} branch={to.branch} touch className="shrink-[10] border-none px-none text-body" />)}
           </span>
         }
         action={
-          mission.nodes.length > 0 ? (
-            <Button variant="ghost" size="icon" aria-pressed={map} aria-label={t(map ? "mobile.mission.showSteps" : "mobile.mission.showMap")} className="-mr-sm size-(--size-touch-target)" data-phone-mission-map-toggle={map ? "map" : "steps"} onClick={() => setMap(!map)}>
-              {map ? <ListIcon aria-hidden="true" className="size-(--size-icon-lg)" /> : <NetworkIcon aria-hidden="true" className="size-(--size-icon-lg)" />}
-            </Button>
-          ) : null
+          <div className="flex items-center">
+            {onConductor ? <ConductorButton name={thread && bot ? `${bot.name} #${thread.thread}` : t("mission.conductor")} onOpen={onConductor} /> : null}
+            {mapped ? (
+              <Button variant="ghost" size="icon" aria-pressed={map} aria-label={t(map ? "mobile.mission.showSteps" : "mobile.mission.showMap")} className="-mr-md size-(--size-touch-target)" data-phone-mission-map-toggle={map ? "map" : "steps"} onClick={() => setWanted(map ? "list" : "map")}>
+                {map ? <ListIcon aria-hidden="true" className="size-(--size-icon-lg)" /> : <NetworkIcon aria-hidden="true" className="size-(--size-icon-lg)" />}
+              </Button>
+            ) : null}
+          </div>
         }
       >
         {/* Several repositories' branches wrap on a row of their own under the line, each tag whole on a narrow phone, its name and branch cut with `…` only past their own widths (PRD mission-multi-repo D-18). */}
@@ -87,39 +91,47 @@ function Page({ mission, dim }: { mission: PhoneMission; dim: boolean }) {
             {destinations.map((to) => <MissionDestinationTag key={to.key} branch={to.branch} repo={to.repo} touch wide className="border-none px-none text-body" />)}
           </div>
         ) : null}
-        {onConductor ? <ConductorButton mission={mission} name={bot ? bot.name : open ? t("mission.conductor") : stateWord} mark={bot ? <BotFace bot={bot} size="mark" /> : open && conductorRow ? <AgentStatusMark agent={conductorRow} /> : null} detail={thread && bot ? `#${thread.thread}` : null} onOpen={onConductor} /> : null}
         {mission.nodes.length > 0 ? <div className="mt-sm"><ProgressCells tones={missionCells(mission)} size="head" /></div> : null}
       </PageHead>
       <ConnectionLine className="px-lg" />
-      <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
-        {asking ? <DecisionCard mission={mission} reachable={!dim} /> : null}
-        {open && mission.safety_net ? <SafetyNet key={safetyNetKey(mission.safety_net)} mission={mission} net={mission.safety_net} onConductor={onConductor} /> : null}
-        <NetRefusal mission={mission} />
-        {/* Where the operator will look, over a plan that waits for approval, as the desktop's map lists it (PRD mission-human-gate B1, B13). */}
-        <GatePlanList nodes={mission.status === "planning" ? gatesAhead(mission) : []} className="pt-lg" />
-        {/* The steps are the page's list; the desktop graph waits behind the head's map button (Doop 14). */}
-        {map ? <PhoneMissionMap key={mission.id} mission={mission} /> : <MissionSteps mission={mission} />}
-        <Decided mission={mission} />
-      </div>
-      {asking ? <WrittenAnswer mission={mission} reachable={!dim} /> : null}
+      {map ? (
+        <div className={cn("flex min-h-0 flex-1 flex-col", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+          {ask ? (
+            <RowButton className="min-h-(--size-touch-target) shrink-0 gap-sm rounded-none border-b border-border px-lg text-body font-semibold text-mission-hold" onClick={() => setWanted("list")} data-phone-mission-ask="true">
+              <StatusMark mark="turn" />
+              <span className="min-w-0 flex-1 truncate">{ask}</span>
+              <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
+            </RowButton>
+          ) : null}
+          <PhoneMissionMap mission={mission} />
+        </div>
+      ) : (
+        <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+          {asking ? <DecisionCard mission={mission} reachable={!dim} /> : null}
+          {net ? <SafetyNet key={safetyNetKey(net)} mission={mission} net={net} onConductor={onConductor} /> : null}
+          <NetRefusal mission={mission} />
+          {/* Where the operator will look, over a plan that waits for approval, as the desktop's map lists it (PRD mission-human-gate B1, B13). */}
+          <GatePlanList nodes={mission.status === "planning" ? gatesAhead(mission) : []} className="pt-lg" />
+          <MissionSteps mission={mission} />
+          <Decided mission={mission} />
+        </div>
+      )}
+      {asking && !map ? <WrittenAnswer mission={mission} reachable={!dim} /> : null}
     </main>
   );
 }
 
 /**
- * The way to whoever conducts the mission, a filled row of a finger's height under the head's line that opens their
- * conversation (operator decision 2026-12-22): it stays in the head, so it is in reach however far the steps are scrolled.
+ * The way to whoever conducts the mission, `대화 ›` in the head beside the map's button (operator decision 2026-12-22, mission-184 M5), so
+ * it is in reach however far the steps are scrolled. Its accessible name says whose conversation it is. The pill is lower than the press.
  */
-function ConductorButton({ mission, mark, name, detail, onOpen }: { mission: PhoneMission; mark: ReactNode; name: string; detail: string | null; onOpen: () => void }) {
+function ConductorButton({ name, onOpen }: { name: string; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <Button variant="secondary" className="mt-sm h-auto min-h-(--size-touch-target) w-full justify-start gap-sm px-md text-body" onClick={onOpen} data-phone-mission-chat="true" data-phone-mission-conductor={mission.conductor.present ? "present" : "none"}>
-      {mark}
-      <span className="min-w-0 truncate">{name}</span>
-      {detail ? <span className="shrink-0 text-muted-foreground">{detail}</span> : null}
-      <span className="ml-auto flex shrink-0 items-center gap-xs text-muted-foreground">
+    <Button variant="text" size="inline" className="min-h-(--size-touch-target)" aria-label={`${t("mobile.mission.chat")} · ${name}`} onClick={onOpen} data-phone-mission-chat="true">
+      <span className="flex h-(--size-control) items-center gap-xxs rounded-full bg-secondary pr-sm pl-md text-body">
         {t("mobile.mission.chat")}
-        <ChevronRightIcon aria-hidden="true" className="size-(--size-icon)" />
+        <ChevronRightIcon aria-hidden="true" />
       </span>
     </Button>
   );
@@ -206,12 +218,7 @@ function Decided({ mission }: { mission: PhoneMission }) {
   if (skips.length === 0) return null;
   return (
     <section className="pt-lg" data-phone-mission-decided={unfolded ? "open" : "folded"}>
-      <h2 className="flex items-center justify-between gap-md pb-xs text-body text-muted-foreground">
-        <span>{t("mission.decided", { count: skips.length })}</span>
-        <Button variant="text" size="inline" aria-expanded={unfolded} className="min-h-(--size-touch-target)" data-phone-fold={key} onClick={() => setMissionFold(key, !unfolded)}>
-          {unfolded ? t("missionScreen.fewer") : t("mobile.mission.unfold")}
-        </Button>
-      </h2>
+      <SectionHead title={t("mission.decided", { count: skips.length })} count={null} fold={{ open: unfolded, onToggle: () => setMissionFold(key, !unfolded), tag: key }} />
       {unfolded ? (
         <ul className="divide-y divide-border border-b border-border">
           {skips.map((skip) => <SkipStep key={`${skip.node}:${skip.line}`} skip={skip} />)}
@@ -390,21 +397,19 @@ function WrittenAnswer({ mission, reachable }: { mission: PhoneMission; reachabl
   const left = ANSWER_LIMIT - draft.length;
   return (
     <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-sm">
-      <div className="pb-md">
-        <Composer
-          value={draft}
-          onChange={(value) => setMissionDraft(mission.id, value)}
-          onSubmit={() => { if (text && !blocked) answerMission(mission, { text }, text); }}
-          placeholder={t("mobile.mission.replyPlaceholder")}
-          ring
-          disabled={view.closed}
-          away={!reachable}
-          sendDisabled={blocked || text.length === 0}
-          input={{ maxLength: ANSWER_LIMIT, "aria-label": t("mission.banner.input"), "data-phone-answer-input": "true" }}
-          send={{ "data-phone-answer-send": "true" }}
-        />
-      </div>
-      {left <= 100 ? <p className="-mt-sm pb-md text-body text-muted-foreground" data-phone-answer-left={left}>{t("mission.banner.left", { count: left })}</p> : null}
+      <Composer
+        value={draft}
+        onChange={(value) => setMissionDraft(mission.id, value)}
+        onSubmit={() => { if (text && !blocked) answerMission(mission, { text }, text); }}
+        placeholder={t("mobile.mission.replyPlaceholder")}
+        ring
+        disabled={view.closed}
+        away={!reachable}
+        sendDisabled={blocked || text.length === 0}
+        input={{ maxLength: ANSWER_LIMIT, "aria-label": t("mission.banner.input"), "data-phone-answer-input": "true" }}
+        send={{ "data-phone-answer-send": "true" }}
+      />
+      {left <= 100 ? <p className="pt-xs text-body text-muted-foreground" data-phone-answer-left={left}>{t("mission.banner.left", { count: left })}</p> : null}
     </footer>
   );
 }

@@ -22,16 +22,17 @@ const NO_OVERLAY: readonly OverlayEdge[] = [];
  * Nodes that wait on one another, drawn by what they wait on, left to right
  * or (`flow` down) top down: placed by the layout worker once every node is
  * measured, in plain layers until then or when the layout refuses the graph.
+ * `across` is how many cards wide the parts nothing joins may stand beside each other before the next goes under them.
  * `overlay` edges are drawn from where the cards stand and never move them.
  */
-export function DependencyGraphView<T>({ graph, draw, idOf, flow = "across", gaps = ACROSS_GAPS, edgeLook, overlay = NO_OVERLAY, order = "free" }: { graph: LayeredGraph<T>; draw: (value: T) => ReactNode; idOf: (value: T) => string; flow?: Flow; gaps?: GraphGaps; edgeLook?: (edge: GraphEdge) => EdgeLook; overlay?: readonly OverlayEdge[]; order?: LayerOrder }) {
+export function DependencyGraphView<T>({ graph, draw, idOf, flow = "across", gaps = ACROSS_GAPS, edgeLook, overlay = NO_OVERLAY, order = "free", across }: { graph: LayeredGraph<T>; draw: (value: T) => ReactNode; idOf: (value: T) => string; flow?: Flow; gaps?: GraphGaps; edgeLook?: (edge: GraphEdge) => EdgeLook; overlay?: readonly OverlayEdge[]; order?: LayerOrder; across?: number }) {
   const box = useRef<HTMLDivElement>(null);
   const marker = `dependency-arrow-${useId()}`;
   const values = graph.layers.flat();
   const down = flow === "down";
   // What the layout depends on: the nodes, the edges and the way it runs, not the object a snapshot rebuilt.
   const structure = JSON.stringify([values.map(idOf), graph.edges.map((edge) => [edge.from, edge.to]), flow]);
-  const placement = useDependencyPlacement(box, structure, flow, gaps, order);
+  const placement = useDependencyPlacement(box, structure, flow, gaps, order, across);
   const places = placement ? values.map((value) => placement.nodes.get(idOf(value))) : [];
   const placed = placement !== null && places.every((place) => place !== undefined);
   const arrows = useMeasuredPaths(
@@ -158,7 +159,7 @@ function EdgeLabel({ path, d, label, id, dimmed }: { path: string; d: string; la
  * structure the layout refused stays in columns without asking again, and
  * the reason goes to the diagnostic log once.
  */
-function useDependencyPlacement(box: RefObject<HTMLDivElement | null>, structure: string, flow: Flow, gaps: GraphGaps, order: LayerOrder): Placement | null {
+function useDependencyPlacement(box: RefObject<HTMLDivElement | null>, structure: string, flow: Flow, gaps: GraphGaps, order: LayerOrder, across: number | undefined): Placement | null {
   const [placed, setPlaced] = useState<{ key: string; placement: Placement } | null>(null);
   const [measured, setMeasured] = useState<{ key: string; nodes: NodeBox[] } | null>(null);
   // The one structure the layout refused; another structure clears it.
@@ -192,7 +193,7 @@ function useDependencyPlacement(box: RefObject<HTMLDivElement | null>, structure
     workerElk()
       .then((elk) => {
         if (!Number.isFinite(spacing.betweenLayers) || !Number.isFinite(spacing.betweenNodes)) throw new Error("the graph's spacing tokens are not set");
-        return placeWithin(elk, measured.nodes, edges, spacing, LAYOUT_TIMEOUT_MS, flow, order);
+        return placeWithin(elk, measured.nodes, edges, spacing, LAYOUT_TIMEOUT_MS, flow, order, across);
       })
       .then(
         (placement) => {
@@ -207,6 +208,6 @@ function useDependencyPlacement(box: RefObject<HTMLDivElement | null>, structure
     return () => {
       current = false;
     };
-  }, [measured, structure, flow, gaps.layers, gaps.nodes, order]);
+  }, [measured, structure, flow, gaps.layers, gaps.nodes, order, across]);
   return placed?.key.startsWith(`${structure}|`) ? placed.placement : null;
 }

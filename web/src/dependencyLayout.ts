@@ -140,7 +140,7 @@ export function backPath(from: Box, to: Box, gap: number, flow: Flow = "down"): 
 /** How a layer's cards are ordered: as the layout finds fewest crossings, or as the caller gave them. */
 export type LayerOrder = "free" | "given";
 
-export async function placeGraph(elk: Pick<ELK, "layout">, nodes: readonly NodeBox[], edges: readonly GraphEdge[], spacing: Spacing, flow: Flow = "across", order: LayerOrder = "free"): Promise<Placement> {
+export async function placeGraph(elk: Pick<ELK, "layout">, nodes: readonly NodeBox[], edges: readonly GraphEdge[], spacing: Spacing, flow: Flow = "across", order: LayerOrder = "free", across?: number): Promise<Placement> {
   if (nodes.length > LAYOUT_NODE_LIMIT) throw new Error(`dependency graph has ${nodes.length} nodes, over the layout limit of ${LAYOUT_NODE_LIMIT}`);
   const known = new Set(nodes.map((node) => node.id));
   const input: ElkNode = {
@@ -154,6 +154,7 @@ export async function placeGraph(elk: Pick<ELK, "layout">, nodes: readonly NodeB
       ...(flow === "down" ? { "elk.layered.layering.strategy": "LONGEST_PATH_SOURCE", "elk.layered.nodePlacement.bk.fixedAlignment": "BALANCED" } : {}),
       // A caller whose layer order means something (a row's first card, then its `+N`) keeps it.
       ...(order === "given" ? { "elk.layered.crossingMinimization.forceNodeModelOrder": "true", "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES" } : {}),
+      ...(across ? partsAcross(nodes, across, spacing.betweenNodes) : {}),
       "elk.layered.spacing.nodeNodeBetweenLayers": String(spacing.betweenLayers),
       "elk.spacing.nodeNode": String(spacing.betweenNodes),
       "elk.layered.spacing.edgeNodeBetweenLayers": String(spacing.betweenNodes / 2),
@@ -177,15 +178,25 @@ export async function placeGraph(elk: Pick<ELK, "layout">, nodes: readonly NodeB
   return { width: laid.width ?? 0, height: laid.height ?? 0, nodes: placed, edges: routed };
 }
 
+/**
+ * The parts nothing joins stand beside each other up to `across` cards wide. The layout takes that width as a share of the
+ * square its parts would fill, so their area is counted here, a pixel over so the last card of a full row still fits.
+ */
+function partsAcross(nodes: readonly NodeBox[], across: number, gap: number) {
+  const row = across * Math.max(0, ...nodes.map((node) => node.width)) + (across - 1) * gap + 1;
+  const area = nodes.reduce((sum, node) => sum + node.width * node.height, 0);
+  return { "elk.aspectRatio": String(row / Math.sqrt(Math.max(1, area))), "elk.spacing.componentComponent": String(gap) };
+}
+
 /** `placeGraph` with a deadline: a layout that does not answer in time is refused, and the worker is ended so it cannot keep working. */
-export function placeWithin(elk: Pick<ELK, "layout" | "terminateWorker">, nodes: readonly NodeBox[], edges: readonly GraphEdge[], spacing: Spacing, timeoutMs = LAYOUT_TIMEOUT_MS, flow: Flow = "across", order: LayerOrder = "free"): Promise<Placement> {
+export function placeWithin(elk: Pick<ELK, "layout" | "terminateWorker">, nodes: readonly NodeBox[], edges: readonly GraphEdge[], spacing: Spacing, timeoutMs = LAYOUT_TIMEOUT_MS, flow: Flow = "across", order: LayerOrder = "free", across?: number): Promise<Placement> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       elk.terminateWorker();
       dropWorker(elk);
       reject(new Error(`dependency graph layout took longer than ${timeoutMs} ms`));
     }, timeoutMs);
-    placeGraph(elk, nodes, edges, spacing, flow, order).then(
+    placeGraph(elk, nodes, edges, spacing, flow, order, across).then(
       (placement) => {
         clearTimeout(timer);
         resolve(placement);
