@@ -7404,7 +7404,6 @@
                 "bot_invite_stale",
                 "relay_version_mismatch",
                 "bot_files_unsupported",
-                "desk_thread_unsaved",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -7480,7 +7479,6 @@
                 "bot_invite_stale",
                 "relay_version_mismatch",
                 "bot_files_unsupported",
-                "desk_thread_unsaved",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -7560,7 +7558,6 @@
                 "bot_files_unsupported",
                 "thread_not_found",
                 "desk_queued_full",
-                "desk_thread_unsaved",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -7639,7 +7636,6 @@
                 "bot_files_unsupported",
                 "thread_not_found",
                 "desk_queued_full",
-                "desk_thread_unsaved",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -15500,7 +15496,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:7f2cd8a5a9f049a5c68eb8fa15ba8fe5acc5667a78c706d22c1f5b46154e5c7e",
+    "digest": "sha256:184d0784444a1ffd51f1c2095b56078cc9d2077ed94d5e53c2a93c2ea608ad5e",
     "envelopes": {
         "access": {
             "answer": "value",

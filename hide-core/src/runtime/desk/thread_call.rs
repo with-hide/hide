@@ -233,9 +233,9 @@ impl Runtime {
     }
 
     /// Answers a call made from `surface`: its value, whether the screen
-    /// changed, and the writes its answer must see on disk first (a taken
-    /// message's, a thread delete's), which the caller waits for off the
-    /// owner thread (`DeskThreadAnswer::settle`).
+    /// changed, and the writes its answer must see on disk first (a thread
+    /// delete's), which the caller waits for off the owner thread
+    /// (`DeskThreadAnswer::settle`).
     pub(crate) fn desk_thread_call_prepared(
         &mut self,
         call: DeskThreadCall,
@@ -275,9 +275,7 @@ impl Runtime {
                     }
                     code.to_owned()
                 })?;
-                // A check too: what it answers may be a message taken before.
-                let saving = self.desk.threads.unsaved().into_iter().collect();
-                Ok((encode(serde_json::to_value(sent))?, !check, saving))
+                Ok((encode(serde_json::to_value(sent))?, !check, Vec::new()))
             }
             DeskThreadCall::Read(read) => {
                 let page = self.desk_thread_page_prepared(&read, DESK_THREAD_PAGE_BYTES, window)?;
@@ -504,9 +502,8 @@ impl Runtime {
         if let Some(mut sent) = self.desk_sent_before(&send) {
             // Only a connection reads on from its message (`hide bot read
             // --after`) and a source send from its window; a window's
-            // post answers its thread alone. A check names it to hided,
-            // which then commits no files for it again.
-            if surface.is_some() && source.is_none() && !send.check {
+            // post answers its thread alone.
+            if surface.is_some() && source.is_none() {
                 sent.item = None;
             }
             return Ok(sent);

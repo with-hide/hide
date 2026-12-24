@@ -829,13 +829,6 @@ impl Threads {
         }
     }
 
-    /// The wait for what the threads hold now to be on disk; none when it is.
-    pub(super) fn unsaved(&self) -> Option<crate::latest_file::Written> {
-        let pending = self.store.as_ref().is_some_and(ThreadStore::index_pending);
-        // Handed again, so a writer a failed write stopped tries once more.
-        pending.then(|| self.save_index_written()).flatten()
-    }
-
     /// [`Self::save_index`], with the wait for it to reach the disk.
     pub(super) fn save_index_written(&self) -> Option<crate::latest_file::Written> {
         if self.unreadable.is_some() {

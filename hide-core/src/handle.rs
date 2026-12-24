@@ -225,10 +225,8 @@ pub(crate) type FindThreads<T = crate::model::DeskThreadsPage> =
     Box<dyn FnOnce() -> Result<T, String> + Send>;
 
 /// A Hide Bot thread call's answer, held until the files it changed are on
-/// disk: a message's thread and the index that lists it, so a Hide killed
-/// right after it said it took one starts with it, and a thread delete's
-/// index without its line and its removed file (review round 1, C1). The
-/// owner thread hands it on and the caller waits.
+/// disk: a thread delete's index without its line and its removed file
+/// (review round 1, C1). The owner thread hands it on and the caller waits.
 pub struct DeskThreadAnswer {
     value: serde_json::Value,
     /// A bot's threads whose records are still to be read for the words a
@@ -1335,12 +1333,12 @@ impl Core {
         &self,
         caller: &str,
         send: crate::model::DeskThreadSend,
-    ) -> Result<DeskThreadAnswer, String> {
+    ) -> Result<serde_json::Value, String> {
         if !check_owner_thread(self, "desk.thread_talk") {
             return Err("desk_thread_unavailable".into());
         }
         let read = self.desk_thread_begin_call(send.thread);
-        let (value, changed, saving) = {
+        let (value, changed) = {
             let mut runtime = lock_recover(&self.runtime);
             let loaded = runtime.desk_thread_read_in(read);
             let answered = runtime.desk_thread_talk(caller, send);
@@ -1350,7 +1348,7 @@ impl Core {
         if changed {
             notify_change(self);
         }
-        Ok(DeskThreadAnswer::new(value, saving, None))
+        Ok(value)
     }
 
     /// The thread a Desk seat caller runs in, the window its conversation

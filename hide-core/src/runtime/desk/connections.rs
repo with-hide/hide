@@ -229,13 +229,12 @@ impl Runtime {
     /// B17): its post or reply goes as a window's does, with the connection
     /// as its author; hided's check and commit of its files run through
     /// here as a window's through `desk_thread_call`. A post or a reply
-    /// sent again with its key answers what the first made. The writes its
-    /// answer must see on disk first are a window's too.
+    /// sent again with its key answers what the first made.
     pub(crate) fn desk_thread_talk(
         &mut self,
         caller: &str,
         mut send: DeskThreadSend,
-    ) -> Result<(Value, bool, Vec<crate::latest_file::Written>), String> {
+    ) -> Result<(Value, bool), String> {
         let talker = self.desk_talker(caller)?.ok_or("invalid_request")?;
         let local = crate::access::is_local(&talker.id);
         let DeskThreadOpener::Operator { from } = send.author else {
@@ -315,7 +314,6 @@ impl Runtime {
                 return Ok((
                     serde_json::to_value(sent).map_err(|e| e.to_string())?,
                     false,
-                    self.desk.threads.unsaved().into_iter().collect(),
                 ));
             }
         }
@@ -344,7 +342,6 @@ impl Runtime {
         Ok((
             serde_json::to_value(sent).map_err(|e| e.to_string())?,
             !check,
-            self.desk.threads.unsaved().into_iter().collect(),
         ))
     }
 }
@@ -420,8 +417,9 @@ mod tests {
         send.author = DeskThreadOpener::Operator {
             from: from.map(str::to_owned),
         };
-        let (value, _, saving) = runtime.desk_thread_talk(caller, send)?;
-        crate::DeskThreadAnswer::new(value, saving, None).settle()
+        runtime
+            .desk_thread_talk(caller, send)
+            .map(|(value, _)| value)
     }
 
     fn command(runtime: &mut Runtime, caller: &str, command: Value) -> Result<Value, String> {
