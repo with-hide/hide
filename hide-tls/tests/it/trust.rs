@@ -71,11 +71,12 @@ fn a_certificate_neither_judge_vouches_for_is_refused_and_told_from_a_network_fa
     assert!(!hide_tls::certificate_refused(&unreached), "{unreached}");
 }
 
-/// The role `a_root_the_system_trusts_is_accepted` runs in a process of its
-/// own, whose environment names the company's root.
-#[cfg(target_os = "linux")]
+/// The role [`a_root_the_system_trusts_is_accepted`] runs in a process of
+/// its own, whose environment names the company's root. On macOS and
+/// Windows it is run by hand on a throwaway machine whose trust store was
+/// given the root.
 #[test]
-#[ignore = "a role of a_root_the_system_trusts_is_accepted"]
+#[ignore = "needs the made-up company's root in the system's trust store"]
 fn reads_through_the_company_root() {
     let (url, served) = answer_once();
     assert_eq!(get(&url).unwrap(), "hello");
