@@ -4352,6 +4352,7 @@ mod tests {
             assert_eq!(told.notices.next_due(), Some(came + settle));
             let rang = told.pass(phone, &two, came + settle);
             assert_eq!(rang, [(channel.to_owned(), 2)], "{place}");
+            told.desktop.answered("macbook", 0, true);
             for later in [came + settle * 2, came + settle * 3] {
                 assert_eq!(told.pass(phone, &two, later), [], "{place}: once");
             }
