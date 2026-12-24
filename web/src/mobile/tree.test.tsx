@@ -232,7 +232,7 @@ describe("the device sheet", () => {
     return <HostList t={t} choose={() => undefined} machines={machines} activeRoom={"a".repeat(43)} active={{ online: true, lastSeen: null, needs: 3, working: 9 }} />;
   }
 
-  it("draws the devices the Mac reaches on a rail under its row, compact and dimmed while not connected, with one short line", async () => {
+  it("draws the devices the Mac reaches set in under its row, dimmed while not connected, and a check on the one being viewed", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const room = "a".repeat(43);
     localStorage.setItem(HOSTS_KEY, JSON.stringify([{ room, name: "MacBook Pro", noiseKey: "b".repeat(43), credential: "credential", protocol: 2, lastSeen: null }]));
@@ -253,7 +253,9 @@ describe("the device sheet", () => {
       expect(mini.textContent).toContain("Mac mini");
       expect(mini.querySelector("[data-phone-device-link]")?.textContent).toBe("SSH");
       expect(mini.querySelector("[data-phone-counts]")?.getAttribute("data-phone-counts")).toBe("1:3");
-      expect(mini.querySelector("[data-phone-counts] .sr-only")?.textContent).toBe("Needs you 1 · Working 3");
+      expect(mini.querySelector("[data-phone-counts]")?.textContent).toBe("Needs You 1 · Working 3");
+      // Nothing waits and nothing works there: no number is drawn.
+      expect(reached.querySelector('[data-phone-device-row="ubuntu"] [data-phone-counts]')?.textContent).toBe("");
       expect(reached.querySelector('[data-phone-device-row="ubuntu"] [data-phone-device-link]')?.textContent).toBe("WSL");
       expect(reached.querySelector('[data-phone-device-row="imac"] [data-phone-device-link]')).toBeNull();
       const old = reached.querySelector('[data-phone-device-row="old"]')!;
@@ -261,14 +263,14 @@ describe("the device sheet", () => {
       expect(old.className).toContain("opacity-(--opacity-dimmed)");
       expect(old.querySelector("[data-phone-device-link]")).toBeNull();
       expect(old.querySelector("[data-phone-counts]")).toBeNull();
-      expect(reached.textContent).toContain("Shown through this Mac. Their agents appear in the list too.");
-      // The Mac's own row is the one being viewed: outlined, its words say so, and its counts sit at the right of the same line.
+      expect(old.textContent).toContain("Not connected");
+      // The Mac's own row is the one being viewed: a check says so, its words to a screen reader, after its counts.
       const mac = container.querySelector('[data-phone-host="true"]')!;
       expect(mac.getAttribute("data-phone-host-viewing")).toBe("true");
       expect(mac.textContent).toContain("Viewing now");
       expect(mac.querySelector("[data-phone-counts]")?.getAttribute("data-phone-counts")).toBe("3:9");
       // Removing moved off the row: no button on it but the row itself.
-      expect(container.querySelectorAll('button[aria-label="Remove device"]')).toHaveLength(0);
+      expect(container.querySelectorAll('button[aria-label="Remove computer"]')).toHaveLength(0);
       expect(container.querySelector("[data-phone-add]")?.textContent).toBe("Add device");
     } finally {
       await act(async () => root.unmount());

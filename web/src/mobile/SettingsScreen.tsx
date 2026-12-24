@@ -1,4 +1,4 @@
-// The phone's Settings page, opened by the button at the top of each list (PRD Hide Bot 2 B35). In this order: the computers this phone is connected to
+// The phone's Settings page, opened from the foot of the device sheet (mission-184). In this order: the computers this phone is connected to
 // (switch, connect another, remove after a confirmation), notifications, language and appearance as one-line values that
 // open a sheet to choose from, the privacy policy and support, and the versions. The same screen in a browser, in the
 // iOS and Android apps and in the demo; only platform permission and recovery differ, the Android app has no
@@ -94,7 +94,7 @@ function AppNotifications() {
   );
 }
 
-/** Settings, a page over the list it was opened from by the button at its top (PRD Hide Bot 2 B35); back returns to that list. */
+/** Settings, a page over the list its device sheet was opened from (mission-184); back returns to that list. */
 export function SettingsScreen({ openSheet = null, onBack }: { /** The gallery's: the sheet already open. */ openSheet?: "language" | "theme" | null; onBack: () => void }) {
   const { t } = useInterfaceTranslation();
   const demo = usePhone((s) => s.demo);

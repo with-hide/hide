@@ -162,3 +162,14 @@ it("moves nothing under a reduced-motion setting", async () => {
   await list.show({ working: ["b", "a"], resting: [], restingOpen: true });
   expect(slides).toEqual([]);
 });
+
+it("slides no row that starts and ends past the same edge of the window, and one that crosses it", async () => {
+  vi.stubGlobal("innerHeight", 10 * ROW);
+  const rows = Array.from({ length: 40 }, (_, at) => `r${at}`);
+  const list = await mount({ working: rows, resting: [], restingOpen: true });
+  // The last row comes to the top, and every other makes room for it one row down.
+  await list.show({ working: ["r39", ...rows.slice(0, 39)], resting: [], restingOpen: true });
+  expect(from("task:r39")).toEqual({ transform: below(39) });
+  expect(from("task:r0")).toEqual({ transform: below(-1) });
+  expect(from("task:r30")).toBeUndefined();
+});

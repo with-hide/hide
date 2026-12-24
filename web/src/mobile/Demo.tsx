@@ -2,11 +2,14 @@
 // host's name wherever a real host's name would show, the host sheet's own panel and the Settings tab's rows, which lead to the real connect flow.
 
 import { ChevronRightIcon, LaptopIcon } from "lucide-react";
+import { DeviceTile } from "../components/device-tile";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { RowButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
+import { cn } from "../lib/utils";
 import { leaveDemo } from "./connection";
+import { Chosen } from "./HostList";
 
 /** Beside the sample host's name, so the name cannot be taken for a computer. */
 export function SamplePill() {
@@ -35,9 +38,9 @@ export function DemoBar() {
 export function DemoHostPanel() {
   const { t } = useInterfaceTranslation();
   return (
-    <div className="flex flex-col gap-md" data-phone-demo-panel="true">
-      <DemoHost className="px-sm" />
-      <p className="break-keep px-sm text-body text-muted-foreground">{t("mobile.demo.panelNote")}</p>
+    <div className="flex flex-col gap-sm" data-phone-demo-panel="true">
+      <DemoHost />
+      <p className="break-keep text-body text-muted-foreground">{t("mobile.demo.panelNote")}</p>
       <Button variant="secondary" className="min-h-(--size-touch-target) px-xl text-subhead" data-phone-demo-connect="true" onClick={() => leaveDemo(true)}>
         {t("mobile.demo.connectReal")}
       </Button>
@@ -46,22 +49,17 @@ export function DemoHostPanel() {
   );
 }
 
-/** The sample host with its pill and its state, as a real computer's row draws them. */
-function DemoHost({ className }: { className: string }) {
+/** The sample host with its pill and the check of the one being viewed, as a real computer's row draws them. */
+function DemoHost({ className }: { className?: string }) {
   const { t } = useInterfaceTranslation();
   return (
-    <div className={`flex items-start gap-md py-md ${className}`}>
-      <LaptopIcon aria-hidden="true" className="mt-xs size-(--size-icon-lg) shrink-0 text-muted-foreground" />
-      <span className="flex min-w-0 flex-1 flex-col gap-xs">
-        <span className="flex min-w-0 items-center gap-sm">
-          <span className="min-w-0 whitespace-normal break-keep text-subhead font-medium">{t("mobile.demo.host")}</span>
-          <SamplePill />
-        </span>
-        <span className="flex items-center gap-xs text-body text-muted-foreground">
-          <span aria-hidden="true" className="size-(--size-status-mark) shrink-0 rounded-full bg-success" />
-          {t("mobile.devices.viewing")}
-        </span>
+    <div className={cn("flex min-h-(--size-touch-target) items-center gap-md py-sm", className)}>
+      <DeviceTile icon={LaptopIcon} />
+      <span className="flex min-w-0 flex-1 items-center gap-sm">
+        <span className="min-w-0 truncate text-title">{t("mobile.demo.host")}</span>
+        <SamplePill />
       </span>
+      <Chosen t={t} />
     </div>
   );
 }

@@ -100,6 +100,9 @@ export const agent: PhoneAgent = {
   demand: "question", emphasized: true, holds_notification: true,
 };
 
+/** Where the listed agent's sign-in is (`signIn`). */
+export const SIGN_IN_AT = "https://accounts.example.com/signin/continue?client=store-connect&code=ABCD-1234";
+
 /** What a computer from before its lists and efforts sends of who a start can name: the agents and their models' ids. */
 const OLDER_STARTS = { kinds: [{ id: "claude", models: ["opus"] }], remembered: { kind: "claude", models: {} } };
 
@@ -170,8 +173,14 @@ export async function startPhoneRelay(port = 0) {
      * and a child session and a subagent running, and thread 42 asks, has its Views and runs its agent's work in the background.
      */
     tray: false,
-    /** The computer takes a reply of several lines, as every one from 1.2.12 on does (`answer` in its hello); and how many more phones it has. */
-    answer: false, otherPhones: 0,
+    /** The computer takes a reply of several lines, as every one from 1.2.12 on does (`answer` in its hello); and the machines it opens that run work of their own. */
+    answer: false, machines: [] as { machine: string; name: string }[],
+    /**
+     * The lists (mission-184): the listed agent waits for the person to sign in at an address longer than a phone is wide, until a Done
+     * (`signIn`); the worker of `workers` that turned to asking (`askingWorker`); and the pane a start makes, at work from then on
+     * (`started`), the listed agent's while none is named.
+     */
+    signIn: false, askingWorker: null as number | null, started: null as string | null,
     /** What the session's conversation holds, in place of its one line; and what waits over the bot's main box (`확인할 것`). */
     spoken: null as { id: number; who: "you" | "agent"; text: string; truncated: boolean; at_ms: number }[] | null, checks: false,
     /** What the answer to opening a View waits on, so a spec sees the phone's own copy of it stand first. */
@@ -199,10 +208,15 @@ export async function startPhoneRelay(port = 0) {
       await send(t.id, { type: "look_end", request_id: t.requestId, view_id: t.viewId });
     }
   };
+  const worker = (at: number) => ({ kind: "agent" as const, ...agent, pane_id: `${state.pane}-work-${at}`, root_pane_id: `${state.pane}-work-${at}`, group: "working" as const, mark: "going" as const, title: `Work ${at + 1}`, status_code: "working" as const, demand: "none" as const, line: null, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - 60_000 });
+  const workers = () => [
+    ...(state.started === null ? [] : [{ ...worker(0), pane_id: state.started, root_pane_id: state.started, title: "Start the next task" }]),
+    ...Array.from({ length: state.workers }, (_, at) => worker(at)).filter((_, at) => at !== state.askingWorker),
+  ];
   const groups = (): ServerFrame => ({ type: "agents", interface_language: state.interfaceLanguage, color_theme: null, devices: [{ device_id: "local", label: null, local: true, connected: true, needs_you: 1, working: 2 }, ...(state.reached ? [{ device_id: "mini", label: "Mac mini", connected: true, needs_you: 0, working: 0, link: "ssh" as const }] : [])], groups: [
-    { group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.tray ? TRAY_AGENT : {}), ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
-    state.workers > 0
-      ? { group: "working", count: state.workers, rows: Array.from({ length: state.workers }, (_, at) => ({ kind: "agent", ...agent, pane_id: `${state.pane}-work-${at}`, root_pane_id: `${state.pane}-work-${at}`, group: "working", mark: "going", title: `Work ${at + 1}`, status_code: "working", demand: "none", line: null, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - 60_000 })) }
+    { group: "needs_you", count: state.askingWorker === null ? 1 : 2, rows: [...(state.askingWorker === null ? [] : [{ ...worker(state.askingWorker), group: "needs_you" as const, mark: "turn" as const, demand: "question" as const, status_code: "question" as const }]), { kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.tray ? TRAY_AGENT : {}), ...(state.signIn ? { human_turn: { id: `${state.pane}.1`, kind: "auth" as const, place: SIGN_IN_AT, pane_id: state.pane, title: agent.title, since_unix_ms: 1, own: true } } : {}), ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
+    state.workers > 0 || state.started !== null
+      ? { group: "working", count: workers().length, rows: workers() }
       : state.working
       ? { group: "working", count: 1, rows: [{ kind: "agent", ...agent, pane_id: `${state.pane}-work`, root_pane_id: `${state.pane}-work`, group: "working", mark: "going", title: "Tidy the install guide", status_code: "working", demand: "none", line: null, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - 60_000 }] }
       : { group: "working", count: 2, rows: [] },
@@ -260,7 +274,7 @@ export async function startPhoneRelay(port = 0) {
       }
       if (data.pair) await send(id, { type: "paired", credential, phone_id: "phone-one", name: "Phone" });
       await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.answer ? { answer: true } : {}), ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}), ...(state.switch ? { switch: true } : {}), ...(state.askFold ? { ask_fold: true } : {}), ...(state.look && "changes" in state.look ? { look_code: true } : {}) });
-      await send(id, { type: "meta", push_mode: state.push ? "app_closed" : "off", other_phones: state.otherPhones });
+      await send(id, { type: "meta", push_mode: state.push ? "app_closed" : "off", other_phones: 0, machines: state.machines });
       await send(id, groups());
       await send(id, missions());
       if (state.automations) await send(id, { type: "automations", zone: "UTC", items: [{ id: "nightly", name: "Nightly build", schedule: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: Date.now() + 3_600_000, running: false, unseen: 0, records: [] }] });
@@ -339,7 +353,15 @@ export async function startPhoneRelay(port = 0) {
       await send(id, { type: "input_result", request_id: String(data.request_id), ok: true, reason: null });
     }
     else if (data.type === "start_sheet" && data.open) await send(id, { type: "start_catalog", targets: [{ id: "checkout-one", device_id: "test-device", place: "project · main", device_label: null, connected: true }], core_platform: "macos aarch64", ...state.starts });
-    else if (data.type === "start_agent") await send(id, { type: "start_result", request_id: String(data.request_id), ok: true, reason: null, device_id: agent.device_id, pane_id: agent.pane_id });
+    else if (data.type === "start_agent") {
+      await send(id, { type: "start_result", request_id: String(data.request_id), ok: true, reason: null, device_id: agent.device_id, pane_id: state.started ?? agent.pane_id });
+      if (state.started !== null) await send(id, groups());
+    }
+    else if (data.type === "human_turn_done") {
+      state.signIn = false;
+      await send(id, { type: "human_turn_result", request_id: String(data.request_id), ok: true, reason: null });
+      await send(id, groups());
+    }
     else if (data.type === "answer_mission") await send(id, { type: "mission_result", request_id: String(data.request_id), mission: String(data.mission), ok: !state.refuseMission, reason: state.refuseMission || null });
     else if (data.type === "bot_thread" && state.botRoom) {
       const call = data.call as Record<string, Record<string, unknown>>;
@@ -384,6 +406,8 @@ export async function startPhoneRelay(port = 0) {
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });
     const actualPort = (server.address() as { port: number }).port;
     return { relayEndpoints: new Map([[pairing.room, `ws://127.0.0.1:${actualPort}/ws`]]), origin: `http://127.0.0.1:${actualPort}`, wsUrl: `ws://127.0.0.1:${actualPort}/ws`, qr: peer.qr, pairing, credential, received, appliedInputs, plaintext, errors, state, wire,
+      /** Sends every phone the list as it stands now, as the core does on a change. */
+      announce: async () => { for (const id of active.keys()) await send(id, groups()); },
       /** Sends `frame` to every phone connected now, as hided does when something moves on the computer. */
       tell: async (frame: ServerFrame) => { for (const id of active.keys()) await send(id, frame); },
       disconnect: () => { for (const socket of active.values()) socket.close(); },
@@ -451,3 +475,9 @@ export const keptOnDisk = (page: Page) => page.evaluate(async () => {
   const words = (value: unknown): string => value instanceof ArrayBuffer || value instanceof Uint8Array ? new TextDecoder("latin1").decode(value) : value && typeof value === "object" ? Object.values(value).map(words).join("\n") : String(value);
   return { looks: looks.length, lists: lists.length, words: words([looks, lists]) };
 });
+
+/** Opens Settings, from the foot of the device sheet the 에이전트 list's title opens. */
+export async function openSettings(page: Page): Promise<void> {
+  await page.locator("[data-phone-host-picker]").click();
+  await page.locator('[data-phone-device-sheet][data-state="open"] [data-phone-settings-open]').click();
+}

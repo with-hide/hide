@@ -111,7 +111,6 @@ it("lists the open pull requests in four groups with the desktop's line, no badg
     expect([...container.querySelectorAll("[data-phone-pr-group]")].map((group) => [group.getAttribute("data-phone-pr-group"), group.getAttribute("data-phone-pr-group-count")])).toEqual([
       ["ready", "1"], ["running", "1"], ["failed", "1"], ["review", "1"],
     ]);
-    expect(container.querySelector("[data-phone-prs-open]")!.textContent).toBe("with-hide/hide · 4 open");
     expect(container.querySelector(`[data-phone-pr="${keyOf(2050)}"]`)).toBeNull();
     const failed = container.querySelector(`[data-phone-pr="${keyOf(2088)}"]`)!;
     expect(failed.getAttribute("data-phone-pr-reason")).toBe("failed");

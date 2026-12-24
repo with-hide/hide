@@ -1,7 +1,7 @@
 // The phone's screens as mission-131 laid them out, on the built phone app against fake computers behind the relay
 // (`phone-relay-fixture.ts`): the app opens straight on every computer's list when two are saved, its bar is 에이전트 · 미션 · PR
 // (mission-135 merged 알림 into 에이전트), the bots of every computer lead the 에이전트 tab with their computer's letters, one of
-// another computer opening its room there, and the device choice is one line that folds open (c1); 에이전트 is one list in the
+// another computer opening its room there, and the device choice is the sheet the title opens (c1); 에이전트 is one list in the
 // desktop's order and alone carries 내 차례's number, and a row's time counts from the moment the desktop's row does (c2); a screen's head is two lines beside its
 // back button, and back, the page's or the system's, returns to where a screen was opened from (c3); and how a sheet moves (mission-184).
 
@@ -42,7 +42,7 @@ async function twoComputers(relay: Relay): Promise<Relay> {
   return second;
 }
 
-test("with two computers the app opens on every computer's 에이전트, its bar, every computer's bots atop it and the device line folding open (c1)", async ({ page, relay }) => {
+test("with two computers the app opens on every computer's 에이전트, its bar, every computer's bots atop it and the device sheet its title opens (c1)", async ({ page, relay }) => {
   const second = await twoComputers(relay);
   // The computer opened last is the door: it has one agent at work. Hide Bot is on on both, each with its own Hide bot.
   second.state.working = true;
@@ -52,9 +52,9 @@ test("with two computers the app opens on every computer's 에이전트, its bar
     await pairRelay(page, second, relay.origin);
     // Opened again from its icon, the app goes straight to 모든 기기 on 에이전트, without the list of computers first.
     await page.goto(`${relay.origin}/`);
-    const fold = page.locator("[data-phone-device-fold-toggle]");
-    await expect(fold).toHaveAttribute("data-phone-device-fold-toggle", "all");
-    await expect(fold).toHaveText(/All devices\s*·\s*2/);
+    const title = page.locator("[data-phone-host-picker]");
+    await expect(title).toHaveAttribute("data-phone-host-picker", "all");
+    await expect(title).toHaveText("All devices");
     await onTab(page, "agents");
     // Both computers' 내 차례, each row led by its computer's device-rail letters before the project.
     const asks = page.locator('[data-phone-group="needs_you"] [data-phone-computer]');
@@ -76,15 +76,17 @@ test("with two computers the app opens on every computer's 에이전트, its bar
     await expect(page.locator('[data-phone-agent="test-device|pane-two-work"]')).toBeVisible();
     await screenshot(page, "phone-screens-agents-bots");
 
-    // The device line folds open in place into 모든 기기, each computer by its letters and name, and 기기 추가.
-    await fold.tap();
-    const choices = page.locator("[data-phone-computer-choice]");
+    // The title opens 모든 기기, checked, each computer by its letters and name, 기기 추가 and Settings.
+    await title.tap();
+    const choices = page.locator("[data-phone-device-sheet] [data-phone-computer-choice]");
     await expect(choices).toHaveCount(3);
-    await expect(choices.locator("[data-phone-computer-name]")).toHaveText(["MacBook", "Mac mini"]);
+    await expect(choices.locator("[data-phone-computer-name]")).toHaveText(["All devices", "MacBook", "Mac mini"]);
+    await expect(page.locator('[data-phone-computer-choice="all"]')).toHaveAttribute("aria-pressed", "true");
     expect(await choices.locator("[data-device-tile-letters]").evaluateAll((all) => all.map((tile) => tile.getAttribute("data-device-tile-letters")))).toEqual(["MB", "Mm"]);
     await expect(page.locator("[data-phone-add]")).toBeVisible();
-    await screenshot(page, "phone-screens-agents-fold");
-    await fold.tap();
+    await screenshot(page, "phone-screens-device-sheet");
+    await page.locator('[data-slot="sheet-close"]').press("Enter");
+    await expect(page.locator("[data-phone-device-sheet]")).toHaveCount(0);
 
     // The other computer's Hide opens its room on that computer, as its rows open there.
     await bots.locator(`[data-phone-bot-host="${relay.pairing.room}"] button`).tap();
