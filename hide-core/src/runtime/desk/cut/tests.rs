@@ -44,6 +44,17 @@ impl<'a> Hide<'a> {
         Self::start(root)
     }
 
+    /// The Hide that starts over the threads and bots as their files are at
+    /// this moment, copied to `to`: what a kill now would leave.
+    fn killed_now(&self, to: &'a Path) -> Self {
+        let (state, copied) = (self.root.join("state"), to.join("state"));
+        let threads = hide_kit::layout::desk_threads_dir;
+        copy(&threads(&state), &threads(&copied));
+        let bots = hide_kit::layout::desk_bots_store;
+        std::fs::copy(bots(&state), bots(&copied)).unwrap();
+        Self::start(to)
+    }
+
     /// The look at the agents finds Claude's adapter `state`.
     fn finds(&mut self, state: DeskAgentState) {
         let look = vec![(AdapterId::CLAUDE, state, None)];
@@ -141,6 +152,20 @@ impl<'a> Hide<'a> {
     fn state(&self, thread: u64) -> DeskThreadState {
         let line = self.runtime.desk.threads.line(thread).unwrap();
         super::super::threads::desk_thread_state(line, &self.runtime.desk_thread_facts_of(thread))
+    }
+}
+
+/// Copies folder `from` to `to`.
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), &to).unwrap();
+        }
     }
 }
 
@@ -659,6 +684,29 @@ fn a_bot_is_at_work_until_its_turn_and_what_it_left_running_end() {
     assert!(!works(), "its process rests in its seat");
 }
 
+/// Hide killed the moment it took a message, a new thread's or the main
+/// conversation's own, finds it at the next start: it goes, or the person is
+/// asked about its turn, and it never stands without either.
+#[test]
+fn a_message_hide_took_is_found_by_the_start_after_a_kill_at_that_moment() {
+    for place in [json!({"start": "new"}), json!({"source": "conversation"})] {
+        let (root, copied) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut hide = Hide::start(root.path());
+        let mut send = json!({"bot": "hide", "text": "빌드 돌려 줘", "intent": "one"});
+        send.as_object_mut()
+            .unwrap()
+            .extend(place.as_object().unwrap().clone());
+        let taken = hide.says(send).unwrap();
+        let next = hide.killed_now(copied.path());
+        let thread = taken["thread"].as_u64().unwrap();
+        assert!(
+            next.runtime.desk.threads.line(thread).is_some(),
+            "{place}: its thread"
+        );
+        assert_eq!(next.asks().len() + next.sent().len(), 1, "{place}");
+    }
+}
+
 /// A kill between a message's thread and the index leaves words the index
 /// knows nothing of, whose turn no agent was given: the person is asked about
 /// it, in a conversation at the start and in a thread once its words are
@@ -714,6 +762,33 @@ fn a_message_killed_before_its_index_is_asked_about() {
         hide.press(thread, 0);
         assert_eq!(hide.sent().len(), 1, "it goes once");
     }
+}
+
+/// A message whose write fails stands in its thread all the same, so Hide says
+/// it was taken rather than have the person send it again, and it is one.
+#[test]
+fn a_message_that_does_not_reach_the_disk_is_taken_and_goes_once() {
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.runtime.desk.threads.test_saved();
+    let state = root.path().join("state");
+    let index = hide_kit::layout::desk_threads_index(&hide_kit::layout::desk_threads_dir(&state));
+    if index.exists() {
+        std::fs::remove_file(&index).unwrap();
+    }
+    // A folder that holds something stands where the index goes.
+    std::fs::create_dir_all(index.join("kept")).unwrap();
+    let send = json!({"bot": "hide", "start": "new", "text": "빌드 돌려 줘", "intent": "one"});
+    assert_eq!(hide.says(send.clone()).unwrap()["thread"], 1);
+    assert_eq!(hide.says(send).unwrap()["thread"], 1, "the same press");
+    assert_eq!(hide.sent().len(), 1);
+
+    std::fs::remove_dir_all(&index).unwrap();
+    hide.says(json!({"thread": 1, "text": "둘", "intent": "two"}))
+        .unwrap();
+    drop(hide);
+    let hide = Hide::start(root.path());
+    assert!(hide.runtime.desk.threads.line(1).is_some(), "it was saved");
 }
 
 /// The first message fetches its agent's adapter, and a Hide that ends in the

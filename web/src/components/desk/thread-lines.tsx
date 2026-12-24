@@ -9,7 +9,7 @@ import { createContext, memo, useContext, useEffect, useMemo, useState, type Rea
 import { agentProductName } from "../../agentAdapters";
 import { AgentMark } from "../../AgentMark";
 import { useAgentLogosShown } from "../../agentLogoMode";
-import { startBox, type ThreadStart } from "../../deskBoxes";
+import { startBox, unsentDraft, type ThreadStart } from "../../deskBoxes";
 import { useTrayNames, wireMentions } from "../../deskComposer";
 import { namedText } from "../../deskQuote";
 import { useLimitWords } from "../../deskLimit";
@@ -77,7 +77,7 @@ const WINDOW_LINES: ThreadLineSource = {
   // Read from its own box, so a key draws this line alone.
   useDraft: (start) => {
     const key = startBox(start);
-    const draft = useUiStore((s) => s.deskBoxes[key]?.draft);
+    const draft = useUiStore((s) => (s.deskBoxes[key] ? unsentDraft(s.deskBoxes[key]) : null));
     const kept = useUiStore((s) => s.deskBoxes[key]?.kept.length ?? 0);
     const files = useTrayNames(key);
     return { words: draft ? namedText(draft.text, wireMentions(draft.mentions)) : "", files: (files === "" ? 0 : files.split("\n").length) + kept };

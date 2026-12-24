@@ -233,9 +233,9 @@ impl Runtime {
     }
 
     /// Answers a call made from `surface`: its value, whether the screen
-    /// changed, and the writes its answer must see on disk first (a thread
-    /// delete's), which the caller waits for off the owner thread
-    /// (`DeskThreadAnswer::settle`).
+    /// changed, and the writes its answer must see on disk first (a taken
+    /// message's, a thread delete's), which the caller waits for off the
+    /// owner thread (`DeskThreadAnswer::settle`).
     pub(crate) fn desk_thread_call_prepared(
         &mut self,
         call: DeskThreadCall,
@@ -275,7 +275,12 @@ impl Runtime {
                     }
                     code.to_owned()
                 })?;
-                Ok((encode(serde_json::to_value(sent))?, !check, Vec::new()))
+                let saving = (!check).then(|| self.desk.threads.unsaved()).flatten();
+                Ok((
+                    encode(serde_json::to_value(sent))?,
+                    !check,
+                    saving.into_iter().collect(),
+                ))
             }
             DeskThreadCall::Read(read) => {
                 let page = self.desk_thread_page_prepared(&read, DESK_THREAD_PAGE_BYTES, window)?;
@@ -1809,13 +1814,16 @@ pub(super) mod tests {
             return crate::DeskThreadAnswer::finding(runtime.desk_threads_read(read)?).settle();
         }
         let loaded = runtime.load_for_call(runtime.desk_thread_call_target(&call));
+        let message = matches!(&call, crate::model::DeskThreadCall::Send(_));
         let answered =
             runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
         runtime.desk_thread_end_call(loaded);
         // As hided does, off the lock: the answer once its files are on disk.
         let ending = runtime.desk_take_sessions_end();
         answered.and_then(|(value, _, saving)| {
-            crate::DeskThreadAnswer::new(value, saving, ending).settle()
+            crate::DeskThreadAnswer::new(value, saving, ending)
+                .of_message(message)
+                .settle()
         })
     }
 

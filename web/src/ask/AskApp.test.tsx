@@ -18,6 +18,8 @@ import { receiveVoiceFrame, useVoiceStore } from "../voice/dictation";
 const calls = vi.hoisted(() => ({
   sends: [] as unknown[],
   staged: [] as unknown[],
+  /** How many files' stagings go before one is refused. */
+  stagings: Infinity,
   dispatched: [] as unknown[],
   /** What the next sends answer, in order, then `{thread: 4}`; a function answers when the test says. */
   answers: [] as unknown[],
@@ -53,6 +55,7 @@ vi.mock("../attachments", async (original) => ({
   ...(await original<typeof import("../attachments")>()),
   stageDeskFiles: (files: unknown[]) => {
     calls.staged.push(files);
+    if (calls.staged.length > calls.stagings) return null;
     return { request_id: "r", stages: files.map((_, index) => `r-${index}`) };
   },
 }));
@@ -91,6 +94,8 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   calls.sends = [];
   calls.staged = [];
+  calls.stagings = Infinity;
+  useUiStore.setState({ deskBoxes: {} });
   calls.dispatched = [];
   calls.answers = [];
   calls.page = null;
@@ -977,9 +982,9 @@ it("takes what went out of the box wherever the window is when the answer comes,
   await type("질문");
   await press("Enter");
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-fold]")!.click());
-  // Back from the pill before the core took it.
+  // Back from the pill before the core took it: the words went with the press.
   await act(async () => push(cameBack("p1")));
-  expect(box().value).toBe("질문");
+  expect(box().value).toBe("");
   await act(async () => answers[0]!(taken));
   await settle();
   expect(box().value).toBe("");
@@ -997,14 +1002,58 @@ it("takes what went out of the box wherever the window is when the answer comes,
   await act(async () => answers[1]!(taken));
   await settle();
   expect(box().value).toBe("셋째");
-  // Refused after it came back: the words stay, and the box says why.
+  // Refused after it came back: the words are there again, before those typed since, and the box says why.
   await press("Enter");
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-fold]")!.click());
   await act(async () => push(cameBack("p2")));
+  await type("넷째");
   await act(async () => answers[2]!({ ok: false, code: "queue_full" }));
   await settle();
-  expect(box().value).toBe("셋째");
+  expect(box().value).toBe("셋째\n넷째");
   expect(document.querySelector("[data-desk-composer-notice]")?.textContent).toBeTruthy();
+});
+
+it("gives a refused send's words back to its own conversation, not the one shown since", async () => {
+  withConversation();
+  let answer: (value: unknown) => void = () => undefined;
+  calls.answers.push(() => new Promise((resolve) => { answer = resolve; }));
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("질문");
+  await press("Enter");
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-new]")!.click());
+  await type("다른 말");
+  await act(async () => answer({ ok: false, code: "queue_full" }));
+  await settle();
+  expect(box().value).toBe("다른 말");
+  expect(Object.values(useUiStore.getState().deskBoxes).map((one) => one.draft.text)).toEqual(["질문"]);
+});
+
+it("gives the words back when its picture cannot be staged again after Hide let the first staging go", async () => {
+  withConversation();
+  calls.answers.push({ ok: false, code: "unknown_stage" });
+  calls.stagings = 1;
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("질문");
+  await press("Enter");
+  await settle();
+  expect([calls.staged.length, box().value]).toEqual([2, "질문"]);
+});
+
+it("keeps the conversation's agent open until the words it was opened for are taken", async () => {
+  withConversation();
+  let answer: (value: unknown) => void = () => undefined;
+  calls.answers.push(() => new Promise((resolve) => { answer = resolve; }));
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("질문");
+  await press("Enter");
+  expect(box().value).toBe("");
+  expect(told("desk_typing")).toEqual([{ thread: 4, typing: true }]);
+  await act(async () => answer({ ok: true, value: { thread: 4, item: 1 } }));
+  await settle();
+  expect(told("desk_typing").at(-1)).toEqual({ thread: 4, typing: false });
 });
 
 it("opens the hotkey conversation's agent ahead once words are typed, and lets it go when the box empties or the window hides", async () => {
