@@ -23,9 +23,19 @@ use super::{NATIVE_ID_LIMIT_BYTES, StopOutcome, TurnMark, WakeMark, native::TOOL
 use crate::SkipReason;
 use crate::claude_attachment::Attachment;
 
-const BACKGROUND_STARTED: &str = "Command running in background with ID: ";
+/// How the message of a shell command that runs on opens, each before its id.
+const COMMAND_STARTED: [&str; 3] = [
+    "Command running in background with ID: ",
+    "Command was moved to the background (ID: ",
+    "Command was manually backgrounded by user with ID: ",
+];
 const TIMED_OUT: &str = "Command did not complete within its ";
 const MOVED_TO_BACKGROUND: &str = "was moved to the background (ID: ";
+/// An MCP server's call that runs on: `MCP tool "<name>" was moved to the
+/// background as task <id>…`, `…is still running after 30s. It was moved to the
+/// background as task <id>…`, `…, running in the background as task <id>`.
+const MCP_TOOL: &str = "MCP tool \"";
+const BACKGROUND_TASK: &str = " the background as task ";
 const MONITOR_STARTED: &str = "Monitor started (task ";
 const AGENT_LAUNCHED: &str = "Async agent launched successfully";
 const NOTIFICATION: &str = "<task-notification>";
@@ -37,7 +47,50 @@ const TASK_STOP: &str = "TaskStop";
 /// result of any other tool is not read for a start by a record too large to
 /// keep; a record that is kept is read for a start whatever tool wrote it.
 pub(crate) fn starts_work(name: &str) -> bool {
-    matches!(name, "Bash" | "Monitor" | "Agent" | "Task")
+    matches!(name, "Bash" | "PowerShell" | "Monitor" | "Agent" | "Task")
+}
+
+/// Whether the records follow what a call to the tool `name` starts: it ends
+/// with its call, or its result says what runs on ([`task_start`]). Every other
+/// tool counts as one that may leave work nothing names, a tool a later Claude
+/// Code adds among them, since the operator's own CLI updates by itself: today
+/// a timer that wakes the agent later (`CronCreate`, `ScheduleWakeup`), a
+/// `Workflow`, and a subagent taken up again (`SendMessage`). An MCP server's
+/// tools (`mcp__…`) are the one exception to the names: a call of theirs moved
+/// to the background is read, and what the server does by itself after its
+/// answer is not the agent's work and is not seen.
+pub(crate) fn followed(name: &str) -> bool {
+    starts_work(name)
+        || name.starts_with("mcp__")
+        || matches!(
+            name,
+            "AskUserQuestion"
+                | "CronDelete"
+                | "CronList"
+                | "Edit"
+                | "EnterPlanMode"
+                | "ExitPlanMode"
+                | "Glob"
+                | "Grep"
+                | "LSP"
+                | "ListMcpResourcesTool"
+                | "MultiEdit"
+                | "NotebookEdit"
+                | "Read"
+                | "ReadMcpResourceTool"
+                | "Skill"
+                | "TaskCreate"
+                | "TaskGet"
+                | "TaskList"
+                | "TaskOutput"
+                | "TaskStop"
+                | "TaskUpdate"
+                | "TodoWrite"
+                | "ToolSearch"
+                | "WebFetch"
+                | "WebSearch"
+                | "Write"
+        )
 }
 
 /// Whether a call to the tool `name` asks to stop a task.
@@ -205,8 +258,10 @@ fn id_of(id: &str) -> Option<String> {
 /// Background work a tool result's own message says its call started.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum TaskStart<'a> {
-    /// A shell command, run there at once or moved there after it timed out.
+    /// A shell command, run there at once or moved there while it ran.
     Command(&'a str),
+    /// An MCP server's call, moved there while it ran.
+    McpCall(&'a str),
     /// A monitor, with the text after its id, which may say when it expires.
     Monitor {
         id: &'a str,
@@ -215,16 +270,67 @@ pub(crate) enum TaskStart<'a> {
     Subagent(&'a str),
 }
 
-/// What `text`, a tool result's text, says its call started in the
-/// background: the one reading of a start, which the wait and the thread's
-/// start mark both take.
-pub(crate) fn task_start(text: &str) -> Option<TaskStart<'_>> {
+/// What the tool result `block` of the user record `record` says its call
+/// started in the background: the one reading of a start, which the wait and
+/// the thread's start mark both take. The record's own fields say it first,
+/// whatever the words are and wherever they stand (a command that timed out
+/// says it after its output); the words are read for what has no field.
+pub(crate) fn task_start<'a>(record: &'a Value, block: &'a Value) -> Option<TaskStart<'a>> {
+    if block["is_error"] == true {
+        return None;
+    }
+    let result = &record["toolUseResult"];
+    if let Some(id) = result["backgroundTaskId"].as_str() {
+        return Some(TaskStart::Command(id));
+    }
+    // A subagent, or a skill that runs as one, that goes on past its call.
+    if result["status"] == "async_launched"
+        || (result["status"] == "forked" && result["background"] == true)
+    {
+        return result["agentId"].as_str().map(TaskStart::Subagent);
+    }
+    match &block["content"] {
+        Value::String(text) => started_by(text),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .find_map(started_by),
+        _ => None,
+    }
+}
+
+/// Whether the result in `record` says its call left something in a state this
+/// reader cannot follow: a teammate it spawned (`teammate_spawned`), whose end
+/// no record names, an agent elsewhere (`remote_launched`), a state a later
+/// Claude Code adds, or one that goes on with no id. Work may run on there that
+/// no start names. A forked skill's result is written once the skill ended,
+/// unless it says `background`.
+pub(crate) fn start_unknown(record: &Value) -> bool {
+    let result = &record["toolUseResult"];
+    match result["status"].as_str() {
+        None | Some("completed") => false,
+        Some("forked") if result["background"] != true => false,
+        Some("async_launched" | "forked") => !result["agentId"].is_string(),
+        Some(_) => true,
+    }
+}
+
+/// What a tool result's `text` says its call started.
+fn started_by(text: &str) -> Option<TaskStart<'_>> {
     let timed_out = opening(text, TIMED_OUT).and_then(|rest| after(rest, MOVED_TO_BACKGROUND));
-    if let Some(id) = opening(text, BACKGROUND_STARTED)
+    if let Some(id) = COMMAND_STARTED
+        .iter()
+        .find_map(|marker| opening(text, marker))
         .or(timed_out)
         .and_then(token)
     {
         return Some(TaskStart::Command(id));
+    }
+    if let Some(id) = opening(text, MCP_TOOL)
+        .and_then(|rest| after(rest, BACKGROUND_TASK))
+        .and_then(token)
+    {
+        return Some(TaskStart::McpCall(id));
     }
     if let Some(rest) = opening(text, MONITOR_STARTED)
         && let Some(id) = token(rest)
@@ -281,51 +387,38 @@ fn user(item: &Value, marks: &mut Vec<WakeMark>) {
             };
             push(marks, Some(WakeMark::Answered { call, outcome }));
         }
-        if failed {
+        let Some(start) = task_start(item, block) else {
             continue;
-        }
-        let texts: Vec<&str> = match block.get("content") {
-            Some(Value::String(text)) => vec![text],
-            Some(Value::Array(parts)) => parts
-                .iter()
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .collect(),
-            _ => continue,
         };
-        for text in texts {
-            let Some(start) = task_start(text) else {
-                continue;
-            };
-            let (id, subagent, rest) = match start {
-                TaskStart::Command(id) => (id, false, None),
-                TaskStart::Subagent(id) => (id, true, None),
-                TaskStart::Monitor { id, rest } => (id, false, Some(rest)),
-            };
-            let expires = match rest {
-                None => None,
-                Some(rest) => {
-                    // A monitor that announces an expiry but has no time to
-                    // count it from cannot be proven alive.
-                    let expires = match after(rest, "expires in ").and_then(duration_ms) {
-                        Some(ms) => at().map(|at| Some(at.saturating_add(ms))),
-                        None => Some(None),
-                    };
-                    let Some(expires) = expires else {
-                        push(marks, None);
-                        continue;
-                    };
-                    expires
-                }
-            };
-            push(
-                marks,
-                id_of(id).map(|id| WakeMark::Started {
-                    id,
-                    expires_at_unix_ms: expires,
-                    subagent,
-                }),
-            );
-        }
+        let (id, subagent, rest) = match start {
+            TaskStart::Command(id) | TaskStart::McpCall(id) => (id, false, None),
+            TaskStart::Subagent(id) => (id, true, None),
+            TaskStart::Monitor { id, rest } => (id, false, Some(rest)),
+        };
+        let expires = match rest {
+            None => None,
+            Some(rest) => {
+                // A monitor that announces an expiry but has no time to
+                // count it from cannot be proven alive.
+                let expires = match after(rest, "expires in ").and_then(duration_ms) {
+                    Some(ms) => at().map(|at| Some(at.saturating_add(ms))),
+                    None => Some(None),
+                };
+                let Some(expires) = expires else {
+                    push(marks, None);
+                    continue;
+                };
+                expires
+            }
+        };
+        push(
+            marks,
+            id_of(id).map(|id| WakeMark::Started {
+                id,
+                expires_at_unix_ms: expires,
+                subagent,
+            }),
+        );
     }
 }
 
@@ -581,6 +674,94 @@ mod tests {
                 subagent: true,
             }]
         );
+    }
+
+    /// Every way Claude Code (2.1.312, in the pinned adapter, and 2.1.357) says that a call runs on past its result:
+    /// the words of its shell tool, an MCP server's and a skill's, and the
+    /// fields its shell tool and a skill write beside them. Read again when
+    /// the adapter's pin is raised (docs/install/first-launch.md).
+    #[test]
+    fn every_message_of_a_call_that_runs_on_names_its_task() {
+        for words in [
+            "Command running in background with ID: b1. Output is being written to: /x",
+            "Command did not complete within its 600s timeout and was moved to the background (ID: b1). Output is being written to: /x",
+            "Command was moved to the background (ID: b1) so that a message that arrived while it was running can reach you; it was not interrupted.",
+            "Command was moved to the background (ID: b1) after running for 120s. Output is being written to: /x",
+            "Command was manually backgrounded by user with ID: b1. Output is being written to: /x",
+            "MCP tool \"db query\" is still running after 30s. It was moved to the background as task b1 and keeps running; you'll receive a notification",
+            "MCP tool \"db query\" was moved to the background as task b1 so that a message that arrived while it was running can reach you",
+            "MCP tool \"db query\" started server-side task t9, running in the background as task b1.",
+        ] {
+            assert_eq!(marks(result(words)), [started("b1")], "{words}");
+        }
+        // The fields say it where the words stand after the command's output.
+        let mut behind = result("line 1\nCommand did not complete within its 5s timeout");
+        behind["toolUseResult"] = json!({"stdout": "line 1", "backgroundTaskId": "b1"});
+        assert_eq!(marks(behind), [started("b1")]);
+        let mut skill = result("Read(1)\nSkill \"review\" launched (forked execution)");
+        skill["toolUseResult"] =
+            json!({"success": true, "status": "forked", "background": true, "agentId": "a1"});
+        assert_eq!(
+            marks(skill.clone()),
+            [WakeMark::Started {
+                id: "a1".into(),
+                expires_at_unix_ms: None,
+                subagent: true,
+            }]
+        );
+        // A subagent says it by its state, whatever its words are.
+        let mut launched = result("Launched.");
+        launched["toolUseResult"] = json!({"status": "async_launched", "agentId": "a1"});
+        assert_eq!(marks(launched), marks(skill.clone()));
+        // A skill that ended with its call, and a call its server took back.
+        skill["toolUseResult"]["background"] = json!(false);
+        assert!(marks(skill).is_empty());
+        assert!(
+            marks(result(
+                "MCP tool \"db query\" started server-side task t9, but it was not moved to the background: 3 tasks have been moved there"
+            ))
+            .is_empty()
+        );
+    }
+
+    /// A result in a state nobody checked may have left work running.
+    #[test]
+    fn a_result_in_a_state_not_known_is_told_from_one_that_ended() {
+        for (result, unknown) in [
+            (
+                json!({"status": "teammate_spawned", "teammate_id": "t1"}),
+                true,
+            ),
+            (json!({"status": "remote_launched"}), true),
+            (json!({"status": "a_new_state"}), true),
+            (json!({"status": "async_launched"}), true),
+            (json!({"status": "async_launched", "agentId": "a1"}), false),
+            (json!({"status": "forked", "background": true}), true),
+            (json!({"status": "forked", "agentId": "a1"}), false),
+            (json!({"status": "completed"}), false),
+            (json!({"stdout": ""}), false),
+            (json!("Error: it failed"), false),
+        ] {
+            let record = json!({"toolUseResult": result});
+            assert_eq!(start_unknown(&record), unknown, "{result}");
+        }
+    }
+
+    /// A tool nobody checked is one whose work may run on.
+    #[test]
+    fn only_a_tool_known_to_end_or_to_say_what_runs_on_is_followed() {
+        for name in ["Bash", "PowerShell", "Read", "Skill", "mcp__db__query"] {
+            assert!(followed(name), "{name}");
+        }
+        for name in [
+            "CronCreate",
+            "ScheduleWakeup",
+            "Workflow",
+            "SendMessage",
+            "ANewTool",
+        ] {
+            assert!(!followed(name), "{name}");
+        }
     }
 
     #[test]

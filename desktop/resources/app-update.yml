@@ -1,6 +1,5 @@
-# Read by electron-updater from the app's resources folder. The updater sets
-# the release to fetch on every check (desktop/src/main/updater.ts); this file
-# names the folder it downloads into, which a prepackaged build does not write.
-provider: generic
-url: https://github.com/with-hide/hide/releases/latest/download
+# Read by electron-updater from the app's resources folder: only the folder it
+# downloads into, which a prepackaged build does not write. It names no feed on
+# purpose. A check that ran before the updater set its signed feed
+# (desktop/src/main/signedFeed.ts) would read one here with no signature.
 updaterCacheDirName: hide-updater

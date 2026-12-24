@@ -342,7 +342,7 @@ MACOS_LANE_INPUTS = {
             "contracts/conpty.json", "contracts/device-kits.json", APP_IDENTITY_CONTRACT, "scripts/fetch-conpty.py",
             "scripts/verify-cargo.sh", "scripts/verify-web.sh", "scripts/toolchain-env.sh", "scripts/package-e2e.sh", "scripts/package-e2e-report.py",
             "hided/build.rs", "hided/src/cli.rs", "hide-kit/*", "hide-agent-hooks/*",
-            "desktop/src/main/updater*", "scripts/check-release-assets.mjs", "desktop/e2e/packaged-*",
+            "desktop/src/main/updater*", "desktop/src/main/signedFeed*", "scripts/check-release-assets.mjs", "scripts/update-signature.*", "desktop/e2e/packaged-*",
         ),
     },
 }
@@ -1215,6 +1215,8 @@ NAMED_LANES = (
     ("desktop/scripts/fuses.mjs", {"checks", "windows-desktop"}),
     ("desktop/scripts/fuses.d.mts", {"checks", "windows-desktop"}),
     ("desktop/scripts/installers.mjs", {"checks"}),
+    # Bundled into the desktop host, whose updater checks an update with it; the packaged update test signs its feed with it.
+    ("scripts/update-signature.*", {"checks", "windows-desktop"}),
     ("desktop/scripts/macos-signing.mjs", {"checks"}),
     ("desktop/scripts/release-binaries.mjs", {"checks"}),
     ("desktop/scripts/smoke-windows-installer.mjs", {"checks"}),

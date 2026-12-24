@@ -84,8 +84,8 @@ function ForkSourceButton({ paneId, source, actions }: { paneId: string; source:
  * the Agents explorer): the child-tree entry, then the turn the core selects,
  * `<request> → <answer>`, where the answer is an ask, the pane agent's own
  * progress or a finished turn's result. A working turn with nothing beyond
- * its request shows the request alone: the status mark and the working line
- * already say it works. The View menu's mode shapes it: one line cuts the
+ * its request shows the request alone: the head's status mark already says
+ * it works. The View menu's mode shapes it: one line cuts the
  * request and the answer, an ask included, on one row, two lines give the
  * request its own row, and off draws no row: the children button stands on
  * the head (`PaneHeadChildren`) and the pane's own ask rides it as
@@ -136,12 +136,11 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
   // A raised ask names the device its pane is on; any other band's pane is looked up in the rows.
   const unreachable = useUnreachable(band?.raised ? { device: band.raised.open_device_id ?? null } : band?.action ? { pane: band.action.pane_id } : null);
   const humanTurn = band ? bandHumanTurn(band, self) : null;
-  const workingLine = header?.working ? <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(2*var(--size-hairline))] bg-agent-working" data-pane-working-line={paneId} /> : null;
   const below = self && (children || self.subagents) ? self : null;
   // The questions still waiting are the turn's tail, `· 질문 N`, and draw the row when nothing else would.
   const openAsks = useOpenAsks(paneId);
   const thread = useShellStore((state) => (deskOn(state.desk) ? paneThread(state.rest, state.deskJobs, paneId) : null));
-  if (off || (!band && !below && thread === null && !ownProgress && !request && !finished && !waiting && !background && openAsks.length === 0)) return workingLine;
+  if (off || (!band && !below && thread === null && !ownProgress && !request && !finished && !waiting && !background && openAsks.length === 0)) return null;
   // An own question on the row is one of them already, so beside it the tail counts the rest, `· 외 N건`.
   const restAsks = otherAsks(openAsks, band);
   const asks = (tail: boolean) => (restAsks.length === 0 ? null
@@ -204,7 +203,6 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
         </div>
       ) : null}
     </div>
-    {workingLine}
   </div>;
 }
 
