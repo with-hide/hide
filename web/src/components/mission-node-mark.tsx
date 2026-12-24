@@ -5,7 +5,7 @@ import { Hint } from "./ui/tooltip";
 
 // A mission node's state as a mark of the same family as an agent's status
 // mark (`StatusMark`, operator decision 2026-12-02), where no border says it:
-// the node panel's head, the phone's step list and a plan's checklist. A map
+// the node panel's head and a plan's checklist. A map
 // card and its hover draw none, since the card's border and surface say the
 // state (operator decision 2026-12-04). One circle of the same
 // size in every state, a change of state moving its colour and fill. A filled
@@ -25,9 +25,8 @@ import { Hint } from "./ui/tooltip";
 // mission-map-git-criteria D-02, B26). A reduced-motion setting keeps the dot
 // still.
 
-/** `hint` false draws the mark alone, where its word stands beside it already (the phone's step list, D-58). */
 /** `failed` draws a done node that ended on a failed verdict in the failed colour (PRD node-presets D-08). */
-export function MissionNodeMark({ look, label, pace = null, failed = false, hint = true, className }: { look: NodeLook; label: string; pace?: NodePace | null; failed?: boolean; hint?: boolean; className?: string }) {
+export function MissionNodeMark({ look, label, pace = null, failed = false, className }: { look: NodeLook; label: string; pace?: NodePace | null; failed?: boolean; className?: string }) {
   const moves = look === "working" ? (pace ?? "working") : null;
   const drawn = failed && look === "done" ? FAILED : look === "working" ? PACES[pace ?? "working"] : LOOKS[look];
   const mark = (
@@ -37,7 +36,7 @@ export function MissionNodeMark({ look, label, pace = null, failed = false, hint
       </svg>
     </span>
   );
-  return hint ? <Hint label={label}>{mark}</Hint> : mark;
+  return <Hint label={label}>{mark}</Hint>;
 }
 
 type Drawn = { filled: boolean; className: string };

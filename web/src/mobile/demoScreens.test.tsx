@@ -122,12 +122,7 @@ describe("the sample host's screens", () => {
     expect(text()).toContain("Prepare release 1.2.0");
     await act(async () => openMission("mission-release"));
     expect(text()).toContain("The signing certificate expired");
-    // It asks, so it opens on its list; the map is behind the head's button.
     expect(document.querySelectorAll("[data-phone-mission-steps] [data-phone-step]")).toHaveLength(6);
-    await act(async () => document.querySelector<HTMLButtonElement>("[data-phone-mission-map-toggle]")!.click());
-    const graph = document.querySelector("[data-phone-mission-map]")!;
-    expect(graph.querySelectorAll("[data-mission-node]")).toHaveLength(6);
-    expect(graph.querySelector("[data-dependency-graph]")).not.toBeNull();
     await act(async () => setTab("prs"));
     expect(text()).toContain("fix: keep Windows paths on the wire");
     expect(text()).toContain("feat: show children on the phone list");

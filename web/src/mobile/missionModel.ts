@@ -11,7 +11,7 @@ import { useMemo } from "react";
 import { missionEntry, type MissionEntry } from "../missionList";
 import {
   nodeRepo,
-  attentionReasonText, cardGate, checkerState, checkerWords, escalationWhy, failedVerdict, holdReason, missionCounts, missionOpen, nodeLook, nodePace, openAttention, pullRefs, workerAsleep, type MissionPulls,
+  attentionReasonText, cardGate, checkerState, checkerWords, decisionAnswered, escalationWhy, failedVerdict, holdReason, missionCounts, missionOpen, nodeLook, nodePace, openAttention, pullRefs, workerAsleep, type MissionPulls,
   type NodeLook, type NodePace, type WorkerEscalation,
 } from "../missions";
 import { branchLine, type BranchLine, type LineNode } from "../missionLine";
@@ -123,7 +123,7 @@ export type StepState = {
   look: NodeLook;
   pace: NodePace | null;
   gate: ReturnType<typeof cardGate<NonNullable<PhoneMissionNode["gate"]>>>;
-  /** The step waits on the operator for something beyond its merge: a gate reached, a raised reason, a decision or the worker's turn. */
+  /** The step waits on the operator for something beyond its merge: a gate reached, a raised reason, a decision not answered yet or the worker's turn. */
   turn: boolean;
   /** The core says merging it is the operator's now (D-53); the row counts it as the operator's turn. */
   mergeDue: boolean;
@@ -131,7 +131,7 @@ export type StepState = {
   stopped: string | null;
   /** A worker Hide put to sleep, said asleep and never a wait on it (letters-missions-simplify B23). */
   asleep: string | null;
-  /** Why it waits on someone, in the desktop's words. */
+  /** Why it waits on someone, in the desktop's words; a decision's reason is the question's card's to say. */
   why: string | null;
   /** The step's state word: stopped, else its look. */
   word: string;
@@ -156,9 +156,8 @@ export function stepState(mission: PhoneMission, node: PhoneMissionNode, t: TFun
   const asleep = pace === "waiting" && (node.work?.state === "asleep" || workerAsleep(node)) ? t("mission.worker.asleep") : null;
   const why = reason?.kind === "attention"
     ? `${reason.attention.to === "conductor" ? `${t("mission.attention.to.conductor")} · ` : ""}${attentionReasonText(reason.attention.reason, reason.attention.pr, t, 0, phonePulls(mission), reason.attention.repo ?? "")}`
-    : reason?.kind === "worker" ? escalationWhy(reason.escalation, t)
-      : reason?.kind === "decision" ? t("mobile.mission.waitsDecision") : null;
-  const turn = gate?.state === "open" || attention?.to === "operator" || reason?.kind === "decision" || reason?.kind === "worker";
+    : reason?.kind === "worker" ? escalationWhy(reason.escalation, t) : null;
+  const turn = gate?.state === "open" || attention?.to === "operator" || (reason?.kind === "decision" && !decisionAnswered(mission)) || reason?.kind === "worker";
   const mergeDue = node.merge?.state === "due";
   const working = look === "working" && pace === "working";
   const checker = look === "working" && !stopped && !asleep ? (node.checkers ?? []).find((one) => checkerState(one.state, one.bound === true) === "running") : undefined;

@@ -38,12 +38,11 @@ export function stepMapZoom(zoom: number, step: "in" | "out"): number {
  * while it is narrower, starting at the gutter and scrolling to each edge
  * once it is wider, and as tall as it is drawn with the `below` strip under
  * it, so a box sized by its content never holds the height of a larger zoom
- * and the zoom buttons never cover the map's last row. `side` is the least room beside a map that still stands in the box unscrolled:
- * the phone's takes some of its gutter before it scrolls sideways for a few pixels of line.
+ * and the zoom buttons never cover the map's last row.
  */
-export function mapLayout(map: Size, scale: number, viewport: Size, below: number, side: number = GUTTER): Layout {
+export function mapLayout(map: Size, scale: number, viewport: Size, below: number): Layout {
   const drawn = { width: map.width * scale, height: map.height * scale };
-  const width = drawn.width + 2 * side <= viewport.width ? viewport.width : drawn.width + 2 * GUTTER;
+  const width = Math.max(viewport.width, drawn.width + 2 * GUTTER);
   return { width, height: drawn.height + 2 * GUTTER + below, boxes: [{ left: (width - drawn.width) / 2, top: GUTTER, ...drawn }] };
 }
 

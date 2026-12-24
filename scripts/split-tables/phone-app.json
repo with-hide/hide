@@ -138,7 +138,7 @@
         "web/src/mobile/MissionsScreen.tsx",
         "web/src/mobile/MissionDetail.tsx",
         "web/src/mobile/MissionSteps.tsx",
-        "web/src/mobile/PhoneMissionMap.tsx",
+        "web/src/mobile/missionFlow.ts",
         "web/src/mobile/missionModel.ts",
         "web/src/mobile/PrsScreen.tsx",
         "web/src/mobile/PrDetail.tsx",

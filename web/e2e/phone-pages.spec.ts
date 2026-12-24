@@ -162,7 +162,7 @@ test("a thumb that scrolls from the left edge scrolls, on a list and on a page o
   await page.locator('[data-phone-tab="missions"]').tap();
   await onView(page, '[data-phone-mission="mission-release"]').tap();
   await atRest(page);
-  const steps = page.locator('[data-phone-page-key="mission:mission-release"] main > div.overflow-auto');
+  const steps = page.locator('[data-phone-page-key="mission:mission-release"] [data-phone-scroller]');
   const rested = await steps.evaluateHandle((element) => ({ done: new Promise<void>((done) => element.addEventListener("scrollend", () => done(), { once: true })) }));
   await finger(page, thumb(24), async () => { expect((await stands(page)).front).toBe(0); });
   await expect.poll(() => steps.evaluate((element) => element.scrollTop)).toBeGreaterThan(60);
@@ -179,7 +179,7 @@ test("a thumb that scrolls from the left edge scrolls, on a list and on a page o
   await expect(page.locator('[data-phone-tab="missions"]')).toBeVisible();
 });
 
-test("a mission gone back to shows the steps or the map it was left on, where it was read", async ({ page }) => {
+test("a mission gone back to shows its steps where they were read", async ({ page }) => {
   await openApp(page);
   await page.locator('[data-phone-tab="missions"]').tap();
   await onView(page, '[data-phone-mission="mission-release"]').tap();
@@ -192,18 +192,10 @@ test("a mission gone back to shows the steps or the map it was left on, where it
     await onView(page, "[data-phone-back]").tap();
     await atRest(page);
   };
-  const steps = page.locator('[data-phone-page-key="mission:mission-release"] main > div.overflow-auto');
-  expect(await steps.evaluate((element) => { element.scrollTop = 40; return element.scrollTop; })).toBe(40);
+  const steps = page.locator('[data-phone-page-key="mission:mission-release"] [data-phone-scroller]');
+  expect(await steps.evaluate((element) => { element.scrollTop = 140; return element.scrollTop; })).toBe(140);
   await thereAndBack();
-  expect(await steps.evaluate((element) => element.scrollTop)).toBe(40);
-
-  await onView(page, "[data-phone-mission-map-toggle]").tap();
-  const map = page.locator("[data-phone-mission-map] div.overflow-auto");
-  await expect(map.locator("[data-mission-node]").first()).toBeVisible();
-  const read = await map.evaluate((element) => { element.scrollTop = 60; return element.scrollTop; });
-  expect(read).toBeGreaterThan(0);
-  await thereAndBack();
-  expect(await map.evaluate((element) => element.scrollTop)).toBe(read);
+  expect(await steps.evaluate((element) => element.scrollTop)).toBe(140);
 });
 
 test("going back closes an open sheet, then the page, then leaves the app, which is told before each", async ({ page }) => {

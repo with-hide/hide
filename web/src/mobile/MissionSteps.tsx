@@ -111,7 +111,7 @@ function StepDot({ state: { tone, look, pace }, lane }: { state: StepState; lane
 
 /**
  * One step: its dot in its lane, its title with its pull request at the right, and one line. A step that waits on the operator says why
- * and `내 차례`; a worked one names its worker's task, its state and, from a Mac that sends when it went to work, for how long; a done
+ * and `내 차례`, one a question stopped `내 차례` alone, since the card over the steps says why; a worked one names its worker's task, its state and, from a Mac that sends when it went to work, for how long; a done
  * one says how it ended and how long it took; one nobody has begun is its title alone. A press opens the worker's conversation while the
  * phone's list holds it (B36); a step with a reviewer or verifier the phone can open too unfolds into its sessions instead, folded until
  * it is pressed. Its name says the rest: what it waits on, its issues, its model, its steps, its gate, where its work goes and its checkers.
@@ -140,7 +140,7 @@ function Step({ mission, node, state, after, row, lanes, toneAt }: { mission: Ph
   const to = branch?.to && !(branch.to.kind === "branch" && branch.to.name === repoDestination(mission, nodeRepo(node))) ? `→ ${lineToWords(branch.to, t)}` : null;
   const ended = (words: string) => [words, look === "done" ? times?.took : null].filter(Boolean).join(" · ");
   const text = turn
-    ? [why ?? word, t("agents.mark.turn")].join(" · ")
+    ? [why, t("agents.mark.turn")].filter(Boolean).join(" · ")
     // What holds a step up while it is nobody's turn here stands before what it does.
     : paused ? paused.full
     : reason && !waits ? reason

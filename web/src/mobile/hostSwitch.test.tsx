@@ -323,9 +323,7 @@ it.each(["own", "other"] as const)("renders a thread mission page from %s comput
     await serve(opened, missions);
   }
   expect(container.querySelector('[data-phone-mission-page="m-thread"] [data-phone-mission-title]')?.textContent).toBe("Thread release");
-  expect(container.querySelector("[data-phone-mission-map]")?.textContent).toContain("Build release");
-  await act(async () => container.querySelector<HTMLElement>("[data-phone-mission-map-toggle]")!.click());
-  expect(container.querySelector('[data-phone-mission-view="steps"]')?.textContent).toContain("Build release");
+  expect(container.querySelector("[data-phone-mission-steps]")?.textContent).toContain("Build release");
 });
 
 it("loads the start page at the switched address only when the computer's join names another phone protocol", async () => {
