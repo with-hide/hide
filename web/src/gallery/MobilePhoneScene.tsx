@@ -9,7 +9,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { useFollowInterfaceLanguage, useInterfaceTranslation } from "../i18n/translator";
 import { DeviceConnecting } from "../mobile/HostList";
 import { AddScreen } from "../mobile/StartScreens";
-import { ListScreen } from "../mobile/App";
+import { ListScreen } from "../mobile/ListScreen";
 import { SettingsScreen } from "../mobile/SettingsScreen";
 import { TalkBots } from "../components/desk/bot-talk";
 import { PHONE_TALK_BOTS } from "../mobile/botDesk";
