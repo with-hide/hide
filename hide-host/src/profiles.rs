@@ -1749,7 +1749,9 @@ mod tests {
 
     /// The node answers a Hide AI model list of one profile by running that
     /// profile's wrapper with its account's and its own variables: the list
-    /// is the one the gateway names, which the default account's is not.
+    /// is the one the gateway names, which the default account's is not. The
+    /// wrapper answers the request as the CLI does, by its id and while its
+    /// input is still open.
     #[cfg(unix)]
     #[test]
     fn a_profiles_model_list_is_answered_by_its_wrapper_in_its_account() {
@@ -1758,7 +1760,7 @@ mod tests {
         let wrapper = gateway(
             &node,
             &format!(
-                "cat > /dev/null\nprintf '%s %s' \"$CLAUDE_CONFIG_DIR\" \"$ANTHROPIC_DEFAULT_OPUS_MODEL\" > '{}'\nprintf '%s\\n' '{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"response\":{{\"models\":[{{\"value\":\"default\"}},{{\"value\":\"opus\",\"displayName\":\"'\"$ANTHROPIC_DEFAULT_OPUS_MODEL\"'\"}},{{\"value\":\"sonnet\",\"displayName\":\"'\"$ANTHROPIC_DEFAULT_OPUS_MODEL\"'\"}}]}}}}}}'",
+                "read -r _\nprintf '%s %s' \"$CLAUDE_CONFIG_DIR\" \"$ANTHROPIC_DEFAULT_OPUS_MODEL\" > '{}'\nprintf '%s\\n' '{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"hide-models\",\"response\":{{\"models\":[{{\"value\":\"default\"}},{{\"value\":\"opus\",\"displayName\":\"'\"$ANTHROPIC_DEFAULT_OPUS_MODEL\"'\"}},{{\"value\":\"sonnet\",\"displayName\":\"'\"$ANTHROPIC_DEFAULT_OPUS_MODEL\"'\"}}]}}}}}}'",
                 seen.display()
             ),
         );
