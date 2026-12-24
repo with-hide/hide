@@ -61,6 +61,19 @@ describe("the phone's stack of screens", () => {
     expect(over.under[0]!.from!.getState().detail?.key.pane_id).toBe("a");
   });
 
+  it("goes back to the agent it covered in one step, the same page with what it had read", () => {
+    patch({ detail: detail("a", { conversation: "none", find: {} as never }) });
+    const agent = drawn().top.id;
+    openMission("m1");
+    patch({ detail: null });
+    drawn();
+    popBack();
+    const back = drawn();
+    expect(said(back)).toEqual({ top: "agent:local|a", under: ["list:agents"], leaving: "mission:m1", motion: "pop" });
+    expect(back.top.id).toBe(agent);
+    expect(usePhone.getState().detail).toMatchObject({ conversation: "none", find: null });
+  });
+
   it("changes nothing for a frame, so no screen is drawn for one", () => {
     openMission("m1");
     const over = drawn();

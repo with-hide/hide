@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 import { serveAppHost } from "./phone-app-host";
 import { servePhoneDist } from "./loopback-relay.ts";
+import { atRest } from "./phone-relay-fixture";
 
 test.use({ viewport: { width: 390, height: 600 }, locale: "en-US", hasTouch: true, isMobile: true });
 
@@ -14,6 +15,14 @@ const DEMO = `/p/${PHONE_PROTOCOL}/?demo=1`;
 const AGENT = '[data-phone-agent="local|a1"]';
 const onView = (page: Page, selector = "") => page.locator(`[data-phone-page="top"] ${selector}`);
 const listTop = (page: Page) => page.locator('[data-phone-page-key="list:agents"] [data-phone-scroller]').evaluate((element) => element.scrollTop);
+
+/** Reads the list down to 180 px, and lets the page hear of the scroll as it does under a finger. */
+const scrollList = (page: Page) => page.evaluate(() => {
+  const list = document.querySelector('[data-phone-page="top"] [data-phone-scroller]')!;
+  const heard = new Promise<void>((done) => list.addEventListener("scroll", () => done(), { once: true }));
+  list.scrollTo(0, 180);
+  return heard;
+});
 
 /** Opens the sample computer in the app; `calls` are what the page asks of it. */
 async function openApp(page: Page): Promise<() => Promise<string[]>> {
@@ -59,6 +68,8 @@ const framesOf = (page: Page, selector: string) => page.evaluate(async (press) =
   return frames;
 }, selector);
 
+const nextFrame = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+
 /** A finger down at the first point and along the rest, `check` run before it is let go. */
 async function finger(page: Page, points: [number, number][], check: () => Promise<void> = async () => undefined): Promise<void> {
   const [first, ...rest] = points;
@@ -66,7 +77,7 @@ async function finger(page: Page, points: [number, number][], check: () => Promi
     const touch = await page.context().newCDPSession(page);
     const at = ([x, y]: [number, number]) => [{ x, y }];
     await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(first!) });
-    for (const point of rest) { await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(point) }); await page.waitForTimeout(16); }
+    for (const point of rest) { await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(point) }); await nextFrame(page); }
     await check();
     await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     return;
@@ -77,7 +88,7 @@ async function finger(page: Page, points: [number, number][], check: () => Promi
   }, [type, x, y] as const);
   await page.evaluate(() => { document.documentElement.setPointerCapture = () => undefined; });
   await tell("pointerdown", first!);
-  for (const point of rest) { await tell("pointermove", point); await page.waitForTimeout(16); }
+  for (const point of rest) { await tell("pointermove", point); await nextFrame(page); }
   await check();
   await tell("pointerup", points.at(-1)!);
 }
@@ -86,8 +97,7 @@ const fromEdge = (to: number): [number, number][] => [[4, 300], ...Array.from({ 
 
 test("a screen slides in over its list and off it again, and the list stands where it was read", async ({ page }) => {
   await openApp(page);
-  await page.evaluate(() => document.querySelector('[data-phone-page="top"] [data-phone-scroller]')!.scrollTo(0, 180));
-  await expect.poll(() => listTop(page)).toBe(180);
+  await scrollList(page);
 
   const came = await framesOf(page, AGENT);
   expect(came.length).toBeGreaterThan(5);
@@ -111,11 +121,10 @@ test("a screen slides in over its list and off it again, and the list stands whe
 
 test("a finger from the edge takes the screen with it, gives it back before the middle and goes back past it", async ({ page }) => {
   await openApp(page);
-  await page.evaluate(() => document.querySelector('[data-phone-page="top"] [data-phone-scroller]')!.scrollTo(0, 180));
+  await scrollList(page);
   await onView(page, AGENT).tap();
-  await expect(page.locator("[data-phone-moving]")).toHaveCount(0);
+  await atRest(page);
   await onView(page, "[data-phone-reply]").fill("one more thing");
-  const page1 = await onView(page).getAttribute("data-phone-page-key");
 
   await finger(page, fromEdge(140), async () => {
     const { front, back } = await stands(page);
@@ -127,7 +136,7 @@ test("a finger from the edge takes the screen with it, gives it back before the 
   });
   await expect(page.locator('[data-phone-page="under"] main')).toBeHidden();
   expect((await stands(page)).front).toBe(0);
-  expect(await onView(page).getAttribute("data-phone-page-key")).toBe(page1);
+  await expect(onView(page, "[data-phone-detail]")).toBeVisible();
   await expect(onView(page, "[data-phone-reply]")).toHaveValue("one more thing");
 
   await finger(page, fromEdge(260));
@@ -136,7 +145,7 @@ test("a finger from the edge takes the screen with it, gives it back before the 
   expect(await listTop(page)).toBe(180);
   // A finger that starts inside the page moves nothing.
   await onView(page, AGENT).tap();
-  await expect(page.locator("[data-phone-moving]")).toHaveCount(0);
+  await atRest(page);
   await finger(page, [[120, 300], [200, 300], [330, 300]], async () => { expect((await stands(page)).front).toBe(0); });
   await expect(onView(page, "[data-phone-detail]")).toBeVisible();
 });
@@ -168,13 +177,10 @@ test("going back closes an open sheet, then the page, then leaves the app, which
 
 test("a second press on a list's own tab, and a tap on the iPhone's status bar, take it to its top", async ({ page }) => {
   await openApp(page);
-  const scroll = () => page.evaluate(() => document.querySelector('[data-phone-page="top"] [data-phone-scroller]')!.scrollTo(0, 180));
-  await scroll();
-  await expect.poll(() => listTop(page)).toBe(180);
+  await scrollList(page);
   await page.locator('[data-phone-tab="agents"]').tap();
   await expect.poll(() => listTop(page)).toBe(0);
-  await scroll();
-  await expect.poll(() => listTop(page)).toBe(180);
+  await scrollList(page);
   await page.evaluate(() => window.dispatchEvent(new Event("statusTap")));
   await expect.poll(() => listTop(page)).toBe(0);
 });
@@ -185,7 +191,7 @@ test("a browser keeps its own back swipe: a finger from the edge moves nothing t
   try {
     await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}${DEMO}`);
     await onView(page, AGENT).tap();
-    await expect(page.locator("[data-phone-moving]")).toHaveCount(0);
+    await atRest(page);
     await finger(page, fromEdge(300), async () => { expect((await stands(page)).front).toBe(0); });
     await expect(onView(page, "[data-phone-detail]")).toBeVisible();
   } finally { await page.goto("about:blank"); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }

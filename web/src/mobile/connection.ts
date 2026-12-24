@@ -31,7 +31,6 @@ import {
   type AgentKey,
   type AutomationAction,
   type DetailTab,
-  type DetailView,
   type LookRow,
   type PhoneAgent,
   type PhoneAutomation,
@@ -45,7 +44,7 @@ import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, typ
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind } from "../snapshot";
 import type { QueueAction } from "../actions";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, detailLeft, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, unreadDetail, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
@@ -631,14 +630,13 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation", offLi
   // A session of a mission a Hide Bot thread started rides beside the list (`folded`, the computer's fold): it keeps its title so
   // its detail stays answerable after a later frame leaves it out.
   offList ??= foldedAgents(state.folded).find((one) => sameKey(one, key))?.title;
-  const view: DetailView = "conversation";
   dropTransfer();
   if (!sameKey(state.detail?.key ?? null, key)) dropFilesOf(REPLY_BAR);
   // The detail is drawn over every page, a thread's 볼 것 among them, and owns the 볼 것 on screen (`lookOn`): a thread's list left up
   // under it, its read just dropped, is closed, so a View pressed in the detail is the agent's.
-  patch({ pendingOpen: null, detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null, ...(offList === undefined ? {} : { offList }) }, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
+  patch({ pendingOpen: null, detail: unreadDetail(key, tab, offList), threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
-  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true, turn_end: true });
+  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view: "conversation", thread: true, background_end: true, turn_end: true });
 }
 
 /**
@@ -666,14 +664,9 @@ export function goBack(fallback: () => void): void {
   const place = popBack();
   if (!place) { fallback(); return; }
   if (place.kind !== "agent") return;
-  const left = detailLeft(place);
-  if (!left) {
-    openDetail(place.key, place.view, place.offList);
-    return;
-  }
   // What it had read stands while the computer sends it again, as after a lost connection.
   dropTransfer();
-  patch({ pendingOpen: null, detail: left, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
+  patch({ pendingOpen: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
   reopenDetail();
 }
 

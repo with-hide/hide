@@ -1112,11 +1112,17 @@ type PlaceRead = Pick<PhoneState, "detail" | "botPage" | "botTalk" | "botRoomOld
 const READ_KEPT = 2;
 const readOf = new WeakMap<PhonePlace, PlaceRead>();
 
-/** An agent's detail as it stood when the screen `place` was left, for the agent it names; null when none was kept. */
-export function detailLeft(place: PhonePlace): Detail | null {
-  const detail = readOf.get(place)?.detail ?? null;
+/** An agent's detail before anything of it was read. */
+export function unreadDetail(key: AgentKey, tab: DetailTab, offList?: string): Detail {
+  return { key, view: "conversation", tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null, ...(offList === undefined ? {} : { offList }) };
+}
+
+/** The detail going back to `place` shows: what was read of its agent as it was left, while the newest few are kept; null for any other screen. */
+function detailOf(place: PhonePlace): Detail | null {
+  if (place.kind !== "agent") return null;
+  const left = readOf.get(place)?.detail;
   // A search ended with the connection's read of that conversation.
-  return place.kind === "agent" && detail && sameKey(detail.key, place.key) ? { ...detail, find: null } : null;
+  return left && sameKey(left.key, place.key) ? { ...left, find: null } : unreadDetail(place.key, place.view, place.offList);
 }
 
 /** Where a page's own back goes when no screen it was opened from is recorded; null for a list, which has none. */
@@ -1160,10 +1166,10 @@ export function backState(state: PhoneState): PhoneState {
   if (state.settingsOpen) return { ...state, settingsOpen: false };
   const place = state.backTrail.at(-1) ?? homeOf(pageOf(state));
   if (!place) return state;
-  return { ...state, ...placeFields(state, place), detail: detailLeft(place), backTrail: state.backTrail.slice(0, -1) };
+  return { ...state, ...placeFields(state, place), detail: detailOf(place), backTrail: state.backTrail.slice(0, -1) };
 }
 
-/** What puts `place` on view, every other page on its tab closed; an agent's detail is opened by its caller (`goBack`). */
+/** What puts `place` on view, every other page on its tab closed; an agent's detail over it is its caller's (`popBack`). */
 function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> {
   const page = place.kind === "agent" ? place.under : place;
   // A room or thread left for another tab is kept for the 에이전트 tab's press (`pressTab`); any page of that tab replaces it.
@@ -1191,8 +1197,9 @@ function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> 
 }
 
 /**
- * Takes the newest screen off the back record and puts it on view, returning it so the caller reopens an agent's detail; null when
- * the record is empty, and the page's own back (to its tab's list) applies.
+ * Takes the newest screen off the back record and puts it on view, an agent's detail with it, returning it so the caller asks the
+ * computer for that agent again; null when the record is empty, and the page's own back (to its tab's list) applies. One change of
+ * the store, so no other screen stands in between.
  */
 export function popBack(): PhonePlace | null {
   const state = usePhone.getState();
@@ -1200,7 +1207,7 @@ export function popBack(): PhonePlace | null {
   if (!place) return null;
   // Back closes the room or thread it leaves: the 에이전트 tab keeps nothing of it.
   const left = botPlace(pageOf(state));
-  usePhone.setState({ ...placeFields(state, place), ...(left ? { botKept: null } : {}), backTrail: state.backTrail.slice(0, -1) });
+  usePhone.setState({ ...placeFields(state, place), ...(left ? { botKept: null } : {}), ...(place.kind === "agent" ? { detail: detailOf(place) } : {}), backTrail: state.backTrail.slice(0, -1) });
   return place;
 }
 

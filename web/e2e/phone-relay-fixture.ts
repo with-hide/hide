@@ -428,6 +428,9 @@ export async function pairRelay(page: Page, relay: Awaited<ReturnType<typeof sta
   await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
 }
 
+/** Once the screen a press opened, or went back to, has come to rest: until then it takes no press and stands beside its place (`PageStack.tsx`). */
+export const atRest = (page: Page) => expect(page.locator("[data-phone-moving]")).toHaveCount(0);
+
 /** What the phone keeps on its disk (`keptStore.ts`): how many records its Views and its last lists take, and every word of them, so one left in the clear anywhere is found. */
 export const keptOnDisk = (page: Page) => page.evaluate(async () => {
   const database = await new Promise<IDBDatabase>((resolve, reject) => { const open = indexedDB.open("hide-phone-looks"); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });

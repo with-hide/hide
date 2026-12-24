@@ -6,7 +6,7 @@
 // back button, and back, the page's or the system's, returns to where a screen was opened from (c3); and how a sheet moves (mission-184).
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { pairRelay, relayTest as test, startPhoneRelay } from "./phone-relay-fixture";
+import { atRest, pairRelay, relayTest as test, startPhoneRelay } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 
@@ -303,6 +303,7 @@ test("a finger lights a row and dims a button while it is down, and the app sele
   await under('[data-phone-tab="missions"]', "backgroundColor");
   await page.locator('[data-phone-tab="prs"]').tap();
   await page.locator("[data-phone-pr]").first().tap();
+  await atRest(page);
   expect(await under("[data-phone-pr-merge]", "opacity")).toEqual(["1", "0.55"]);
 
   await page.reload();

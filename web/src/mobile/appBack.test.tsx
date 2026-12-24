@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle } from "../components/ui/sheet";
 import { SHEET_PULLED } from "../components/ui/sheet-pull";
 import { followAppBack, pressBack } from "./appBack";
@@ -55,6 +56,16 @@ it("closes an open sheet before the page goes back, and steps back inside the sh
   await act(async () => { pressBack(); });
   expect(onSheet).toHaveBeenCalledWith(false);
   expect(pressed.mock.calls).toEqual([["step"]]);
+});
+
+it("closes an open menu before the sheet or page it stands on", async () => {
+  await draw(<><Page /><DropdownMenu defaultOpen><DropdownMenuTrigger>m</DropdownMenuTrigger><DropdownMenuContent><DropdownMenuItem>one</DropdownMenuItem></DropdownMenuContent></DropdownMenu></>);
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  await act(async () => { expect(pressBack()).toBe(true); });
+  expect(document.querySelector('[role="menu"][data-state="open"]')).toBeNull();
+  expect(pressed).not.toHaveBeenCalled();
+  await act(async () => { pressBack(); });
+  expect(pressed.mock.calls).toEqual([["page"]]);
 });
 
 it("tells the app only when whether there is anything to go back from changed, a sheet over the first screen included", async () => {

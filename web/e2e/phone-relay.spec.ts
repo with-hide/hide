@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import qrcode from "qrcode-generator";
 import { screenshot } from "./wire";
-import { LOOK_CHUNK, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
+import { atRest, LOOK_CHUNK, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
 import { serveAppHost } from "./phone-app-host";
 import { installBrowserPush } from "./phone-push-platform";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
@@ -20,6 +20,7 @@ test.describe("narrow heads", () => {
     const chips = page.locator("[data-phone-detail-links]");
     await expect(title).toBeVisible();
     await expect(chips).toBeVisible();
+    await atRest(page);
     const [a, b] = [await title.boundingBox(), await chips.boundingBox()];
     const apart = a!.x + a!.width <= b!.x || b!.x + b!.width <= a!.x || a!.y + a!.height <= b!.y || b!.y + b!.height <= a!.y;
     expect(apart, "the chips never sit on the title").toBe(true);
@@ -895,7 +896,7 @@ test("the missions tab lists a mission, and its answer reaches the device as one
   await expect(page.locator('[data-phone-mission-group="turn"] [data-phone-mission="mission-one"]')).toContainText("Ship the release");
   await expect(page.locator("[data-phone-tabs]")).toBeVisible();
   await page.locator('[data-phone-mission="mission-one"]').click();
-  await expect(page.locator("[data-phone-tabs]")).toHaveCount(0);
+  await expect(page.locator("[data-phone-tabs]")).toBeHidden();
   await expect(page.locator("[data-phone-question]")).toHaveText("Sign the build?");
 
   // A refusal comes back in words, the written answer stays, and the same press goes again.

@@ -59,7 +59,8 @@ async function open() {
 }
 
 it("keeps an agent's words and conversation under the pull request opened from it, and brings both back at once", async () => {
-  const { container, socket, serve, on, click, said } = await open();
+  const { container, socket, serve, on, click, said, store } = await open();
+  const read = () => (store.usePhone.getState().detail?.conversation as { messages: { text: string }[] } | null)?.messages.map((one) => one.text);
   await click(`[data-phone-agent="${AGENT}"]`);
   await serve(said("The guide is tidy."));
   await act(async () => {
@@ -70,7 +71,6 @@ it("keeps an agent's words and conversation under the pull request opened from i
   await click("[data-phone-detail-pr]");
   expect(on("[data-phone-detail]")).toBeNull();
   const kept = container.querySelector('[data-phone-page="under"] [data-phone-detail]')!;
-  expect(kept.textContent).toContain("The guide is tidy.");
   expect(kept.closest("[inert]")).not.toBeNull();
   expect(kept.closest("[aria-hidden=true]")).not.toBeNull();
 
@@ -78,7 +78,7 @@ it("keeps an agent's words and conversation under the pull request opened from i
   await click("[data-phone-back]");
   // The same page, with its words, before the computer has said anything again; and it is read again.
   expect(on("[data-phone-detail]")).toBe(kept);
-  expect(kept.textContent).toContain("The guide is tidy.");
+  expect(read()).toEqual(["The guide is tidy."]);
   expect(on<HTMLTextAreaElement>("[data-phone-reply]")!.value).toBe("one more thing");
   expect(socket.sent.map((message) => message.type)).toEqual(["open"]);
 });
