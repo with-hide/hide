@@ -304,7 +304,7 @@ function ViewSwitch({ tab, conversation }: { tab: DetailTab; conversation: boole
 }
 
 /** The column the head's second line starts in: under the title, after the back button. */
-const HEAD_INSET = "pl-[calc(var(--size-touch-target)-var(--spacing-md)+var(--spacing-xs))]";
+const HEAD_INSET = "ml-[calc(var(--size-touch-target)-var(--spacing-md)+var(--spacing-xs))]";
 
 /**
  * The head's second line, the head's width: where the agent stands, the state's word in its mark's colour and how long ago it
