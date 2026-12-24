@@ -1,5 +1,5 @@
 //! The operator's stop of a whole mission in one press (hide-private
-//! docs/missions.md, Stopping a mission): its Conductor, every worker and
+//! docs/missions-stop.md): its Conductor, every worker and
 //! checker of its nodes and the agents those started rest until the operator
 //! goes on.
 //!

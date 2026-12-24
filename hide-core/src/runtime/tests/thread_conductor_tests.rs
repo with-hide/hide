@@ -1382,7 +1382,7 @@ fn a_full_thread_refuses_the_next_ordinary_answer_on_the_question_until_there_is
 }
 
 /// The operator's stop of a mission a thread conducts (hide-private
-/// docs/missions.md, Stopping a mission): its running turn stops, what waits
+/// docs/missions-stop.md): its running turn stops, what waits
 /// for it starts no turn and rides along with none, and the operator's words
 /// are the first input of its next one, which lets the rest go once it ended
 /// done with nothing asked.

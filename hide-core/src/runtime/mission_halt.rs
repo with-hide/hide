@@ -1,5 +1,5 @@
 //! Stopping a whole mission in one press and going on (hide-private
-//! docs/missions.md, Stopping a mission): who a stop holds, the interrupt
+//! docs/missions-stop.md): who a stop holds, the interrupt
 //! each agent of the mission gets, and how the mission goes on.
 //!
 //! The stop is the mission's own record (`mission_halt::Halt`). Everything

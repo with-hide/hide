@@ -1,5 +1,5 @@
 //! `모두 멈추기` and `다시 시작` through the runtime (hide-private
-//! docs/missions.md, Stopping a mission): one press rests a Conductor, two
+//! docs/missions-stop.md): one press rests a Conductor, two
 //! workers and the agent one of them started, nothing of Hide's starts any of
 //! them until the mission goes on, and the operator's words reach the
 //! Conductor once and before anyone else moves. The engine is a double that

@@ -312,6 +312,20 @@
       "sections": []
     },
     {
+      "name": "mission-halt",
+      "title": "Stopping a whole mission",
+      "code": [
+        "web/src/MissionHalt.tsx",
+        "web/src/MissionMap.tsx",
+        "web/src/missions.ts",
+        "web/src/missionList.ts",
+        "web/src/components/mission-hold.tsx",
+        "hide-core/src/mission_halt.rs",
+        "hide-core/src/runtime/mission_halt.rs"
+      ],
+      "sections": []
+    },
+    {
       "name": "automations",
       "title": "Automation screen",
       "code": [

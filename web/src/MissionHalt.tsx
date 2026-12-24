@@ -10,7 +10,7 @@ import { HOLD_WORD } from "./missionAnswer";
 import type { Mission, MissionHalt, MissionHaltPlan } from "./snapshot";
 
 // The operator's stop of a whole mission (operator decision 2026-12-24;
-// hide-private docs/missions.md, Stopping a mission): `모두 멈추기` in a
+// hide-private docs/missions-stop.md): `모두 멈추기` in a
 // running mission's head, and, while everyone rests, the box in its place
 // that asks what to change. The core holds the stop, names who could not be
 // stopped and hands the words to the Conductor (`MissionView::halt`); this
