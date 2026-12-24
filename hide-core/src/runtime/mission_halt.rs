@@ -38,11 +38,12 @@ use super::missions::{AnswerHold, AnswerState};
 use crate::coordination::AgentRecord;
 use crate::delivery::Actor;
 use crate::delivery::ledger::Ledger;
+use crate::labels::analysis::LabelEnd;
 use crate::mission_halt::{
     Halt, HaltFailure, HaltStage, HaltedAgent, HaltedState, Next, Seen, Step,
 };
 use crate::missions::{Answer, AnswerFailure, Mission, MissionStatus, NodeStatus};
-use crate::model::{InterfaceLanguage, TurnEnd, TurnPhase, TurnWait};
+use crate::model::{InterfaceLanguage, SidebarAgentSnapshot, TurnEnd, TurnPhase, TurnWait};
 
 /// A stopped mission as the screens and `hide mission show` draw it.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
@@ -244,6 +245,33 @@ struct Member<'a> {
     pane: String,
     record: Option<&'a AgentRecord>,
     conductor: bool,
+}
+
+/// Whether the agent of `row`, at rest, asked the operator something in a
+/// turn since `since`. What else leads its row holds nobody: a question or a
+/// decision an earlier turn left open, a node or a session under it that
+/// waits, and what Hide itself asks about.
+fn asked_since(row: &SidebarAgentSnapshot, since: u64) -> bool {
+    use crate::model::AskSubject;
+    row.request.as_ref().and_then(|request| request.end) == Some(LabelEnd::Question)
+        || row
+            .open_asks
+            .iter()
+            .flat_map(|open| &open.items)
+            .any(|ask| ask.at_unix_ms >= since)
+        || row
+            .declared_human_turn
+            .as_ref()
+            .is_some_and(|turn| turn.since_unix_ms >= since)
+        || matches!(row.demand.as_str(), "question" | "approval")
+            && matches!(
+                row.ask_subject,
+                None | Some(
+                    AskSubject::PlanReview { .. }
+                        | AskSubject::ChildUnanswered { .. }
+                        | AskSubject::Screen { .. }
+                )
+            )
 }
 
 /// Whether an agent whose turn is over still has work of its own running:
@@ -809,18 +837,7 @@ impl Runtime {
         let Some(row) = self.agent_row(&actor.pane_id) else {
             return Some(HaltPlan::Conductor);
         };
-        // A question an earlier turn left open is not one the turn that took
-        // the words asks, though it still leads the row.
-        let asks = row.blocked
-            || match &row.ask_subject {
-                Some(crate::model::AskSubject::OpenAsk { .. }) => row
-                    .open_asks
-                    .as_ref()
-                    .is_none_or(|open| open.items.iter().any(|ask| ask.at_unix_ms >= since)),
-                _ => matches!(row.demand.as_str(), "question" | "approval"),
-            }
-            || row.human_turn.is_some()
-            || row.declared_human_turn.is_some();
+        let asks = row.blocked || asked_since(row, since);
         match row.turn.phase {
             TurnPhase::Asking => return Some(HaltPlan::Question),
             TurnPhase::Working | TurnPhase::Unknown => return Some(HaltPlan::Conductor),
