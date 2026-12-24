@@ -4,7 +4,7 @@
 // tested without a socket.
 
 import type { Notice, PhoneUsage, StartCatalog, StartKind, StartKindEntry, StartTarget } from "./protocol";
-import { PROVIDER_KINDS, providerLabel, takesModel } from "../agentPicker";
+import { PROVIDER_KINDS, catalogFor, effortToSend, effortsFor, providerLabel, takesModel, type ModelCatalog } from "../agentPicker";
 import { agentAdapter } from "../agentAdapters";
 import { accountLeft, weeklyLeft } from "../agentProfiles";
 
@@ -15,19 +15,23 @@ export const START_KINDS: readonly { id: StartKind; label: string }[] = PROVIDER
   .map((id) => ({ id, label: providerLabel(id) }));
 
 /** What the operator changed in the sheet; anything not changed follows the remembered choice. */
-export type StartChoice = { target: string | null; kind: StartKind | null; model: string | undefined };
+export type StartChoice = { target: string | null; kind: StartKind | null; /** "" is the agent's own default. */ model: string | undefined; effort: string | undefined };
 
-export const NO_CHOICE: StartChoice = { target: null, kind: null, model: undefined };
+export const NO_CHOICE: StartChoice = { target: null, kind: null, model: undefined, effort: undefined };
 
 export type StartSelection = {
   target: StartTarget | null;
   /** The project `target` belongs to, whose checkouts the branch list offers. */
   project: StartProject | null;
   kind: StartKind;
-  /** The catalog id sent, or "" for the CLI's own default. */
-  model: string;
-  /** The catalog for `kind`; null until hided has sent one. */
-  entry: StartKindEntry | null;
+  /** The catalog id sent, or null for the CLI's own default. */
+  model: string | null;
+  /** The effort sent, or null for the CLI's own default. */
+  effort: string | null;
+  /** The efforts offered; none where the agent takes none, its model takes none, or the computer takes none from a phone. */
+  efforts: readonly string[];
+  /** The model list of `kind` where the start would run; null for a kind whose start takes no model. */
+  catalog: ModelCatalog | null;
 };
 
 /** Why an instruction cannot be sent yet, checked before it leaves the phone. */
@@ -81,15 +85,35 @@ export function selectionOf(catalog: StartCatalog | null, choice: StartChoice): 
   const kind = choice.kind ?? catalog?.remembered.kind ?? START_KINDS[0]?.id;
   if (!kind) throw new Error("No start adapter declared");
   const entry = catalog?.kinds.find((candidate) => candidate.id === kind) ?? null;
-  const wanted = choice.model ?? catalog?.remembered.models[kind] ?? "";
+  const list = takesModel(kind) ? listOf(catalog, entry, target, kind) : null;
   // A remembered model the catalog does not list is still the one sent: the CLI decides, never a quiet swap (B32).
   // A kind whose start takes no model sends none, as the desktop's panel does.
-  return { target, project, kind, model: takesModel(kind) ? wanted : "", entry };
+  const model = list ? (choice.model ?? catalog?.remembered.models[kind]) || null : null;
+  const wanted = (choice.effort ?? catalog?.remembered.efforts?.[kind]) || null;
+  const efforts = effortsFor({ kind, model }, list).filter((effort) => entry?.efforts?.includes(effort));
+  const effort = effortToSend({ kind, model, effort: wanted }, list);
+  return { target, project, kind, model, effort: effort !== null && efforts.includes(effort) ? effort : null, efforts, catalog: list };
 }
 
-/** The model menu is disabled while the catalog has none; it then shows the remembered model or the default. */
-export function modelsOf(selection: StartSelection): string[] {
-  return selection.entry?.models ?? [];
+/** No machine's id, whose lists nobody sends. */
+const NOWHERE = "";
+
+/**
+ * The model list a start of `kind` in `target` is chosen from, by the desktop's own rule (`catalogFor`): the machine's, in the profile
+ * the start runs with, and with no target the computer's own models by name alone, since where it would run is not known. An older
+ * computer sends its models' ids alone; one with none to list leaves the default.
+ */
+function listOf(catalog: StartCatalog | null, entry: StartKindEntry | null, target: StartTarget | null, kind: StartKind): ModelCatalog {
+  if (!catalog?.agents) return entry && entry.models.length > 0 ? { state: "ready", models: entry.models } : { state: "unavailable", reason: null };
+  // The computer sends each profile's list as read at its version now, by its name.
+  const providers = catalog.agents.map((row) => ({ ...row, profile_models: row.profile_models.map((read) => ({ ...read, version: 0 })) }));
+  const profile = target?.profiles?.[kind];
+  return catalogFor({ providers }, kind, profile ? { id: profile, version: 0 } : null, target ? (target.device_label === null ? null : target.device_id) : NOWHERE, null);
+}
+
+/** The selection of a hand-over of a pull request in `project`: where its start would run, whose accounts and lists its choices are; a project the catalog left out has none, and no other project's stand in for it. */
+export function delegateSelection(catalog: StartCatalog | null, choice: StartChoice, project: string): StartSelection {
+  return selectionOf(catalog && { ...catalog, targets: catalog.targets.filter((target) => target.project_id === project) }, choice);
 }
 
 /** An agent of the sheet's list as a start in the chosen place runs it: the profile it runs with, null for the agent's default account, and that account's weekly percent left, null where it is not known. */
@@ -143,6 +167,9 @@ export function startFailure(reason: string | null): Notice {
     case "unknown_model":
     case "agent_start.unknown_model":
       return { key: "mobile.start.unknownModel" };
+    case "unknown_effort":
+    case "agent_start.unknown_effort":
+      return { key: "mobile.start.unknownEffort" };
     case "task_operation.busy":
       return { key: "mobile.start.busy" };
     case "revoked":

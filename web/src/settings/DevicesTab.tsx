@@ -134,7 +134,7 @@ export function DevicesTab({ actions }: { actions: Actions }) {
       <div className="mb-lg flex items-start justify-between gap-md">
         <p className="min-w-0 break-keep text-body text-muted-foreground" data-devices-intro="true">
           {t("devices.intro")}{" "}
-          <Button variant="text" size="inline" className="font-semibold text-foreground" onClick={() => openPractice("connect", true)} data-devices-try="true">
+          <Button variant="text" size="inline" className="font-semibold text-foreground" onClick={() => openPractice("connect")} data-devices-try="true">
             {t("devices.introTry")} ›
           </Button>
         </p>

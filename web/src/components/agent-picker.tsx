@@ -3,20 +3,24 @@ import { useEffect, type ReactNode } from "react";
 import type { Actions } from "../actions";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
-import { catalogFor, modelLabel, modelToSend, selectKind, providerLabel, takesModel, PROVIDER_KINDS, type AgentKind, type AgentSelection, type ModelCatalog, type ProviderKind } from "../agentPicker";
-import { itemName, profileItem, type StartItem } from "../agentProfiles";
+import { defaultEffort, defaultModel, effortsFor, effortToSend, modelLabel, modelToSend, selectKind, providerLabel, PROVIDER_KINDS, type AgentKind, type AgentSelection, type ModelCatalog, type ProviderKind } from "../agentPicker";
+import { itemName, startCatalog, type StartItem } from "../agentProfiles";
+import { useShallow } from "zustand/react/shallow";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
 import { cn } from "../lib/utils";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "./ui/select";
 import { Hint } from "./ui/tooltip";
 
-// The one kind and model control every start surface shares (PRD
-// home-device-rail D-18, D-20): ⌘N's panel, New worktree, Start from an issue
-// and Delegate. The kind menu carries the provider marks; the model menu is the
-// chosen kind's catalog. Both are controlled by the surface, which starts
-// from the remembered choice (`rememberedSelection`) and sends what is
-// chosen. While any picker shows, the catalog is observed.
+// The one kind, model and effort control every start surface shares (PRD
+// home-device-rail D-18, D-20): ⌘N's panel, an empty tab's start, New worktree,
+// Start from an issue and Delegate. The kind menu carries the provider marks;
+// the model menu is the chosen kind's catalog where the start would run
+// (`startCatalog`), and the effort menu stands beside it for an agent that
+// takes one. All are controlled by the surface, which starts from the
+// remembered choice (`rememberedSelection`) and sends what is chosen
+// (`modelToSend`, `effortToSend`). While any picker shows, the catalog is
+// observed.
 
 /** Radix items cannot carry an empty value; this stands for the CLI's own default. */
 const DEFAULT_ITEM = "__cli_default";
@@ -58,6 +62,21 @@ export function itemLeftWord(t: TFunction<"translation">, left: number | null): 
   return left === null ? "—" : t("agentProfiles.state.left", { percent: left });
 }
 
+/**
+ * A menu's words for the agent's own default, on the desktop and the phone: `기본 · Opus 5.6` with what it runs as, or
+ * `기본` alone where the agent's CLI does not say. The words are a session bar's (`threadChoice.ts`), the value last.
+ */
+export function DefaultWords({ value }: { value: string | null }) {
+  const { t } = useInterfaceTranslation();
+  if (value === null) return <span>{t("desk.bar.default")}</span>;
+  return (
+    <span className="min-w-0 truncate">
+      <span className="text-muted-foreground">{t("desk.bar.defaultIs", { value: "" })}</span>
+      {value}
+    </span>
+  );
+}
+
 /** Why the model menu has no list to open, for its tooltip; null while there is one. */
 function catalogReason(catalog: ModelCatalog, t: TFunction<"translation">): string | null {
   if (catalog.state === "loading") return t("agentPicker.catalogLoading");
@@ -74,12 +93,20 @@ function useCatalogObservation(actions: Actions) {
   }, [actions, live]);
 }
 
+/** The list a start of `kind` in `project` is chosen from (`startCatalog`): in `profile`, else in the one the core picks there. */
+export function useStartCatalog(kind: AgentKind, project: { device_id: string; id: string }, profile?: string): ModelCatalog | null {
+  // Shallow, so a snapshot that moved none of the list's parts draws nothing again.
+  return useShellStore(useShallow((s) => startCatalog(s.rest, kind, { deviceId: project.device_id, workspaceId: project.id }, profile)));
+}
+
 export function AgentPicker({
   actions,
   value,
+  catalog,
   onChange,
   items,
   withTerminal = false,
+  withEffort = true,
   disabled = false,
   kindNote,
   variant,
@@ -87,11 +114,15 @@ export function AgentPicker({
 }: {
   actions: Actions;
   value: AgentSelection;
+  /** The chosen kind's list where the start would run (`startCatalog`), which the surface also sends from; null for a kind that takes no model. */
+  catalog: ModelCatalog | null;
   onChange: (next: AgentSelection) => void;
   /** The start panel's agent menu as items (D-01); the other surfaces list the agents alone. */
   items?: ItemMenu;
   /** New worktree offers a tab with no agent as the kind menu's first item; it is never remembered. */
   withTerminal?: boolean;
+  /** Off where the surface draws an effort of its own kind beside the picker (an automation's). */
+  withEffort?: boolean;
   disabled?: boolean;
   /** A word about the chosen agent, drawn right after its menu (the start panel's sign-in mark). */
   kindNote?: ReactNode;
@@ -101,14 +132,14 @@ export function AgentPicker({
 }) {
   useCatalogObservation(actions);
   const start = useShellStore((s) => s.rest?.ui_state?.agent_start);
-  const ai = useShellStore((s) => s.rest?.status?.background_ai);
   return (
     <AgentPickerView
       value={value}
-      catalog={value.kind === "terminal" || !takesModel(value.kind) ? null : catalogFor(ai, value.kind, items ? profileItem(items.list, value.kind, items.profile) : null)}
+      catalog={catalog}
       items={items}
       onKind={(kind) => onChange(selectKind(kind, start))}
-      onModel={(model) => onChange({ kind: value.kind, model })}
+      onModel={(model) => onChange({ ...value, model })}
+      onEffort={withEffort ? (effort) => onChange({ ...value, effort }) : undefined}
       withTerminal={withTerminal}
       disabled={disabled}
       kindNote={kindNote}
@@ -118,13 +149,14 @@ export function AgentPicker({
   );
 }
 
-/** The two menus over what the store says; the connected picker above supplies the catalog and the remembered models. */
+/** The menus over what the store says; the connected picker above supplies the remembered choice. */
 export function AgentPickerView({
   value,
   catalog,
   items,
   onKind,
   onModel,
+  onEffort,
   withTerminal = false,
   disabled = false,
   kindNote,
@@ -137,6 +169,8 @@ export function AgentPickerView({
   items?: ItemMenu;
   onKind: (kind: AgentKind) => void;
   onModel: (model: string | null) => void;
+  /** Absent where the surface draws no effort here. */
+  onEffort?: (effort: string | null) => void;
   withTerminal?: boolean;
   disabled?: boolean;
   kindNote?: ReactNode;
@@ -144,6 +178,7 @@ export function AgentPickerView({
   className?: string;
 }) {
   const { t } = useInterfaceTranslation();
+  const efforts = effortsFor(value, catalog);
   const kinds: readonly AgentKind[] = withTerminal ? ["terminal", ...PROVIDER_KINDS] : PROVIDER_KINDS;
   return (
     <div className={cn("flex min-w-0 gap-xs", className)} data-agent-picker="true">
@@ -195,14 +230,72 @@ export function AgentPickerView({
       {value.kind === "terminal" || catalog === null ? null : (
         <ModelSelect kind={value.kind} catalog={catalog} disabled={disabled} model={modelToSend(value)} onChange={onModel} variant={variant} />
       )}
+      {onEffort && efforts.length > 0 ? (
+        <DefaultSelect
+          name="effort"
+          label={t("desk.bar.effort")}
+          value={effortToSend(value, catalog)}
+          byDefault={defaultEffort(value, catalog)}
+          options={efforts.map((id) => ({ id, label: id }))}
+          disabled={disabled}
+          onChange={onEffort}
+          variant={variant}
+          className="shrink-0"
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** One menu of a start's choices whose first row is the agent's own default, by what it runs as; `name` marks it for the tests. */
+function DefaultSelect({
+  name,
+  label,
+  value,
+  byDefault,
+  options,
+  disabled,
+  onChange,
+  variant,
+  className,
+  ...marks
+}: {
+  name: "model" | "effort";
+  label: string;
+  /** The value a start sends, or null for the default. */
+  value: string | null;
+  /** What the default runs as; null where the agent's CLI does not say. */
+  byDefault: string | null;
+  options: readonly { id: string; label: string }[];
+  disabled: boolean;
+  onChange: (value: string | null) => void;
+  variant?: "default" | "ghost";
+  className?: string;
+} & Record<`data-${string}`, string>) {
+  const option = (id: string) => ({ [`data-agent-${name}-option`]: id });
+  return (
+    <Select value={value ?? DEFAULT_ITEM} disabled={disabled} onValueChange={(next) => onChange(next === DEFAULT_ITEM ? null : next)}>
+      <SelectTrigger variant={variant} aria-label={label} className={cn("w-auto min-w-0", className)} {...{ [`data-agent-${name}`]: value ?? "" }} {...marks}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={DEFAULT_ITEM} {...option("")}>
+          <DefaultWords value={byDefault} />
+        </SelectItem>
+        {options.map((row) => (
+          <SelectItem key={row.id} value={row.id} {...option(row.id)}>
+            {row.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
 function ModelSelect({
   kind,
   catalog,
-  disabled: pickerDisabled,
+  disabled,
   model: shown,
   onChange,
   variant,
@@ -217,33 +310,21 @@ function ModelSelect({
 }) {
   const { t } = useInterfaceTranslation();
   const reason = catalogReason(catalog, t);
-  const disabled = pickerDisabled || reason !== null;
-  const models = catalog.state === "ready" ? catalog.models : [];
-  const trigger = (
-    <SelectTrigger variant={variant} aria-label={t("common.model")} className="w-auto min-w-0" data-agent-model={shown ?? ""} data-agent-model-kind={kind}>
-      <SelectValue />
-    </SelectTrigger>
-  );
+  const listed = catalog.state === "ready" ? catalog.models : [];
+  // A remembered model the list does not have stays a selectable value, so the trigger names what a start sends.
+  const models = shown !== null && !listed.includes(shown) ? [...listed, shown] : listed;
   const select = (
-    <Select value={shown ?? DEFAULT_ITEM} disabled={disabled} onValueChange={(next) => onChange(next === DEFAULT_ITEM ? null : next)}>
-      {trigger}
-      <SelectContent>
-        <SelectItem value={DEFAULT_ITEM} data-agent-model-option="">
-          {t("desk.bar.default")}
-        </SelectItem>
-        {models.map((id) => (
-          <SelectItem key={id} value={id} data-agent-model-option={id}>
-            {modelLabel(catalog, id)}
-          </SelectItem>
-        ))}
-        {/* A remembered model the list does not have stays a selectable value, so the trigger names what a start sends. */}
-        {shown !== null && !models.includes(shown) ? (
-          <SelectItem value={shown} data-agent-model-option={shown}>
-            {shown}
-          </SelectItem>
-        ) : null}
-      </SelectContent>
-    </Select>
+    <DefaultSelect
+      name="model"
+      label={t("common.model")}
+      value={shown}
+      byDefault={defaultModel(catalog)}
+      options={models.map((id) => ({ id, label: modelLabel(catalog, id) }))}
+      disabled={disabled || reason !== null}
+      onChange={onChange}
+      variant={variant}
+      data-agent-model-kind={kind}
+    />
   );
   if (reason === null) return select;
   // A disabled control takes no pointer events; its wrapper carries the tooltip.

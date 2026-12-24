@@ -152,8 +152,8 @@ contextBridge.exposeInMainWorld("hideHost", {
   openInEditor(path: string): void {
     ipcRenderer.send(EDITOR_OPEN_CHANNEL, path);
   },
-  openPractice(language: string, chapter?: string, show?: boolean): void {
-    ipcRenderer.send(PRACTICE_OPEN_CHANNEL, language, chapter, show === true);
+  openPractice(language: string, chapter?: string): void {
+    ipcRenderer.send(PRACTICE_OPEN_CHANNEL, language, chapter);
   },
   updates: {
     onStatus(listener: (status: UpdateStatus) => void): () => void {

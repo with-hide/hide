@@ -376,12 +376,12 @@ class Selection(unittest.TestCase):
         )
         self.assertNotIn("desktop-e2e", result["lanes"])
         # The data-only adapter and the screen rules it compiles, the
-        # text-only shell reader, the terminal parser and what two machines
-        # say to each other are independent, and workspace-hack depends on no
+        # text-only shell reader, the certificate rule, the terminal parser and
+        # what two machines say to each other are independent, and workspace-hack depends on no
         # member; every other crate consumes the platform layer.
         self.assertEqual(result["rust_packages"],
                          [name for name in EVERY_PACKAGE
-                          if name not in ("hide-agent-adapter", "hide-screen-rules", "hide-shell", "hide-vt", "hide-relay", "hide-relay-protocol", "hide-peer-protocol",
+                          if name not in ("hide-agent-adapter", "hide-screen-rules", "hide-shell", "hide-tls", "hide-vt", "hide-relay", "hide-relay-protocol", "hide-peer-protocol",
                                           "workspace-hack")])
         self.assertFalse(result["full"])
 
@@ -389,7 +389,7 @@ class Selection(unittest.TestCase):
         # These consumers follow the workspace manifests, independently of the planner.
         consumers = [
             "hide-agent-adapter", "hide-agent-hooks", "hide-ai", "hide-core", "hide-desk", "hide-holder", "hide-host",
-            "hide-kit", "hide-memory", "hide-node", "hide-node-link", "hide-peer", "hide-peer-iroh", "hide-session", "hide-voice",
+            "hide-kit", "hide-memory", "hide-node", "hide-node-link", "hide-peer", "hide-peer-iroh", "hide-session",
             "hided",
         ]
         for path in ("hide-agent-adapter/src/lib.rs", "hide-agent-adapter/Cargo.toml"):

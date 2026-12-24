@@ -5099,6 +5099,7 @@ fn kept_lists(
         read.model_labels = old.model_labels.clone();
         read.model_runs = old.model_runs.clone();
         read.cli_default_model = old.cli_default_model.clone();
+        read.model_efforts = old.model_efforts.clone();
         read.models_fixed = old.models_fixed;
         read.models_unavailable_reason = old.models_unavailable_reason.clone();
         if read.profile_models.is_empty() {

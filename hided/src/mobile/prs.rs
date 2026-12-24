@@ -132,19 +132,15 @@ pub fn delegate(message: &Value, prs: &PhonePrs, request_id: &str) -> Result<Val
         return Err(problem);
     }
     let kind = hide_agent_adapter::start_kind(kind).ok_or("unknown_kind")?;
-    let model = match message.get("model") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(model)) if start::model_valid(model) => Some(model.as_str()),
-        Some(Value::String(_)) => return Err("unknown_model"),
-        Some(_) => return Err("invalid_request"),
-    };
     let mut payload = json!({
         "workspace_id": pr.project, "pr_number": pr.pr.number, "provider": kind,
         "prompt": prompt, "request_id": request_id, "stay_behind": true,
     });
-    if let Some(model) = model {
-        payload["model"] = json!(model);
-    }
+    let (model, effort) = (
+        start::chosen(message, "model")?,
+        start::chosen(message, "effort")?,
+    );
+    start::put_choice(&mut payload, model, effort)?;
     Ok(event("pr_delegate", payload))
 }
 
@@ -329,7 +325,9 @@ mod tests {
     fn a_hand_over_stays_behind_whether_or_not_a_checkout_holds_the_branch() {
         let prs = prs(card(HEAD, false, &["squash"]));
         let event = delegate(
-            &message(json!({"kind": "claude", "model": "opus", "prompt": "Fix PR #1"})),
+            &message(
+                json!({"kind": "claude", "model": "opus", "effort": "high", "prompt": "Fix PR #1"}),
+            ),
             &prs,
             "r1",
         )
@@ -339,7 +337,7 @@ mod tests {
             event["payload"],
             json!({
                 "workspace_id": "w1", "pr_number": 1, "provider": "claude", "prompt": "Fix PR #1",
-                "request_id": "r1", "stay_behind": true, "model": "opus",
+                "request_id": "r1", "stay_behind": true, "model": "opus", "effort": "high",
             })
         );
         // A pull request no checkout holds is started in a new worktree of its

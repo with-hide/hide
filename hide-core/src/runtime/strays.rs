@@ -213,6 +213,7 @@ impl Runtime {
             provider,
             prompt: Some(words),
             model: None,
+            effort: None,
             request_id: Some(payload.request_id.clone()),
             resume_session_id: None,
             resume_session_path: None,

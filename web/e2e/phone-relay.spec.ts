@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
 import qrcode from "qrcode-generator";
 import { screenshot } from "./wire";
-import { LOOK_CHUNK, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
+import { LOOK_CHUNK, NEWER_STARTS, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
 import { installBrowserPush } from "./phone-push-platform";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 const test = relayTest;
@@ -54,65 +54,53 @@ test.describe("narrow heads", () => {
   });
 });
 
-test.describe("mission graph touch", () => {
-  test.use({ viewport: { width: 393, height: 852 }, hasTouch: true, isMobile: true });
+test.describe("mission map touch", () => {
+  // Low enough that the sample mission's map is longer than the screen.
+  test.use({ viewport: { width: 360, height: 420 }, hasTouch: true, isMobile: true });
 
-  // UI_BEHAVIOR.md: a finger pans from a card, two fingers pinch, a tap opens its worker.
-  // Native input matters: dispatching synthetic pointer events skips implicit capture transfer.
-  test("card touches keep panning and pinching across successive moves, then a tap opens the worker", async ({ page, relay }) => {
+  // UI_BEHAVIOR.md: the map fills the page under the head from its top, a finger scrolls it from a card, two fingers enlarge it and
+  // never draw it smaller, and a tap opens the step's worker. Native input matters: a synthetic event scrolls nothing.
+  test("the map opens from its top at its own size, scrolls and enlarges under the fingers, and a tap opens the worker", async ({ page, relay }) => {
     await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
     await page.locator('[data-phone-tab="missions"]').tap();
     await page.locator('[data-phone-mission="mission-release"]').tap();
-    // The page opens on its step list (Doop 14), its head's second line one line: the count and the branch, over whoever conducts.
+    // It asks, so the page opens on its list; its head's second line is one line, the count and the branch.
     const progress = (await page.locator("[data-phone-mission-progress]").boundingBox())!;
     const branch = (await page.locator("[data-mission-destination]").boundingBox())!;
     expect(Math.abs(branch.y + branch.height / 2 - (progress.y + progress.height / 2))).toBeLessThan(4);
-    // The graph is behind the head's map button.
     await page.locator("[data-phone-mission-map-toggle]").tap();
     const canvas = page.locator("[data-mission-canvas]");
-    const card = page.locator('[data-mission-node="rehearse"]');
     await expect(canvas.locator('[data-dependency-layout="layered"]')).toBeVisible();
-    await expect(card).toBeVisible();
-    for (let step = 0; step < 3; step++) await page.locator('[data-mission-zoom-step="in"]').tap();
-    await card.scrollIntoViewIfNeeded();
-    const bounds = await card.boundingBox();
-    expect(bounds).not.toBeNull();
-    const at = { x: bounds!.x + bounds!.width / 2, y: bounds!.y + bounds!.height / 2 };
-    // Ensure the gesture really starts inside the card, rather than its surrounding canvas.
-    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-mission-node]")?.dataset.missionNode, at)).toBe("rehearse");
+    const box = await canvas.evaluate((element) => ({ bottom: element.getBoundingClientRect().bottom, wide: element.scrollWidth - element.clientWidth, top: element.scrollTop, scale: element.dataset.missionScale }));
+    expect(box).toEqual({ bottom: 420, wide: 0, top: 0, scale: "1.00" });
+    const card = page.locator('[data-mission-node="rehearse"]');
     const input = await page.context().newCDPSession(page);
     const touch = (type: "touchStart" | "touchMove" | "touchEnd", points: { x: number; y: number }[]) => input.send("Input.dispatchTouchEvent", {
       type, touchPoints: points.map((point, id) => ({ ...point, id, radiusX: 4, radiusY: 4, force: 1 })),
     });
+    const scrolled = () => canvas.evaluate((element) => element.scrollTop);
+    const scale = async () => Number(await canvas.getAttribute("data-mission-scale"));
+    const middleOf = async () => { const at = (await card.boundingBox())!; return { x: at.x + at.width / 2, y: at.y + at.height / 2 }; };
     try {
-      let top = await canvas.evaluate((element) => element.scrollTop);
-      const direction = top >= 45 ? 1 : -1;
-      await touch("touchStart", [at]);
-      for (const distance of [15, 30, 45]) {
-        await touch("touchMove", [{ x: at.x, y: at.y + direction * distance }]);
-        await expect.poll(async () => Math.abs(await canvas.evaluate((element) => element.scrollTop) - top)).toBeGreaterThan(10);
-        top = await canvas.evaluate((element) => element.scrollTop);
-      }
+      const from = await middleOf();
+      await touch("touchStart", [from]);
+      for (const distance of [20, 40, 60, 80]) await touch("touchMove", [{ x: from.x, y: from.y - distance }]);
       await touch("touchEnd", []);
+      await expect.poll(scrolled).toBeGreaterThan(30);
       await expect(page.locator("[data-phone-detail]")).toHaveCount(0);
-      await card.scrollIntoViewIfNeeded();
-      const next = await card.boundingBox();
-      expect(next).not.toBeNull();
-      const middle = { x: next!.x + next!.width / 2, y: next!.y + next!.height / 2 };
-      const fingers = (spread: number) => [{ x: middle.x - spread, y: middle.y }, { x: middle.x + spread, y: middle.y }];
-      for (const point of fingers(20)) {
-        expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-mission-node]")?.dataset.missionNode, point)).toBe("rehearse");
-      }
-      let scale = Number(await canvas.getAttribute("data-mission-scale"));
-      await touch("touchStart", fingers(20));
-      for (const spread of [25, 30, 35]) {
-        await touch("touchMove", fingers(spread));
-        await expect.poll(async () => Number(await canvas.getAttribute("data-mission-scale"))).toBeGreaterThan(scale + 0.05);
-        scale = Number(await canvas.getAttribute("data-mission-scale"));
-      }
-      await touch("touchEnd", []);
+      const pinch = async (spreads: number[]) => {
+        await card.scrollIntoViewIfNeeded();
+        const middle = await middleOf();
+        const fingers = (spread: number) => [{ x: middle.x - spread, y: middle.y }, { x: middle.x + spread, y: middle.y }];
+        await touch("touchStart", fingers(spreads[0]!));
+        for (const spread of spreads.slice(1)) await touch("touchMove", fingers(spread));
+        await touch("touchEnd", []);
+      };
+      await pinch([20, 25, 30, 35]);
+      await expect.poll(scale).toBeGreaterThan(1.3);
+      await pinch([45, 35, 25, 10]);
+      await expect.poll(scale).toBe(1);
       await expect(page.locator("[data-phone-detail]")).toHaveCount(0);
-      await page.locator('[data-mission-zoom-step="fit"]').tap();
       await card.tap();
       await expect(page.locator('[data-phone-detail="local|a3"]')).toBeVisible();
     } finally { await input.detach(); }
@@ -470,11 +458,57 @@ test("start and wake use the same encrypted command path", async ({ page, relay 
   await expect(page.locator("[data-phone-sleep]")).toHaveCount(0);
   await page.locator("[data-phone-back]").click();
   await page.locator("[data-phone-start]").click();
+  // The computer is one from before its lists and efforts: a bare default over its models' ids, and no effort to choose or send.
+  await expect(page.locator("[data-phone-start-model]")).toHaveText("Default");
+  await expect(page.locator("[data-phone-start-effort]")).toHaveCount(0);
   await page.locator("[data-phone-start-text]").fill("Start the next task");
   await page.locator("[data-phone-start-submit]").click();
   await expect(page.locator('[data-phone-detail="test-device|pane-one"]')).toBeVisible();
   expect(relay.received.filter((frame) => frame.type === "wake_agent")).toHaveLength(1);
-  expect(relay.received.filter((frame) => frame.type === "start_agent")).toMatchObject([{ text: "Start the next task", target: "checkout-one" }]);
+  const started = relay.received.filter((frame) => frame.type === "start_agent");
+  expect(started).toMatchObject([{ text: "Start the next task", target: "checkout-one", kind: "claude" }]);
+  expect(started[0]).not.toHaveProperty("effort");
+});
+
+test.describe("the start sheet", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  // docs/ui-behavior/phone-app.md, the start sheet: the menus open over their words with the keyboard left in the text, the project
+  // list slides over the words in the same sheet, and the model and effort chosen are what the start names.
+  test("chooses in place with the desktop's names, turns to its lists inside the sheet, and sends the effort", async ({ page, relay }) => {
+    relay.state.starts = NEWER_STARTS;
+    await pair(page, relay);
+    await page.locator("[data-phone-start]").tap();
+    const text = page.locator("[data-phone-start-text]");
+    const model = page.locator("[data-phone-start-model]");
+    const effort = page.locator("[data-phone-start-effort]");
+    await expect(model).toHaveText("Default · Opus 5.6");
+    await expect(effort).toHaveText("Default · xhigh");
+    await text.fill("Start the next task");
+    await model.tap();
+    await expect(page.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.6", "Opus 5.6", "Sonnet 5.6"]);
+    await expect(text).toBeFocused();
+    await page.locator('[data-phone-start-model-option="sonnet"]').tap();
+    await expect(text).toBeFocused();
+    await expect(effort).toHaveText("Default · high");
+    await effort.tap();
+    await page.locator('[data-phone-start-effort-option="max"]').tap();
+    await expect(effort).toHaveText("max");
+
+    const side = page.locator("[data-phone-start-side]");
+    await page.locator("[data-phone-start-project]").tap();
+    await expect(side).toHaveAttribute("data-phone-start-side", "list");
+    await expect(page.locator("[data-phone-start-list] [data-phone-start-option]")).toBeInViewport();
+    await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(1);
+    await page.locator("[data-phone-start-list-back]").tap();
+    await expect(side).toHaveAttribute("data-phone-start-side", "words");
+    await expect(text).toBeFocused();
+    await expect(text).toHaveValue("Start the next task");
+
+    await page.locator("[data-phone-start-submit]").tap();
+    await expect(page.locator('[data-phone-detail="test-device|pane-one"]')).toBeVisible();
+    expect(relay.received.filter((frame) => frame.type === "start_agent")).toMatchObject([{ kind: "claude", model: "sonnet", effort: "max" }]);
+  });
 });
 
 test("an HTML file is drawn in the bundle's sandboxed look frame, running its script in an origin of its own", async ({ page, relay }) => {
@@ -879,7 +913,8 @@ test.describe("Korean phone screens", () => {
     await expect(sheet).toBeVisible();
     await expect(sheet.getByText("내 차례 1 · 작업 중 2", { exact: true })).toBeVisible();
     await expect(sheet.getByRole("button", { name: "기기 추가" })).toBeVisible();
-    await sheet.getByRole("button", { name: "닫기", exact: true }).click();
+    // Its close is a screen reader's: it takes the keyboard, and draws nothing.
+    await sheet.getByRole("button", { name: "닫기", exact: true }).press("Enter");
     await expect(sheet).toHaveCount(0);
     await expect(trigger).toBeFocused();
   });

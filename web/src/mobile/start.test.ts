@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
 import { noticeText, type ServerFrame, type StartCatalog } from "./protocol";
-import { NO_CHOICE, mayHaveStarted, modelsOf, selectionOf, startDevices, startFailure, startProblem } from "./start";
+import { NO_CHOICE, delegateSelection, mayHaveStarted, selectionOf, startDevices, startFailure, startProblem } from "./start";
 import { CLOSED_SHEET, applyFrame, patch, usePhone } from "./store";
 
 /** The frame hided/src/mobile/start.rs sends, as its own test builds it, with a main checkout listed after another of its project. */
@@ -63,8 +63,8 @@ describe("selectionOf", () => {
     expect(selection.project?.label).toBe("hide");
     expect(selection.kind).toBe("codex");
     // Codex lists no model: the model word is disabled on the default.
-    expect(modelsOf(selection)).toEqual([]);
-    expect(selection.model).toBe("");
+    expect(selection.catalog).toEqual({ state: "unavailable", reason: null });
+    expect(selection.model).toBeNull();
   });
 
   it("follows a chosen checkout to its project", () => {
@@ -74,27 +74,75 @@ describe("selectionOf", () => {
 
   it("sends no model for a kind whose start takes none, even one remembered for it", () => {
     const unknown: StartCatalog = { ...catalog, remembered: { kind: "aider", models: { aider: "gpt-5" } } };
-    expect(selectionOf(unknown, NO_CHOICE)).toMatchObject({ kind: "aider", model: "" });
+    expect(selectionOf(unknown, NO_CHOICE)).toMatchObject({ kind: "aider", model: null, catalog: null });
   });
 
   it("follows the operator's changes over the remembered choice", () => {
-    const selection = selectionOf(catalog, { target: "c1", kind: "claude", model: undefined });
+    const selection = selectionOf(catalog, { ...NO_CHOICE, target: "c1", kind: "claude" });
     expect(selection).toMatchObject({ kind: "claude", model: "sonnet" });
     expect(selection.target?.id).toBe("c1");
-    expect(selectionOf(catalog, { target: null, kind: "claude", model: "" }).model).toBe("");
+    expect(selectionOf(catalog, { ...NO_CHOICE, kind: "claude", model: "" }).model).toBeNull();
   });
 
   it("keeps a model the catalog no longer lists, and drops a target that left it", () => {
-    expect(selectionOf(catalog, { target: "gone", kind: "claude", model: "haiku" })).toMatchObject({ model: "haiku" });
-    expect(selectionOf(catalog, { target: "gone", kind: null, model: undefined }).target?.id).toBe("c1");
+    expect(selectionOf(catalog, { ...NO_CHOICE, target: "gone", kind: "claude", model: "haiku" })).toMatchObject({ model: "haiku" });
+    expect(selectionOf(catalog, { ...NO_CHOICE, target: "gone" }).target?.id).toBe("c1");
   });
 
   it("shows the remembered model while the catalog is missing", () => {
     const remembered: StartCatalog = { targets: catalog.targets, core_platform: catalog.core_platform, kinds: [], remembered: { kind: "claude", models: { claude: "opus" } } };
     const selection = selectionOf(remembered, NO_CHOICE);
-    expect(selection).toMatchObject({ kind: "claude", model: "opus", entry: null });
-    expect(modelsOf(selection)).toEqual([]);
-    expect(selectionOf(null, NO_CHOICE)).toMatchObject({ target: null, kind: "claude", model: "" });
+    expect(selection).toMatchObject({ kind: "claude", model: "opus", catalog: { state: "unavailable" } });
+    expect(selectionOf(null, NO_CHOICE)).toMatchObject({ target: null, kind: "claude", model: null, efforts: [] });
+  });
+});
+
+// The frame of a computer that sends its own picker's lists and takes an effort (S1, S9): each machine's list and each profile's, by
+// the desktop's rule. `FRAME` above is one from before it.
+describe("the lists and the effort of a newer computer", () => {
+  const list = (models: string[], runs: string, effort: string) => ({ models, model_labels: { opus: "Opus 5.6" }, cli_default_model: runs, model_efforts: { [runs]: { default: effort } } });
+  const newer: StartCatalog = {
+    ...catalog,
+    targets: catalog.targets.map((target) => (target.project_id === "w2" ? { ...target, profiles: { claude: "work" } } : target)),
+    kinds: [{ id: "claude", models: ["opus", "sonnet"], efforts: ["low", "high", "xhigh"] }, { id: "codex", models: [], efforts: ["low", "high"] }, { id: "grok", models: [], efforts: [] }],
+    agents: [
+      { agent: "claude-code", device_id: null, state: "ready", ...list(["opus", "sonnet"], "opus", "xhigh"), profile_models: [{ profile: "work", ...list(["glm"], "glm", "high") }] },
+      { agent: "claude-code", device_id: "mini", state: "ready", ...list(["sonnet", "opus"], "sonnet", "low"), profile_models: [] },
+    ],
+    remembered: { kind: "claude", models: {}, efforts: { claude: "low", codex: "xhigh" } },
+  };
+  const at = (target: string, more: Partial<typeof NO_CHOICE> = {}) => selectionOf(newer, { ...NO_CHOICE, target, ...more });
+
+  it("chooses from the list of the machine and the profile a start there runs with", () => {
+    expect(at("c1").catalog).toMatchObject({ models: ["opus", "sonnet"], labels: { opus: "Opus 5.6" }, runsDefault: "opus" });
+    expect(at("c4").catalog).toMatchObject({ models: ["glm"], runsDefault: "glm" });
+    expect(at("rc1").catalog).toMatchObject({ models: ["sonnet", "opus"], runsDefault: "sonnet" });
+    // A hand-over is chosen where its pull request's project is.
+    expect(delegateSelection(newer, NO_CHOICE, "w2").catalog).toMatchObject({ models: ["glm"] });
+    // One in a project the catalog left out names the models alone, never another project's defaults.
+    const unlisted = delegateSelection(newer, NO_CHOICE, "w-left-out");
+    expect(unlisted).toMatchObject({ target: null, kind: "claude", effort: "low" });
+    expect(unlisted.catalog).toEqual({ state: "ready", models: ["opus", "sonnet"], labels: { opus: "Opus 5.6" } });
+  });
+
+  it("opens on the remembered effort while the agent takes it, and offers none to one that takes none", () => {
+    expect(at("c1")).toMatchObject({ effort: "low", efforts: ["low", "high", "xhigh"] });
+    expect(at("c1", { effort: "" }).effort).toBeNull();
+    expect(at("c1", { effort: "high" }).effort).toBe("high");
+    expect(at("c1", { kind: "codex" })).toMatchObject({ effort: null, efforts: ["low", "high"] });
+    expect(at("c1", { kind: "grok", effort: "high" })).toMatchObject({ effort: null, efforts: [] });
+  });
+
+  it("draws an older computer as before: its models by their ids, no default named and no effort, even one remembered", () => {
+    const older = selectionOf({ ...catalog, remembered: { kind: "claude", models: {}, efforts: { claude: "high" } } }, NO_CHOICE);
+    expect(older).toMatchObject({ model: null, effort: null, efforts: [] });
+    expect(older.catalog).toEqual({ state: "ready", models: ["opus", "sonnet"] });
+  });
+
+  it("keeps no list of one computer for another", () => {
+    expect(at("c1").catalog?.state).toBe("ready");
+    const unread: StartCatalog = { ...newer, agents: [{ agent: "claude-code", device_id: null, state: "unread", models: [], profile_models: [] }] };
+    expect(selectionOf(unread, NO_CHOICE).catalog).toEqual({ state: "loading" });
   });
 });
 

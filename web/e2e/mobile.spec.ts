@@ -30,7 +30,7 @@ import { claudeProjects, continueFixtureTranscript, labelMarker } from "./pane-f
 import { startLoopbackRelay, routeToRelay, type LoopbackRelay } from "./loopback-relay";
 import { connectButton, forgetPhoneFrames, phoneFrames, phoneRow, qrName, recordPhoneFrames } from "./phone-pair";
 import { startHided, type Daemon } from "./hided-fixture";
-import { enterWorkspace, screenshot, sendEvent, THIS_MACHINE } from "./wire";
+import { enterWorkspace, screenshot, sendEvent } from "./wire";
 import { closePhoneQr, disconnectPhone, openPhoneGroup, openPhoneQr } from "./phone-settings";
 import { quietFor } from "./wait";
 import { deskStore } from "./hide-bot-stack";
@@ -833,7 +833,7 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
   let daemon: Daemon | null = null;
   const contexts: BrowserContext[] = [];
   try {
-    daemon = await startHided(fixture, "mobile-start", undefined, relay.env);
+    daemon = await startHided(fixture, "mobile-start", undefined, { ...relay.env, HIDE_E2E_MODEL_LABELS: "1" });
     await openMobileSettings(page, daemon);
     const phoneContextA = await phoneContext(browser, relay);
     contexts.push(phoneContextA);
@@ -848,7 +848,8 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await expect(sheet).toBeVisible();
     const project = sheet.locator("[data-phone-start-project]");
     await expect(project).not.toHaveAttribute("data-phone-start-target", "", { timeout: 20_000 });
-    await expect(sheet.locator("[data-phone-start-device]")).toHaveText(THIS_MACHINE);
+    // This machine is not named: only another device is.
+    await expect(sheet.locator("[data-phone-start-device]")).toHaveCount(0);
     await expect(sheet.locator('[data-phone-start-kind="claude"]')).toBeVisible();
     await expect(sheet.locator('[data-phone-start-submit="true"]')).toBeDisabled();
     // B46: the Korean text and a long checkout name stay inside the phone's width.
@@ -864,12 +865,21 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     const projects = phone.locator('[data-phone-start-list="project"]');
     await expect(projects.locator("[data-phone-start-option]", { hasText: "Home" })).toHaveCount(0);
     await projects.locator("[data-phone-start-option]", { hasText: "fixture" }).first().tap();
-    await expect(projects).toHaveCount(0);
+    await expect(sheet.locator('[data-phone-start-side="words"]')).toBeVisible();
     const model = sheet.locator("[data-phone-start-model]");
     await expect(model).toBeEnabled({ timeout: 20_000 });
+    // The desktop's names in the desktop's order, the default first with what it runs.
+    await expect(model).toHaveText("Default · Opus 5.5");
+    await expect(sheet.locator("[data-phone-start-effort]")).toHaveText("Default · high");
     await model.tap();
-    await phone.locator('[data-phone-start-list="model"] [data-phone-start-option="opus"]').tap();
+    await expect(phone.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.5", "Opus 5.5", "Sonnet 5.5"]);
+    await phone.locator('[data-phone-start-model-option="opus"]').tap();
     await expect(model).toHaveAttribute("data-phone-start-model", "opus");
+    // The effort stands beside the model, and what is chosen is what the desktop's and every phone's next start opens on.
+    const effort = sheet.locator("[data-phone-start-effort]");
+    await effort.tap();
+    await phone.locator('[data-phone-start-effort-option="high"]').tap();
+    await expect(effort).toHaveAttribute("data-phone-start-effort", "high");
     await sheet.locator('[data-phone-start-submit="true"]').tap();
     const detail = phone.locator("[data-phone-detail]");
     await expect(detail).toBeVisible({ timeout: 45_000 });
@@ -882,6 +892,7 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await phone.locator('[data-phone-start="true"]').tap();
     await expect(sheet.locator('[data-phone-start-text="true"]')).toHaveValue("");
     await expect(model).toHaveAttribute("data-phone-start-model", "opus", { timeout: 20_000 });
+    await expect(sheet.locator("[data-phone-start-effort]")).toHaveAttribute("data-phone-start-effort", "high");
     await sheet.locator('[data-phone-start-text="true"]').fill("오프라인 초안");
     await phoneContextA.setOffline(true);
     const reconnect = relay.cutPhones();
@@ -968,27 +979,18 @@ test("the phone's mission page ends each step in the desktop's line to the missi
     // A mission's row is the same row part as a session's (mission-131).
     await expect(phone.locator('[data-phone-mission] [data-session-row-body="phone"]').first()).toBeVisible();
     await phone.locator("[data-phone-mission]").first().tap();
-    // The page opens on its step list (Doop 14); the cards and their lines are the map's, one press away.
-    await expect(phone.locator('[data-phone-mission-view="steps"]')).toBeVisible();
-    await phone.locator("[data-phone-mission-map-toggle]").tap();
-
+    // It asks nothing, so the page opens on its map: a card names its pull request, and its accessible name where its work goes.
     await expect(phone.locator("[data-mission-destination]")).toHaveAttribute("data-mission-destination", "main");
     const card = (key: string) => phone.locator(`[data-mission-node="${key}"]`);
-    // Pull request #31, ready as GitHub answered, after #32: the PR list's mergeable mark, the newest number and the other's count, to `main`, the operator's merge ahead.
-    const line = (key: string) => card(key).locator("[data-node-line]");
-    await expect(line("schema")).toHaveAttribute("data-line-mark", "mergeable", { timeout: 30_000 }); // wait-ok: GitHub's answer for #31 reaches the phone's frame
-    await expect(line("schema")).toHaveText("#31 +1→main");
-    await expect(line("schema")).toHaveAttribute("data-line-person", "ahead");
-    await expect(card("schema").locator("[data-node-merge-turn]")).toHaveCount(0);
-    await expect(card("schema")).toHaveAttribute("aria-label", /Where it goes: #31 \+1 → main · Mergeable · You merge it/);
+    // Pull request #31, ready as GitHub answered, after #32: the newest number and the other's count, to `main`, the operator's merge ahead and not yet their turn.
+    await expect(card("schema")).toHaveAttribute("aria-label", /Where it goes: #31 \+1 → main · Mergeable · You merge it/, { timeout: 30_000 }); // wait-ok: GitHub's answer for #31 reaches the phone's frame
+    await expect(card("schema").locator("[data-line-pr]")).toHaveText("#31 +1");
+    await expect(card("schema")).not.toHaveAttribute("data-node-yours");
     // A waiting pull request and branch say what they wait for in one sentence (option A of the operator's decision on pull
-    // request 2848): the pull request's mark lit by GitHub's answer, `pull` until it came (the fake answers #34 open with its
-    // checks passing), the branch to the default branch the catalog read; research ends in its kind.
-    await expect(line("outside").locator("[data-line-icon]")).toHaveAttribute("data-line-mark", "mergeable", { timeout: 30_000 }); // wait-ok: GitHub's answer for #34 reaches the phone's frame
-    await expect(line("outside")).toHaveText("if #34 merges");
-    await expect(line("lib")).toHaveText("if feat/lib lands in main");
-    await expect(line("cause")).toHaveAttribute("data-node-line", "result");
-    await expect(line("cause")).toHaveText("Research");
+    // request 2848), the branch to the default branch the catalog read; research ends in its kind.
+    await expect(card("outside")).toHaveAttribute("aria-label", /if #34 merges/);
+    await expect(card("lib")).toHaveAttribute("aria-label", /if feat\/lib lands in main/);
+    await expect(card("cause")).toHaveAttribute("aria-label", /Research$/);
     const spills = await phone.locator("[data-mission-node]").evaluateAll((cards) => cards.flatMap((one) => {
       const right = one.getBoundingClientRect().right + 1;
       const out = one.scrollWidth > one.clientWidth + 1 || [...one.querySelectorAll("[data-node-foot] *")].some((part) => part.getBoundingClientRect().right > right);

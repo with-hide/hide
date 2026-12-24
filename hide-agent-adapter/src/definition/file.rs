@@ -941,6 +941,18 @@ impl Hooks {
     pub const fn reports_waits(self) -> bool {
         matches!(self, Self::Claude | Self::Codex)
     }
+
+    /// Whether the agent's screen, its terminal title included, reads
+    /// blocked for as long as anything it asks the operator is open, while
+    /// its hook and its session file can leave one open that is not (Codex
+    /// 0.179.0): its `PermissionRequest` comes before the automatic reviewer
+    /// that may answer it with no dialog, and a question the operator skips
+    /// leaves no record. For such an agent the screen says whether a wait of
+    /// its running turn still stands (docs/agent-hooks.md, The turn the hook
+    /// reports).
+    pub const fn asks_on_screen(self) -> bool {
+        matches!(self, Self::Codex)
+    }
 }
 
 /// The shape of an agent's MCP file (`[account.paths] mcp_format`): which

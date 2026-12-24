@@ -45,9 +45,7 @@ function watchClipboard() {
 function practiceState(page: Page): Promise<string> {
   return page.evaluate(() => {
     const root = document.querySelector("[data-practice-chapter]");
-    // A card pressed on the list opens what its chapter has the learner do, and its start plays it.
-    const detail = document.querySelector("[data-practice-detail]")?.getAttribute("data-practice-detail");
-    if (!root) return document.querySelector("[data-practice-hub]") ? (detail ? `hub~${detail}` : "hub") : "none";
+    if (!root) return document.querySelector("[data-practice-hub]") ? "hub" : "none";
     const layer = document.querySelector("[data-practice-layer]");
     // A step that opens on its scene reads as its own state until the guide comes in, which a press does.
     const step = layer?.hasAttribute("data-practice-ended") ? "ended" : `${layer?.getAttribute("data-practice-step")}${layer?.hasAttribute("data-practice-scene") ? "~scene" : ""}`;
@@ -77,8 +75,8 @@ async function drawn(practice: Page): Promise<void> {
 type GuidePress = (practice: Page) => Promise<void>;
 const pressEnter: GuidePress = (practice) => practice.keyboard.press("Enter");
 /**
- * The bubble's button, as a mouse presses it, on every step that shows one: all but the chapter list, where ⏎ opens
- * the chosen chapter's card and then starts it, and an open palette, which hides the bubble's button and keeps ⏎ for itself.
+ * The bubble's button, as a mouse presses it, on every step that shows one: all but the chapter list, where ⏎ plays
+ * the chosen chapter, and an open palette, which hides the bubble's button and keeps ⏎ for itself.
  */
 const pressButton: GuidePress = async (practice) => {
   const guiding = await practice.locator("[data-practice-layer]").count();
@@ -110,10 +108,6 @@ async function withPractice(page: Page, journey: (practice: Page, chapters: Loca
     const chapters = practice.locator("[data-practice-hub] [data-practice-hub-chapter]");
     await expect(chapters.first()).toBeVisible({ timeout: 20_000 });
     expect(await chapters.count()).toBeGreaterThan(1);
-    // The bot chapters stand under their section's heading, after the others, from 봇 기본 to 봇을 비서처럼 쓰기.
-    const bots = await practice.locator('[data-practice-hub-section="bots"] [data-practice-hub-chapter]').evaluateAll((cards) => cards.map((card) => card.getAttribute("data-practice-hub-chapter")));
-    expect([bots[0], bots.at(-1)]).toEqual(["hide-bots", "automation"]);
-    expect(await chapters.evaluateAll((cards, count) => cards.slice(-count).map((card) => card.getAttribute("data-practice-hub-chapter")), bots.length)).toEqual(bots);
     await journey(practice, chapters);
     // A journey that went back to Hide closed the window, and with it what is left to read.
     if (practice.isClosed()) return;
@@ -153,6 +147,16 @@ async function pressTo(practice: Page, id: string, at: number | null, hurry: (()
   }
 }
 
+/** Presses chapter `id` to its end card and leaves it standing. */
+async function pressToEndCard(practice: Page, id: string, hurry: (() => Promise<void>) | null = null): Promise<void> {
+  const layer = practice.locator(`[data-practice-chapter="${id}"] [data-practice-layer]`);
+  await pressTo(practice, id, Number(await layer.getAttribute("data-practice-steps")) - 1, hurry);
+  await settled(practice);
+  await drawn(practice);
+  await practice.keyboard.press("Enter");
+  await expect(practice.locator(`[data-practice-chapter="${id}"] [data-practice-end]`)).toBeVisible();
+}
+
 /** Keeps what the practice window showed where it stopped moving: its screen, and whether the step's target was there to press. */
 async function keepStall(practice: Page): Promise<void> {
   const info = test.info();
@@ -175,13 +179,10 @@ async function keepStall(practice: Page): Promise<void> {
 /** Every chapter's id, one per file in `src/practice/chapters/`, as the practice lists them; each gets a journey of its own below. */
 const CHAPTER_IDS = fs.readdirSync(path.resolve("src/practice/chapters")).filter((file) => file.endsWith(".ts")).map((file) => file.slice(0, -".ts".length));
 
-/** Opens chapter `id`'s card on the list and presses its start, or its From the start where the card offers one and `fromStart` asks for it. */
+/** Plays chapter `id` from its row on the list, or with `fromStart` by the From the start its row offers while it stands stopped. */
 async function playFromList(practice: Page, id: string, fromStart = false): Promise<void> {
-  await practice.locator(`[data-practice-hub-chapter="${id}"]`).click();
-  const detail = practice.locator(`[data-practice-detail="${id}"]`);
-  await expect(detail).toBeVisible();
-  const again = detail.locator("[data-practice-from-start]");
-  await (fromStart && (await again.count()) ? again : detail.locator("[data-practice-play]")).click();
+  const row = practice.locator("[data-practice-hub] li", { has: practice.locator(`[data-practice-hub-chapter="${id}"]`) });
+  await row.locator(fromStart ? "[data-practice-from-start]" : `[data-practice-hub-chapter="${id}"]`).click();
 }
 
 // One test per chapter, so a chapter whose steps grow takes its own time budget and shard rather than every chapter's.
@@ -196,31 +197,32 @@ for (const id of CHAPTER_IDS) {
       const row = practice.locator(`[data-practice-hub-chapter="${id}"]`);
       await expect(row).toHaveAttribute("data-status", "new");
       await playFromList(practice, id);
-      await pressTo(practice, id, null, hurry);
+      // ⏎ on the first chapter's end card goes back to Hide, which closes the window, so its journey takes the card's way to the list.
+      if (id === "mission") {
+        await pressToEndCard(practice, id, hurry);
+        await practice.locator("[data-practice-end-hub]").click();
+      } else await pressTo(practice, id, null, hurry);
       if ((await practiceState(practice)) !== "hub") await practice.locator("[data-practice-hub-open]").click();
       await expect(row).toHaveAttribute("data-status", "done");
     });
   });
 }
 
-// The list is used by keyboard alone too: ⏎ opens the chosen chapter's card and the card's focused start button starts it.
-// Every other journey here clicks both, so this is the one place a card that stops taking focus is caught.
-test("Enter alone opens the chosen chapter's card on the list and starts it", async ({ page }) => {
+// The list is used by keyboard alone too: ⏎ plays the chapter it marks as the next one.
+// Every other journey here clicks, so this is the one place a list that stops taking the keyboard is caught.
+test("Enter alone plays the chapter the list marks as next", async ({ page }) => {
   await withPractice(page, async (practice) => {
     await expect.poll(() => practiceState(practice)).toBe("hub");
     await drawn(practice);
     await practice.keyboard.press("Enter");
-    await expect.poll(() => practiceState(practice)).toMatch(/^hub~/);
-    await drawn(practice);
-    await practice.keyboard.press("Enter");
-    await expect.poll(() => practiceState(practice)).toMatch(/^[a-z]+:/);
+    await expect.poll(() => practiceState(practice)).toMatch(/^[a-z-]+:/);
     await expect(practice.locator("[data-practice-layer]")).toBeVisible();
   });
 });
 
 // The guide is not part of the screen it teaches: a press on its button leaves the keyboard in the pane that held it,
-// so a step whose chord acts where the keyboard is (⌘W closes that pane, ⌃⇥ starts from it) plays as ⏎ plays it.
-// The agents chapter is the one that closes a tab and goes back to the one before.
+// so a step whose chord acts where the keyboard is (⌘D splits that pane) plays as ⏎ plays it.
+// The agents chapter is the one that starts with a chord and types to two agents.
 test("the guide's button plays the agents chapter to its end as Enter does", async ({ page }) => {
   await withPractice(page, async (practice) => {
     const clock = practice.clock;
@@ -265,67 +267,42 @@ test("Back over a step that changed the screen plays the chapter again up to tha
 
 test("End practice closes the window from any step, keeping where the chapter stopped", async ({ page }) => {
   await withPractice(page, async (practice) => {
-    await playFromList(practice, "overview");
-    await pressTo(practice, "overview", 1);
-    await clickClosingItsPage(practice.locator('[data-practice-chapter="overview"] [data-practice-leave]'));
+    await playFromList(practice, "agents");
+    await pressTo(practice, "agents", 1);
+    await clickClosingItsPage(practice.locator('[data-practice-chapter="agents"] [data-practice-leave]'));
     // The step reached went to the shell before the window went, so the list opened again offers to continue there.
     await page.locator("[data-help-menu-trigger]").click();
     const reopened = page.context().waitForEvent("page");
     await page.locator('[data-help-item="practice"]').click();
     const again = await reopened;
-    await expect(again.locator('[data-practice-hub-chapter="overview"]')).toHaveAttribute("data-status", "paused", { timeout: 20_000 });
+    await expect(again.locator('[data-practice-hub-chapter="agents"]')).toHaveAttribute("data-status", "paused", { timeout: 20_000 });
   });
 });
 
-test("the first chapter ends by asking what next, and Use Hide now closes the practice", async ({ page }) => {
+test("the first chapter's end card leads back to Hide by its button", async ({ page }) => {
   await withPractice(page, async (practice) => {
+    await practice.clock.install();
     await playFromList(practice, "mission");
-    const layer = practice.locator('[data-practice-chapter="mission"] [data-practice-layer]');
-    await pressTo(practice, "mission", Number(await layer.getAttribute("data-practice-steps")) - 1);
-    await practice.keyboard.press("Enter");
-    const choice = practice.locator('[data-practice-chapter="mission"] [data-practice-choice]');
-    await expect(choice.locator("[data-practice-choice-way]")).toHaveCount(3);
-    await clickClosingItsPage(choice.locator('[data-practice-choice-way="leave"]'));
-  });
-});
-
-// The ⌘K step is done by what the palette showed, but the guide waits for it to close: opening it explains nothing of
-// the next step over the open search.
-test("the search step stays while the palette is open and moves on when it closes", async ({ page }) => {
-  await withPractice(page, async (practice) => {
-    await playFromList(practice, "overview");
-    await pressTo(practice, "overview", 3);
-    const layer = practice.locator('[data-practice-chapter="overview"] [data-practice-layer]');
-    await expect(layer).toHaveAttribute("data-practice-step", "search");
-    await drawn(practice);
-    await practice.keyboard.press("Enter");
-    await expect(practice.locator("[data-palette]")).toBeVisible();
-    // The palette asked the core for sessions, which finished the step's work; the guide still names this step.
-    await practice.waitForTimeout(1500);
-    await expect(layer).toHaveAttribute("data-practice-step", "search");
-    await expect(layer.locator(".pc-bubble")).toContainText(/Esc/);
-    await practice.keyboard.press("Escape");
-    await expect(practice.locator("[data-palette]")).toHaveCount(0);
-    await expect(layer).toHaveAttribute("data-practice-step", "center");
+    await pressToEndCard(practice, "mission", () => practice.clock.fastForward(5_000));
+    await clickClosingItsPage(practice.locator('[data-practice-chapter="mission"] [data-practice-end] [data-practice-go]'));
   });
 });
 
 test("the chapter list leads back to Hide, and a finished chapter stops on its end card", async ({ page }) => {
   await withPractice(page, async (practice) => {
-    await playFromList(practice, "overview");
-    await practice.locator('[data-practice-chapter="overview"] [data-practice-hub-open]').click();
+    await playFromList(practice, "answer");
+    await practice.locator('[data-practice-chapter="answer"] [data-practice-hub-open]').click();
     await expect(practice.locator("[data-practice-hub]")).toBeVisible();
     await expect(practice.locator("[data-practice-hub] [data-practice-leave]")).toBeVisible();
     await expect(practice).toHaveTitle(/Practice Hide|Hide 연습/);
     // The last step's button finishes the chapter on its end card, which lists the tasks and leads back to the list.
-    await playFromList(practice, "overview");
-    await pressTo(practice, "overview", 8);
-    await practice.keyboard.press("Enter");
-    const end = practice.locator('[data-practice-chapter="overview"] [data-practice-end]');
+    await playFromList(practice, "answer");
+    await pressToEndCard(practice, "answer");
+    const end = practice.locator('[data-practice-chapter="answer"] [data-practice-end]');
     await expect(end).toBeVisible();
-    await expect(end.locator("li")).toHaveCount(3);
+    await expect(end.locator("li")).toHaveCount(2);
     await end.locator("[data-practice-end-hub]").click();
-    await expect(practice.locator('[data-practice-hub-chapter="overview"]')).toHaveAttribute("data-status", "done");
+    await expect(practice.locator('[data-practice-hub-chapter="answer"]')).toHaveAttribute("data-status", "done");
   });
 });
 
