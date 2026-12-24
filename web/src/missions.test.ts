@@ -1118,6 +1118,9 @@ describe("missionTurn", () => {
     // A mission with a worker at work breathes; one whose nodes all wait or stopped holds a still dot; a merge wait too.
     expect(rowMark(missionEntry(mission("m", { nodes: [node("a", { status: "working" })] }), () => null, held()))).toBe("going");
     expect(rowMark(missionEntry(mission("m", { nodes: [node("a", { status: "planned" })] }), () => null, held()))).toBe("waiting");
+    // One the operator stopped stands still, whatever its steps say, and its line says who stopped it.
+    const stopped = missionEntry(mission("m", { nodes: [node("a", { status: "working" })], halt: { key: 9, since_unix_ms: 1, stage: { at: "stopped" }, moving: [] } }), () => null, held());
+    expect([rowMark(stopped), rowLine(stopped.mission, stopped.lead)?.kind]).toEqual(["waiting", "halted"]);
     expect(rowMark(missionEntry(mission("m", { status: "done" }), () => null, held()))).toBeNull();
     // An answer kept for an earlier question answers nothing of the one asked now.
     expect(missionTurn(mission("m", { decision: "Which base?", question, answer: { key: 1, text: "old", option: null, state: "waiting" } }), true)).toBe("decision");

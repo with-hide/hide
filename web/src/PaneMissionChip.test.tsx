@@ -153,6 +153,21 @@ it("marks a mission delay with a grey pause and says its reason and how long it 
   } finally { await past.unmount(); }
 });
 
+it("says a mission the operator stopped is stopped, with the pause and the stopped colour, until the Conductor has the words that change the plan", async () => {
+  const halt = { key: 9, since_unix_ms: 1, stage: { at: "stopped" as const }, moving: [] };
+  const stopped = await mount([mission({ halt })]);
+  try {
+    expect(stopped.chip()?.querySelector("[data-mission-chip-delay]")).not.toBeNull();
+    expect(stopped.chip()?.querySelector("[data-mission-chip-tone]")?.getAttribute("data-mission-chip-tone")).toBe("stopped");
+    expect(stopped.chip()?.getAttribute("aria-label")).toContain("Stopped by you");
+  } finally { await stopped.unmount(); }
+  const planning = await mount([mission({ halt: { ...halt, stage: { at: "planning", waits_on: "conductor" } } })]);
+  try {
+    expect(planning.chip()?.querySelector("[data-mission-chip-delay]")).toBeNull();
+    expect(planning.chip()?.getAttribute("aria-label")).not.toContain("Stopped by you");
+  } finally { await planning.unmount(); }
+});
+
 it("shows its popover on focus or pointing without taking the keyboard, and a press opens the mission on the mission screen instead of pinning (B3; PRD mission-screen B12, B14)", async () => {
   const view = await mount([mission()]);
   try {

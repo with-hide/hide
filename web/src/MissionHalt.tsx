@@ -48,7 +48,7 @@ const PLAN_WORD: Record<Exclude<MissionHaltPlan, "end">, MessageKey> = {
  * wait on. `focus` puts the keyboard in the box, for the window whose press
  * stopped the mission and no other.
  */
-export function HaltBox({ mission, actions, focus }: { mission: Mission; actions: Actions; focus: boolean }) {
+export function HaltBox({ mission, actions, focus, onFocus }: { mission: Mission; actions: Actions; focus: boolean; onFocus: () => void }) {
   const { t } = useInterfaceTranslation();
   const [draft, setDraft] = useState("");
   const halt = mission.halt;
@@ -108,6 +108,7 @@ export function HaltBox({ mission, actions, focus }: { mission: Mission; actions
           <Textarea
             bare
             autoFocus={focus}
+            onFocus={onFocus}
             rows={2}
             maxLength={WORDS_LIMIT}
             value={draft}

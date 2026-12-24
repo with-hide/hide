@@ -570,8 +570,9 @@ impl Runtime {
                 reason: None,
             });
         });
+        let pane_id = payload.pane_id.clone();
         let pressed = self.press_interrupt(
-            &payload.pane_id,
+            &pane_id,
             reply.clone(),
             move |runtime, pressed: Result<(), &'static str>| {
                 if let Err(reason) = pressed {

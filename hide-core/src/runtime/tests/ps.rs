@@ -309,6 +309,7 @@ pub(crate) fn mission(
     use crate::missions::{MissionScope, MissionStatus, NodeKind, NodeStatus};
     use crate::runtime::missions::{ConductorView, MissionView, NodeView};
     MissionView {
+        halt: None,
         asks: Vec::new(),
         id: id.into(),
         title: format!("{id} title"),

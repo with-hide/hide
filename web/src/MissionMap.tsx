@@ -128,7 +128,7 @@ function MissionBody({ mission, actions }: { mission: Mission; actions: Actions 
     mission.nodes.map((one) => one.key),
     "[data-mission-node], [data-node-satellites], [data-node-session]",
   );
-  // This window's own press stopped it, so its box takes the keyboard.
+  // This window's own press stopped it, so its box takes the keyboard once.
   const [stopped, setStopped] = useState(false);
   const node = selected ? mission.nodes.find((candidate) => candidate.key === selected)! : null;
   // A thread's answer line pressed asks for the node its question was about (mission-149): picked once, then spent.
@@ -158,8 +158,8 @@ function MissionBody({ mission, actions }: { mission: Mission; actions: Actions 
       {!open ? <PullList mission={mission} onSelect={select} /> : null}
       {mission.report && !open ? <ReportLine mission={mission} /> : null}
       <ConductorRow mission={mission} actions={actions} />
-      {/* Keyed by the stop, so the box of a new one starts empty. */}
-      <HaltBox key={mission.halt ? "halt" : "none"} mission={mission} actions={actions} focus={stopped} />
+      {/* Keyed by where the stop is, so the box of a new one starts empty and words on their way can come back to it. */}
+      <HaltBox key={!mission.halt || mission.halt.stage.at === "planning" ? "going" : "stopped"} mission={mission} actions={actions} focus={stopped} onFocus={() => setStopped(false)} />
       <MissionTurn mission={mission} device={device} actions={actions} onSelect={select} />
       <GatePlan mission={mission} onSelect={select} />
       {device ? <p className="px-md pb-xs text-caption text-muted-foreground" data-mission-stale-note="true">{t("mission.stale", { device })}</p> : null}

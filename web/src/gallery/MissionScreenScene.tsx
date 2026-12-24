@@ -6,7 +6,7 @@
 // `loading` and `failed` stand in for the rows; `offline` is a device that does
 // not answer; `sent` is the decision answered and on its way to the Conductor,
 // its row `보냄 · 전달 대기` in grey, beside a mission whose node is raised to the
-// Conductor, its cell grey (B1, B3). `window` sets the window's width, so a narrow one stacks the list above
+// Conductor, its cell grey (B1, B3); `halted` is a mission the operator stopped. `window` sets the window's width, so a narrow one stacks the list above
 // the detail. No daemon is used.
 import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
@@ -20,7 +20,7 @@ import { missionScreenMissions } from "./missionScreenSceneData";
 import { OFFLINE_DEVICE, REFERENCE_FOLDS, sidebarScene } from "./sceneData";
 import { sceneParams, type SceneParams } from "./SidebarScene";
 
-const STATES = ["table", "filtered", "detail", "closed-all", "empty", "loading", "failed", "offline", "held", "sent"] as const;
+const STATES = ["table", "filtered", "detail", "closed-all", "empty", "loading", "failed", "offline", "held", "halted", "sent"] as const;
 type MissionScreenState = (typeof STATES)[number];
 
 /** The second project the missions spread over, so the table shows its chips. */
@@ -54,6 +54,14 @@ export function MissionScreenScene({ theme, scale, content, state, window }: Mis
       node.wait = { why: "아침에 실기기로 확인", until_unix_ms: now + 9 * 3_600_000 - 60_000, mission: false };
       delayed.delay = "디스크 여유 4 GiB, 빌드 하나 끝나면 재개";
       delayed.delay_until_unix_ms = now + 40 * 60_000;
+    }
+    // `halted`: the first running mission stopped by the operator, everyone of it at rest.
+    if (state === "halted") {
+      const stopped = missions.find((mission) => mission.status === "running" && !mission.decision);
+      if (!stopped) throw new Error("halted scene needs a running mission with no decision");
+      const since_unix_ms = now - 2 * 60_000;
+      stopped.halt = { key: 1, since_unix_ms, stage: { at: "stopped" }, moving: [] };
+      for (const one of stopped.nodes) if (one.status === "working") one.work = { state: "stopped", cause: null, since_unix_ms };
     }
     if (state === "sent") {
       const asked = missions.find((mission) => mission.decision);
