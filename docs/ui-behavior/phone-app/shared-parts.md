@@ -21,6 +21,7 @@ Every sheet from the bottom is one kind of sheet (`SheetContent side="bottom"`):
 A finger pulls it down from anywhere on it, and let go past 30% of its height, or flung down, it closes; let go earlier it settles back (`sheet-pull.ts`).
 A list inside keeps its own scroll: a pull that starts while the list is scrolled down moves the list, and one that starts at its top moves the sheet; a field and a slider keep their own drag.
 A press on the dim, a swipe from the left edge in the apps and Android's back close it too.
+The button that opened it has the focus again, for a keyboard and a screen reader, and wears no ring where a finger closed the sheet; a sheet closed by a key leaves the ring as before, and the next key brings it back (`useReturnFocus`, `web/src/components/ui/layer.ts`, every menu and dialog too).
 Its title, side room, room at the foot and height are the sheet's own, the same in all of them: it is as tall as what it holds, up to a finger's height under the top of the screen, then scrolls under its head, and in a browser it stands over the keyboard.
 As it goes, what is under it takes a press at once, the button that opens it again included; a sheet closed as it rises, or opened again as it goes, turns from where it stands.
 

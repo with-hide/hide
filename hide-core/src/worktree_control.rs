@@ -1430,8 +1430,8 @@ fn launch_with_prompt_checked(
                 .session
                 .is_some_and(|format| format.requires_native_proof())
         })
-        .and_then(|adapter| adapter.resume)
-        .is_some_and(|dialect| args.first().map(String::as_str) == Some(dialect.resume_flag()))
+        .and_then(|adapter| adapter.start)
+        .is_some_and(|start| args.first().map(String::as_str) == Some(start.resume_flag()))
         && !resume_scope
             .as_ref()
             .is_some_and(|scope| args.get(1) == Some(&scope.id))
@@ -1759,7 +1759,8 @@ fn type_first_prompt(
         pane_id: pane_id.to_owned(),
         raw_pane_id: pane_id.to_owned(),
     };
-    match ladder::deliver(engine, &target, prompt) {
+    // The operator started this agent and wrote its prompt.
+    match ladder::deliver(engine, &target, prompt, crate::engine::Clear::by_operator()) {
         Delivered::Sent(_) => Launch::Started(None),
         Delivered::NotYet(cause) => waiting(cause),
         Delivered::Lost(cause) => failed(cause.to_owned()),

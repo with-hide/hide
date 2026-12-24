@@ -125,6 +125,11 @@ pub struct MissionView {
     /// The operator asked the Conductor to end the mission and it has not
     /// closed it yet (`미션 종료`).
     pub end_asked: bool,
+    /// The operator stopped the whole mission (`모두 멈추기`) and it has not
+    /// gone on yet; absent for one that goes on. `status` stays `running`,
+    /// which is what a phone from before the stop reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub halt: Option<super::mission_halt::HaltView>,
     /// The letters to the Conductor the doorbell holds for something only
     /// the operator can lift (`delivery::held::letters_held`), while the mission
     /// runs: its map's Conductor row and its 내 차례 say how many and what
@@ -172,7 +177,7 @@ pub struct MissionView {
 /// waiting for the Conductor's turn, or typed without the engine confirming it
 /// arrived, kept until the operator sends it again. A typed answer takes
 /// its decision away, so it has no state of its own.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionAnswerState"))]
@@ -204,7 +209,7 @@ pub struct AnswerView {
 /// quiet period after either, or a menu of its own waits; every other wait ends on its own and has no word.
 /// `Forced` is the press of `지금 보내기`, until the doorbell types it or
 /// finds text in the input and gives the earlier reason back.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionAnswerHold"))]
@@ -215,6 +220,8 @@ pub enum AnswerHold {
     /// empty, but a press may not be wanted yet, so it says what happened.
     Recent,
     Approval,
+    /// The operator stopped the mission: it goes once the mission goes on.
+    Halted,
     Other,
     Forced,
 }
@@ -484,6 +491,7 @@ fn node_work(
     mission: &Mission,
     view: &NodeView,
     row_activity: Option<crate::model::TurnPhase>,
+    own_work_left: bool,
     stopped: Option<&crate::mission_health::WorkerStopped>,
     gone_since: Option<u64>,
 ) -> Option<NodeWork> {
@@ -502,9 +510,16 @@ fn node_work(
         // Answered above.
         WorkerLife::Ended => None,
         WorkerLife::Asleep => Some(NodeWork::Asleep),
-        WorkerLife::Running => match row_activity? {
-            crate::model::TurnPhase::Working => Some(NodeWork::Working),
-            crate::model::TurnPhase::Unknown => None,
+        WorkerLife::Running => match (row_activity?, &mission.halt) {
+            (crate::model::TurnPhase::Working, _) => Some(NodeWork::Working),
+            (crate::model::TurnPhase::Unknown, _) => None,
+            // The operator stopped the mission, and its worker rests, with
+            // no work of its own left running.
+            (crate::model::TurnPhase::Waiting, Some(_)) if own_work_left => Some(NodeWork::Working),
+            (_, Some(halt)) => Some(NodeWork::Stopped {
+                cause: None,
+                since_unix_ms: halt.since_unix_ms,
+            }),
             _ => match stopped {
                 Some(stop) => Some(NodeWork::Stopped {
                     cause: stop.cause.clone(),
@@ -1271,7 +1286,8 @@ pub(crate) struct MissionRuntime {
     /// cause, as the minute decision first saw it (`stall_missions`). Memory
     /// only: a restart or an update starts every clock again, so nothing that
     /// rested before it is raised at once; an entry goes once its stall
-    /// stops standing, so it holds at most one per node standing.
+    /// stops standing. A pull request nobody moves (`idle:<head>`) is counted
+    /// beside its stall, so it holds at most two per node standing.
     pub(super) stall_clock: std::collections::HashMap<(String, String, String), u64>,
     /// Since when each node's worker has stood stopped
     /// (`mission_health::stopped_worker`) or gone
@@ -1399,6 +1415,7 @@ fn seen_of(pull: &crate::model::PullRequestSnapshot) -> PrSeen {
         closed: pull.badge == PullRequestBadge::Closed,
         ci_told: Vec::new(),
         ready_owed: None,
+        idle_told: false,
     }
 }
 
@@ -1416,7 +1433,8 @@ fn ci_of(pull: &crate::model::PullRequestSnapshot) -> Option<CiResult> {
     }
 }
 
-/// Keeps what `before` told (its CI results and the node's readiness)
+/// Keeps what `before` told (its CI results, the node's readiness and that
+/// nobody moves it)
 /// beside what `seen` holds while `seen` is of the same head.
 fn keep_told(seen: &mut PrSeen, before: &PrSeen) {
     if seen.head != before.head {
@@ -1425,6 +1443,7 @@ fn keep_told(seen: &mut PrSeen, before: &PrSeen) {
     if seen.ready_owed.is_none() {
         seen.ready_owed.clone_from(&before.ready_owed);
     }
+    seen.idle_told |= before.idle_told;
     for result in &before.ci_told {
         if !seen.ci_told.contains(result) {
             seen.ci_told.push(*result);
@@ -2018,7 +2037,7 @@ fn attention_words(
         ),
         Some(Reason::WaitStood) => stall(
             format!("{pr} has waited over an hour on CI, a review or the merge"),
-            "find what it waits on and move it, or merge it",
+            "find what it waits on and move it, or merge it; a merge you put off on purpose is held with `hide mission node <key> --hold <why> --for <30m|2h>`",
         ),
         Some(Reason::WarningStood) => stall(
             "a warning you were told about its worker still stands, with no move from the worker"
@@ -2305,6 +2324,29 @@ fn round_body(
                 format!("{}; then {merge}", gets.join(" and "))
             };
             news(what, &act)
+        }
+        (RoundWake::Idle, Some(node)) => {
+            let repo = super::mission_landing::node_repo_key(mission, node);
+            let name = wake.pr.map_or_else(
+                || "The PR".to_owned(),
+                |number| pull_words(mission, units(&node.key), &repo, number),
+            );
+            let commit = wake.head.as_deref().map_or_else(|| "-".to_owned(), short);
+            let merge = if mission.operator_merges(node) {
+                "take the step it still needs"
+            } else {
+                "merge it, or take the step it still needs"
+            };
+            news(
+                format!(
+                    "Nobody moves {name} on commit {commit}: its CI ended, Hide sees it in no merge queue, and its worker, its checkers and you have rested for {} minutes",
+                    crate::mission_health::IDLE_THAT_TELLS_MS / 60_000
+                ),
+                &format!(
+                    "{merge} (`hide mission show {key}` says which line is open); if it waits on purpose, say why and until when with `hide mission node {key} --hold <why> --for <30m|2h>`, or ask the operator with `hide mission decide`",
+                    key = node.key
+                ),
+            )
         }
         _ => news(
             format!("Node {} moved", wake.node),
@@ -2920,6 +2962,8 @@ impl Runtime {
         target.closed_at_unix_ms = Some(now);
         target.reopened_on = None;
         target.updated_at_unix_ms = now;
+        // A closed mission holds no one.
+        target.halt = None;
         if status == MissionStatus::Cancelled {
             // A cancelled mission wakes no one (D-51).
             target.wakes.clear();
@@ -2954,6 +2998,8 @@ impl Runtime {
             before.status,
             MissionStatus::Planning | MissionStatus::Running
         );
+        // The words a stop held in its agents' panes go now.
+        self.show_input_queue();
         self.record_mission_events(id, events);
         // A thread that records the mission stands for it, so its end is
         // the thread's to read (mission-147).
@@ -3583,6 +3629,7 @@ impl Runtime {
                     reopened_on: None,
                     handover: None,
                     given_title: None,
+                    halt: None,
                 };
                 crate::diagnostic!(json!({
                     "component": "missions", "kind": "mission.created",
@@ -4969,6 +5016,7 @@ impl Runtime {
                 }
             }
         }
+        moved |= self.halt_follow_successor(former, successor);
         if moved {
             self.save_missions();
         }
@@ -5628,6 +5676,9 @@ impl Runtime {
         };
         if mission.status == MissionStatus::Planning {
             return Err("mission_not_started".into());
+        }
+        if let Some(halt) = &mission.halt {
+            return Err(crate::mission_halt::start_refusal(halt));
         }
         let node = mission.intent_node(intent);
         // A node's worker starts on its brief, or stands at an empty prompt
@@ -7065,7 +7116,7 @@ impl Runtime {
     /// What `ViewsMadeFrom::rows_and_holds` compares while a mission runs,
     /// zero with none running: each open mission's workers' and checkers'
     /// rows as a node's `work` reads them, their activity
-    /// (`worker_activity`) and what they say of a stop
+    /// (`worker_row`) and what they say of a stop
     /// (`worker_row_stopped`) and what they ask the operator
     /// (`mission_asks::worker_raise`), with when a warning judgment first saw
     /// each stop (`stop_clock`), and the doorbell's holds by the operator's
@@ -7119,18 +7170,12 @@ impl Runtime {
         // A Conductor's held letters and notices, and which of its nodes it
         // was not told of, by the one reading a publish announces on.
         self.delivery_holds.hash_operator_part(&mut hasher);
+        // A stopped mission names who is not at rest and what its going on
+        // waits on, which rows no node reads decide too.
+        for (id, halt) in self.halt_views() {
+            (id, halt).hash(&mut hasher);
+        }
         hasher.finish()
-    }
-
-    /// Where a mission registration's agent's turn stands, as its node's
-    /// `work` reads it: none while its machine does not answer, since a
-    /// device that dropped keeps its last rows and they no longer say what
-    /// the agent does (a row Hide cannot see says nothing).
-    fn worker_activity(
-        &self,
-        record: &crate::coordination::AgentRecord,
-    ) -> Option<crate::model::TurnPhase> {
-        self.worker_row(record).map(|row| row.turn.phase)
     }
 
     /// A mission registration's agent row: none while its machine does not
@@ -7479,7 +7524,10 @@ impl Runtime {
                 };
                 view.gate = self.gate_view(mission, node, view.plan.as_ref());
                 view.waiting_on = waiting_on(mission, &view, &lines);
-                let activity = record.and_then(|record| self.worker_activity(record));
+                let row = record.and_then(|record| self.worker_row(record));
+                let activity = row.map(|row| row.turn.phase);
+                let own_work_left =
+                    row.is_some_and(|row| super::mission_halt::own_work_left(row.turn.waits_on));
                 // The map draws a stop, and a worker gone, from when a
                 // warning judgment first saw it (`stop_clock`), so not
                 // before one did.
@@ -7509,19 +7557,25 @@ impl Runtime {
                     pulls.of(node),
                     &operator_waits,
                 );
-                view.work = node_work(mission, &view, activity, stopped, clock);
+                view.work = node_work(mission, &view, activity, own_work_left, stopped, clock);
                 view
             })
             .collect();
         let closed = sleeping.closed.iter().cloned().collect::<Vec<_>>();
-        let running = ledger.map_or(0, |ledger| {
-            crate::coordination::mission_workers(
-                ledger,
-                &mission.id,
-                &closed,
-                crate::coordination::running().as_deref(),
-            )
+        // Under the operator's stop, the ones still at work; else the ones the
+        // cap counts.
+        let running = self.halt_running(mission).unwrap_or_else(|| {
+            ledger.map_or(0, |ledger| {
+                crate::coordination::mission_workers(
+                    ledger,
+                    &mission.id,
+                    &closed,
+                    crate::coordination::running().as_deref(),
+                )
+            })
         });
+        // An answer waits for a stop however the doorbell last held it.
+        let answer_halted = self.halt_holds_bell(&mission.conductor.actor);
         let mut view = MissionView {
             id: mission.id.clone(),
             title: mission.title().to_owned(),
@@ -7616,7 +7670,8 @@ impl Runtime {
                         AnswerState::Sending
                     } else if answer.unconfirmed {
                         AnswerState::Unconfirmed
-                    } else if self.missions.answers_held.contains_key(&mission.id) {
+                    } else if answer_halted || self.missions.answers_held.contains_key(&mission.id)
+                    {
                         AnswerState::Waiting
                     } else {
                         AnswerState::Sending
@@ -7626,7 +7681,9 @@ impl Runtime {
                     && !answer.unconfirmed
                     && !self.missions.answers_typing.contains(&mission.id))
                 .then(|| {
-                    if self.missions.answers_forced.get(&mission.id) == Some(&answer.key) {
+                    if answer_halted {
+                        Some(AnswerHold::Halted)
+                    } else if self.missions.answers_forced.get(&mission.id) == Some(&answer.key) {
                         Some(AnswerHold::Forced)
                     } else {
                         self.missions.answers_held.get(&mission.id).copied()
@@ -7658,6 +7715,7 @@ impl Runtime {
                     .then_some(AnswerFailure::SessionUnreadable)
                 }),
             end_asked: mission.end_asked_at_unix_ms.is_some(),
+            halt: self.halt_view(mission),
             conductor_letters: self.conductor_letters(mission, ledger, now).0,
             delay: mission.delay.clone(),
             delay_until_unix_ms: mission.delay.as_ref().and(mission.delay_until_unix_ms),

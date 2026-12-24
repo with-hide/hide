@@ -178,6 +178,7 @@ impl Facts {
         self.owes |= guest.owes;
         self.asks |= guest.asks;
         self.mission_running |= guest.mission_running;
+        self.mission_halted |= guest.mission_halted;
         self.running = self.running.saturating_add(guest.running);
         self.wait = match (self.wait, guest.wait) {
             (Some(own), Some(theirs)) => Some(own.min(theirs)),

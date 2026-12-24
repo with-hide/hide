@@ -441,7 +441,7 @@ export type PhoneState = {
   notices: PhoneNotices | null;
   /** This computer's notices to this app that still stand, as its last `notice_state` frame said; null from a computer that says none. */
   noticeStanding: NoticeStanding | null;
-  /** The 볼 것 of the thread on screen, while its `뷰 N` list is up (mission-135); null otherwise. */
+  /** The 볼 것 of the thread on screen, while its `볼 것 N` list is up (mission-135); null otherwise. */
   threadLooks: ThreadLooks | null;
   /** The Views of the Hide Bot conversation on screen, which its replies draw theirs from (`askTalkLooks`): `looks` null until hided listed them. */
   talkLooks: { thread: number; looks: Looks | null } | null;

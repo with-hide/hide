@@ -1193,6 +1193,9 @@ pub(super) struct Facts {
     /// for it, its row standing for the mission (mission-147), until the
     /// mission closes, waiting for its merges included.
     pub(super) mission_running: bool,
+    /// The mission it conducts is stopped by the operator: its row stands
+    /// for the mission, which is stopped.
+    pub(super) mission_halted: bool,
     /// Sessions it started that were cancelled while they waited.
     pub(super) spawned_cancelled: u32,
     /// Its place in the seat line, from 1.
@@ -1238,6 +1241,7 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || facts.spawned_open
         || facts.spawned_working
         || facts.mission_running
+        || facts.mission_halted
         || facts.sessions_owed
         || line.line_since_ms.is_some()
         || line.queued > 0
@@ -1411,7 +1415,11 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         // Its row stands for the mission on the lists (mission-147), which
         // runs on whatever stopped the thread's own agent.
         DeskThreadState::Working
-    } else if line.stopped.is_some() || line.paused || line.cut_turn().is_some() {
+    } else if facts.mission_halted
+        || line.stopped.is_some()
+        || line.paused
+        || line.cut_turn().is_some()
+    {
         DeskThreadState::Stopped
     } else if facts.spawned_working || facts.behind {
         DeskThreadState::Working
@@ -1559,7 +1567,10 @@ impl Runtime {
         // whatever its Conductor's own turn does (mission-147).
         for line in self.desk.threads.lines() {
             if self.desk_mission_running(line.number) {
-                facts.entry(line.number).or_default().mission_running = true;
+                let halted = self.halt_holds_thread(line.number);
+                let facts = facts.entry(line.number).or_default();
+                facts.mission_running = !halted;
+                facts.mission_halted = halted;
             }
         }
         // Whether it asks is read off the one pick of its 내 차례 line, once
@@ -3461,8 +3472,15 @@ impl Runtime {
         // A divider whose turn ended before a restart stands before the
         // next message (mission-163), but after the turn a restart cut that
         // goes on.
+        // While the mission it conducts is stopped, only the operator's own
+        // message goes, past any other waiting before it.
+        let halted = self.halt_holds_thread(number);
+        let goes =
+            |message: &crate::model::DeskQueuedMessage| !halted || message.author.is_operator();
         let next = self.desk.threads.body(number);
-        let next = next.and_then(|body| body.queued.first()).map(|one| one.id);
+        let next = next
+            .and_then(|body| body.queued.iter().find(|one| goes(one)))
+            .map(|one| one.id);
         if next.is_none_or(|item| self.desk_lost_answer(number, item) != Some(Some(0))) {
             self.desk_place_due_topic(number);
         }
@@ -3473,7 +3491,10 @@ impl Runtime {
             .queued
             .iter()
             .position(|message| message.once)
-            .or_else(|| (!line.paused && !body.queued.is_empty()).then_some(0));
+            .or_else(|| {
+                let head = body.queued.iter().position(goes);
+                head.filter(|_| !line.paused)
+            });
         // Nobody can say any more whether the agent took it into its last
         // turn: the line stops, and the operator says whether it goes.
         if at.is_some_and(|at| body.queued[at].handing) {

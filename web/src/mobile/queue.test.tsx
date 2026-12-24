@@ -113,6 +113,8 @@ it("waits a reply sent while the agent works over the bar, takes ✕ on a line, 
   expect(field().value).toBe("");
   await serve({ type: "queue", device_id: "local", pane_id: "w1:p1", queue: { state: "waiting", lines: [line(3, "테스트도 같이 돌려 줘")], max: 8, full: false } });
   expect(container.querySelector("[data-phone-queue='waiting']")?.textContent).toContain("Waiting · 1");
+  await serve({ type: "queue", device_id: "local", pane_id: "w1:p1", queue: { state: "waiting", lines: [line(3, "테스트도 같이 돌려 줘")], max: 8, full: false, halted: true } });
+  expect(container.querySelector("[data-phone-queue-halted]")?.textContent).toBe("Goes when the mission goes on");
   await act(async () => container.querySelector<HTMLElement>("[data-phone-queue-remove='3']")!.click());
   expect(socket.sent.filter((message) => message.type === "queue")).toEqual([expect.objectContaining({ device_id: "local", pane_id: "w1:p1", action: "remove", id: 3 })]);
 

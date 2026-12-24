@@ -45,6 +45,8 @@ use crate::recent_closed::{ClosedLayout, ClosedLayoutNode, ClosedSplitDirection}
 use crate::session_sync::{NotResumed, ProjectedAgent, ProjectionState};
 use crate::sidebar::{SessionLayoutPayload, SessionSnapshotPayload};
 
+#[cfg(test)]
+mod agent_lines_tests;
 mod agents;
 mod attempt;
 mod creation;
@@ -3080,13 +3082,13 @@ impl<'g> Engine for OwnEngine<'g> {
         let (pane, paste, kind) = {
             let topology = self.topology();
             let (pane, held, agent) = topology.agent(target)?;
-            if by == PromptBy::Letter && agent.live.status == agents::Status::Blocked {
+            if matches!(by, PromptBy::Letter(_)) && agent.live.status == agents::Status::Blocked {
                 return Err(refused(
                     "agent_blocked",
                     format!("agent {target} is blocked and requires interactive input"),
                 ));
             }
-            if by == PromptBy::Letter && !agent.takes_input(std::time::Instant::now()) {
+            if matches!(by, PromptBy::Letter(_)) && !agent.takes_input(std::time::Instant::now()) {
                 return Err(refused(
                     "agent_not_ready",
                     format!("agent {target} is not ready for input"),
@@ -7558,7 +7560,12 @@ mod tests {
             other => panic!("expected a refusal, got {other:?}"),
         };
         assert_eq!(
-            refused(engine.prompt_agent(WAIT, "worker", "hi", PromptBy::Letter)),
+            refused(engine.prompt_agent(
+                WAIT,
+                "worker",
+                "hi",
+                PromptBy::Letter(crate::engine::Clear::by_operator())
+            )),
             "agent_not_ready"
         );
         let idle = PaneFacts {
@@ -7567,13 +7574,23 @@ mod tests {
         };
         holders.say(&pane, &idle);
         assert_eq!(
-            refused(engine.prompt_agent(WAIT, "worker", "hi", PromptBy::Letter)),
+            refused(engine.prompt_agent(
+                WAIT,
+                "worker",
+                "hi",
+                PromptBy::Letter(crate::engine::Clear::by_operator())
+            )),
             "agent_not_ready",
             "a screen drawn within the start's settle"
         );
         settle_start(&engine, &pane);
         engine
-            .prompt_agent(WAIT, "worker", "a\nb", PromptBy::Letter)
+            .prompt_agent(
+                WAIT,
+                "worker",
+                "a\nb",
+                PromptBy::Letter(crate::engine::Clear::by_operator()),
+            )
             .unwrap();
         assert!(
             holders
@@ -7584,7 +7601,12 @@ mod tests {
         );
         holders.say(&pane, &running("codex", ScreenState::Blocked));
         assert_eq!(
-            refused(engine.prompt_agent(WAIT, "worker", "hi", PromptBy::Letter)),
+            refused(engine.prompt_agent(
+                WAIT,
+                "worker",
+                "hi",
+                PromptBy::Letter(crate::engine::Clear::by_operator())
+            )),
             "agent_blocked"
         );
         // The operator's own words may answer the question on screen.
@@ -7766,7 +7788,12 @@ mod tests {
         };
         holders.say(&pane, &at(Some(true)));
         let refused = |when: &str| {
-            match engine.prompt_agent(WAIT, "worker", "brief", PromptBy::Letter) {
+            match engine.prompt_agent(
+                WAIT,
+                "worker",
+                "brief",
+                PromptBy::Letter(crate::engine::Clear::by_operator()),
+            ) {
                 Err(EngineError::Refused { code, .. }) => assert_eq!(code, "agent_not_ready"),
                 other => panic!("{when}: expected the agent not ready, got {other:?}"),
             }
@@ -7796,7 +7823,12 @@ mod tests {
                 .accepts_input()
         );
         engine
-            .prompt_agent(WAIT, "worker", "brief", PromptBy::Letter)
+            .prompt_agent(
+                WAIT,
+                "worker",
+                "brief",
+                PromptBy::Letter(crate::engine::Clear::by_operator()),
+            )
             .unwrap();
         assert!(
             holders.typed(&pane).ends_with("brief<Enter></letter>"),

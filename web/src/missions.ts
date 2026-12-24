@@ -15,7 +15,7 @@ import { orderByDependencies } from "./projectBoard";
 import { humanTurnText } from "./humanTurn";
 import { resumeProvider } from "./linkPanel";
 import { lineNode, nodeKindWord, nodeRepo, resultLine, waitCard, waitCardWords } from "./missionLine";
-import type { BriefPull, AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, OlderHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionOutside, MissionWaitTarget, BriefAttention, BriefGate } from "./snapshot";
+import type { BriefPull, AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, OlderHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHalt, MissionHaltPlan, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionOutside, MissionWaitTarget, BriefAttention, BriefGate } from "./snapshot";
 import { ATTENTION_REASONS } from "./snapshot";
 import { pullLabel, pullName } from "./codeHost";
 
@@ -233,6 +233,33 @@ export function missionDelay(mission: Pick<Mission, "status"> & Partial<Pick<Mis
   return missionOpen(mission) ? (mission.delay ?? null) : null;
 }
 
+/** Whether the operator stopped the whole mission and has not gone on: its pill, its row, its chips and its bot thread say stopped, from the core's one state (`MissionView::halt`). Once the Conductor has the words that change the plan, it is running again. */
+export function missionHalted(mission: { halt?: Pick<MissionHalt, "stage"> | null }): boolean {
+  return mission.halt != null && mission.halt.stage.at !== "planning";
+}
+
+/** Whether a node rests under the operator's stop, in each of its stages: while everyone rests, and while the Conductor changes the plan and the others still do. */
+export function nodeHalted(mission: Pick<MissionBrief, "status" | "halt">, node: Parameters<typeof nodePace>[1]): boolean {
+  return mission.halt != null && nodePace(mission, node) !== "working";
+}
+
+const HALT_PLAN_LINE: Record<MissionHaltPlan, MessageKey> = {
+  conductor: "mission.halt.line.conductor",
+  question: "mission.halt.line.question",
+  error: "mission.halt.line.stuck",
+  limit: "mission.halt.line.stuck",
+  interrupted: "mission.halt.line.stuck",
+  gone: "mission.halt.plan.gone",
+  end: "mission.end.askedNote",
+};
+
+/** What a mission under the operator's stop says in one line, in place of the step at work: who stopped it, or, once it goes on with words, what the others wait on. */
+export function haltLine(mission: { halt?: Pick<MissionHalt, "stage"> | null }): MessageKey | null {
+  if (!mission.halt) return null;
+  const { stage } = mission.halt;
+  return stage.at === "planning" ? HALT_PLAN_LINE[stage.waits_on] : "mission.halt.byYou";
+}
+
 /** Whether an open mission waits on the operator's decision: its chips keep their progress and add `!` in the decision colour (needs-you-cleanup D-02). */
 /** Whether a question is about node `key`: the node it stopped or one of the others it names (`Question::names`). */
 export function questionNames(question: { node: string | null; nodes?: string[] } | null | undefined, key: string): boolean {
@@ -386,6 +413,7 @@ export function missionTone(mission: MissionBrief, listed: boolean): CellTone {
  * stalled.
  */
 export function missionStalled(mission: MissionBrief): boolean {
+  if (missionHalted(mission)) return true;
   const cells = missionCells(mission);
   return cells.includes("stopped") && !cells.includes("working");
 }
@@ -407,9 +435,14 @@ export function missionToneOf(status: Mission["status"], turn: boolean, stalled:
   }
 }
 
-/** The nodes a worker is at now, in order (B9, B10); one whose worker sleeps is not. */
-export function liveNodes<N extends MissionNodeBrief>(mission: { nodes: readonly N[] }): N[] {
+/** The nodes under way, in order (B9, B10), a stopped mission's resting ones among them; one whose worker sleeps is not. */
+export function startedNodes<N extends MissionNodeBrief>(mission: { nodes: readonly N[] }): N[] {
   return orderedNodes(mission).filter((node) => node.status === "working" && !workerAsleep(node));
+}
+
+/** The nodes a worker is at now: those under way, but none that rests under the operator's stop. */
+export function liveNodes<N extends MissionNodeBrief>(mission: Pick<MissionBrief, "status" | "halt"> & { nodes: readonly N[] }): N[] {
+  return startedNodes(mission).filter((node) => !nodeHalted(mission, node));
 }
 
 /**
@@ -479,6 +512,8 @@ export function missionWorkLine(mission: MissionBrief, t: TFunction<"translation
   // An answered decision on its way to the Conductor stays the line, without the operator's `!` and colour (B3).
   if (mission.decision && missionOpen(mission)) return decisionAnswered(mission) ? { decision: false, text: mission.decision } : { decision: true, text: `! ${mission.decision}` };
   if (!missionOpen(mission)) return null;
+  const stopped = haltLine(mission);
+  if (stopped) return { decision: false, text: t(stopped) };
   const live = liveNodes(mission);
   const [first] = live;
   if (!first) return null;

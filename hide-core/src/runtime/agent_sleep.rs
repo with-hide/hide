@@ -95,6 +95,9 @@ impl Runtime {
         // A mission is looked at when a fact it rests on moved (PRD
         // mission-node-simple D-08), which costs a few comparisons when none
         // did.
+        // A stopped mission's agents are followed every look, so one the
+        // operator's press interrupts comes to rest within seconds.
+        let woke = self.drive_mission_halts(now_unix_ms) | woke;
         let woke = self.drive_mission_health(now_unix_ms) | woke;
         if now_unix_ms < self.agent_sleep_next_decision_unix_ms {
             return woke;
@@ -111,8 +114,9 @@ impl Runtime {
         // A node at work long enough with no push warns its Conductor
         // (with-hide/hide-private#552).
         let changed = self.warn_missions(now_unix_ms) | changed;
-        // A delay that ran out ends, and a node whose move did not come is
-        // raised as stalled.
+        // A delay that ran out ends, a pull request nobody moves is told to
+        // its resting Conductor, and a node whose move did not come is raised
+        // as stalled.
         let changed = self.stall_missions(now_unix_ms) | changed;
         self.sleep_finished_mission_agents(now_unix_ms) | changed
     }
@@ -219,7 +223,10 @@ impl Runtime {
             ),
             _ => (PaneSessions::default(), PaneSessions::default()),
         };
-        let queued = self.input_queue_panes();
+        // Nor does an agent of a mission the operator stopped sleep: its
+        // process stays until the mission goes on.
+        let mut queued = self.input_queue_panes();
+        queued.extend(self.halted_panes());
         let awake = Awake {
             on_screen: &on_screen,
             backoff_until: &backoff_until,

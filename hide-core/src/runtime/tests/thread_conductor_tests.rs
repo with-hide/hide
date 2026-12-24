@@ -1380,3 +1380,113 @@ fn a_full_thread_refuses_the_next_ordinary_answer_on_the_question_until_there_is
         Ok(true)
     );
 }
+
+/// The operator's stop of a mission a thread conducts (hide-private
+/// docs/missions-stop.md): its running turn stops, what waits
+/// for it starts no turn and rides along with none, and the operator's words
+/// are the first input of its next one, which lets the rest go once it ended
+/// done with nothing asked.
+#[test]
+fn a_stopped_missions_thread_takes_the_operators_words_before_anything_else() {
+    use crate::runtime::mission_halt::{HaltPlan, HaltStageView};
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let thread = thread_seat(&mut runtime);
+    for step in [
+        json!({"op": "create", "title": "Fix the bug"}),
+        criteria_plan(),
+        json!({"op": "start"}),
+    ] {
+        by_thread(&mut runtime, step).unwrap();
+    }
+    runtime.test_turn_start();
+    assert!(runtime.desk_turn_runs(thread));
+    assert!(runtime.mission_halt_event("mission-1"));
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    let halt = mission.halt.as_ref().unwrap();
+    let key = halt.key;
+    assert!(halt.agent("agent-9").unwrap().cut, "its turn was stopped");
+    runtime.test_turn_end();
+    assert!(!runtime.desk_turn_runs(thread));
+
+    let actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
+    runtime
+        .post_status(
+            &actor,
+            "child:x".into(),
+            "a child is blocked".into(),
+            false,
+            1,
+        )
+        .unwrap();
+    runtime.tick_desk_mission_inputs();
+    assert_eq!(runtime.test_seat_turn(), None, "nothing starts a turn");
+    assert_eq!(
+        runtime.test_thread_input(thread),
+        None,
+        "and the operator's own message brings none of it along"
+    );
+
+    assert!(runtime.mission_go_on_event("mission-1", key, "Only the token table"));
+    let text = runtime
+        .test_thread_input(thread)
+        .expect("the words are its next turn's input");
+    assert!(text.contains("] Only the token table"), "{text}");
+    let items = runtime.test_thread_items(thread).unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .filter(|item| matches!(
+                item,
+                crate::model::DeskItem::MissionAnswer { answer, .. }
+                    if answer == "Only the token table"
+            ))
+            .count(),
+        1,
+        "and one line of its conversation"
+    );
+    // The turn that took them ends done on a question of its own.
+    let now = crate::runtime::memory::now_ms();
+    runtime.mission_answer_taken("mission-1", key, thread);
+    runtime
+        .decide_mission(
+            "mission-1",
+            Some("Drop the mail template too?".into()),
+            (None, vec![], None, None, vec![]),
+            None,
+            now,
+        )
+        .unwrap();
+    runtime.drive_mission_halts(now);
+    let stage = |runtime: &Runtime| {
+        runtime
+            .mission_view_of("mission-1")
+            .unwrap()
+            .halt
+            .map(|halt| halt.stage)
+    };
+    assert_eq!(
+        stage(&runtime),
+        Some(HaltStageView::Planning {
+            waits_on: HaltPlan::Question
+        })
+    );
+    let question = runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    assert_eq!(
+        runtime.answer_mission("mission-1", question, None, Some("Yes".into()), false),
+        Ok(true)
+    );
+    runtime.drive_mission_halts(now);
+    assert!(stage(&runtime).is_some(), "the answer is still to be read");
+    runtime.mission_answer_taken("mission-1", question, thread);
+    runtime.drive_mission_halts(now);
+    assert_eq!(stage(&runtime), None, "the plan is changed: the rest go on");
+}

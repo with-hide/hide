@@ -7,6 +7,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { LimitCell } from "../generated/hided-ws";
+import { forgetReadHosts } from "./Gathered";
+import { HOSTS_KEY } from "./hosts";
 import { StartSheet } from "./StartSheet";
 import type { ServerFrame, StartTarget } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
@@ -53,6 +55,8 @@ async function open(frame: ServerFrame) {
   patch({ connected: true, startSheet: { ...usePhone.getState().startSheet, open: true } });
   root = createRoot(document.createElement("div"));
   await act(async () => root!.render(<StartSheet />));
+  // The saved computers are read after the first drawing.
+  await act(async () => {});
 }
 
 // The sheets draw into the document, not into the container.
@@ -86,6 +90,31 @@ it("puts where over the text: the project, then the branch of its main checkout,
   expect(words()).toBe("hide" + "›" + "main");
   const order = all("[data-phone-start-where], [data-phone-start-text], [data-phone-start-who]").map((node) => Object.keys(node.dataset).find((key) => key.startsWith("phoneStart")));
   expect(order).toEqual(["phoneStartWhere", "phoneStartText", "phoneStartWho"]);
+});
+
+// `모든 기기` starts an agent on the open computer, so with several the sheet says which that is.
+it("names the computer it starts on while the phone keeps several, the other device alone where it starts there, and none with one", async () => {
+  const room = (letter: string) => letter.repeat(43);
+  const keep = (...names: string[]) => localStorage.setItem(HOSTS_KEY, JSON.stringify(names.map((name, index) => ({ room: room("ab"[index]!), name, noiseKey: "k".repeat(43), credential: "c", protocol: 5, lastSeen: null }))));
+  const again = async (...names: string[]) => {
+    if (root) await act(async () => root!.unmount());
+    forgetReadHosts();
+    keep(...names);
+    patch({ macName: "MacBook-Pro.local", room: room("a") });
+    await open(catalog(TARGETS));
+  };
+  try {
+    await again("MacBook-Pro.local");
+    expect(words()).toBe("hide" + "›" + "main");
+    await again("MacBook-Pro.local", "studio");
+    expect(words()).toBe("MacBook-Pro" + "hide" + "›" + "main");
+    await press("[data-phone-start-project]");
+    await press('[data-phone-start-option$="contong"]');
+    expect(words()).toBe("mini" + "contong" + "›" + "main");
+  } finally {
+    localStorage.clear();
+    forgetReadHosts();
+  }
 });
 
 it("lists each device's projects once with their branch counts, and leaves a disconnected device's projects unchoosable", async () => {

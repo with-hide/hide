@@ -329,6 +329,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
       lines={thread.queue.lines}
       cleared={thread.queue.cleared}
       stalled={thread.queue.stalled === true}
+      halted={thread.queue.halted === true}
       sendable={row !== undefined && !working && !asking}
       dimmed={!thread.connected}
       onAction={(action, id) => actions.inputQueue(paneId, action, id)}

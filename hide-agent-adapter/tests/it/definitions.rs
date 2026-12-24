@@ -248,12 +248,12 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
             "{}",
             adapter.id
         );
-        if let Some(dialect) = adapter.resume {
+        if let Some(start) = adapter.start {
             let session = definition
                 .resume_session
                 .as_deref()
                 .expect("a resumed agent's session words");
-            assert_eq!(session, [dialect.resume_flag(), "{session}"]);
+            assert_eq!(session, [start.resume_flag(), "{session}"]);
         }
     }
 }

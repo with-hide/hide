@@ -49,7 +49,7 @@ pub(crate) struct InputWork {
     pub resubmit: Option<Resubmit>,
     /// The agent recorded the brief (`"session"`: among its session's
     /// person messages; `"turn"`: by starting a turn after its typing,
-    /// `AgentId::turn_takes_brief`): the store is told, and nothing else is
+    /// `[launch] turn_takes_brief`): the store is told, and nothing else is
     /// done for it.
     pub recorded: Option<&'static str>,
 }
@@ -351,7 +351,8 @@ impl Runtime {
                 projected.working()
                     && projected.working_since(observation) >= input.typed_at_unix_ms
             }) && hide_agent_adapter::adapter(&spawn.kind)
-                .is_some_and(|row| row.key.turn_takes_brief())
+                .and_then(|row| row.start)
+                .is_some_and(|start| start.turn_takes_brief)
             {
                 work.push(InputWork {
                     key: InputKey::Spawn(spawn.id.clone()),
@@ -731,8 +732,9 @@ impl Runtime {
     /// input is not judged lost (`typed::HOOKS_NOT_CONNECTED`,
     /// `typed::SESSION_UNREAD`).
     pub(super) fn input_source(&self, kind: &str, pane_id: &str) -> Result<(), &'static str> {
-        let hooked =
-            hide_agent_adapter::adapter(kind).is_some_and(|row| row.key.prompt_hook_records());
+        let hooked = hide_agent_adapter::adapter(kind)
+            .and_then(|row| row.start)
+            .is_some_and(|start| start.prompt_hook_records);
         if hooked {
             let not_connected = self
                 .pane_children_of(pane_id)
@@ -800,22 +802,27 @@ impl Runtime {
         else {
             return false;
         };
+        self.line_recorded(&letter.recipient.pane_id, line, typed_at)
+    }
+
+    /// Whether the session of the agent in `pane` records `line`, typed there
+    /// at `typed_at`, in a person message written since.
+    pub(super) fn line_recorded(&self, pane: &str, line: &str, typed_at: u64) -> bool {
         let digest = hide_agent_hooks::delivery::prompt_digest(line);
-        self.row_facts_of(&letter.recipient.pane_id)
-            .is_some_and(|facts| {
-                facts
-                    .operator_request
-                    .iter()
-                    .chain(&facts.other_request)
-                    .any(|request| {
-                        !request.cut
-                            && request
-                                .at_unix_ms
-                                .saturating_add(crate::labels::facts::CLOCK_SLACK_MS)
-                                >= typed_at
-                            && hide_agent_hooks::delivery::prompt_digest(&request.text) == digest
-                    })
-            })
+        self.row_facts_of(pane).is_some_and(|facts| {
+            facts
+                .operator_request
+                .iter()
+                .chain(&facts.other_request)
+                .any(|request| {
+                    !request.cut
+                        && request
+                            .at_unix_ms
+                            .saturating_add(crate::labels::facts::CLOCK_SLACK_MS)
+                            >= typed_at
+                        && hide_agent_hooks::delivery::prompt_digest(&request.text) == digest
+                })
+        })
     }
 
     fn row_facts_of(&self, pane_id: &str) -> Option<&crate::request_view::RowFacts> {

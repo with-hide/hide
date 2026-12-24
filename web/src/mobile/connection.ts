@@ -900,7 +900,7 @@ export function closeLook(): void {
 }
 
 /**
- * `뷰 N` on a Hide Bot thread's head (mission-135): its 볼 것, the Views of what its sessions and its bot made, listed as an
+ * `볼 것 N` on a Hide Bot thread's head (mission-135): its 볼 것, the Views of what its sessions and its bot made, listed as an
  * agent's are, asked of hided by the thread alone. Asked again while it stays up when the thread's row says its Views moved.
  */
 export function openThreadLooks(thread: number): void {

@@ -263,7 +263,7 @@ test("a thread's head shows its Views, mission and pull request, and each opens 
   await expect(thread.locator('[data-desk-automation-chip="nightly"]')).toContainText("Nightly build");
   await screenshot(page, "phone-bot-thread-made");
 
-  // 뷰 2: the thread's 볼 것, then one View full screen, back to the list and back to the thread.
+  // 볼 것 N: the thread's 볼 것, then one View full screen, back to the list and back to the thread.
   await made.locator("[data-phone-thread-views]").tap();
   await expect(page.locator('[data-phone-thread-looks="42"] [data-phone-look]')).toHaveCount(2);
   await screenshot(page, "phone-bot-thread-looks");

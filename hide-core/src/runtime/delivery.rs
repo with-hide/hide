@@ -567,7 +567,6 @@ impl Runtime {
                     .map(|reference| reference.value.as_str()),
             );
             let session = session_kind
-                .filter(|kind| kind.has_session_file())
                 .zip(agent.agent_session.as_ref())
                 .filter(|(_, reference)| {
                     reference.value.len() <= 4096
@@ -2972,6 +2971,9 @@ impl Runtime {
                     }
                 } else if own {
                     self.note_prompt_submitted(&actor.pane_id);
+                    if let Some(digest) = prompt_digest {
+                        self.halt_words_prompted(&actor, digest);
+                    }
                 }
             } else if *point != hide_node_link::panes::PullPoint::Prompt {
                 return Err("session_mismatch".into());
@@ -3245,6 +3247,12 @@ impl Runtime {
                 _ => {}
             }
         }
+        // The operator stopped its mission: its hooks hand it nothing, so a
+        // prompt they type to it moves it alone. `hide inbox` still reads.
+        let halted = matches!(command, Command::Pull { .. }) && self.halt_holds(&actor);
+        let queued = queued.or_else(|| {
+            halted.then(|| serde_json::json!(crate::delivery::mailbox::Intake::default()))
+        });
         let also_reads = self.node_exchanges(&actor, &command);
         // Pane agents register automatically once their session is observed
         // (`observe_unregistered_agents`), and the store's upkeep registers
@@ -3872,6 +3880,21 @@ impl Runtime {
         patience: crate::delivery::doorbell::Patience,
         now: u64,
     ) -> Result<Observation, crate::delivery::doorbell::Hold> {
+        // The operator stopped its mission: a letter and a notice wait as
+        // they are until the mission goes on.
+        self.line_clear(recipient)?;
+        self.delivery_bell_verdict_past_halt(recipient, patience, now)
+    }
+
+    /// [`Self::delivery_bell_verdict`] for the operator's own words to a
+    /// mission's Conductor, which a stop lets through where it holds the
+    /// rest (`mission_events::mission_answers_due` names only those).
+    pub(super) fn delivery_bell_verdict_past_halt(
+        &self,
+        recipient: &Actor,
+        patience: crate::delivery::doorbell::Patience,
+        now: u64,
+    ) -> Result<Observation, crate::delivery::doorbell::Hold> {
         use crate::delivery::doorbell::Hold;
         let current = self
             .delivery_observations
@@ -3973,9 +3996,10 @@ impl Runtime {
         id: &str,
         observed: &Observation,
         reserved: Option<u8>,
-    ) -> Result<(), crate::delivery::doorbell::Hold> {
+    ) -> Result<crate::engine::Clear, crate::delivery::doorbell::Hold> {
         use crate::delivery::doorbell::Hold;
         let current = self.delivery_pane_unmoved(observed)?;
+        let clear = self.line_clear(&observed.actor)?;
         if self.input_queue_holds_bell(current) {
             return Err(Hold::Queued);
         }
@@ -3998,7 +4022,8 @@ impl Runtime {
                 })
             })
             .ok_or(Hold::Letter)?;
-        crate::delivery::doorbell::judge(current, self.letter_patience(letter), now)
+        crate::delivery::doorbell::judge(current, self.letter_patience(letter), now)?;
+        Ok(clear)
     }
 
     pub(crate) fn delivery_watch_work(&mut self) -> Vec<crate::delivery::worker::WatchWork> {
@@ -4117,6 +4142,7 @@ impl Runtime {
                     folder,
                     asking,
                     rests,
+                    held: self.halt_holds(&watch.target),
                 }
             })
             .collect()
@@ -6479,6 +6505,76 @@ pub(crate) mod tests {
         drop(worker);
     }
 
+    /// The Conductor's own prompt hook, run for the line with the operator's
+    /// words, says it has them; another session's or another prompt's does
+    /// not (hide-private docs/missions-stop.md).
+    #[test]
+    fn a_conductors_prompt_hook_takes_the_operators_words() {
+        use crate::mission_halt::HaltStage;
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, path) = fixture(root.path());
+        let (worker, client) =
+            Worker::store(Arc::downgrade(&runtime), ChangeNotifier::noop(), path).unwrap();
+        let mut guard = runtime.lock().unwrap();
+        guard.install_delivery_client(client);
+        let own = crate::engine::tokens::session_digest("hook-session");
+        let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+            {"id":"recipient","pane_id":"recipient","agent":"claude","agent_status":"working",
+             "state_change_seq":2,"lineage_session":own},
+        ]}))
+        .unwrap();
+        guard.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+        let conductor = guard.delivery_observations["recipient"].actor.clone();
+        guard.stopped_mission_for_test(&conductor);
+        guard.missions.book.missions[0].halt.as_mut().unwrap().stage =
+            serde_json::from_value(json!({"at": "telling", "typed": true,
+                "words": {"key": 1, "text": "Only the token table", "at_unix_ms": 5}}))
+            .unwrap();
+        let line = super::super::mission_halt::words_line(
+            "Only the token table",
+            guard.interface_language(),
+        );
+        let context = authority(&conductor).context;
+        // An agent that asks for letters at a tool asks as it starts one, which
+        // says nothing of the words (Grok, Antigravity).
+        use hide_node_link::panes::PullPoint;
+        for (prompt, session, point, stands) in [
+            (
+                "Only the token table",
+                "hook-session",
+                PullPoint::Prompt,
+                None,
+            ),
+            (line.as_str(), "another-session", PullPoint::Prompt, None),
+            (line.as_str(), "hook-session", PullPoint::Prompt, Some(true)),
+            ("", "hook-session", PullPoint::Tool, Some(true)),
+        ] {
+            drop(guard.prepare_delivery(
+                crate::node::TEST_NODE,
+                "recipient",
+                &context,
+                None,
+                Command::Pull {
+                    prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(prompt)),
+                    session: Some(session.into()),
+                    point,
+                    bundle: true,
+                },
+            ));
+            let stage = &guard.missions.book.missions[0].halt.as_ref().unwrap().stage;
+            let queued = match stage {
+                HaltStage::Planning {
+                    since_unix_ms: 5,
+                    queued,
+                } => Some(*queued),
+                _ => None,
+            };
+            assert_eq!(queued, stands, "{prompt} of {session} at {point:?}");
+        }
+        drop(guard);
+        drop(worker);
+    }
+
     /// PRD letters-to-busy-agents D-02, D-05, D-09: a tool event's ask from
     /// the pane's own session is answered from that pane as the core
     /// observes it, with a `--now` letter at once and one still waiting left
@@ -6536,6 +6632,30 @@ pub(crate) mod tests {
             bundle: true,
         };
         clocks(&mut guard, "recipient", true);
+        // While the operator holds its mission stopped, its hooks are handed
+        // nothing and the letters stay as they are.
+        guard.stopped_mission_for_test(&recipient);
+        let held = guard
+            .prepare_delivery(
+                crate::node::TEST_NODE,
+                "recipient",
+                &recipient_context,
+                None,
+                pull("hook-session"),
+            )
+            .unwrap();
+        drop(guard);
+        let handed = held.run(Duration::from_secs(5)).unwrap();
+        assert!(
+            handed["ids"].as_array().is_none_or(Vec::is_empty),
+            "{handed}"
+        );
+        assert!(
+            handed["context"].as_str().is_none_or(str::is_empty),
+            "{handed}"
+        );
+        let mut guard = runtime.lock().unwrap();
+        guard.missions.book.missions.clear();
         let prepared = guard
             .prepare_delivery(
                 crate::node::TEST_NODE,

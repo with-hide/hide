@@ -901,8 +901,7 @@ mod tests {
 
     #[test]
     fn every_fork_kind_uses_delivery_readiness_and_checks_its_owner_after_the_read() {
-        use crate::fork::ForkableAgent::*;
-        for agent in [Claude, Codex, Grok, Pi, Omp, Antigravity] {
+        for agent in hide_agent_adapter::START_KINDS {
             for reported in [true, false] {
                 for owner_ends in [true, false] {
                     let reads = Arc::new(AtomicUsize::new(0));
@@ -911,7 +910,7 @@ mod tests {
                         assert_eq!(method, "delivery_agent");
                         observed.fetch_add(1, Ordering::SeqCst);
                         let mut read = json!({
-                            "pane_id":"w1:p1", "name":"fork-one", "agent":agent.kind(),
+                            "pane_id":"w1:p1", "name":"fork-one", "agent":agent,
                             "launch_pending":false, "agent_status":"idle"
                         });
                         if reported {
@@ -923,7 +922,7 @@ mod tests {
                         fake.engine().as_ref(),
                         "w1:p1",
                         "fork-one",
-                        agent.kind(),
+                        agent,
                         &|| {
                             if owner_ends && reads.load(Ordering::SeqCst) > 0 {
                                 Err("daemon ended".into())
@@ -933,11 +932,7 @@ mod tests {
                         },
                         Instant::now() + Duration::from_secs(5),
                     );
-                    assert_eq!(
-                        result.is_ok(),
-                        !owner_ends,
-                        "{agent:?}, reported={reported}"
-                    );
+                    assert_eq!(result.is_ok(), !owner_ends, "{agent}, reported={reported}");
                     assert_eq!(reads.load(Ordering::SeqCst), 1);
                 }
             }

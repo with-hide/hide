@@ -101,7 +101,7 @@ fn every_flag_of_the_table_is_what_the_cores_own_gates_do() {
         );
         assert_eq!(
             adapter.supports(Feature::Fork),
-            crate::fork::ForkableAgent::parse(kind).is_some(),
+            crate::fork::forkable(kind).is_some(),
             "{kind}: fork"
         );
         assert_eq!(

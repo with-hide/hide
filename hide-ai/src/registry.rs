@@ -91,7 +91,7 @@ impl ProviderId {
     }
 
     /// The reasoning efforts a request may pick for this agent: the menu its
-    /// declaration offers every start (`hide_agent_adapter::LaunchDialect::options`);
+    /// declaration offers every start (`hide_agent_adapter::Launch::efforts`);
     /// empty means the agent takes none and only its CLI default runs.
     pub fn efforts(self) -> &'static [&'static str] {
         self.adapter().efforts()
@@ -320,9 +320,7 @@ mod tests {
             let adapter = provider.adapter();
             assert_eq!(
                 provider.efforts(),
-                adapter
-                    .start
-                    .map_or(&[][..], |start| start.options().efforts)
+                adapter.start.map_or(&[][..], |start| start.efforts)
             );
         }
         assert_eq!(

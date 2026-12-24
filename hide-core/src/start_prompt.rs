@@ -29,7 +29,7 @@ impl Refusal {
 
 /// The words a start of `kind`, whose native arguments are `native`, adds to
 /// carry `prompt` as its launch prompt, in the agent's own form
-/// (`LaunchDialect::prompt_form`); `Ok(None)` for an agent that does not
+/// (`Launch::prompt_form`); `Ok(None)` for an agent that does not
 /// declare the launch prompt, typed as every input is by default. The
 /// journey proves a launch for an agent that declares it, started as `form`
 /// says the pane's node, this machine's or a device's, starts the program
@@ -200,16 +200,16 @@ fn windows_command_line(
 /// agent's own form, whatever its declaration: [`launched`]'s, and a launched
 /// record an earlier build saved without them.
 pub(crate) fn carried(kind: &str, native: &[String], prompt: &str) -> Result<Vec<String>, Refusal> {
-    let dialect = hide_agent_adapter::builtin_adapter(kind)
+    let start = hide_agent_adapter::builtin_adapter(kind)
         .and_then(|row| row.start)
         .ok_or_else(|| Refusal::Start(format!("{kind} has no start Hide makes")))?;
-    if dialect.carries_prompt(native) {
+    if start.carries_prompt(native) {
         return Err(Refusal::Start(
             "its native arguments give a prompt already".into(),
         ));
     }
     let argument = prompt_argument(prompt).map_err(Refusal::Prompt)?;
-    Ok(dialect.prompt_arguments(&argument))
+    Ok(start.prompt_arguments(&argument))
 }
 
 /// The longest first prompt, in bytes once encoded, that a start carries.

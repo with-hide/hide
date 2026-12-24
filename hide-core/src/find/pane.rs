@@ -7,12 +7,12 @@ use std::thread;
 use crate::engine::{Engine, PaneText, SharedEngine};
 use crate::recover::lock;
 
-use crate::agent_find::AgentFind;
 use crate::find::PaneFindOptions;
 use crate::handle::ChangeNotifier;
 use crate::live::{CONTROL_WAIT, LiveContext, RemoteControlContext, failed};
 use crate::model::PaneFindRoute;
 use crate::runtime::Runtime;
+use hide_agent_adapter::Find;
 
 /// How many lines of history a pane search asks the engine for.
 ///
@@ -133,7 +133,7 @@ pub fn spawn_pane_find(route: PaneApiRoute, request: PaneFindRequest) -> Result<
 pub(crate) fn spawn_agent_find(
     route: PaneApiRoute,
     request_id: String,
-    find: AgentFind,
+    find: Find,
     gate: Arc<crate::input_gate::PaneInputGate>,
 ) -> Result<(), String> {
     let core_pane_id = route.pane_id.clone();
@@ -149,7 +149,7 @@ pub(crate) fn spawn_agent_find(
 fn open_agent_find(
     engine: &dyn Engine,
     pane_id: &str,
-    find: AgentFind,
+    find: Find,
     gate: &Arc<crate::input_gate::PaneInputGate>,
     core_pane_id: &str,
 ) -> Result<PaneFindRoute, String> {
@@ -172,7 +172,11 @@ fn open_agent_find(
         .admit(core_pane_id)
         .map_err(|_| "The agent is asleep, so its own search is closed".to_owned())?;
     engine
-        .send_keys(CONTROL_WAIT, pane_id, find.keys(visible.as_deref()))
+        .send_keys(
+            CONTROL_WAIT,
+            pane_id,
+            crate::agent_find::keys(find, visible.as_deref()),
+        )
         .map_err(failed("pane.send_keys"))?;
     Ok(PaneFindRoute::Agent)
 }

@@ -209,6 +209,9 @@ pub fn next_action(code: &str) -> Option<&'static str> {
         "paste_unsupported" => {
             "This pane's program is not known to take a paste as one; send one line at a time, with --key enter between lines only if each line should be submitted"
         }
+        "pane_mission_stopped" => {
+            "The operator stopped this agent's mission, so nothing is typed into it until the mission goes on; send it a letter with hide letter send, which it gets then"
+        }
         "pane_asleep" => {
             "The agent in that pane is asleep or waking; send it a letter with hide letter send instead"
         }
@@ -985,6 +988,7 @@ impl<'a> Send<'a> {
         if let Some(text) = text {
             self.unmoved(fence).map_err(|code| refused(code, landed))?;
             self.prompt_still().map_err(|code| refused(code, landed))?;
+            self.mission_still().map_err(|code| refused(code, landed))?;
             // As a terminal pastes: each line break a CR, so no program
             // reads one as the LF some take for Enter.
             let text = if paste {
@@ -1015,6 +1019,7 @@ impl<'a> Send<'a> {
         if text.is_none() && !pressed.is_empty() {
             self.unmoved(fence).map_err(|code| refused(code, landed))?;
             self.prompt_still().map_err(|code| refused(code, landed))?;
+            self.mission_still().map_err(|code| refused(code, landed))?;
             let writing = self.writing(fence);
             let written = self.engine.press_pane_keys(self.wait, self.raw, &pressed);
             writing.wrote(&written);
@@ -1043,6 +1048,13 @@ impl<'a> Send<'a> {
     fn prompt_still(&self) -> Result<(), &'static str> {
         self.answer
             .map_or(Ok(()), |answer| answer.still(self.runtime))
+    }
+
+    /// Refuses the next write once the operator stopped the mission of the
+    /// pane's agent, though the send waited for its turn since before it.
+    fn mission_still(&self) -> Result<(), &'static str> {
+        self.with_runtime(|runtime, pane| runtime.pane_send_clear(pane))
+            .unwrap_or(Ok(()))
     }
 
     /// Refuses the next write with `operator_typing` when input came to the

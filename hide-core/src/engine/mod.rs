@@ -727,15 +727,44 @@ pub(crate) enum Zoom {
     Off,
 }
 
-/// Who types a prompt into an agent ([`Engine::prompt_agent`]).
+/// The answer of the one last look before a line of Hide's is typed: no
+/// mission the operator stopped holds its agent (`Runtime::line_clear`), or
+/// the operator pressed for this very line. A line typed as a letter is
+/// asked for with it, so no path can type one without having looked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clear(());
+
+impl Clear {
+    /// The operator's own press types this line now, which moves its agent
+    /// alone and never waits for a stopped mission.
+    pub(crate) fn by_operator() -> Self {
+        Self(())
+    }
+
+    /// None while a stopped mission holds the agent.
+    pub(crate) fn unless(halted: bool) -> Option<Self> {
+        (!halted).then_some(Self(()))
+    }
+}
+
+/// Who types a prompt into an agent ([`Engine::prompt_agent`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PromptBy {
     /// A letter's bell or a brief: waits for the agent to be ready and at
     /// rest, so it never lands in a menu or a question.
-    Letter,
+    Letter(Clear),
     /// The operator's own words from the phone or the Desk lane: they may
     /// be the answer to the question on screen.
     Operator,
+}
+
+impl std::fmt::Debug for PromptBy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Letter(_) => "Letter",
+            Self::Operator => "Operator",
+        })
+    }
 }
 
 /// The engine hided hands the core and asks itself for the few things that

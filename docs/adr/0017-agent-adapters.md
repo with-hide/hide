@@ -9,7 +9,7 @@
 ### Agent adapters
 
 `hide-agent-adapter` is the data-only leaf shared by the hook helper, session readers, kit, core, daemon and device helper.
-One static row per supported agent declares its canonical id and aliases, labels and programs (read from its [definition file](0018-agent-definition-files.md#agent-definition-files)), skill location, installation and hook dialects, session format, launch/find/usage selectors, links and logo id.
+One static row per supported agent declares its canonical id and aliases, labels and programs (read from its [definition file](0018-agent-definition-files.md#agent-definition-files)), skill location, installation and hook dialects, session format, usage selectors, links and logo id, and points at that file's constants for how Hide starts the agent and reads its sessions.
 Prompt intake, spawn refusal, subagent counts, Memory, bell eligibility and passive tool-result observation are independent fields: gaining a prompt hook does not make an agent a bell target or make its session readable.
 Every row must choose a native or plugin observation dialect, or explicitly declare observation unsupported with a reason.
 Guidance, automatic Memory injection and native titles also require an explicit supported route or reader, or an absence with its reason, repository evidence and closure condition, using the same `Support` sum type as usage.
@@ -24,6 +24,9 @@ Delegated and handed-off starts use the same known-kind identity for live detect
 Canonical kind names are the agent definition files' ids (`hide-agent-adapter/agents/*.toml`), never a second protocol vocabulary.
 
 The leaf selects dialects but does not implement them.
+It keeps three lists of agents: `AgentId`, the rows' key; `HookDialect`, which chooses how a hook's payload is read; and `SessionFormat`, which chooses a session reader and whose names the wire and the stores carry (`hide_session::Agent` is that type).
+A list that would only name an agent's values is not one of them: a value goes into the definition file, and `start` on the row (`Launch`, the file's `[launch]`) is present for an agent Hide starts, puts to sleep, wakes and forks, all four or none.
+Common code asks the row, never which agent it has; code only one agent needs sits in a file named after it, and `scripts/check-agent-seam.py` fails on a name anywhere else but its listed exceptions.
 `hide-agent-hooks` still owns installed hook bytes and command arguments, input/output formats and the only writes to operator hook files.
 `hide-session` owns session location and parsing, including whether a format reports user turns; the delivery gate conservatively holds a letter when such a reader cannot establish the current turn.
 `hide-session::thread` reads a session as the ACP session updates an editor would receive (PRD session-thread-acp): message and thought chunks, tool calls with their kind, input, diffs and output, and plans, in the official `agent-client-protocol-schema` types it re-exports.

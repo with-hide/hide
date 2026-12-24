@@ -1552,6 +1552,7 @@ pub const COMMANDS: &[Spec] = &[
             "spawn_incomplete",
             "mission_brief_missing",
             "mission_spawn_parent_required",
+            "mission_stopped",
             "mission_node_held",
             "mission_gate_before_start",
             "mission_machine_node_refused",
@@ -2476,6 +2477,7 @@ pub const COMMANDS: &[Spec] = &[
             "paste_unsupported",
             "pane_unavailable",
             "pane_asleep",
+            "pane_mission_stopped",
             "composer_not_empty",
             "keys_not_sent",
             "send_unconfirmed",
@@ -2827,6 +2829,7 @@ pub const COMMANDS: &[Spec] = &[
         refusals: &[
             "mission_node_held",
             "mission_node_started",
+            "mission_node_finished",
             "mission_gate_before_start",
             "mission_node_unknown",
             "mission_not_conductor",

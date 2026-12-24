@@ -212,13 +212,12 @@ export function ViewsMenu({ count, unseen, hint, list, className, ...props }: Om
   );
 }
 
-/** `뷰 N`'s face on the phone's thread head (mission-135), with the 볼 것 mark while any View is not looked at. */
-export function ViewsChipFace({ count, unseen, icon = ICON }: { count: number; unseen: boolean; icon?: string }) {
-  const { t } = useInterfaceTranslation();
+/** The face of the phone's chip for a head's Views (mission-135), by the phone's own name for them, with the 볼 것 mark while any is not looked at. */
+export function ViewsChipFace({ name, unseen }: { name: string; unseen: boolean }) {
   return (
     <>
-      <FilesIcon aria-hidden="true" className={icon} />
-      <span>{t("desk.views.chip", { count })}</span>
+      <FilesIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
+      <span>{name}</span>
       {unseen ? <UnseenMark /> : null}
     </>
   );

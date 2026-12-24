@@ -22,7 +22,8 @@
     @slot;
   }
 }
-@custom-variant focus-visible (&:focus-visible, &[data-gallery-state~="focus"]);
+/* Focus a finger's close gave back draws no ring (`data-focus-quiet`, `components/ui/layer.ts`). */
+@custom-variant focus-visible (&:focus-visible:not(:where([data-focus-quiet])), &[data-gallery-state~="focus"]);
 
 /* A finger on a control (`components/ui/press.ts`): never a mouse's own press, which its hover already answers. */
 @custom-variant press {

@@ -207,7 +207,7 @@ pub(crate) fn remove(
     // to ask, its entries and Hide's record of them stay for a later pass
     // that finds one, and nothing reads them meanwhile.
     let Some(agent) = Agent::of_kind(runtime.id())
-        .filter(|agent| *agent != Agent::Codex || target.codex.is_some())
+        .filter(|agent| agent.program().is_none() || target.codex.is_some())
     else {
         return if removed > 0 {
             RemoveOutcome::Removed

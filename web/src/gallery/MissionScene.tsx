@@ -11,7 +11,8 @@
 // Send now), decision-unreadable (its answer waiting on a
 // Conductor session Hide cannot read), decision-unconfirmed (its answer typed without
 // the engine confirming it), stack (the merge order), no-conductor, stale, failed
-// (the record unreadable), wide (a row wider than the slot, shrunk to fit),
+// (the record unreadable), halted and its states (the operator's stop of a whole
+// mission: `fixtureOf`), wide (a row wider than the slot, shrunk to fit),
 // other-work (running, two nodes raised for lines recorded on work outside them),
 // human-turn (running, its screen worker waiting on a step only a person can take, in 내 차례 with Done),
 // done, stills (done with the kept page pictures of mission-136's cases on its
@@ -42,7 +43,7 @@ import { MissionScreen } from "../MissionScreen";
 import { MissionTurn } from "../MissionTurn";
 import { PaneWorkChip } from "../PaneMissionChip";
 import { ConductorTab } from "../settings/ConductorTab";
-import type { AgentRow, Device, Mission, MissionAnswerHold, MissionAttentionReason, MissionChecker, MissionCriterion, MissionEvent, MissionGate, MissionGateState, MissionIssue, MissionLanding, MissionMapFlow, MissionNode, MissionStopCause, MissionWorker, PlanView, SnapshotRest } from "../snapshot";
+import type { AgentRow, Device, Mission, MissionAnswerHold, MissionAttentionReason, MissionChecker, MissionCriterion, MissionEvent, MissionGate, MissionGateState, MissionHalt, MissionIssue, MissionLanding, MissionMapFlow, MissionNode, MissionStopCause, MissionWorker, PlanView, SnapshotRest } from "../snapshot";
 import { MISSION_ATTENTION_REASONS } from "../snapshot";
 import { decisionAnswered } from "../missions";
 import { useShellStore } from "../store";
@@ -56,7 +57,7 @@ import { blankMission, blankMissionNode } from "../blankRows";
 const CONDUCTOR_PANE = "w1:p1";
 /** A pane state reads the map state it draws small. */
 // `pane-stopped` has a node stopped while another works, `pane-all-stopped` none moving (its chip's mark turns grey), `pane-merge-wait` merges left to the operator.
-const PANE_STATES: Record<string, string> = { "pane-running": "running", "pane-decision": "decision", "pane-first-plan": "plan", "pane-done": "done", "pane-cancelled": "cancelled", "pane-stopped": "stopped", "pane-all-stopped": "all-stopped", "pane-merge-wait": "stack" };
+const PANE_STATES: Record<string, string> = { "pane-running": "running", "pane-decision": "decision", "pane-first-plan": "plan", "pane-done": "done", "pane-cancelled": "cancelled", "pane-stopped": "stopped", "pane-all-stopped": "all-stopped", "pane-merge-wait": "stack", "pane-halted": "halted" };
 
 /** The report a finished mission's Conductor left, invented for the boards, in Markdown as a Conductor writes it. */
 const REPORT = "# 이슈 정리 보고: 네 개 끝, 화면 PR까지 머지\n\n## 남은 일\n- [ ] 알림 문구 다듬기는 다음 미션으로\n\n## 검증\n- 격리 앱에서 **6개 항목** 통과\n- 머지 순서는 API, 화면";
@@ -594,6 +595,11 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
     nodes.splice(0, nodes.length, ...nodes.map((one) => (one.status === "working" && one.work?.state === "working" ? { ...one, work: { state: "stopped" as const, cause: null, since_unix_ms: now - 3 * MINUTE } } : one)));
     return fixture;
   }
+  // `halted`: the running mission the operator stopped, everyone at rest and the box asking what to change; `halted-moving`: two of its
+  // agents not at rest, each with why; `halted-telling`: the words waiting for the Conductor; `halted-planning`: the Conductor changing
+  // the plan with them, the others still at rest; `halted-question`: that turn ended on a question to the operator;
+  // `halted-answer`: everyone at rest and an answer the operator gave meanwhile, which goes when the mission does.
+  if (shown.startsWith("halted")) return halted(missionFixture("running", now), now, shown);
   // `delay`: the running mission held by a delay that ends in 40 minutes; `stall`: one of its nodes could start and was not, unsettled 31 minutes behind the safety net; `hold`: its Conductor holds one node back for nine hours.
   if (shown === "delay" || shown === "stall" || shown === "hold") return stalledOrHeld(missionFixture("running", now), now, shown);
   // `decided`: nothing is the operator's turn and the Conductor's own skips are listed; `net`: one cause on five nodes behind one safety net card.
@@ -759,6 +765,33 @@ function absentNet(mission: Mission): Mission["safety_net"] {
   return nodes.length > 0 ? { conductor_present: false, since_unix_ms: nodes[0]!.since_unix_ms, nodes } : null;
 }
 
+/** The running mission under the operator's stop, as the core publishes it (`runtime/mission_halt.rs`): each node at work stopped with no cause, but one whose agent is not at rest. */
+function halted({ mission, rest }: { mission: Mission; rest: SnapshotRest }, now: number, shown: string): { mission: Mission; rest: SnapshotRest } {
+  const since = now - 2 * MINUTE;
+  if (shown === "halted-answer") {
+    mission.decision = "로그인 메일은 어디로 보낼까요?";
+    mission.question = { key: 8, why: null, options: ["SES", "Postmark"], recommend: null, node: null, asked_at_unix_ms: now - 6 * MINUTE };
+    mission.answer = { key: 8, text: "SES", option: 1, state: "waiting", hold: "halted" };
+  } else {
+    mission.decision = null;
+    mission.question = null;
+  }
+  const moving: MissionHalt["moving"] = shown === "halted-moving" ? [
+    { agent_id: "agent-1487", name: "reopen 고치기", pane_id: FIX_PANE, conductor: false, why: "device_disconnected" },
+    { agent_id: "agent-screen", name: "API 쓰는 화면", pane_id: SCREEN_PANE, conductor: false, why: "unconfirmed" },
+  ] : [];
+  const stage: MissionHalt["stage"] = shown === "halted-telling"
+    ? { at: "telling", words: "검색 화면은 빼고, 목록 화면을 먼저 끝내 줘", state: "waiting", hold: "typing" }
+    : shown === "halted-planning" ? { at: "planning", waits_on: "conductor" }
+    : shown === "halted-question" ? { at: "planning", waits_on: "question" }
+    : { at: "stopped" };
+  mission.halt = { key: 9, since_unix_ms: since, stage, moving };
+  mission.running = moving.filter((agent) => agent.why !== "device_disconnected").length;
+  const going = shown === "halted-moving" ? ["fix-1487", "screen"] : [];
+  for (const one of mission.nodes) if (one.status === "working") one.work = going.includes(one.key) ? { state: "working" } : { state: "stopped", cause: null, since_unix_ms: since };
+  return { mission, rest };
+}
+
 /** The running mission held as a whole (`delay`), which every node not finished shows as its wait, with one node held back (`hold`), or with one node stalled and its raise unsettled behind the safety net (`stall`). */
 function stalledOrHeld({ mission, rest }: { mission: Mission; rest: SnapshotRest }, now: number, shown: "delay" | "stall" | "hold"): { mission: Mission; rest: SnapshotRest } {
   mission.decision = null;
@@ -912,7 +945,7 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
     const declared = { pane_id: SCREEN_PANE, device_id: "local", escalation: { cause: "human_turn", letter_id: null, since_unix_ms: Date.now() - 4 * MINUTE, human_notice: true }, human_turn: { id: "agent-screen.1", kind: "permission", place: "https://console.firebase.google.com/project/hide-app/settings/terms", pane_id: SCREEN_PANE, title: "API 쓰는 화면", since_unix_ms: Date.now() - 4 * MINUTE, own: true } };
     // The Conductor's own row: at work while its mission runs, asleep once it closed, none when no Conductor holds it.
     const closed = ["done", "stills", "cancelled", "no-pr", "exempt"].includes(state);
-    const conductor = { pane_id: CONDUCTOR_PANE, device_id: "local", mark: closed ? "asleep" : state === "decision" ? "quiet" : "going" };
+    const conductor = { pane_id: CONDUCTOR_PANE, device_id: "local", mark: closed ? "asleep" : state === "decision" || (state.startsWith("halted") && state !== "halted-planning") ? "quiet" : "going" };
     const agents = (pane ? [{ pane_id: CONDUCTOR_PANE, device_id: "local" }] : state === "no-conductor" || state === "failed" ? [] : state === "decision" ? [conductor, raised] : state === "human-turn" ? [conductor, declared] : [conductor]) as unknown as AgentRow[];
     // The mission screen shows the mission, so its head wears the kind mark and the `?` as the app's does.
     const rest = withMapFlow(fixture.rest, flow);

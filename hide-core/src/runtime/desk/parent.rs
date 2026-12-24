@@ -1036,7 +1036,34 @@ impl Runtime {
         });
         !self.desk.threads.history_full(line.number)
             && !switch_held
-            && (line.can_go() || (self.desk_owes(line) && self.desk_thread_can_move(line)))
+            && ((line.can_go() && self.desk_line_moves(line.number))
+                || (self.desk_owes(line)
+                    && self.desk_thread_can_move(line)
+                    // While the mission it conducts is stopped, only the
+                    // operator's own message starts it.
+                    && !self.halt_holds_thread(line.number)))
+    }
+
+    /// Whether a message waiting in thread `number` may start its turn:
+    /// while the mission it conducts is stopped, only the operator's own may,
+    /// so an automation's run, another bot's call or a tool's post waits.
+    fn desk_line_moves(&self, number: u64) -> bool {
+        !self.halt_holds_thread(number)
+            || self.desk.threads.body(number).is_none_or(|body| {
+                body.queued
+                    .iter()
+                    .any(|message| message.author.is_operator())
+            })
+    }
+
+    /// Whether a turn of thread `number` was handed `input` and did not end
+    /// done, so nothing hands it again before the thread's next turn.
+    pub(in crate::runtime) fn desk_mission_input_handed(&self, number: u64, key: u64) -> bool {
+        self.desk.parent.told.get(&number).is_some_and(|told| {
+            told.missions.iter().any(
+                |one| matches!(one, MissionInput::Answer { key: handed, .. } if *handed == key),
+            )
+        })
     }
 
     /// The threads whose sessions have a letter or an ask open.
@@ -1223,6 +1250,11 @@ impl Runtime {
     /// for the first time joins the conversation as its sender's line. None
     /// when it owes nothing.
     pub(super) fn desk_fold(&mut self, number: u64) -> Option<Fold> {
+        // The operator's message moves a thread whose mission is stopped,
+        // and nothing of what waits for it rides along.
+        if self.halt_holds_thread(number) {
+            return None;
+        }
         let results = self.desk_take_results(number);
         let parent = &self.desk.parent;
         let letters_open = parent.letters.contains_key(&number);
@@ -2851,6 +2883,96 @@ pub(super) mod tests {
         ended(&mut bot.runtime, 0, tag);
         assert!(bot.runtime.desk_mission_inputs().is_empty());
         assert!(bot.runtime.missions.book.missions[0].answer.is_none());
+    }
+
+    /// The words a stopped mission goes on with are an answer's equal: a turn
+    /// a restart cut was handed them and may have done part of it, so the
+    /// next one is handed them again, the conversation keeps one line of
+    /// them, and a turn that ends done is the last to have them.
+    #[test]
+    fn thread_conductor_restart_hands_a_stopped_missions_words_again_until_a_turn_took_them() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        conducting(&mut bot);
+        assert!(bot.runtime.mission_halt_event("mission-1"));
+        let halt = |bot: &Bot| bot.runtime.missions.book.missions[0].halt.clone().unwrap();
+        let key = halt(&bot).key;
+        assert!(
+            bot.runtime
+                .mission_go_on_event("mission-1", key, "Only the token table")
+        );
+        for _ in 0..2 {
+            let saved =
+                crate::missions::encode_mission(&bot.runtime.missions.book.missions[0]).unwrap();
+            bot = bot.restart(root.path());
+            bot.runtime.missions.book = crate::missions::decode(&saved).unwrap().book;
+            bot.runtime.desk_note_mission_inputs();
+            bot.read_in();
+            bot.runtime.desk_dispatch();
+            let (_, text) = bot.sends().pop().expect("handed again");
+            assert_eq!(text.matches("Only the token table").count(), 1, "{text}");
+            assert!(halt(&bot).telling().is_some(), "no turn took them yet");
+            assert_eq!(
+                bot.items()
+                    .iter()
+                    .filter(|item| matches!(item, DeskItem::MissionAnswer { .. }))
+                    .count(),
+                1
+            );
+        }
+        let tag = bot.runtime.desk_turn_tag(0).unwrap();
+        ended(&mut bot.runtime, 0, tag);
+        assert!(halt(&bot).telling().is_none(), "taken once");
+        bot.runtime.desk_note_mission_inputs();
+        assert!(bot.sends().is_empty());
+    }
+
+    /// While the mission it conducts is stopped, a message an automation, a
+    /// connection or another bot left in its line starts no turn; the
+    /// operator's own does, past one that waits before it.
+    #[test]
+    fn thread_conductor_of_a_stopped_mission_goes_for_the_operators_message_alone() {
+        use crate::model::DeskThreadOpener;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        conducting(&mut bot);
+        assert!(bot.runtime.mission_halt_event("mission-1"));
+        let queue = |bot: &mut Bot, id: u64, text: &str, author: DeskThreadOpener| {
+            let body = bot.runtime.desk.threads.body_mut(1).unwrap();
+            let mut message: crate::model::DeskQueuedMessage = serde_json::from_value(json!({
+                "id": id, "text": text, "at_ms": 1, "mentions": []
+            }))
+            .unwrap();
+            message.author = author;
+            body.queued.push(message);
+            bot.runtime.desk.threads.changed(1);
+            bot.runtime.desk_dispatch();
+        };
+        for (id, author) in [
+            (
+                901,
+                DeskThreadOpener::Connection {
+                    id: "c1".into(),
+                    name: "tool".into(),
+                },
+            ),
+            (
+                902,
+                DeskThreadOpener::Bot {
+                    id: "b9".into(),
+                    name: "Other".into(),
+                },
+            ),
+        ] {
+            queue(&mut bot, id, "Look at this", author);
+            assert!(bot.sends().is_empty(), "{id} waits for the mission");
+        }
+        queue(&mut bot, 903, "Stop there", DeskThreadOpener::default());
+        let (_, text) = bot.sends().pop().expect("the operator's own goes");
+        assert!(
+            text.contains("Stop there") && !text.contains("Look at this"),
+            "{text}"
+        );
     }
 
     #[test]

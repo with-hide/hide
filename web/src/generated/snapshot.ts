@@ -3023,13 +3023,42 @@ export type MissionAnswerState = "sending" | "waiting" | "unconfirmed";
  * `Forced` is the press of `지금 보내기`, until the doorbell types it or
  * finds text in the input and gives the earlier reason back.
  */
-export type MissionAnswerHold = ("working" | "typing" | "approval" | "other" | "forced") | "recent";
+export type MissionAnswerHold = ("working" | "typing" | "approval" | "other" | "forced") | "recent" | "halted";
 /**
  * Why the operator's last answer from the banner did not reach the
  * Conductor (B28, B39).
  */
 export type MissionAnswerFailure =
   "conductor_gone" | "device_disconnected" | "answers_pending" | "send_failed" | "session_unreadable";
+/**
+ * How far the mission is on its way to going on.
+ */
+export type MissionHaltStage =
+  | {
+      at: "stopped";
+    }
+  | {
+      at: "telling";
+      words: string;
+      /**
+       * Where their delivery stands; absent for a Hide Bot thread, whose
+       * next turn takes them.
+       */
+      state?: MissionAnswerState;
+      hold?: MissionAnswerHold;
+    }
+  | {
+      at: "planning";
+      waits_on: MissionHaltPlan;
+    };
+/**
+ * What a mission going on with words waits on.
+ */
+export type MissionHaltPlan = "conductor" | "question" | "error" | "limit" | "interrupted" | "gone" | "end";
+/**
+ * Why an agent of a stopped mission is not at rest.
+ */
+export type MissionHaltMovingWhy = ("device_disconnected" | "unsupported" | "unconfirmed") | "background" | "working";
 /**
  * The kind of one ask, which says what the operator does about it.
  */
@@ -4166,6 +4195,11 @@ export interface SnapshotTypes {
   MissionGateState?: MissionGateState;
   MissionGateVia?: MissionGateVia;
   MissionGateWhen?: MissionGateWhen;
+  MissionHalt?: MissionHalt;
+  MissionHaltMoving?: MissionHaltMoving;
+  MissionHaltMovingWhy?: MissionHaltMovingWhy;
+  MissionHaltPlan?: MissionHaltPlan;
+  MissionHaltStage?: MissionHaltStage;
   MissionHeldCellReason?: MissionHeldCellReason;
   MissionHeldLetters?: MissionHeldLetters;
   MissionHeldNode?: MissionHeldNode;
@@ -13428,6 +13462,11 @@ export interface InputQueue {
    */
   stalled?: boolean;
   /**
+   * The operator stopped its agent's mission, so the line waits until the
+   * mission goes on.
+   */
+  halted?: boolean;
+  /**
    * What `모두 지우기` took, while `되돌리기` can bring it back.
    */
   cleared?: InputQueueCleared;
@@ -14399,6 +14438,12 @@ export interface Mission {
    * closed it yet (`미션 종료`).
    */
   end_asked: boolean;
+  /**
+   * The operator stopped the whole mission (`모두 멈추기`) and it has not
+   * gone on yet; absent for one that goes on. `status` stays `running`,
+   * which is what a phone from before the stop reads.
+   */
+  halt?: MissionHalt;
   /**
    * The letters to the Conductor the doorbell holds for something only
    * the operator can lift (`delivery::held::letters_held`), while the mission
@@ -15458,6 +15503,42 @@ export interface MissionAnswer {
    * and offers `지금 보내기` where pressing could help.
    */
   hold?: MissionAnswerHold;
+}
+/**
+ * A stopped mission as the screens and `hide mission show` draw it.
+ */
+export interface MissionHalt {
+  /**
+   * Names the stop: what `mission_go_on` answers.
+   */
+  key: number;
+  since_unix_ms: number;
+  stage: MissionHaltStage;
+  /**
+   * Why the words of the last press did not reach the Conductor.
+   */
+  failed?: MissionAnswerFailure;
+  /**
+   * The operator's words no turn took yet, which the box starts with.
+   */
+  unsent?: string;
+  /**
+   * The agents not at rest under the stop, each with why.
+   */
+  moving: MissionHaltMoving[];
+}
+/**
+ * One agent of a stopped mission that is not at rest.
+ */
+export interface MissionHaltMoving {
+  agent_id: string;
+  name: string;
+  pane_id: string;
+  /**
+   * The mission's Conductor, which the screens name so.
+   */
+  conductor: boolean;
+  why: MissionHaltMovingWhy;
 }
 /**
  * The letters and notices waiting for one recipient that only the

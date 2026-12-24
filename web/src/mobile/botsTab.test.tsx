@@ -1182,7 +1182,7 @@ it("stands the PR mark of its sessions' pull requests the phone holds on a threa
   }
 });
 
-// mission-135: a thread's head draws what its sessions made as the core decided it on its row (`made`): `뷰 N` opens the
+// mission-135: a thread's head draws what its sessions made as the core decided it on its row (`made`): `볼 것 N` opens the
 // thread's 볼 것, read and opened by the thread alone, and a mission and a pull request the phone holds, in the desktop's chip
 // and PR mark at the phone's size, open their pages; a computer before it sends no `made`, and the head keeps its one line.
 it("draws what a thread's sessions made in its head and opens its 볼 것 by the thread", async () => {
@@ -1200,16 +1200,16 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: page() });
     const head = q("[data-phone-head-line]")!;
-    // `뷰 2` with the 볼 것 mark, then the mission and the pull request the phone holds, then the replies; nothing it does not hold.
-    expect(head.querySelector("[data-phone-thread-views]")!.textContent).toContain("2");
+    // `볼 것 1`, the one of its two Views not looked at, with the 볼 것 mark, then the mission and the pull request the phone holds, then the replies; nothing it does not hold.
+    expect(head.querySelector("[data-phone-thread-views]")!.textContent).toBe("To look at 1");
     expect(head.querySelector("[data-phone-thread-views]")!.hasAttribute("data-phone-thread-views-unseen")).toBe(true);
-    // The core sends Views alone, so `뷰 N` counts every one it sent; a pull request is the PR mark's.
+    // The core sends Views alone, so 볼 것 holds every one it sent; a pull request is the PR mark's.
     expect([...head.querySelectorAll("[data-mission-chip]")].map((one) => one.getAttribute("data-mission-chip"))).toEqual(["m7"]);
     expect(head.querySelector('[data-mission-chip="m7"] [data-progress-cells]')).toBeNull();
     expect(head.querySelectorAll("[data-agent-pr]")).toHaveLength(1);
     expect(head.querySelector("[data-agent-pr]")!.textContent).toContain("3733");
     expect(head.querySelector("[data-workspace-chip], [data-desk-thread-files]")).toBeNull();
-    // The thread's own page reads its 볼 것 by the thread alone, which its replies draw theirs from (mission-177), and `뷰 2` reads it
+    // The thread's own page reads its 볼 것 by the thread alone, which its replies draw theirs from (mission-177), and `볼 것 1` reads it
     // again and lists what it answers as an agent's 볼 것 lists it.
     const asked = () => sent().filter((message) => message.type === "thread_looks").length;
     expect(sent().filter((message) => message.type === "thread_looks")).toEqual([{ type: "thread_looks", thread: 12 }]);

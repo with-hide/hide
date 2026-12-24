@@ -497,8 +497,8 @@ pub fn resume_arguments(agent: &ClosedAgent) -> Option<Vec<String>> {
     if !hide_session::valid_native_id(session_id) {
         return None;
     }
-    let dialect = hide_agent_adapter::adapter(&agent.kind)?.resume?;
-    Some(vec![dialect.resume_flag().into(), session_id.clone()])
+    let start = hide_agent_adapter::adapter(&agent.kind)?.start?;
+    Some(start.resume_arguments(session_id))
 }
 
 #[cfg(test)]

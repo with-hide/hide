@@ -1166,7 +1166,7 @@ fn remove_folder_trust(target: &KitTarget) -> Vec<(String, RemoveOutcome)> {
     use hide_agent_hooks::folder_trust::{self, Agent, Tools};
     Agent::ALL
         .into_iter()
-        .filter(|agent| *agent != Agent::Codex || target.codex.is_some())
+        .filter(|agent| agent.program().is_none() || target.codex.is_some())
         .map(|agent| {
             let tools = Tools {
                 codex: target.codex.as_ref(),

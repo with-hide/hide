@@ -82,13 +82,18 @@ afterEach(() => {
 });
 
 it("opens on 볼 것 from the `look` row, counts what is not seen, and splits the list into not seen and seen", async () => {
-  const { container, socket, unmount } = await openLooks();
+  const { container, serve, socket, unmount } = await openLooks();
   try {
     expect(socket.sent.find((message) => message.type === "open")).toMatchObject({ type: "open", device_id: "local", pane_id: "w1:p1" });
     const tab = container.querySelector('[data-phone-view="looks"]')!;
     expect(tab.getAttribute("data-state")).toBe("active");
-    // The desktop's chip says how many Views there are, wears the mark while one is not seen, and is lit while the list stands.
-    expect([tab.getAttribute("aria-label"), tab.getAttribute("aria-pressed")]).toEqual([`Views ${ROWS.length}, Not seen yet`, "true"]);
+    // The chip has the list's own name with how many are not looked at yet, wears the mark while one is, and is lit while the list stands.
+    const unseen = ROWS.filter((row) => row.unseen).length;
+    expect(unseen).toBeLessThan(ROWS.length);
+    expect([tab.textContent, tab.querySelector('[role="img"]')?.getAttribute("aria-label"), tab.getAttribute("aria-pressed")]).toEqual([`To look at ${unseen}`, "Not seen yet", "true"]);
+    await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: ROWS.map((row) => ({ ...row, unseen: false })), omitted: 0 });
+    expect([tab.textContent, tab.querySelector('[role="img"]')]).toEqual(["To look at", null]);
+    await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: ROWS, omitted: 0 });
     expect([...container.querySelectorAll("[data-phone-look-group]")].map((group) => group.getAttribute("data-phone-look-group"))).toEqual(["unseen", "seen"]);
     expect(container.querySelector('[data-phone-look="v1"]')!.getAttribute("data-phone-look-unseen")).toBe("true");
     expect(container.querySelector('[data-phone-look="v3"]')!.getAttribute("data-phone-look-unseen")).toBe("false");

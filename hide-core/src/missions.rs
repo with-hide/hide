@@ -941,6 +941,11 @@ pub struct PrSeen {
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready_owed: Option<Vec<Owed>>,
+    /// The Conductor was told that nobody moves it on `head`
+    /// (`RoundWake::Idle`): once per head, and once more after a hold it set
+    /// on the merge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub idle_told: bool,
 }
 
 /// What a person still owes on a pull request that is otherwise ready for
@@ -1211,6 +1216,11 @@ pub enum RoundWake {
     /// `pr` and with `operator_merge` starts what waits on it, told once per
     /// head and what is owed (`PrSeen::ready_owed`).
     Ready,
+    /// Nobody moves the node's open pull request and its Conductor rests
+    /// (`mission_health::Stall::still`): it merges it, takes the step that is
+    /// missing, or says why it waits, told once per head
+    /// (`PrSeen::idle_told`).
+    Idle,
     /// A kind a later build wrote.
     #[serde(other)]
     Unknown,
@@ -1223,7 +1233,7 @@ impl RoundWake {
     /// a checker's or a worker's move and a suggestion do not.
     pub(crate) fn hands_the_conductor_a_move(self) -> bool {
         match self {
-            Self::Ready | Self::CheckerNeeded => true,
+            Self::Ready | Self::Idle | Self::CheckerNeeded => true,
             Self::CheckAsked | Self::Checked | Self::WholeNodeWait | Self::Unknown => false,
         }
     }
@@ -1235,6 +1245,7 @@ impl RoundWake {
             Self::Checked => "checked",
             Self::WholeNodeWait => "whole_node_wait",
             Self::Ready => "ready",
+            Self::Idle => "idle",
             Self::Unknown => "unknown",
         }
     }
@@ -1460,7 +1471,7 @@ pub(crate) struct TurnAnswer {
 
 /// Why the operator's last answer from the banner did not reach the
 /// Conductor (B28, B39).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionAnswerFailure"))]
@@ -1619,10 +1630,11 @@ pub struct NodeState {
     pub own_met_at_unix_ms: Option<u64>,
     /// The warnings the node carries now, at most one of each kind.
     pub warnings: Vec<NodeWarning>,
-    /// The Conductor holds this node, not yet started, on purpose: why and
-    /// until when, at most `DELAY_LIMIT_MINUTES` (`hide mission node --hold
-    /// --for`). No stall is raised on it, it cannot start, and it ends by
-    /// itself (`Runtime::stall_missions`).
+    /// The Conductor holds this node on purpose: why and until when, at most
+    /// `DELAY_LIMIT_MINUTES` (`hide mission node --hold --for`). Before the
+    /// node starts it cannot start and no stall is raised on it; at work its
+    /// merge alone is held (`Mission::work_waits`). It ends by itself
+    /// (`Runtime::stall_missions`).
     pub hold: Option<NodeHold>,
     /// The title a person gave the node from the map or `hide mission
     /// rename` (with-hide/hide#3465), which every screen and Hide's own
@@ -1844,9 +1856,10 @@ impl NodeState {
     }
 
     /// Why no worker may start on the node now: it is held, or its start
-    /// gate waits on the operator (PRD node-presets D-06).
+    /// gate waits on the operator (PRD node-presets D-06). A hold of a node
+    /// at work holds its merge alone, never a fresh worker.
     pub(crate) fn start_refusal(&self) -> Option<String> {
-        let code = if self.hold.is_some() {
+        let code = if self.hold.is_some() && !self.at_work() {
             "mission_node_held"
         } else if self.waits_to_start() {
             "mission_gate_before_start"
@@ -2416,6 +2429,10 @@ pub struct Mission {
     /// instead of the plan's until a plan gives the mission another title
     /// than the one before (`apply_plan`).
     pub given_title: Option<String>,
+    /// The operator stopped the whole mission (`mission_halt`), until it
+    /// goes on: none while it does. A build from before it ignores and drops
+    /// it, so its missions go on.
+    pub halt: Option<crate::mission_halt::Halt>,
 }
 
 /// How long the operator's handover waits for the session it started.
@@ -2451,6 +2468,19 @@ pub(crate) fn is_zero_u64(value: &u64) -> bool {
 }
 
 impl Mission {
+    /// The mission stood stopped from `since` to `now`: the deadline of each
+    /// waiting node not settled yet moves on by as long.
+    pub(crate) fn waits_paused(&mut self, since: u64, now: u64) {
+        for (plan, state) in self.blueprint.nodes.iter_mut().zip(&self.nodes) {
+            if plan.kind == NodeKind::Wait
+                && !matches!(state.status, NodeStatus::Done | NodeStatus::Dropped)
+                && let Some(until) = &mut plan.wait_until_unix_ms
+            {
+                *until = until.saturating_add(now.saturating_sub(since));
+            }
+        }
+    }
+
     /// The (checker registration, Conductor) pairs of `node`: the checkers
     /// bound to its lines, each with this mission's Conductor. A letter from
     /// one to the other is what `hide mission show <node>` lists for its
@@ -2657,9 +2687,10 @@ impl Mission {
     /// every node of an open mission that is not done or dropped. The one
     /// state the map, the phone and `hide mission show` draw as `기다리는 중 ·
     /// 이유 · 언제까지`, and the one rule that keeps every warning and stall
-    /// off the node while it holds (`mission_health::stall_excused`). It ends
-    /// by itself at `until_unix_ms` (`Runtime::stall_missions`). A worker's
-    /// sleep is not one: its card says asleep.
+    /// off the node while it holds (`mission_health::stall_excused`), except
+    /// a hold of a node at work, which holds its merge alone (`work_waits`).
+    /// It ends by itself at `until_unix_ms` (`Runtime::stall_missions`). A
+    /// worker's sleep is not one: its card says asleep.
     pub(crate) fn wait_of(&self, node: Node<'_>) -> Option<NodeWait> {
         if !self.status.open() || matches!(node.status, NodeStatus::Done | NodeStatus::Dropped) {
             return None;
@@ -2676,6 +2707,16 @@ impl Mission {
             until_unix_ms: self.delay_until_unix_ms?,
             mission: true,
         })
+    }
+
+    /// Whether all of the node's work waits on purpose: the mission's delay,
+    /// or a hold of a node that has not started. A hold set on a node at
+    /// work is its Conductor's word on the merge (operator decision
+    /// 2026-12-24): its pull request asks for no move, while a worker that
+    /// stops or ends is still told.
+    pub(crate) fn work_waits(&self, node: Node<'_>) -> bool {
+        self.wait_of(node)
+            .is_some_and(|wait| wait.mission || !node.at_work())
     }
 
     /// Whether the open decision is about node `key` (`Question::names`):
@@ -3123,7 +3164,7 @@ impl ConductorSettings {
 pub(crate) fn takes_model(agent: &str) -> bool {
     hide_agent_adapter::builtin_adapter(agent)
         .and_then(|row| row.start)
-        .is_some_and(|dialect| !dialect.options().model.is_empty())
+        .is_some_and(|start| !start.model.is_empty())
 }
 
 /// Whether `agent` is an agent Hide starts, and `model` and `effort` are
@@ -3133,16 +3174,14 @@ pub(crate) fn check_worker(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<(), String> {
-    let Some(dialect) = hide_agent_adapter::builtin_adapter(agent).and_then(|row| row.start) else {
+    let Some(start) = hide_agent_adapter::builtin_adapter(agent).and_then(|row| row.start) else {
         return Err("agent_unknown".into());
     };
-    let options = dialect.options();
-    if model
-        .is_some_and(|model| options.model.is_empty() || !hide_agent_adapter::valid_model(model))
+    if model.is_some_and(|model| start.model.is_empty() || !hide_agent_adapter::valid_model(model))
     {
         return Err("model_invalid".into());
     }
-    if effort.is_some_and(|effort| !options.efforts.contains(&effort)) {
+    if effort.is_some_and(|effort| !start.efforts.contains(&effort)) {
         return Err("effort_invalid".into());
     }
     Ok(())
@@ -4038,7 +4077,8 @@ pub struct NodePatch {
     pub reviewer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verifier: Option<String>,
-    /// Holds the node, not yet started (`NodeState::hold`); `null` lifts it.
+    /// Holds the node, or its merge once it is at work (`NodeState::hold`);
+    /// `null` lifts it.
     #[serde(
         default,
         deserialize_with = "double",
@@ -4693,9 +4733,9 @@ pub(crate) fn apply_patch(
         {
             return Err("mission_text_invalid".into());
         }
-        if node.started() {
+        if node.status.finished() {
             return Err(crate::coordination::refusal(
-                "mission_node_started",
+                "mission_node_finished",
                 &node.key,
             ));
         }
@@ -4707,6 +4747,10 @@ pub(crate) fn apply_patch(
                 why: hold.why.trim().to_owned(),
                 until_unix_ms: now + u64::from(hold.for_minutes) * 60_000,
             });
+            // Once the hold ends, a merge still standing is told again.
+            for seen in &mut next.pr_seen {
+                seen.idle_told = false;
+            }
         }
         Some(None) => next.hold = None,
         None => {}
@@ -4797,7 +4841,7 @@ pub(crate) fn apply_patch(
     // start gate once the operator passed it (PRD node-presets D-06): judged
     // as the patch leaves it, so a dropped node taken back to work starts
     // again, while a node already at work is not stopped.
-    if next.hold.is_some() && next.started() {
+    if !node.at_work() && next.at_work() && next.hold.is_some() {
         return Err(crate::coordination::refusal("mission_node_held", &node.key));
     }
     if !node.at_work() && next.at_work() && next.waits_to_start() {
@@ -5260,9 +5304,13 @@ pub fn next_action(code: &str) -> &'static str {
         "mission_node_held" => {
             "The node is held: lift it with `hide mission node <key> --no-hold` before you start it"
         }
-        "mission_node_started" => {
-            "Only a node not yet started can be held; a node at work that waits on something says so in its line"
+        "mission_stopped" => {
+            "The operator stopped this mission, so no agent starts in it until it goes on (the detail says when); you can still change the plan, set a node dropped and end its worker"
         }
+        "mission_node_started" => {
+            "The node's worker is starting now, so a hold would not stop it: hold the node once it is at work, which holds its merge"
+        }
+        "mission_node_finished" => "The node is done or dropped, so nothing of it is left to hold",
         "mission_wait_invalid" => {
             "A waiting node (kind wait) names one target in \"wait\": {\"pr\": <n>}, {\"pr\": <n>, \"ci\": true}, {\"branch\": \"<name>\"}, {\"mission\": \"<id>\"}, {\"mission\": \"<id>\", \"node\": \"<key>\"}, {\"memory\": true}, {\"memory\": \"4GB\"} or {\"run\": \"<command>\"} with optional \"every\" and \"timeout\", with an optional \"for\" deadline, and no worker, delivery, criteria, checks, gate or hold; Hide marks it done when the wait is met, and you can only drop it or replan it"
         }
@@ -6026,6 +6074,7 @@ pub(crate) mod tests {
             reopened_on: None,
             handover: None,
             given_title: None,
+            halt: None,
         }
     }
 

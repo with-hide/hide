@@ -89,7 +89,7 @@ impl ThreadReference {
         else {
             return ThreadCapability::None;
         };
-        if !hide_session::thread::reads(kind.format()) {
+        if !hide_session::thread::reads(kind) {
             return ThreadCapability::None;
         }
         if agent.agent_session.as_ref().is_some_and(|session| {
@@ -175,7 +175,7 @@ impl ThreadReference {
     /// Whether it holds what [`ThreadReference::of`] admits: a reference
     /// read back from a file is held to the same bounds.
     pub(crate) fn bounded(&self) -> bool {
-        hide_session::thread::reads(self.agent.format())
+        hide_session::thread::reads(self.agent)
             && self.reference_value.len() <= 4096
             && matches!(self.reference_kind.as_str(), "id" | "path")
             && self.cwd.as_ref().is_none_or(|cwd| cwd.len() <= 4096)
@@ -1353,6 +1353,7 @@ impl Runtime {
                     crate::operator_input::Typed::AtRest {
                         text: &text,
                         agent: &agent,
+                        clear: &|| Ok(crate::engine::Clear::by_operator()),
                     }
                 } else {
                     crate::operator_input::Typed::Words {
@@ -5648,6 +5649,25 @@ mod tests {
         );
         assert_eq!(closed_rx.try_recv().unwrap(), Err("closed"));
         assert_eq!(fake.calls_of("interrupt_agent").len(), 1);
+    }
+
+    /// The open conversation says of its waiting line that it goes when the
+    /// mission the operator stopped goes on, from the stop to its end.
+    #[test]
+    fn a_waiting_line_says_it_waits_for_a_stopped_mission() {
+        let node = Arc::new(ScriptedNode::default());
+        let (mut runtime, _fake, _) = queued_runtime(&node);
+        moved(&mut runtime, &node, "idle", 2);
+        let halted = |runtime: &Runtime| thread(runtime).queue.unwrap().halted;
+        let agent = runtime.delivery_observations["w1:p1"].actor.clone();
+        runtime.stopped_mission_for_test(&agent);
+        assert!(runtime.mission_go_on_event("mission-9", 1, ""));
+        assert!(!halted(&runtime));
+        assert!(runtime.mission_halt_event("mission-9"));
+        assert!(halted(&runtime));
+        let key = runtime.missions.book.missions[0].halt.as_ref().unwrap().key;
+        assert!(runtime.mission_go_on_event("mission-9", key, ""));
+        assert!(!halted(&runtime));
     }
 
     /// PRD desk-queue B1-B3, B29: words sent while the agent works are typed

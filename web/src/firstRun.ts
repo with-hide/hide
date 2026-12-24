@@ -2,7 +2,7 @@
 // draws them. Which step is on screen is the core's (`ui_state.first_run`);
 // everything here reads the snapshot and decides nothing the core owns.
 
-import { AGENT_ADAPTERS } from "./agentAdapters";
+import { AGENT_ADAPTERS, agentAdapter } from "./agentAdapters";
 import type { ProviderKind } from "./agentPicker";
 import type { NotificationPermission } from "./host";
 import { FIRST_RUN_VERSION, type AgentUpdate, type AiProvider, type FirstRunStep, type MachineProfiles, type Kit, type KitAgent, type KitPiece, type KitWhy, type SnapshotRest } from "./snapshot";
@@ -35,8 +35,8 @@ export function firstRunStep(rest: SnapshotRest | null, desktop: boolean): Wizar
   return step;
 }
 
-/** The agents whose sign-in Hide checks (D-06); the others can only say they are installed. */
-export const SIGN_IN_CHECKED: ReadonlySet<string> = new Set(["claude-code", "codex", "grok", "pi", "antigravity"]);
+/** Whether the step waits for agent `id`'s sign-in and shows it (D-06), as its definition says (`[sign_in] checked`); the others can only say they are installed. */
+const signInChecked = (id: string): boolean => agentAdapter(id)?.sign_in_checked ?? false;
 
 /** What a tile says under the agent's name (B8, B9, B49). */
 export type TileStatus = "checking" | "ready" | "not_signed_in" | "installed" | "not_installed" | "unsupported" | "update_needed";
@@ -46,7 +46,7 @@ export function tileStatus(agent: KitAgent, providers: readonly AiProvider[] | u
   if (agent.availability !== "available") return "not_installed";
   // Its copy is older than Hide's minimum: the tile stays a switch, on as chosen, and says so; the update installs it.
   if (agent.update) return "update_needed";
-  if (!SIGN_IN_CHECKED.has(agent.id)) return "installed";
+  if (!signInChecked(agent.id)) return "installed";
   const provider = providers?.find((row) => row.agent === agent.id);
   if (!provider || provider.state === "unread") return "checking";
   if (provider.state === "needs_login") return "not_signed_in";
@@ -144,7 +144,7 @@ function startKind(id: string): ProviderKind | null {
  */
 export function firstStartAgent(agents: readonly KitAgent[], providers: readonly AiProvider[] | undefined): ProviderKind | null {
   const on = agents.filter((agent) => agent.enabled && agent.availability === "available" && startKind(agent.id) !== null);
-  const signedIn = on.find((agent) => SIGN_IN_CHECKED.has(agent.id) && tileStatus(agent, providers) === "ready");
+  const signedIn = on.find((agent) => signInChecked(agent.id) && tileStatus(agent, providers) === "ready");
   const chosen = signedIn ?? on[0];
   return chosen ? startKind(chosen.id) : null;
 }
@@ -156,7 +156,7 @@ export function firstStartAgent(agents: readonly KitAgent[], providers: readonly
  */
 export function notSignedIn(kind: ProviderKind | "terminal", providers: readonly AiProvider[] | undefined): boolean {
   const id = AGENT_ADAPTERS.find((adapter) => adapter.can_start && adapter.agent_cli === kind)?.id;
-  if (!id || !SIGN_IN_CHECKED.has(id)) return false;
+  if (!id || !signInChecked(id)) return false;
   return providers?.find((row) => row.agent === id)?.state === "needs_login";
 }
 

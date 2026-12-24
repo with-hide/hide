@@ -1,6 +1,6 @@
 // Where the start sheet starts (docs/ui-behavior/phone-app.md): the line over
-// the text, the project `›` the branch and the device only where it is another
-// one, and the list each word turns the sheet to, which has a search field as
+// the text, the project `›` the branch after the device where it is another
+// one or the computer where the phone keeps several, and the list each word turns the sheet to, which has a search field as
 // the desktop panel's lists do.
 
 import type { ReactNode } from "react";
@@ -13,9 +13,11 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { systemMachineKey } from "../screenMachine";
 import { Chosen, WORD, WordMark } from "./AgentChoice";
-import type { StartCatalog } from "./protocol";
+import { useConnectableHosts } from "./Gathered";
+import { headName, type StartCatalog } from "./protocol";
 import { SheetPageHead } from "./SheetPages";
 import { startDevices, type StartDevice, type StartSelection } from "./start";
+import { usePhone } from "./store";
 
 /** The list the sheet has turned to. */
 export type PlaceListName = "project" | "branch";
@@ -35,10 +37,18 @@ function Word({ icon, children, onPress, disabled, ...marker }: { icon?: ReactNo
   );
 }
 
-/** Where the start goes: another device's name, the project, `›`, the branch. */
+/** The open computer's name while this phone keeps more than one, so a start says which of them it goes to; null with one, and in the demo. */
+function useComputerName(): string | null {
+  const hosts = useConnectableHosts();
+  const name = usePhone((s) => (s.demo ? "" : s.macName));
+  return name && hosts && hosts.length > 1 ? headName(name) : null;
+}
+
+/** Where the start goes: another device's name, or the computer's where there are several, the project, `›`, the branch. */
 export function WhereWords({ selection, disabled, onOpen }: { selection: StartSelection; disabled: boolean; onOpen: (list: PlaceListName) => void }) {
   const { t } = useInterfaceTranslation();
   const { target, project } = selection;
+  const computer = useComputerName();
   return (
     <div className="-mx-sm flex min-w-0 flex-wrap items-center" data-phone-start-where="true">
       {target && target.device_label !== null ? (
@@ -49,17 +59,24 @@ export function WhereWords({ selection, disabled, onOpen }: { selection: StartSe
             <span className="truncate">{target.device_label}</span>
           </span>
         </Word>
+      ) : target && computer ? (
+        // A name and no press: a start goes to the open computer, and none of the sheet's lists holds another.
+        <span className="flex h-(--size-touch-target) min-w-0 max-w-full items-center gap-xs px-sm text-title text-foreground" data-phone-start-computer={target.device_id}>
+          <LaptopIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
+          <span className="min-w-0 truncate">{computer}</span>
+        </span>
       ) : null}
       <Word icon={project ? <FolderIcon aria-hidden="true" className="text-muted-foreground" /> : null} onPress={() => onOpen("project")} disabled={disabled || !project} data-phone-start-project={project?.key ?? ""} data-phone-start-target={target?.id ?? ""}>
         {project?.label ?? t("mobile.start.noProject")}
       </Word>
       {project && target?.branch ? (
-        <>
+        // One piece, so a line too full for the branch takes its `›` along to the next.
+        <span className="flex min-w-0 max-w-full items-center">
           <span aria-hidden="true" className="text-title text-muted-foreground">›</span>
           <Word icon={<GitBranchIcon aria-hidden="true" className="text-muted-foreground" />} onPress={() => onOpen("branch")} disabled={disabled} data-phone-start-branch={target.id}>
             {target.branch}
           </Word>
-        </>
+        </span>
       ) : null}
     </div>
   );
