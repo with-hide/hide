@@ -4,7 +4,7 @@
 // B1-B9, B10-B19, B28, B31-B44, doop final board F1, F2, F8, F9, F10 and
 // F11). No socket.
 
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useFollowInterfaceLanguage, useInterfaceTranslation } from "../i18n/translator";
 import { DeviceConnecting } from "../mobile/HostList";
@@ -334,12 +334,17 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
           <div className="h-screen">
             <Detail onBack={noop} />
           </div>
-        ) : state === "phone-missions" || state === "phone-missions-cut" ? <MissionsScreen /> : missionPage ? <MissionDetail /> : state === "phone-prs" ? <PrsScreen /> : state in PR_PAGE ? <PrDetail /> : state.startsWith("phone-settings") ? <SettingsScreen openSheet={state === "phone-settings-sheet" ? "language" : null} onBack={noop} /> : gatheredScene ? <ListScreen hosted gathered={{ room: PHONE_ROOM, watch: gatheredWatch }} devicesOpen={devicesOpen} /> : <ListScreen hosted devicesOpen={devicesOpen} />}
+        ) : state === "phone-missions" || state === "phone-missions-cut" ? <Screen><MissionsScreen /></Screen> : missionPage ? <MissionDetail /> : state === "phone-prs" ? <Screen><PrsScreen /></Screen> : state in PR_PAGE ? <PrDetail /> : state.startsWith("phone-settings") ? <SettingsScreen openSheet={state === "phone-settings-sheet" ? "language" : null} onBack={noop} /> : gatheredScene ? <Screen><ListScreen hosted gathered={{ room: PHONE_ROOM, watch: gatheredWatch }} devicesOpen={devicesOpen} /></Screen> : <Screen><ListScreen hosted devicesOpen={devicesOpen} /></Screen>}
         {state === "phone-start" ? <StartSheet /> : null}
       </div>
       </TalkBots.Provider>
     </TooltipProvider>
   );
+}
+
+/** The box every screen of the phone stands in (`App`), as tall as the screen, so a short list keeps its bar at the foot. */
+function Screen({ children }: { children: ReactNode }) {
+  return <div className="h-screen overflow-y-auto" data-phone-scroller="">{children}</div>;
 }
 
 /** The bot's room with its box's dictation or talk as the scene seeds it, seeded with the room so it holds after the box's first effects. */
