@@ -974,7 +974,7 @@ test("the phone's mission page ends each step in the desktop's line to the missi
     // Pull request #31, ready as GitHub answered, after #32: the newest number and the other's count, to `main`, the operator's merge ahead and not yet their turn.
     await expect(card("schema")).toHaveAttribute("aria-label", /Where it goes: #31 \+1 → main · Mergeable · You merge it/, { timeout: 30_000 }); // wait-ok: GitHub's answer for #31 reaches the phone's frame
     await expect(card("schema").locator("[data-line-pr]")).toHaveText("#31 +1");
-    await expect(card("schema").locator("[data-node-state]")).toHaveCount(0);
+    await expect(card("schema")).not.toHaveAttribute("data-node-yours");
     // A waiting pull request and branch say what they wait for in one sentence (option A of the operator's decision on pull
     // request 2848), the branch to the default branch the catalog read; research ends in its kind.
     await expect(card("outside")).toHaveAttribute("aria-label", /if #34 merges/);
