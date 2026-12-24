@@ -364,13 +364,13 @@ pub enum GitWatchReport {
 
 /// Whether `relative`, a path under a repository's common directory, names
 /// one of the Git facts the worktree reader reads: the head, the index, the
-/// refs and the worktrees' own folders. Object writes during a fetch or a gc
-/// are not.
+/// refs, the branches' settings and the worktrees' own folders. Object writes
+/// during a fetch or a gc are not.
 pub fn git_fact_path(relative: &std::path::Path) -> bool {
     relative.as_os_str().is_empty()
         || matches!(
             relative.to_str(),
-            Some("HEAD" | "index" | "packed-refs" | "FETCH_HEAD")
+            Some("HEAD" | "index" | "packed-refs" | "FETCH_HEAD" | "config")
         )
         || relative.starts_with("refs")
         || relative.starts_with("worktrees")
