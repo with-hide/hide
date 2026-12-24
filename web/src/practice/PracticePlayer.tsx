@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createActions } from "../actions";
 import { configureAttachments } from "../attachments";
 import { AutomationScreen } from "../AutomationScreen";
-import { configureAccessCalls, receiveAccessResult, type AccessCall } from "../accessCall";
+import { configureAccessCalls, receiveAccessResult } from "../accessCall";
 import { configureAutomationCalls, receiveAutomationResult, type AutomationCall } from "../automationCall";
 import { BotWindows } from "../BotWindows";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
@@ -76,7 +76,7 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
   const live = useRef({ world: chapter.world, model });
   live.current = { world: chapter.world, model };
 
-  const { actions, clipboard, send, answer, answerAccess, answerDesk } = useMemo(() => {
+  const { actions, clipboard, send, answer, answerDesk } = useMemo(() => {
     const commit = (after: unknown) => {
       live.current = { ...live.current, model: after };
       setModel(after);
@@ -94,13 +94,6 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
       if (result.model) commit(result.model);
       queueMicrotask(() => receiveAutomationResult(result.answer.ok ? { request_id, ok: true, value: result.answer.value } : { request_id, ok: false, code: result.answer.code }));
     };
-    // Settings › 봇's calls are answered the same way, a made bot's code invented by the world.
-    const answerAccess = (request_id: string, call: AccessCall) => {
-      const { world, model: held } = live.current;
-      const result = world.access?.(held, call) ?? { model: null, answer: { ok: false as const, code: "access_unavailable" } };
-      if (result.model) commit(result.model);
-      queueMicrotask(() => receiveAccessResult(result.answer.ok ? { request_id, ok: true, value: result.answer.value } : { request_id, ok: false, code: result.answer.code }));
-    };
     // Hide Bot's calls too: a bot made, a post sent, a thread read are the world's.
     const answerDesk = (request_id: string, call: DeskThreadCall) => {
       const { world, model: held } = live.current;
@@ -110,7 +103,7 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
     };
     // A copy goes to the world and a paste takes the last copy back; the operator's clipboard is never read or written.
     const clipboard = practiceClipboard(send);
-    return { actions: createActions(send, clipboard), clipboard, send, answer, answerAccess, answerDesk };
+    return { actions: createActions(send, clipboard), clipboard, send, answer, answerDesk };
   }, []);
 
   // The world's own next beat, an agent finishing a turn, plays at its time; any change to the model before then asks again.
@@ -140,15 +133,16 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
     });
     return () => void configureAutomationCalls(before);
   }, [answer]);
+  // No outside AI is connected from a practice screen: a bot overview's call is refused as the core refuses it with bots unavailable.
   useLayoutEffect(() => {
     const before = configureAccessCalls((event) => {
       if (event.kind !== "access_call") return false;
-      const { request_id, call } = event.payload as { request_id: string; call: AccessCall };
-      answerAccess(request_id, call);
+      const { request_id } = event.payload as { request_id: string };
+      queueMicrotask(() => receiveAccessResult({ request_id, ok: false, code: "access_unavailable" }));
       return true;
     });
     return () => void configureAccessCalls(before);
-  }, [answerAccess]);
+  }, []);
   useLayoutEffect(() => {
     const before = configureDeskThreadCalls((event) => {
       if (event.kind !== "desk_thread_call") return false;
@@ -171,9 +165,7 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
       fileIndex: frames?.fileIndex ?? null, editor: frames?.editor ?? null, documents: frames?.documents ?? NO_DOCUMENTS,
       sessionWorkSearch: frames?.sessionWorkSearch ?? null, sessionRecord: frames?.sessionRecord ?? null, linkPanel: frames?.linkPanel ?? null,
       listings: frames?.listings ?? NO_LISTINGS, changes: frames?.changes ?? null, memory: frames?.memory ?? null, suggestions: frames?.suggestions ?? null,
-      access: frames?.access ?? null,
-      sessionThread: frames?.sessionThread ?? null, sessionThreadHistory: frames?.sessionThreadHistory ?? null,
-      threadInputResult: frames?.threadInputResult ?? null,
+      access: null, sessionThread: null, sessionThreadHistory: null, threadInputResult: null,
       // The practice screen is this computer's own window, which hided sends its `pairing` frame (B52): nothing under way unless the world pairs.
       pairing: frames?.pairing ?? NOTHING_UNDER_WAY, pairingResult: frames?.pairingResult ?? null,
       automations: automations ?? null,

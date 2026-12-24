@@ -124,7 +124,6 @@ it("puts the tree and the first child's mark first while keeping state counts ac
     // An ordinary child's question is its parent's to answer: no raised count.
     expect(trigger.querySelector('[data-mark="turn"]')).toBeNull();
     expect(row.querySelectorAll("[data-pane-child-name]")).toHaveLength(0);
-    expect(container.querySelector("[data-pane-working-line]")).not.toBeNull();
   } finally { await unmount(); }
 });
 
@@ -252,14 +251,14 @@ it("draws each child's logo after its status mark in the tree popover", async ()
   } finally { await unmount(); }
 });
 
-it("removes the child band when its last live child leaves and keeps the no-child working line", async () => {
+it("draws nothing over a working pane once its last live child leaves", async () => {
   const agents = childrenFixture();
   const { container, unmount } = await mount({ working: true, notice: null, band: null, progress: null }, agents);
   try {
     await act(async () => useShellStore.setState({ agents: [{ ...agents[0]!, lineage_child_pane_ids: [] }] }));
     expect(container.querySelector("[data-pane-tree]")).toBeNull();
-    expect(container.querySelector("[data-pane-header-band]")).toBeNull();
-    expect(container.querySelector("[data-pane-working-line]")).not.toBeNull();
+    // Nothing follows the head: its status mark alone says the agent works.
+    expect(container.querySelector("header")!.nextElementSibling).toBeNull();
   } finally { await unmount(); }
 });
 
@@ -1000,7 +999,6 @@ it("draws one row in one line, stacks two lines and draws no row when off, keepi
   const off = await mount({ working: true, notice: null, band: null, progress: "Reading the status model", request }, [], { paneId: "solo", rest: rest("off") });
   try {
     expect(off.container.querySelector("[data-pane-header-band]")).toBeNull();
-    expect(off.container.querySelector("[data-pane-working-line]")).not.toBeNull();
   } finally { await off.unmount(); }
 
   const parent = await mount(header, childrenFixture(), { rest: rest("off") });

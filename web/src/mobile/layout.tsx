@@ -177,6 +177,8 @@ function RunningClock({ since }: { since: number }) {
 
 /** The most lines a reply field grows to before it scrolls (Doop 06). */
 const COMPOSER_LINES = 4;
+/** A line of the field with the room over and under it is a finger's height. The room is the field's edge, not its padding, so a press on it is the field's and the words that scroll out of it go by whole lines. */
+const FIELD_LINE = "min-h-(--size-touch-target) border-0 border-solid border-transparent leading-normal [border-block-width:max(var(--spacing-xs),calc((var(--size-touch-target)-1.5*var(--text-title))/2))]";
 
 /** A press on the field's buttons, or on its frame, takes no focus, so the words keep the cursor and the phone's keyboard stays up. */
 const keepCursor = (event: MouseEvent<HTMLElement>) => {
@@ -228,13 +230,12 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
     onFocus: (event) => { setWriting(true); input?.onFocus?.(event); },
     onBlur: (event) => { setWriting(false); input?.onBlur?.(event); },
   };
-  const field = "min-w-0 flex-1 rounded-none border-none bg-transparent px-none text-title text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
+  const field = "min-w-0 flex-1 rounded-none bg-transparent px-none text-title text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
   return (
     // The rounded frame is the field: it takes the field's over-limit mark, and its focus ring when asked, as `Input` draws them on its own border.
     <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-end gap-xs rounded-(--spacing-xl) border border-border bg-card py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", lead ? "pl-xxs" : "pl-lg", off && "opacity-(--opacity-disabled)")} onMouseDown={keepCursor} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
       {lead}
-      {/* The room above and below the words is this box's, not the field's, so the words that scroll out of it go by whole lines. */}
-      <div className="relative flex min-h-(--size-touch-target) min-w-0 flex-1 items-center py-sm">
+      <div className="relative flex min-w-0 flex-1">
       {lines ? (
         <Textarea
           {...(input as ComponentProps<typeof Textarea>)}
@@ -249,7 +250,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
           inert={over?.shown}
           enterKeyHint="enter"
           autoComplete="off"
-          className={cn(field, "py-none leading-normal", over?.shown && "opacity-0")}
+          className={cn(field, FIELD_LINE, over?.shown && "opacity-0")}
         />
       ) : (
         <Input
@@ -263,10 +264,10 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
           enterKeyHint="send"
           autoComplete="off"
           autoCorrect="off"
-          className={cn(field, "-my-sm h-(--size-touch-target)", over?.shown && "opacity-0")}
+          className={cn(field, "h-(--size-touch-target) border-none", over?.shown && "opacity-0")}
         />
       )}
-      {over?.field(cn(field, "py-sm leading-normal"))}
+      {over?.field(cn(field, FIELD_LINE))}
       </div>
       <div className="flex shrink-0 items-center gap-xs">
         {trail}
@@ -294,9 +295,11 @@ function useGrowingField(value: string | null, placeholder: string | undefined) 
   useLayoutEffect(() => {
     const field = ref.current;
     if (!field || value === null) return;
-    const line = Number.parseFloat(getComputedStyle(field).lineHeight) || 0;
+    const style = getComputedStyle(field);
+    const line = Number.parseFloat(style.lineHeight) || 0;
+    const room = Number.parseFloat(style.borderTopWidth) + Number.parseFloat(style.borderBottomWidth) || 0;
     field.style.height = "auto";
-    field.style.height = `${Math.min(field.scrollHeight, line * COMPOSER_LINES)}px`;
+    field.style.height = `${Math.min(field.scrollHeight, line * COMPOSER_LINES) + room}px`;
   }, [value, placeholder]);
   return ref;
 }

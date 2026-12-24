@@ -19,7 +19,7 @@ No real agent, project or file is touched, so you can try anything.
 Opening practice from Help shows the list of flows.
 The setup step and the sidebar row open it on the mission flow.
 In the desktop app, practice opens in a window of its own beside the main window; asking again brings the open one forward.
-**Back to Hide** always closes it.
+**End practice** always closes it and brings you back to hide.
 
 ## What you learn
 
@@ -33,9 +33,9 @@ Practice is a list of five flows. Pick only the ones you need.
 | 4. Find and look again | Session search, a session's record, a pull request's card, and Revisit. |
 | 5. The project at a glance | The right lane: counts, the last 7 days, the file tree and Hide AI. |
 
-A guide dims everything but the part a step is about, rings it, and says what to do and which keys do it.
+A guide rings the part a step is about and stands beside it with one card that says what to do and which keys do it.
 Press Enter and the guide does the step for you; press the keys yourself and it moves on as soon as you finish. A few steps wait for the practice world to finish, such as the Conductor reading and planning in the mission flow: the button says **Waiting…** and Enter does nothing until the world is done, then the button turns to **Next** and Enter moves on.
-Every step after the first has **Back**, and the bubble's lower left has **Exit**.
+Every step after the first has **Back**, and the bar at the top shows how far you are, with **List** and **End practice** on every step.
 
 Keys in practice are your own: the ones your system uses, and any you set in Settings.
 Practice remembers which flows you have seen while a hide window is open.

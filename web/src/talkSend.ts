@@ -1,6 +1,7 @@
 // What a Hide Bot box sends and where (contract B1, B4, B6): a bot's conversation, a thread, or a new thread started from
-// one of the conversation's messages. The words, the files and the quote leave the box only once the core took them; a
-// refusal keeps them and is said under the box.
+// one of the conversation's messages. The words leave the box as the send is pressed, since the core answers only once the
+// message is saved and what is typed meanwhile is the next one's; the files and the quote leave once the core took them.
+// A refusal gives the words back, keeps the rest and is said under the box.
 
 import { useEffect, useRef, useState } from "react";
 import { refusalText, stageDeskFiles } from "./attachments";
@@ -69,6 +70,11 @@ function marksSpoken(way: SendWay): boolean {
   return way.spoken === true && useShellStore.getState().desk?.spoken_posts === true;
 }
 
+/** The words a refused press took, before what was typed since; as they were with nothing typed, so the same press again is known (`retry`). */
+function handedBack(now: DeskDraft, sent: DeskDraft): DeskDraft {
+  return now.text.trim() === "" ? sent : givenBack(now, sent, "before");
+}
+
 /** A thread may already have a reply in this window when its start is acknowledged. */
 function joinReply(there: DeskBox, left: DeskBox): DeskBox {
   if (there === EMPTY_BOX) return left;
@@ -97,6 +103,7 @@ export function useTalkSend({ target, tray, agent, last = null, onSent }: { targ
   useEffect(() => () => {
     if (!isStartBox(key)) return;
     const now = boxNow(key);
+    if (now.pending?.took) return;
     if (!now.draft.text.trim() && !now.quote && !now.kept.length && !trayFiles(key).length) set(key, { ...EMPTY_BOX, next: now.next });
   }, [key, set]);
 
@@ -111,6 +118,7 @@ export function useTalkSend({ target, tray, agent, last = null, onSent }: { targ
       const held = back.filter((_, index) => taken.files.includes(sent.files[index]!));
       if (held.length) dropTrayFiles(key, taken.files);
       set(key, {
+        ...(now.pending.took ? { draft: handedBack(now.draft, sent.draft), caret: null } : {}),
         pending: uncertain ? { sent, waiting: false } : null,
         refusal: uncertain ? "uncertain" : answer.code,
         kept: held.length ? [...now.kept, ...held] : now.kept,
@@ -142,7 +150,9 @@ export function useTalkSend({ target, tray, agent, last = null, onSent }: { targ
   const deliver = async (sent: DeskSend, files: Picked, retrying: boolean): Promise<boolean> => {
     const { call } = sent;
     setNotice(null);
-    set(key, { pending: { sent, waiting: true }, refusal: null });
+    // Talk mode's turn and a pressed example are no words of the box.
+    const took = boxNow(key).draft === sent.draft;
+    set(key, { ...(took ? { draft: EMPTY_BOX.draft, caret: null } : {}), pending: { sent, waiting: true, took }, refusal: null });
     let answer = await callDeskThreads({ send: call });
     if (boxNow(key).pending?.sent !== sent) return false;
     // A restart lost the stages. Upload the exact picks of the press once, never the tray as edited meanwhile.

@@ -56,9 +56,12 @@ describe("holdPageOutside", () => {
     bridge.browser.command("hide-practice", "b1", { kind: "reload" } as never);
     const unsubscribe = bridge.onWindowChrome(() => undefined);
     unsubscribe();
+    // A part the stand-in names nowhere, as Settings subscribes to it while it opens.
+    bridge.askHotkey!.onStatus(() => undefined)();
+    bridge.askHotkey!.set(true);
     expect(await bridge.pickFolder()).toBeNull();
     release();
-    expect(told.map((event) => event.payload.detail)).toEqual(["revealPath", "openInEditor", "browser.command", "pickFolder"]);
+    expect(told.map((event) => event.payload.detail)).toEqual(["revealPath", "openInEditor", "browser.command", "askHotkey.set", "pickFolder"]);
     expect(hostBridge()).not.toBeNull();
   });
 });
