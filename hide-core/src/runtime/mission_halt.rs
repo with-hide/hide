@@ -1275,3 +1275,21 @@ impl Runtime {
         moved
     }
 }
+
+#[cfg(test)]
+impl Runtime {
+    /// A running mission `conductor` conducts, which the operator stopped.
+    pub(crate) fn stopped_mission_for_test(&mut self, conductor: &Actor) {
+        let mission = serde_json::from_value(json!({
+            "id": "mission-9", "title": "Stopped", "project": "/project",
+            "device_id": conductor.device_id,
+            "conductor": {"actor": conductor, "agent_id": null},
+            "status": "running", "scope": "pr", "cap": 4,
+            "created_at_unix_ms": 1, "updated_at_unix_ms": 1, "started_at_unix_ms": 1,
+            "nodes": [], "question_seq": 1,
+            "halt": {"key": 1, "since_unix_ms": 1, "stage": {"at": "stopped"}}
+        }))
+        .unwrap();
+        self.missions.book.missions.push(mission);
+    }
+}

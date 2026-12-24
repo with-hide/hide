@@ -1396,6 +1396,39 @@ mod tests {
         }
     }
 
+    /// While the operator holds the target's mission stopped its quiet and
+    /// its rest count nothing, and both count again from when it goes on.
+    #[test]
+    fn a_target_of_a_stopped_mission_is_told_only_for_the_quiet_after_it_goes_on() {
+        for rests in [false, true] {
+            let mut ledger = Ledger::default();
+            let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+            let read = |held: bool| Reading {
+                rests,
+                held,
+                ..reading(&watch.id, 10)
+            };
+            let mut now = 10;
+            while now < 10 + 3 * SECOND_WARNING_MS {
+                now += TICK_MS;
+                tick(&mut ledger, &[read(true)], now).unwrap();
+                assert_eq!(ledger.watches[0].warning_count, 0, "rests {rests} at {now}");
+            }
+            let went_on = now;
+            let window = if rests {
+                SECOND_WARNING_MS
+            } else {
+                INACTIVITY_MS
+            };
+            while ledger.watches[0].warning_count == 0 {
+                now += TICK_MS;
+                tick(&mut ledger, &[read(false)], now).unwrap();
+                assert!(now <= went_on + window + 2 * TICK_MS, "rests {rests}");
+            }
+            assert!(now >= went_on + window, "rests {rests}");
+        }
+    }
+
     /// With the waiting notice standing and the target still not moving once
     /// its rest ends, the ladder goes on from it: the second warning comes an
     /// hour after the rest's last tick, as the quiet it now is, and an

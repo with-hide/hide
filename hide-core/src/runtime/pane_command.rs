@@ -1506,6 +1506,32 @@ pub(in crate::runtime) mod tests {
         assert!(send_engine.lock().unwrap().calls.is_empty());
     }
 
+    /// Nothing an agent types starts an agent of a mission the operator
+    /// stopped.
+    #[test]
+    fn an_agent_of_a_stopped_mission_takes_no_send() {
+        let send_engine = Arc::new(std::sync::Mutex::new(SendEngine::default()));
+        let (runtime, context, _root, _fake) = send_fixture(send_engine.clone());
+        {
+            let mut guard = runtime.lock().unwrap();
+            let recipient = guard.delivery_observations["recipient"].actor.clone();
+            guard.stopped_mission_for_test(&recipient);
+        }
+        assert_eq!(
+            send(
+                &runtime,
+                &context,
+                "recipient",
+                Some("go on"),
+                &[],
+                true,
+                false
+            ),
+            Err("pane_mission_stopped".into())
+        );
+        assert!(send_engine.lock().unwrap().calls.is_empty());
+    }
+
     /// PRD engine-bundle-1 D-5, B2: an agent is named as a letter's target
     /// is, by its name, its registration id or its pane, and the answer names
     /// its pane as `hide pane send` takes it.

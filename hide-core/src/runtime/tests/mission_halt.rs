@@ -254,7 +254,25 @@ impl Team {
         next
     }
 
-    /// The doorbell typed the operator's words into the Conductor.
+    /// Changes the row of `pane` as the core shows it.
+    fn row(&mut self, pane: &str, change: impl FnOnce(&mut crate::model::SidebarAgentSnapshot)) {
+        change(
+            self.runtime
+                .snapshot
+                .navigator
+                .agents
+                .iter_mut()
+                .find(|row| row.pane_id == pane)
+                .unwrap(),
+        );
+    }
+
+    fn halt(&self) -> &crate::mission_halt::Halt {
+        self.mission().halt.as_ref().unwrap()
+    }
+
+    /// The doorbell typed the operator's words into the Conductor, and the
+    /// engine answered so.
     fn words_typed(&mut self) -> String {
         let due = self.runtime.mission_answers_due();
         assert_eq!(due.len(), 1, "one line to type");
@@ -339,12 +357,26 @@ fn the_operators_words_reach_the_conductor_once_and_the_rest_go_on_after_its_pla
         Err(Hold::Halted),
         "a letter waits behind the operator's words"
     );
+    std::thread::sleep(Duration::from_millis(2)); // wait-ok: the typing comes in a later millisecond than the last turn
     let line = team.words_typed();
     assert!(
         line.ends_with("] The sign-in screen is mine. Only finish the token table."),
         "{line}"
     );
     assert!(team.runtime.mission_answers_due().is_empty(), "typed once");
+    team.tick(0);
+    assert!(
+        matches!(team.view().unwrap().stage, HaltStageView::Telling { .. }),
+        "no turn took them yet"
+    );
+    // A restart neither loses nor types them again.
+    let mut team = team.restart();
+    assert!(matches!(
+        team.view().unwrap().stage,
+        HaltStageView::Telling { .. }
+    ));
+    assert!(team.runtime.mission_answers_due().is_empty());
+    std::thread::sleep(Duration::from_millis(2)); // wait-ok: the turn begins in a later millisecond than the typing
 
     let waits = |team: &Team| match team.view().unwrap().stage {
         HaltStageView::Planning { waits_on } => waits_on,
@@ -353,6 +385,9 @@ fn the_operators_words_reach_the_conductor_once_and_the_rest_go_on_after_its_pla
     team.becomes(CONDUCTOR, "working");
     team.tick(0);
     assert_eq!(waits(&team), HaltPlan::Conductor);
+    let mut team = team.restart();
+    assert_eq!(waits(&team), HaltPlan::Conductor, "a restart keeps it");
+    assert!(team.runtime.mission_answers_due().is_empty());
     assert_ne!(team.bell(CONDUCTOR), Err(Hold::Halted));
     assert_eq!(team.bell(TABLE), Err(Hold::Halted));
     // It changes the plan while the others rest; only a start is refused.
@@ -580,14 +615,421 @@ fn words_no_conductor_is_there_for_come_back_with_the_reason() {
     assert!(team.go_on("Only the token table"));
     let view = team.view().unwrap();
     assert_eq!(
-        (view.stage, view.failed),
+        (view.stage, view.failed, view.unsent.as_deref()),
         (
             HaltStageView::Stopped,
-            Some(crate::missions::AnswerFailure::ConductorGone)
+            Some(crate::missions::AnswerFailure::ConductorGone),
+            Some("Only the token table")
         )
     );
     assert!(matches!(
         team.mission().halt.as_ref().unwrap().stage,
         HaltStage::Stopped
     ));
+}
+
+/// Words that may not have reached the Conductor are taken only on its own
+/// record of them: a turn it begins for something else is no proof, and only
+/// the operator sends them again.
+#[test]
+fn words_that_may_not_have_arrived_are_not_taken_by_another_turn() {
+    let mut team = Team::new(["idle"; 4]);
+    team.stop();
+    assert!(team.go_on("Only the token table"));
+    let due = team.runtime.mission_answers_due();
+    let (key, line) = (due[0].key, due[0].line.clone());
+    team.runtime.mission_answer_typing(MISSION, key);
+    // Hide stops before the engine answered.
+    let mut team = team.restart();
+    let unconfirmed = |team: &Team| {
+        matches!(
+            team.view().unwrap().stage,
+            HaltStageView::Telling {
+                state: Some(crate::runtime::missions::AnswerState::Unconfirmed),
+                ..
+            }
+        )
+    };
+    assert!(unconfirmed(&team));
+    std::thread::sleep(Duration::from_millis(2)); // wait-ok: the turn begins in a later millisecond than the typing
+    team.becomes(CONDUCTOR, "working");
+    team.tick(0);
+    team.becomes(CONDUCTOR, "done");
+    team.tick(0);
+    assert!(unconfirmed(&team), "another turn took nothing of them");
+    assert_eq!(team.bell(TABLE), Err(Hold::Halted));
+    assert!(team.runtime.mission_answers_due().is_empty());
+    // Its own record shows them.
+    let at = crate::runtime::memory::now_ms();
+    team.row(CONDUCTOR, |row| {
+        row.row_facts = Some(crate::request_view::RowFacts {
+            operator_request: Some(crate::labels::facts::Request {
+                text: line,
+                offset: None,
+                cut: false,
+                images: 0,
+                at_unix_ms: at,
+                requester: crate::labels::facts::Requester::Operator,
+                first: false,
+            }),
+            ..Default::default()
+        });
+    });
+    team.tick(0);
+    assert!(matches!(team.halt().stage, HaltStage::Planning { .. }));
+}
+
+/// Typed words no turn took in time are not confirmed either, and the
+/// operator's second send types them once more.
+#[test]
+fn typed_words_no_turn_takes_go_again_on_the_operators_press() {
+    let mut team = Team::new(["idle"; 4]);
+    team.stop();
+    team.go_on("Only the token table");
+    std::thread::sleep(Duration::from_millis(2)); // wait-ok: the typing comes in a later millisecond than the last turn
+    team.words_typed();
+    team.tick(crate::delivery::typed::RECORD_WAIT_MS + 1_000);
+    assert!(team.halt().telling().unwrap().unconfirmed);
+    assert!(team.runtime.mission_answers_due().is_empty());
+    assert!(team.go_on("Only the token table"));
+    assert_eq!(team.runtime.mission_answers_due().len(), 1);
+    // Stopped again first, they come back to the box.
+    team.stop();
+    let view = team.view().unwrap();
+    assert_eq!(
+        (view.stage, view.unsent.as_deref()),
+        (HaltStageView::Stopped, Some("Only the token table"))
+    );
+    assert_eq!(team.restart().view().unwrap().unsent, view.unsent);
+}
+
+#[test]
+fn ending_the_mission_keeps_words_no_turn_took() {
+    let mut team = Team::new(["idle"; 4]);
+    team.stop();
+    team.go_on("Only the token table");
+    assert!(team.runtime.mission_end_event(MISSION));
+    assert_eq!(
+        team.view().unwrap().unsent.as_deref(),
+        Some("Only the token table")
+    );
+    team.stop();
+    assert_eq!(
+        team.view().unwrap().unsent.as_deref(),
+        Some("Only the token table"),
+        "the box starts with them"
+    );
+}
+
+/// A stop pressed after a bell's verdict and before its line is typed holds
+/// every kind of line, and so does one pressed while an agent starts.
+#[test]
+fn a_stop_pressed_right_before_a_line_holds_it() {
+    let mut team = Team::new(["idle"; 4]);
+    assert_eq!(team.bell(SCREEN), Ok(()));
+    let observed = team.runtime.delivery_observations[SCREEN].clone();
+    let letter = letter_from(&mut team.runtime, CONDUCTOR, SCREEN, "request");
+    assert!(team.runtime.brief_clear(&actor(CONDUCTOR)).is_ok());
+    team.stop();
+    assert_eq!(
+        team.runtime
+            .delivery_bell_current(&letter, &observed, None)
+            .err(),
+        Some(Hold::Halted)
+    );
+    for pane in PANES {
+        assert_eq!(
+            team.runtime.line_clear(&actor(pane)).err(),
+            Some(Hold::Halted),
+            "{pane}"
+        );
+    }
+    let refused = team.runtime.brief_clear(&actor(CONDUCTOR)).unwrap_err();
+    let (code, detail) = crate::coordination::split_refusal(&refused);
+    assert_eq!(code, "mission_stopped");
+    assert!(detail.unwrap().contains("run the same command again"));
+    // An agent outside the mission is none of it.
+    let outside = Actor {
+        session: crate::engine::tokens::session_digest("outside"),
+        ..actor("w-order:t9:p")
+    };
+    assert!(team.runtime.brief_clear(&outside).is_ok());
+}
+
+/// An answer to a decision waits while everyone rests, and behind the words
+/// the operator goes on with.
+#[test]
+fn an_answer_waits_for_the_stop_and_behind_the_words() {
+    let mut team = Team::new(["idle"; 4]);
+    let now = crate::runtime::memory::now_ms();
+    team.runtime
+        .decide_mission(
+            MISSION,
+            Some("Which base?".into()),
+            (None, vec![], None, None, vec![]),
+            None,
+            now,
+        )
+        .unwrap();
+    let question = team.mission().question.as_ref().unwrap().key;
+    team.runtime
+        .answer_mission(MISSION, question, None, Some("main".into()), false)
+        .unwrap();
+    let due = team.runtime.mission_answers_due();
+    assert_eq!(due.len(), 1);
+    let observed = team.runtime.delivery_observations[CONDUCTOR].clone();
+    team.stop();
+    assert!(team.runtime.mission_answers_due().is_empty());
+    assert_eq!(
+        team.runtime
+            .mission_answer_current(&due[0], &observed)
+            .err(),
+        Some(Hold::Halted),
+        "one judged right before the stop is not typed"
+    );
+    assert!(team.go_on("Only the token table"));
+    let words = team.runtime.mission_answers_due();
+    assert_eq!(words.len(), 1);
+    assert!(words[0].line.ends_with("] Only the token table"));
+}
+
+/// The operator's own words waiting for an agent's turn to end wait for the
+/// mission too, and go after it goes on.
+#[test]
+fn the_operators_waiting_line_goes_after_the_mission_goes_on() {
+    let mut team = Team::new(["idle"; 4]);
+    let own_work = |row: &mut crate::model::SidebarAgentSnapshot| {
+        row.turn.phase = crate::model::TurnPhase::Waiting;
+        row.turn.waits_on = Some(crate::model::TurnWait::Background);
+    };
+    team.becomes(TABLE, "working");
+    team.runtime
+        .queue_input(TABLE, "Then the docs".into(), Vec::new(), 0, String::new())
+        .unwrap();
+    team.stop();
+    team.becomes(TABLE, "idle");
+    team.row(TABLE, own_work);
+    let later = crate::runtime::memory::now_ms() + 60_000;
+    team.runtime.send_queued_lines(later);
+    let typed = |team: &Team| {
+        team.engine
+            .calls_of("prompt_agent")
+            .iter()
+            .map(|call| call["text"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(typed(&team).is_empty(), "its line waits");
+    assert!(team.runtime.input_queue_panes().contains(TABLE));
+    assert!(team.go_on(""));
+    team.runtime.send_queued_lines(later + 60_000);
+    assert_eq!(typed(&team), ["Then the docs"]);
+}
+
+/// A worker whose own work still runs is not at rest on its node either.
+#[test]
+fn a_worker_with_work_of_its_own_left_is_not_drawn_stopped() {
+    use crate::model::{TurnPhase, TurnWait};
+    let mut team = Team::new(["idle"; 4]);
+    team.stop();
+    for (left, work, moving) in [
+        (TurnWait::Background, true, true),
+        (TurnWait::Subagents, true, true),
+        (TurnWait::Children, false, false),
+    ] {
+        team.row(SCREEN, |row| {
+            row.turn.phase = TurnPhase::Waiting;
+            row.turn.waits_on = Some(left);
+        });
+        assert_eq!(
+            team.work("screen") == Some(NodeWork::Working),
+            work,
+            "{left:?}"
+        );
+        assert_eq!(
+            team.view()
+                .unwrap()
+                .moving
+                .iter()
+                .any(|agent| agent.why == HaltMoving::Background),
+            moving,
+            "{left:?}"
+        );
+    }
+}
+
+/// The turn a stop cut is no end the agent that started the other is told.
+#[test]
+fn a_helper_the_stop_cut_is_not_reported_as_ended() {
+    use crate::model::{SessionEnd, TurnEnd};
+    let mut team = Team::new(["idle", "idle", "idle", "working"]);
+    team.stop();
+    team.becomes(HELPER, "idle");
+    team.row(HELPER, |row| {
+        row.turn.ended = Some(TurnEnd::Interrupted);
+        row.turn.number = 7;
+        row.turn.rested_start_unix_ms = Some(1);
+    });
+    let now = crate::runtime::memory::now_ms() + 60_000;
+    team.runtime.drive_child_ends(now);
+    let seen = team.runtime.delivery_child_ends();
+    let end = seen.get("agent-4").expect("the end is recorded");
+    assert_eq!((end.end, end.cut), (SessionEnd::Interrupted, true));
+    let mut ledger = (*team.runtime.delivery_state().unwrap()).clone();
+    crate::coordination::turn_end::record(&mut ledger, &seen);
+    team.runtime.delivery_ledger = Ok(Arc::new(ledger));
+    assert!(team.go_on(""));
+    team.runtime.drive_child_ends(now + 1_000);
+    let told = team
+        .runtime
+        .take_status(crate::node::TEST_NODE, SCREEN, None, false)
+        .unwrap_or_default();
+    assert!(
+        told.iter().all(|cell| !cell.subject.starts_with("end:")),
+        "{told:?}"
+    );
+}
+
+/// A status cell wakes no sleeper under the stop, and none of its agents is
+/// put to sleep, a dropped node's worker included.
+#[test]
+fn a_cell_wakes_nobody_and_nobody_is_put_to_sleep() {
+    let mut team = Team::new(["idle"; 4]);
+    team.stop();
+    let hours = 48 * 60 * 60_000;
+    let later = crate::runtime::memory::now_ms() + hours;
+    team.runtime.tick_agent_sleep(later);
+    team.runtime.missions.book.missions[0].nodes[0].status = NodeStatus::Dropped;
+    team.runtime.save_missions();
+    team.runtime.sleep_finished_mission_agents(later);
+    for pane in PANES {
+        assert_eq!(phase(&team.runtime, pane), None, "{pane}");
+    }
+    team.runtime.missions.book.missions[0].wakes.push(
+        serde_json::from_value(json!({
+            "node": "table", "pr": 7, "to": "agent-3", "seq": 9, "event": "merged"
+        }))
+        .unwrap(),
+    );
+    let unseen = |team: &mut Team| {
+        team.runtime
+            .worker_cells_unseen()
+            .iter()
+            .any(|(agent, ..)| agent == "agent-3")
+    };
+    assert!(!unseen(&mut team));
+    assert!(team.go_on(""));
+    assert!(unseen(&mut team), "it wakes once the mission goes on");
+}
+
+/// A worker's prompt does not raise a stopped mission.
+#[test]
+fn a_workers_prompt_raises_no_stopped_mission() {
+    let mut team = Team::new(["idle"; 4]);
+    let raise = |team: &mut Team| {
+        team.row(SCREEN, |row| {
+            row.escalation = Some(crate::agent_state::escalation::Escalation {
+                cause: crate::agent_state::escalation::Cause::Draft,
+                letter_id: None,
+                since_unix_ms: Some(1),
+            });
+        });
+        team.runtime.mission_view_of(MISSION).unwrap().asks.len()
+    };
+    let before = raise(&mut team);
+    team.stop();
+    assert!(before > 0, "it does while the mission runs");
+    assert_eq!(raise(&mut team), 0);
+}
+
+/// Neither the quiet watch over a stopped worker nor a waiting node's
+/// deadline counts the time the mission stands stopped.
+#[test]
+fn a_stop_stands_the_watch_and_a_waiting_nodes_deadline_still() {
+    let mut team = Team::new(["idle"; 4]);
+    let mut ledger = (*team.runtime.delivery_state().unwrap()).clone();
+    crate::delivery::watch::start(
+        &mut ledger,
+        &actor(CONDUCTOR),
+        &actor(SCREEN),
+        crate::runtime::memory::now_ms(),
+    )
+    .unwrap();
+    team.runtime.delivery_ledger = Ok(Arc::new(ledger));
+    let held = |team: &mut Team| {
+        team.runtime
+            .delivery_watch_work()
+            .iter()
+            .any(|work| work.held)
+    };
+    assert!(!held(&mut team));
+    {
+        let plan = &mut team.runtime.missions.book.missions[0].blueprint.nodes[2];
+        plan.kind = crate::missions::NodeKind::Wait;
+        plan.wait_until_unix_ms = Some(10_000_000);
+    }
+    team.stop();
+    assert!(held(&mut team));
+    team.runtime.missions.book.missions[0]
+        .halt
+        .as_mut()
+        .unwrap()
+        .since_unix_ms = crate::runtime::memory::now_ms() - 3_600_000;
+    assert!(team.go_on(""));
+    let until = team.mission().blueprint.nodes[2]
+        .wait_until_unix_ms
+        .unwrap();
+    assert!((13_600_000..13_660_000).contains(&until), "{until}");
+}
+
+/// An agent whose registration another took over is still the one the stop
+/// cut, so the new one is told to go on.
+#[test]
+fn a_successor_of_a_stopped_agent_keeps_what_it_is_owed() {
+    let mut team = Team::new(["idle", "working", "idle", "idle"]);
+    team.stop();
+    assert!(team.halt().agent("agent-2").unwrap().cut);
+    assert!(team.runtime.halt_follow_successor("agent-2", "agent-8"));
+    assert!(team.halt().agent("agent-8").unwrap().cut);
+    assert!(team.halt().agent("agent-2").is_none());
+}
+
+/// What following a stop costs with a full ledger, for the record: run by
+/// hand (`--run-ignored only`), it prints and asserts nothing of the clock.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn measure_a_stopped_mission_over_many_registrations() {
+    let mut team = Team::new(["idle"; 4]);
+    let mut ledger = (*team.runtime.delivery_state().unwrap()).clone();
+    for at in 10..4_010 {
+        let mut record = registration(
+            &format!("agent-{at}"),
+            &format!("w-order:t{at}:p"),
+            Some(if at % 20 == 0 { "agent-1" } else { "agent-3" }),
+        );
+        record.ended = at % 20 != 0;
+        ledger.agents.push(record);
+    }
+    team.runtime.delivery_ledger = Ok(Arc::new(ledger));
+    let timed = |what: &str, team: &Team, run: &dyn Fn(&Team)| {
+        let begun = std::time::Instant::now();
+        for _ in 0..100 {
+            run(team);
+        }
+        println!("{what}: {:?} each", begun.elapsed() / 100);
+    };
+    timed("no mission stopped, views", &team, &|team| {
+        team.runtime.halt_views();
+    });
+    team.stop();
+    timed("one stopped, views", &team, &|team| {
+        team.runtime.halt_views();
+    });
+    timed("one stopped, one line's last look", &team, &|team| {
+        let _ = team.runtime.line_clear(&actor(SCREEN));
+    });
+    let begun = std::time::Instant::now();
+    for _ in 0..100 {
+        team.tick(0);
+    }
+    println!("one stopped, a tick: {:?} each", begun.elapsed() / 100);
 }

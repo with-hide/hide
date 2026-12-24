@@ -763,6 +763,7 @@ fn halt_view() -> HaltView {
             hold: Some(AnswerHold::Working),
         },
         failed: Some(AnswerFailure::ConductorGone),
+        unsent: Some(text("unsent")),
         moving: vec![HaltMovingView {
             agent_id: text("agent_id"),
             name: text("name"),

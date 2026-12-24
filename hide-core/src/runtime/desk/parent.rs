@@ -2885,6 +2885,96 @@ pub(super) mod tests {
         assert!(bot.runtime.missions.book.missions[0].answer.is_none());
     }
 
+    /// The words a stopped mission goes on with are an answer's equal: a turn
+    /// a restart cut was handed them and may have done part of it, so the
+    /// next one is handed them again, the conversation keeps one line of
+    /// them, and a turn that ends done is the last to have them.
+    #[test]
+    fn thread_conductor_restart_hands_a_stopped_missions_words_again_until_a_turn_took_them() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        conducting(&mut bot);
+        assert!(bot.runtime.mission_halt_event("mission-1"));
+        let halt = |bot: &Bot| bot.runtime.missions.book.missions[0].halt.clone().unwrap();
+        let key = halt(&bot).key;
+        assert!(
+            bot.runtime
+                .mission_go_on_event("mission-1", key, "Only the token table")
+        );
+        for _ in 0..2 {
+            let saved =
+                crate::missions::encode_mission(&bot.runtime.missions.book.missions[0]).unwrap();
+            bot = bot.restart(root.path());
+            bot.runtime.missions.book = crate::missions::decode(&saved).unwrap().book;
+            bot.runtime.desk_note_mission_inputs();
+            bot.read_in();
+            bot.runtime.desk_dispatch();
+            let (_, text) = bot.sends().pop().expect("handed again");
+            assert_eq!(text.matches("Only the token table").count(), 1, "{text}");
+            assert!(halt(&bot).telling().is_some(), "no turn took them yet");
+            assert_eq!(
+                bot.items()
+                    .iter()
+                    .filter(|item| matches!(item, DeskItem::MissionAnswer { .. }))
+                    .count(),
+                1
+            );
+        }
+        let tag = bot.runtime.desk_turn_tag(0).unwrap();
+        ended(&mut bot.runtime, 0, tag);
+        assert!(halt(&bot).telling().is_none(), "taken once");
+        bot.runtime.desk_note_mission_inputs();
+        assert!(bot.sends().is_empty());
+    }
+
+    /// While the mission it conducts is stopped, a message an automation, a
+    /// connection or another bot left in its line starts no turn; the
+    /// operator's own does, past one that waits before it.
+    #[test]
+    fn thread_conductor_of_a_stopped_mission_goes_for_the_operators_message_alone() {
+        use crate::model::DeskThreadOpener;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        conducting(&mut bot);
+        assert!(bot.runtime.mission_halt_event("mission-1"));
+        let queue = |bot: &mut Bot, id: u64, text: &str, author: DeskThreadOpener| {
+            let body = bot.runtime.desk.threads.body_mut(1).unwrap();
+            let mut message: crate::model::DeskQueuedMessage = serde_json::from_value(json!({
+                "id": id, "text": text, "at_ms": 1, "mentions": []
+            }))
+            .unwrap();
+            message.author = author;
+            body.queued.push(message);
+            bot.runtime.desk.threads.changed(1);
+            bot.runtime.desk_dispatch();
+        };
+        for (id, author) in [
+            (
+                901,
+                DeskThreadOpener::Connection {
+                    id: "c1".into(),
+                    name: "tool".into(),
+                },
+            ),
+            (
+                902,
+                DeskThreadOpener::Bot {
+                    id: "b9".into(),
+                    name: "Other".into(),
+                },
+            ),
+        ] {
+            queue(&mut bot, id, "Look at this", author);
+            assert!(bot.sends().is_empty(), "{id} waits for the mission");
+        }
+        queue(&mut bot, 903, "Stop there", DeskThreadOpener::default());
+        let (_, text) = bot.sends().pop().expect("the operator's own goes");
+        assert!(
+            text.contains("Stop there") && !text.contains("Look at this"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn thread_conductor_keeps_an_answer_across_a_new_question_and_a_cancelled_turn() {
         let root = tempfile::tempdir().unwrap();

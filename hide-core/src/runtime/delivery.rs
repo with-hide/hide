@@ -6560,6 +6560,30 @@ pub(crate) mod tests {
             bundle: true,
         };
         clocks(&mut guard, "recipient", true);
+        // While the operator holds its mission stopped, its hooks are handed
+        // nothing and the letters stay as they are.
+        guard.stopped_mission_for_test(&recipient);
+        let held = guard
+            .prepare_delivery(
+                crate::node::TEST_NODE,
+                "recipient",
+                &recipient_context,
+                None,
+                pull("hook-session"),
+            )
+            .unwrap();
+        drop(guard);
+        let handed = held.run(Duration::from_secs(5)).unwrap();
+        assert!(
+            handed["ids"].as_array().is_none_or(Vec::is_empty),
+            "{handed}"
+        );
+        assert!(
+            handed["context"].as_str().is_none_or(str::is_empty),
+            "{handed}"
+        );
+        let mut guard = runtime.lock().unwrap();
+        guard.missions.book.missions.clear();
         let prepared = guard
             .prepare_delivery(
                 crate::node::TEST_NODE,
