@@ -58,6 +58,11 @@ function StartForm({ field }: { field: RefObject<HTMLTextAreaElement | null> }) 
     watch.observe(side);
     return () => watch.disconnect();
   }, [list]);
+  // Turned back, the words can take the keyboard again, inside the press that turned them.
+  const turned = shown !== null;
+  useLayoutEffect(() => {
+    if (turned && list === null) field.current?.focus({ preventScroll: true });
+  }, [turned, list, field]);
   // The field grows with what is written up to its own bound, where the browser does not do it alone.
   useLayoutEffect(() => {
     const element = field.current;
@@ -74,7 +79,6 @@ function StartForm({ field }: { field: RefObject<HTMLTextAreaElement | null> }) 
   const ready = !away && !pending && problem === null && selection.target !== null;
   const turn = (next: PlaceListName | null) => {
     if (next) setShown((was) => ({ list: next, turn: (was?.turn ?? 0) + 1 }));
-    else field.current?.focus({ preventScroll: true });
     setList(next);
   };
   return (

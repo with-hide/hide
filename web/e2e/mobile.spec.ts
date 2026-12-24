@@ -833,7 +833,7 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
   let daemon: Daemon | null = null;
   const contexts: BrowserContext[] = [];
   try {
-    daemon = await startHided(fixture, "mobile-start", undefined, relay.env);
+    daemon = await startHided(fixture, "mobile-start", undefined, { ...relay.env, HIDE_E2E_MODEL_LABELS: "1" });
     await openMobileSettings(page, daemon);
     const phoneContextA = await phoneContext(browser, relay);
     contexts.push(phoneContextA);
@@ -868,7 +868,11 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await expect(sheet.locator('[data-phone-start-side="words"]')).toBeVisible();
     const model = sheet.locator("[data-phone-start-model]");
     await expect(model).toBeEnabled({ timeout: 20_000 });
+    // The desktop's names in the desktop's order, the default first with what it runs.
+    await expect(model).toHaveText("Default · Opus 5.5");
+    await expect(sheet.locator("[data-phone-start-effort]")).toHaveText("Default · high");
     await model.tap();
+    await expect(phone.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.5", "Opus 5.5", "Sonnet 5.5"]);
     await phone.locator('[data-phone-start-model-option="opus"]').tap();
     await expect(model).toHaveAttribute("data-phone-start-model", "opus");
     // The effort stands beside the model, and what is chosen is what the desktop's and every phone's next start opens on.
