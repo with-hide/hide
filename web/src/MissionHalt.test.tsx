@@ -83,6 +83,7 @@ it("stops everyone from the head with one press and no question, then asks in pl
     expect(map.q("[data-mission-halt-stop]")).toBeNull();
     expect(document.activeElement).toBe(map.q("[data-mission-halt-input]"));
     expect(map.q('[data-mission-summary-row="stopped"]')?.textContent).toContain("Stopped 1");
+    expect(map.q('[data-mission-summary-row="workers"]')?.textContent).toContain("All resting");
     // The resting step's card says no cause of its own, and its cell is the stopped grey.
     expect(map.q("[data-mission-summary] [data-progress-cells]")?.getAttribute("data-progress-cells")).toBe("stopped");
   } finally { await map.unmount(); }
@@ -161,6 +162,7 @@ it("names each agent that is not at rest with why and tries them again on one pr
     expect(map.q("[data-mission-halt-agent]")?.textContent).toBe("API worker· its device isn't connected");
     expect(map.q("[data-mission-summary] [data-progress-cells]")?.getAttribute("data-progress-cells")).toBe("working");
     expect(map.q('[data-mission-summary-row="stopped"]')).toBeNull();
+    expect(map.q('[data-mission-summary-row="workers"]')?.textContent).toContain("1 working");
     await map.press("[data-mission-halt-again]");
     expect(map.sent()).toEqual([["mission_halt", { mission: "mission-1" }]]);
     // No key ends work left in the background, so nothing is offered for it.
