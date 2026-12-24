@@ -1591,7 +1591,8 @@ export function takeOverPrompt(mission: Mission): string {
 /**
  * The Conductor row's state (PRD mission-tool B12, B13): `gone` for an open
  * mission no Conductor holds, the decision it waits on, else what its pane's
- * row shows (asleep, at work, resting). `unknown` while the core holds the
+ * row shows (asleep, at work, resting), at work also under the mark of a
+ * question it asked beside its work. `unknown` while the core holds the
  * Conductor but its row is not listed, so no state word is made up; null for
  * a closed mission with no Conductor row to bring forward.
  */
@@ -1603,7 +1604,8 @@ export function conductorState(mission: Mission, row: AgentRow | null): Conducto
   if (!row) return open ? (missionDeciding(mission) ? "deciding" : "unknown") : null;
   if (missionDeciding(mission)) return "deciding";
   if (row.mark === "asleep") return "asleep";
-  if (row.mark === "going") return "working";
+  // A question it asked beside its work takes the mark, not the work.
+  if (row.mark === "going" || row.activity === "working") return "working";
   return "resting";
 }
 

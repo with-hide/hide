@@ -419,7 +419,6 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, onRename, ac
     doing: doingLine ? { text: doingLine, state: doing!.state, stopped: false } : stopLine && !quietStop ? { text: stopLine.why, full: stopLine.full, state: doing!.state, stopped: true } : null,
     wait: wait && waitLine ? { wait, words: waitLine } : null,
     human: humanLine,
-    reason: null,
     steps: work ? { source: work.source, tones: work.steps.map((step) => step.tone), now: work.now, planned: work.source === "plan" ? plannedWait(mission, node, t) : null } : null,
     waits, branch, result, marks,
   };

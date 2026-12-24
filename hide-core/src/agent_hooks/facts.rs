@@ -111,6 +111,12 @@ struct SessionFact {
     /// screen, as the engine reads it ([`follow_dialog`]).
     #[serde(skip)]
     dialog: Dialog,
+    /// Where the question the session's running turn asks stands on the
+    /// screen ([`follow_question`]), for an agent whose screen says so. Kept
+    /// once settled, so a restart does not open again a question its session
+    /// file never closes.
+    #[serde(default, skip_serializing_if = "Dialog::unsettled")]
+    question: Dialog,
     /// Why the provider refused the turn that ended (`StopFailure`), with
     /// when the hook said so; memory only, as the turn is, and gone once
     /// the turn is anything but ended.
@@ -189,7 +195,8 @@ impl Laid {
 /// the call it allowed (Claude Code's `PermissionRequest` names the call, and
 /// only that call's `PostToolUse` follows), so the engine's reading of the
 /// screen is what says the operator answered.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Dialog {
     /// No read of this engine has shown the dialog since the wait opened.
     #[default]
@@ -198,6 +205,12 @@ enum Dialog {
     Shown,
     /// The engine read the agent go on past it: the operator answered.
     Answered,
+}
+
+impl Dialog {
+    fn unsettled(&self) -> bool {
+        *self != Self::Answered
+    }
 }
 
 /// The most open approvals one session reports; the hook keeps the same
@@ -481,6 +494,7 @@ impl HookFacts {
                 asked: None,
                 waiting_seq: None,
                 dialog: Dialog::Unseen,
+                question: Dialog::Unseen,
                 refused: None,
                 account: None,
                 account_start: 0,
@@ -676,12 +690,25 @@ impl HookFacts {
             };
             end_by_session_read(fact, agent);
             follow_dialog(fact, agent);
+            let asks_on_screen = asks_on_screen(fact);
+            if asks_on_screen && follow_question(fact, agent) {
+                moved = true;
+            }
             if fact.settle_busy() {
                 moved = true;
             }
             // An answered dialog leaves the call it allowed running, and the
-            // turn that waited on it going on.
-            let asks = fact.dialog != Dialog::Answered;
+            // turn that waited on it going on. One no read has shown is not
+            // the operator's while the screen of an agent that would show it
+            // reads the agent at work: its own reviewer has the request.
+            let asks = match fact.dialog {
+                Dialog::Answered => false,
+                Dialog::Shown => true,
+                Dialog::Unseen => {
+                    !asks_on_screen
+                        || agent_turn::dialog_on_screen(agent) != DialogOnScreen::Working
+                }
+            };
             let turn = match fact.turn {
                 _ if asks && !fact.waiting.is_empty() => Some(HookTurn::Waiting),
                 Some(HookTurn::Waiting) if !asks => Some(HookTurn::Working),
@@ -712,7 +739,9 @@ impl HookFacts {
             } else {
                 0
             };
-            agent.hook = Hook::reported(turn, question).background(left);
+            agent.hook = Hook::reported(turn, question)
+                .background(left)
+                .question_settled(fact.question == Dialog::Answered);
             agent.hook_refused = fact
                 .refused
                 .clone()
@@ -890,9 +919,39 @@ fn follow_dialog(fact: &mut SessionFact, agent: &SessionAgentPayload) {
     }
     fact.dialog = match (agent_turn::dialog_on_screen(agent), fact.dialog) {
         (DialogOnScreen::Shown, _) => Dialog::Shown,
-        (DialogOnScreen::Gone, Dialog::Shown) => Dialog::Answered,
+        (DialogOnScreen::Working | DialogOnScreen::Resting, Dialog::Shown) => Dialog::Answered,
         (_, kept) => kept,
     };
+}
+
+/// Whether the session's agent shows on its screen every ask of its own that
+/// stands (`Hooks::asks_on_screen`).
+fn asks_on_screen(fact: &SessionFact) -> bool {
+    hide_agent_adapter::definition::builtin_hooks(&fact.runtime)
+        .is_some_and(hide_agent_adapter::definition::Hooks::asks_on_screen)
+}
+
+/// Follows the question a running turn asks beside its work (Codex's
+/// `request_user_input_async`) on the screen, for an agent that shows it
+/// there as long as it stands: read blocked and then at work in the same
+/// turn, the question was settled, by an answer the session file will tell or
+/// by a skip nothing records. The turn's end takes an unanswered question off
+/// the screen too, so what the screen shows then settles nothing, and the
+/// question stays the operator's. The next question shows again. Answers
+/// whether what is kept across a restart moved.
+fn follow_question(fact: &mut SessionFact, agent: &SessionAgentPayload) -> bool {
+    let before = fact.question.unsettled();
+    fact.question = match (
+        fact.turn,
+        agent_turn::dialog_on_screen(agent),
+        fact.question,
+    ) {
+        (Some(HookTurn::Working), DialogOnScreen::Shown, _) => Dialog::Shown,
+        (Some(HookTurn::Working), DialogOnScreen::Working, Dialog::Shown) => Dialog::Answered,
+        (Some(HookTurn::Done | HookTurn::Idle), _, Dialog::Shown) => Dialog::Unseen,
+        (_, _, kept) => kept,
+    };
+    before != fact.question.unsettled()
 }
 
 /// The session fact that speaks for `agent`: of the agent's runtime, and the
@@ -952,6 +1011,7 @@ fn seeded_facts(records: Vec<hide_agent_hooks::counters::SessionRecord>) -> Pane
             asked: None,
             waiting_seq: None,
             dialog: Dialog::Unseen,
+            question: Dialog::Unseen,
             account: None,
             account_start: 0,
         })
@@ -1867,6 +1927,46 @@ mod tests {
         assert_eq!(laid_turn(&mut next, "s-1"), None, "no turn is laid again");
         assert!(next.take_cut("w1:p1"));
         assert!(!next.take_cut("w1:p1"), "taken once");
+    }
+
+    /// A skipped question leaves no record, so the session file holds it open
+    /// for good: a restart keeps that the screen settled it, and the next
+    /// question the screen shows stands again.
+    #[test]
+    fn a_question_the_screen_settled_stays_settled_across_a_restart_until_the_next_one() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("facts.json");
+        let asks = |status: &str| {
+            let mut asks = payload("s-1");
+            asks.agents[0].agent = Some("codex".to_owned());
+            asks.agents[0].agent_status = status.into();
+            asks.agents[0].facts = Some(crate::request_view::RowFacts {
+                user_turn: Some(hide_session::turns::UserTurnFact {
+                    kind: hide_session::turns::UserTurnKind::Question,
+                    content: None,
+                }),
+                ..Default::default()
+            });
+            asks
+        };
+        let stands = |facts: &mut HookFacts, status: &str| {
+            let mut asks = asks(status);
+            lay(facts, &mut asks);
+            agent_turn::native_user_turn(&asks.agents[0]).is_some()
+        };
+        let mut said = report(Some("s-1"), Some(HookTurn::Working));
+        "codex".clone_into(&mut said.runtime);
+        let mut facts = HookFacts::default();
+        facts.record("w1:p1", &said, 0).unwrap();
+        assert!(stands(&mut facts, "working"), "no read has shown it yet");
+        assert!(stands(&mut facts, "blocked"));
+        assert!(!stands(&mut facts, "working"), "the screen went on past it");
+        std::fs::write(&path, encode(&facts.panes).unwrap()).unwrap();
+
+        let mut next = HookFacts::restore(path, Vec::new);
+        assert!(!stands(&mut next, "working"));
+        next.record("w1:p1", &said, 0).unwrap();
+        assert!(stands(&mut next, "blocked"), "the next question");
     }
 
     /// B20: a device's pane whose agent was at work when its link ended is

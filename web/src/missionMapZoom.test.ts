@@ -27,3 +27,12 @@ it("centres a map narrower than its box, starts a wider one at the gutter, and i
   expect(mapLayout({ width: 400, height: 200 }, 0.5, { width: 1000, height: 900 }, 40)).toEqual({ width: 1000, height: 172, boxes: [{ left: 400, top: 16, width: 200, height: 100 }] });
   expect(mapLayout({ width: 400, height: 200 }, 2, { width: 300, height: 100 }, 40)).toEqual({ width: 832, height: 472, boxes: [{ left: 16, top: 16, width: 800, height: 400 }] });
 });
+
+it("lets a map a little wider than its gutters leave stand still where less room beside it is enough, and scrolls a wider one from its gutter", () => {
+  const phone = { width: 360, height: 640 };
+  const still = mapLayout({ width: 346, height: 400 }, 1, phone, 0, 4);
+  expect([still.width, still.boxes[0]!.left]).toEqual([360, 7]);
+  const wider = mapLayout({ width: 436, height: 400 }, 1, phone, 0, 4);
+  expect([wider.width, wider.boxes[0]!.left]).toEqual([468, 16]);
+  expect(mapLayout({ width: 346, height: 400 }, 1, phone, 0).width).toBe(378);
+});
