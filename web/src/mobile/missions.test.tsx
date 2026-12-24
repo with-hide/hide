@@ -734,7 +734,7 @@ it("sends another mission's answer while the first one's accepted answer is stil
 
 // One page per answer: each draws the whole phone app, which is the test's cost, so two in one test would share one budget.
 it.each([
-  ["waiting", ["sent", null, "Merge· Sent · Conductor is working"]],
+  ["waiting", ["sent", null, "Merge · Sent · Conductor is working"]],
   ["unconfirmed", ["turn", "turn", "Merge now?"]],
 ] as const)("folds an answered decision to one line until its delivery is unconfirmed, which brings the question back (B3, %s)", async (state, tone) => {
   const { container, click, unmount } = await connect([deciding({ answer: { key: 4, text: "Merge", option: 1, state, hold: "working" } })]);
@@ -940,7 +940,8 @@ it("lists every step in the plan's order with none over one it waits on, says wh
     expect([...container.querySelectorAll<HTMLElement>("ul[data-phone-mission-steps] > li [data-phone-step]")].map((row) => row.dataset.phoneStep)).toEqual(["a", "c", "b", "d", "alone"]);
     expect(stepOf(container, "a")).toMatchObject({ dot: "done", pr: "#6", line: "Merged" });
     expect(stepOf(container, "b")).toMatchObject({ dot: "working", pr: "#7" });
-    expect(stepOf(container, "b").name).toContain("Waits on: Step a");
+    // At work, it waits on nothing any more: what it came after, said so.
+    expect(stepOf(container, "b").name).toContain("After: Step a");
     expect(stepOf(container, "d")).toMatchObject({ dot: "ahead", pr: null, line: null });
     // Every step it waits on, the one whose line is left out since the others lead there too.
     expect(stepOf(container, "d").name).toContain("Waits on: Step a, Step b, Step c");
@@ -949,6 +950,18 @@ it("lists every step in the plan's order with none over one it waits on, says wh
     const lines = (key: string) => container.querySelector(`[data-phone-step="${key}"]`)!.closest("li")!.querySelector("[data-phone-flow]")!.childElementCount;
     expect([lines("a") > 0, lines("d") > 0, lines("alone")]).toEqual([true, true, 0]);
     expect(stepOf(container, "alone").name).not.toContain("Waits on");
+  } finally { await unmount(); }
+});
+
+it("draws a mission's bar the same on its row and at its page's head: the steps' own order, the step a question stopped in the operator's colour", async () => {
+  const one = deciding({ nodes: [node("a", "done"), node("b", "working", { depends_on: ["a"] }), node("c", "done"), node("d", "dropped")] });
+  const { container, click, unmount } = await connect([one]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    const cells = (within: string) => container.querySelector(`${within} [data-progress-cells]`)?.getAttribute("data-progress-cells");
+    expect(cells('[data-phone-mission="m-turn"]')).toBe("done hold done");
+    await click('[data-phone-mission="m-turn"]');
+    expect(cells('[data-phone-mission-page="m-turn"]')).toBe("done hold done");
   } finally { await unmount(); }
 });
 
@@ -1027,13 +1040,13 @@ it("names a step's model, time, steps and checkers in its accessible name, and s
     await click('[data-phone-tab="missions"]');
     await click('[data-phone-mission="m-card"]');
     expect(stepOf(container, "api")).toMatchObject({ dot: "working", line: "verifying" });
-    expect(stepOf(container, "api").name).toContain("Sonnet 5.5 · 42m so far · Task steps 1/3 · Now Wire the route");
+    expect(stepOf(container, "api").name).toContain("Claude Code Sonnet 5.5 · 42m so far · Task steps 1/3 · Now Wire the route");
     expect(stepOf(container, "api").name).toMatch(/Code review Codex passed · Verification Claude Code verifying$/);
     // Not started yet: the plan's model marked planned, and the Conductor's steps with no time.
-    expect(stepOf(container, "plan").name).toContain("opus (planned) · 2 planned steps");
+    expect(stepOf(container, "plan").name).toContain("Claude Code opus (planned) · 2 planned steps");
     expect(stepOf(container, "plan")).toMatchObject({ dot: "ahead", line: null });
     // A launch that named no model ran the agent's own default.
-    expect(stepOf(container, "bare").name).toContain("Default");
+    expect(stepOf(container, "bare").name).toContain("Codex Default");
     // Finished with no launch proved, it names no worker: the plan is not what ran. Its verdict is its line, in the failed colour, and how long it took.
     expect(stepOf(container, "audit")).toMatchObject({ dot: "failed", line: "Failed 3/4 · 1h" });
     expect(stepOf(container, "audit").name).toMatch(/took 1h · .*Failed 3\/4$/);

@@ -11,10 +11,11 @@ import { useMemo } from "react";
 import { missionEntry, type MissionEntry } from "../missionList";
 import {
   nodeRepo,
-  attentionReasonText, cardGate, checkerState, checkerWords, decisionAnswered, escalationWhy, failedVerdict, holdReason, missionCounts, missionOpen, nodeLook, nodePace, openAttention, pullRefs, workerAsleep, type MissionPulls,
+  attentionReasonText, cardGate, type CellTone, checkerState, checkerWords, decisionAnswered, dependencyNodes, escalationWhy, failedVerdict, holdReason, missionCounts, missionOpen, nodeLook, nodePace, nodeTone, openAttention, pullRefs, workerAsleep, type MissionPulls,
   type NodeLook, type NodePace, type WorkerEscalation,
 } from "../missions";
 import { branchLine, type BranchLine, type LineNode } from "../missionLine";
+import { flowOrder } from "./missionFlow";
 import { nodeRepoName, repoDestination, sameRepoNodes } from "../missionRepos";
 import type { Notices } from "../notices";
 import type { AgentKey, PhoneMission, PhoneMissionNode, PhonePr } from "./protocol";
@@ -116,6 +117,19 @@ export function agentLinks(key: AgentKey, missions: readonly PhoneMission[] | nu
     linked.push({ mission, node, turn: missionEntry(mission, workerOf, notices ?? NO_NOTICES).turn.length > 0 });
   }
   return { missions: linked, prs: (prs ?? []).filter((pr) => pr.agents.some((agent) => sameAgent(agent, key))) };
+}
+
+/** The steps as the phone stands them, each with the ones it waits on. */
+export function flowSteps(nodes: readonly PhoneMissionNode[]) {
+  return flowOrder(nodes.map((node) => ({ key: node.key, node, after: dependencyNodes(node), done: node.status === "done" || node.status === "dropped" })));
+}
+
+/** A mission's bar, on its row of the list and at its page's head: a cell per step in the steps' own order, the operator's turn in its colour as the step's dot. */
+export function phoneCells(mission: PhoneMission, t: TFunction<"translation">): CellTone[] {
+  return flowSteps(mission.nodes).flatMap(({ node }): CellTone[] => {
+    const tone = stepState(mission, node, t).tone === "turn" ? "hold" : nodeTone(mission, node);
+    return tone === "dropped" ? [] : [tone];
+  });
 }
 
 /** Where a step stands as the phone says it, read once for its row and the lines beside it (`MissionSteps.tsx`). */

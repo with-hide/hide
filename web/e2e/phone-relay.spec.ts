@@ -72,6 +72,19 @@ test.describe("a mission's page", () => {
     const scroller = page.locator('[data-phone-page="top"] > [data-phone-scroller]');
     const small = page.locator("[data-phone-head-small]");
     await expect(small).toHaveAttribute("data-phone-head-small", "false");
+    const asked = missions({ decision: "Sign the build?", question: { key: 2, why: null, options: ["Sign it", "Wait"], recommend: 1, node: "b", asked_at_unix_ms: 1 } });
+    // The first step half under the bar is read too: a card that comes over it and goes moves none.
+    const second = page.locator('[data-phone-step="b"]');
+    await scroller.evaluate((element) => { element.scrollTop += element.querySelector("[data-phone-mission-steps]")!.getBoundingClientRect().top - element.querySelector("header")!.getBoundingClientRect().bottom + 10; });
+    const near = (await second.boundingBox())!.y;
+    /** How far it stands from there, once the frame that draws the change is over. */
+    const moved = () => expect.poll(async () => Math.abs((await second.boundingBox())!.y - near));
+    await relay.tell(asked);
+    await expect(page.locator("[data-phone-question]")).toHaveCount(1);
+    await moved().toBeLessThan(1);
+    await relay.tell(missions({}));
+    await expect(page.locator("[data-phone-question]")).toHaveCount(0);
+    await moved().toBeLessThan(1);
     const last = page.locator('[data-phone-step="h"]');
     await last.scrollIntoViewIfNeeded();
     // The title went up with the page; the bar that stayed says it.
@@ -82,11 +95,11 @@ test.describe("a mission's page", () => {
 
     const at = async () => (await last.boundingBox())!.y;
     const read = await at();
-    await relay.tell(missions({ decision: "Sign the build?", question: { key: 2, why: null, options: ["Sign it", "Wait"], recommend: 1, node: "b", asked_at_unix_ms: 1 } }));
+    await relay.tell(asked);
     const asks = page.locator("[data-phone-head-asks]");
     await expect(asks).toBeVisible();
     await expect(page.locator("[data-phone-question]")).not.toBeInViewport();
-    expect(Math.abs(await at() - read)).toBeLessThan(1);
+    await expect.poll(async () => Math.abs(await at() - read)).toBeLessThan(1);
     await asks.tap();
     await expect(page.locator("[data-phone-question]")).toBeInViewport();
     await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);

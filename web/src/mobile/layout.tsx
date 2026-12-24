@@ -83,20 +83,20 @@ export function SectionHead({ title, count, warning = false, end = false, fold, 
   );
 }
 
-type PageHeadProps = {
+type HeadBase = {
   back: { label: string; onClick: () => void; tag: string };
   title: ReactNode;
   line?: ReactNode;
   action?: ReactNode;
   children?: ReactNode;
-} & ({ large?: false; lead?: ReactNode; titleEnd?: ReactNode } | {
-  /** The title large, in the page's own scroller, under a low bar that stays. */
-  large: true;
+} & DataProps;
+type SmallHead = HeadBase & { lead?: ReactNode; titleEnd?: ReactNode };
+type LargeHead = HeadBase & {
   /** What the page asks at its top, which the bar's title says and goes up to while it is out of sight. */
   asks?: string | null;
   /** What stays under the bar, the line of a computer out of reach. */
   under?: ReactNode;
-}) & DataProps;
+};
 
 /**
  * A page's head, two lines beside the back button: the marks that lead the title (`lead`, an agent's status mark and logo) and the
@@ -105,11 +105,11 @@ type PageHeadProps = {
  * a third line only where a page has one. `LinkDot` stands beside the title. `back.tag` marks the back press for tests and names the
  * list it returns to. `large` is a page that is one scroller, head and all (`LargePageHead`).
  */
-export function PageHead(props: PageHeadProps) {
-  if (props.large) return <LargePageHead {...props} />;
-  const { back, lead, title, titleEnd, line, action, children, large = false, ...data } = props;
+export function PageHead({ large, ...props }: (SmallHead & { large?: false }) | (LargeHead & { large: true })) {
+  if (large) return <LargePageHead {...(props as LargeHead)} />;
+  const { back, lead, title, titleEnd, line, action, children, ...data } = props as SmallHead;
   return (
-    <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" data-large={large} {...data}>
+    <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" {...data}>
       <div className="flex min-w-0 items-center gap-xs pt-xs">
         <BackButton back={back} />
         <div className="flex min-w-0 flex-1 flex-col">
@@ -133,7 +133,7 @@ export function PageHead(props: PageHeadProps) {
   );
 }
 
-function BackButton({ back }: { back: PageHeadProps["back"] }) {
+function BackButton({ back }: { back: HeadBase["back"] }) {
   return (
     <Button variant="ghost" size="icon" aria-label={back.label} className="-ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
       <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
@@ -146,7 +146,7 @@ function BackButton({ back }: { back: PageHeadProps["back"] }) {
  * `line` and `children`, which go up with the page. Once the title is out of sight the bar says it small, and with something the page
  * `asks` a turn mark before it and a press on it goes back up there.
  */
-function LargePageHead({ back, title, line, action, asks, under, children, large, ...data }: Extract<PageHeadProps, { large: true }>) {
+function LargePageHead({ back, title, line, action, asks, under, children, ...data }: LargeHead) {
   const { ref, scrolled } = useScrolled();
   const heading = useRef<HTMLHeadingElement>(null);
   const [past, setPast] = useState(false);
@@ -159,7 +159,7 @@ function LargePageHead({ back, title, line, action, asks, under, children, large
   const small = <span className="min-w-0 truncate text-body font-semibold text-foreground">{title}</span>;
   return (
     <>
-      <header ref={ref} className="phone-bar phone-safe-top sticky top-0 z-10 shrink-0" data-large={large} data-scrolled={scrolled} {...data}>
+      <header ref={ref} className="phone-bar phone-safe-top sticky top-0 z-10 shrink-0" data-scrolled={scrolled} {...data}>
         <div className="flex min-w-0 items-center gap-xs px-lg py-xxs">
           <BackButton back={back} />
           <div className={cn("flex min-w-0 flex-1 justify-center transition-opacity duration-[calc(var(--motion-press-fade)*1s)] motion-reduce:transition-none", past ? "opacity-100" : "invisible opacity-0")} aria-hidden={!past || undefined} data-phone-head-small={past}>

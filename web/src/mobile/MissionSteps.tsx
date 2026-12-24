@@ -23,21 +23,16 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { linePrLabel, lineToWords, resultLine, resultLineWords, waitCard, waitCardWords, waitFootWords } from "../missionLine";
 import { repoDestination } from "../missionRepos";
-import { checkerState, checkerWords, dependencyNodes, gateWaitedLong, nodeRepo } from "../missions";
+import { checkerState, checkerWords, gateWaitedLong, nodeRepo } from "../missions";
 import { markStillFailed, useStillDrawable, useStillPicture } from "../pageStills";
 import { PR_LOOK } from "../prMark";
 import type { PrState } from "../snapshot";
 import { openDetail } from "./connection";
 import { Unfold } from "./layout";
-import { flowOrder, missionFlow, type FlowLine, type FlowRow } from "./missionFlow";
-import { stepState, usePhoneBranchLine, type StepState, type StepTone } from "./missionModel";
+import { missionFlow, type FlowLine, type FlowRow } from "./missionFlow";
+import { flowSteps, stepState, usePhoneBranchLine, type StepState, type StepTone } from "./missionModel";
 import type { AgentKey, PhoneMission, PhoneMissionNode, PhonePicture } from "./protocol";
 import { agentOf, usePhone } from "./store";
-
-/** The steps as the page stands them, each with the ones it waits on. */
-export function flowSteps(nodes: readonly PhoneMissionNode[]) {
-  return flowOrder(nodes.map((node) => ({ key: node.key, node, after: dependencyNodes(node), done: node.status === "done" || node.status === "dropped" })));
-}
 
 /** Two lines beside each other stand this far apart, a dot and a little room. */
 const LANE = "(var(--size-icon-lg) + var(--spacing-xxs))";
@@ -55,11 +50,11 @@ export function MissionSteps({ mission }: { mission: PhoneMission }) {
   if (omitted > 0) return <p className="px-xl text-body text-muted-foreground" data-phone-mission-steps-omitted={omitted}>{t("mobile.mission.stepsOmitted", { count: omitted })}</p>;
   if (steps.length === 0) return <p className="px-xl text-body text-muted-foreground" data-phone-mission-empty="true">{t(mission.status === "done" ? "mission.report.done" : mission.status === "cancelled" ? "mission.cancelled" : "mission.planning")}</p>;
   const states = steps.map(({ node }) => stepState(mission, node, t));
-  const titles = new Map(steps.map(({ key, node }) => [key, node.title]));
+  const before = new Map(steps.map((step) => [step.key, step]));
   return (
     <ul aria-label={t("mobile.mission.steps")} data-phone-mission-steps="true">
       {steps.map(({ key, node, after }, index) => (
-        <Step key={key} mission={mission} node={node} state={states[index]!} after={after.flatMap((before) => titles.get(before) ?? [])} row={flow.rows[index]!} lanes={flow.lanes} toneAt={(at) => states[at]!.tone} />
+        <Step key={key} mission={mission} node={node} state={states[index]!} after={after.flatMap((one) => before.get(one) ?? [])} row={flow.rows[index]!} lanes={flow.lanes} toneAt={(at) => states[at]!.tone} />
       ))}
     </ul>
   );
@@ -116,7 +111,7 @@ function StepDot({ state: { tone, look, pace }, lane }: { state: StepState; lane
  * phone's list holds it (B36); a step with a reviewer or verifier the phone can open too unfolds into its sessions instead, folded until
  * it is pressed. Its name says the rest: what it waits on, its issues, its model, its steps, its gate, where its work goes and its checkers.
  */
-function Step({ mission, node, state, after, row, lanes, toneAt }: { mission: PhoneMission; node: PhoneMissionNode; state: StepState; after: string[]; row: FlowRow; lanes: number; toneAt: (index: number) => StepTone }) {
+function Step({ mission, node, state, after, row, lanes, toneAt }: { mission: PhoneMission; node: PhoneMissionNode; state: StepState; after: { node: PhoneMissionNode; done: boolean }[]; row: FlowRow; lanes: number; toneAt: (index: number) => StepTone }) {
   const { t } = useInterfaceTranslation();
   const { look, pace, turn: owed, mergeDue, stopped, asleep, why: reason, gate, word: lookWord, working, checking, tone } = state;
   const agent = usePhone((s) => (node.agent ? agentOf(s.groups, node.agent, s.folded) : null));
@@ -161,7 +156,7 @@ function Step({ mission, node, state, after, row, lanes, toneAt }: { mission: Ph
   const pictures = (node.pictures ?? []).filter((picture) => drawable(picture.still));
   const bar = node.step_bar ?? null;
   const name = [
-    node.title, lookWord, after.length ? t(look === "done" ? "mobile.mission.after" : "mobile.mission.waitsOn", { steps: after.join(", ") }) : null, text,
+    node.title, lookWord, after.length ? t(look === "waiting" && after.some((one) => !one.done) ? "mobile.mission.waitsOn" : "mobile.mission.after", { steps: after.map((one) => one.node.title).join(", ") }) : null, text,
     node.issues?.length ? `${t("mission.issues")} ${node.issues.map(issueName).join(" ")}` : null, runWords(node, t), stopped ? null : nodeTimeWords(node, times, t)?.text,
     bar ? (bar.source === "worker" ? t("plan.chip", { progress: `${bar.tones.filter((one) => one === "done").length}/${bar.tones.length}` }) : t("mission.steps.planned", { count: bar.tones.length })) : null,
     bar?.now && node.status === "working" ? `${t(pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} ${bar.now}` : null,
@@ -213,12 +208,12 @@ function Step({ mission, node, state, after, row, lanes, toneAt }: { mission: Ph
   );
 }
 
-/** Who works the step, as the Mac decided it by the desktop's rule (`PhoneNode::run`), in the words its name says. A Mac before the run sends the worker's agent alone. */
+/** Who works the step and on what model, as the Mac decided it by the desktop's rule (`PhoneNode::run`): only its name says it, since a row draws no agent. A Mac before the run sends the worker's agent alone. */
 function runWords(node: PhoneMissionNode, t: TFunction<"translation">): string | null {
   const run = node.run;
   if (run === undefined) return node.worker_agent ? agentProductName(node.worker_agent) : null;
   if (run === null) return null;
-  return run.from === "launch" ? (run.model ?? t("desk.bar.default")) : [run.model, t("mission.plannedMark")].filter(Boolean).join(" ");
+  return [run.agent ? agentProductName(run.agent) : null, ...(run.from === "launch" ? [run.model ?? t("desk.bar.default")] : [run.model, t("mission.plannedMark")])].filter(Boolean).join(" ");
 }
 
 /** The step's sessions, its worker then each reviewer and verifier, on the desktop panel's line: a press opens the conversation while the phone's list holds it, and one it does not hold is not pressed. */

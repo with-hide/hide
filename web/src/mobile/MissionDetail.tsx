@@ -18,14 +18,14 @@ import { cn } from "../lib/utils";
 import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer, type AnswerView } from "../missionAnswer";
 import { STATE_PILL } from "../missionList";
 import { headDestinations } from "../missionRepos";
-import { type CellTone, DECISION_VIEWS_SHOWN, decisionAnswered, gatesAhead, missionOpen, nodeTone, heldReasonText, heldRowChoices, type HeldRowChoice, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, skipWords } from "../missions";
+import { DECISION_VIEWS_SHOWN, decisionAnswered, gatesAhead, missionOpen, heldReasonText, heldRowChoices, type HeldRowChoice, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, skipWords } from "../missions";
 import { AskChoices } from "./AskChoices";
 import { answerMission, askMissionMaterial, goBack, openDetail, reopenMissionView, settleMissionAnswer, settleMissionNet } from "./connection";
 import { scrollerOf } from "./keptTop";
-import { flowSteps, MissionSteps } from "./MissionSteps";
+import { MissionSteps } from "./MissionSteps";
 import { Composer, PageHead, SectionHead, Unfold } from "./layout";
 import { ConnectionLine } from "./OfflineText";
-import { phoneSteps, progress, stepState } from "./missionModel";
+import { phoneCells, phoneSteps, progress } from "./missionModel";
 import { useThreadBot } from "./parts";
 import type { MissionHeldNode, MissionSafetyNet, MissionSkip } from "../snapshot";
 import { noticeText, rowOpens, type PhoneDecisionView, type PhoneMission } from "./protocol";
@@ -52,8 +52,7 @@ function Page({ mission, dim }: { mission: PhoneMission; dim: boolean }) {
   const net = open ? (mission.safety_net ?? null) : null;
   // What the page asks, for the bar over the steps: an answer on its way asks nothing more.
   const asks = asking && !decisionAnswered(mission) ? t("mobile.mission.decision") : net ? safetyNetLine(net, t) : null;
-  // In the steps' own order, so the bar reads as they do, and the operator's turn in its colour as its dot.
-  const cells = flowSteps(mission.nodes).flatMap(({ node }): CellTone[] => { const tone = stepState(mission, node, t).tone === "turn" ? "hold" : nodeTone(mission, node); return tone === "dropped" ? [] : [tone]; });
+  const cells = phoneCells(mission, t);
   const cards = useRef<HTMLDivElement>(null);
   useStillUnder(cards);
   return (
@@ -132,25 +131,43 @@ function Closed({ mission, at }: { mission: PhoneMission; at: number }) {
 
 /**
  * Keeps what is read under `box` where it is when the box, out of sight above, grows or shrinks: a question that comes while a person
- * reads the steps is told by the page's bar and moves no step. A box still in sight moves what is under it, as anything opening does.
+ * reads the steps is told by the page's bar and moves no step. Out of sight is under that bar, the page's header. A box still in sight
+ * moves what is under it, as anything opening does.
  */
 function useStillUnder(box: RefObject<HTMLElement | null>) {
-  const height = useRef<number | null>(null);
+  /** The box as it last stood: its height, where on the screen it ended, and how far the page was scrolled then. */
+  const last = useRef<{ height: number; foot: number; top: number } | null>(null);
   useLayoutEffect(() => {
     const element = box.current;
     const scroller = element && scrollerOf(element);
-    if (!element || !scroller) return;
+    const bar = element?.closest("main")?.querySelector("header");
+    if (!element || !scroller || !bar) return;
     const settle = () => {
-      const next = element.offsetHeight;
-      const by = height.current === null ? 0 : next - height.current;
-      height.current = next;
-      if (by !== 0 && element.getBoundingClientRect().bottom - by <= scroller.getBoundingClientRect().top) scroller.scrollTop += by;
+      const before = last.current;
+      if (before && before.height !== element.offsetHeight && before.foot <= bar.getBoundingClientRect().bottom) {
+        // From where it ends now, not by what it grew: a page grown shorter may have been scrolled back to its new end already. A whole
+        // pixel, which a WebKit would cut it down to.
+        scroller.scrollTop = Math.round(scroller.scrollTop + element.getBoundingClientRect().bottom - before.foot);
+      }
+      last.current = { height: element.offsetHeight, foot: element.getBoundingClientRect().bottom, top: scroller.scrollTop };
+    };
+    const scrolled = () => {
+      const before = last.current;
+      const top = scroller.scrollTop;
+      // A scroll is told of a frame later, when the box may have changed since: it ended as much higher as the page went, before that.
+      // A page the box left too short is put back to its new end by the browser, which is no scroll of the person's.
+      const cut = before && element.offsetHeight < before.height && top < before.top && top >= scroller.scrollHeight - scroller.clientHeight - 1;
+      if (before && !cut) last.current = { ...before, foot: before.foot - (top - before.top), top };
+      settle();
     };
     settle();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(settle);
-    observer.observe(element);
-    return () => observer.disconnect();
+    window.addEventListener("scroll", scrolled, { capture: true, passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(settle);
+    observer?.observe(element);
+    return () => {
+      window.removeEventListener("scroll", scrolled, { capture: true });
+      observer?.disconnect();
+    };
   }, [box]);
 }
 
@@ -295,10 +312,15 @@ function DecisionCard({ mission, reachable }: { mission: PhoneMission; reachable
   if (view.sent && (view.sent.line === "delivered" || view.sent.line === null)) {
     return (
       <section aria-label={mission.decision ?? undefined} className={CARD} data-phone-decision={view.sent.state ?? "answered"} data-phone-decision-tone="sent">
-        <p className="flex min-w-0 items-center gap-sm text-caption text-muted-foreground" data-phone-answer-sent={view.sent.state ?? "answered"}>
-          <CheckIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-mission-done" />
-          <span className="min-w-0 truncate">{view.sent.text}</span>
-          {view.sent.word ? <span className="min-w-0 max-w-2/3 shrink-0 truncate">· {t(view.sent.word)}</span> : null}
+        {/* One line; an answer that has not left yet is whole, on a second line where one is too narrow, since what holds it is what the operator acts on. */}
+        <p className="flex min-w-0 items-start gap-sm text-caption text-muted-foreground" data-phone-answer-sent={view.sent.state ?? "answered"}>
+          <span className="flex h-lh shrink-0 items-center"><CheckIcon aria-hidden="true" className="size-(--size-icon) text-mission-done" /></span>
+          {view.sent.state === "waiting" ? <span className="min-w-0 break-keep">{view.sent.text} · {t(view.sent.word)}</span> : (
+            <>
+              <span className="min-w-0 truncate">{view.sent.text}</span>
+              {view.sent.word ? <span className="shrink-0">· {t(view.sent.word)}</span> : null}
+            </>
+          )}
         </p>
         {refusals}
       </section>
