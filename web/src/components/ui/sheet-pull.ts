@@ -23,6 +23,12 @@ const scrolledDown = (target: Element, surface: Element): boolean => {
   return false;
 };
 
+/** How far down from its place the sheet stands now, in px, whatever moves it. */
+export function standsAt(surface: Element): number {
+  const { transform } = getComputedStyle(surface);
+  return transform && transform !== "none" ? new DOMMatrixReadOnly(transform).m42 : 0;
+}
+
 /** Follows a finger on `surface` until the returned stop; `close` is what letting go past the mark does. */
 export function followPull(surface: HTMLElement, dim: HTMLElement | null, close: () => void): () => void {
   let pull: Pull | null = null;
@@ -51,7 +57,7 @@ export function followPull(surface: HTMLElement, dim: HTMLElement | null, close:
         return;
       }
       // Caught while it still moves, it goes on from where it is.
-      const from = new DOMMatrixReadOnly(getComputedStyle(surface).transform).m42;
+      const from = standsAt(surface);
       pull.held = { from, height: surface.offsetHeight, at: from };
     }
     // Past a tap's own slip the press under the finger is no press any more.

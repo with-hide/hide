@@ -195,7 +195,7 @@ export function LookCards({ rows, onPress }: { rows: readonly LookRow[]; onPress
         return (
           <li key={row.id}>
             <RowButton
-              className="min-h-(--size-touch-target) gap-md rounded-lg border border-border bg-card px-md py-sm active:bg-accent"
+              className="min-h-(--size-touch-target) gap-md rounded-lg border border-border bg-card px-md py-sm"
               aria-label={lookLabel(t, row, word)}
               data-phone-turn-look={row.id}
               data-phone-look-unseen={row.unseen ? "true" : "false"}
@@ -265,7 +265,7 @@ export function LookItem({ row, onPress }: { row: LookRow; onPress: () => void }
       aria-label={lookLabel(t, row, word)}
       data-phone-look={row.id}
       data-phone-look-unseen={row.unseen ? "true" : "false"}
-      className="min-h-(--size-touch-target) gap-md rounded-none px-none py-md hover:bg-transparent active:bg-accent"
+      className="min-h-(--size-touch-target) gap-md rounded-none px-none py-md hover:bg-transparent"
       onClick={onPress}
     >
       <Tile row={row} />

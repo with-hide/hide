@@ -40,7 +40,7 @@ export function MissionsScreen() {
   const dim = usePhone(outOfReach);
   const screen = useKeptTop(`missions:${usePhone((s) => s.room) ?? ""}`, { whole: entries !== null });
   return (
-    <main ref={screen} className="flex min-h-full flex-col" data-phone-missions="true">
+    <main ref={screen} className="flex min-h-full flex-col" data-phone-list="missions" data-phone-missions="true">
       <ScreenHead
         title={t("mobile.missions.title")}
         line={entries && entries.length > 0 ? <span data-phone-missions-open={openCount(entries)}>{t("mobile.missions.running", { count: openCount(entries) })}</span> : null}
@@ -139,7 +139,7 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
       aria-label={t("missionScreen.open", { title: mission.title })}
       data-phone-mission={mission.id}
       data-phone-mission-state={group}
-      className={cn("rounded-none px-none py-none hover:bg-transparent active:bg-accent", mission.stale && "opacity-(--opacity-dimmed)")}
+      className={cn("rounded-none px-none py-none hover:bg-transparent", mission.stale && "opacity-(--opacity-dimmed)")}
       onClick={onOpen ?? (() => openMission(mission.id))}
     >
       {/* On the desktop's row part, as its mission row (`SidebarMissionRow`): the mark and the mission's mark in the logo's place, the
@@ -187,7 +187,7 @@ function ClosedRow({ mission }: { mission: PhoneMission }) {
       aria-label={t("missionScreen.open", { title: mission.title })}
       data-phone-mission={mission.id}
       data-phone-mission-state="closed"
-      className="rounded-none px-none py-none hover:bg-transparent active:bg-accent"
+      className="rounded-none px-none py-none hover:bg-transparent"
       onClick={() => openMission(mission.id)}
     >
       <SessionRowBody

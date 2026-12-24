@@ -220,6 +220,66 @@ test("a sheet comes up from the bottom, scrolls its list, goes down under a pull
   await expect(reply).toBeFocused();
 });
 
+// A sheet turned halfway (mission-184, the review's F1 to F3): it once jumped to its place first, and one opened again as it went was
+// closed by the very press that opened it, or stood where a finger had left it. The motion is slowed so each turn falls inside it.
+test("a sheet closed as it rises or opened again as it goes turns where it stands, and stays as the last press left it", async ({ page, relay }) => {
+  await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
+  await page.locator('[data-phone-tab="prs"]').tap();
+  await page.locator("[data-phone-pr]").first().tap();
+  await page.evaluate(() => document.documentElement.style.setProperty("--motion-sheet", "3"));
+  const opener = page.locator("[data-phone-pr-delegate]").first();
+  const sheet = page.locator('[data-slot="sheet-content"]');
+  await opener.tap();
+  await expect(sheet).toHaveAttribute("data-state", "open");
+  /** Turns the sheet once it is on its way, and says how far it stood from its last frame on the frame after. */
+  const turn = (press: string, past: number) => page.evaluate(async ([selector, share]) => {
+    const element = document.querySelector<HTMLElement>('[data-slot="sheet-content"]')!;
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    const down = () => new DOMMatrixReadOnly(getComputedStyle(element).transform).m42 / element.offsetHeight;
+    while (element.dataset.state === "open" ? down() > (share as number) : down() < (share as number)) await frame();
+    const before = down();
+    document.querySelector<HTMLElement>(selector as string)!.click();
+    await frame();
+    await frame();
+    return Math.abs(down() - before);
+  }, [press, past] as const);
+  expect(await turn('[data-slot="sheet-close"]', 0.5)).toBeLessThan(0.15);
+  await expect(sheet).toHaveAttribute("data-state", "closed");
+  expect(await turn("[data-phone-pr-delegate]", 0.6)).toBeLessThan(0.15);
+  await expect(sheet).toHaveAttribute("data-state", "open");
+
+  // Pulled closed, then opened by a finger's own press on what stands under it as it goes.
+  await page.evaluate(() => document.documentElement.style.setProperty("--motion-sheet", "1"));
+  const down = () => sheet.evaluate((element) => Math.round(new DOMMatrixReadOnly(getComputedStyle(element).transform).m42));
+  await expect.poll(down).toBe(0);
+  const grip = (await sheet.locator('[data-slot="sheet-grip"]').boundingBox())!;
+  await page.mouse.move(200, grip.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(200, grip.y + 400, { steps: 5 });
+  await page.mouse.up();
+  await expect(sheet).toHaveAttribute("data-state", "closed");
+  await opener.tap();
+  await expect(sheet).toHaveAttribute("data-state", "open");
+  await expect.poll(down).toBe(0);
+  await expect(sheet).toHaveAttribute("data-state", "open");
+  await expect(sheet).not.toHaveAttribute("data-pulled");
+
+  // The device sheet's opener is the sheet's own trigger and the start sheet's is not; each opens again under a finger as its sheet goes.
+  await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
+  await page.evaluate(() => document.documentElement.style.setProperty("--motion-sheet", "1"));
+  for (const own of ["[data-phone-host-picker]", "[data-phone-start]"]) {
+    await page.locator(own).tap();
+    await expect.poll(down).toBe(0);
+    await sheet.locator('[data-slot="sheet-close"]').press("Enter");
+    await expect(sheet).toHaveAttribute("data-state", "closed");
+    await page.locator(own).tap();
+    await expect.poll(down).toBe(0);
+    await expect(sheet).toHaveAttribute("data-state", "open");
+    await sheet.locator('[data-slot="sheet-close"]').press("Enter");
+    await expect(sheet).toHaveCount(0);
+  }
+});
+
 // A class in the page proves neither (mission-184): the look is the `press` variant's, a coarse pointer's alone, and what the app selects
 // is the cascade's to say.
 test("a finger lights a row and dims a button while it is down, and the app selects no name but selects what was said", async ({ page, relay }) => {
