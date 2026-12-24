@@ -3029,10 +3029,8 @@ export type MissionAnswerHold = ("working" | "typing" | "approval" | "other" | "
 export type MissionAnswerFailure =
   "conductor_gone" | "device_disconnected" | "answers_pending" | "send_failed" | "session_unreadable";
 /**
- * The kind of one ask, which says what the operator does about it.
+ * How far the mission is on its way to going on.
  */
-export type MissionAskKind =
-  "decision" | "takeover" | "safety_net" | "letters" | "attention" | "worker_blocked" | "human_turn" | "merge";
 export type MissionHaltStage =
   | {
       at: "stopped";
@@ -3040,6 +3038,10 @@ export type MissionHaltStage =
   | {
       at: "telling";
       words: string;
+      /**
+       * Where their delivery stands; absent for a Hide Bot thread, whose
+       * next turn takes them.
+       */
       state?: MissionAnswerState;
       hold?: MissionAnswerHold;
     }
@@ -3047,8 +3049,19 @@ export type MissionHaltStage =
       at: "planning";
       waits_on: MissionHaltPlan;
     };
+/**
+ * What a mission going on with words waits on.
+ */
 export type MissionHaltPlan = "conductor" | "question" | "error" | "limit" | "interrupted" | "gone" | "end";
-export type MissionHaltMovingWhy = "device_disconnected" | "unsupported" | "unconfirmed" | "background" | "working";
+/**
+ * Why an agent of a stopped mission is not at rest.
+ */
+export type MissionHaltMovingWhy = ("device_disconnected" | "unsupported" | "unconfirmed") | "background" | "working";
+/**
+ * The kind of one ask, which says what the operator does about it.
+ */
+export type MissionAskKind =
+  "decision" | "takeover" | "safety_net" | "letters" | "attention" | "worker_blocked" | "human_turn" | "merge";
 export type MissionEventKind =
   | ("pr_opened" | "pr_merged" | "reported" | "cancelled")
   | "planned"
@@ -4177,6 +4190,11 @@ export interface SnapshotTypes {
   MissionGateState?: MissionGateState;
   MissionGateVia?: MissionGateVia;
   MissionGateWhen?: MissionGateWhen;
+  MissionHalt?: MissionHalt;
+  MissionHaltMoving?: MissionHaltMoving;
+  MissionHaltMovingWhy?: MissionHaltMovingWhy;
+  MissionHaltPlan?: MissionHaltPlan;
+  MissionHaltStage?: MissionHaltStage;
   MissionHeldCellReason?: MissionHeldCellReason;
   MissionHeldLetters?: MissionHeldLetters;
   MissionHeldNode?: MissionHeldNode;
@@ -4670,11 +4688,6 @@ export interface SnapshotTypes {
   WslDistribution?: WslDistribution;
   WslListingProblem?: WslListingProblem;
   WslProblem?: WslProblem;
-  MissionHaltPlan?: MissionHaltPlan;
-  MissionHaltMovingWhy?: MissionHaltMovingWhy;
-  MissionHaltMoving?: MissionHaltMoving;
-  MissionHaltStage?: MissionHaltStage;
-  MissionHalt?: MissionHalt;
 }
 /**
  * One agent a definition file adds, as Settings › Agents lists it.
@@ -14378,6 +14391,12 @@ export interface Mission {
    */
   end_asked: boolean;
   /**
+   * The operator stopped the whole mission (`모두 멈추기`) and it has not
+   * gone on yet; absent for one that goes on. `status` stays `running`,
+   * which is what a phone from before the stop reads.
+   */
+  halt?: MissionHalt;
+  /**
    * The letters to the Conductor the doorbell holds for something only
    * the operator can lift (`delivery::held::letters_held`), while the mission
    * runs: its map's Conductor row and its 내 차례 say how many and what
@@ -14434,7 +14453,6 @@ export interface Mission {
    */
   github_stale: boolean;
   github_read_at_unix_ms: number | null;
-  halt?: MissionHalt;
 }
 /**
  * One repository of a mission (`Mission::repositories`) as every screen
@@ -15439,6 +15457,38 @@ export interface MissionAnswer {
   hold?: MissionAnswerHold;
 }
 /**
+ * A stopped mission as the screens and `hide mission show` draw it.
+ */
+export interface MissionHalt {
+  /**
+   * Names the stop: what `mission_go_on` answers.
+   */
+  key: number;
+  since_unix_ms: number;
+  stage: MissionHaltStage;
+  /**
+   * Why the words of the last press did not reach the Conductor.
+   */
+  failed?: MissionAnswerFailure;
+  /**
+   * The agents not at rest under the stop, each with why.
+   */
+  moving: MissionHaltMoving[];
+}
+/**
+ * One agent of a stopped mission that is not at rest.
+ */
+export interface MissionHaltMoving {
+  agent_id: string;
+  name: string;
+  pane_id: string;
+  /**
+   * The mission's Conductor, which the screens name so.
+   */
+  conductor: boolean;
+  why: MissionHaltMovingWhy;
+}
+/**
  * The letters and notices waiting for one recipient that only the
  * operator can let through: how many letters, how many notices, what the
  * operator does (the first `HeldFor` among them) and when the oldest began
@@ -15582,20 +15632,6 @@ export interface MissionSkip {
   follow_up?: string;
   by: string;
   at_unix_ms: number;
-}
-export interface MissionHalt {
-  key: number;
-  since_unix_ms: number;
-  stage: MissionHaltStage;
-  failed?: MissionAnswerFailure;
-  moving: MissionHaltMoving[];
-}
-export interface MissionHaltMoving {
-  agent_id: string;
-  name: string;
-  pane_id: string;
-  conductor: boolean;
-  why: MissionHaltMovingWhy;
 }
 /**
  * The brief the operator asked to read, for one node at a time. `text` is
