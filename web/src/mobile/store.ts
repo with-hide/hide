@@ -658,7 +658,7 @@ export function patch(next: Partial<PhoneState>): void {
 export function resetForHost(listScope: "all" | "one"): void {
   const { interfaceLanguage, colorTheme, relayError } = usePhone.getState();
   // A page that could not load part of itself still says so: that is the page's, not the computer's. Another computer opens on the
-  // 에이전트 tab, where its device line was picked.
+  // 에이전트 tab, where the computer was picked.
   usePhone.setState({ ...initial, screen: "app", listScope, interfaceLanguage, colorTheme, relayError: relayError === "loadError" ? relayError : null }, true);
 }
 

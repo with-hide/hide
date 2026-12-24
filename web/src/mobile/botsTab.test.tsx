@@ -22,6 +22,7 @@ vi.mock("../voice/talkOffer", () => ({ get TALK_OFFERED() { return talkOffer.on;
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
   Element.prototype.scrollIntoView = () => undefined;
+  Element.prototype.scrollTo = () => undefined;
 });
 
 class FakeSocket {
@@ -1418,7 +1419,6 @@ it("opens a thread a reply names from its chip, and keeps one it holds no row of
 it.each(["agents", "missions", "prs"])("starts an agent from the %s list and lands on the agents' list", async (tab) => {
   const { q, serve, click, store, unmount } = await connect();
   try {
-    Element.prototype.scrollTo = () => undefined;
     await click(`[data-phone-tab="${tab}"]`);
     await click("[data-phone-start]");
     expect(document.querySelector("[data-phone-start-sheet]")).not.toBeNull();
@@ -1433,9 +1433,11 @@ it.each(["agents", "missions", "prs"])("starts an agent from the %s list and lan
     await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [row] }], devices: [], interface_language: "en", color_theme: null });
     expect(q('[data-phone-group="working"] [data-phone-agent="local|new"]')).not.toBeNull();
     expect(store.usePhone.getState()).toMatchObject({ detail: null, startedAgent: null });
+    // One whose row had not come when the person went elsewhere brings them back to nothing.
+    await act(async () => store.patch({ startedAgent: { device_id: "local", pane_id: "late" } }));
+    await click('[data-phone-tab="missions"]');
+    expect(store.usePhone.getState().startedAgent).toBeNull();
   } finally {
-    // @ts-expect-error jsdom has no Element.scrollTo; the stub goes with the test.
-    delete Element.prototype.scrollTo;
     await unmount();
   }
 });

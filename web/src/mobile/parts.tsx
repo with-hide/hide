@@ -110,7 +110,7 @@ export function AgentTitle({ agent }: { agent: PhoneAgent }) {
  * A device on a row's place line (mission-131). The SSH device an agent or a mission runs on is the desktop row's own (`RowDevice`)
  * after the project. `computer`, the gathered view's mark of the paired computer whose work the row
  * is (`gather.ts`), is its short form, the letters the desktop's device rail draws for it (`tileMonogram`), at the head of the line
- * before the project, and only while the list mixes computers (`computerChip`); the `모든 기기 ▾` list pairs each computer's letters
+ * before the project, and only while the list mixes computers (`computerChip`); the device sheet pairs each computer's letters
  * with its name.
  */
 export function DeviceTag({ label, computer = false }: { label: string; computer?: boolean }) {

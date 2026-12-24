@@ -49,7 +49,7 @@ The header, progress cells, decision card and written answer retain their existi
 
 ## Pull requests
 
-PR lists the open pull requests of every project this Mac holds (PRD mobile-companion-ui B37-B45), under the title and `열린 PR N`, with the project's name when there is more than one.
+PR lists the open pull requests of every project this Mac holds (PRD mobile-companion-ui B37-B45) under the title; a row names its project when there is more than one.
 They stand in four groups, 머지할 수 있음, CI 도는 중, 실패 and 리뷰 기다림, each with its count and an empty group not drawn, 머지할 수 있음 leading in the warning colour as 내 차례 leads the agent list and the rest muted, and rows set apart by spacing with no dividers or arrows (Doop 17): the core's reason for a row decides its group (ready to merge; CI, an agent's work or the merge queue; a failed check, a change request, a conflict or a branch behind its base; the rest waiting on a person, a draft included).
 A row has the PR mark in its state's colour, `#number` and the title on two lines at most, and under them the core's reason line (`ReasonLine`, shared with the desktop's Overview PR tab and PR card) with the approvals; a project on another device carries that device's chip.
 What the tab does not list is what the desktop's list does not count: a pull request GitHub has merged or closed, a team's review ask and a pull request nothing has moved on for a week.

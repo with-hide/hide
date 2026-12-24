@@ -133,7 +133,7 @@ export function Chosen({ t }: { t: TFunction }) {
 /** A device row's words: its name, cut when long, with `mark` after it, and at the right its counts or its state, on a line under the name where they do not fit beside it. */
 function DeviceLine({ name, mark, state }: { name: string; mark?: ReactNode; state?: ReactNode }) {
   return <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-sm">
-    <span className="flex min-w-0 grow basis-2/5 items-center gap-xs text-title">
+    <span className="flex max-w-full min-w-0 grow items-center gap-xs text-title">
       <span className="min-w-0 truncate" data-phone-computer-name="">{name}</span>{mark}
     </span>
     {state ? <span className="min-w-0 break-keep text-body text-muted-foreground">{state}</span> : null}

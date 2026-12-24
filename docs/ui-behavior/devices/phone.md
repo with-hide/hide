@@ -50,7 +50,7 @@ A press that needs the device while only the dot shows says it was not sent and 
 A device that answers that its phones are off is said to be off at once.
 Another computer's rows on 모든 기기 follow the same steps: they stand, then dim with its name and `연결 중…` under the list, then leave with 연결 안 됨.
 
-The app opens on the last list the phone kept of the device, drawn at once at the first step: its agents, missions, pull requests, automations, bots, counts and usage, and how many other phones are connected, in the language and colour theme it last sent.
+The app opens on the last list the phone kept of the device, drawn at once at the first step: its agents, missions, pull requests, automations, bots, counts and usage, in the language and colour theme it last sent.
 Its own frames then change the values in place, and nothing but a list that itself changed moves a row; only a device with nothing kept shows `연결 중…` over an empty list.
 A row of it opens on the look it will have, its conversation being read or, for a connected device's agent, its terminal, and the answer fills that in under a reply already being written, whose field stays the one it was begun in, with its keyboard and caret.
 Until the device answers, that field takes several lines, as every Hide from 1.2.12 on does; only an older one's answer makes it one line.

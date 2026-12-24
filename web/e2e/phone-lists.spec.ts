@@ -118,3 +118,21 @@ test("no row draws an empty third line, and a hint that comes late moves none", 
   await expect(page.locator("[data-phone-add-hint]")).toBeAttached();
   expect(await tops()).toEqual(before);
 });
+
+test("the device sheet keeps a computer's name whole, its counts going under it where both do not fit", async ({ page, relay }) => {
+  relay.state.macName = "The studio's MacBook Pro";
+  await pairRelay(page, relay);
+  await page.locator("[data-phone-host-picker]").tap();
+  const row = page.locator("[data-phone-device-sheet] [data-phone-host]");
+  const counts = row.locator('[data-phone-counts="1:2"]');
+  await expect(counts).toBeVisible();
+  const name = row.locator("[data-phone-computer-name]");
+  const cut = () => name.evaluate((node) => node.scrollWidth - node.clientWidth);
+  const top = async (one: typeof name) => (await one.boundingBox())!.y;
+  expect(await cut()).toBe(0);
+  expect(await top(counts)).toBeGreaterThan(await top(name));
+  // On a wider phone they stand on one line.
+  await page.setViewportSize({ width: 720, height: 852 });
+  await expect.poll(async () => Math.abs((await top(counts)) - (await top(name)))).toBeLessThan(8);
+  expect(await cut()).toBe(0);
+});

@@ -26,7 +26,7 @@ The sheet stays open while it has a window to show, though the rings went, and c
 
 One sheet serves a phone with one computer and with several, with no title drawn (a screen reader hears `기기`): 모든 기기 first where there are several to gather, then each computer, then 기기 추가, and under a line `설정`, the way to [Settings](start-and-settings.md#settings), whose back returns to the list; the demo's sheet ends with it too.
 A check stands at the end of the row that is shown.
-A row is one line: the computer's name, and at its right `내 차례 2` in the hold colour and `작업 중 5`, each only while there is one, or its state when it is not connected; what does not fit beside the name goes under it.
+A row is one line: the computer's name, and at its right `내 차례 2` in the hold colour and `작업 중 5`, each only while there is one, or its state when it is not connected; what does not fit beside the whole name goes under it.
 Each computer leads with a laptop in a small tile, or, where there are several to gather, with the letters its rows wear in that list.
 A computer picked there swaps in place: head and tabs stay, the list kept of it, or `연결 중…`, until its own comes, the address names it for reload or Back, and another phone protocol loads the start page.
 Under the computer being viewed the sheet sets in the devices it reaches, each led by a server tile: its name with the desktop's `SSH` or `WSL` mark when the computer reaches it that way (none for a paired computer, and none from a computer that predates the mark) and its counts; a device that is not connected is dimmed and says 연결 안 됨; there is no device filter.

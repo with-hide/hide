@@ -127,10 +127,20 @@ export function ListScreen({ hosted = hostedPhone(), devicesOpen, gathered }: { 
 /** A list that moves nothing: the root `ListMotion` reads no row of. */
 const STILL: RefObject<HTMLElement | null> = { current: null };
 
+/** How long a started agent may take to come into the list and still be shown as it does. */
+const ARRIVES_MS = 15_000;
+
 /** The row of the agent started from this phone comes into the list in sight, lit once (mission-184). */
 function useArrival(screen: RefObject<HTMLElement | null>): void {
   const started = usePhone((s) => s.startedAgent);
   const groups = usePhone((s) => s.groups);
+  // A row that does not come, or comes once the person left this list, brings nobody back to it.
+  useEffect(() => {
+    if (!started) return;
+    const give = () => { if (usePhone.getState().startedAgent === started) patch({ startedAgent: null }); };
+    const timer = window.setTimeout(give, ARRIVES_MS);
+    return () => { window.clearTimeout(timer); give(); };
+  }, [started]);
   useEffect(() => {
     const list = screen.current;
     const scroller = list && scrollerOf(list);
