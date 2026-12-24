@@ -31,7 +31,6 @@ pub mod current;
 mod device;
 pub mod holders;
 mod hooks;
-pub mod https;
 pub mod layout;
 pub mod legacy;
 mod local;

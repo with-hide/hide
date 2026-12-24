@@ -27638,6 +27638,11 @@
         },
         {
           "type": "string",
+          "const": "relay_certificate_untrusted",
+          "description": "The relay answered with a certificate this machine does not trust."
+        },
+        {
+          "type": "string",
           "const": "relay_monthly_limit",
           "description": "The relay stopped relaying for the rest of the month (B34)."
         }

@@ -37,6 +37,7 @@
   --text-headline: calc(18px * var(--interface-scale, 1));
   --radius-reply-bar-agent: 3px;
   --text-mobile-message-name: calc(16px * var(--interface-scale, 1));
+  --ease-glide: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @theme inline {
@@ -525,6 +526,11 @@
   --motion-ask-unfold: 0.18;
   --motion-pane-veil: 0.14;
   --motion-pane-arrive: 1.5;
+  --motion-press-fade: 0.25;
+  --opacity-pressed: 0.55;
+  --blur-bar: 18px;
+  --opacity-bar: 0.82;
+  --motion-sheet: 0.44;
   --motion-subagent-orbit: 9;
   --size-overview-projects-min: 960px;
   --size-overview-usage-content: 1120px;

@@ -5,7 +5,7 @@
 // written in. Each screen composes these; none draws its own copy.
 
 import { ArrowUpIcon, ChevronLeftIcon, SquareIcon, TerminalIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { Elapsed, useRunningClock } from "../components/elapsed";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -13,6 +13,7 @@ import { Textarea } from "../components/ui/textarea";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { WorkingOwl } from "../WorkingOwl";
+import { scrollerOf } from "./keptTop";
 import { LinkDot } from "./OfflineText";
 
 /** The column a row's second line starts in: under the title, after the lead column. */
@@ -20,23 +21,41 @@ export const ROW_INSET = "pl-[calc(var(--size-agent-mark)+var(--spacing-sm))]";
 
 type DataProps = Record<`data-${string}`, string | number | boolean | undefined>;
 
+/** Whether the scroller this stands in is off its top: the list's own box, or the page's. */
+function useScrolled() {
+  const ref = useRef<HTMLElement>(null);
+  const [scrolled, setScrolled] = useState(false);
+  useLayoutEffect(() => {
+    const read = () => setScrolled((ref.current ? (scrollerOf(ref.current)?.scrollTop ?? 0) : 0) > 0);
+    read();
+    window.addEventListener("scroll", read, { capture: true, passive: true });
+    return () => window.removeEventListener("scroll", read, { capture: true });
+  }, []);
+  return { ref, scrolled };
+}
+
 /**
- * A list screen's head (Doop 01, 13, 15): the big title with its action at the right, and one line under them the head's width, so
- * what folds open there (the device line, mission-131) spans the screen. Beside the title stands `LinkDot`: `retrying` says it for more
- * than the open computer, and `ownDot` leaves it to a title that has the connection's dot in it (`HostPicker`).
+ * A list screen's head: the big title with its action at the right, which stays at the top while the list goes under it, and one line
+ * under them, the head's width, which goes with the list. Once the list is off its top the head is low, its title small, and what
+ * passes under it shows blurred over a line (`phone-bar`, mobile.css); it keeps its place in the list all along, so nothing under it
+ * moves. Beside the title stands `LinkDot`: `retrying` says it for more than the open computer, and `ownDot` leaves it to a title that
+ * has the connection's dot in it (`HostPicker`).
  */
 export function ScreenHead({ title, line, action, retrying, ownDot = false, ...data }: { title: ReactNode; line?: ReactNode; action?: ReactNode; retrying?: boolean; ownDot?: boolean } & DataProps) {
+  const { ref, scrolled } = useScrolled();
   return (
-    <header className="phone-safe-top min-w-0 px-xl pb-sm" {...data}>
-      <div className="flex min-w-0 items-start gap-md">
-        <div className="flex min-w-0 flex-1 items-center gap-sm pt-lg">
-          <h1 className={cn("min-w-0 break-keep text-headline font-semibold text-foreground", ownDot && "flex-1")}>{title}</h1>
-          {ownDot ? null : <LinkDot on={retrying} />}
+    <>
+      <header ref={ref} className="phone-bar phone-safe-top sticky -top-sm z-10 min-w-0 shrink-0 px-xl" data-scrolled={scrolled} {...data}>
+        <div className="flex min-h-(--size-touch-target) min-w-0 items-center gap-md pt-md pb-xs">
+          <div className="flex min-w-0 flex-1 items-center gap-sm">
+            <h1 className={cn("phone-bar-title min-w-0 break-keep text-headline font-semibold text-foreground", ownDot && "flex-1")}>{title}</h1>
+            {ownDot ? null : <LinkDot on={retrying} />}
+          </div>
+          {action ? <div className="flex shrink-0 items-center">{action}</div> : null}
         </div>
-        {action ? <div className="flex shrink-0 items-center pt-md">{action}</div> : null}
-      </div>
-      {line ? <div className="mt-xxs min-w-0 text-subhead text-muted-foreground">{line}</div> : null}
-    </header>
+      </header>
+      {line ? <div className="min-w-0 px-xl pb-sm text-subhead text-muted-foreground">{line}</div> : null}
+    </>
   );
 }
 
@@ -49,7 +68,7 @@ export function ScreenHead({ title, line, action, retrying, ownDot = false, ...d
 export function SectionHead({ title, count, warning = false, end = false, fold }: { title: ReactNode; /** None while how many there are is not known. */ count: number | null; warning?: boolean; end?: boolean; fold?: { open: boolean; onToggle: () => void; tag: string } }) {
   const { t } = useInterfaceTranslation();
   return (
-    <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", fold && "items-center", warning ? "font-semibold text-warning" : "text-muted-foreground")}>
+    <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", fold && "items-center", warning ? "font-semibold text-warning" : "text-muted-foreground")} data-phone-section-head="">
       <span>{title}</span>
       {count === null ? null : <span className="font-mono" data-phone-group-count={count}>{count}</span>}
       {fold ? (
@@ -62,37 +81,36 @@ export function SectionHead({ title, count, warning = false, end = false, fold }
   );
 }
 
-/** Where a page head's second line starts: under the marks, past the back button that leads the first. */
-const HEAD_INSET = "pl-[calc(var(--size-touch-target)-var(--spacing-md)-var(--spacing-sm)+var(--spacing-xs))]";
-
 /**
- * A page's head, in the desktop pane head's order (mission-131, docs/ui-behavior/agent-panes.md): on the first line back, the marks
- * that lead the title (`lead`, an agent's status mark and logo), the title on one line cut with `…`, and an action at the right;
- * on the second, from under the marks, one line (`line`, an agent's project · branch) and then what never shrinks after it
- * (`titleEnd`, an agent's chips); what the page keeps under its head (tabs, cells, buttons) comes as `children`, a third line only
- * where a page has one. `LinkDot` stands beside the title. `back.tag` marks the back press for tests and names the list it returns to.
+ * A page's head, two lines beside the back button: the marks that lead the title (`lead`, an agent's status mark and logo) and the
+ * title, cut with `…`; under them one line (`line`, an agent's project · branch) and then what never shrinks after it (`titleEnd`, an
+ * agent's chips). An action stands at the right of both, and what the page keeps under its head (cells, buttons) comes as `children`,
+ * a third line only where a page has one. `LinkDot` stands beside the title. `back.tag` marks the back press for tests and names the
+ * list it returns to.
  */
 export function PageHead({ back, lead, title, titleEnd, line, action, children, ...data }: { back: { label: string; onClick: () => void; tag: string }; lead?: ReactNode; title: ReactNode; titleEnd?: ReactNode; line?: ReactNode; action?: ReactNode; children?: ReactNode } & DataProps) {
   return (
     <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" {...data}>
-      <div className="flex min-w-0 items-center gap-xs pt-sm">
-        <Button variant="ghost" size="icon" aria-label={back.label} className="-mr-sm -ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
+      <div className="flex min-w-0 items-center gap-xs pt-xs">
+        <Button variant="ghost" size="icon" aria-label={back.label} className="-ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
           <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
         </Button>
-        {lead ? <span className="flex shrink-0 items-center gap-xs text-title" data-phone-head-lead="">{lead}</span> : null}
-        <div className="flex min-w-0 flex-1 items-center gap-sm">
-          <h1 className="min-w-0 truncate text-title font-semibold text-foreground" data-phone-head-title="">{title}</h1>
-          <LinkDot />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 items-center gap-sm">
+            {lead ? <span className="flex shrink-0 items-center gap-xs text-title" data-phone-head-lead="">{lead}</span> : null}
+            <h1 className="min-w-0 truncate text-title font-semibold text-foreground" data-phone-head-title="">{title}</h1>
+            <LinkDot />
+          </div>
+          {line || titleEnd ? (
+            // The line gives up its width first; the chips after it never shrink, so a narrow phone cuts the project, not a chip.
+            <div className="flex min-w-0 items-center gap-sm" data-phone-head-line="">
+              {line ? <div className="flex min-w-0 flex-wrap items-center gap-x-xs text-body text-muted-foreground">{line}</div> : null}
+              {titleEnd ? <div className="flex shrink-0 items-center">{titleEnd}</div> : null}
+            </div>
+          ) : null}
         </div>
         {action ? <div className="shrink-0">{action}</div> : null}
       </div>
-      {line || titleEnd ? (
-        // The line gives up its width first; the chips after it never shrink, so a narrow phone cuts the project, not a chip.
-        <div className={cn("flex min-w-0 items-center gap-sm", HEAD_INSET)} data-phone-head-line="">
-          {line ? <div className="flex min-w-0 flex-wrap items-center gap-x-xs text-body text-muted-foreground">{line}</div> : null}
-          {titleEnd ? <div className="flex shrink-0 items-center">{titleEnd}</div> : null}
-        </div>
-      ) : null}
       {children}
     </header>
   );
@@ -159,10 +177,18 @@ function RunningClock({ since }: { since: number }) {
 
 /** The most lines a reply field grows to before it scrolls (Doop 06). */
 const COMPOSER_LINES = 4;
+/** A line of the field with the room over and under it is a finger's height. The room is the field's edge, not its padding, so a press on it is the field's and the words that scroll out of it go by whole lines. */
+const FIELD_LINE = "min-h-(--size-touch-target) border-0 border-solid border-transparent leading-normal [border-block-width:max(var(--spacing-xs),calc((var(--size-touch-target)-1.5*var(--text-title))/2))]";
+
+/** A press on the field's buttons, or on its frame, takes no focus, so the words keep the cursor and the phone's keyboard stays up. */
+const keepCursor = (event: MouseEvent<HTMLElement>) => {
+  if (!(event.target instanceof Element && event.target.closest("input, textarea"))) event.preventDefault();
+};
 
 /**
- * The field a reply is written in (Doop 02, 06, 11, 14): one rounded line with the round send at its end. With `lines` it takes new
- * lines (the keyboard's return key writes one; only the send sends) and grows to four lines, its corners then those of a box; past one line the words take the frame's whole width and the `+`, context share and send move to a row beneath.
+ * The field a reply is written in (Doop 02, 06, 11, 14): one rounded line with the round send at its end, lit once there is something to
+ * send. With `lines` it takes new lines (the keyboard's return key writes one; only the send sends) and grows to four lines, send and
+ * what stands beside it staying by the last.
  * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
  * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
  * With the computer out of reach (`away`) it is off as `disabled` makes it, but not under what is being written: a field switched off
@@ -195,7 +221,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
   stopping?: boolean;
 }) {
   const { t } = useInterfaceTranslation();
-  const tall = useGrowingField(lines ? value : null, placeholder);
+  const grown = useGrowingField(lines ? value : null, placeholder);
   const [writing, setWriting] = useState(false);
   // A browser takes the focus from a field that is switched off and says nothing of it.
   if (disabled && writing) setWriting(false);
@@ -204,17 +230,17 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
     onFocus: (event) => { setWriting(true); input?.onFocus?.(event); },
     onBlur: (event) => { setWriting(false); input?.onBlur?.(event); },
   };
-  const field = "min-w-0 flex-1 rounded-none border-none bg-transparent px-none text-title text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
+  const field = "min-w-0 flex-1 rounded-none bg-transparent px-none text-title text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
   return (
     // The rounded frame is the field: it takes the field's over-limit mark, and its focus ring when asked, as `Input` draws them on its own border.
-    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", tall.grown ? "flex-wrap rounded-xl" : "rounded-full", lead || tall.grown ? "pl-xxs" : "pl-lg", off && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
+    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-end gap-xs rounded-(--spacing-xl) border border-border bg-card py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", lead ? "pl-xxs" : "pl-lg", off && "opacity-(--opacity-disabled)")} onMouseDown={keepCursor} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
       {lead}
-      <div className={cn("relative flex min-w-0 flex-1", tall.grown && "order-first basis-full")}>
+      <div className="relative flex min-w-0 flex-1">
       {lines ? (
         <Textarea
           {...(input as ComponentProps<typeof Textarea>)}
           {...(focus as ComponentProps<typeof Textarea>)}
-          ref={tall.ref}
+          ref={grown}
           bare
           rows={1}
           value={value}
@@ -224,7 +250,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
           inert={over?.shown}
           enterKeyHint="enter"
           autoComplete="off"
-          className={cn(field, "py-sm leading-normal", tall.grown && "px-lg", over?.shown && "opacity-0")}
+          className={cn(field, FIELD_LINE, over?.shown && "opacity-0")}
         />
       ) : (
         <Input
@@ -238,12 +264,12 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
           enterKeyHint="send"
           autoComplete="off"
           autoCorrect="off"
-          className={cn(field, "h-(--size-touch-target)", over?.shown && "opacity-0")}
+          className={cn(field, "h-(--size-touch-target) border-none", over?.shown && "opacity-0")}
         />
       )}
-      {over?.field(cn(field, "py-sm leading-normal", tall.grown && "px-lg"))}
+      {over?.field(cn(field, FIELD_LINE))}
       </div>
-      <div className="ml-auto flex shrink-0 items-center gap-xs">
+      <div className="flex shrink-0 items-center gap-xs">
         {trail}
         {onStop ? (
           <Button variant={stopping ? "tint" : "secondary"} size="icon" type="button" aria-label={t("desk.composer.stop")} aria-pressed={stopping || undefined} disabled={disabled || away} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
@@ -251,7 +277,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
           </Button>
         ) : null}
         {sendPlace ?? (
-          <Button variant="secondary" size="icon" type="submit" aria-label={t("mobile.send")} {...send} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
+          <Button variant={sendDisabled ? "secondary" : "default"} size="icon" type="submit" aria-label={t("mobile.send")} {...send} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
             <ArrowUpIcon aria-hidden="true" className="size-(--size-icon-lg)" />
           </Button>
         )}
@@ -261,24 +287,19 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
 }
 
 /**
- * Grows a text area with what is written in it, up to `COMPOSER_LINES` lines, and says whether it is past one line; `value` null
- * leaves the field alone. Empty, it stands as tall as its hint, which a long device name wraps.
+ * Grows a text area with what is written in it, up to `COMPOSER_LINES` lines; `value` null leaves the field alone. Empty, it stands as
+ * tall as its hint, which a long device name wraps.
  */
 function useGrowingField(value: string | null, placeholder: string | undefined) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  const [grown, setGrown] = useState(false);
   useLayoutEffect(() => {
     const field = ref.current;
     if (!field || value === null) return;
     const style = getComputedStyle(field);
     const line = Number.parseFloat(style.lineHeight) || 0;
-    const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
+    const room = Number.parseFloat(style.borderTopWidth) + Number.parseFloat(style.borderBottomWidth) || 0;
     field.style.height = "auto";
-    const content = field.scrollHeight - padding;
-    field.style.height = `${Math.min(content, line * COMPOSER_LINES) + padding}px`;
-    // Once the field has taken its own row it stays there until it is emptied: measured full-width, a line and a half may fit one line, and the field would flip between the two layouts.
-    // Measured again once the field has moved rows, so its height is that of its words at its new width.
-    setGrown((was) => (value === "" ? false : was || (line > 0 && content > line * 1.5)));
-  }, [value, grown, placeholder]);
-  return { ref, grown };
+    field.style.height = `${Math.min(field.scrollHeight, line * COMPOSER_LINES) + room}px`;
+  }, [value, placeholder]);
+  return ref;
 }
