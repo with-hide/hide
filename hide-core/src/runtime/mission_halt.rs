@@ -707,21 +707,24 @@ impl Runtime {
     /// The operator's words reached mission `id`'s Conductor: from here it
     /// changes the plan.
     pub(super) fn halt_words_taken(&mut self, id: &str, key: u64) -> bool {
+        let Some((pane, since_unix_ms)) = self.missions.book.get(id).and_then(|mission| {
+            let halt = mission.halt.as_ref().filter(|halt| halt.key == key)?;
+            Some((&mission.conductor.actor.pane_id, halt.telling()?.at_unix_ms))
+        }) else {
+            return false;
+        };
+        let queued = self.turn_runs(pane) && !self.turn_began_since(pane, since_unix_ms);
         let Some(halt) = self
             .missions
             .book
             .get_mut(id)
             .and_then(|mission| mission.halt.as_mut())
-            .filter(|halt| halt.key == key)
         else {
-            return false;
-        };
-        let Some(since_unix_ms) = halt.telling().map(|words| words.at_unix_ms) else {
             return false;
         };
         halt.stage = HaltStage::Planning {
             since_unix_ms,
-            queued: false,
+            queued,
         };
         self.missions.answers_held.remove(id);
         crate::diagnostic!(json!({
@@ -737,51 +740,18 @@ impl Runtime {
     /// a turn of their own takes them or the one that runs shows after
     /// (`HaltStage::Planning::queued`).
     pub(super) fn halt_words_prompted(&mut self, actor: &Actor, digest: &str) {
-        let Some((id, key, at)) = self.missions.book.missions.iter().find_map(|mission| {
+        let Some((id, key)) = self.missions.book.missions.iter().find_map(|mission| {
             let words = mission.halt.as_ref()?.telling()?;
             (mission.conductor.actor.same_identity(actor)
                 && words_lines(&words.text)
                     .iter()
                     .any(|line| hide_agent_hooks::delivery::matches_prompt_digest(line, digest)))
-            .then(|| (mission.id.clone(), words.key, words.at_unix_ms))
+            .then(|| (mission.id.clone(), words.key))
         }) else {
             return;
         };
-        let runs = self.turn_runs(&actor.pane_id) && !self.turn_began_since(&actor.pane_id, at);
-        if !self.halt_words_taken(&id, key) {
-            return;
-        }
-        if runs {
-            self.halt_words_queued(&id, true);
-        }
-        self.request_republish();
-    }
-
-    /// A tool of `actor`'s running turn ended: the agent takes with its
-    /// result what was typed meanwhile, the operator's words among it.
-    pub(super) fn halt_words_absorbed(&mut self, actor: &Actor) {
-        let Some(id) = self.missions.book.missions.iter().find_map(|mission| {
-            let queued = matches!(
-                mission.halt.as_ref()?.stage,
-                HaltStage::Planning { queued: true, .. }
-            );
-            (queued && mission.conductor.actor.same_identity(actor)).then(|| mission.id.clone())
-        }) else {
-            return;
-        };
-        self.halt_words_queued(&id, false);
-    }
-
-    fn halt_words_queued(&mut self, id: &str, now_queued: bool) {
-        if let Some(HaltStage::Planning { queued, .. }) = self
-            .missions
-            .book
-            .get_mut(id)
-            .and_then(|mission| mission.halt.as_mut())
-            .map(|halt| &mut halt.stage)
-        {
-            *queued = now_queued;
-            self.save_missions();
+        if self.halt_words_taken(&id, key) {
+            self.request_republish();
         }
     }
 
@@ -887,9 +857,9 @@ impl Runtime {
             .any(|began| began >= at)
     }
 
-    /// Whether the turn of the agent in `pane` that ran at `at` ended since,
-    /// having taken what was typed into it then: at once, or, with that
-    /// `queued` for a turn of its own, once none began in time.
+    /// Whether the turn of the agent in `pane` that ran at `at` ended since
+    /// and took what the operator sent: at once what was sent at rest, and
+    /// what was `queued` into it once no turn of its own began in time.
     fn turn_ended_after(&self, pane: &str, at: u64, queued: bool, now: u64) -> bool {
         let wait = if queued { QUEUED_WAIT_MS } else { 0 };
         self.delivery_observations

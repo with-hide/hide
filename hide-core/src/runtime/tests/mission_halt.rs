@@ -286,6 +286,26 @@ impl Team {
         self.mission().halt.as_ref().unwrap()
     }
 
+    /// The Conductor's own session records `line` as a message of the
+    /// operator's.
+    fn conductor_records(&mut self, line: String) {
+        let at = crate::runtime::memory::now_ms();
+        self.row(CONDUCTOR, |row| {
+            row.row_facts = Some(crate::request_view::RowFacts {
+                operator_request: Some(crate::labels::facts::Request {
+                    text: line,
+                    offset: None,
+                    cut: false,
+                    images: 0,
+                    at_unix_ms: at,
+                    requester: crate::labels::facts::Requester::Operator,
+                    first: false,
+                }),
+                ..Default::default()
+            });
+        });
+    }
+
     /// The lines typed into any pane, in order.
     fn typed(&self) -> Vec<String> {
         self.engine
@@ -683,22 +703,7 @@ fn words_that_may_not_have_arrived_are_not_taken_by_another_turn() {
     assert!(unconfirmed(&team), "another turn took nothing of them");
     assert_eq!(team.bell(TABLE), Err(Hold::Halted));
     assert!(team.runtime.mission_answers_due().is_empty());
-    // Its own record shows them.
-    let at = crate::runtime::memory::now_ms();
-    team.row(CONDUCTOR, |row| {
-        row.row_facts = Some(crate::request_view::RowFacts {
-            operator_request: Some(crate::labels::facts::Request {
-                text: line,
-                offset: None,
-                cut: false,
-                images: 0,
-                at_unix_ms: at,
-                requester: crate::labels::facts::Requester::Operator,
-                first: false,
-            }),
-            ..Default::default()
-        });
-    });
+    team.conductor_records(line);
     team.tick(0);
     assert!(matches!(team.halt().stage, HaltStage::Planning { .. }));
 }
@@ -784,9 +789,9 @@ fn typed_words_no_turn_takes_go_again_on_the_operators_press() {
 
 /// Words `지금 보내기` put into a turn of the Conductor's are not called
 /// unconfirmed while that turn runs, and are the Conductor's once its own
-/// prompt hook says it has them. The rest go on when the turn that took them
-/// ends: that one, if a tool of it ended since, else the turn they wait for
-/// in the agent's own queue, however late its Stop hooks let it begin.
+/// prompt hook or its record says it has them. The rest go on when the turn that took them
+/// ends: the turn they wait for in the agent's own queue, however late its
+/// Stop hooks let it begin, or that one, once no other began for a minute.
 #[test]
 fn words_typed_into_a_running_turn_hold_the_rest_until_a_turn_took_them() {
     use crate::delivery::typed::RECORD_WAIT_MS;
@@ -800,13 +805,13 @@ fn words_typed_into_a_running_turn_hold_the_rest_until_a_turn_took_them() {
     };
     let digest = |text: &str| hide_agent_hooks::delivery::prompt_digest(text);
     let conductor = actor(CONDUCTOR);
-    for (prompted, tool, begins) in [
-        (false, false, false),
-        (true, true, false),
-        (true, false, true),
-        (true, false, false),
+    for (proof, begins) in [
+        (None, false),
+        (Some("hook"), true),
+        (Some("hook"), false),
+        (Some("record"), false),
     ] {
-        let case = format!("prompted {prompted}, tool {tool}, begins {begins}");
+        let case = format!("shown by {proof:?}, begins {begins}");
         let mut team = Team::new(["idle"; 4]);
         team.stop();
         turn(&mut team, "working");
@@ -816,7 +821,11 @@ fn words_typed_into_a_running_turn_hold_the_rest_until_a_turn_took_them() {
         team.tick(10 * RECORD_WAIT_MS);
         let words = team.halt().telling().expect("still on their way");
         assert!(!words.unconfirmed, "its turn runs");
-        if prompted {
+        if proof == Some("record") {
+            team.conductor_records(line);
+            team.tick(0);
+            assert!(team.halt().telling().is_none(), "{case}");
+        } else if proof.is_some() {
             for (agent, prompt) in [
                 (&conductor, "Only the token table"),
                 (&actor(TABLE), line.as_str()),
@@ -827,17 +836,10 @@ fn words_typed_into_a_running_turn_hold_the_rest_until_a_turn_took_them() {
             team.runtime.halt_words_prompted(&conductor, &digest(&line));
             assert!(team.halt().telling().is_none(), "{case}");
         }
-        if tool {
-            team.runtime.halt_words_absorbed(&conductor);
-        }
         turn(&mut team, "done");
-        if !prompted {
+        if proof.is_none() {
             team.tick(RECORD_WAIT_MS + 1_000);
             assert!(team.halt().telling().unwrap().unconfirmed);
-            continue;
-        }
-        assert_eq!(team.mission().halt.is_none(), tool, "{case}");
-        if tool {
             continue;
         }
         team.tick(QUEUED_WAIT_MS - 10_000);
