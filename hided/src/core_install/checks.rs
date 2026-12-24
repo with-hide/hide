@@ -35,10 +35,7 @@ mod tests {
     use super::*;
 
     fn launchctl(dir: &Path, script: &str) -> UserAgents {
-        use std::os::unix::fs::PermissionsExt;
-        let path = dir.join("launchctl");
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::stand_ins::program(&dir.join("launchctl"), &format!("#!/bin/sh\n{script}\n"));
         UserAgents::fixture(dir)
     }
 
