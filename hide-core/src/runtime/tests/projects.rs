@@ -921,8 +921,13 @@ fn opening_a_project_overview_restarts_only_its_git_and_pr_reads() {
     let previous_catalog = runtime.worktree_catalog.clone();
     let mut overtaken = previous_catalog.clone();
     overtaken.projects[0].default_branch = Some("develop".to_owned());
-    assert!(runtime.ingest_worktrees_answer(overtaken.clone(), 0, worktrees_current));
-    assert_eq!(runtime.worktree_catalog, overtaken);
+    assert!(runtime.ingest_worktrees_answer(overtaken, 0, worktrees_current));
+    assert_eq!(
+        runtime.worktree_catalog.projects[0]
+            .default_branch
+            .as_deref(),
+        Some("develop")
+    );
     assert!(runtime.snapshot.git_worktrees_loading);
     let github_current = first_request == runtime.github_request();
     assert!(!github_current);

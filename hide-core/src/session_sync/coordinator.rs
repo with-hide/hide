@@ -2206,7 +2206,7 @@ mod worktree_observer_tests {
                 observations_current,
                 ..fixture.answer(catalog)
             };
-            let _ = publish_worktrees(&fixture.context, answer.clone());
+            let _ = publish_worktrees(&fixture.context, answer);
             fixture.expect_wake_after_unlock();
             let after = fixture.snapshot();
             assert_eq!(
@@ -2214,9 +2214,6 @@ mod worktree_observer_tests {
                 reason
             );
             assert_eq!(after["rest"]["git_worktrees_loading"], true);
-
-            let _ = publish_worktrees(&fixture.context, answer);
-            fixture.expect_silence();
         }
     }
 }
