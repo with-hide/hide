@@ -83,6 +83,18 @@ it("keeps an agent's words and conversation under the pull request opened from i
   expect(socket.sent.map((message) => message.type)).toEqual(["open"]);
 });
 
+it("does not hold a sheet open under the screen a notification opened over it", async () => {
+  const { on, click, connection } = await open();
+  await click("[data-phone-host-picker]");
+  const sheet = () => document.querySelector('[data-slot="sheet-content"][data-state="open"]');
+  expect(sheet()).not.toBeNull();
+  await act(async () => connection.openNoticed({ device_id: "local", pane_id: "a" }));
+  expect(on("[data-phone-detail]")).not.toBeNull();
+  await click("[data-phone-back]");
+  expect(on("[data-phone-host-picker]")).not.toBeNull();
+  expect(sheet()).toBeNull();
+});
+
 it("asks nothing, holds no timer and draws nothing for a covered screen while the computer goes on", async () => {
   const { container, socket, serve, click, said } = await open();
   await click(`[data-phone-agent="${AGENT}"]`);

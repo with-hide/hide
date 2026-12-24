@@ -1946,8 +1946,10 @@ it("lists the room's unread answer in 읽을 것 beside its bot's dot, opens the
   } finally { await unmount(); }
 });
 
-/** A finger held on message `item`, as a phone's browser reports it. */
-const hold = (q: (selector: string) => HTMLElement | null, item: number) => act(async () => q(`[data-desk-message-hold="${item}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+/** A finger put down on message `item`, held and lifted, as a phone's browser reports it. */
+const hold = (q: (selector: string) => HTMLElement | null, item: number) => act(async () => {
+  for (const type of ["pointerdown", "contextmenu", "touchend"]) q(`[data-desk-message-hold="${item}"]`)!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+});
 const pick = (action: string) => act(async () => document.body.querySelector<HTMLElement>(`[data-phone-message-action="${action}"]`)!.click());
 
 // The desktop's `@` group on the phone (operator 2026-12-21): three bots, the one called last first, and the rest behind one press.

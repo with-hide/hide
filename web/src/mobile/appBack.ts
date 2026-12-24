@@ -21,6 +21,16 @@ export const backShown = (): boolean => backIn(document) !== null;
 /** Whether a menu, a sheet or a dialog is open over the page. */
 export const layerOpen = (): boolean => openLayer() !== null;
 
+/** Closes every menu, sheet and dialog now open, the innermost first. */
+export function closeLayers(): void {
+  let layers = useUiStore.getState().escapeLayers;
+  for (let close = coveringLayer(layers); close; close = coveringLayer(layers)) {
+    const closing = close;
+    layers = layers.filter((layer) => layer !== closing);
+    closing();
+  }
+}
+
 /** Goes back one step; false when there is nothing to go back from. */
 export function pressBack(): boolean {
   const close = openLayer();

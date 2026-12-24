@@ -3,7 +3,7 @@
 // which screens there are, from the store; `slide.ts` moves two of them.
 
 import { Activity, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { backShown, followAppBack, layerOpen } from "./appBack";
+import { backShown, closeLayers, followAppBack, layerOpen } from "./appBack";
 import { appHost } from "./appHost";
 import { followEdge, type Dragged } from "./edge";
 import { Screens } from "./Screens";
@@ -73,6 +73,15 @@ export function PageStack() {
     unplace(now.pair);
     now.hide();
   };
+
+  // What was open over the screen before, such as the sheet whose press opened this one, does not wait there for its return. A layer
+  // of the new screen's own is not open yet.
+  const over = useRef(top.id);
+  useLayoutEffect(() => {
+    if (over.current === top.id) return;
+    over.current = top.id;
+    closeLayers();
+  }, [top.id]);
 
   useLayoutEffect(() => {
     if (!motion) return;
