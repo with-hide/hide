@@ -155,7 +155,7 @@ it("practice first ends the wizard and opens the way's own chapter: several agen
     const { events, unmount } = await mount(startStep(picked));
     await act(async () => way("practice").click());
     expect(navigation(events)).toEqual([{ from: "project" }]);
-    expect(openPractice).toHaveBeenLastCalledWith(expect.any(String), chapter, false);
+    expect(openPractice).toHaveBeenLastCalledWith(expect.any(String), chapter);
     await unmount();
   }
 });
