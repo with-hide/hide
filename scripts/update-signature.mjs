@@ -13,10 +13,11 @@ import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
  * The public keys an update may be signed with, as base64 SPKI: the one in
  * use, then the spare whose private key is never in GitHub. An app keeps the
  * two it was built with, so replacing one here reaches only later versions.
- * Neither is here yet: the app then installs nothing and the gate refuses
- * every release, until the operator's two are put in.
+ * The publisher signs with the first alone.
  */
-export const UPDATE_PUBLIC_KEYS = Object.freeze([]);
+export const UPDATE_PUBLIC_KEYS = Object.freeze([
+  // The operator's two keys go here in place of this comment; until then the app installs nothing and the gate refuses every release.
+]);
 
 const SIGNATURE = /^[A-Za-z0-9+/]{86}==\n?$/;
 

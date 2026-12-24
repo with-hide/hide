@@ -111,12 +111,17 @@ The private publisher's signing job has the same choice, but a hosted macOS minu
 ## Update signatures
 
 An installed app takes an update only when the release's update file is signed with one of the two public keys in `UPDATE_PUBLIC_KEYS` of `scripts/update-signature.mjs`: the one in use, and a spare whose private key is never in GitHub.
-That file is the one owner of the format, for the app, the gate and the private publisher: `<update file>.sig` holds the base64 of an Ed25519 signature over the update file's name and exact bytes, which name the version and every installer's SHA-512.
+The publisher signs with the first of the two only; a spare that has to sign moves to the first place first, with a new spare after it.
+`scripts/update-signature.mjs` is the one owner of the format, for the app, the gate and the private publisher: `<update file>.sig` holds the base64 of an Ed25519 signature over the update file's name and exact bytes, which name the version and every installer's SHA-512.
 The app checks it inside electron-updater's own read of the file (`desktop/src/main/signedFeed.ts`), so the bytes that were checked are the ones the download follows, and refuses a file whose version is not the tag's.
 Public runs make no signature: the private publisher signs the three update files after it assembled the packages, with a key only its signing environment holds, and the gate refuses a release whose signature is missing or by another key, because every app that asks for one could then never take that release.
 A release therefore needs the public source it is made from to carry both keys, and a source from before them, or with a key the publisher does not sign with, is refused.
 `HIDE_UPDATE_FEED_URL` does not skip the check: a feed on this machine is checked against the app's keys, or against the one key `HIDE_UPDATE_FEED_KEY` names, which `desktop/e2e/packaged-update.spec.ts` makes and throws away.
 Whoever can set those two already runs code as the account; a release cannot set either.
+
+The signature covers the desktop app's own update and nothing else a release carries.
+A device kit is still checked only against `device-bundles.json` of the same release, and the script that installs the `hide` command alone against that file of the latest one ([Install only the hide command](../install/install-release.md#install-only-the-hide-command)).
+A core reads only its own version's release, which GitHub keeps from changing once published; signing that manifest too is the next step.
 
 ## Release asset gate
 
