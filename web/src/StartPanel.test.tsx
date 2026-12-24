@@ -394,7 +394,7 @@ it("opens a profile item on its own default model when the remembered model is n
 
 
 it("shows what the default runs and sends the effort chosen, by the remembered choice of each agent (S2-S4)", async () => {
-  await withPanel(async ({ render, events, q, root }) => {
+  await withPanel(async ({ render, events, q, openItems, pickItem, root }) => {
     const rest = profileSnapshot({ state: "listed", version: 2, profiles: [], defaults: {} }, {}) as unknown as { ui_state: { agent_start: unknown }; status: Record<string, unknown> };
     rest.ui_state.agent_start = { kind: "claude", models: {}, efforts: { claude: "low" } };
     rest.status.background_ai = { providers: [{ id: "claude", agent: "claude-code", device_id: null, state: "ready", selectable: true, models: ["opus", "sonnet"], model_labels: { opus: "Opus 5.6", sonnet: "Sonnet 5.6" }, cli_default_model: "opus", model_efforts: { opus: { default: "xhigh" }, sonnet: { default: "high" } } }] };
@@ -418,8 +418,11 @@ it("shows what the default runs and sends the effort chosen, by the remembered c
     await pick("effort", "max");
     await act(async () => q("[data-start-submit]")!.click());
     expect(started().at(-1)).toMatchObject({ provider: "claude", model: "sonnet", effort: "max" });
+    // An agent whose start takes no effort has no menu for one, and is sent none.
     await act(async () => root.render(<></>));
-    await render({ ...rest, ui_state: { agent_start: { kind: "grok", models: {}, efforts: { claude: "max" } } } } as unknown as SnapshotRest);
+    await render(rest as unknown as SnapshotRest);
+    await openItems();
+    await pickItem("grok/default");
     expect(q("[data-agent-effort]")).toBeNull();
     await act(async () => q("[data-start-submit]")!.click());
     expect(started().at(-1)).toMatchObject({ provider: "grok" });

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// The phone's start sheet (docs/UI_BEHAVIOR.md, The phone app): where over the text as words, the device, the project and
-// the branch, each opening its own list; the project list gathers each device's projects once, a device that is not connected
-// dimmed and not choosable, and past hided's cap ends with one line counting the places left out.
+// The phone's start sheet (docs/ui-behavior/phone-app.md, Starting an agent): where over the text as words, the project and the
+// branch, with the device only where it is another one, each turning the sheet to its own list; the project list gathers each
+// device's projects once, a device that is not connected dimmed and not choosable, and past hided's cap ends with one line counting
+// the places left out. Under the text who starts, each word a menu in place, and the send.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -59,17 +60,33 @@ const find = (selector: string) => document.body.querySelector<HTMLElement>(sele
 const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)];
 const press = async (selector: string) => act(async () => find(selector)!.click());
 const words = () => find('[data-phone-start-where="true"]')!.textContent;
+const side = () => find("[data-phone-start-side]")!.dataset.phoneStartSide;
+const enter = (element: HTMLElement) => act(async () => {
+  element.focus();
+  element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+});
+/** Opens the menu of `word`, reads its rows and picks `pick`, or closes it with nothing picked. */
+async function menu(word: "kind" | "model" | "effort", pick?: string) {
+  await enter(find(`[data-phone-start-${word}]`)!);
+  const rows = all(`[data-phone-start-${word}-option]`);
+  const texts = rows.map((row) => row.textContent);
+  const chosen = pick === undefined ? find(`[data-phone-start-${word}-option][data-state="checked"]`)! : find(`[data-phone-start-${word}-option="${pick}"]`)!;
+  await enter(chosen);
+  return texts;
+}
 
-it("puts where over the text: the machine named as its system says, the project, then the branch of its main checkout", async () => {
+it("puts where over the text: the project, then the branch of its main checkout, with no device named on this machine", async () => {
   await open(catalog(TARGETS));
-  expect(words()).toBe("This PC" + "hide" + "›" + "main");
-  const order = all("[data-phone-start-where], [data-phone-start-text], [data-phone-start-who]").map((node) => Object.keys(node.dataset)[0]);
+  expect(words()).toBe("hide" + "›" + "main");
+  const order = all("[data-phone-start-where], [data-phone-start-text], [data-phone-start-who]").map((node) => Object.keys(node.dataset).find((key) => key.startsWith("phoneStart")));
   expect(order).toEqual(["phoneStartWhere", "phoneStartText", "phoneStartWho"]);
 });
 
 it("lists each device's projects once with their branch counts, and leaves a disconnected device's projects unchoosable", async () => {
   await open(catalog(TARGETS, 3));
+  expect(side()).toBe("words");
   await press('[data-phone-start-project]');
+  expect(side()).toBe("list");
   const list = find('[data-phone-start-list="project"]')!;
   const groups = [...list.querySelectorAll<HTMLElement>("[data-phone-start-device-group]")].map((group) => group.getAttribute("data-phone-start-device-group"));
   expect(groups).toEqual(["local", "mini", "window"]);
@@ -82,7 +99,7 @@ it("lists each device's projects once with their branch counts, and leaves a dis
 
   // Choosing another device's project starts on its main checkout, and the where line names that device.
   await act(async () => rows[2]!.click());
-  expect(find('[data-phone-start-list="project"]')).toBeNull();
+  expect(side()).toBe("words");
   expect(find("[data-phone-start-target]")!.getAttribute("data-phone-start-target")).toBe("rc1");
   expect(words()).toBe("mini" + "contong" + "›" + "main");
 });
@@ -94,6 +111,11 @@ it("lists only the chosen project's checkouts in the branch list, its main one f
   expect(rows.map((row) => row.textContent)).toEqual(["mainmain", "prd/a-very-long-branch-name-that-goes-on"]);
   await act(async () => rows[1]!.click());
   expect(find("[data-phone-start-branch]")!.getAttribute("data-phone-start-branch")).toBe("c2");
+  // The way back leaves the choice as it was, and the text is there to go on writing.
+  await press("[data-phone-start-project]");
+  await press("[data-phone-start-list-back]");
+  expect([side(), find("[data-phone-start-branch]")!.getAttribute("data-phone-start-branch")]).toEqual(["words", "c2"]);
+  expect(document.activeElement).toBe(find("[data-phone-start-text]"));
 });
 
 it("draws no branch for a folder, and an older Mac's places as projects of their own", async () => {
@@ -103,14 +125,34 @@ it("draws no branch for a folder, and an older Mac's places as projects of their
   root = null;
   usePhone.setState(initial, true);
   await open(catalog([{ id: "c1", device_id: "local", place: "hide · main", device_label: null, connected: true }]));
-  expect(words()).toBe("This PC" + "hide · main");
+  expect(words()).toBe("hide · main");
 });
 
-it("puts who under the text: the agent, then the model with the CLI's default first", async () => {
+it("puts who under the text: the agent by its logo, then the model with the CLI's default first, as an older computer sends them", async () => {
   await open(catalog(TARGETS));
-  expect(find('[data-phone-start-who="true"]')!.textContent).toBe("Claude" + "Default");
-  await press("[data-phone-start-model]");
-  expect(all('[data-phone-start-list="model"] [data-phone-start-option]').map((row) => row.textContent)).toEqual(["Default", "opus"]);
+  expect(find("[data-phone-start-kind]")!.getAttribute("aria-label")).toBe("Claude");
+  expect(find('[data-phone-start-who="true"]')!.textContent).toBe("Default");
+  expect(await menu("model", "opus")).toEqual(["Default", "opus"]);
+  expect(find("[data-phone-start-model]")!.textContent).toBe("opus");
+  // It takes no effort from a phone, so none is offered.
+  expect(find("[data-phone-start-effort]")).toBeNull();
+});
+
+it("names the models as the desktop does, says what the default runs, and keeps the effort chosen for the send", async () => {
+  const frame = catalog(TARGETS) as Extract<ServerFrame, { type: "start_catalog" }>;
+  await open({
+    ...frame,
+    kinds: [{ id: "claude", models: ["opus", "sonnet"], efforts: ["low", "high", "xhigh"] }, { id: "grok", models: [], efforts: [] }],
+    agents: [{ agent: "claude-code", device_id: null, state: "ready", models: ["opus", "sonnet"], model_labels: { opus: "Opus 5.6", sonnet: "Sonnet 5.6" }, cli_default_model: "opus", model_efforts: { opus: { default: "xhigh" }, sonnet: { default: "high" } }, profile_models: [] }],
+  });
+  expect(find('[data-phone-start-who="true"]')!.textContent).toBe("Default · Opus 5.6" + "Default · xhigh");
+  expect(await menu("model", "sonnet")).toEqual(["Default · Opus 5.6", "Opus 5.6", "Sonnet 5.6"]);
+  expect(await menu("effort", "low")).toEqual(["Default · high", "low", "high", "xhigh"]);
+  expect(usePhone.getState().startSheet.choice).toMatchObject({ model: "sonnet", effort: "low" });
+  expect(find("[data-phone-start-effort]")!.getAttribute("aria-label")).toBe("Effort: low");
+  // An agent whose start takes no effort has no word for one.
+  await menu("kind", "grok");
+  expect(find("[data-phone-start-effort]")).toBeNull();
 });
 
 // PRD agent-profiles-phase2 D-11, B3: the agent list says how much is left of the week of the account a start here runs in, only on a
@@ -120,18 +162,15 @@ it("says what is left of the account each agent starts in where the machine list
   vi.setSystemTime(new Date(2026, 11, 22, 9, 0, 0));
   const read = (used: number): LimitCell => ({ state: "reading", freshness: "fresh", observed_at_ms: 0, value: { windows: [{ kind: "weekly", scope: { kind: "all" }, outcome: { state: "open", used_percent: used, resets_at_s: Date.now() / 1000 + 3_600 } }] } });
   const usage = { preferences: { pinned: [], hidden: [] }, agents: [{ agent: "claude", limits: read(10), profiles: [{ label: "work", limits: read(82) }, { label: "same", shared: true as const }] }, { agent: "codex", limits: read(40) }] };
-  const rows = () => [...find('[data-phone-start-list="kind"]')!.querySelectorAll<HTMLElement>("[data-phone-start-option]")].slice(0, 3).map((row) => row.textContent);
   const at = async (...targets: StartTarget[]) => {
-    if (find('[data-phone-start-list="kind"]')) await act(async () => find('[data-phone-start-list="kind"] [data-phone-start-option="claude"]')!.click());
     await act(async () => applyFrame(catalog(targets)));
-    await press("[data-phone-start-kind]");
-    return rows();
+    return (await menu("kind")).slice(0, 3);
   };
   await open(catalog(TARGETS));
   await act(async () => applyFrame({ type: "usage", ...usage }));
   expect(await at(target("c1", "hide", "main", true))).toEqual(["Claude", "Codex", "Grok"]);
   expect(await at({ ...target("c1", "hide", "main", true), profiles: { claude: "work" } })).toEqual(["Claude Code · work18% left", "Codex60% left", "Grok—"]);
-  expect(find("[data-phone-start-kind]")!.textContent).toBe("Claude Code · work");
+  expect(find("[data-phone-start-kind]")!.getAttribute("aria-label")).toBe("Claude Code · work");
   // A profile in the agent's default account says that account's figure.
   expect((await at({ ...target("c1", "hide", "main", true), profiles: { claude: "same" } }))[0]).toBe("Claude Code · same90% left");
   expect(await at({ ...target("rc1", "contong", "main", true, "mini", "mini"), profiles: {} })).toEqual(["Claude Code—", "Codex—", "Grok—"]);

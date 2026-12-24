@@ -98,25 +98,26 @@ export type ProfileItem = { id: string; version: number };
  * marked `fromDefault`. Before such a read it is loading while the agent's list is in, and otherwise fails
  * with the agent's. `device` is the connected device the agent runs on, null for the core's own machine: a
  * device's own list once it is read, and until then, or where Hide reads none (a paired computer), the core
- * machine's models alone, since what a start with none named runs is each machine's own.
+ * machine's models alone, since what a start with none named runs is each machine's own. `kept` is where the
+ * agent's last list is kept for a read in progress; a phone, which looks at one computer after another, keeps none.
  */
-export function catalogFor(ai: { providers: readonly AgentLists[] } | undefined, kind: ProviderKind, profile?: ProfileItem | null, device: string | null = null): ModelCatalog {
+export function catalogFor(ai: { providers: readonly AgentLists[] } | undefined, kind: ProviderKind, profile?: ProfileItem | null, device: string | null = null, kept: Map<ProviderKind, Listed> | null = lastLists): ModelCatalog {
   // A start names the agent by its engine kind (`agy`); its Hide AI row is joined by the kit's adapter id (`antigravity`).
   const agent = AGENT_ADAPTERS.find((row) => row.can_start && row.agent_cli === kind)?.id;
   const provider = ai?.providers.find((row) => row.agent === agent && (row.device_id ?? null) === device);
   if (device !== null && !(provider && provider.models.length > 0)) {
-    const own = catalogFor(ai, kind);
+    const own = catalogFor(ai, kind, null, null, kept);
     return own.state === "ready" ? unsaid(own) : own;
   }
-  if (profile) return profileCatalog(provider, profile, catalogFor(ai, kind, null, device));
+  if (profile) return profileCatalog(provider, profile, catalogFor(ai, kind, null, device, kept));
   if (provider && provider.models.length > 0) {
     const listed = listedOf(provider);
     // Only the core machine's lists are kept: a device's row goes with it.
-    if (device === null) lastLists.set(kind, listed);
+    if (device === null) kept?.set(kind, listed);
     return ready(listed);
   }
-  const kept = lastLists.get(kind);
-  if (kept) return ready(kept);
+  const last = kept?.get(kind);
+  if (last) return ready(last);
   if (!ai || provider?.state === "unread") return { state: "loading" };
   if (!provider) return { state: "unavailable", reason: null };
   return { state: "unavailable", reason: provider.models_unavailable_reason ?? provider.message ?? null };

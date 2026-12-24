@@ -38,6 +38,48 @@ html[data-phone-demo] .phone-safe-top {
 }
 
 /*
+ * A sheet that turns to a list of its own (StartSheet.tsx): the words go a little to the left and out while the list comes in over
+ * them from the right, and back the same way, the sheet's height moving with them.
+ */
+.phone-slide {
+  position: relative;
+  overflow: hidden;
+  transition: height calc(var(--motion-list-move) * 1s) ease;
+}
+
+.phone-slide-words,
+.phone-slide-list {
+  transition: transform calc(var(--motion-list-move) * 1s) ease, opacity calc(var(--motion-list-move) * 1s) ease;
+}
+
+.phone-slide-list {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: min(var(--size-search-sheet-h), calc(var(--phone-viewport-height, 100vh) - env(safe-area-inset-top) - 3 * var(--size-touch-target)));
+}
+
+.phone-slide[data-phone-start-side="words"] .phone-slide-list {
+  transform: translateX(100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.phone-slide[data-phone-start-side="list"] .phone-slide-words {
+  transform: translateX(-30%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-slide,
+  .phone-slide-words,
+  .phone-slide-list {
+    transition: none;
+  }
+}
+
+/*
  * The browser scanner's frame, where the app's scanner draws it (HideScannerPlugin.swift): a square of the screen's width less
  * 96 points, at most 240, centred at 44% of the height, with the camera around it dimmed.
  */

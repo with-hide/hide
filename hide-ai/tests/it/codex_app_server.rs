@@ -681,6 +681,20 @@ fn models_of(run: hide_ai::ItemRun) -> (hide_ai::ModelCatalog, serde_json::Value
     (catalog, env)
 }
 
+/// The list as it is but for the efforts, which the `config.toml` of the
+/// account this machine is signed in to may set (`model_reasoning_effort`):
+/// a read of the default item reads that file.
+fn without_efforts(catalog: hide_ai::ModelCatalog) -> hide_ai::ModelCatalog {
+    let hide_ai::ModelCatalog::Offered(models) = catalog else {
+        return catalog;
+    };
+    let plain = models.into_iter().map(|model| hide_ai::Model {
+        effort: None,
+        ..model
+    });
+    hide_ai::ModelCatalog::Offered(plain.collect())
+}
+
 /// Reads the model list of an item whose gateway is `base_url` on a backend
 /// the caller keeps, and returns it with what its app-server recorded and
 /// that app-server's identity, its pid and start time, taken while the
@@ -708,7 +722,7 @@ fn held_item(base_url: &str) -> (CodexAppServerBackend, serde_json::Value, (u32,
     let catalog = backend.models();
     unsafe { std::env::remove_var("FAKE_ENV_FILE") };
     assert_eq!(
-        catalog,
+        without_efforts(catalog),
         hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]).with_default(Some("gpt-5.6-luna"))
     );
     let seen: serde_json::Value =
@@ -767,7 +781,7 @@ fn an_items_app_server_ends_with_its_backend_and_an_edit_starts_a_new_one() {
 fn an_items_model_list_is_read_with_its_accounts_login_and_through_its_wrapper() {
     let (default, seen) = models_of(hide_ai::ItemRun::default());
     assert_eq!(
-        default,
+        without_efforts(default),
         hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]).with_default(Some("gpt-5.6-luna"))
     );
     assert_eq!(seen["FAKE_WRAPPED"], serde_json::Value::Null);

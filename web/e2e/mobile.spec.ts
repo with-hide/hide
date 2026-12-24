@@ -30,7 +30,7 @@ import { claudeProjects, continueFixtureTranscript, labelMarker } from "./pane-f
 import { startLoopbackRelay, routeToRelay, type LoopbackRelay } from "./loopback-relay";
 import { connectButton, forgetPhoneFrames, phoneFrames, phoneRow, qrName, recordPhoneFrames } from "./phone-pair";
 import { startHided, type Daemon } from "./hided-fixture";
-import { enterWorkspace, screenshot, sendEvent, THIS_MACHINE } from "./wire";
+import { enterWorkspace, screenshot, sendEvent } from "./wire";
 import { closePhoneQr, disconnectPhone, openPhoneGroup, openPhoneQr } from "./phone-settings";
 import { quietFor } from "./wait";
 import { deskStore } from "./hide-bot-stack";
@@ -848,7 +848,8 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await expect(sheet).toBeVisible();
     const project = sheet.locator("[data-phone-start-project]");
     await expect(project).not.toHaveAttribute("data-phone-start-target", "", { timeout: 20_000 });
-    await expect(sheet.locator("[data-phone-start-device]")).toHaveText(THIS_MACHINE);
+    // This machine is not named: only another device is.
+    await expect(sheet.locator("[data-phone-start-device]")).toHaveCount(0);
     await expect(sheet.locator('[data-phone-start-kind="claude"]')).toBeVisible();
     await expect(sheet.locator('[data-phone-start-submit="true"]')).toBeDisabled();
     // B46: the Korean text and a long checkout name stay inside the phone's width.
@@ -864,12 +865,17 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     const projects = phone.locator('[data-phone-start-list="project"]');
     await expect(projects.locator("[data-phone-start-option]", { hasText: "Home" })).toHaveCount(0);
     await projects.locator("[data-phone-start-option]", { hasText: "fixture" }).first().tap();
-    await expect(projects).toHaveCount(0);
+    await expect(sheet.locator('[data-phone-start-side="words"]')).toBeVisible();
     const model = sheet.locator("[data-phone-start-model]");
     await expect(model).toBeEnabled({ timeout: 20_000 });
     await model.tap();
-    await phone.locator('[data-phone-start-list="model"] [data-phone-start-option="opus"]').tap();
+    await phone.locator('[data-phone-start-model-option="opus"]').tap();
     await expect(model).toHaveAttribute("data-phone-start-model", "opus");
+    // The effort stands beside the model, and what is chosen is what the desktop's and every phone's next start opens on.
+    const effort = sheet.locator("[data-phone-start-effort]");
+    await effort.tap();
+    await phone.locator('[data-phone-start-effort-option="high"]').tap();
+    await expect(effort).toHaveAttribute("data-phone-start-effort", "high");
     await sheet.locator('[data-phone-start-submit="true"]').tap();
     const detail = phone.locator("[data-phone-detail]");
     await expect(detail).toBeVisible({ timeout: 45_000 });
@@ -882,6 +888,7 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await phone.locator('[data-phone-start="true"]').tap();
     await expect(sheet.locator('[data-phone-start-text="true"]')).toHaveValue("");
     await expect(model).toHaveAttribute("data-phone-start-model", "opus", { timeout: 20_000 });
+    await expect(sheet.locator("[data-phone-start-effort]")).toHaveAttribute("data-phone-start-effort", "high");
     await sheet.locator('[data-phone-start-text="true"]').fill("오프라인 초안");
     await phoneContextA.setOffline(true);
     const reconnect = relay.cutPhones();
