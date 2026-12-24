@@ -366,7 +366,8 @@ function RowLead({ entry }: { entry: MissionEntry }) {
 /**
  * A row's one line (`rowLine`, worded by `rowLineText` as on the phone): in
  * the operator's colour only on a 내 차례 row, grey otherwise; a mission held
- * by a delay says so first with its pause, and `action` stands at its end.
+ * by a delay says so first with its pause, one the operator stopped has the
+ * pause before its line, and `action` stands at its end.
  */
 function RowSecondLine({ entry, action = null }: { entry: MissionEntry; action?: ReactNode }) {
   const { t } = useInterfaceTranslation();
@@ -377,7 +378,7 @@ function RowSecondLine({ entry, action = null }: { entry: MissionEntry; action?:
   const asks = entry.group === "turn";
   return (
     <span className="flex min-w-0 items-center gap-xs text-caption" data-mission-row-line={line?.kind ?? "held"}>
-      {held ? <span className="flex shrink-0 items-center gap-xxs text-muted-foreground" data-mission-row-delay="true"><HeldMark />{held}</span> : null}
+      {held ? <span className="flex shrink-0 items-center gap-xxs text-muted-foreground" data-mission-row-delay="true"><HeldMark />{line?.kind === "halted" ? null : held}</span> : null}
       {text ? <span className={cn("min-w-0 truncate", asks ? "text-mission-hold" : "text-muted-foreground")} title={text} data-mission-row-text={asks ? "turn" : "quiet"}>{text}</span> : null}
       {action}
     </span>

@@ -303,6 +303,10 @@ pub struct InputQueueSnapshot {
     /// next waits for `▶ 이어 보내기` or the agent's next move.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stalled: bool,
+    /// The operator stopped its agent's mission, so the line waits until the
+    /// mission goes on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub halted: bool,
     /// What `모두 지우기` took, while `되돌리기` can bring it back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cleared: Option<InputQueueCleared>,

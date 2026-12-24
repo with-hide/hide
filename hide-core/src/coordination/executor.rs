@@ -777,8 +777,9 @@ pub(crate) fn send_brief(
     target: &InputTarget,
     spawn: &str,
     brief: &str,
+    clear: crate::engine::Clear,
 ) -> Result<SendRoute, String> {
-    let route = match crate::delivery::ladder::deliver(engine, target, brief) {
+    let route = match crate::delivery::ladder::deliver(engine, target, brief, clear) {
         Delivered::Sent(route) => route,
         Delivered::Lost(code) => {
             crate::diagnostic!(json!({
@@ -801,6 +802,22 @@ pub(crate) fn send_brief(
         "pane_id": target.raw_pane_id, "bytes": brief.len(), "route": route,
     }));
     Ok(route)
+}
+
+/// The last look before a new agent's brief: one started for `caller`, whose
+/// mission the operator stopped since, rests without it, or, with the brief
+/// an argument of its start, is not started (`started`).
+fn brief_clear(
+    client: &Client,
+    caller: Option<&Actor>,
+    started: bool,
+) -> Result<crate::engine::Clear, String> {
+    let Some(caller) = caller else {
+        // Started beside its caller, for no mission.
+        return Ok(crate::engine::Clear::by_operator());
+    };
+    let runtime = client.runtime.upgrade().ok_or("spawn_unavailable")?;
+    lock(&runtime).brief_clear(caller, started)
 }
 
 /// The actor of `agent` on `device`; `on_node` when that device is the core's
@@ -2455,12 +2472,15 @@ fn spawn(
             let folder = reserved.path.as_deref().unwrap_or(repo);
             let check = || {
                 if let Some(bot) = bot_folder {
-                    bot.check()
+                    bot.check()?;
                 } else if unattended || opening.is_some() {
-                    folder_there(node.as_deref(), folder)
-                } else {
-                    Ok(())
+                    folder_there(node.as_deref(), folder)?;
                 }
+                if carried.is_some() {
+                    let caller = reserved.mode.responsibility(&parent_id).map(|_| actor);
+                    brief_clear(client, caller, false)?;
+                }
+                Ok(())
             };
             // The start owns its place before its agent can run: the wait
             // that owes its registration is written first, so whatever fails
@@ -2684,7 +2704,11 @@ fn spawn(
                 Err(code) => return Err(code),
                 Ok(value) => {
                     reserved = serde_json::from_value(value).map_err(|_| "spawn_unavailable")?;
-                    match send_brief(engine.as_ref(), &target, &reserved.id, &brief) {
+                    let caller = reserved.mode.responsibility(&parent_id).map(|_| actor);
+                    let sent = brief_clear(client, caller, true).and_then(|clear| {
+                        send_brief(engine.as_ref(), &target, &reserved.id, &brief, clear)
+                    });
+                    match sent {
                         Ok(sent) => sent,
                         Err(code) => {
                             // Nothing was sent: the brief may be typed again.

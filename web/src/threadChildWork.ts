@@ -5,7 +5,7 @@
 
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
-import { liveNodes, missionCounts, missionNow, missionTurn, missionWorkLine } from "./missions";
+import { haltLine, liveNodes, missionCounts, missionNow, missionTurn, missionWorkLine } from "./missions";
 import type { DeskThreadChildSession, MissionBrief } from "./snapshot";
 
 /** What a mission's line says after its progress: what state it reads in, the words, and how many more steps work. */
@@ -27,13 +27,15 @@ export type ChildMissionLine = {
  * A mission's line (`asks`: the thread's row names it among the missions that ask the operator now, `asking_missions`;
  * a bot thread's mission calls as the thread's own 내 차례 line, never as a line of its own, so the row and not the
  * notice list says it): while it waits on the operator, what it asks of them; waiting on its merges, `머지 대기`; before
- * its first plan, `계획 중`; else the first step at work and how many more, as the Conductor pane's second line counts
+ * its first plan, `계획 중`; under the operator's stop, what the stop says (`haltLine`); else the first step at work and how many more, as the Conductor pane's second line counts
  * them, or what that line says while none works.
  */
 export function childMissionLine(mission: MissionBrief, asks: boolean, t: TFunction<"translation">): ChildMissionLine {
   if (missionTurn(mission, asks) !== null) return { state: "turn", moving: false, words: missionNow(mission), more: 0 };
   if (mission.status === "merge_wait") return { state: "merge", moving: false, words: t("mission.pane.mergeWait"), more: 0 };
   if (mission.status === "planning" && mission.nodes.length === 0) return { state: "plan", moving: false, words: t("mission.pane.planning"), more: 0 };
+  const stopped = haltLine(mission);
+  if (stopped) return { state: "work", moving: false, words: t(stopped), more: 0 };
   const [first, ...rest] = liveNodes(mission);
   if (first) return { state: "work", moving: mission.status === "running", words: first.title, more: rest.length };
   return { state: "work", moving: false, words: missionWorkLine(mission, t)?.text ?? null, more: 0 };

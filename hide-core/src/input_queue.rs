@@ -86,6 +86,12 @@ pub struct Line {
     /// (`Runtime::send_queued_lines`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub start: bool,
+    /// Hide's line telling an agent the operator's stop cut to go on
+    /// ([`Queues::push_go_on`]): it goes before every waiting line and past
+    /// a pause of theirs, which holds the others still. One that did not go
+    /// is an ordinary line, for the operator to send.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub go_on: bool,
     /// What it takes in the file at most, for the file's cap
     /// (`SAVED_BYTES_MAX`); counted again when the file is read.
     #[serde(skip)]
@@ -271,6 +277,7 @@ impl Queues {
             at_ms: now,
             failure: None,
             start: false,
+            go_on: false,
             size: 0,
         };
         line.size = line_size(&line);
@@ -291,7 +298,22 @@ impl Queues {
         if self.saved_bytes() + room + line.size > SAVED_BYTES_MAX {
             return Err(FULL);
         }
-        let queue = self.panes.entry(pane.to_owned()).or_insert_with(|| Queue {
+        self.next_id += 1;
+        line.id = self.next_id;
+        let id = line.id;
+        let queue = self.queue_of(pane, kind, seq);
+        if queue.lines.is_empty() && !queue.paused {
+            queue.kind = kind.to_owned();
+            queue.baseline_seq = seq;
+        }
+        queue.lines.push(line);
+        Ok(id)
+    }
+
+    /// `pane`'s line, an empty one waiting from the engine's sequence `seq`
+    /// when it has none.
+    fn queue_of(&mut self, pane: &str, kind: &str, seq: Option<u64>) -> &mut Queue {
+        self.panes.entry(pane.to_owned()).or_insert_with(|| Queue {
             kind: kind.to_owned(),
             paused: false,
             lines: Vec::new(),
@@ -302,15 +324,55 @@ impl Queues {
             interrupting: false,
             cleared: None,
             hold: None,
-        });
-        if queue.lines.is_empty() && !queue.paused {
-            queue.kind = kind.to_owned();
-            queue.baseline_seq = seq;
+        })
+    }
+
+    /// Puts Hide's own `text` telling the agent in `pane` to go on at the
+    /// head of its line ([`Line::go_on`]), counting an interrupted turn seen
+    /// by the engine's sequence `seq` as over. One already there stands for
+    /// it. It is past the operator's own cap of lines and refused only when
+    /// the file could not hold it.
+    pub fn push_go_on(
+        &mut self,
+        pane: &str,
+        kind: &str,
+        text: String,
+        seq: Option<u64>,
+        now: u64,
+    ) -> Result<u64, &'static str> {
+        if let Some(line) = self.panes.get(pane).and_then(Queue::go_on) {
+            return Ok(line.id);
+        }
+        let mut line = Line {
+            id: self.next_id + 1,
+            text,
+            paths: Vec::new(),
+            bytes: 0,
+            stage_id: String::new(),
+            at_ms: now,
+            failure: None,
+            start: false,
+            go_on: true,
+            size: 0,
+        };
+        line.size = line_size(&line);
+        let room = if self.panes.contains_key(pane) {
+            0
+        } else {
+            pane_size(pane)
+        };
+        if self.saved_bytes() + room + line.size > SAVED_BYTES_MAX {
+            return Err(FULL);
         }
         self.next_id += 1;
-        line.id = self.next_id;
-        queue.lines.push(line);
-        Ok(self.next_id)
+        let id = self.next_id;
+        let queue = self.queue_of(pane, kind, seq);
+        if queue.lines.is_empty() {
+            queue.kind = kind.to_owned();
+        }
+        queue.baseline_seq = seq;
+        queue.lines.insert(0, line);
+        Ok(id)
     }
 
     /// What the file takes at most for every line it would keep now, the
@@ -343,13 +405,9 @@ impl Queues {
     /// The line stops going (■, a turn interrupted in the terminal, another
     /// agent in the pane). Whether it changed.
     pub fn pause(&mut self, pane: &str) -> bool {
-        match self.panes.get_mut(pane) {
-            Some(queue) if !queue.paused && !queue.lines.is_empty() => {
-                queue.paused = true;
-                true
-            }
-            _ => false,
-        }
+        let paused = self.panes.get_mut(pane).is_some_and(Queue::pause);
+        self.forget_empty();
+        paused
     }
 
     /// `▶ 이어 보내기`: the paused line waits again, from the engine's
@@ -460,7 +518,7 @@ impl Queues {
         }
         let line = match id {
             Some(id) => queue.lines.iter().find(|line| line.id == id)?,
-            None if queue.paused || queue.settling(seq) => return None,
+            None if queue.holds_head() || queue.settling(seq) => return None,
             None => queue.lines.first()?,
         }
         .clone();
@@ -512,7 +570,7 @@ impl Queues {
     /// Whether `pane` has a line due at its next rest, without taking it.
     pub fn due(&self, pane: &str, seq: Option<u64>) -> bool {
         self.panes.get(pane).is_some_and(|queue| {
-            !queue.paused
+            !queue.holds_head()
                 && !queue.interrupting
                 && queue.typing.is_none()
                 && !queue.lines.is_empty()
@@ -584,10 +642,15 @@ impl Queues {
                 queue.stalled = false;
             }
             Sent::NotNow => {}
-            Sent::Held => queue.paused = true,
-            Sent::Failed(failure) => {
+            // The operator's from here: Hide does not try its own line to
+            // go on again either.
+            Sent::Held | Sent::Failed(_) => {
                 if let Some(line) = queue.lines.iter_mut().find(|line| line.id == id) {
-                    line.failure = Some(failure);
+                    line.go_on = false;
+                    if let Sent::Failed(failure) = sent {
+                        line.failure = Some(failure);
+                    }
+                    line.size = line_size(line);
                 }
                 queue.paused = true;
             }
@@ -604,7 +667,7 @@ impl Queues {
         let Some(queue) = self.panes.get_mut(pane) else {
             return false;
         };
-        if queue.paused || queue.lines.is_empty() {
+        if queue.holds_head() || queue.lines.is_empty() {
             return false;
         }
         let gone = kind.is_none_or(|kind| {
@@ -614,7 +677,8 @@ impl Queues {
         let interrupted = interrupted_at
             .is_some_and(|seq| queue.baseline_seq.is_none_or(|baseline| seq > baseline));
         if gone || interrupted {
-            queue.paused = true;
+            queue.pause();
+            self.forget_empty();
             return true;
         }
         false
@@ -697,6 +761,8 @@ impl Queues {
             max: LINES_MAX,
             full: queue.lines.len() >= LINES_MAX,
             stalled: queue.stalled && !queue.paused && !queue.lines.is_empty(),
+            // The runtime's to say (`Runtime::input_queue_snapshot`).
+            halted: false,
             cleared: queue.cleared.as_ref().map(|cleared| InputQueueCleared {
                 count: cleared.lines.len(),
                 until_unix_ms: cleared.until_ms,
@@ -721,11 +787,13 @@ impl Queues {
             queue
                 .lines
                 .retain(|line| !line.text.trim().is_empty() || !line.paths.is_empty());
-            queue.lines.truncate(LINES_MAX);
+            let go_on = usize::from(queue.go_on().is_some());
+            queue.lines.truncate(LINES_MAX + go_on);
             if let Some(id) = queue.typing.take()
                 && let Some(line) = queue.lines.iter_mut().find(|line| line.id == id)
             {
                 line.failure = Some(Failure::Uncertain);
+                line.go_on = false;
                 queue.paused = true;
             }
             for line in &mut queue.lines {
@@ -738,6 +806,27 @@ impl Queues {
 }
 
 impl Queue {
+    /// Hide's line to go on, which stands at the head while it waits.
+    fn go_on(&self) -> Option<&Line> {
+        self.lines.first().filter(|line| line.go_on)
+    }
+
+    /// Whether a pause holds the head line: every one but Hide's own to go
+    /// on.
+    fn holds_head(&self) -> bool {
+        self.paused && self.go_on().is_none()
+    }
+
+    /// Stops the operator's lines, and drops Hide's own to go on, which a
+    /// stop after it takes back. Whether anything changed.
+    fn pause(&mut self) -> bool {
+        let before = self.lines.len();
+        self.lines.retain(|line| !line.go_on);
+        let paused = !self.paused && !self.lines.is_empty();
+        self.paused |= paused;
+        paused || self.lines.len() != before
+    }
+
     /// Whether the last typed line has not shown its turn yet: the agent's
     /// state has not moved past the one it was typed under (D-02).
     fn settling(&self, seq: Option<u64>) -> bool {
@@ -913,6 +1002,55 @@ mod tests {
         assert!(queues.pause(PANE));
         assert_eq!(queues.route(PANE, Agent::AtRest, Some(1)), Route::Now);
         assert_eq!(queues.route(PANE, Agent::Working, Some(1)), Route::Queue);
+    }
+
+    /// Hide's line to go on after a stop goes before what waits and past the
+    /// operator's pause, which holds the rest still; a stop after it takes
+    /// it back, and one that did not go is the operator's to send.
+    #[test]
+    fn hides_line_to_go_on_goes_first_and_past_a_pause_that_holds_the_rest() {
+        let go_on = |queues: &mut Queues| {
+            queues
+                .push_go_on(PANE, "pi", "go on".into(), Some(4), 0)
+                .unwrap()
+        };
+        for paused in [false, true] {
+            let mut queues = Queues::default();
+            for at in 0..LINES_MAX {
+                push(&mut queues, &format!("line {at}")).unwrap();
+            }
+            if paused {
+                assert!(queues.pause(PANE));
+            }
+            let id = go_on(&mut queues);
+            assert_eq!(go_on(&mut queues), id, "one stands for a second");
+            // A restart keeps it and every line of the operator's.
+            let mut queues = decode(&encode(&queues).unwrap()).unwrap();
+            assert_eq!(texts(&queues).len(), LINES_MAX + 1);
+            // The turn the stop cut was seen before it.
+            assert!(!queues.follow(PANE, Some("claude"), Some(4)));
+            assert!(queues.due(PANE, Some(5)));
+            assert_eq!(queues.take(PANE, None, Some(5)).unwrap().id, id);
+            assert!(queues.settle(PANE, id, Sent::Taken, Some(5), 1));
+            assert_eq!(queues.due(PANE, Some(6)), !paused);
+            assert_eq!(queues.panes[PANE].paused, paused);
+        }
+        for undone in [None, Some(Sent::Held), Some(Sent::Failed(Failure::Refused))] {
+            let mut queues = Queues::default();
+            push(&mut queues, "docs").unwrap();
+            queues.pause(PANE);
+            let id = go_on(&mut queues);
+            match undone {
+                None => assert!(queues.pause(PANE), "the operator's ■"),
+                Some(sent) => {
+                    queues.take(PANE, None, Some(5)).unwrap();
+                    assert!(queues.settle(PANE, id, sent, Some(5), 1));
+                }
+            }
+            assert!(!queues.due(PANE, Some(6)), "{undone:?}");
+            let left = if undone.is_none() { 1 } else { 2 };
+            assert_eq!(texts(&queues).len(), left, "{undone:?}");
+        }
     }
 
     /// B3: the head goes first, one at a time; the next waits until the

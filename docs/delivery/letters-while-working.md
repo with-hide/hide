@@ -134,6 +134,17 @@ Nothing else changes: a `progress` letter to an agent that waits on no answer of
 A mission's round ask to a checker is Hide's status cell, not a letter, so a checker whose own question waits holds it `awaiting_operator` as before.
 Regression owners: `hide-core/src/runtime/tests/awaited_letters.rs`, `a_letter_of_any_kind_from_the_asked_agent_answers_its_waiting_request` and `a_letter_answers_the_wait_of_its_recipient_on_its_sender_whenever_it_waits` in `delivery/mailbox.rs`, `an_answer_is_belled_over_the_agents_own_wait_but_never_into_a_prompt` and `an_answer_over_a_menu_is_held_by_the_composer_read_and_typed_once_the_composer_shows` in `delivery/doorbell.rs`, and `a_parents_reply_or_request_bell_answers_its_child_whatever_name_the_line_shows` in `labels/tests.rs`.
 
+### A letter to an agent of a stopped mission
+
+While the operator holds a whole mission stopped, no bell rings for its Conductor, its workers and checkers or an agent one of them started, `--now` and `--force` included, nor does a status ring, an answer to a decision, a brief typed again or the operator's own line that waits for a turn to end (`Hold::Halted`, `Runtime::line_clear`; [mission-halt.md](../ui-behavior/mission-halt.md)).
+The engine types a line of Hide's only with the answer of that one last look (`PromptBy::Letter`, `engine::Clear`), so no path can type one without asking it.
+The letter stays pending with its bells unspent and is judged again from when the mission goes on; nothing expires it meanwhile, though a `request` still waits for its answer no longer than its 24 hours.
+The brief of an agent whose start was under way when the operator stopped does not reach it: the start answers `mission_stopped`, and the same command goes on with it once the mission does.
+An agent that ran already rests with its brief not typed; one whose start would carry the brief as an argument is not started, and the pane made for it closes.
+The agent's prompt and tool hooks are handed no letter and no status cell, so a prompt the operator types to one of them moves that agent alone; `hide inbox` still reads.
+A letter or a cell does not wake one that sleeps, none of them is put to sleep, and `hide pane send` into its pane is refused `pane_mission_stopped`, one that waited its turn behind another send included.
+When the mission goes on with the operator's words, those are typed into the Conductor first and its letters after them, and the other agents are let go once the turn that took the words ended normally with nothing asked.
+
 ### A confirmation that missed its hook
 
 A hook's confirmation is the only place the fact that its letters reached the agent is known, and the hook lives only as long as the agent waits for it, so a confirmation that does not reach the core in time is kept on the pane's machine and the core asks that machine for it rather than waiting for another hook.

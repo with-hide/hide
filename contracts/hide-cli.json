@@ -7217,6 +7217,7 @@
                 "spawn_incomplete",
                 "mission_brief_missing",
                 "mission_spawn_parent_required",
+                "mission_stopped",
                 "mission_node_held",
                 "mission_gate_before_start",
                 "mission_device_node_refused",
@@ -9181,6 +9182,7 @@
                 "paste_unsupported",
                 "pane_unavailable",
                 "pane_asleep",
+                "pane_mission_stopped",
                 "composer_not_empty",
                 "keys_not_sent",
                 "send_unconfirmed",
@@ -15554,7 +15556,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:b1dfdcafa3951976648d002bfd68fe9e32de14a0453261af47fa90f32d070648",
+    "digest": "sha256:5ccc8a608ba1b8ea2f93675d9961f7ca67d43f369485ea207020afdbf2fccfa5",
     "envelopes": {
         "access": {
             "answer": "value",

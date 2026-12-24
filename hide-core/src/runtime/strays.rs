@@ -322,7 +322,7 @@ fn spawn_stray_prompt(
                     crate::live::CONTROL_WAIT,
                     engine_pane_id,
                     &text,
-                    crate::engine::PromptBy::Letter,
+                    crate::engine::PromptBy::Letter(crate::engine::Clear::by_operator()),
                 )
                 .map_err(crate::live::failed("agent.prompt"))
         },

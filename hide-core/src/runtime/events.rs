@@ -1178,6 +1178,26 @@ pub(super) struct MissionAnswerPayload {
     pub(super) phone: bool,
 }
 
+/// `mission_halt`: the operator's `모두 멈추기` on a running mission, and one
+/// more press on a stopped one, which tries the agents that did not stop
+/// again.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MissionHaltPayload {
+    pub(super) mission: String,
+}
+
+/// `mission_go_on`: the operator's `다시 시작` on the stop `key`, with what
+/// they change in `text`; empty, everyone goes on where they were.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MissionGoOnPayload {
+    pub(super) mission: String,
+    pub(super) key: u64,
+    #[serde(default)]
+    pub(super) text: String,
+}
+
 /// `mission_material`: the operator's `자료 요청` on the question with `key`:
 /// its Conductor is asked once for one page to look at.
 #[derive(Debug, Deserialize)]
@@ -2083,6 +2103,8 @@ pub(super) enum Event {
     SettingsCopyApply(super::settings_copy::SettingsCopyApplyPayload),
     MissionAnswer(MissionAnswerPayload),
     MissionEnd(MissionEndPayload),
+    MissionHalt(MissionHaltPayload),
+    MissionGoOn(MissionGoOnPayload),
     MissionRename(MissionRenamePayload),
     MissionMaterial(MissionMaterialPayload),
     MissionViewReopen(MissionViewReopenPayload),
@@ -2526,6 +2548,8 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         ),
         "mission_answer" => decode!(MissionAnswerPayload, MissionAnswer),
         "mission_end" => decode!(MissionEndPayload, MissionEnd),
+        "mission_halt" => decode!(MissionHaltPayload, MissionHalt),
+        "mission_go_on" => decode!(MissionGoOnPayload, MissionGoOn),
         "mission_rename" => decode!(MissionRenamePayload, MissionRename),
         "mission_material" => decode!(MissionMaterialPayload, MissionMaterial),
         "mission_view_reopen" => decode!(MissionViewReopenPayload, MissionViewReopen),
@@ -4778,6 +4802,10 @@ impl Runtime {
                 },
             ),
             Event::MissionEnd(payload) => self.mission_end_event(&payload.mission),
+            Event::MissionHalt(payload) => self.mission_halt_event(&payload.mission),
+            Event::MissionGoOn(payload) => {
+                self.mission_go_on_event(&payload.mission, payload.key, &payload.text)
+            }
             Event::MissionRename(payload) => self.mission_rename_event(payload),
             Event::MissionMaterial(payload) => {
                 self.mission_material_event(&payload.mission, payload.key)

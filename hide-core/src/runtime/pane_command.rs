@@ -162,6 +162,8 @@ impl Runtime {
                 if paste && !self.takes_one_paste(&observed, &machine) {
                     return Err("paste_unsupported".into());
                 }
+                // Looked at again right before each write.
+                self.pane_send_clear(&observed)?;
                 agent_kind = kind_in(&observed);
                 sent = Some(observed);
                 (
@@ -1498,6 +1500,66 @@ pub(in crate::runtime) mod tests {
             Err("pane_asleep".into())
         );
         assert!(send_engine.lock().unwrap().calls.is_empty());
+    }
+
+    /// Nothing an agent types starts an agent of a mission the operator
+    /// stopped.
+    #[test]
+    fn an_agent_of_a_stopped_mission_takes_no_send() {
+        let send_engine = Arc::new(std::sync::Mutex::new(SendEngine::default()));
+        let (runtime, context, _root, _fake) = send_fixture(send_engine.clone());
+        {
+            let mut guard = runtime.lock().unwrap();
+            let recipient = guard.delivery_observations["recipient"].actor.clone();
+            guard.stopped_mission_for_test(&recipient);
+        }
+        assert_eq!(
+            send(
+                &runtime,
+                &context,
+                "recipient",
+                Some("go on"),
+                &[],
+                true,
+                false
+            ),
+            Err("pane_mission_stopped".into())
+        );
+        assert!(send_engine.lock().unwrap().calls.is_empty());
+    }
+
+    /// A send let in before the operator stopped the mission, which waited
+    /// for its turn behind another, writes nothing after it.
+    #[test]
+    fn a_send_let_in_before_the_stop_writes_nothing_after_it() {
+        use crate::engine::keys::PaneKey;
+        for (text, keys) in [(Some("go on"), vec![]), (None, vec![PaneKey::Enter])] {
+            let send_engine = Arc::new(std::sync::Mutex::new(SendEngine::default()));
+            let (runtime, context, _root, _fake) = send_fixture(send_engine.clone());
+            let mut prepared = {
+                let mut guard = runtime.lock().unwrap();
+                let prepared = guard
+                    .prepare_pane_command(
+                        NODE,
+                        "sender",
+                        &context,
+                        PaneCommand::Send {
+                            pane: "recipient".into(),
+                            text: text.map(str::to_owned),
+                            keys,
+                            enter: false,
+                            paste: false,
+                        },
+                    )
+                    .unwrap();
+                let recipient = guard.delivery_observations["recipient"].actor.clone();
+                guard.stopped_mission_for_test(&recipient);
+                prepared
+            };
+            prepared.runtime = Arc::downgrade(&runtime);
+            assert_eq!(prepared.run(), Err("pane_mission_stopped".into()));
+            assert!(written(&send_engine).is_empty(), "{text:?}");
+        }
     }
 
     /// PRD engine-bundle-1 D-5, B2: an agent is named as a letter's target

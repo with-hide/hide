@@ -246,6 +246,7 @@ pub(crate) fn held_for(hold: Hold) -> Option<HeldFor> {
         Hold::Draft => Some(HeldFor::Draft),
         Hold::ComposerUnreadable => Some(HeldFor::Unreadable),
         Hold::Absent
+        | Hold::Halted
         | Hold::Session
         | Hold::Exhausted
         | Hold::Kind

@@ -348,6 +348,10 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("mission_attention", Window),
     ("mission_brief_read", Screen),
     ("mission_end", Window),
+    // A stop and what ends it are the operator's alone, so no agent undoes
+    // one.
+    ("mission_go_on", Window),
+    ("mission_halt", Window),
     // Who conducts next is the operator's choice (PRD mission-node-simple
     // B15): a window makes the handover, never a tool.
     ("mission_handover", Window),
@@ -659,6 +663,8 @@ mod tests {
             "mission_answer",
             "mission_attention",
             "mission_end",
+            "mission_go_on",
+            "mission_halt",
             "mission_handover",
             "desk_approval",
         ] {

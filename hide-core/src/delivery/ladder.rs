@@ -4,7 +4,7 @@
 //! The agent's own record proves intake; a lost answer is never retried blindly.
 
 use crate::delivery::typed::SendRoute;
-use crate::engine::{Engine, EngineError, Wait};
+use crate::engine::{Clear, Engine, EngineError, Wait};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -138,7 +138,13 @@ fn seen(
 /// Submits input once through the pane's engine, on its owning machine,
 /// with each tab expanded to four spaces first, the same rule the launch
 /// argument and prompt identity use (`hide_agent_hooks::delivery::input_text`).
-pub(crate) fn deliver(engine: &dyn Engine, target: &InputTarget, text: &str) -> Delivered {
+/// `clear` is the last look the caller made right before.
+pub(crate) fn deliver(
+    engine: &dyn Engine,
+    target: &InputTarget,
+    text: &str,
+    clear: Clear,
+) -> Delivered {
     let text = hide_agent_hooks::delivery::input_text(text);
     answered(
         target,
@@ -147,14 +153,15 @@ pub(crate) fn deliver(engine: &dyn Engine, target: &InputTarget, text: &str) -> 
             Wait::Small(PROMPT_TIMEOUT),
             &target.raw_pane_id,
             &text,
-            crate::engine::PromptBy::Letter,
+            crate::engine::PromptBy::Letter(clear),
         ),
     )
 }
 
 /// Presses Enter in the pane for a line Hide typed there that its composer
-/// still shows, unsubmitted, and nothing else (`composer::Shows::Typed`).
-pub(crate) fn press_enter(engine: &dyn Engine, target: &InputTarget) -> Delivered {
+/// still shows, unsubmitted, and nothing else (`composer::Shows::Typed`): it
+/// begins the turn the line would have, so it is asked for as one.
+pub(crate) fn press_enter(engine: &dyn Engine, target: &InputTarget, _clear: Clear) -> Delivered {
     answered(
         target,
         ENTER,
@@ -249,7 +256,12 @@ mod tests {
             raw_pane_id: "w1:p2".into(),
         };
         assert_eq!(
-            deliver(fake.engine().as_ref(), &target, "letter"),
+            deliver(
+                fake.engine().as_ref(),
+                &target,
+                "letter",
+                Clear::by_operator()
+            ),
             Delivered::Sent(SendRoute::Typed)
         );
         let calls = fake.calls();
@@ -272,7 +284,8 @@ mod tests {
             deliver(
                 fake.engine().as_ref(),
                 &target,
-                "names no file.\n\tIt needs no change.\nReply TOKEN"
+                "names no file.\n\tIt needs no change.\nReply TOKEN",
+                Clear::by_operator()
             ),
             Delivered::Sent(SendRoute::Typed)
         );
@@ -308,7 +321,12 @@ mod tests {
                 refused(code, "refused before typing")
             });
             assert_eq!(
-                deliver(fake.engine().as_ref(), &target, "letter"),
+                deliver(
+                    fake.engine().as_ref(),
+                    &target,
+                    "letter",
+                    Clear::by_operator()
+                ),
                 Delivered::NotYet("engine_refused"),
                 "{code}"
             );
@@ -319,14 +337,20 @@ mod tests {
                 fake.engine().as_ref(),
                 &target,
                 "spawn-1",
-                "brief"
+                "brief",
+                Clear::by_operator()
             ),
             Err("brief_not_submitted".to_owned())
         );
 
         let uncertain = FakeEngine::start(|_, _| unanswered("the answer never came"));
         assert_eq!(
-            deliver(uncertain.engine().as_ref(), &target, "letter"),
+            deliver(
+                uncertain.engine().as_ref(),
+                &target,
+                "letter",
+                Clear::by_operator()
+            ),
             Delivered::Lost("engine_call_failed"),
         );
     }

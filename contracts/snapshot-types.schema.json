@@ -17799,6 +17799,10 @@
           "type": "boolean",
           "description": "The line typed last opened no turn the doorbell could see, so the\nnext waits for `▶ 이어 보내기` or the agent's next move."
         },
+        "halted": {
+          "type": "boolean",
+          "description": "The operator stopped its agent's mission, so the line waits until the\nmission goes on."
+        },
         "cleared": {
           "description": "What `모두 지우기` took, while `되돌리기` can bring it back.",
           "allOf": [
@@ -21772,6 +21776,14 @@
           "type": "boolean",
           "description": "The operator asked the Conductor to end the mission and it has not\nclosed it yet (`미션 종료`)."
         },
+        "halt": {
+          "description": "The operator stopped the whole mission (`모두 멈추기`) and it has not\ngone on yet; absent for one that goes on. `status` stays `running`,\nwhich is what a phone from before the stop reads.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/MissionHalt"
+            }
+          ]
+        },
         "conductor_letters": {
           "anyOf": [
             {
@@ -22003,6 +22015,11 @@
           "type": "string",
           "const": "recent",
           "description": "The quiet period after the Conductor's last work or input: the input is\nempty, but a press may not be wanted yet, so it says what happened."
+        },
+        {
+          "type": "string",
+          "const": "halted",
+          "description": "The operator stopped the mission: it goes once the mission goes on."
         }
       ],
       "description": "Why a waiting answer is not typed yet, in the words the operator can act\non: the Conductor works, the operator's own typing is in its input, the\nquiet period after either, or a menu of its own waits; every other wait ends on its own and has no word.\n`Forced` is the press of `지금 보내기`, until the doorbell types it or\nfinds text in the input and gives the earlier reason back."
@@ -22941,6 +22958,210 @@
         "end"
       ],
       "description": "When a node's gate asks the operator (PRD node-presets D-06): once the\nConductor shows its screens or the node's own lines are met, before its\nCI and checkers (`end`, the gate of PRD mission-human-gate, as the\noperator decided 2026-11-14), or before its work starts, once every node\nit depends on is done (`start`)."
+    },
+    "MissionHalt": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Names the stop: what `mission_go_on` answers."
+        },
+        "since_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stage": {
+          "$ref": "#/$defs/MissionHaltStage"
+        },
+        "failed": {
+          "description": "Why the words of the last press did not reach the Conductor.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/MissionAnswerFailure"
+            }
+          ]
+        },
+        "unsent": {
+          "type": "string",
+          "description": "The operator's words no turn took yet, which the box starts with."
+        },
+        "moving": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MissionHaltMoving"
+          },
+          "description": "The agents not at rest under the stop, each with why."
+        }
+      },
+      "required": [
+        "key",
+        "since_unix_ms",
+        "stage",
+        "moving"
+      ],
+      "description": "A stopped mission as the screens and `hide mission show` draw it."
+    },
+    "MissionHaltMoving": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "conductor": {
+          "type": "boolean",
+          "description": "The mission's Conductor, which the screens name so."
+        },
+        "why": {
+          "$ref": "#/$defs/MissionHaltMovingWhy"
+        }
+      },
+      "required": [
+        "agent_id",
+        "name",
+        "pane_id",
+        "conductor",
+        "why"
+      ],
+      "description": "One agent of a stopped mission that is not at rest."
+    },
+    "MissionHaltMovingWhy": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "device_disconnected",
+            "unsupported",
+            "unconfirmed"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "background",
+          "description": "Its turn is over and work it left in the background still runs."
+        },
+        {
+          "type": "string",
+          "const": "working",
+          "description": "It works again: the operator typed to it, or it set itself going."
+        }
+      ],
+      "description": "Why an agent of a stopped mission is not at rest."
+    },
+    "MissionHaltPlan": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "conductor",
+          "description": "The Conductor's turn that changes the plan."
+        },
+        {
+          "type": "string",
+          "const": "question",
+          "description": "The operator's answer to what the Conductor asked instead."
+        },
+        {
+          "type": "string",
+          "const": "error",
+          "description": "That turn ended on an error of the Conductor's provider."
+        },
+        {
+          "type": "string",
+          "const": "limit",
+          "description": "That turn ended at the Conductor's usage limit."
+        },
+        {
+          "type": "string",
+          "const": "interrupted",
+          "description": "That turn was interrupted."
+        },
+        {
+          "type": "string",
+          "const": "gone",
+          "description": "No Conductor holds the mission any more."
+        },
+        {
+          "type": "string",
+          "const": "end",
+          "description": "The Conductor was asked to end the mission."
+        }
+      ],
+      "description": "What a mission going on with words waits on."
+    },
+    "MissionHaltStage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "const": "stopped"
+            }
+          },
+          "required": [
+            "at"
+          ],
+          "description": "Everyone rests; the box asks what to change."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "const": "telling"
+            },
+            "words": {
+              "type": "string"
+            },
+            "state": {
+              "description": "Where their delivery stands; absent for a Hide Bot thread, whose\nnext turn takes them.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/MissionAnswerState"
+                }
+              ]
+            },
+            "hold": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/MissionAnswerHold"
+                }
+              ]
+            }
+          },
+          "required": [
+            "at",
+            "words"
+          ],
+          "description": "The words are on their way to the Conductor."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "const": "planning"
+            },
+            "waits_on": {
+              "$ref": "#/$defs/MissionHaltPlan"
+            }
+          },
+          "required": [
+            "at",
+            "waits_on"
+          ],
+          "description": "The Conductor changes the plan; the others go on when it is done."
+        }
+      ],
+      "description": "How far the mission is on its way to going on."
     },
     "MissionHeldCellReason": {
       "oneOf": [

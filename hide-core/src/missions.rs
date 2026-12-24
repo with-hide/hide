@@ -1471,7 +1471,7 @@ pub(crate) struct TurnAnswer {
 
 /// Why the operator's last answer from the banner did not reach the
 /// Conductor (B28, B39).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionAnswerFailure"))]
@@ -2429,6 +2429,10 @@ pub struct Mission {
     /// instead of the plan's until a plan gives the mission another title
     /// than the one before (`apply_plan`).
     pub given_title: Option<String>,
+    /// The operator stopped the whole mission (`mission_halt`), until it
+    /// goes on: none while it does. A build from before it ignores and drops
+    /// it, so its missions go on.
+    pub halt: Option<crate::mission_halt::Halt>,
 }
 
 /// How long the operator's handover waits for the session it started.
@@ -2464,6 +2468,19 @@ pub(crate) fn is_zero_u64(value: &u64) -> bool {
 }
 
 impl Mission {
+    /// The mission stood stopped from `since` to `now`: the deadline of each
+    /// waiting node not settled yet moves on by as long.
+    pub(crate) fn waits_paused(&mut self, since: u64, now: u64) {
+        for (plan, state) in self.blueprint.nodes.iter_mut().zip(&self.nodes) {
+            if plan.kind == NodeKind::Wait
+                && !matches!(state.status, NodeStatus::Done | NodeStatus::Dropped)
+                && let Some(until) = &mut plan.wait_until_unix_ms
+            {
+                *until = until.saturating_add(now.saturating_sub(since));
+            }
+        }
+    }
+
     /// The (checker registration, Conductor) pairs of `node`: the checkers
     /// bound to its lines, each with this mission's Conductor. A letter from
     /// one to the other is what `hide mission show <node>` lists for its
@@ -5287,6 +5304,9 @@ pub fn next_action(code: &str) -> &'static str {
         "mission_node_held" => {
             "The node is held: lift it with `hide mission node <key> --no-hold` before you start it"
         }
+        "mission_stopped" => {
+            "The operator stopped this mission, so no agent starts in it until it goes on (the detail says when); you can still change the plan, set a node dropped and end its worker"
+        }
         "mission_node_started" => {
             "The node's worker is starting now, so a hold would not stop it: hold the node once it is at work, which holds its merge"
         }
@@ -6054,6 +6074,7 @@ pub(crate) mod tests {
             reopened_on: None,
             handover: None,
             given_title: None,
+            halt: None,
         }
     }
 

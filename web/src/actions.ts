@@ -2714,6 +2714,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     endMission(missionId: string) {
       dispatch({ schema_version: 2, kind: "mission_end", payload: { mission: missionId } });
     },
+    /** 모두 멈추기 (missions.md, Stopping a whole mission): everyone of the mission rests until the operator goes on; pressed on a stopped one, the agents that did not stop are tried again. */
+    haltMission(missionId: string) {
+      dispatch({ schema_version: 2, kind: "mission_halt", payload: { mission: missionId } });
+    },
+    /** 다시 시작 on the stop `key`: `text` goes to the Conductor, who changes the plan first; empty, everyone goes on where they were. */
+    goOnMission(missionId: string, key: number, text: string) {
+      dispatch({ schema_version: 2, kind: "mission_go_on", payload: { mission: missionId, key, text } });
+    },
     /** A person's title for a mission, or with `node` one of its nodes; `null` goes back to the plan's (issue 3465), answered on `status.mission_rename`. */
     renameMission(missionId: string, node: string | null, title: string | null, requestId: string) {
       dispatch({ schema_version: 2, kind: "mission_rename", payload: { request_id: requestId, mission: missionId, node, title } });

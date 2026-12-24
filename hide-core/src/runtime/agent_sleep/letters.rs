@@ -371,6 +371,9 @@ impl Runtime {
                     // letter (including one whose hook timed out after a pull)
                     // wakes it until confirmed.
                     && !self.letter_wakes.woke.contains_key(&letter.id)
+                    // The operator stopped its mission: it sleeps on, and the
+                    // letter wakes it once the mission goes on.
+                    && !self.halt_holds(&letter.recipient)
             })
             .filter_map(|letter| self.asleep_route(&letter.recipient))
             .filter(|(_, stage)| matches!(stage, Stage::Sleeping | Stage::Failed(_)))

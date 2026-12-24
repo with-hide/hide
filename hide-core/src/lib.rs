@@ -74,6 +74,7 @@ mod memory_pressure;
 pub mod minute;
 pub mod mission_criteria;
 pub mod mission_events;
+pub mod mission_halt;
 mod mission_health;
 pub mod mission_issues;
 mod mission_record;

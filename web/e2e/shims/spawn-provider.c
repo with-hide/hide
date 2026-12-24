@@ -36,6 +36,12 @@ static FILE *file_open(const char *value) {
   free(filename);
   return result;
 }
+static FILE *file_append(const char *value) {
+  WCHAR *filename = wide(value);
+  FILE *result = _wfopen(filename, L"ab");
+  free(filename);
+  return result;
+}
 static void raw_terminal(void) {
   HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
   DWORD mode;
@@ -212,6 +218,7 @@ static long long monotonic_ms(void) { return (long long)GetTickCount64(); }
 #endif
 #define process_id getpid
 #define file_open(value) fopen(value, "wb")
+#define file_append(value) fopen(value, "ab")
 typedef ssize_t fixture_count_t;
 #define terminal_read(bytes, size) read(0, bytes, size)
 #define terminal_write(bytes, size) write(1, bytes, size)
@@ -514,6 +521,15 @@ int main(int argc, char **argv) {
     FILE *file = file_open(marker);
     if (!file || fclose(file) != 0) return 1;
   }
+  /* What is typed is kept under the pane's id, as the `claude` stand-in
+     keeps it (`engine-fixture.ts`, `paneInputLog`). */
+  FILE *typed = NULL;
+  if (root) {
+    char log[4096];
+    if (snprintf(log, sizeof log, "%s/input-%s.log", root, pane) >= (int)sizeof log) return 1;
+    for (char *at = log + strlen(root); *at; at++) if (*at == ':') *at = '-';
+    if (!(typed = file_append(log))) return 1;
+  }
   char bytes[16384];
   /* Everything else typed is echoed, as the `claude` stand-in echoes it
      (`claude-shim.c`), so a spec draws the screens an engine reads an
@@ -521,6 +537,7 @@ int main(int argc, char **argv) {
   static char echo[sizeof bytes * 2];
   fixture_count_t count;
   while ((count = terminal_read(bytes, sizeof bytes)) > 0) {
+    if (typed && (fwrite(bytes, 1, (size_t)count, typed) != (size_t)count || fflush(typed) != 0)) return 1;
     size_t out = 0;
     for (fixture_count_t i = 0; i < count; i++) {
       if (bytes[i] == '!') continue;
