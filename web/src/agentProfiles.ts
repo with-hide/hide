@@ -8,7 +8,7 @@ import { agentAdapter, builtinAgentAdapter } from "./agentAdapters";
 import { PROVIDER_KINDS, catalogFor, takesModel, type AgentKind, type ModelCatalog, type ProfileItem, type ProviderKind } from "./agentPicker";
 import type { AgentProfilesView, ProfileAccountWay, ProfileDraft, ProfileInstall, ProfileRefusal, ProfileView, ProfilesMachine, ProjectProfileChoice } from "./components/agent-profiles";
 import type { AgentUsage, LimitCell } from "./generated/hided-ws";
-import { localDeviceId, type AgentProfileAnswer, type AgentProfileWire, type Device, type MachineAgentProfiles, type SnapshotRest } from "./snapshot";
+import { catalogWorkspaces, localDeviceId, type AgentProfileAnswer, type AgentProfileWire, type Device, type MachineAgentProfiles, type SnapshotRest } from "./snapshot";
 import type { StartTarget, StartTargets } from "./startTargets";
 import { limitWindow, windowPercent } from "./usage";
 
@@ -341,6 +341,11 @@ export function startCatalog(rest: SnapshotRest | null, kind: AgentKind, place: 
   const listed = listedProfiles(rest?.navigator?.devices?.find((row) => row.id === place.deviceId));
   const row = listed?.profiles.find((one) => one.id === profile);
   return catalogFor(rest?.status?.background_ai, kind, row ? { id: row.id, version: row.version } : null, place.deviceId === localDeviceId(rest) ? null : place.deviceId);
+}
+
+/** The project that holds the checkout `path` on `deviceId`, by id; empty where none lists it, which picks no project's profile. */
+export function projectAt(rest: SnapshotRest | null, deviceId: string, path: string): string {
+  return catalogWorkspaces(rest).find((row) => row.device_id === deviceId && row.checkouts.some((checkout) => checkout.path === path))?.id ?? "";
 }
 
 /**

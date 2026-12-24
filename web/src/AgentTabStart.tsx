@@ -2,7 +2,8 @@ import { BriefcaseBusinessIcon, TerminalIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Actions } from "./actions";
 import type { AgentStartTarget } from "./agentLayout";
-import { rememberedSelection, effortToSend, modelToSend, selectKind, type AgentKind } from "./agentPicker";
+import { launchToSend, rememberedSelection, selectKind, type AgentKind } from "./agentPicker";
+import { projectAt } from "./agentProfiles";
 import { AgentPicker, useStartCatalog } from "./components/agent-picker";
 import { Button } from "./components/ui/button";
 import { deviceConnected } from "./devices";
@@ -44,7 +45,7 @@ export function InlineStartHost() {
         const key = inlineStartKey(device, path, target);
         if (store.retarget(device, path, receipt.request_id, target) || useInlineStarts.getState().drafts[key]) continue;
         const selection = selectKind((receipt.agent_kind ?? "terminal") as AgentKind, rest?.ui_state?.agent_start);
-        store.put(key, { text: "", selection, request: { id: receipt.request_id, sentAt: 0, provider: selection.kind, model: selection.model, effort: selection.effort, prompt: null, target, restored: true }, phase: "unknown", taskId: null, failure: null });
+        store.put(key, { text: "", selection, request: { id: receipt.request_id, sentAt: 0, provider: selection.kind, launch: launchToSend(selection, null), prompt: null, target, restored: true }, phase: "unknown", taskId: null, failure: null });
       }
       for (const [key, draft] of Object.entries(useInlineStarts.getState().drafts)) {
         if (!draft.request) continue;
@@ -94,7 +95,7 @@ export function AgentTabStart({ workspace, target, groupName, actions }: { works
   const held = useInlineStarts((state) => state.drafts[key]);
   const [initial] = useState<InlineStartDraft>(() => ({ text: "", selection: rememberedSelection(useShellStore.getState().rest?.ui_state?.agent_start), request: null, phase: "editing", taskId: null, failure: null }));
   const draft = held ?? initial;
-  const project = useShellStore((state) => catalogWorkspaces(state.rest).find((row) => row.device_id === workspace.device_id && row.checkouts.some((checkout) => checkout.path === workspace.path))?.id ?? "");
+  const project = useShellStore((state) => projectAt(state.rest, workspace.device_id, workspace.path));
   const catalog = useStartCatalog(draft.selection.kind, { device_id: workspace.device_id, id: project });
   const [full, setFull] = useState(false);
   const connected = useShellStore((state) => state.connection === "live" && deviceConnected(state.rest, workspace.device_id));
@@ -113,11 +114,10 @@ export function AgentTabStart({ workspace, target, groupName, actions }: { works
       if (update({ ...latest, request: latest.request ? { ...latest.request, sentAt: Date.now(), beforeAnswer } : null, phase: "pending", failure: null })) actions.retryTaskAgent(latest.taskId);
       return;
     }
-    const launch = { model: modelToSend(latest.selection), effort: effortToSend(latest.selection, catalog) };
-    const none = { model: null, effort: null };
-    const request = latest.request ? { ...latest.request, sentAt: Date.now(), beforeAnswer, ...(latest.request.restored && !confirmOnly ? { prompt: latest.request.provider === "terminal" ? null : latest.text.trim() || null, ...(latest.request.provider === "terminal" ? none : launch), restored: false } : {}) } : { id: startRequestId(), sentAt: Date.now(), provider: terminal ? "terminal" : latest.selection.kind, ...(terminal ? none : launch), prompt: terminal ? null : latest.text.trim() || null, target };
+    const launch = launchToSend(latest.selection, catalog);
+    const request = latest.request ? { ...latest.request, sentAt: Date.now(), beforeAnswer, ...(latest.request.restored && !confirmOnly ? { prompt: latest.request.provider === "terminal" ? null : latest.text.trim() || null, launch: latest.request.provider === "terminal" ? null : launch, restored: false } : {}) } : { id: startRequestId(), sentAt: Date.now(), provider: terminal ? "terminal" : latest.selection.kind, launch: terminal ? null : launch, prompt: terminal ? null : latest.text.trim() || null, target };
     if (!update({ ...latest, request, phase: "pending", failure: null })) return;
-    actions.startAgent({ target: { checkoutPath: workspace.path }, deviceId: workspace.device_id, provider: request.provider, model: request.model, effort: request.effort, prompt: request.prompt, requestId: request.id, tabTarget: request.target, confirmOnly });
+    actions.startAgent({ target: { checkoutPath: workspace.path }, deviceId: workspace.device_id, provider: request.provider, launch: request.launch, prompt: request.prompt, requestId: request.id, tabTarget: request.target, confirmOnly });
   };
   const failure = draft.failure ? "key" in draft.failure ? t(draft.failure.key) : draft.failure.message : null;
   return <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-lg" data-agent-tab-start={target.tab_id ?? "empty"}>

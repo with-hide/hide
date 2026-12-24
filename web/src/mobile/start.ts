@@ -95,21 +95,25 @@ export function selectionOf(catalog: StartCatalog | null, choice: StartChoice): 
   return { target, project, kind, model, effort: effort !== null && efforts.includes(effort) ? effort : null, efforts, catalog: list };
 }
 
+/** No machine's id, whose lists nobody sends. */
+const NOWHERE = "";
+
 /**
  * The model list a start of `kind` in `target` is chosen from, by the desktop's own rule (`catalogFor`): the machine's, in the profile
- * the start runs with. An older computer sends its models' ids alone; one with none to list leaves the default.
+ * the start runs with, and with no target the computer's own models by name alone, since where it would run is not known. An older
+ * computer sends its models' ids alone; one with none to list leaves the default.
  */
 function listOf(catalog: StartCatalog | null, entry: StartKindEntry | null, target: StartTarget | null, kind: StartKind): ModelCatalog {
   if (!catalog?.agents) return entry && entry.models.length > 0 ? { state: "ready", models: entry.models } : { state: "unavailable", reason: null };
   // The computer sends each profile's list as read at its version now, by its name.
   const providers = catalog.agents.map((row) => ({ ...row, profile_models: row.profile_models.map((read) => ({ ...read, version: 0 })) }));
   const profile = target?.profiles?.[kind];
-  return catalogFor({ providers }, kind, profile ? { id: profile, version: 0 } : null, target && target.device_label !== null ? target.device_id : null, null);
+  return catalogFor({ providers }, kind, profile ? { id: profile, version: 0 } : null, target ? (target.device_label === null ? null : target.device_id) : NOWHERE, null);
 }
 
-/** The selection of a hand-over of a pull request in `project`: where its start would run, whose accounts and lists its choices are. */
+/** The selection of a hand-over of a pull request in `project`: where its start would run, whose accounts and lists its choices are; a project the catalog left out has none, and no other project's stand in for it. */
 export function delegateSelection(catalog: StartCatalog | null, choice: StartChoice, project: string): StartSelection {
-  return selectionOf(catalog, { ...choice, target: catalog?.targets.find((target) => target.project_id === project)?.id ?? null });
+  return selectionOf(catalog && { ...catalog, targets: catalog.targets.filter((target) => target.project_id === project) }, choice);
 }
 
 /** An agent of the sheet's list as a start in the chosen place runs it: the profile it runs with, null for the agent's default account, and that account's weekly percent left, null where it is not known. */

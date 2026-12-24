@@ -172,6 +172,14 @@ export function defaultEffort(selection: Pick<AgentSelection, "kind" | "model">,
   return effortsSaid(catalog, modelToSend(selection))?.default ?? null;
 }
 
+/** What a start names of its model and effort, each null for the CLI's own default. */
+export type Launch = { model: string | null; effort: string | null };
+
+/** What a start of `selection` sends, from the list its menus show: the one place every start surface takes it from. */
+export function launchToSend(selection: AgentSelection, catalog: ModelCatalog | null): Launch {
+  return { model: modelToSend(selection), effort: effortToSend(selection, catalog) };
+}
+
 /** Forgets the kept lists; tests start from a page that has seen none. */
 export function forgetCatalogs() {
   lastLists.clear();

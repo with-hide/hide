@@ -7,7 +7,7 @@ import { projectBaseBranch } from "./projectSettings";
 
 import { useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
-import { rememberedSelection, effortToSend, modelToSend, type AgentSelection } from "./agentPicker";
+import { launchToSend, rememberedSelection, type AgentSelection } from "./agentPicker";
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
 import { AgentPicker, useStartCatalog } from "./components/agent-picker";
 import { Badge } from "./components/ui/badge";
@@ -312,8 +312,7 @@ function NewWorktreeDialog({ actions, workspace, onClose }: { actions: Actions; 
       branch: name,
       baseBranch: base || null,
       agentKind: agent.kind === "terminal" ? null : agent.kind,
-      model: modelToSend(agent),
-      effort: effortToSend(agent, catalog),
+      launch: launchToSend(agent, catalog),
       purpose: purpose.trim() ? normalizePurpose(purpose.trim()) : null,
     });
   };
@@ -687,7 +686,7 @@ export function WorkspaceNotices({ actions }: { actions: Actions }) {
         dismissLabel={t("workspace.dismiss")}
         actions={
           <>
-            <Button variant="text" size="inline" disabled={!liveConnected || checking} onClick={() => actions.startAgent({ target: { checkoutPath: path }, deviceId: device, provider: (receipt.agent_kind ?? "terminal") as AgentKind, requestId: receipt.request_id, tabTarget: receiptTarget(receipt), confirmOnly: true })} data-live-start-check="true">
+            <Button variant="text" size="inline" disabled={!liveConnected || checking} onClick={() => actions.startAgent({ target: { checkoutPath: path }, deviceId: device, launch: null, provider: (receipt.agent_kind ?? "terminal") as AgentKind, requestId: receipt.request_id, tabTarget: receiptTarget(receipt), confirmOnly: true })} data-live-start-check="true">
               {t("groups.confirm")}
             </Button>
             {receipt.pane_id ? (

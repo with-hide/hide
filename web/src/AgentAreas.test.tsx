@@ -65,7 +65,7 @@ const show = async (receipt: AgentStartReceiptSnapshot, origin: Origin) => {
   // the start filled; after a restart the page holds nothing.
   if (origin === "on the page that sent it") {
     const target = receiptTarget(receipt);
-    useInlineStarts.getState().put(inlineStartKey("local", "/fixture", target), { text: "say hi", selection: { kind: "claude", model: null, effort: null }, request: { id: receipt.request_id, sentAt: Date.now(), provider: "claude", model: null, effort: null, prompt: "say hi", target }, phase: "pending", taskId: null, failure: null });
+    useInlineStarts.getState().put(inlineStartKey("local", "/fixture", target), { text: "say hi", selection: { kind: "claude", model: null, effort: null }, request: { id: receipt.request_id, sentAt: Date.now(), provider: "claude", launch: { model: null, effort: null }, prompt: "say hi", target }, phase: "pending", taskId: null, failure: null });
   }
   await act(async () => useShellStore.setState({ connection: "live", rest: { ...rest, ...(origin === "beside another start's answer" ? { task_operation: unrelated } : {}), workspace_view: { device_id: "local", path: "/fixture", open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view", agent_layout: layout } } as never }));
   await act(async () => {

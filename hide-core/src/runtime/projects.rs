@@ -4981,13 +4981,10 @@ impl Runtime {
         // 이어받기 resumes its gone Conductor's session by its id alone, which
         // the mission's record kept with the profile it started with.
         match self.conductor_resume_profile(&payload) {
-            Ok(Some(recorded)) => self.start_in_checkout(
-                payload,
-                true,
-                None,
-                StartProfile::Recorded(recorded.as_ref()),
-            ),
-            Ok(None) => self.start_in_checkout(payload, true, None, StartProfile::Unrecorded),
+            Ok(Some(recorded)) => {
+                self.start_in_checkout(payload, None, StartProfile::Recorded(recorded.as_ref()))
+            }
+            Ok(None) => self.start_in_checkout(payload, None, StartProfile::Unrecorded),
             Err(kind) => {
                 self.set_request_error(
                     kind,
@@ -5000,15 +4997,13 @@ impl Runtime {
         }
     }
 
-    /// A start in a checkout's new tab; `remember` false keeps the start out
-    /// of the remembered agent choice (an archive resume). `cwd` is a folder
-    /// inside the checkout the resumed conversation ran in; one outside it is
-    /// ignored and the tab starts at the checkout. `recorded` says what the
-    /// caller knows of the profile ([`StartProfile`]).
+    /// A start in a checkout's new tab. `cwd` is a folder inside the checkout
+    /// the resumed conversation ran in; one outside it is ignored and the tab
+    /// starts at the checkout. `recorded` says what the caller knows of the
+    /// profile ([`StartProfile`]).
     pub(super) fn start_in_checkout(
         &mut self,
         mut payload: AgentStartInCheckoutPayload,
-        remember: bool,
         cwd: Option<String>,
         recorded: StartProfile<'_>,
     ) -> bool {
@@ -5257,9 +5252,9 @@ impl Runtime {
             operation.device_id = (!local).then(|| device.clone());
             operation.stays_behind = payload.stay_behind;
         }
-        // A resume Hide makes from the archive is not the operator's choice
-        // of agent.
-        if remember && !payload.confirm_only {
+        // A resume goes on with a session's own agent: it is no choice of what
+        // to start next, so it leaves the remembered one as it was.
+        if resume.is_none() && !payload.confirm_only {
             self.remember_agent_choice(agent_kind.as_deref(), &launch);
         }
         let profile = match (&resume, recorded) {

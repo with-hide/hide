@@ -7,7 +7,7 @@
 import { FileTextIcon, CircleDotIcon, RotateCcwIcon, SparklesIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { Actions } from "./actions";
-import { rememberedSelection, effortToSend, modelToSend, type AgentSelection, type ModelCatalog } from "./agentPicker";
+import { launchToSend, rememberedSelection, type AgentSelection, type ModelCatalog } from "./agentPicker";
 import { AgentPicker, useStartCatalog } from "./components/agent-picker";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
@@ -187,12 +187,12 @@ export function StartIssueDialog({ actions, workspace, task, onClose }: { action
       return;
     }
     const text = prompt.trim();
-    const launch = { model: modelToSend(agent), effort: effortToSend(agent, catalog) };
+    const launch = launchToSend(agent, catalog);
     if (!git) {
       const folder = workspace.checkouts[0];
       if (!folder) return;
       if (agent.kind === "terminal") return;
-      actions.startAgent({ target: { checkoutPath: folder.path }, deviceId: workspace.device_id, provider: agent.kind, ...launch, prompt: text || null });
+      actions.startAgent({ target: { checkoutPath: folder.path }, deviceId: workspace.device_id, provider: agent.kind, launch, prompt: text || null });
       onClose();
       return;
     }
@@ -204,7 +204,7 @@ export function StartIssueDialog({ actions, workspace, task, onClose }: { action
       branch,
       baseBranch: base || null,
       agentKind: agent.kind === "terminal" ? null : agent.kind,
-      ...launch,
+      launch,
       purpose: null,
       taskKey: task.key,
       prompt: text || null,

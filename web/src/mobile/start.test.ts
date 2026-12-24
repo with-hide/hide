@@ -119,6 +119,10 @@ describe("the lists and the effort of a newer computer", () => {
     expect(at("rc1").catalog).toMatchObject({ models: ["sonnet", "opus"], runsDefault: "sonnet" });
     // A hand-over is chosen where its pull request's project is.
     expect(delegateSelection(newer, NO_CHOICE, "w2").catalog).toMatchObject({ models: ["glm"] });
+    // One in a project the catalog left out names the models alone, never another project's defaults.
+    const unlisted = delegateSelection(newer, NO_CHOICE, "w-left-out");
+    expect(unlisted).toMatchObject({ target: null, kind: "claude", effort: "low" });
+    expect(unlisted.catalog).toEqual({ state: "ready", models: ["opus", "sonnet"], labels: { opus: "Opus 5.6" } });
   });
 
   it("opens on the remembered effort while the agent takes it, and offers none to one that takes none", () => {

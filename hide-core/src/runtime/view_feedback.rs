@@ -1084,7 +1084,6 @@ impl Runtime {
                 stay_behind: false,
                 profile: None,
             },
-            true,
             None,
             super::projects::StartProfile::Recorded(opener.profile.as_ref()),
         );

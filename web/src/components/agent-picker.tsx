@@ -5,6 +5,7 @@ import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { defaultEffort, defaultModel, effortsFor, effortToSend, modelLabel, modelToSend, selectKind, providerLabel, PROVIDER_KINDS, type AgentKind, type AgentSelection, type ModelCatalog, type ProviderKind } from "../agentPicker";
 import { itemName, startCatalog, type StartItem } from "../agentProfiles";
+import { useShallow } from "zustand/react/shallow";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
 import { cn } from "../lib/utils";
@@ -94,8 +95,8 @@ function useCatalogObservation(actions: Actions) {
 
 /** The list a start of `kind` in `project` is chosen from (`startCatalog`): in `profile`, else in the one the core picks there. */
 export function useStartCatalog(kind: AgentKind, project: { device_id: string; id: string }, profile?: string): ModelCatalog | null {
-  const rest = useShellStore((s) => s.rest);
-  return startCatalog(rest, kind, { deviceId: project.device_id, workspaceId: project.id }, profile);
+  // Shallow, so a snapshot that moved none of the list's parts draws nothing again.
+  return useShellStore(useShallow((s) => startCatalog(s.rest, kind, { deviceId: project.device_id, workspaceId: project.id }, profile)));
 }
 
 export function AgentPicker({

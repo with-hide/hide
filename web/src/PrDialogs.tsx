@@ -8,7 +8,7 @@
 import { pullWords } from "./codeHost";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Actions } from "./actions";
-import { rememberedSelection, effortToSend, modelToSend, type AgentSelection } from "./agentPicker";
+import { launchToSend, rememberedSelection, type AgentSelection } from "./agentPicker";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
@@ -271,7 +271,7 @@ export function PrDelegateDialog({ actions, workspace, pr, intent, onClose }: { 
   const submit = () => {
     if (working || !branch || agent.kind === "terminal") return;
     setRequest({ afterId: actions.taskIdNow(), at: Date.now(), newWorktree: checkout === null });
-    actions.delegatePullRequest(workspace, pr.number, agent.kind, { model: modelToSend(agent), effort: effortToSend(agent, catalog) }, prompt, checkout === null ? "worktree_create" : "agent_start", intent);
+    actions.delegatePullRequest(workspace, pr.number, agent.kind, launchToSend(agent, catalog), prompt, checkout === null ? "worktree_create" : "agent_start", intent);
   };
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>

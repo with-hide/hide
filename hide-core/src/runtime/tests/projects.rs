@@ -2337,6 +2337,16 @@ fn a_chosen_effort_reaches_the_launch_arguments_and_is_remembered_for_its_agent(
     ends_with(&runtime, &["--model", "opus"]);
     let choice = runtime.snapshot.ui_state.agent_start.clone();
     assert_eq!(choice.efforts, [remembered("codex", "low")].into());
+
+    // Resuming a session names no choice, and forgets none.
+    let session = "0b0f7c52-3f0a-4c1e-9a55-0c8f5a1d2e3f";
+    assert!(runtime.dispatch_json(&start(
+        "codex",
+        serde_json::json!({"resume_session_id": session})
+    )));
+    let args = &runtime.task_agent_launch.as_ref().expect("a launch").args;
+    assert!(args.iter().any(|arg| arg == session), "{args:?}");
+    assert_eq!(runtime.snapshot.ui_state.agent_start, choice);
 }
 
 /// A store from before efforts were remembered opens with none, and one with

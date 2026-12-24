@@ -131,7 +131,7 @@ describe("a created worktree's follow", () => {
     useShellStore.setState({ connection: "live", rest: remoteRest(false) });
     await act(async () => root.render(<WorkspaceNotices actions={actions} />));
 
-    actions.createWorktree({ deviceId: "mini", repositoryRoot: "/home/me/example", branch: "feature/next", baseBranch: null, agentKind: null, model: null, purpose: null });
+    actions.createWorktree({ deviceId: "mini", repositoryRoot: "/home/me/example", branch: "feature/next", baseBranch: null, agentKind: null, launch: null, purpose: null });
     expect((events[0]!.payload as { request_id?: string }).request_id).toBeUndefined();
     expect(useUiStore.getState().opening).toBeNull();
 

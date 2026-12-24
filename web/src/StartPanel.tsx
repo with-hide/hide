@@ -2,7 +2,7 @@ import { CheckIcon, ChevronDownIcon, FolderIcon, GitBranchIcon, PlusIcon, XIcon 
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Actions } from "./actions";
-import { rememberedSelection, effortToSend, modelToSend, selectKind, type AgentSelection } from "./agentPicker";
+import { launchToSend, rememberedSelection, selectKind, type AgentSelection } from "./agentPicker";
 import { AgentPicker } from "./components/agent-picker";
 import { BUILT_IN_PROFILE, preselectedProfile, startCatalog, startItems } from "./agentProfiles";
 import { Button } from "./components/ui/button";
@@ -381,11 +381,11 @@ function StartPanel({ actions }: { actions: Actions }) {
   const start = () => {
     if (!canStart || !target || selection.kind === "terminal") return;
     const id = startRequestId();
-    const launch = { model: modelToSend(effective), effort: effortToSend(effective, catalog) };
+    const launch = launchToSend(effective, catalog);
     // A start on a paired computer is that computer's own work (PRD device-connect-iroh D-59, D-73, B64): its own screen makes it and
     // shows it, and the window moves to that computer's tile. The panel keeps its words until that computer says the start went; one
     // that could not be handed (no screen of it drawn here) does not go at all, never as this computer's work there.
-    const handed = actions.openComputerWork(target.deviceId, startWork(target, { request: id, provider: selection.kind, ...launch, prompt: text.trim() || null, profile: profileToSend, branch: worktreeBranch.trim(), base: base || null }));
+    const handed = actions.openComputerWork(target.deviceId, startWork(target, { request: id, provider: selection.kind, launch, prompt: text.trim() || null, profile: profileToSend, branch: worktreeBranch.trim(), base: base || null }));
     if (handed !== "not_paired") {
       const device = targets.groups.find((group) => group.deviceId === target.deviceId)?.deviceLabel ?? target.deviceId;
       if (handed === "handed") useStartPanel.getState().handOff(id, target.key, device);
@@ -396,14 +396,14 @@ function StartPanel({ actions }: { actions: Actions }) {
     const stay = useStartPanel.getState().stay;
     useStartPanel.getState().begin(id, target.kind === "worktree" ? "worktree_create" : "agent_start", !stay);
     if (target.kind === "worktree") {
-      actions.createWorktree({ requestId: id, deviceId: target.deviceId, repositoryRoot: target.repositoryRoot, branch: worktreeBranch.trim(), baseBranch: base || null, agentKind: selection.kind, ...launch, prompt: text.trim() || null, purpose: null, profile: profileToSend, ...(stay ? { present: false } : {}) });
+      actions.createWorktree({ requestId: id, deviceId: target.deviceId, repositoryRoot: target.repositoryRoot, branch: worktreeBranch.trim(), baseBranch: base || null, agentKind: selection.kind, launch, prompt: text.trim() || null, purpose: null, profile: profileToSend, ...(stay ? { present: false } : {}) });
       return;
     }
     actions.startAgent({
       target: { checkoutPath: target.checkoutPath },
       deviceId: target.deviceId,
       provider: selection.kind,
-      ...launch,
+      launch,
       prompt: text.trim() || null,
       requestId: id,
       profile: profileToSend,
