@@ -825,17 +825,18 @@ it("answers a card in the operator's own words, and says why the core refused a 
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: page() });
-    await click("[data-desk-ask-own-open]");
-    // The press is gone; its field has the focus.
-    expect(document.activeElement).toBe(q("[data-desk-ask-own]"));
-    await type("[data-desk-ask-own]", "Rotate it next week");
-    await click("[data-desk-ask-send]");
-    expect(calls().at(-1)!.call).toEqual({ send: { thread: 12, text: "Rotate it next week", ask: 40, way: "direct" } });
+    // The card has no field of its own: the box under it answers, as it does from `확인할 것`, in the same words.
+    expect([q("[data-desk-ask-own]"), q("[data-desk-ask-write]")!.textContent]).toEqual([null, "Answer in my own words"]);
+    await click("[data-desk-ask-write]");
+    await act(async () => { await new Promise((drawn) => requestAnimationFrame(drawn)); });
+    expect(document.activeElement).toBe(q("[data-phone-bot-input]"));
+    await type("[data-phone-bot-input]", "Rotate it next week");
+    await click("[data-phone-bot-send]");
+    expect(calls().at(-1)!.call).toMatchObject({ send: { thread: 12, text: expect.stringMatching(/Rotate it next week$/), ask: 40, way: "direct" } });
     await answer({ ok: false, code: "desk_ask_not_waiting" });
-    expect(q("[data-phone-bot-card-refusal]")!.getAttribute("data-phone-bot-card-refusal")).toBe("desk_ask_not_waiting");
+    expect(q("[data-phone-bot-refusal]")!.getAttribute("data-phone-bot-refusal")).toBe("desk_ask_not_waiting");
     // The words stay until the core took them.
-    expect((q("[data-desk-ask-own]") as HTMLInputElement).value).toBe("Rotate it next week");
-    expect(q("[data-desk-ask-send]")!.hasAttribute("disabled")).toBe(false);
+    expect((q("[data-phone-bot-input]") as HTMLTextAreaElement).value).toBe("Rotate it next week");
   } finally {
     await unmount();
   }
@@ -2614,6 +2615,7 @@ it("offers another agent for a thread its agent's limit stopped, and draws the l
     await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks })], asks: [], agents: DESK_AGENTS } as ServerFrame);
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
+    await click("[data-desk-checks-head]");
     expect(q("[data-desk-check-question]")?.textContent).toBe("Claude Code has no usage left · it comes back bit by bit over 24 hours");
     const trigger = q("[data-desk-check] [data-desk-talk-continue]")!;
     await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
@@ -2626,7 +2628,7 @@ it("offers another agent for a thread its agent's limit stopped, and draws the l
   }
 });
 
-it("stands what waits over a bot's main box, answers its thread by the card, and keeps the fold on this phone", async () => {
+it("stands what waits over a bot's main box, one line until it is pressed and there while it is answered, and answers its thread by the card", async () => {
   const { q, serve, click, type, unmount } = await connect();
   try {
     const frame = (checks: typeof CHECKS): ServerFrame => ({ ...BOTS, bots: [bot("deploy", { conversation: null, checks })], asks: [] }) as ServerFrame;
@@ -2634,6 +2636,8 @@ it("stands what waits over a bot's main box, answers its thread by the card, and
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     expect(q("[data-desk-checks]")?.dataset.deskChecks).toBe("2");
+    expect([q("[data-desk-checks-list]"), q("[data-desk-checks-head]")?.textContent]).toEqual([null, expect.stringContaining("Make a new signing key?")]);
+    await click("[data-desk-checks-head]");
     expect(q("[data-desk-check-question]")?.textContent).toBe("Make a new signing key?");
     expect(q("[data-desk-check-words].line-clamp-2"), "a folded one takes two lines").not.toBeNull();
 
@@ -2643,20 +2647,19 @@ it("stands what waits over a bot's main box, answers its thread by the card, and
     expect(calls().at(-1)).toEqual({ retry: { thread: 14, since: NOW - 20_000 } });
     await click("[data-desk-check-row='desk:12:40']");
     await click("[data-desk-check-act='write']");
-    // The field takes the keyboard on the next frame, and what waits gives its room to the keyboard while they write.
+    // The field takes the keyboard on the next frame, and what waits stays where it is, so the talk does not move.
     await act(async () => { await new Promise((drawn) => requestAnimationFrame(drawn)); });
     expect(document.activeElement).toBe(q("[data-phone-bot-input]"));
-    expect(q("[data-desk-checks]")).toBeNull();
+    expect(q("[data-desk-check-question]")?.textContent).toBe("Make a new signing key?");
     await type("[data-phone-bot-input]", "Keep it, for now");
     await click("[data-phone-bot-send]");
-    await act(async () => q("[data-phone-bot-input]")!.blur());
     expect(calls().at(-1)).toMatchObject({ send: { thread: 12, ask: 40, way: "direct" } });
 
-    await click("[data-desk-checks-head]");
-    expect(q("[data-desk-checks-list]")).toBeNull();
-    expect(Object.keys(localStorage).filter((key) => key.startsWith("hide.phone.checks."))).toHaveLength(1);
     await serve(frame([]));
     expect(q("[data-desk-checks]")).toBeNull();
+    // What waits next is one line again.
+    await serve(frame(CHECKS));
+    expect([q("[data-desk-checks]")?.dataset.deskChecks, q("[data-desk-checks-list]")]).toEqual(["2", null]);
   } finally {
     await unmount();
   }
@@ -2675,6 +2678,7 @@ it.each([
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     expect(q("[data-desk-checks]")?.dataset.deskChecks).toBe("2");
+    await click("[data-desk-checks-head]");
     if (sent === null) {
       expect([q("[data-desk-checks-dismiss-all]"), q("[data-desk-check-dismiss]")]).toEqual([null, null]);
       return;
@@ -2698,6 +2702,7 @@ it("says when a question came cut and how many more wait on the computer", async
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     expect(q("[data-desk-checks-head]")?.textContent).toContain("To check 4");
+    await click("[data-desk-checks-head]");
     expect(q("[data-desk-check]")?.textContent).toContain("Too long to come here whole");
     expect(q("[data-desk-check-act='write']"), "it is answered where it can be read").toBeNull();
     expect(q("[data-desk-check-act='thread']")).not.toBeNull();
@@ -2732,6 +2737,7 @@ it("makes the list of its automations' questions for a computer that sends none"
     await serve({ type: "automations", zone: "UTC", items: [{ id: "a", name: "Issue watch", bot: "deploy", schedule: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, running: false, records: [], thread }] } as unknown as ServerFrame);
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
+    await click("[data-desk-checks-head]");
     expect(q("[data-desk-check]")?.dataset.deskCheck).toBe("desk:21:4");
     await click("[data-desk-check-act='choice-0']");
     const calls = FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_thread").map((message) => message.call);

@@ -87,7 +87,8 @@ it("opens on 볼 것 from the `look` row, counts what is not seen, and splits th
     expect(socket.sent.find((message) => message.type === "open")).toMatchObject({ type: "open", device_id: "local", pane_id: "w1:p1" });
     const tab = container.querySelector('[data-phone-view="looks"]')!;
     expect(tab.getAttribute("data-state")).toBe("active");
-    expect(container.querySelector("[data-phone-looks-unseen]")!.textContent).toBe("2");
+    // The desktop's chip says how many Views there are, wears the mark while one is not seen, and is lit while the list stands.
+    expect([tab.getAttribute("aria-label"), tab.getAttribute("aria-pressed")]).toEqual([`Views ${ROWS.length}, Not seen yet`, "true"]);
     expect([...container.querySelectorAll("[data-phone-look-group]")].map((group) => group.getAttribute("data-phone-look-group"))).toEqual(["unseen", "seen"]);
     expect(container.querySelector('[data-phone-look="v1"]')!.getAttribute("data-phone-look-unseen")).toBe("true");
     expect(container.querySelector('[data-phone-look="v3"]')!.getAttribute("data-phone-look-unseen")).toBe("false");
@@ -701,7 +702,7 @@ describe("the tray over the conversation's reply bar", () => {
     }
   });
 
-  it("hides the tray while the reply field has focus so the keyboard leaves room for the conversation", async () => {
+  it("keeps the tray and the reply field where they are while a reply is written", async () => {
     const { container, serve, unmount } = await openLooks([]);
     document.body.appendChild(container);
     try {
@@ -710,9 +711,12 @@ describe("the tray over the conversation's reply bar", () => {
       expect(container.querySelector("footer [data-desk-thread-asks]")).not.toBeNull();
       const input = container.querySelector<HTMLInputElement>("[data-phone-reply]")!;
       await act(async () => { input.focus(); });
-      expect(container.querySelector("footer [data-desk-thread-asks]")).toBeNull();
-      await act(async () => { input.blur(); });
       expect(container.querySelector("footer [data-desk-thread-asks]")).not.toBeNull();
+      // The bar is never drawn anew: a conversation that turns out to be none, and one that comes again, keep the cursor in it.
+      await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "none" });
+      expect([document.activeElement, container.querySelector("footer [data-desk-thread-asks]")]).toEqual([input, null]);
+      await serve(conversation);
+      expect([document.activeElement, container.querySelector("footer [data-desk-thread-asks]") !== null]).toEqual([input, true]);
     } finally {
       await unmount();
       container.remove();

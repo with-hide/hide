@@ -147,8 +147,8 @@ it("searches a term again that found nothing or whose record changed, and says w
   }
 });
 
-it("takes the tray over the reply away while the find has the keyboard, and brings it back to read the hit", async () => {
-  const { container, serve, q, click, search, unmount } = await finding();
+it("keeps the tray over the reply while the find has the keyboard, so the conversation does not move under it", async () => {
+  const { container, serve, q, click, unmount } = await finding();
   try {
     document.body.append(container);
     const tray = () => q("footer [data-desk-thread-asks]") !== null;
@@ -156,14 +156,7 @@ it("takes the tray over the reply away while the find has the keyboard, and brin
     await click("[data-phone-find-close]");
     expect(tray()).toBe(true);
     await click("[data-phone-find-open]");
-    expect(tray()).toBe(false);
-    await search("expiry");
-    expect(tray()).toBe(true);
-    // Closed while it is written in, the bar leaves nothing hidden.
-    await act(async () => q("[data-phone-find-term]")!.focus());
-    expect(tray()).toBe(false);
-    await click("[data-phone-find-close]");
-    expect(tray()).toBe(true);
+    expect([document.activeElement === q("[data-phone-find-term]"), tray()]).toEqual([true, true]);
   } finally {
     await unmount();
     container.remove();

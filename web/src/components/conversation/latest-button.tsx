@@ -30,7 +30,7 @@ export function LatestButton({ box, beyond = false, onLeave, onLatest }: { box: 
   // never flashes the button.
   useEffect(() => {
     const element = box.current;
-    if (!element) return undefined;
+    if (!element || typeof ResizeObserver === "undefined") return undefined;
     const read = () => {
       const left = element.scrollHeight - element.scrollTop - element.clientHeight;
       if (left <= 1) gliding.current = false;

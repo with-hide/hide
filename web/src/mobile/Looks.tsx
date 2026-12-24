@@ -4,7 +4,7 @@
 // through the others. The phone holds no path: a row is a View id, and hided finds the file (D-16).
 
 import { StatusMark } from "../components/status-mark";
-import { AppWindowIcon, ChevronLeftIcon, ChevronRightIcon, FileDiffIcon, FileIcon, FileKeyIcon, FileLockIcon, FileTextIcon, FileWarningIcon, FileXIcon, GlobeIcon, ImageIcon, LaptopIcon, Loader2Icon, MonitorOffIcon, RefreshCwIcon } from "lucide-react";
+import { AppWindowIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FileDiffIcon, FileIcon, FileKeyIcon, FileLockIcon, FileTextIcon, FileWarningIcon, FileXIcon, GlobeIcon, ImageIcon, LaptopIcon, Loader2Icon, MonitorOffIcon, RefreshCwIcon } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Elapsed, useElapsed } from "../components/elapsed";
 import { Button } from "../components/ui/button";
@@ -58,7 +58,7 @@ export type PdfPage = { at: number; total: number };
 
 /**
  * A View full screen (mission-177, frames ② to ⑦), one viewer wherever it was pressed: its head with its name, what it is and
- * `‹ 2/4 ›` through the others of its list, a line saying how old the copy on screen is when it is not the computer's own now, then
+ * `⌃ 2/4 ⌄` through the others of its list, a line saying how old the copy on screen is when it is not the computer's own now, then
  * its content. `children` stand between the head and the content.
  */
 export function LookScreen({ look, rows, back, children }: { look: Viewing; rows: readonly LookRow[]; back: LookBack; children?: ReactNode }) {
@@ -120,22 +120,25 @@ function ViewingFacts({ row, content, page }: { row: Pick<LookRow, "kind" | "pub
   );
 }
 
-/** `‹ 2/4 ›`: the View before and after in the order it was pressed in, off at each end; never a swipe, which a wide page and a PDF take. */
+/**
+ * `⌃ 2/4 ⌄`: the View before and after in the order it was pressed in, off at each end, in a track of its own as a mail reader pages
+ * its letters: up and down, never a second `‹` beside the page's back. Never a swipe, which a wide page and a PDF take.
+ */
 function Pager({ place }: { place: LookPlace }) {
   const { t } = useInterfaceTranslation();
-  const step = (row: LookRow | null, label: string, Icon: typeof ChevronLeftIcon, tag: string) => (
-    <Button variant="ghost" size="icon" className="size-(--size-touch-target) text-foreground" aria-label={label} disabled={row === null} data-phone-look-page={tag} onClick={() => row && pageLook(row)}>
+  const step = (row: LookRow | null, label: string, Icon: typeof ChevronUpIcon, tag: string) => (
+    <Button variant="ghost" size="icon" className="size-(--size-touch-target) rounded-full text-foreground" aria-label={label} disabled={row === null} data-phone-look-page={tag} onClick={() => row && pageLook(row)}>
       <Icon aria-hidden="true" className="size-(--size-icon-lg)" />
     </Button>
   );
   return (
-    <div className="-mr-md flex items-center" data-phone-look-pager={`${place.at}/${place.total}`}>
-      {step(place.previous, t("mobile.look.previous"), ChevronLeftIcon, "previous")}
+    <div className="ml-sm flex items-center rounded-full bg-secondary" data-phone-look-pager={`${place.at}/${place.total}`}>
+      {step(place.previous, t("mobile.look.previous"), ChevronUpIcon, "previous")}
       <span role="status" className="font-mono text-body text-muted-foreground">
         <span aria-hidden="true">{place.at}/{place.total}</span>
         <span className="sr-only">{t("mobile.look.place", { at: place.at, total: place.total })}</span>
       </span>
-      {step(place.next, t("mobile.look.next"), ChevronRightIcon, "next")}
+      {step(place.next, t("mobile.look.next"), ChevronDownIcon, "next")}
     </div>
   );
 }

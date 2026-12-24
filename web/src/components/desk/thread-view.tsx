@@ -630,8 +630,8 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
    */
   composer: null | { value: string; tray: ComposerTray; focused?: boolean; held?: boolean; notice?: string | null; textRef?: Ref<HTMLTextAreaElement>; menus?: ComposerMenus; /** The question the next message answers, at the box's top (`AnswerBand`). */ band?: ReactNode; bar?: ReactNode; queue?: ReactNode; onStop?: () => void; onChange: (value: string, caret: number) => void; onCaret?: (caret: number) => void; onSend: () => void };
   /**
-   * The input box of a screen that draws its own (the phone's reply bar), in `composer`'s place: handed the tray over the box,
-   * which it stands directly over its field, so the tray reads as one with the box as Desk's does.
+   * For a screen that draws its own input box (the phone's reply bar), in `composer`'s place: handed the tray over the box, which
+   * it stands directly over its field, so the tray reads as one with the box as Desk's does.
    */
   inputBox?: (tray: ReactNode) => ReactNode;
   /** What the agent's own screen asks, at the conversation's end, answered in place (the choice card, PRD desk-2-ui B14). */
@@ -823,6 +823,8 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
               // message's first row takes the message's own room, and a row that joins it from a turn of its own the
               // joined room, each inside the message, so the message lights unbroken.
               const empty = drawsNothing(row);
+              // The phone's conversations are one chat: my words stand at the right in a bubble, as in a bot's.
+              const mine = size === "phone" && writer?.sender.kind === "me";
               const body = <RowBody row={row} writer={writer} link={link} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} turnViews={size === "phone" ? phoneViews : undefined} size={size} />;
               const copy = copiedWords(row);
               return (
@@ -830,7 +832,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
                   {empty ? null : row.kind === "notices" ? body : writer === null ? <MessageAside size={phoneForm}>{body}</MessageAside> : (
                     <ThreadMessage
                       face={writerFace(writer.sender, agent)}
-                      name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentName })}
+                      name={mine ? null : writerName(writer.sender, { me: t("desk.list.me"), agent: agentName })}
                       at={at}
                       grouped={grouped}
                       ends={ends}
@@ -841,8 +843,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
                       // A message's `글 복사` lights on a pointer's rest, which a phone has not: there its words are selected and copied.
                       tools={copy && size === "desktop" ? <PostTools actions={COPY_ONLY} onAction={() => void actions.onCopy(copy, "message")} /> : null}
                       size={phoneForm}
-                      // The phone's conversations are one chat: my words stand at the right in a bubble, as in a bot's.
-                      mine={size === "phone" && writer.sender.kind === "me"}
+                      mine={mine}
                       data-desk-message={writer.sender.kind}
                     >
                       {body}

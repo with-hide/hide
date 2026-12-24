@@ -14,6 +14,7 @@ import { pullLabel } from "../codeHost";
 import { AnsiUp } from "ansi_up";
 import { CircleAlertIcon, MessageSquareIcon, MoonIcon, TerminalIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
+import { createPortal } from "react-dom";
 import { Elapsed, useElapsed } from "../components/elapsed";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
@@ -153,8 +154,10 @@ export function Detail({ onBack }: { onBack: () => void }) {
     setQuestion(ask && open ? { agent: open, id: ask.id, text: ask.text } : null);
     requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-phone-reply]")?.focus());
   };
-  // The reply bar, every tab's; over the conversation it takes the tray the conversation hands it, directly over its field.
-  const bar = (tray: ReactNode) => (
+  // The reply bar, every half's, in the one place: what the conversation stands over its field goes into `tray`, a place in the
+  // bar, so the bar is never drawn anew under a cursor when the conversation comes or gives way to the terminal.
+  const [tray, setTray] = useState<HTMLElement | null>(null);
+  const bar = (
     <ReplyBar
       text={text}
       setText={setText}
@@ -169,7 +172,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
       ask={showsConversation ? (detail?.ask ?? null) : null}
       working={agent ? agentWorking(agent) : false}
       onTerminal={() => setTab("terminal")}
-      tray={tray}
+      trayRef={setTray}
     />
   );
   const noteLine = note ? (
@@ -188,7 +191,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
     return (
       <main key="viewer" className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
         <LookScreen look={viewing} rows={detail?.looks?.rows ?? []} back={back}>{noteLine}</LookScreen>
-        {bar(null)}
+        {bar}
       </main>
     );
   }
@@ -227,9 +230,9 @@ export function Detail({ onBack }: { onBack: () => void }) {
       ) : !showsConversation ? (
         <Scrollback text={rows?.text ?? ""} more={rows?.more ?? false} lines={rows?.lines ?? 0} loading={!rows} alternateScreen={rows?.alternateScreen ?? false} conversation={hasConversation} />
       ) : (
-        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={detail?.ask ?? null} disabled={gone || offline || sleep !== null} bar={bar} />
+        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={detail?.ask ?? null} disabled={gone || offline || sleep !== null} tray={tray} />
       )}
-      {showsConversation ? null : bar(null)}
+      {bar}
     </main>
   );
 }
@@ -316,8 +319,9 @@ function AgentLine({ agent, state, children }: { agent: PhoneAgent | null; state
     <div className={cn("-mt-xs flex min-w-0 flex-wrap items-center gap-x-sm text-body text-muted-foreground", HEAD_INSET)} data-phone-head-line="" data-phone-status={word ?? undefined}>
       {agent && word ? <span className={cn("shrink-0", STATE_TONE[agent.mark])}>{word}</span> : null}
       {agent && word ? <Elapsed since={agentSince(agent)} className="shrink-0 font-mono" /> : null}
-      {children}
-      {agent ? <span className="flex min-w-0 flex-1 basis-0 items-center gap-xs"><PlaceParts agent={agent} alone /></span> : null}
+      {/* No taller than the words beside them, so a chip that comes or goes moves nothing under the head. */}
+      <span className="-my-xs flex max-w-full flex-wrap items-center gap-x-sm empty:hidden">{children}</span>
+      {agent ? <span className="flex min-w-0 flex-1 basis-0 items-center gap-xs">{word ? <span aria-hidden="true">·</span> : null}<PlaceParts agent={agent} alone /></span> : null}
     </div>
   );
 }
@@ -477,7 +481,7 @@ const NOT_READ: Conversation = { messages: [], updates: [], parts: {}, sessions:
  * (`open_asks`), the Views not looked at yet (볼 것's list, opening on 볼 것) and what it still runs, a running child opening its
  * detail. A pull to the top reads the page before.
  */
-function SessionConversation({ conversation: read, agent, answering, onAnswer, ask, disabled, bar }: { /** Null while it is being read; the reply box stands from then, so its arrival takes no words or keyboard away. */ conversation: Conversation | null; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; bar: (tray: ReactNode) => ReactNode }) {
+function SessionConversation({ conversation: read, agent, answering, onAnswer, ask, disabled, tray }: { /** Null while it is being read. */ conversation: Conversation | null; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; /** The place over the reply bar's field where its tray stands. */ tray: HTMLElement | null }) {
   const { t } = useInterfaceTranslation();
   const conversation = read ?? NOT_READ;
   const { before } = conversation;
@@ -553,7 +557,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
         reading={read === null}
         bots={bots}
         composer={null}
-        inputBox={bar}
+        inputBox={(over) => (tray ? createPortal(over, tray) : null)}
         ask={ask && !apart ? <AskCard ask={ask} disabled={disabled} /> : null}
         found={found}
         onLatest={apart ? readLatest : undefined}
@@ -631,7 +635,7 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about, offline, keys, ask, working, onTerminal, tray }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; onAnswered: () => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onTerminal: () => void; tray: ReactNode }) {
+function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about, offline, keys, ask, working, onTerminal, trayRef }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; onAnswered: () => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onTerminal: () => void; /** The place over the field where the conversation stands its tray. */ trayRef: (place: HTMLElement | null) => void }) {
   const { t } = useInterfaceTranslation();
   const disabled = ended || offline;
   const pending = usePhone((s) => s.pendingInput);
@@ -683,7 +687,7 @@ function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about,
           </>
         ) : null}
         {/* It stands while the field is written in too: taken away, it would move the conversation under the finger that pressed the field. */}
-        {tray}
+        <div ref={trayRef} />
         <div className="relative min-w-0">
         <Composer
           value={text}

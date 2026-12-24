@@ -130,10 +130,10 @@ it("offers the Views a sleeping agent left open beside its sleep state, and no c
   const { container, serve, unmount } = await openDetail(agent({ sleep: sleeping }));
   try {
     await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: [{ id: "v1", kind: "html", name: "notes.html", unseen: true, at: Date.now() - 60_000 }], omitted: 0 });
-    // The sleep stands in the terminal's place; 볼 것 is the one other tab, since the shell's conversation is not the agent's.
+    // The sleep stands in the terminal's place; 볼 것 is the one other place, since the shell's conversation is not the agent's.
     expect([...container.querySelectorAll("[data-phone-view]")].map((tab) => tab.getAttribute("data-phone-view"))).toEqual(["terminal", "looks"]);
     expect(container.querySelector('[data-phone-sleep="sleeping"]')).not.toBeNull();
-    await act(async () => container.querySelector('[data-phone-view="looks"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="looks"]')!.click());
     expect(container.querySelector('[data-phone-look="v1"]')).not.toBeNull();
     expect(container.querySelector("[data-phone-sleep]")).toBeNull();
     // 볼 것 has no quick keys for any agent; the reply stays off, as nothing reaches the shell under a sleeping agent.
@@ -180,7 +180,7 @@ it("keeps the reply bar for an agent that is awake, and names a refusal that sti
 
 // Doop 02 and 09: an awake agent's detail says where it stands under its head from the row the phone already has, and while it
 // works the foot of its conversation says it thinks, counted on the phone from its last word; no new frame field carries either.
-it("draws the state strip from the row and a thinking line while the agent works, which goes once it stops", async () => {
+it("says where the agent stands on the head's second line, from the row, and a thinking line while the agent works, which goes once it stops", async () => {
   // The clock is held, so the line counts four seconds however long the runner takes to draw it.
   const now = Date.parse("2026-11-23T09:00:00Z");
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -192,22 +192,20 @@ it("draws the state strip from the row and a thinking line while the agent works
       { id: 1, who: "you", text: "Compare the logs", truncated: false, at_ms: now - 30_000 },
       { id: 2, who: "agent", text: "Reading them now.", truncated: false, at_ms: now - 4_000 },
     ] });
-    const strip = container.querySelector("[data-phone-status-strip]")!;
-    expect(strip.getAttribute("data-phone-status-strip")).toBe("Working");
-    // The list's line leads with its word (`Working · Reading holder.log`); the strip says that word once, as its own.
-    expect(strip.querySelector("[data-phone-status-line]")!.textContent).toBe("Reading holder.log");
-    // The strip counts from the turn's one start while it works (`agentSince`), not the row's older change.
-    expect(strip.textContent).toContain("30s");
+    const line = () => container.querySelector<HTMLElement>("[data-phone-status]")!;
+    expect(line().dataset.phoneStatus).toBe("Working");
+    // The second line counts from the turn's one start while it works (`agentSince`), not the row's older change.
+    expect(line().textContent).toContain("30s");
     // The working line, the desktop's, names what the turn does after the agent's last word and counts from the turn's
     // start the row carries, as the desktop's does, not from that word or the row's older change.
     expect(container.querySelector('[data-working-line="answering"]')!.textContent).toBe("Answering30s");
-    // Stopped while a shell it started runs: the turn waits on it and keeps its start, so the strip goes on at 30s
+    // Stopped while a shell it started runs: the turn waits on it and keeps its start, so the line goes on at 30s
     // rather than over at 0s from the engine's newer change.
     await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [{ kind: "agent", ...working, status_code: "done", changed_at_unix_ms: now, turn: { phase: "waiting", waits_on: "background", started_at_unix_ms: now - 30_000, left: { background: 1, children: 0, subagents: 0 } } }] }], devices: [], interface_language: "en", color_theme: null });
-    expect(container.querySelector("[data-phone-status-strip]")!.textContent).toContain("30s");
+    expect(line().textContent).toContain("30s");
     await serve({ type: "agents", groups: [{ group: "done", count: 1, rows: [{ kind: "agent", ...working, group: "done", mark: "done", status_code: "done", changed_at_unix_ms: now, turn: { phase: "resting", ended: "done", left: { background: 0, children: 0, subagents: 0 } } }] }], devices: [], interface_language: "en", color_theme: null });
     expect(container.querySelector("[data-working-line]")).toBeNull();
-    expect(container.querySelector("[data-phone-status-strip]")!.getAttribute("data-phone-status-strip")).toBe("Done");
+    expect(line().dataset.phoneStatus).toBe("Done");
   } finally {
     await unmount();
   }

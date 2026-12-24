@@ -48,7 +48,7 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
   const checks = useMemo(() => bot.checks ?? checksOfOlder(automations, bot.id), [bot.checks, automations, bot.id]);
   const [open, setOpen] = useState(false);
   // Nothing left to check folds it, so what waits next is one line again.
-  if (open && checks.length === 0) setOpen(false);
+  if (open && checks.length === 0 && !bot.checks_more) setOpen(false);
   const key = boxKey({ kind: "talk", bot: bot.id });
   const answering = usePhone((s) => s.botDrafts[key]?.quote?.asks ?? null);
   const askFolds = usePhone((s) => s.askFolds);
