@@ -1053,6 +1053,12 @@ pub(crate) struct Stall {
     /// The head a pull request's wait stands on: a new push is a move, so
     /// its clock starts again.
     pub head: Option<String>,
+    /// A pull request's wait that nothing on its host moves
+    /// (`stands_still`), so the next move is the Conductor's unless an agent
+    /// of the node makes it: the merge, a line a new head opened again, or an
+    /// agent that fell asleep on its round. The runtime tells its resting
+    /// Conductor long before the stall is raised (`IDLE_THAT_TELLS_MS`).
+    pub still: bool,
 }
 
 /// The nodes of `mission` standing where a move did not come yet, so a
@@ -1086,6 +1092,7 @@ pub(crate) fn stalls<'a>(
             reason,
             pr,
             head: None,
+            still: false,
         };
         if could_start(mission, node, lines) {
             if !cap_full {
@@ -1103,6 +1110,7 @@ pub(crate) fn stalls<'a>(
         {
             out.push(Stall {
                 head: pull.head_oid.clone(),
+                still: stands_still(pull),
                 ..stall(AttentionReason::WaitStood, Some(pull.number))
             });
         }
@@ -1370,54 +1378,25 @@ fn waiting_pull<'a>(
         .then_some(pull)
 }
 
-/// How long a pull request nobody moves stands beside its resting Conductor
-/// before that Conductor is told (`idle_pulls`), counted from the later of
+/// How long a pull request nobody moves (`Stall::still`) stands beside its
+/// resting Conductor before that Conductor is told, counted from the later of
 /// the two (operator decision 2026-12-24). Replayed over 27 days of missions
 /// on one Mac (382 notices of a ready merge), ten minutes would have told 20
 /// Conductors, 18 of them waiting on purpose with no place to say so; five
 /// minutes would have told 25 and found nothing more.
 pub(crate) const IDLE_THAT_TELLS_MS: u64 = 10 * 60_000;
 
-/// The nodes of `mission` whose pull request nobody moves, each with it: it
-/// waits with nothing for its worker (`waiting_pull`), its CI ended, it is in
-/// no merge queue and its host asks no one's approval, no agent of the node
-/// is at work (`moving`, one per node in the record's order), and nothing
-/// says why it stands: no hold, delay, decision, gate or raise. Then the next
-/// move is the Conductor's, whatever it is: the merge, a line a new head
-/// opened again, or an agent that fell asleep on its round. A queue place or
-/// a CI the host has not said is not known to stand still, so nothing is
-/// said of it; the hour of `WaitStood` stays behind every one.
-pub(crate) fn idle_pulls<'a>(
-    mission: &Mission,
-    pulls: impl crate::mission_repos::NodePulls<'a>,
-    operator_waits: &[bool],
-    moving: &[bool],
-) -> Vec<(usize, &'a PullRequestSnapshot)> {
-    if mission.status != MissionStatus::Running
-        || operator_waits.len() != mission.nodes.len()
-        || moving.len() != mission.nodes.len()
-    {
-        return Vec::new();
-    }
-    mission
-        .nodes()
-        .enumerate()
-        .filter(|(at, node)| {
-            !moving[*at]
-                && node.attention.is_none()
-                && mission.wait_of(*node).is_none()
-                && !stall_excused(mission, *node, operator_waits)
-        })
-        .filter_map(|(at, node)| Some((at, waiting_pull(mission, node, pulls.of(node))?)))
-        .filter(|(_, pull)| {
-            matches!(pull.ci_end(), CiEnd::Ended(_) | CiEnd::NoChecks)
-                && matches!(
-                    pull.work.queue,
-                    MergeQueuePlace::NotQueued | MergeQueuePlace::Unsupported
-                )
-                && pull.review != Some(ReviewDecision::ReviewRequired)
-        })
-        .collect()
+/// Whether nothing on the code host moves a waiting pull request by itself:
+/// its CI ended, it is in no merge queue and its host asks no one's
+/// approval. A queue place or a CI the host has not said is not known to
+/// stand still.
+fn stands_still(pull: &PullRequestSnapshot) -> bool {
+    matches!(pull.ci_end(), CiEnd::Ended(_) | CiEnd::NoChecks)
+        && matches!(
+            pull.work.queue,
+            MergeQueuePlace::NotQueued | MergeQueuePlace::Unsupported
+        )
+        && pull.review != Some(ReviewDecision::ReviewRequired)
 }
 
 /// When a checker last answered the node's review or verification.
@@ -2521,6 +2500,7 @@ mod tests {
             reason,
             pr,
             head,
+            still: false,
         }
     }
 
@@ -2686,7 +2666,7 @@ mod tests {
     /// host has not said, an approval the branch rule asks for, a conflict,
     /// or a wait, a question or a raise the mission records each answer it.
     #[test]
-    fn a_pull_request_is_idle_only_while_nobody_and_nothing_holds_it() {
+    fn a_pull_request_stands_still_only_while_nothing_holds_it() {
         let still = || {
             let mut m = running(&["a"]);
             m.nodes[0].prs = vec![7];
@@ -2694,19 +2674,14 @@ mod tests {
             open.work.queue = MergeQueuePlace::NotQueued;
             (m, open)
         };
-        let idle = |(m, pull): &(Mission, PullRequestSnapshot), waits: bool, moving: bool| {
+        let idle = |(m, pull): &(Mission, PullRequestSnapshot), waits: bool| {
             let pulls = listed(vec![pull.clone()]);
-            idle_pulls(m, Some(&pulls), &[waits], &[moving])
+            stalls(m, Some(&pulls), false, &[waits], &[])
                 .iter()
-                .map(|(at, pull)| (*at, pull.number))
-                .collect::<Vec<_>>()
+                .any(|stall| stall.still && stall.pr == Some(7))
         };
-        assert_eq!(idle(&still(), false, false), [(0, 7)]);
-        assert!(idle(&still(), false, true).is_empty(), "an agent works");
-        assert!(
-            idle(&still(), true, false).is_empty(),
-            "its gate waits on the operator"
-        );
+        assert!(idle(&still(), false));
+        assert!(!idle(&still(), true), "its gate waits on the operator");
         type Held = (&'static str, fn(&mut Mission, &mut PullRequestSnapshot));
         let held: [Held; 11] = [
             ("its CI runs", |_, pull| {
@@ -2748,7 +2723,7 @@ mod tests {
         for (why, hold) in held {
             let (mut m, mut pull) = still();
             hold(&mut m, &mut pull);
-            assert!(idle(&(m, pull), false, false).is_empty(), "{why}");
+            assert!(!idle(&(m, pull), false), "{why}");
         }
     }
 

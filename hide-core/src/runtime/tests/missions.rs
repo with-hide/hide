@@ -23854,10 +23854,10 @@ fn a_merge_nobody_moves_is_told_once_to_its_resting_conductor() {
     let mut runtime = fixture.runtime.lock().unwrap();
     let now = crate::runtime::unix_milliseconds();
     standing_still(&mut runtime, now);
-    runtime.tell_idle_merges(now);
-    assert!(!runtime.tell_idle_merges(now + 10 * MINUTE - 1));
+    runtime.stall_missions(now);
+    assert!(!runtime.stall_missions(now + 10 * MINUTE - 1));
     assert!(idle_lines(&mut runtime).is_empty());
-    assert!(runtime.tell_idle_merges(now + 10 * MINUTE));
+    assert!(runtime.stall_missions(now + 10 * MINUTE));
     let told = idle_lines(&mut runtime);
     assert!(
         told.len() == 1
@@ -23868,8 +23868,8 @@ fn a_merge_nobody_moves_is_told_once_to_its_resting_conductor() {
     );
     let node = &runtime.missions.book.get("mission-1").unwrap().nodes[0];
     assert_eq!(node.attention, None, "it is no raise");
-    runtime.tell_idle_merges(now + 11 * MINUTE);
-    runtime.tell_idle_merges(now + 40 * MINUTE);
+    runtime.stall_missions(now + 11 * MINUTE);
+    runtime.stall_missions(now + 40 * MINUTE);
     assert!(idle_lines(&mut runtime).is_empty(), "told once per head");
 }
 
@@ -23883,7 +23883,7 @@ fn an_agent_at_work_keeps_a_merge_from_standing_idle() {
         let mut runtime = fixture.runtime.lock().unwrap();
         let now = crate::runtime::unix_milliseconds();
         standing_still(&mut runtime, now);
-        runtime.tell_idle_merges(now);
+        runtime.stall_missions(now);
         let rested = runtime.snapshot.navigator.agents.clone();
         for row in &mut runtime.snapshot.navigator.agents {
             if row.pane_id == busy {
@@ -23893,17 +23893,17 @@ fn an_agent_at_work_keeps_a_merge_from_standing_idle() {
             }
         }
         runtime.drive_mission_health(now + 9 * MINUTE);
-        runtime.tell_idle_merges(now + 10 * MINUTE);
+        runtime.stall_missions(now + 10 * MINUTE);
         assert!(idle_lines(&mut runtime).is_empty(), "{busy} works");
         runtime.snapshot.navigator.agents = rested;
         runtime.drive_mission_health(now + 20 * MINUTE);
-        runtime.tell_idle_merges(now + 20 * MINUTE);
-        runtime.tell_idle_merges(now + 29 * MINUTE);
+        runtime.stall_missions(now + 20 * MINUTE);
+        runtime.stall_missions(now + 29 * MINUTE);
         assert!(
             idle_lines(&mut runtime).is_empty(),
             "{busy} rested just now"
         );
-        runtime.tell_idle_merges(now + 30 * MINUTE);
+        runtime.stall_missions(now + 30 * MINUTE);
         assert_eq!(idle_lines(&mut runtime).len(), 1, "{busy} rests");
     }
 }
@@ -23917,8 +23917,8 @@ fn a_held_merge_is_quiet_until_its_hold_ends() {
     let mut runtime = fixture.runtime.lock().unwrap();
     let now = crate::runtime::unix_milliseconds();
     standing_still(&mut runtime, now);
-    runtime.tell_idle_merges(now);
-    runtime.tell_idle_merges(now + 10 * MINUTE);
+    runtime.stall_missions(now);
+    runtime.stall_missions(now + 10 * MINUTE);
     assert_eq!(idle_lines(&mut runtime).len(), 1);
     command(
         &mut runtime,
@@ -23930,15 +23930,13 @@ fn a_held_merge_is_quiet_until_its_hold_ends() {
     let until = node(&runtime).hold.expect("held").until_unix_ms;
     for at in [until - 100 * MINUTE, until - MINUTE] {
         runtime.stall_missions(at);
-        runtime.tell_idle_merges(at);
     }
     assert!(idle_lines(&mut runtime).is_empty());
     assert_eq!(node(&runtime).attention, None);
     assert!(runtime.stall_missions(until));
-    runtime.tell_idle_merges(until);
-    runtime.tell_idle_merges(until + 10 * MINUTE - 1);
+    runtime.stall_missions(until + 10 * MINUTE - 1);
     assert!(idle_lines(&mut runtime).is_empty());
-    runtime.tell_idle_merges(until + 10 * MINUTE);
+    runtime.stall_missions(until + 10 * MINUTE);
     assert_eq!(idle_lines(&mut runtime).len(), 1);
 }
 

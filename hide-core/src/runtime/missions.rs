@@ -1261,13 +1261,9 @@ pub(crate) struct MissionRuntime {
     /// cause, as the minute decision first saw it (`stall_missions`). Memory
     /// only: a restart or an update starts every clock again, so nothing that
     /// rested before it is raised at once; an entry goes once its stall
-    /// stops standing, so it holds at most one per node standing.
+    /// stops standing. A pull request nobody moves (`idle:<head>`) is counted
+    /// beside its stall, so it holds at most two per node standing.
     pub(super) stall_clock: std::collections::HashMap<(String, String, String), u64>,
-    /// Since when each pull request nobody moves has stood beside its
-    /// resting Conductor, by mission, node and head
-    /// (`Runtime::tell_idle_merges`). Memory only, at most one entry per
-    /// node: it goes once someone moves, the Conductor included.
-    pub(super) idle_clock: std::collections::HashMap<(String, String, String), u64>,
     /// Since when each node's worker has stood stopped
     /// (`mission_health::stopped_worker`) or gone
     /// (`mission_health::worker_gone`), by mission, node and worker, as a

@@ -1190,7 +1190,7 @@ pub enum RoundWake {
     /// head and what is owed (`PrSeen::ready_owed`).
     Ready,
     /// Nobody moves the node's open pull request and its Conductor rests
-    /// (`mission_health::idle_pulls`): it merges it, takes the step that is
+    /// (`mission_health::Stall::still`): it merges it, takes the step that is
     /// missing, or says why it waits, told once per head
     /// (`PrSeen::idle_told`).
     Idle,
