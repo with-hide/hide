@@ -3086,21 +3086,29 @@ pub(crate) fn main_flow(flows: &[WorkFlow]) -> Option<&WorkFlow> {
 
 /// A request's words as the record shows them (D-18, B15, B25): attachment
 /// paths become a count, and a `/goal` command keeps its words and a mark,
-/// in the agents that have the command (Claude Code, Codex).
+/// in the agents that have the command.
 fn shown_request(agent: &str, mut request: RecordedRequest) -> RecordedRequest {
     let (text, found) = without_attachments(&request.text);
     if found > 0 {
         request.text = text;
         request.images = request.images.max(found);
     }
-    if matches!(agent, "claude" | "codex")
-        && let Some(rest) = request.text.trim_start().strip_prefix("/goal")
-        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
-    {
+    if let Some(goal) = goal_command(agent, &request.text) {
+        request.text = goal.to_owned();
         request.goal_command = true;
-        request.text = rest.trim().to_owned();
     }
     request
+}
+
+/// The words of a message that is `agent`'s `/goal` command, as the session
+/// reader writes it; `None` for any other message, and for an agent that has
+/// no such command (`[session] goal_command`).
+pub(crate) fn goal_command<'a>(agent: &str, text: &'a str) -> Option<&'a str> {
+    if !hide_session::Agent::from_kind(agent).is_some_and(hide_session::Agent::has_goal_command) {
+        return None;
+    }
+    let rest = text.trim_start().strip_prefix("/goal")?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
 }
 
 /// The same words from the same sender again within [`REPEAT_WINDOW_MS`]

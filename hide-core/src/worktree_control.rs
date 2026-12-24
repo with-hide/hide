@@ -1430,8 +1430,8 @@ fn launch_with_prompt_checked(
                 .session
                 .is_some_and(|format| format.requires_native_proof())
         })
-        .and_then(|adapter| adapter.resume)
-        .is_some_and(|dialect| args.first().map(String::as_str) == Some(dialect.resume_flag()))
+        .and_then(|adapter| adapter.start)
+        .is_some_and(|start| args.first().map(String::as_str) == Some(start.resume_flag()))
         && !resume_scope
             .as_ref()
             .is_some_and(|scope| args.get(1) == Some(&scope.id))

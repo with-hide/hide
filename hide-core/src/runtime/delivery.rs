@@ -567,7 +567,6 @@ impl Runtime {
                     .map(|reference| reference.value.as_str()),
             );
             let session = session_kind
-                .filter(|kind| kind.has_session_file())
                 .zip(agent.agent_session.as_ref())
                 .filter(|(_, reference)| {
                     reference.value.len() <= 4096

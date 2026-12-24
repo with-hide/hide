@@ -16,9 +16,9 @@ pub struct JourneyAdapter {
     /// agent is set up there, as a CLI that has run once leaves it.
     pub home_folder: Vec<String>,
     /// The words that give a start its first prompt, `{}` replaced by the
-    /// prompt (`LaunchDialect::prompt_form`); absent for an agent Hide cannot
+    /// prompt (`Launch::prompt_form`); absent for an agent Hide cannot
     /// start.
-    pub prompt_form: Option<&'static [&'static str]>,
+    pub prompt_form: Option<[&'static str; 2]>,
     /// How the start command takes a model, `{}` replaced by the value;
     /// empty when the agent takes none.
     pub model_flag: &'static [&'static str],
@@ -121,12 +121,11 @@ pub const REQUESTS_PER_TURN: u32 = 3;
 /// its composer predictions off as the journey runs it (each turn adds one
 /// more while they are on). Measured with the journey's fake model on
 /// 2026-11-28.
-const fn requests_per_turn(start: super::LaunchDialect) -> u32 {
-    use super::LaunchDialect::*;
-    match start {
-        Grok => 4,
-        Omp => 4,
-        Claude | Codex | Pi | Cursor | Antigravity => REQUESTS_PER_TURN,
+const fn requests_per_turn(agent: super::AgentId) -> u32 {
+    use super::AgentId;
+    match agent {
+        AgentId::Grok | AgentId::Omp => 4,
+        _ => REQUESTS_PER_TURN,
     }
 }
 
@@ -154,7 +153,7 @@ pub enum JourneyWake {
     Pane,
     /// Sleep closes the pane and leaves a sleeping session, which
     /// `wake_sleeping_session` opens in a new pane
-    /// (`LaunchDialect::closes_pane_when_sleeping`).
+    /// (`Launch::closes_pane_when_sleeping`).
     SleepingSession,
 }
 
@@ -365,9 +364,9 @@ pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
             scene_first_run: scene_cell(row, Scene::FirstRun),
             scene_update_notice: scene_cell(row, Scene::UpdateNotice),
             composer: start && row.composer.is_some(),
-            sleep_wake: start && row.sleep.is_some(),
-            resume: start && row.sleep.is_some() && row.resume.is_some(),
-            fork: start && row.fork.is_some(),
+            sleep_wake: start,
+            resume: start,
+            fork: start,
             title: start && row.titles.is_some(),
             usage: start && matches!(row.usage.tokens, super::usage::Support::Supported(_)),
             profile: start && moves_account(row),
@@ -412,23 +411,14 @@ pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
                 JourneyLetter::Tool
             }
         });
-        let wake = cells.sleep_wake.then(|| match row.sleep {
-            Some(dialect) if dialect.closes_pane_when_sleeping() => JourneyWake::SleepingSession,
+        let wake = row.start.map(|start| match start {
+            start if start.closes_pane_when_sleeping() => JourneyWake::SleepingSession,
             _ => JourneyWake::Pane,
         });
-        let title = row
-            .titles
-            .supported()
-            .filter(|_| cells.title)
-            .map(|format| match format {
-                super::SessionFormat::Pi => JourneyTitle::Named("/name"),
-                super::SessionFormat::Claude
-                | super::SessionFormat::Codex
-                | super::SessionFormat::Grok
-                | super::SessionFormat::Omp
-                | super::SessionFormat::Cursor
-                | super::SessionFormat::Antigravity => JourneyTitle::Automatic,
-            });
+        let title = cells.title.then(|| match row.definition.title_command {
+            Some(command) => JourneyTitle::Named(command),
+            None => JourneyTitle::Automatic,
+        });
         JourneyAdapter {
             scenes: journey_scenes(row),
             id: row.id,
@@ -439,13 +429,13 @@ pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
                 .and_then(|rule| crate::default_folder(rule, crate::AccountPath::State))
                 .expect("a built-in agent with Hide's features names its own folder"),
             prompt_form: row.start.map(|start| start.prompt_form()),
-            model_flag: row.start.map_or(&[], |start| start.options().model),
+            model_flag: row.start.map_or(&[], |start| start.model),
             full_access_flag: row
                 .start
-                .map_or_else(Vec::new, |start| start.options().full_access.names()),
+                .map_or_else(Vec::new, |start| start.full_access.names()),
             untitled: row.sidebar_label.unwrap_or(row.engine_kind),
             cells,
-            request_budget: row.start.map(|start| turns * requests_per_turn(start)),
+            request_budget: start.then(|| turns * requests_per_turn(row.key)),
             minimum_version: row.minimum.map(|minimum| minimum.version),
             update_commands: row.updates.iter().map(|route| route.command).collect(),
             letter,

@@ -238,7 +238,7 @@ pub fn spawn_reopen(context: LiveContext, mut request: ReopenRequest) -> Result<
             if item_starts_codex(&request.item) {
                 request.codex_daemon = crate::codex_launch::refresh_local(
                     &context.runtime,
-                    "codex",
+                    crate::codex_launch::KIND,
                     request.codex_daemon,
                 );
             }

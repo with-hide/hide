@@ -5,6 +5,43 @@ executables = ["omp"]
 packages = ["@oh-my-pi/pi-coding-agent"]
 home = "~/.omp/agent"
 hooks = "omp"
+# The reasoning efforts it takes, in its own order.
+efforts = ["off", "auto", "low", "medium", "high", "xhigh", "max"]
+
+# How Hide starts, forks, quits and first types to this agent
+# (docs/adr/0018-agent-definition-files.md).
+[launch]
+# Its `--help` lists it (18.7.0, read 2026-10-18).
+model = ["--model", "{}"]
+# No effort: the CLI's own way to take one at a start is not declared yet
+# (read 2026-10-18).
+effort = []
+# Read from its `--help` on 2026-11-01 (18.7.0), which accepts it twice, as a
+# shell alias of the program may give it.
+full_access = [["--auto-approve"]]
+# After the word that ends the options.
+prompt = ["--"]
+fork = ["--fork", "{session}"]
+# Its pane closes when it sleeps.
+quit = false
+sleeps_without_session = false
+resume_reports_session = true
+# 18.7.0 takes text while its extensions' session start still runs but drops the
+# Enter that follows, so a brief typed before the report stays unsubmitted in
+# its composer (measured 2026-10-31 on macOS: every lost brief was typed before
+# the report, every taken one after). It reports its session at start, so the
+# wait costs no turn.
+brief_after_session = true
+# 18.7.0 writes the person's message to its session only when the turn ends
+# (measured 2026-10-31 on macOS: 25.6 to 28.3 s after the typing with the model
+# held 20 s, within 1.4 s of its rest), so a long first turn would otherwise
+# leave the brief unrecorded for the whole turn; a freshly spawned omp has no
+# other work to start one for.
+turn_takes_brief = true
+# Its session file records typed input as the person's message (measured
+# 2026-10-31; docs/delivery.md, Input an agent did not take).
+prompt_hook_records = false
+one_paste = "every"
 
 [resume]
 session = ["--resume", "{session}"]
@@ -60,7 +97,6 @@ left_out = ["move", "wt", "ssh", "plugins", "force", "session delete"]
 # model as a prompt), so its model is changed in that picker only.
 [switch]
 effort = "/effort {effort}"
-efforts = ["off", "auto", "low", "medium", "high", "xhigh", "max"]
 
 # Esc aborts the turn under way, as in Pi.
 [interrupt]
@@ -69,9 +105,19 @@ keys = ["esc"]
 # omp hands the agent the end of its background jobs (`bash` run async, a
 # `task` subagent) in an `async-result` message naming each job.
 [session]
+jsonl = true
+turns = true
+tool_failures = true
+native_proof = true
+proof_reference = "path"
+# omp 18.7.0 hands the extension `sessionManager.getSessionFile()`
+# (`hide-agent-hooks/src/pi_extension/extension.js`).
+reports_path = true
 background_ends = true
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).
 [sign_in]
 run = "omp login"
+# The first run only says that omp is installed.
+checked = false

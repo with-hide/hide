@@ -133,6 +133,13 @@ impl Agent {
         hide_agent_adapter::folder_trust_format(kind).map(Self::of)
     }
 
+    /// The agent's own program, for the one that writes its trust itself
+    /// ([`Tools::codex`]); every other writer changes the file.
+    pub fn program(self) -> Option<&'static str> {
+        (self == Self::Codex)
+            .then(|| hide_agent_adapter::AgentId::Codex.adapter().executables[0])
+    }
+
     /// The writer's name in a report: the stem of Hide's record of it,
     /// without its `-trust`.
     pub fn code(self) -> &'static str {

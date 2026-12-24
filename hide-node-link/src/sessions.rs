@@ -45,25 +45,19 @@ impl ReaderFeatures {
         use ReaderFeature::*;
         let mut result = Self::default();
         for agent in hide_session::Agent::supported() {
-            let row = agent.format().adapter();
-            let mut features = std::collections::BTreeSet::from([Identity, Labels]);
-            if agent != hide_session::Agent::Cursor {
-                features.insert(Links);
-            }
-            if matches!(
-                row.usage.tokens,
-                hide_agent_adapter::usage::Support::Supported(_)
-            ) {
+            let row = agent.adapter();
+            let mut features = std::collections::BTreeSet::from([Identity, Labels, Activity]);
+            if agent.counts_usage() {
                 features.insert(Usage);
             }
-            // Memory reads a session through its conversation reader
-            // (`Call::SessionConversation`), a JSONL file's. Cursor's graph
-            // has none for Memory.
-            if agent.is_jsonl() && row.conversation.is_some() {
-                features.insert(Memory);
-            }
-            if agent.reports_activity() {
-                features.insert(Activity);
+            // Links are read from a session file's lines, and Memory reads a
+            // session through that file's conversation reader
+            // (`Call::SessionConversation`).
+            if agent.is_jsonl() {
+                features.insert(Links);
+                if row.conversation.is_some() {
+                    features.insert(Memory);
+                }
             }
             if row.titles.is_some() {
                 features.insert(Titles);
@@ -74,7 +68,7 @@ impl ReaderFeatures {
             if agent.reports_turns() {
                 features.extend([Turns, UserTurnContent]);
             }
-            if hide_session::thread::reads(agent.format()) {
+            if hide_session::thread::reads(agent) {
                 features.insert(Thread);
             }
             result.providers.insert(agent.as_str().to_owned(), features);

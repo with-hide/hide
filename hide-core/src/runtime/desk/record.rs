@@ -197,8 +197,8 @@ impl Record {
         cwd: &str,
         account: hide_agent_adapter::AccountKey,
     ) -> Option<Self> {
-        let agent = hide_session::Agent::from_format(adapter.catalog()?.session?);
-        if !hide_session::thread::reads(agent.format()) {
+        let agent = adapter.catalog()?.session?;
+        if !hide_session::thread::reads(agent) {
             return None;
         }
         Some(Self {

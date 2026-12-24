@@ -1783,7 +1783,7 @@ fn provider_label(provider: &str) -> String {
     }
     match hide_session::Agent::from_kind(provider) {
         Some(agent) => {
-            let descriptor = agent.format().adapter();
+            let descriptor = agent.adapter();
             descriptor
                 .sidebar_label
                 .unwrap_or(descriptor.engine_kind)

@@ -21,6 +21,8 @@ pub const LINE_BYTES: usize = 8 * 1024;
 /// The most words a start or a resume adds after the program's name.
 const MAX_WORDS: usize = LINE_WORDS - 1;
 const SESSION: &str = "{session}";
+/// Where the value of a `[launch]` option goes.
+const VALUE: &str = "{}";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +46,27 @@ struct File {
     pub home: Option<String>,
     #[serde(default)]
     pub hooks: Option<Hooks>,
+    /// The reasoning efforts the agent takes, in its own order: the one list
+    /// its start (`[launch] effort`) and a running session (`[switch]
+    /// effort`) offer. The built-in files' alone, like the four below.
+    #[serde(default)]
+    pub efforts: Option<Vec<String>>,
+    /// For an agent that titles no session itself: the command whose name for
+    /// the session its records keep, whoever gave it, so that name reads as
+    /// the agent's title and never as one the operator chose.
+    #[serde(default)]
+    pub title_command: Option<String>,
+    /// The provider the public price table lists the agent's models under,
+    /// for an agent whose records hold no cost of their own.
+    #[serde(default)]
+    pub price_provider: Option<String>,
+    /// How Hide starts, forks, quits and first types to the agent
+    /// ([`LaunchFile`]).
+    #[serde(default)]
+    pub launch: Option<LaunchFile>,
+    /// What typed text needs around it ([`Input`]).
+    #[serde(default)]
+    pub input: Option<Input>,
     #[serde(default)]
     pub start: Option<Start>,
     #[serde(default)]
@@ -99,6 +122,10 @@ struct File {
 #[serde(deny_unknown_fields)]
 pub struct SignIn {
     pub run: String,
+    /// Whether the first run waits for Hide's read of the sign-in and shows
+    /// it; for an agent it does not, the first run only says that it is
+    /// installed.
+    pub checked: bool,
 }
 
 /// The longest `[sign_in] run` line.
@@ -118,10 +145,260 @@ fn check_sign_in(name: &str, sign_in: &SignIn) -> Result<(), String> {
     Ok(())
 }
 
-/// What the agent's session file proves beyond its turns (`[session]`).
+/// How Hide starts, forks, quits and first types to an agent (`[launch]`): an
+/// agent whose file has this table is one Hide starts, puts to sleep, wakes
+/// and forks. In the words of a start `{}` stands for the value, in a fork's
+/// `{session}` for the conversation. Every field but the two marked optional
+/// is written out, so a new agent's file answers each question.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchFile {
+    /// How the CLI takes a model.
+    pub model: Vec<String>,
+    /// How the CLI takes one of the file's `efforts`; empty for a CLI Hide
+    /// starts with its own default only.
+    pub effort: Vec<String>,
+    /// The options that start the agent without asking before each tool call,
+    /// each as its words with the option's name first: the words its `--help`
+    /// names for that, then any option the CLI needs so that it does not stop
+    /// to confirm them. `false` for a CLI that asks no permission question.
+    pub full_access: OrFalse<Vec<Vec<String>>>,
+    /// The option that gives a start its first interactive prompt, every
+    /// spelling the CLI takes, the one Hide types first; the prompt is the one
+    /// word after it, so a prompt that starts with `-` is never an option.
+    pub prompt: Vec<String>,
+    /// The words that open a conversation as a new one.
+    pub fork: Vec<String>,
+    /// For a CLI that forks only by a command: what is typed once `fork` has
+    /// opened the conversation. Optional.
+    #[serde(default)]
+    pub fork_command: Option<String>,
+    /// The options the CLI takes again with the later one winning, so a
+    /// start's own may stand beside the operator's. Optional.
+    #[serde(default)]
+    pub later_wins: Vec<String>,
+    /// The key that makes the idle agent quit on its own, as the operator
+    /// quits it, or `false` for an agent that is put to sleep by closing its
+    /// pane. A sleep in the agent's pane presses it first, so the agent puts
+    /// back the terminal modes it set (bracketed paste, its keyboard protocol,
+    /// the alternate screen, mouse reports) before the shell takes the
+    /// terminal again, and ends it only when it does not quit. No signal does
+    /// that: Codex CLI 0.165.0 ended by SIGHUP, SIGINT or SIGTERM leaves every
+    /// mode on (measured 2026-10-29), and a Windows prompt reads a bracketed
+    /// paste left on as keys (herdrdev/herdr#5371). Ctrl+D is never the key,
+    /// because a shell that already holds the terminal ends on it.
+    pub quit: OrFalse<QuitFile>,
+    /// An agent that has reported no conversation yet can still sleep, waking
+    /// as a new one in the same pane.
+    pub sleeps_without_session: bool,
+    /// The agent, resumed, tells Hide which session it runs. For one that
+    /// does not, whoever started the resume says it.
+    pub resume_reports_session: bool,
+    /// A typed first prompt waits until the agent reported its session to Hide
+    /// (docs/delivery.md, Input an agent did not take).
+    pub brief_after_session: bool,
+    /// A turn the agent starts after its brief was typed is its record of
+    /// taking the brief.
+    pub turn_takes_brief: bool,
+    /// The agent's own prompt hook carries the prompt it took, so its digest
+    /// is the agent's record of typed input; any other agent records it as the
+    /// person's message in its session file.
+    pub prompt_hook_records: bool,
+    /// The systems on which the agent takes a multi-line paste as one paste,
+    /// never sending it partway: what the agent journey's `composer` cell
+    /// measured.
+    pub one_paste: Systems,
+}
+
+/// A value, or `false` for an agent that has none.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(untagged)]
+pub enum OrFalse<T> {
+    Off(bool),
+    Value(T),
+}
+
+impl<T> OrFalse<T> {
+    fn value(&self) -> Option<&T> {
+        match self {
+            Self::Off(_) => None,
+            Self::Value(value) => Some(value),
+        }
+    }
+
+    pub fn into_value(self) -> Option<T> {
+        match self {
+            Self::Off(_) => None,
+            Self::Value(value) => Some(value),
+        }
+    }
+}
+
+/// `[launch] quit`: the key, spelled as the engine's key input takes it, and
+/// what the agent shows while it waits for that key a second time, the only
+/// sign that a press did not start its quit. A second press is never sent
+/// without it: one that reaches an agent already quitting is left for its
+/// shell to read, in the keyboard protocol the agent turned on
+/// (with-hide/hide-private#37).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct QuitFile {
+    pub key: String,
+    pub again: String,
+}
+
+/// The keys an agent is quit with.
+pub const QUIT_KEY_NAMES: [&str; 1] = ["ctrl+c"];
+
+/// The systems a fact of an agent holds on.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Systems {
+    Every,
+    #[serde(rename = "macos_and_linux")]
+    MacOsAndLinux,
+    Windows,
+}
+
+impl Systems {
+    /// Whether the system this code was built for is one of them.
+    pub const fn include_this_one(self) -> bool {
+        self.include(cfg!(windows))
+    }
+
+    /// Whether a machine that runs Windows, or one that does not, is one.
+    pub const fn include(self, windows: bool) -> bool {
+        match self {
+            Self::Every => true,
+            Self::MacOsAndLinux => !windows,
+            Self::Windows => windows,
+        }
+    }
+}
+
+/// What the text Hide types for an agent needs around it (`[input]`), before
+/// the gap and the keys after it; absent for an agent that needs nothing.
+/// Only Hide's own text gets either: the operator's keys are never changed.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct Input {
+    /// A terminal's report that focus came back goes before the text.
+    #[serde(default)]
+    pub focus_report: bool,
+    /// The systems on which an arrow right follows the text, which ends the
+    /// burst the agent reads it as.
+    #[serde(default)]
+    pub arrow_after: Option<Systems>,
+}
+
+/// The words of `[launch]` hold to the rules of a definition's own start and
+/// resume words, and each names the value it takes exactly where it does.
+fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(), String> {
+    let words = |field: &str, words: &[String], values: usize| -> Result<(), String> {
+        check_words(name, &format!("launch.{field}"), words, 0)?;
+        let found: usize = words.iter().map(|word| word.matches(VALUE).count()).sum();
+        if found != values {
+            return Err(format!(
+                "{name}: launch.{field} names {VALUE} {found} times, not {values}"
+            ));
+        }
+        Ok(())
+    };
+    let options = |field: &str, options: &[String]| -> Result<(), String> {
+        words(field, options, 0)?;
+        match options.iter().find(|option| !option.starts_with('-')) {
+            Some(bad) => Err(format!("{name}: launch.{field} {bad:?} is not an option")),
+            None => Ok(()),
+        }
+    };
+    words("model", &launch.model, 1)?;
+    words("effort", &launch.effort, usize::from(!launch.effort.is_empty()))?;
+    if !launch.effort.is_empty() && efforts.is_empty() {
+        return Err(format!("{name}: launch.effort needs efforts"));
+    }
+    if matches!(launch.full_access, OrFalse::Off(true)) || matches!(launch.quit, OrFalse::Off(true))
+    {
+        return Err(format!(
+            "{name}: launch.full_access and launch.quit are what they say, or false for none"
+        ));
+    }
+    if let Some(access) = launch.full_access.value() {
+        if access.is_empty() {
+            return Err(format!("{name}: launch.full_access is empty; false says none"));
+        }
+        for option in access {
+            words("full_access", option, 0)?;
+            options("full_access", option.get(..1).unwrap_or_default())?;
+            if option.is_empty() {
+                return Err(format!("{name}: launch.full_access holds an empty option"));
+            }
+        }
+    }
+    options("prompt", &launch.prompt)?;
+    if launch.prompt.is_empty() {
+        return Err(format!("{name}: launch.prompt is empty"));
+    }
+    options("later_wins", &launch.later_wins)?;
+    check_words(name, "launch.fork", &launch.fork, 1)?;
+    if let Some(command) = &launch.fork_command {
+        check_command(name, "launch.fork_command", command)?;
+    }
+    if let Some(quit) = launch.quit.value()
+        && (!QUIT_KEY_NAMES.contains(&quit.key.as_str()) || quit.again.trim().is_empty())
+    {
+        return Err(format!(
+            "{name}: launch.quit names a key of {} and what the agent shows while it waits for it again",
+            QUIT_KEY_NAMES.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// A command of the agent's own as it is typed: a slash and one word.
+fn check_command(name: &str, field: &str, command: &str) -> Result<(), String> {
+    let word = command.strip_prefix('/').unwrap_or_default();
+    if word.is_empty() || !is_typable_word(word) || word.contains(char::is_whitespace) {
+        return Err(format!("{name}: {field} {command:?} is not one /command"));
+    }
+    Ok(())
+}
+
+/// What the agent's session records say and how they are read (`[session]`).
+/// The first six are written out for every agent whose sessions Hide reads;
+/// the rest are left out where they are false.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Session {
+    /// The records are a file of JSON lines, which a reader follows from
+    /// where it stopped.
+    pub jsonl: bool,
+    /// The records say where each turn starts and ends.
+    pub turns: bool,
+    /// The records say which tool calls failed (`hide_session::tools`).
+    pub tool_failures: bool,
+    /// The native reader proves the session's owner and checkout before a
+    /// transcript can authorize a read or a lifecycle effect (wake, fork,
+    /// resume), and a reported id alone grants none of them.
+    pub native_proof: bool,
+    /// What the reported reference a native proof takes names.
+    pub proof_reference: ProofReference,
+    /// Hide's integration reports the session as its session file's path
+    /// rather than the id its resume names, so a resume id is not the session
+    /// such an agent reports.
+    pub reports_path: bool,
+    /// The agent's screen keeps reading `working` while it waits for the
+    /// operator's plan approval or answer, and the records say what it waits
+    /// for as the session is now: such a wait outranks the status.
+    #[serde(default)]
+    pub waits_while_working: bool,
+    /// The agent has a `/goal` command, which its records keep as a message
+    /// of the operator's.
+    #[serde(default)]
+    pub goal_command: bool,
+    /// The records write one model call several times as it grows, so a later
+    /// record of a call replaces what was counted for it.
+    #[serde(default)]
+    pub repeats_calls: bool,
     /// The session records prove which background tasks still run and when
     /// a new process began, so a turn that rests with one running waits on
     /// it (PRD agent-blocked-state B18, D-26). Claude Code's and agy's do;
@@ -143,6 +420,25 @@ pub struct Session {
     /// for it; Codex's records hold a command only once it ended.
     #[serde(default)]
     pub background_known: bool,
+}
+
+/// What a session's reported reference names (`[session] proof_reference`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofReference {
+    /// The session file's path.
+    Path,
+    /// The conversation's id, whose records the reader finds by it.
+    Id,
+}
+
+impl ProofReference {
+    pub const fn kind(self) -> &'static str {
+        match self {
+            Self::Path => "path",
+            Self::Id => "id",
+        }
+    }
 }
 
 /// The keys that interrupt a turn the agent is working on (`[interrupt]`),
@@ -196,8 +492,9 @@ pub struct Switch {
     /// too for an agent whose command takes both (Grok's `/model`).
     #[serde(default)]
     pub effort: Option<String>,
-    /// The efforts `effort` takes, in the agent's order; empty without it.
-    #[serde(default)]
+    /// The efforts `effort` takes, in the agent's order: the file's own
+    /// `efforts`, empty without an effort line.
+    #[serde(skip)]
     pub efforts: Vec<String>,
     /// A model change puts the effort back to the new model's own default
     /// (Codex's `/model`).
@@ -205,15 +502,15 @@ pub struct Switch {
     pub model_resets_effort: bool,
 }
 
-/// The most bytes in a `[switch]` line, and the most efforts it lists.
+/// The most bytes in a `[switch]` line, and the most efforts a file lists.
 pub const MAX_SWITCH_LINE_BYTES: usize = 128;
-pub const MAX_SWITCH_EFFORTS: usize = 16;
+pub const MAX_EFFORTS: usize = 16;
 
 /// The placeholders a `[switch]` line may name.
 const SWITCH_MODEL: &str = "{model}";
 const SWITCH_EFFORT: &str = "{effort}";
 
-/// Whether `effort` can stand in a `[switch]` line: lower-case letters,
+/// Whether `effort` can stand in a file's `efforts`: lower-case letters,
 /// digits and `-`, at most 16 bytes.
 pub fn switch_effort_is_valid(effort: &str) -> bool {
     (1..=16).contains(&effort.len())
@@ -247,25 +544,32 @@ fn check_switch(name: &str, switch: &Switch) -> Result<(), String> {
     if let Some(effort) = &switch.effort {
         line("effort", effort, SWITCH_EFFORT)?;
     }
-    if switch.effort.is_some() == switch.efforts.is_empty()
-        || switch.efforts.len() > MAX_SWITCH_EFFORTS
-    {
-        return Err(format!(
-            "{name}: switch.efforts lists 1 to {MAX_SWITCH_EFFORTS} efforts with switch.effort, and none without"
-        ));
-    }
-    if let Some(bad) = switch
-        .efforts
-        .iter()
-        .find(|effort| !switch_effort_is_valid(effort))
-    {
-        return Err(format!(
-            "{name}: switch.efforts {bad:?} is not 1 to 16 lowercase letters, digits and dashes"
-        ));
+    if switch.effort.is_some() && switch.efforts.is_empty() {
+        return Err(format!("{name}: switch.effort needs efforts"));
     }
     if switch.model_resets_effort && switch.model.is_none() {
         return Err(format!(
             "{name}: switch.model_resets_effort needs switch.model"
+        ));
+    }
+    Ok(())
+}
+
+fn check_efforts(name: &str, efforts: &[String], taken: bool) -> Result<(), String> {
+    if efforts.is_empty() || efforts.len() > MAX_EFFORTS {
+        return Err(format!("{name}: efforts lists 1 to {MAX_EFFORTS} efforts"));
+    }
+    if let Some(bad) = efforts
+        .iter()
+        .find(|effort| !switch_effort_is_valid(effort))
+    {
+        return Err(format!(
+            "{name}: efforts {bad:?} is not 1 to 16 lowercase letters, digits and dashes"
+        ));
+    }
+    if !taken {
+        return Err(format!(
+            "{name}: efforts is for a file whose launch.effort or switch.effort takes one"
         ));
     }
     Ok(())
@@ -735,6 +1039,11 @@ pub struct Fields {
     /// The agent's own folder under the account's home, as its parts.
     pub home: Option<Vec<String>>,
     pub hooks: Option<Hooks>,
+    pub efforts: Vec<String>,
+    pub title_command: Option<String>,
+    pub price_provider: Option<String>,
+    pub launch: Option<LaunchFile>,
+    pub input: Input,
     pub start_args: Option<Vec<String>>,
     pub start_ready: Option<String>,
     pub resume_session: Option<Vec<String>>,
@@ -748,7 +1057,7 @@ pub struct Fields {
     pub switch: Option<Switch>,
     pub interrupt: Option<Interrupt>,
     pub session: Option<Session>,
-    pub sign_in: Option<String>,
+    pub sign_in: Option<SignIn>,
     /// `logo`: the picture's path as written, relative to the folder.
     pub logo: Option<String>,
 }
@@ -757,7 +1066,7 @@ pub struct Fields {
 /// definition, for built-in files and the operator's alike. A refusal is one
 /// line that starts with the file's `name`.
 pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
-    let file: File = toml::from_str(text).map_err(|error| {
+    let mut file: File = toml::from_str(text).map_err(|error| {
         let error = error.to_string();
         let line = error.lines().next().unwrap_or_default().to_owned();
         format!("{name}: not a definition file: {line}")
@@ -793,8 +1102,40 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     if origin == Origin::User && file.switch.is_some() {
         return Err(format!("{name}: switch is for the built-in agents' files"));
     }
-    if let Some(switch) = &file.switch {
+    if origin == Origin::User {
+        let builtin_only = [
+            ("efforts", file.efforts.is_some()),
+            ("title_command", file.title_command.is_some()),
+            ("price_provider", file.price_provider.is_some()),
+            ("launch", file.launch.is_some()),
+            ("input", file.input.is_some()),
+        ];
+        if let Some((field, _)) = builtin_only.iter().find(|(_, set)| *set) {
+            return Err(format!("{name}: {field} is for the built-in agents' files"));
+        }
+    }
+    if let Some(efforts) = &file.efforts {
+        let taken = file.launch.as_ref().is_some_and(|launch| !launch.effort.is_empty())
+            || file.switch.as_ref().is_some_and(|switch| switch.effort.is_some());
+        check_efforts(name, efforts, taken)?;
+    }
+    let efforts = file.efforts.unwrap_or_default();
+    if let Some(switch) = &mut file.switch {
+        if switch.effort.is_some() {
+            switch.efforts.clone_from(&efforts);
+        }
         check_switch(name, switch)?;
+    }
+    if let Some(launch) = &file.launch {
+        check_launch(name, launch, &efforts)?;
+    }
+    if let Some(command) = &file.title_command {
+        check_command(name, "title_command", command)?;
+    }
+    if let Some(provider) = &file.price_provider
+        && !id_is_valid(provider)
+    {
+        return Err(format!("{name}: price_provider {provider:?} is not a provider's id"));
     }
     if origin == Origin::User && file.interrupt.is_some() {
         return Err(format!(
@@ -883,6 +1224,11 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         aliases: file.aliases,
         home,
         hooks: file.hooks,
+        efforts,
+        title_command: file.title_command,
+        price_provider: file.price_provider,
+        launch: file.launch,
+        input: file.input.unwrap_or_default(),
         start_args: start.args,
         start_ready: start.ready,
         resume_session: resume.session,
@@ -895,7 +1241,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         switch: file.switch,
         interrupt: file.interrupt,
         session: file.session,
-        sign_in: file.sign_in.map(|sign_in| sign_in.run),
+        sign_in: file.sign_in,
         logo: file.logo,
     })
 }
@@ -1697,7 +2043,7 @@ mod tests {
     fn a_session_that_proves_devices_without_their_ends_is_refused_by_the_read_the_build_runs() {
         let file = |session: &str| {
             format!(
-                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[session]\n{session}"
+                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[session]\njsonl = true\nturns = true\ntool_failures = true\nnative_proof = false\nproof_reference = \"path\"\nreports_path = false\n{session}"
             )
         };
         assert_eq!(
@@ -1765,49 +2111,112 @@ mod tests {
     }
 
     /// `[switch]` is one line per slot naming its value, an effort line
-    /// comes with its efforts, and only a built-in file may set it.
+    /// takes the file's efforts, and only a built-in file may set it.
     #[test]
     fn a_switch_table_names_one_line_per_slot_and_is_the_built_in_files_alone() {
-        let file = |switch: &str| {
+        let file = |efforts: &str, switch: &str| {
             format!(
-                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[switch]\n{switch}"
+                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n{efforts}[switch]\n{switch}"
             )
         };
+        const EFFORTS: &str = "efforts = [\"low\", \"x-high\"]\n";
         let switch = read(
             "x.toml",
-            &file("model = \"/model {model}\"\neffort = \"/model {model} {effort}\"\nefforts = [\"low\", \"x-high\"]\n"),
+            &file(
+                EFFORTS,
+                "model = \"/model {model}\"\neffort = \"/model {model} {effort}\"\n",
+            ),
             Origin::Builtin,
         )
         .unwrap()
         .switch
         .unwrap();
         assert_eq!(switch.efforts, ["low", "x-high"]);
-        for refused in [
-            "model = \"/model\"\n",
-            "model = \"/model {model} {effort}\"\n",
-            "model = \"/model {name}\"\n",
-            "model = \"/model {model}\\n\"\n",
-            "effort = \"/effort {effort}\"\n",
-            "efforts = [\"low\"]\n",
-            "effort = \"/effort {effort}\"\nefforts = [\"Low\"]\n",
-            "effort = \"/effort\"\nefforts = [\"low\"]\n",
-            "model_resets_effort = true\n",
-            "ask = true\n",
+        for (efforts, refused) in [
+            ("", "model = \"/model\"\n"),
+            ("", "model = \"/model {model} {effort}\"\n"),
+            ("", "model = \"/model {name}\"\n"),
+            ("", "model = \"/model {model}\\n\"\n"),
+            ("", "effort = \"/effort {effort}\"\n"),
+            (EFFORTS, "model = \"/model {model}\"\n"),
+            ("", "efforts = [\"low\"]\n"),
+            ("efforts = [\"Low\"]\n", "effort = \"/effort {effort}\"\n"),
+            (EFFORTS, "effort = \"/effort\"\n"),
+            ("", "model_resets_effort = true\n"),
+            ("", "ask = true\n"),
         ] {
             assert!(
-                read("x.toml", &file(refused), Origin::Builtin).is_err(),
-                "{refused}"
+                read("x.toml", &file(efforts, refused), Origin::Builtin).is_err(),
+                "{efforts}{refused}"
             );
         }
         assert_eq!(
             read(
                 "x.toml",
-                &file("model = \"/model {model}\"\n"),
+                "schema = 1\nid = \"x\"\n[switch]\nmodel = \"/model {model}\"\n",
                 Origin::User
             )
             .unwrap_err(),
             "x.toml: switch is for the built-in agents' files"
         );
+    }
+
+    /// The tables that say how Hide starts an agent and reads its sessions
+    /// are written whole: a field left out, misspelled or in the wrong form
+    /// fails the read the build runs, and none is an operator's to set.
+    #[test]
+    fn a_launch_or_a_session_table_is_whole_or_fails_the_read_the_build_runs() {
+        const LAUNCH: &str = "[launch]\nmodel = [\"--model\", \"{}\"]\neffort = []\nfull_access = [[\"--yes\"]]\nprompt = [\"--\"]\nfork = [\"--fork\", \"{session}\"]\nquit = { key = \"ctrl+c\", again = \"again\" }\nsleeps_without_session = false\nresume_reports_session = true\nbrief_after_session = false\nturn_takes_brief = false\nprompt_hook_records = false\none_paste = \"every\"\n";
+        const SESSION: &str = "[session]\njsonl = true\nturns = true\ntool_failures = true\nnative_proof = true\nproof_reference = \"id\"\nreports_path = false\n";
+        let builtin = |rest: &str| {
+            let head = "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n";
+            read("x.toml", &format!("{head}{rest}"), Origin::Builtin)
+        };
+        for whole in [LAUNCH, SESSION] {
+            builtin(whole).unwrap();
+            for line in whole.lines().skip(1) {
+                let field = line.split(' ').next().unwrap();
+                let without = whole.replace(&format!("{line}\n"), "");
+                assert!(builtin(&without).is_err(), "{field} left out");
+                let misspelled = whole.replace(line, &format!("x{line}"));
+                assert!(builtin(&misspelled).is_err(), "{field} misspelled");
+            }
+        }
+        for (right, wrong) in [
+            ("[\"--model\", \"{}\"]", "[\"--model\"]"),
+            ("effort = []", "effort = [\"--effort\", \"{}\"]"),
+            ("[[\"--yes\"]]", "true"),
+            ("[[\"--yes\"]]", "[[\"yes\"]]"),
+            ("[[\"--yes\"]]", "[]"),
+            ("[\"--\"]", "[]"),
+            ("\"{session}\"", "\"session\""),
+            ("ctrl+c", "ctrl+d"),
+            ("\"every\"", "\"macos\""),
+        ] {
+            let text = LAUNCH.replacen(right, wrong, 1);
+            assert_ne!(text, LAUNCH, "{right}");
+            assert!(builtin(&text).is_err(), "{wrong}");
+        }
+        assert!(builtin(&SESSION.replace("\"id\"", "\"file\"")).is_err());
+        assert!(builtin("[input]\narrow_after = \"linux\"\n").is_err());
+        for table in [
+            LAUNCH,
+            "[input]\nfocus_report = true\n",
+            "efforts = [\"low\"]\n",
+            "title_command = \"/name\"\n",
+            "price_provider = \"openai\"\n",
+        ] {
+            let field = table.trim_start_matches('[').split([']', ' ']).next().unwrap();
+            assert_eq!(
+                read(
+                    "x.toml",
+                    &format!("schema = 1\nid = \"x\"\n{table}"),
+                    Origin::User
+                )
+                .unwrap_err(),
+                format!("x.toml: {field} is for the built-in agents' files")
+            );
+        }
     }
 
     /// `[interrupt]` names one to four engine keys, and only a built-in file

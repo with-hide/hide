@@ -1,6 +1,5 @@
 //! Running a fork through the engine: the new pane and its tab, the agent
-//! started on the parent's conversation, both executions registered, and
-//! each agent's own way of making the fork.
+//! started on the parent's conversation and both executions registered.
 
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -25,7 +24,7 @@ pub fn spawn_agent_fork(context: LiveContext, mut request: ForkRequest) -> Resul
             request.codex_daemon = crate::codex_launch::refresh_for_pane(
                 &context.runtime,
                 &request.parent_pane_id,
-                request.agent.kind(),
+                request.agent,
                 request.codex_daemon,
             );
             // Includes pane creation and the start acknowledgment, so this
@@ -106,7 +105,7 @@ fn wait_for_fork_input(
             context.engine.as_ref(),
             pane,
             &request.name,
-            request.agent.kind(),
+            request.agent,
             &|| fork_input_owner_alive(&context.runtime),
             deadline,
         )
@@ -159,7 +158,7 @@ pub(crate) fn finish_fork_worker(
 
 fn fork_execution_current(context: &LiveContext, request: &ForkRequest) -> Result<(), String> {
     let runtime = context.runtime.upgrade().ok_or("runtime stopped")?;
-    if !hide_session::Agent::from_kind(request.agent.kind())
+    if !hide_session::Agent::from_kind(request.agent)
         .is_some_and(hide_session::Agent::requires_native_proof)
     {
         return Ok(());
@@ -196,14 +195,14 @@ fn run_agent_fork_with_registration(
     register: impl FnOnce(&str, &str) -> Result<(), String>,
 ) -> Result<String, String> {
     let checked = current_session(engine, current);
-    let proven = hide_session::Agent::from_kind(request.agent.kind())
+    let proven = hide_session::Agent::from_kind(request.agent)
         .is_some_and(hide_session::Agent::requires_native_proof);
     let mutation_engine: &dyn Engine = if proven { checked.as_ref() } else { engine };
     let check = || {
         current()?;
         confirm_session_launch(
             node,
-            request.agent.kind(),
+            request.agent,
             &crate::launch::LaunchProfile::account_of(request.profile.as_ref()),
             &request.session_id,
             request.cwd.as_deref(),
@@ -215,7 +214,7 @@ fn run_agent_fork_with_registration(
     // The arguments are settled before any pane exists, so a choice the agent
     // does not take never leaves a pane to close.
     let choice = crate::runtime::agent_choice::launch_arguments(
-        request.agent.kind(),
+        request.agent,
         &request.launch,
         &request.permission,
     )?;
@@ -225,12 +224,15 @@ fn run_agent_fork_with_registration(
     let agent = crate::launch::resolve(
         Some(node),
         &(grants.profile)(
-            crate::launch::Request::recorded(request.agent.kind(), request.profile.as_ref())
+            crate::launch::Request::recorded(request.agent, request.profile.as_ref())
                 .with_choice(&request.launch),
         )?,
     )
     .map_err(String::from)?;
-    let mut args = request.agent.resume_arguments(&request.session_id);
+    let launch_words = crate::fork::forkable(request.agent)
+        .and_then(|row| row.start)
+        .ok_or("this agent has no fork")?;
+    let mut args = launch_words.fork_arguments(&request.session_id);
     args.extend(choice);
     let mut made_pane = None;
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<String, String> {
@@ -323,15 +325,21 @@ fn run_agent_fork_with_registration(
             agent.clone(),
             args,
             request.codex_daemon,
-            crate::start_prompt::start_program_of(mutation_engine, node, request.agent.kind()),
+            crate::start_prompt::start_program_of(mutation_engine, node, request.agent),
             None,
             &check,
         )
         .map(|started| started.pane_id)
         .map_err(start_error_message);
         let started = started.and_then(|pane_id| {
-            if request.agent == crate::fork::ForkableAgent::Antigravity {
-                fork_antigravity(mutation_engine, node, request, &pane_id)?;
+            if let Some(command) = launch_words.fork_command {
+                super::antigravity::fork_typed(
+                    mutation_engine,
+                    node,
+                    request,
+                    &pane_id,
+                    command,
+                )?;
             }
             Ok(pane_id)
         });
@@ -378,20 +386,6 @@ fn run_agent_fork_with_registration(
     })
 }
 
-/// How long agy gets to come up in the fork's pane, and then to write the
-/// conversation its `/fork` made.
-const ANTIGRAVITY_FORK_WAIT: Duration = Duration::from_secs(30);
-const ANTIGRAVITY_FORK_POLL: Duration = Duration::from_millis(250);
-/// Backspaces sent before each read of agy's composer while it is cleared
-/// for `/fork`, and the most sent in all: a read says whether the composer
-/// is empty, not how much it holds, and the stray answer it clears is a few
-/// characters (`27;1$y`).
-const ANTIGRAVITY_ERASE_BATCH: usize = 8;
-const ANTIGRAVITY_ERASE_LIMIT: usize = 64;
-/// The clearing's own bound, counted from its start: the waits before it
-/// may have spent the fork's opening wait on a slow start, the case the
-/// stray answer comes with.
-const ANTIGRAVITY_CLEAR_WAIT: Duration = Duration::from_secs(10);
 /// How many reads of an agent's records in a row may meet the agent writing
 /// them before the reader gives up: 5 s of polls, far past one write.
 const NATIVE_READ_IN_MOTION_LIMIT: usize = 20;
@@ -426,173 +420,6 @@ pub(crate) fn read_past_writes<T: serde::de::DeserializeOwned>(
     }
 }
 
-/// Whether an agent's status reads it at rest, ready for what is typed:
-/// `idle`, or `done`, a rest after work, as the engine's start wait reads both.
-/// agy redrawing the resumed conversation
-/// can read working for a moment as it starts, which leaves its rest `done`.
-fn at_rest(status: &crate::agent_state::agent_turn::Screen) -> bool {
-    crate::agent_state::agent_turn::screen_at_rest(status)
-}
-
-/// agy forks only through its `/fork` command (agy 1.4.0, PRD
-/// antigravity-first-class D-07). The fork's pane resumed the source
-/// conversation; this types `/fork` once the engine reads agy at rest there
-/// ([`at_rest`]), finds
-/// the conversation `/fork` made in agy's index on the pane's node, and
-/// reports it to the engine, which would keep the source's id until the next
-/// prompt. Everything the fork assumes of agy's screen is in this function;
-/// a failure leaves the source conversation as it was and the caller closes
-/// the pane.
-#[allow(clippy::disallowed_methods)] // a production wait, not test code: polls the engine and agy's index, bounded by a deadline
-fn fork_antigravity(
-    engine: &dyn Engine,
-    node: &dyn crate::node_access::NodeLink,
-    request: &ForkRequest,
-    pane_id: &str,
-) -> Result<(), String> {
-    let cwd = request
-        .cwd
-        .as_deref()
-        .ok_or("Session fork has no confirmed checkout")?;
-    let deadline = Instant::now() + ANTIGRAVITY_FORK_WAIT;
-    while !at_rest(
-        &engine
-            .pane_agent_status(CONTROL_WAIT, pane_id)
-            .map_err(failed("pane.get"))?,
-    ) {
-        if Instant::now() >= deadline {
-            return Err("agy did not open the conversation to fork in time".into());
-        }
-        thread::sleep(ANTIGRAVITY_FORK_POLL);
-    }
-    // What the checkout holds before /fork, read on the pane's node, so the
-    // fork is the row that was not there: no clock is compared, and the
-    // source may move on while agy writes it.
-    let mark: hide_node_link::protocol::AntigravityForkMark = read_past_writes(
-        node,
-        || hide_node_link::protocol::Call::AntigravityForkMark {
-            source: request.session_id.clone(),
-            cwd: cwd.to_owned(),
-        },
-        Duration::from_secs(5),
-        Instant::now() + ANTIGRAVITY_FORK_WAIT,
-    )
-    .map_err(|error| format!("agy's conversation to fork could not be read: {error}"))?;
-    clear_antigravity_composer(engine, pane_id, Instant::now() + ANTIGRAVITY_CLEAR_WAIT)?;
-    // The mark's read may have waited on agy writing its index, and the
-    // composer's clearing on agy redrawing: `/fork` is typed only into a pane
-    // still at rest, never into a turn that began since.
-    if !at_rest(
-        &engine
-            .pane_agent_status(CONTROL_WAIT, pane_id)
-            .map_err(failed("pane.get"))?,
-    ) {
-        return Err("agy started working before /fork could be typed".into());
-    }
-    engine
-        .submit_text(CONTROL_WAIT, pane_id, "/fork")
-        .map_err(failed("pane.send_input"))?;
-    let deadline = Instant::now() + ANTIGRAVITY_FORK_WAIT;
-    let forked = loop {
-        let found: Option<String> = read_past_writes(
-            node,
-            || hide_node_link::protocol::Call::AntigravityFork {
-                source: request.session_id.clone(),
-                cwd: cwd.to_owned(),
-                mark: mark.clone(),
-            },
-            Duration::from_secs(5),
-            deadline,
-        )
-        .map_err(|error| format!("agy's fork could not be confirmed: {error}"))?;
-        if let Some(id) = found {
-            break id;
-        }
-        if Instant::now() >= deadline {
-            return Err("agy's /fork made no new conversation".into());
-        }
-        thread::sleep(ANTIGRAVITY_FORK_POLL);
-    };
-    let seq = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX)
-        });
-    engine
-        .report_agent_session(CONTROL_WAIT, pane_id, request.agent.kind(), &forked, seq)
-        .map_err(failed("pane.report_agent_session"))
-}
-
-/// Empties agy's composer in the fork's pane before `/fork` is typed. The engine's
-/// terminal answers the mode query agy sends as it starts, and part of that
-/// answer can stay in the composer as text (`27;1$y`, #1529); typed behind
-/// it, `/fork` is a prompt and not the command. The pane is the one this
-/// fork opened, so what its composer holds is erased, each erase judged by
-/// the screen with agy's composer declaration, the one delivery reads a
-/// held letter's composer by (`docs/delivery.md`, Reading the composer).
-/// A screen with no composer as declared is no agy prompt (an editor agy
-/// opened on a stray key, a question): nothing is typed and the fork fails.
-/// A screen the declaration cannot otherwise confirm empty (a cut screen, or
-/// text that outlasts the erase, as a hint a later agy draws might) is typed
-/// into as before and logged. Bounded by `deadline` and
-/// `ANTIGRAVITY_ERASE_LIMIT`.
-#[allow(clippy::disallowed_methods)] // a production wait, not test code: agy redraws between erases
-fn clear_antigravity_composer(
-    engine: &dyn Engine,
-    pane_id: &str,
-    deadline: Instant,
-) -> Result<(), String> {
-    use hide_agent_adapter::composer::Verdict;
-    let composer = hide_agent_adapter::adapter("agy")
-        .and_then(|row| row.composer.supported())
-        .ok_or("agy declares no composer to read before /fork")?;
-    let mut sent = 0;
-    let unconfirmed = |reason: &str, sent: usize| {
-        crate::diagnostic!(serde_json::json!({
-            "component": "pane_fork",
-            "kind": "fork.composer_unconfirmed",
-            "pane_id": pane_id,
-            "agent": "agy",
-            "reason": reason,
-            "backspaces": sent,
-        }));
-        Ok(())
-    };
-    loop {
-        let screen = engine
-            .read_screen(CONTROL_WAIT, pane_id)
-            .map_err(failed("pane.read"))?;
-        // A cut screen may have lost the composer's rows.
-        if screen.truncated {
-            return unconfirmed("read_truncated", sent);
-        }
-        match composer.judge(&screen.text) {
-            Verdict::Empty => return Ok(()),
-            // No composer on the screen is a pane that is not agy's prompt
-            // (an editor agy opened on a stray key, a question), and what is
-            // typed into it is not a command: nothing is typed.
-            Verdict::NotFound => {
-                let _ = unconfirmed("not_found", sent);
-                return Err("agy's composer was not on the screen, so /fork was not typed".into());
-            }
-            Verdict::Holds if sent >= ANTIGRAVITY_ERASE_LIMIT || Instant::now() >= deadline => {
-                return unconfirmed("not_empty", sent);
-            }
-            Verdict::Holds => {
-                engine
-                    .send_keys(
-                        CONTROL_WAIT,
-                        pane_id,
-                        &["backspace"; ANTIGRAVITY_ERASE_BATCH],
-                    )
-                    .map_err(failed("pane.send_keys"))?;
-                sent += ANTIGRAVITY_ERASE_BATCH;
-                thread::sleep(ANTIGRAVITY_FORK_POLL);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -613,16 +440,12 @@ mod tests {
         ignore = "a Windows shell marks no first prompt, so its start asks for no pane token"
     )]
     fn a_native_fork_gets_its_own_unfocused_tab_and_failed_start_closes_only_its_pane() {
-        for agent in [
-            crate::fork::ForkableAgent::Pi,
-            crate::fork::ForkableAgent::Omp,
-        ] {
-            native_fork_tab_journey(agent);
+        for kind in ["pi", "omp"] {
+            native_fork_tab_journey(kind);
         }
     }
 
-    fn native_fork_tab_journey(agent: crate::fork::ForkableAgent) {
-        let kind = agent.kind();
+    fn native_fork_tab_journey(kind: &'static str) {
         for case in [
             "success",
             "refused",
@@ -745,7 +568,7 @@ mod tests {
                 connection_generation: 0,
                 codex_daemon: Default::default(),
                 parent_pane_id: "parent-pane".into(),
-                agent,
+                agent: kind,
                 session_id: "native-pi".into(),
                 cwd: Some(cwd.display().to_string()),
                 name: "fork-pi-1".into(),
@@ -923,7 +746,7 @@ mod tests {
                 connection_generation: 0,
                 codex_daemon: Default::default(),
                 parent_pane_id: "parent-pane".into(),
-                agent: crate::fork::ForkableAgent::Grok,
+                agent: "grok",
                 session_id: id.into(),
                 cwd: Some(cwd.display().to_string()),
                 name: "fork-grok-1".into(),
@@ -1132,7 +955,7 @@ mod tests {
                 connection_generation: 0,
                 codex_daemon: Default::default(),
                 parent_pane_id: "parent-pane".into(),
-                agent: crate::fork::ForkableAgent::Antigravity,
+                agent: "agy",
                 session_id: source.into(),
                 cwd: Some(cwd.display().to_string()),
                 name: "fork-agy-1".into(),
@@ -1142,7 +965,13 @@ mod tests {
                 profile: None,
                 permission: Default::default(),
             };
-            let result = fork_antigravity(fake.engine().as_ref(), &node, &request, "child-pane");
+            let result = crate::fork::antigravity::fork_typed(
+                fake.engine().as_ref(),
+                &node,
+                &request,
+                "child-pane",
+                "/fork",
+            );
             // Eight erases of eight reach the limit of 64.
             let mut stuck = vec!["pane_agent_status", "pane_agent_status", "read_screen"];
             for _ in 0..8 {
@@ -1345,7 +1174,7 @@ mod tests {
             connection_generation: 0,
             codex_daemon: crate::codex_launch::CodexDaemon::Present,
             parent_pane_id: "parent-pane".to_owned(),
-            agent: crate::fork::ForkableAgent::Codex,
+            agent: "codex",
             session_id: "3f2b1c00-0000-4000-8000-000000000001".to_owned(),
             cwd: Some("/checkout".to_owned()),
             name: "fork-parent-pane-1".to_owned(),

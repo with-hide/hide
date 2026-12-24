@@ -41,7 +41,7 @@ fn run(home: &Path, kind: &str, id: &str, cwd: &str, path: Option<PathBuf>) -> R
     let agent = Agent::from_kind(kind).ok_or("agent_kind_unknown")?;
     let path = match path {
         Some(path) => Some(path),
-        None if agent.has_session_file() => Some(
+        None => Some(
             SessionLocator::new(&hide_session::Accounts::new(home))
                 .locate("thread", agent, Some(&SessionIdentity::id(id)), Some(cwd))
                 .map_err(|error| format!("session_locate_failed: {error}"))?,

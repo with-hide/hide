@@ -713,12 +713,13 @@ impl Event {
     }
 
     /// The event's own properties, every key and value spelled here so a
-    /// rename elsewhere cannot change what the wire says.
+    /// rename elsewhere cannot change what the wire says; an agent by the name
+    /// its records and stores already carry.
     pub fn properties(self) -> Vec<(&'static str, &'static str)> {
         match self {
             Self::Connected => Vec::new(),
             Self::AgentStarted { agent, source } => {
-                let mut properties = vec![("agent", agent_name(agent))];
+                let mut properties = vec![("agent", agent.name())];
                 if let Some(source) = source {
                     properties.push((
                         "source",
@@ -914,7 +915,7 @@ impl Event {
             Self::DeskBotCreated { agent, bots } => {
                 let mut properties = Vec::with_capacity(2);
                 if let Some(agent) = agent {
-                    properties.push(("agent", agent_name(agent)));
+                    properties.push(("agent", agent.name()));
                 }
                 properties.push((
                     "bots",
@@ -1053,18 +1054,6 @@ fn device_failure_name(failure: DeviceFailure) -> &'static str {
         DeviceFailure::KitRefused => "kit_refused",
         DeviceFailure::KitFailed => "kit_failed",
         DeviceFailure::MachineName => "machine_name",
-    }
-}
-
-fn agent_name(agent: hide_session::Agent) -> &'static str {
-    match agent {
-        hide_session::Agent::Codex => "codex",
-        hide_session::Agent::Claude => "claude",
-        hide_session::Agent::Grok => "grok",
-        hide_session::Agent::Pi => "pi",
-        hide_session::Agent::Omp => "omp",
-        hide_session::Agent::Cursor => "cursor",
-        hide_session::Agent::Antigravity => "antigravity",
     }
 }
 

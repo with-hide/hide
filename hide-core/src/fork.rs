@@ -2,17 +2,26 @@
 //!
 //! A fork asks the engine to create a pane and start the new agent, then
 //! registers both exact executions in Hide and publishes lineage. This
-//! module decides which panes can be forked and spells each agent's resume
-//! arguments; running the calls is [`worker`]'s job.
+//! module decides which panes can be forked; running the calls is
+//! [`worker`]'s job.
 
+mod antigravity;
 pub(crate) mod worker;
 
-/// The agents whose own fork command this shell knows how to spell.
-///
-/// Each takes the confirmed native session id. A reported path must first be
-/// converted by the shared native reader proof before a control is offered.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ForkableAgent {
+use hide_agent_adapter::AgentAdapter;
+
+/// An agent Hide forks, by its adapter: one it starts, whose definition says
+/// how it opens a conversation as a new one (`[launch] fork`). The fork takes
+/// the confirmed native session id; a reported path must first be converted by
+/// the shared native reader proof before a control is offered.
+pub(crate) fn forkable(agent_kind: &str) -> Option<&'static AgentAdapter> {
+    hide_agent_adapter::builtin_adapter(agent_kind).filter(|row| row.start.is_some())
+}
+
+// Until #4487 is in main: agent_start.rs, which it holds, still names these.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ForkableAgent {
     Claude,
     Codex,
     Grok,
@@ -21,63 +30,10 @@ pub enum ForkableAgent {
     Antigravity,
 }
 
+#[cfg(test)]
 impl ForkableAgent {
-    pub fn parse(agent_kind: &str) -> Option<Self> {
-        match hide_agent_adapter::builtin_adapter(agent_kind)?.fork? {
-            hide_agent_adapter::LaunchDialect::Claude => Some(Self::Claude),
-            hide_agent_adapter::LaunchDialect::Codex => Some(Self::Codex),
-            hide_agent_adapter::LaunchDialect::Grok => Some(Self::Grok),
-            hide_agent_adapter::LaunchDialect::Pi => Some(Self::Pi),
-            hide_agent_adapter::LaunchDialect::Omp => Some(Self::Omp),
-            hide_agent_adapter::LaunchDialect::Antigravity => Some(Self::Antigravity),
-            hide_agent_adapter::LaunchDialect::Cursor => None,
-        }
-    }
-
-    pub fn kind(self) -> &'static str {
-        match self {
-            Self::Claude => {
-                hide_agent_adapter::LaunchDialect::Claude
-                    .adapter()
-                    .engine_kind
-            }
-            Self::Codex => {
-                hide_agent_adapter::LaunchDialect::Codex
-                    .adapter()
-                    .engine_kind
-            }
-            Self::Grok => {
-                hide_agent_adapter::LaunchDialect::Grok
-                    .adapter()
-                    .engine_kind
-            }
-            Self::Pi => hide_agent_adapter::LaunchDialect::Pi.adapter().engine_kind,
-            Self::Omp => hide_agent_adapter::LaunchDialect::Omp.adapter().engine_kind,
-            Self::Antigravity => {
-                hide_agent_adapter::LaunchDialect::Antigravity
-                    .adapter()
-                    .engine_kind
-            }
-        }
-    }
-
-    /// The agent's own arguments for resuming a session as a new one. They
-    /// are handed to `agent.start` as the agent's arguments, so they are the
-    /// agent's vocabulary rather than the engine's.
-    pub fn resume_arguments(self, session_id: &str) -> Vec<String> {
-        match self {
-            // Grok 1.0.46 `--fork-session`: a new id from the resumed history.
-            Self::Claude | Self::Grok => vec![
-                "--resume".to_owned(),
-                session_id.to_owned(),
-                "--fork-session".to_owned(),
-            ],
-            Self::Codex => vec!["fork".to_owned(), session_id.to_owned()],
-            Self::Pi | Self::Omp => vec!["--fork".to_owned(), session_id.to_owned()],
-            // agy 1.4.0 forks only through its `/fork` command, typed once
-            // the resumed conversation is up (`crate::fork::worker::fork_antigravity`).
-            Self::Antigravity => vec!["--conversation".to_owned(), session_id.to_owned()],
-        }
+    pub(crate) fn kind(self) -> &'static str {
+        ["claude", "codex", "grok", "pi", "omp", "agy"][self as usize]
     }
 }
 
@@ -98,7 +54,8 @@ pub enum ForkPlacement {
 pub struct ForkRequest {
     pub(crate) connection_generation: u64,
     pub parent_pane_id: String,
-    pub agent: ForkableAgent,
+    /// The kind the engine knows the agent by, one [`forkable`] names.
+    pub agent: &'static str,
     pub session_id: String,
     pub(crate) source_reference: Option<crate::sidebar::SessionAgentSessionPayload>,
     pub cwd: Option<String>,
@@ -256,7 +213,7 @@ pub fn is_forkable(agent_kind: Option<&str>, session_id: Option<&str>) -> bool {
     let Some(agent_kind) = agent_kind else {
         return false;
     };
-    ForkableAgent::parse(agent_kind).is_some()
+    forkable(agent_kind).is_some()
         && session_id.is_some_and(|session_id| !session_id.trim().is_empty())
 }
 
@@ -324,87 +281,13 @@ mod tests {
         );
     }
 
-    fn request(agent: ForkableAgent) -> ForkRequest {
-        ForkRequest {
-            source_reference: None,
-            connection_generation: 0,
-            codex_daemon: Default::default(),
-            parent_pane_id: "w1:p2".to_owned(),
-            agent,
-            session_id: "3f2b1c00-0000-4000-8000-000000000001".to_owned(),
-            cwd: Some("/checkout".to_owned()),
-            name: "fork-w1-p2-abc".to_owned(),
-            tab_label: Some("Tab 2".to_owned()),
-            placement: ForkPlacement::Tab,
-            launch: Default::default(),
-            profile: None,
-            permission: Default::default(),
-        }
-    }
-
-    #[test]
-    fn a_claude_fork_resumes_the_parent_session_as_a_new_one() {
-        let request = request(ForkableAgent::Claude);
-        assert_eq!(
-            request.agent.resume_arguments(&request.session_id),
-            [
-                "--resume",
-                "3f2b1c00-0000-4000-8000-000000000001",
-                "--fork-session"
-            ]
-        );
-    }
-
-    #[test]
-    fn a_codex_fork_uses_that_agents_own_fork_subcommand() {
-        let request = request(ForkableAgent::Codex);
-        assert_eq!(
-            request.agent.resume_arguments(&request.session_id),
-            ["fork", "3f2b1c00-0000-4000-8000-000000000001"]
-        );
-    }
-
-    #[test]
-    fn a_pi_fork_uses_the_confirmed_native_id_and_the_installed_cli_dialect() {
-        let request = request(ForkableAgent::Pi);
-        assert_eq!(request.agent.kind(), "pi");
-        assert_eq!(
-            request.agent.resume_arguments(&request.session_id),
-            ["--fork", "3f2b1c00-0000-4000-8000-000000000001"]
-        );
-        assert!(is_forkable(Some("pi"), Some("native-session")));
-    }
-
-    #[test]
-    fn a_grok_fork_resumes_the_confirmed_native_id_as_a_new_session() {
-        let request = request(ForkableAgent::Grok);
-        assert_eq!(request.agent.kind(), "grok");
-        assert_eq!(
-            request.agent.resume_arguments(&request.session_id),
-            [
-                "--resume",
-                "3f2b1c00-0000-4000-8000-000000000001",
-                "--fork-session"
-            ]
-        );
-        assert!(is_forkable(Some("grok"), Some("native-session")));
-    }
-
-    #[test]
-    fn an_omp_fork_uses_the_confirmed_native_id_and_the_installed_cli_dialect() {
-        let request = request(ForkableAgent::Omp);
-        assert_eq!(request.agent.kind(), "omp");
-        assert_eq!(
-            request.agent.resume_arguments(&request.session_id),
-            ["--fork", "3f2b1c00-0000-4000-8000-000000000001"]
-        );
-        assert!(is_forkable(Some("omp"), Some("native-session")));
-    }
-
     #[test]
     fn only_agents_with_a_known_fork_command_are_forkable() {
         assert!(is_forkable(Some("claude"), Some("session")));
         assert!(is_forkable(Some("Codex"), Some("session")));
+        for row in hide_agent_adapter::ADAPTERS {
+            assert!(is_forkable(Some(row.engine_kind), Some("session")));
+        }
         assert!(!is_forkable(Some("gemini"), Some("session")));
         assert!(!is_forkable(None, Some("session")));
     }

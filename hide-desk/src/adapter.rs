@@ -127,7 +127,10 @@ fn added_of(definitions: &[Definition]) -> Arc<[Added]> {
                 label: definition.name.clone(),
                 program: program.clone(),
                 args: args.to_vec(),
-                sign_in: definition.sign_in.clone(),
+                sign_in: definition
+                    .sign_in
+                    .as_ref()
+                    .map(|sign_in| sign_in.run.clone()),
                 restart: definition.desk.restart.clone(),
             })
         })
@@ -413,7 +416,8 @@ impl AdapterId {
     pub fn login_command(self) -> String {
         match self.catalog() {
             Some(row) => definition::builtin(row.id)
-                .and_then(|definition| definition.sign_in.clone())
+                .and_then(|definition| definition.sign_in.as_ref())
+                .map(|sign_in| sign_in.run.clone())
                 .unwrap_or_default(),
             None => self
                 .added()

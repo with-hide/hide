@@ -2587,9 +2587,12 @@ fn spawn(
                 super::BriefPhase::NotTyped | super::BriefPhase::Sending
             )
         }) {
-            if hide_agent_adapter::adapter(kind).is_some_and(|row| row.key.brief_after_session()) {
+            if hide_agent_adapter::adapter(kind)
+                .and_then(|row| row.start)
+                .is_some_and(|start| start.brief_after_session)
+             {
                 // Its session start drops an Enter typed during it
-                // (`AgentId::brief_after_session`). Unseen within the wait,
+                // (`[launch] brief_after_session`). Unseen within the wait,
                 // the brief goes in anyway and its record still judges it.
                 if let Err(reason) =
                     wait_native_identity(engine.as_ref(), pane, Some(name), kind, answer_by)
@@ -3398,12 +3401,12 @@ fn with_permission(
     start
 }
 
-/// Whether `kind`'s CLI takes a full-access option named `name` again with
-/// the later one winning: Codex's `-c` configuration override.
+/// Whether `kind`'s CLI takes an option named `name` again with the later one
+/// winning, as its definition says (`[launch] later_wins`).
 fn overridden_later(kind: &str, name: &str) -> bool {
-    name == "-c"
-        && hide_agent_adapter::builtin_adapter(kind).and_then(|row| row.start)
-            == Some(hide_agent_adapter::LaunchDialect::Codex)
+    hide_agent_adapter::builtin_adapter(kind)
+        .and_then(|row| row.start)
+        .is_some_and(|start| start.later_wins.contains(&name))
 }
 
 #[cfg(test)]

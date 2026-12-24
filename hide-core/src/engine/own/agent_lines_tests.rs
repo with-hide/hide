@@ -99,20 +99,20 @@ fn resume_arguments(kind: &str) -> Vec<String> {
 }
 
 fn fork_arguments(kind: &str) -> Vec<String> {
-    crate::fork::ForkableAgent::parse(kind)
+    hide_agent_adapter::builtin_adapter(kind)
+        .and_then(|row| row.start)
         .unwrap()
-        .resume_arguments(SESSION)
+        .fork_arguments(SESSION)
 }
 
 fn values(out: &mut String, row: &hide_agent_adapter::AgentAdapter) {
     let kind = row.id;
     let start = row.start.unwrap();
-    let sleep = row.sleep.unwrap();
     let mut value = |name: &str, value: String| writeln!(out, "{kind} {name}: {value}").unwrap();
     value("efforts", format!("{:?}", row.efforts()));
     value(
         "full access options",
-        format!("{:?}", start.options().full_access),
+        format!("{:?}", start.full_access),
     );
     for given in [&["--", "x"][..], &["-i", "x"], &["--prompt-interactive=x"]] {
         let words: Vec<String> = given.iter().map(|word| (*word).to_owned()).collect();
@@ -123,34 +123,34 @@ fn values(out: &mut String, row: &hide_agent_adapter::AgentAdapter) {
     }
     value(
         "closes its pane when sleeping",
-        sleep.closes_pane_when_sleeping().to_string(),
+        start.closes_pane_when_sleeping().to_string(),
     );
-    value("quit key", format!("{:?}", sleep.quit_key()));
-    value("quit again", format!("{:?}", sleep.quit_again()));
+    value("quit key", format!("{:?}", start.quit.map(|quit| quit.key)));
+    value("quit again", format!("{:?}", start.quit.map(|quit| quit.again)));
     value(
         "sleeps without a session",
-        sleep.sleeps_without_session().to_string(),
+        start.sleeps_without_session.to_string(),
     );
     value(
         "resume reports the session",
-        row.resume.unwrap().resume_reports_session().to_string(),
+        start.resume_reports_session.to_string(),
     );
     value(
         "brief after session",
-        row.key.brief_after_session().to_string(),
+        start.brief_after_session.to_string(),
     );
     value(
         "takes one paste, macos and windows",
         format!(
             "{} {}",
-            row.key.takes_one_paste(false),
-            row.key.takes_one_paste(true)
+            start.one_paste.include(false),
+            start.one_paste.include(true)
         ),
     );
-    value("turn takes brief", row.key.turn_takes_brief().to_string());
+    value("turn takes brief", start.turn_takes_brief.to_string());
     value(
         "prompt hook records",
-        row.key.prompt_hook_records().to_string(),
+        start.prompt_hook_records.to_string(),
     );
     let switch = &hide_agent_adapter::definition::builtin(kind).unwrap().switch;
     value("switch", format!("{switch:?}"));
@@ -159,8 +159,7 @@ fn values(out: &mut String, row: &hide_agent_adapter::AgentAdapter) {
 
 fn session_values(out: &mut String, row: &hide_agent_adapter::AgentAdapter) {
     let kind = row.id;
-    let format = row.session.unwrap();
-    let agent = hide_session::Agent::from_format(format);
+    let agent = row.session.unwrap();
     let mut value = |name: &str, value: String| writeln!(out, "{kind} {name}: {value}").unwrap();
     value("wire name", serde_json::to_string(&agent).unwrap());
     value("engine kind", agent.as_str().to_owned());
@@ -181,7 +180,7 @@ fn session_values(out: &mut String, row: &hide_agent_adapter::AgentAdapter) {
     value("knows background", agent.knows_background().to_string());
     value(
         "reports its session's path",
-        format.reports_session_path().to_string(),
+        agent.reports_session_path().to_string(),
     );
     value("is jsonl", agent.is_jsonl().to_string());
     value(

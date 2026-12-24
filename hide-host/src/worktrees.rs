@@ -2501,9 +2501,7 @@ fn forget_agent_trust(checkout: &Path) {
     // (`codex_trust::SESSION_BOUND`).
     let stop = std::sync::atomic::AtomicBool::new(false);
     for agent in Agent::ALL {
-        let codex = (agent == Agent::Codex)
-            .then(|| hide_platform::programs::find_cli("codex"))
-            .flatten();
+        let codex = agent.program().and_then(hide_platform::programs::find_cli);
         let tools = Tools {
             codex: codex.as_ref(),
             stop: &stop,

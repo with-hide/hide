@@ -349,7 +349,7 @@ impl Reader {
         link: Option<Arc<dyn NodeLink>>,
     ) -> Result<Self, &'static str> {
         let agents = Agent::supported()
-            .filter(|agent| *agent != Agent::Cursor)
+            .filter(|agent| agent.counts_usage())
             .map(|agent| {
                 Ok(AgentWork {
                     progress: Progress {

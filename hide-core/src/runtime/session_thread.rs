@@ -89,7 +89,7 @@ impl ThreadReference {
         else {
             return ThreadCapability::None;
         };
-        if !hide_session::thread::reads(kind.format()) {
+        if !hide_session::thread::reads(kind) {
             return ThreadCapability::None;
         }
         if agent.agent_session.as_ref().is_some_and(|session| {
@@ -175,7 +175,7 @@ impl ThreadReference {
     /// Whether it holds what [`ThreadReference::of`] admits: a reference
     /// read back from a file is held to the same bounds.
     pub(crate) fn bounded(&self) -> bool {
-        hide_session::thread::reads(self.agent.format())
+        hide_session::thread::reads(self.agent)
             && self.reference_value.len() <= 4096
             && matches!(self.reference_kind.as_str(), "id" | "path")
             && self.cwd.as_ref().is_none_or(|cwd| cwd.len() <= 4096)

@@ -772,7 +772,7 @@ fn pane_connection(
     match reason {
         Reason::HooksSwitchedOff | Reason::Unknown => None,
         Reason::SessionPredatesInstall => Some(not_connected(
-            if runtime == AgentRuntime::Codex && codex_daemon_on {
+            if crate::codex_launch::shares_server(runtime, codex_daemon_on) {
                 PaneConnectionReason::CodexSharedServer
             } else {
                 PaneConnectionReason::StartedBeforeHide

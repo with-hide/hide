@@ -44,10 +44,11 @@ pub struct WebAdapter {
     /// (`[interrupt]`), so a session input offers ■ while it works.
     pub interrupt: bool,
     /// The line the operator runs in a terminal to sign the agent in
-    /// (`[sign_in]`); absent for an agent whose definition names none. It
-    /// says nothing of whether Hide reads the agent's sign-in: that is the
-    /// agent's sign-in state where Hide reads one.
+    /// (`[sign_in]`); absent for an agent whose definition names none.
     pub sign_in: Option<&'static str>,
+    /// Whether the first run shows if the agent is signed in (`[sign_in]
+    /// checked`).
+    pub sign_in_checked: bool,
 }
 
 /// The slots of a running session a session input can change, as the
@@ -92,13 +93,13 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
         install_url: row.install_url,
         logo_id: row.logo_id,
         can_start: row.start.is_some(),
-        can_resume: row.resume.is_some(),
-        efforts: row.start.map_or(&[], |start| start.options().efforts),
+        can_resume: row.start.is_some(),
+        efforts: row.efforts(),
         can_pick_model: row
             .start
-            .is_some_and(|start| !start.options().model.is_empty()),
+            .is_some_and(|start| !start.model.is_empty()),
         program: row.executables[0],
-        full_access: row.start.map(|start| start.options().full_access.options()),
+        full_access: row.start.map(|start| start.full_access.options()),
         hook_kind: match row.hook {
             super::HookInstall::Runtime(_) | super::HookInstall::Guidance(_) => {
                 Some(HookKind::Hook)
@@ -131,6 +132,10 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
         interrupt: super::definition::builtin(row.id)
             .is_some_and(|definition| definition.interrupt.is_some()),
         sign_in: super::definition::builtin(row.id)
-            .and_then(|definition| definition.sign_in.as_deref()),
+            .and_then(|definition| definition.sign_in.as_ref())
+            .map(|sign_in| sign_in.run.as_str()),
+        sign_in_checked: super::definition::builtin(row.id)
+            .and_then(|definition| definition.sign_in.as_ref())
+            .is_some_and(|sign_in| sign_in.checked),
     })
 }

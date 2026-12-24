@@ -254,8 +254,8 @@ pub struct Cost {
     pub incomplete: bool,
 }
 
-/// Native costs remain authoritative. Estimates apply only to Claude and
-/// Codex, and missing nonzero token-category rates make the result partial.
+/// Native costs remain authoritative. Estimates apply only to an agent whose
+/// definition names the price table's provider of its models, and missing nonzero token-category rates make the result partial.
 pub fn cost(day: &Daily, table: Option<&Table>, now: u64) -> Result<Cost, &'static str> {
     let mut cost = Cost {
         micro_usd: day.totals.recorded_cost_micro_usd,
@@ -265,13 +265,11 @@ pub fn cost(day: &Daily, table: Option<&Table>, now: u64) -> Result<Cost, &'stat
     if day.totals.missing_cost_calls == 0 {
         return Ok(cost);
     }
-    let provider = match day.agent.as_str() {
-        "claude" => "anthropic",
-        "codex" => "openai",
-        _ => {
-            cost.unpriced = day.totals.missing_cost_calls > 0;
-            return Ok(cost);
-        }
+    let Some(provider) = hide_agent_adapter::adapter(&day.agent)
+        .and_then(|row| row.definition.price_provider)
+    else {
+        cost.unpriced = day.totals.missing_cost_calls > 0;
+        return Ok(cost);
     };
     if day.totals.missing_cost_calls != day.totals.calls {
         cost.unpriced = true;

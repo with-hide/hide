@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use hide_agent_adapter::{ADAPTERS, Feature, HookInstall, adapter};
+use hide_agent_adapter::{ADAPTERS, AgentId, Feature, HookInstall, adapter};
 use serde_json::Value;
 
 fn root() -> PathBuf {
@@ -271,7 +271,7 @@ fn absence_evidence_rejects_absolute_and_parent_paths_even_when_the_file_exists(
 #[test]
 fn context_and_title_support_require_matching_routes_or_documented_absences() {
     use hide_agent_adapter::usage::Support;
-    use hide_agent_adapter::{AgentId, ContextRoute};
+    use hide_agent_adapter::ContextRoute;
 
     let fixtures: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/support.json")).unwrap();
@@ -511,11 +511,15 @@ fn usage_coverage_is_generated_from_the_complete_registry() {
     }
 }
 
+/// How Hide starts `id`, one of the agents it starts.
+fn launch(id: AgentId) -> hide_agent_adapter::Launch {
+    id.adapter().start.unwrap()
+}
+
 #[test]
 fn every_start_dialect_takes_only_the_model_and_effort_it_declares_and_refuses_unsafe_values() {
-    use hide_agent_adapter::LaunchDialect;
     for row in ADAPTERS.iter().filter(|row| row.start.is_some()) {
-        let options = row.start.unwrap().options();
+        let options = row.start.unwrap();
         assert_eq!(options.arguments(None, None).unwrap(), Vec::<String>::new());
         assert!(options.arguments(Some("model; rm -rf /"), None).is_err());
         assert!(
@@ -538,28 +542,25 @@ fn every_start_dialect_takes_only_the_model_and_effort_it_declares_and_refuses_u
             row.id
         );
     }
-    for dialect in [LaunchDialect::Claude, LaunchDialect::Codex] {
-        assert!(!dialect.options().model.is_empty(), "{dialect:?}");
-        assert!(!dialect.options().efforts.is_empty(), "{dialect:?}");
+    for id in [AgentId::ClaudeCode, AgentId::Codex] {
+        assert!(!launch(id).model.is_empty(), "{id:?}");
+        assert!(!launch(id).efforts.is_empty(), "{id:?}");
     }
     assert_eq!(
-        LaunchDialect::Claude
-            .options()
+        launch(AgentId::ClaudeCode)
             .arguments(Some("claude-opus-5-5"), Some("max"))
             .unwrap(),
         ["--model", "claude-opus-5-5", "--effort", "max"]
     );
     assert_eq!(
-        LaunchDialect::Codex
-            .options()
+        launch(AgentId::Codex)
             .arguments(Some("gpt-5.5"), Some("high"))
             .unwrap(),
         ["--model", "gpt-5.5", "-c", "model_reasoning_effort=high"]
     );
     // agy 1.4.0 takes a model by `--model`; its effort is not declared yet.
     assert_eq!(
-        LaunchDialect::Antigravity
-            .options()
+        launch(AgentId::Antigravity)
             .arguments(Some("gemini-3.8-flash-high"), None)
             .unwrap(),
         ["--model", "gemini-3.8-flash-high"]
@@ -572,7 +573,7 @@ fn every_start_dialect_takes_only_the_model_and_effort_it_declares_and_refuses_u
 /// form the dialect declares, and a refusal for anything else.
 #[test]
 fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
-    use hide_agent_adapter::{LaunchChoice, LaunchDialect};
+    use hide_agent_adapter::LaunchChoice;
     let choice = |model: Option<&str>, effort: Option<&str>| LaunchChoice {
         model: model.map(str::to_owned),
         effort: effort.map(str::to_owned),
@@ -604,7 +605,7 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
             dialect
                 .choice_arguments(&choice(None, Some("high")))
                 .is_ok(),
-            dialect.options().efforts.contains(&"high"),
+            dialect.efforts.contains(&"high"),
             "{}",
             row.id
         );
@@ -615,13 +616,13 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
         );
     }
     assert_eq!(
-        LaunchDialect::Claude
+        launch(AgentId::ClaudeCode)
             .choice_arguments(&choice(Some("sonnet"), Some("high")))
             .unwrap(),
         ["--model", "sonnet", "--effort", "high"]
     );
     assert_eq!(
-        LaunchDialect::Codex
+        launch(AgentId::Codex)
             .choice_arguments(&choice(Some("gpt-6-luna"), Some("low")))
             .unwrap(),
         ["--model", "gpt-6-luna", "-c", "model_reasoning_effort=low"]
@@ -671,7 +672,7 @@ fn every_started_agent_declares_how_it_starts_without_permission_questions() {
     ];
     let started: Vec<_> = ADAPTERS
         .iter()
-        .filter_map(|row| Some((row.id, row.start?.options().full_access)))
+        .filter_map(|row| Some((row.id, row.start?.full_access)))
         .collect();
     assert_eq!(started, expected);
     for (id, access) in started {
@@ -685,7 +686,7 @@ fn every_started_agent_declares_how_it_starts_without_permission_questions() {
 // B31 removes new support while the typed historical descriptor stays available.
 #[test]
 fn cursor_is_retired_from_active_support_and_launches() {
-    use hide_agent_adapter::{AgentId, SessionFormat, start_kind};
+    use hide_agent_adapter::{SessionFormat, start_kind};
     assert!(adapter("cursor").is_none());
     assert!(start_kind("cursor").is_none());
     assert!(ADAPTERS.iter().all(|row| row.id != "cursor"));
@@ -751,24 +752,23 @@ fn every_agent_declares_an_input_ladder_that_ends_typed() {
 /// brief never adds a second.
 #[test]
 fn a_start_prompt_that_starts_with_a_dash_stays_one_word() {
-    use hide_agent_adapter::LaunchDialect;
-    let expected: &[(LaunchDialect, &[&str])] = &[
-        (LaunchDialect::Claude, &["--", "-x @y"]),
-        (LaunchDialect::Codex, &["--", "-x @y"]),
-        (LaunchDialect::Grok, &["--", "-x @y"]),
-        (LaunchDialect::Pi, &["--", "-x @y"]),
-        (LaunchDialect::Omp, &["--", "-x @y"]),
-        (LaunchDialect::Cursor, &["--", "-x @y"]),
-        (LaunchDialect::Antigravity, &["-i", "-x @y"]),
+    let expected: &[(AgentId, &[&str])] = &[
+        (AgentId::ClaudeCode, &["--", "-x @y"]),
+        (AgentId::Codex, &["--", "-x @y"]),
+        (AgentId::Grok, &["--", "-x @y"]),
+        (AgentId::Pi, &["--", "-x @y"]),
+        (AgentId::Omp, &["--", "-x @y"]),
+        (AgentId::Antigravity, &["-i", "-x @y"]),
     ];
-    for (dialect, words) in expected {
+    for (id, words) in expected {
+        let dialect = launch(*id);
         let arguments = dialect.prompt_arguments("-x @y");
-        assert_eq!(arguments, *words, "{dialect:?}");
-        assert!(dialect.carries_prompt(&arguments), "{dialect:?}");
+        assert_eq!(arguments, *words, "{id:?}");
+        assert!(dialect.carries_prompt(&arguments), "{id:?}");
         let other: Vec<String> = ["--model", "m", "--prompts", "-x"]
             .map(str::to_owned)
             .into();
-        assert!(!dialect.carries_prompt(&other), "{dialect:?}");
+        assert!(!dialect.carries_prompt(&other), "{id:?}");
     }
     // agy's prompt option under its long name gives a prompt too.
     for given in [
@@ -778,11 +778,11 @@ fn a_start_prompt_that_starts_with_a_dash_stays_one_word() {
     ] {
         let given: Vec<String> = given.iter().map(|word| (*word).to_owned()).collect();
         assert!(
-            LaunchDialect::Antigravity.carries_prompt(&given),
+            launch(AgentId::Antigravity).carries_prompt(&given),
             "{given:?}"
         );
     }
-    assert!(!LaunchDialect::Antigravity.carries_prompt(&["--model".to_owned(), "x".to_owned()]));
+    assert!(!launch(AgentId::Antigravity).carries_prompt(&["--model".to_owned(), "x".to_owned()]));
 }
 
 /// The scenes (`docs/VERIFICATION.md#agent-scenes`): every registered agent

@@ -137,11 +137,7 @@ fn memory_runtimes() -> impl Iterator<Item = String> {
         .iter()
         .filter(|row| row.memory.is_some())
         .filter_map(|row| row.session)
-        .filter_map(|format| {
-            serde_json::to_value(hide_session::Agent::from_format(format))
-                .ok()
-                .and_then(|name| name.as_str().map(str::to_owned))
-        })
+        .map(|format| format.name().to_owned())
 }
 
 /// The Memory context for `ask` from one Memory, or none with why, before

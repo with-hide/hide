@@ -3958,7 +3958,7 @@ impl Runtime {
                     return true;
                 };
                 let (Some(agent_kind), Some(session_id)) = (
-                    ForkableAgent::parse(&agent.agent_kind),
+                    forkable(&agent.agent_kind).map(|row| row.engine_kind),
                     agent.session_id.clone(),
                 ) else {
                     self.set_error(

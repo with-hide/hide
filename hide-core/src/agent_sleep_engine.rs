@@ -58,7 +58,7 @@ const EXIT_GRACE: Duration = Duration::from_secs(5);
 const QUIT_PRESSES: usize = 3;
 /// How often a quit reads the pane while it waits: the agent's next press
 /// follows its hint inside the shortest double-press window declared (Claude
-/// Code's 800 ms, `LaunchDialect::quit_again`).
+/// Code's 800 ms, `[launch] quit`).
 const QUIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Why an agent was not ended. `Busy` is the agent having started working, or
@@ -201,10 +201,10 @@ pub(crate) fn end_agent(
     )))
 }
 
-/// An agent's own quit, as its sleep dialect declares it.
+/// An agent's own quit, as its definition declares it (`[launch] quit`).
 struct Quit {
     key: &'static str,
-    again: Option<&'static str>,
+    again: &'static str,
     composer: Option<hide_agent_adapter::composer::Composer>,
 }
 
@@ -219,10 +219,10 @@ enum Quitting {
 impl Quit {
     fn of(kind: &str) -> Option<Self> {
         let adapter = hide_agent_adapter::builtin_adapter(kind)?;
-        let dialect = adapter.sleep?;
+        let quit = adapter.start?.quit?;
         Some(Self {
-            key: dialect.quit_key()?,
-            again: dialect.quit_again(),
+            key: quit.key,
+            again: quit.again,
             composer: adapter.composer.supported(),
         })
     }
@@ -311,9 +311,7 @@ impl Quit {
     /// held a draft before the press and reads empty after it.
     fn asks_again(&self, before: &str, now: &str) -> bool {
         use hide_agent_adapter::composer::{Verdict, screen_shows};
-        let hinted = self
-            .again
-            .is_some_and(|hint| screen_shows(now, hint) && !screen_shows(before, hint));
+        let hinted = screen_shows(now, self.again) && !screen_shows(before, self.again);
         let cleared = self.composer.is_some_and(|composer| {
             composer.judge(before) == Verdict::Holds && composer.judge(now) == Verdict::Empty
         });
@@ -368,8 +366,8 @@ pub(crate) fn report_resumed_session(
     session_id: &str,
 ) -> Result<(), EngineError> {
     let reports = hide_agent_adapter::builtin_adapter(kind)
-        .and_then(|adapter| adapter.resume)
-        .is_none_or(hide_agent_adapter::LaunchDialect::resume_reports_session);
+        .and_then(|adapter| adapter.start)
+        .is_none_or(|start| start.resume_reports_session);
     if reports {
         return Ok(());
     }

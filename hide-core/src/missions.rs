@@ -3039,7 +3039,7 @@ impl ConductorSettings {
 pub(crate) fn takes_model(agent: &str) -> bool {
     hide_agent_adapter::builtin_adapter(agent)
         .and_then(|row| row.start)
-        .is_some_and(|dialect| !dialect.options().model.is_empty())
+        .is_some_and(|start| !start.model.is_empty())
 }
 
 /// Whether `agent` is an agent Hide starts, and `model` and `effort` are
@@ -3049,16 +3049,15 @@ pub(crate) fn check_worker(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<(), String> {
-    let Some(dialect) = hide_agent_adapter::builtin_adapter(agent).and_then(|row| row.start) else {
+    let Some(start) = hide_agent_adapter::builtin_adapter(agent).and_then(|row| row.start) else {
         return Err("agent_unknown".into());
     };
-    let options = dialect.options();
     if model
-        .is_some_and(|model| options.model.is_empty() || !hide_agent_adapter::valid_model(model))
+        .is_some_and(|model| start.model.is_empty() || !hide_agent_adapter::valid_model(model))
     {
         return Err("model_invalid".into());
     }
-    if effort.is_some_and(|effort| !options.efforts.contains(&effort)) {
+    if effort.is_some_and(|effort| !start.efforts.contains(&effort)) {
         return Err("effort_invalid".into());
     }
     Ok(())

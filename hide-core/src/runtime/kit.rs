@@ -600,7 +600,7 @@ impl Runtime {
                 "component": "kit",
                 "kind": "codex_capability_unread",
                 "device_id": device_id,
-                "agent": "codex",
+                "agent": crate::codex_launch::KIND,
                 "failure": failure,
             }));
         }
@@ -1805,11 +1805,7 @@ impl Runtime {
         let mut sessions: std::collections::BTreeMap<&'static str, u32> =
             hide_agent_adapter::ADAPTERS
                 .iter()
-                .filter(|adapter| {
-                    adapter
-                        .session
-                        .is_some_and(|format| format.has_session_file())
-                })
+                .filter(|adapter| adapter.session.is_some())
                 .map(|adapter| (adapter.id, 0))
                 .collect();
         for (_, agent) in self.running_agent_panes(device_id) {
