@@ -459,8 +459,10 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
       else if (atEnd.current) follow();
     });
     observer.observe(element);
+    // The phone's keyboard takes the lower part of the conversation, whose end stays in view above it.
+    if (phone) observer.observe(box);
     return () => observer.disconnect();
-  }, [listed, ref, follow]);
+  }, [listed, ref, follow, phone]);
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box || rows.length === 0) return;

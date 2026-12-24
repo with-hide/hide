@@ -162,6 +162,8 @@ export async function startPhoneRelay(port = 0) {
     tray: false,
     /** The computer takes a reply of several lines, as every one from 1.2.12 on does (`answer` in its hello); and how many more phones it has. */
     answer: false, otherPhones: 0,
+    /** What the session's conversation holds, in place of its one line; and what waits over the bot's main box (`확인할 것`). */
+    spoken: null as { id: number; who: "you" | "agent"; text: string; truncated: boolean; at_ms: number }[] | null, checks: false,
     /** What the answer to opening a View waits on, so a spec sees the phone's own copy of it stand first. */
     lookHeld: null as Promise<void> | null };
   // What the phone uploaded, by stage: its name and bytes once it ended.
@@ -171,7 +173,7 @@ export async function startPhoneRelay(port = 0) {
     if (!upload?.ended) return undefined;
     state.sent.set(`${stage}-${upload.name}`, Buffer.concat(upload.parts));
     return upload.name;
-  }, () => state.threadMade, () => state.tray, () => state.botAuthors, () => state.botTalk, () => state.switch);
+  }, () => state.threadMade, () => state.tray, () => state.botAuthors, () => state.botTalk, () => state.switch, () => state.checks);
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
@@ -257,7 +259,7 @@ export async function startPhoneRelay(port = 0) {
       await send(id, notices());
     } else if (data.type === "ping") await send(id, { type: "pong", id: Number(data.id) });
     else if (data.type === "open" || data.type === "view") {
-      await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: [
+      await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: state.spoken ?? [
         { id: 1, who: "agent", text: "The encrypted connection is ready.", truncated: false, at_ms: 1 },
         ...(state.said === null ? [] : [{ id: 2, who: "you" as const, text: state.said, truncated: false, at_ms: Date.now() - 60_000 }]),
       ], before: null });
@@ -372,6 +374,8 @@ export async function startPhoneRelay(port = 0) {
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });
     const actualPort = (server.address() as { port: number }).port;
     return { relayEndpoints: new Map([[pairing.room, `ws://127.0.0.1:${actualPort}/ws`]]), origin: `http://127.0.0.1:${actualPort}`, wsUrl: `ws://127.0.0.1:${actualPort}/ws`, qr: peer.qr, pairing, credential, received, appliedInputs, plaintext, errors, state, wire,
+      /** Sends `frame` to every phone connected now, as hided does when something moves on the computer. */
+      tell: async (frame: ServerFrame) => { for (const id of active.keys()) await send(id, frame); },
       disconnect: () => { for (const socket of active.values()) socket.close(); },
       stop: async () => { for (const socket of relay.clients) socket.terminate(); relay.close(); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await peer.stop(); },
     };

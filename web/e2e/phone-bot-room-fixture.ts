@@ -7,7 +7,7 @@
 // mission and the fixture's automation (phone-thread-head). With `talk` the bot has its lasting conversation, thread 40, whose
 // messages the threads started from (mission-160); without it the computer is an older one, whose bots keep a list of posts.
 
-import type { BotSelect, PhoneFile, PhoneFileWire, PhoneItem, PhoneThreadMade, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "../src/mobile/protocol";
+import type { BotSelect, PhoneBot, PhoneFile, PhoneFileWire, PhoneItem, PhoneThreadMade, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "../src/mobile/protocol";
 import type { DeskAgent, DeskAgentId } from "../src/snapshot";
 
 const MINUTE = 60_000;
@@ -48,7 +48,7 @@ type Pick = { agent: DeskAgentId | null; model: string | null; effort: string | 
  * its uploaded files (`stages`, with the name each was uploaded under in `uploaded`) opens thread 49 with them as the core's
  * `PhoneFile`s, so the phone reads its thread back as hided's would.
  */
-export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined, made: () => boolean = () => false, tray: () => boolean = () => false, authors: () => boolean = () => false, talk: () => boolean = () => false, switches: () => boolean = () => false) {
+export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined, made: () => boolean = () => false, tray: () => boolean = () => false, authors: () => boolean = () => false, talk: () => boolean = () => false, switches: () => boolean = () => false, checks: () => boolean = () => false) {
   const now = Date.now();
   const at = (minutes: number) => now - minutes * MINUTE;
   const picks: Record<string, Pick> = { hide: { agent: "claude", model: "opus", effort: "high", profile: null }, notes: { agent: null, model: null, effort: null, profile: null } };
@@ -89,9 +89,16 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
   const bot = (id: string, name: string, look: { animal: "fox"; color: "teal" } | null) => {
     const pick = shown(id);
     return { id, name, default: id === "hide", look, agent: pick.agent, model: label(pick.agent, pick.model, "models"), effort: label(pick.agent, pick.effort, "efforts"), selection: pick,
-      unread: id === "hide" && !authors(), turn: id === "hide" && !authors(), counts: id === "hide" && !authors() ? { asking: 2, active: 1 } : { asking: 0, active: 0 }, more: false, ...(talk() ? { rows_rev: 1, conversation: id === "hide" ? { number: TALK, rev: talkRow().rev, row: talkRow() } : null, listed: 6 } : {}) };
+      unread: id === "hide" && !authors(), turn: id === "hide" && !authors(), counts: id === "hide" && !authors() ? { asking: 2, active: 1 } : { asking: 0, active: 0 }, more: false, ...(talk() ? { rows_rev: 1, conversation: id === "hide" ? { number: TALK, rev: talkRow().rev, row: talkRow() } : null, listed: 6 } : {}), ...(id === "hide" && checks() ? { checks: waits } : {}) };
   };
   const talkRow = () => row(TALK, "Hide", 3, { source: "conversation", mark: "quiet" });
+  /** What waits over the bot's main box, in the core's order: a thread's question with choices, two more and one that stopped. */
+  const waits: NonNullable<PhoneBot["checks"]> = [
+    { id: "desk:43:3", thread: 43, title: "갤러리 캡처 비교", since_unix_ms: at(9), folds: true, what: { kind: "question", question: "다크 모드도 찍을까요?", choices: ["네", "라이트만"], item: 3, writes: true } },
+    { id: "desk:48:5", thread: 48, title: "온보딩 문구", since_unix_ms: at(8), folds: true, what: { kind: "question", question: "A안과 B안 중 어느 쪽으로 할까요?", choices: ["A안", "B안"], item: 5, writes: true } },
+    { id: "desk:42:9", thread: 42, title: "mention 버튼", since_unix_ms: at(7), folds: true, what: { kind: "question", question: "테스트가 끝나면 PR까지 바로 올릴까요?", choices: [], item: 9, writes: true } },
+    { id: "desk:44:2", thread: 44, title: "PR 요약", since_unix_ms: at(6), folds: true, what: { kind: "stopped" } },
+  ];
   /** The conversation: thirty messages in turn, which fill more than a screen. */
   const said = (id: number): PhoneItem => (id % 2 === 0
     ? { kind: "user", id, text: `${id}번째 부탁이에요. 하나만 봐 줘.`, at_ms: at(40 - id), mentions: [], files: [] }
