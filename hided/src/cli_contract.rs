@@ -2819,6 +2819,7 @@ pub const COMMANDS: &[Spec] = &[
         refusals: &[
             "mission_node_held",
             "mission_node_started",
+            "mission_node_finished",
             "mission_gate_before_start",
             "mission_node_unknown",
             "mission_not_conductor",

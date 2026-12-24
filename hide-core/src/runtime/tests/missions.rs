@@ -8018,6 +8018,7 @@ fn see(node: &mut NodeState, merged: bool, closed: bool) {
         changes_requested: false,
         ci_told: Vec::new(),
         ready_owed: None,
+        idle_told: false,
     });
 }
 
@@ -11959,6 +11960,40 @@ fn a_hold_on_another_node_keeps_a_workers_stop_time() {
     }
     assert!(runtime.warn_missions(STOPPED_SINCE + 5 * MINUTE));
     assert_eq!(warnings_of(&runtime).0, [WarningKind::Stopped]);
+}
+
+/// Operator decision 2026-12-24: a hold on a node at work holds its merge
+/// alone, so its worker's stop keeps its time and is warned of all the same.
+#[test]
+fn a_hold_on_a_node_at_work_still_warns_that_its_worker_stopped() {
+    use crate::missions::WarningKind;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2"}}),
+    )
+    .unwrap();
+    runtime.snapshot.navigator.agents = vec![resting_row(&runtime, "recipient")];
+    runtime.warn_missions(STOPPED_SINCE);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"hold": {"why": "after the release", "for_minutes": 1440}}}),
+    )
+    .unwrap();
+    assert!(runtime.warn_missions(STOPPED_SINCE + 5 * MINUTE));
+    assert_eq!(warnings_of(&runtime).0, [WarningKind::Stopped]);
+}
+
+/// The row of `pane`'s registered agent at rest with nothing of its own left.
+fn resting_row(runtime: &Runtime, pane: &str) -> crate::model::SidebarAgentSnapshot {
+    let mut row = shown_row(pane, pane, "idle");
+    row.lineage_session = runtime.delivery_observations[pane].actor.session.clone();
+    row.changed_at_unix_ms = Some(STOPPED_SINCE);
+    row
 }
 
 /// PRD letters-missions-simplify D-07, B21: a mission's delay and a node's
@@ -16151,20 +16186,51 @@ fn a_held_node_raises_no_stall_cannot_start_and_ends_by_itself() {
         node(&runtime).attention.map(|attention| attention.reason),
         Some(AttentionReason::NotStarted)
     );
-    // A node at work cannot be held.
+}
+
+/// Operator decision 2026-12-24, replacing the 2026-11-10 one that held only
+/// a node not started: a node at work says why its merge waits and until
+/// when, which its card and `hide mission show` read, and goes on taking its
+/// Conductor's changes; a node done or dropped has nothing left to hold.
+#[test]
+fn a_node_at_work_says_why_its_merge_waits() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    let hold = json!({"op": "node", "node": "fix", "patch": {"hold": {"why": "after the release", "for_minutes": 30}}});
     command(
         &mut runtime,
         "sender",
-        json!({"op": "node", "node": "docs", "patch": {"status": "working"}}),
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2"}}),
     )
     .unwrap();
-    let refused = command(
+    command(&mut runtime, "sender", hold.clone()).unwrap();
+    let wait = node_view(&runtime, "fix").wait.expect("the merge is held");
+    assert_eq!(
+        (wait.why.as_str(), wait.mission),
+        ("after the release", false)
+    );
+    command(
         &mut runtime,
         "sender",
-        json!({"op": "node", "node": "docs", "patch": {"hold": {"why": "later", "for_minutes": 30}}}),
+        json!({"op": "node", "node": "fix", "patch": {"line": "the paired docs go first"}}),
     )
-    .unwrap_err();
-    assert!(refused.contains("mission_node_started"), "{refused}");
+    .unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"hold": null}}),
+    )
+    .unwrap();
+    assert!(node_view(&runtime, "fix").wait.is_none());
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "dropped"}}),
+    )
+    .unwrap();
+    let refused = command(&mut runtime, "sender", hold).unwrap_err();
+    assert!(refused.contains("mission_node_finished"), "{refused}");
 }
 
 /// Desk's mission card marks the operator's turn and a delay as every
@@ -19585,6 +19651,7 @@ fn an_operator_merge_report_names_all_open_held_pull_requests() {
                 changes_requested: false,
                 ci_told: vec![],
                 ready_owed: None,
+                idle_told: false,
             });
         }
         let projected =
@@ -23744,6 +23811,135 @@ fn a_ready_node_with_no_review_decision_tells_its_conductor_to_merge_it_once_per
         again.len() == 1 && again[0].starts_with("PR #7 is ready on commit f0e1d2c"),
         "{again:?}"
     );
+}
+
+/// The lines a Conductor reads that say nobody moves a pull request
+/// (`crate::missions::RoundWake::Idle`).
+fn idle_lines(runtime: &mut Runtime) -> Vec<String> {
+    runtime
+        .take_conductor_cells("mission-1")
+        .into_iter()
+        .map(|cell| cell.line)
+        .filter(|line| line.contains("Nobody moves "))
+        .collect()
+}
+
+/// A mission whose one pull request is ready and in no queue, with its
+/// Conductor, its worker and its reviewer at rest since `now` and the ready
+/// news already read.
+fn standing_still(runtime: &mut Runtime, now: u64) {
+    merge_owner_mission(runtime, "merge", None);
+    let mut open = pull(7, HEAD, PullRequestBadge::Open, None);
+    open.work.queue = crate::model::MergeQueuePlace::NotQueued;
+    let read = github(vec![open], false);
+    runtime.github = read.clone();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    runtime.snapshot.navigator.agents = vec![
+        conductor_row(),
+        resting_row(runtime, "recipient"),
+        resting_row(runtime, "reviewer"),
+    ];
+    runtime.drive_mission_health(now);
+    assert_eq!(ready_lines(runtime).len(), 1, "told once that it is ready");
+}
+
+/// The operator's report of 2026-12-24: a Conductor told its pull request
+/// was ready said it would hold the merge and ended its turn, with nobody at
+/// work and nothing recorded, and Hide said nothing more for an hour. Ten
+/// minutes after everyone came to rest it is told once what to do about it,
+/// and that news asks nothing of the operator.
+#[test]
+fn a_merge_nobody_moves_is_told_once_to_its_resting_conductor() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    standing_still(&mut runtime, now);
+    runtime.tell_idle_merges(now);
+    assert!(!runtime.tell_idle_merges(now + 10 * MINUTE - 1));
+    assert!(idle_lines(&mut runtime).is_empty());
+    assert!(runtime.tell_idle_merges(now + 10 * MINUTE));
+    let told = idle_lines(&mut runtime);
+    assert!(
+        told.len() == 1
+            && told[0].starts_with("Nobody moves PR #7 on commit a1b2c3d")
+            && told[0].contains("merge it, or take the step it still needs")
+            && told[0].contains("`hide mission node fix --hold <why> --for <30m|2h>`"),
+        "{told:?}"
+    );
+    let node = &runtime.missions.book.get("mission-1").unwrap().nodes[0];
+    assert_eq!(node.attention, None, "it is no raise");
+    runtime.tell_idle_merges(now + 11 * MINUTE);
+    runtime.tell_idle_merges(now + 40 * MINUTE);
+    assert!(idle_lines(&mut runtime).is_empty(), "told once per head");
+}
+
+/// Someone at work is someone moving: while the Conductor, the worker or the
+/// reviewer works nothing is told, and the ten minutes start again once the
+/// last of them rests. An agent asleep or ended moves nothing.
+#[test]
+fn an_agent_at_work_keeps_a_merge_from_standing_idle() {
+    for busy in ["sender", "recipient", "reviewer"] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        let now = crate::runtime::unix_milliseconds();
+        standing_still(&mut runtime, now);
+        runtime.tell_idle_merges(now);
+        let rested = runtime.snapshot.navigator.agents.clone();
+        for row in &mut runtime.snapshot.navigator.agents {
+            if row.pane_id == busy {
+                let working = shown_row(busy, busy, "working");
+                row.turn = working.turn;
+                row.activity = working.activity;
+            }
+        }
+        runtime.drive_mission_health(now + 9 * MINUTE);
+        runtime.tell_idle_merges(now + 10 * MINUTE);
+        assert!(idle_lines(&mut runtime).is_empty(), "{busy} works");
+        runtime.snapshot.navigator.agents = rested;
+        runtime.drive_mission_health(now + 20 * MINUTE);
+        runtime.tell_idle_merges(now + 20 * MINUTE);
+        runtime.tell_idle_merges(now + 29 * MINUTE);
+        assert!(
+            idle_lines(&mut runtime).is_empty(),
+            "{busy} rested just now"
+        );
+        runtime.tell_idle_merges(now + 30 * MINUTE);
+        assert_eq!(idle_lines(&mut runtime).len(), 1, "{busy} rests");
+    }
+}
+
+/// A merge its Conductor holds with a reason is told of nothing while the
+/// hold lasts, the hour's stall included, and once it ends the ten minutes
+/// start and it is told, though it had been told before the hold.
+#[test]
+fn a_held_merge_is_quiet_until_its_hold_ends() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    standing_still(&mut runtime, now);
+    runtime.tell_idle_merges(now);
+    runtime.tell_idle_merges(now + 10 * MINUTE);
+    assert_eq!(idle_lines(&mut runtime).len(), 1);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"hold": {"why": "after the release", "for_minutes": 120}}}),
+    )
+    .unwrap();
+    let node = |runtime: &Runtime| runtime.missions.book.get("mission-1").unwrap().nodes[0].clone();
+    let until = node(&runtime).hold.expect("held").until_unix_ms;
+    for at in [until - 100 * MINUTE, until - MINUTE] {
+        runtime.stall_missions(at);
+        runtime.tell_idle_merges(at);
+    }
+    assert!(idle_lines(&mut runtime).is_empty());
+    assert_eq!(node(&runtime).attention, None);
+    assert!(runtime.stall_missions(until));
+    runtime.tell_idle_merges(until);
+    runtime.tell_idle_merges(until + 10 * MINUTE - 1);
+    assert!(idle_lines(&mut runtime).is_empty());
+    runtime.tell_idle_merges(until + 10 * MINUTE);
+    assert_eq!(idle_lines(&mut runtime).len(), 1);
 }
 
 /// A check recorded on a node with no live checker rings the Conductor, who

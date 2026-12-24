@@ -972,19 +972,33 @@ impl Runtime {
     /// sent going with it.
     pub(super) fn wait_moved(&mut self, mission: &str, node: Option<&str>) {
         let of = |at: &str| node.is_none_or(|node| node == at);
-        self.missions
-            .stall_clock
-            .retain(|(id, at, _), _| id != mission || !of(at));
-        self.missions
-            .stop_clock
-            .retain(|(id, at, _), _| id != mission || !of(at));
+        for clock in [
+            &mut self.missions.stall_clock,
+            &mut self.missions.idle_clock,
+        ] {
+            clock.retain(|(id, at, _), _| id != mission || !of(at));
+        }
+        // A hold of a node at work holds its merge alone, so its worker's
+        // stop keeps its time.
+        let merge_only = node.is_some_and(|key| {
+            self.missions
+                .book
+                .get(mission)
+                .and_then(|mission| mission.nodes().find(|one| one.key == key))
+                .is_some_and(|one| one.at_work())
+        });
+        if !merge_only {
+            self.missions
+                .stop_clock
+                .retain(|(id, at, _), _| id != mission || !of(at));
+        }
         let Some(target) = self.missions.book.get_mut(mission) else {
             return;
         };
         let waiting: Vec<String> = target
             .nodes()
             .filter(|one| of(&one.key) && !one.warnings.is_empty())
-            .filter(|one| target.wait_of(*one).is_some())
+            .filter(|one| target.work_waits(*one))
             .map(|one| one.key.clone())
             .collect();
         for key in &waiting {
@@ -1120,6 +1134,128 @@ impl Runtime {
             self.save_missions();
         }
         changed
+    }
+
+    /// Tells each mission's resting Conductor of a pull request nobody moves
+    /// (`mission_health::idle_pulls`), once it stood `IDLE_THAT_TELLS_MS`
+    /// beside that rest, counted from the first judgment that saw both: the
+    /// news of a ready merge comes once per head, so a Conductor that ended
+    /// its turn on it, or that was never told because a line opened again,
+    /// heard nothing more for an hour (operator report 2026-12-24). It is
+    /// news to the Conductor and never a raise, so it asks nothing of the
+    /// operator; told once per head, and again after a hold on the merge
+    /// ends (`PrSeen::idle_told`). A wake the full queue refused is not
+    /// told, so a later judgment with room records it. Run in the minute
+    /// decision. Whether the book changed.
+    pub(crate) fn tell_idle_merges(&mut self, now: u64) -> bool {
+        let ledger = self.delivery_state().ok();
+        let mut clock = std::collections::HashMap::new();
+        let mut changed = false;
+        for index in 0..self.missions.book.missions.len() {
+            let mission = &self.missions.book.missions[index];
+            if self.mission_stale(mission) || !self.conductor_rests(mission) {
+                continue;
+            }
+            let crate::mission_health::ConductorNow::Present {
+                resting: Some(rested),
+                ..
+            } = self.conductor_now(mission, now)
+            else {
+                continue;
+            };
+            let sleeping = self.mission_sleeping(mission, ledger.as_deref());
+            let moving: Vec<bool> = mission
+                .nodes()
+                .map(|node| self.node_moves(node, ledger.as_deref(), &sleeping))
+                .collect();
+            let operator_waits = self.operator_waits(mission);
+            let mut due = Vec::new();
+            for (at, pull) in crate::mission_health::idle_pulls(
+                mission,
+                &self.mission_pulls(mission),
+                &operator_waits,
+                &moving,
+            ) {
+                let node = mission.node_at(at);
+                let Some(head) = pull.head_oid.clone() else {
+                    continue;
+                };
+                // Hide's record of the head comes level with the host's
+                // answer at its next read, and is where telling is kept.
+                if node.seen(pull.number).is_none_or(|seen| {
+                    seen.idle_told || seen.head.as_deref() != Some(head.as_str())
+                }) {
+                    continue;
+                }
+                let key = (mission.id.clone(), node.key.clone(), head.clone());
+                let since = self.missions.idle_clock.get(&key).copied().unwrap_or(now);
+                if now.saturating_sub(since.max(rested))
+                    >= crate::mission_health::IDLE_THAT_TELLS_MS
+                {
+                    due.push((at, pull.number, head));
+                } else {
+                    clock.insert(key, since);
+                }
+            }
+            let mission = &mut self.missions.book.missions[index];
+            for (at, pr, head) in due {
+                let node = mission.node_at(at);
+                let key = node.key.clone();
+                let act = act_key(&node, &format!("idle:{pr}:{}:{now}", short(Some(&head))));
+                let mut wake = super::missions::wake_about(
+                    key.clone(),
+                    Some(pr),
+                    WakeEvent::NewHead,
+                    Some(head.clone()),
+                    Some(act),
+                );
+                wake.round = Some(RoundWake::Idle);
+                if super::missions::record(mission, wake).is_none() {
+                    continue;
+                }
+                for seen in &mut mission.nodes[at].pr_seen {
+                    if seen.number == pr && seen.head.as_deref() == Some(head.as_str()) {
+                        seen.idle_told = true;
+                    }
+                }
+                mission.updated_at_unix_ms = now;
+                changed = true;
+                crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.idle_merge_told",
+                    "mission": mission.id, "node": key, "pr": pr,
+                }));
+            }
+        }
+        // Only what stands now keeps its clock, at most one entry per node.
+        self.missions.idle_clock = clock;
+        if changed {
+            self.save_missions();
+        }
+        changed
+    }
+
+    /// Whether an agent of `node`, its worker or a checker bound to it, may
+    /// be moving it: its registration runs and its row says anything but a
+    /// rest with nothing left of its own (`worker_row_stopped`), a row that
+    /// cannot be read included, or a heal is bringing it back. One asleep or
+    /// ended moves nothing until someone wakes or replaces it.
+    fn node_moves(
+        &self,
+        node: Node<'_>,
+        ledger: Option<&crate::delivery::ledger::Ledger>,
+        sleeping: &crate::coordination::RegistrationFacts,
+    ) -> bool {
+        node.agent_id
+            .as_deref()
+            .into_iter()
+            .chain(node.checker_agents())
+            .filter_map(|id| ledger?.agents.iter().find(|record| record.id == id))
+            .any(|record| {
+                self.healing(record)
+                    || (WorkerLife::of(super::missions::worker_life(record, sleeping))
+                        == WorkerLife::Running
+                        && self.worker_row_stopped(record).is_none())
+            })
     }
 
     /// The facts one evaluation of `mission` reads.

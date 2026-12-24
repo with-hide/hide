@@ -1263,6 +1263,11 @@ pub(crate) struct MissionRuntime {
     /// rested before it is raised at once; an entry goes once its stall
     /// stops standing, so it holds at most one per node standing.
     pub(super) stall_clock: std::collections::HashMap<(String, String, String), u64>,
+    /// Since when each pull request nobody moves has stood beside its
+    /// resting Conductor, by mission, node and head
+    /// (`Runtime::tell_idle_merges`). Memory only, at most one entry per
+    /// node: it goes once someone moves, the Conductor included.
+    pub(super) idle_clock: std::collections::HashMap<(String, String, String), u64>,
     /// Since when each node's worker has stood stopped
     /// (`mission_health::stopped_worker`) or gone
     /// (`mission_health::worker_gone`), by mission, node and worker, as a
@@ -1389,6 +1394,7 @@ fn seen_of(pull: &crate::model::PullRequestSnapshot) -> PrSeen {
         closed: pull.badge == PullRequestBadge::Closed,
         ci_told: Vec::new(),
         ready_owed: None,
+        idle_told: false,
     }
 }
 
@@ -1406,7 +1412,8 @@ fn ci_of(pull: &crate::model::PullRequestSnapshot) -> Option<CiResult> {
     }
 }
 
-/// Keeps what `before` told (its CI results and the node's readiness)
+/// Keeps what `before` told (its CI results, the node's readiness and that
+/// nobody moves it)
 /// beside what `seen` holds while `seen` is of the same head.
 fn keep_told(seen: &mut PrSeen, before: &PrSeen) {
     if seen.head != before.head {
@@ -1415,6 +1422,7 @@ fn keep_told(seen: &mut PrSeen, before: &PrSeen) {
     if seen.ready_owed.is_none() {
         seen.ready_owed.clone_from(&before.ready_owed);
     }
+    seen.idle_told |= before.idle_told;
     for result in &before.ci_told {
         if !seen.ci_told.contains(result) {
             seen.ci_told.push(*result);
@@ -1964,7 +1972,7 @@ fn attention_words(
         ),
         Some(Reason::WaitStood) => stall(
             format!("{pr} has waited over an hour on CI, a review or the merge"),
-            "find what it waits on and move it, or merge it",
+            "find what it waits on and move it, or merge it; a merge you put off on purpose is held with `hide mission node <key> --hold <why> --for <30m|2h>`",
         ),
         Some(Reason::WarningStood) => stall(
             "a warning you were told about its worker still stands, with no move from the worker"
@@ -2247,6 +2255,29 @@ fn round_body(
                 format!("{}; then {merge}", gets.join(" and "))
             };
             news(what, &act)
+        }
+        (RoundWake::Idle, Some(node)) => {
+            let repo = super::mission_landing::node_repo_key(mission, node);
+            let name = wake.pr.map_or_else(
+                || "The PR".to_owned(),
+                |number| pull_words(mission, units(&node.key), &repo, number),
+            );
+            let commit = wake.head.as_deref().map_or_else(|| "-".to_owned(), short);
+            let merge = if mission.operator_merges(node) {
+                "take the step it still needs"
+            } else {
+                "merge it, or take the step it still needs"
+            };
+            news(
+                format!(
+                    "Nobody moves {name} on commit {commit}: its CI ended, it is in no merge queue, and its worker, its checkers and you have rested for {} minutes",
+                    crate::mission_health::IDLE_THAT_TELLS_MS / 60_000
+                ),
+                &format!(
+                    "{merge} (`hide mission show {key}` says which line is open); if it waits on purpose, say why and until when with `hide mission node {key} --hold <why> --for <30m|2h>`, or ask the operator with `hide mission decide`",
+                    key = node.key
+                ),
+            )
         }
         _ => news(
             format!("Node {} moved", wake.node),

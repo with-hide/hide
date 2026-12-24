@@ -37,7 +37,7 @@ A failed CI is its worker's to run again or fix, so it is no wait: put a wait on
 
 Two signs that a worker is stuck are told to you first: a node whose review or verification round at the strength's limit failed (`hide mission help review`, says what to do), and a node whose worker stopped for 5 minutes.
 There is no warning about pushes: a stopped worker is told by its stop, and one that goes round in circles by its review's round limit.
-While a node waits on a delay or a hold, no warning of any kind stands or rises on it; once the wait ends each is judged again, and a stop counts its 5 minutes from then.
+While a node waits on a delay, or on a hold set before it started, no warning of any kind stands or rises on it; once the wait ends each is judged again, and a stop counts its 5 minutes from then.
 A worker asleep is no wait and gets no warning; its card says asleep.
 A worker is stopped when its program runs, its turn ended and it waits on nothing: no question or approval for the operator, no person's turn, child, background task, checks or reply it waits on, no letter of its own waiting for an answer, and no report to you as its last word; and its node waits on no one either (no pull request waiting on CI, a review or the merge, no raise, no question of yours about it, no delay or hold, and no gate that is all it owes).
 Its letter says why the turn ended when the agent said: a usage limit, with the agent's own line and its reset time when it gave one, or an API error; otherwise that it ended with no report.
@@ -61,8 +61,13 @@ Every node not finished is someone's move, and a move that does not come is rais
 
 A stall is a raise like any other: yours to settle, and part of the safety net once it stands 20 minutes while you rest.
 
+Long before that hour, a pull request nobody moves is told to you once: its CI ended, it is in no merge queue and waits for no approval, the node's worker and checkers rest, and you have rested for 10 minutes too.
+It is news, never a raise, and it comes whether or not the node was ready: a line a new commit opened again, or a checker that fell asleep before it answered, stands still the same way.
+Do the next step then: merge it, or take the one that is missing.
+Never end your turn with work you can do yourself left behind a wait that covers only part of it.
+
 No move is owed while a delay holds the mission, a decision waits on the operator, or the node's gate waits on the operator's answer with nothing else of the node open; a node not started also waits while the mission has as many workers as its cap, a warning stands only once its letter reached you, and a pull request's wait is judged only on GitHub's current answer.
 A mission closed as `merge_wait` waits on the operator's merges, so none of these is raised there.
 Each clock starts when Hide first sees the node stand there, so lifting a delay, freeing a place, answering a decision or restarting Hide starts it again, and an update raises nothing at once.
 Each stall is raised once while it stands and goes when its move comes or none is owed; if it stands again later, that is a new one.
-To hold on purpose: a node that waits on something outside its own work depends on a waiting (`wait`) node; one node you start later is held with `hide mission node <key> --hold <why> --for <30m|2h>` (not yet started and not a waiting node, at most 24h; neither it nor its worker's spawn starts until `--no-hold` or its end, and no stall is raised on it; the stall clock starts again when the hold ends); the whole mission is held with `hide mission delay`. There is no silent wait.
+To hold on purpose: a node that waits on something outside its own work depends on a waiting (`wait`) node; one node you start later is held with `hide mission node <key> --hold <why> --for <30m|2h>` (not a waiting node, at most 24h; neither it nor its worker's spawn starts until `--no-hold` or its end, and no stall is raised on it; the stall clock starts again when the hold ends); a merge you put off on purpose, for a release or a pull request that goes first, is held the same way on its node at work, which holds that merge alone: its worker's stop and a failed review are still told; the whole mission is held with `hide mission delay`. There is no silent wait.
