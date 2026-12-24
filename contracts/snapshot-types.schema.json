@@ -17799,6 +17799,10 @@
           "type": "boolean",
           "description": "The line typed last opened no turn the doorbell could see, so the\nnext waits for `▶ 이어 보내기` or the agent's next move."
         },
+        "halted": {
+          "type": "boolean",
+          "description": "The operator stopped its agent's mission, so the line waits until the\nmission goes on."
+        },
         "cleared": {
           "description": "What `모두 지우기` took, while `되돌리기` can bring it back.",
           "allOf": [
@@ -22011,6 +22015,11 @@
           "type": "string",
           "const": "recent",
           "description": "The quiet period after the Conductor's last work or input: the input is\nempty, but a press may not be wanted yet, so it says what happened."
+        },
+        {
+          "type": "string",
+          "const": "halted",
+          "description": "The operator stopped the mission: it goes once the mission goes on."
         }
       ],
       "description": "Why a waiting answer is not typed yet, in the words the operator can act\non: the Conductor works, the operator's own typing is in its input, the\nquiet period after either, or a menu of its own waits; every other wait ends on its own and has no word.\n`Forced` is the press of `지금 보내기`, until the doorbell types it or\nfinds text in the input and gives the earlier reason back."

@@ -220,6 +220,8 @@ pub enum AnswerHold {
     /// empty, but a press may not be wanted yet, so it says what happened.
     Recent,
     Approval,
+    /// The operator stopped the mission: it goes once the mission goes on.
+    Halted,
     Other,
     Forced,
 }
@@ -2969,6 +2971,8 @@ impl Runtime {
             before.status,
             MissionStatus::Planning | MissionStatus::Running
         );
+        // The words a stop held in its agents' panes go now.
+        self.show_input_queue();
         self.record_mission_events(id, events);
         // A thread that records the mission stands for it, so its end is
         // the thread's to read (mission-147).
@@ -7531,14 +7535,20 @@ impl Runtime {
             })
             .collect();
         let closed = sleeping.closed.iter().cloned().collect::<Vec<_>>();
-        let running = ledger.map_or(0, |ledger| {
-            crate::coordination::mission_workers(
-                ledger,
-                &mission.id,
-                &closed,
-                crate::coordination::running().as_deref(),
-            )
+        // Under the operator's stop, the ones still at work; else the ones the
+        // cap counts.
+        let running = self.halt_running(mission).unwrap_or_else(|| {
+            ledger.map_or(0, |ledger| {
+                crate::coordination::mission_workers(
+                    ledger,
+                    &mission.id,
+                    &closed,
+                    crate::coordination::running().as_deref(),
+                )
+            })
         });
+        // An answer waits for a stop however the doorbell last held it.
+        let answer_halted = self.halt_holds_bell(&mission.conductor.actor);
         let mut view = MissionView {
             id: mission.id.clone(),
             title: mission.title().to_owned(),
@@ -7633,7 +7643,8 @@ impl Runtime {
                         AnswerState::Sending
                     } else if answer.unconfirmed {
                         AnswerState::Unconfirmed
-                    } else if self.missions.answers_held.contains_key(&mission.id) {
+                    } else if answer_halted || self.missions.answers_held.contains_key(&mission.id)
+                    {
                         AnswerState::Waiting
                     } else {
                         AnswerState::Sending
@@ -7643,7 +7654,9 @@ impl Runtime {
                     && !answer.unconfirmed
                     && !self.missions.answers_typing.contains(&mission.id))
                 .then(|| {
-                    if self.missions.answers_forced.get(&mission.id) == Some(&answer.key) {
+                    if answer_halted {
+                        Some(AnswerHold::Halted)
+                    } else if self.missions.answers_forced.get(&mission.id) == Some(&answer.key) {
                         Some(AnswerHold::Forced)
                     } else {
                         self.missions.answers_held.get(&mission.id).copied()

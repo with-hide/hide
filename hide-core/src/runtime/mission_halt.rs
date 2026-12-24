@@ -40,7 +40,7 @@ use crate::delivery::Actor;
 use crate::delivery::ledger::Ledger;
 use crate::labels::analysis::LabelEnd;
 use crate::mission_halt::{
-    Halt, HaltFailure, HaltStage, HaltedAgent, HaltedState, Next, Seen, Step,
+    Halt, HaltFailure, HaltStage, HaltedAgent, HaltedState, Next, SETTLE_MS, Seen, Step,
 };
 use crate::missions::{Answer, AnswerFailure, Mission, MissionStatus, NodeStatus};
 use crate::model::{InterfaceLanguage, SidebarAgentSnapshot, TurnEnd, TurnPhase, TurnWait};
@@ -338,13 +338,32 @@ impl Runtime {
             .ok_or(crate::delivery::doorbell::Hold::Halted)
     }
 
-    /// The last look before the brief of an agent `caller` started for its
+    /// The last look before the brief of an agent `caller` starts for its
     /// mission, whose registration comes after it: a stop pressed since the
     /// start was let in holds it, as it holds the caller's other agents.
-    pub(crate) fn brief_clear(&self, caller: &Actor) -> Result<crate::engine::Clear, String> {
+    /// `started` says the agent runs and its brief is to be typed; else the
+    /// brief is an argument of the start itself.
+    pub(crate) fn brief_clear(
+        &self,
+        caller: &Actor,
+        started: bool,
+    ) -> Result<crate::engine::Clear, String> {
         let halt = self.halted_by(caller).map(|(_, halt, _)| halt);
-        crate::engine::Clear::unless(halt.is_some())
-            .ok_or_else(|| halt.map_or_else(String::new, crate::mission_halt::brief_refusal))
+        crate::engine::Clear::unless(halt.is_some()).ok_or_else(|| {
+            halt.map_or_else(String::new, |halt| {
+                crate::mission_halt::brief_refusal(halt, started)
+            })
+        })
+    }
+
+    /// The last look before a `hide pane send` writes into `pane`: nothing
+    /// an agent types starts an agent of a mission the operator stopped,
+    /// though its send was let in before the stop.
+    pub(crate) fn pane_send_clear(&self, pane: &str) -> Result<(), &'static str> {
+        match self.delivery_observations.get(pane) {
+            Some(observation) if self.halt_holds(&observation.actor) => Err("pane_mission_stopped"),
+            _ => Ok(()),
+        }
     }
 
     /// Whether a stopped mission holds Hide Bot thread `number`.
@@ -409,6 +428,25 @@ impl Runtime {
             });
         }
         members
+    }
+
+    /// How many of `mission`'s agents beside its Conductor work under its
+    /// stop: a turn of theirs runs, or work they left in the background; none
+    /// for a mission not stopped.
+    pub(super) fn halt_running(&self, mission: &Mission) -> Option<usize> {
+        mission.halt.as_ref()?;
+        Some(
+            self.halt_members(mission)
+                .iter()
+                .filter(|member| !member.conductor)
+                .filter(|member| {
+                    matches!(
+                        self.halt_seen(member),
+                        Some(Seen::Working | Seen::Background)
+                    )
+                })
+                .count(),
+        )
     }
 
     /// What `member` does now, as a stop reads it; none for one no pane
@@ -686,8 +724,28 @@ impl Runtime {
         crate::diagnostic!(json!({
             "component": "missions", "kind": "mission.words_taken", "mission": id,
         }));
+        self.show_input_queue();
         self.save_missions();
         true
+    }
+
+    /// The Conductor `actor`'s own prompt hook ran for a prompt of `digest`:
+    /// when that is the line with the operator's words, it has them, whether
+    /// a turn of its own takes them or the one that ran when they were typed.
+    pub(super) fn halt_words_prompted(&mut self, actor: &Actor, digest: &str) {
+        let Some((id, key)) = self.missions.book.missions.iter().find_map(|mission| {
+            let words = mission.halt.as_ref()?.telling()?;
+            (mission.conductor.actor.same_identity(actor)
+                && words_lines(&words.text)
+                    .iter()
+                    .any(|line| hide_agent_hooks::delivery::matches_prompt_digest(line, digest)))
+            .then(|| (mission.id.clone(), words.key))
+        }) else {
+            return;
+        };
+        if self.halt_words_taken(&id, key) {
+            self.request_republish();
+        }
     }
 
     /// The engine typed the words into the Conductor's pane: the turn it
@@ -708,11 +766,13 @@ impl Runtime {
     }
 
     /// Follows the words of stopped mission `id` on their way to a pane's
-    /// Conductor. They are taken once its own record shows them, or, where
-    /// the engine answered that it typed them, once a turn began since; a
-    /// turn that began without either proof is another's. Typed and not
-    /// taken in time, they are unconfirmed, for the operator to send again.
-    /// Whether anything moved.
+    /// Conductor. They are taken once its own prompt hook
+    /// (`halt_words_prompted`) or its record shows them, or, where the engine
+    /// answered that it typed them, once a turn began since; a turn that
+    /// began without either proof is another's. Typed and not taken in time,
+    /// they are unconfirmed, for the operator to send again; the time counts
+    /// from the end of a turn that ran when they were typed, since its agent
+    /// takes them only then or in between. Whether anything moved.
     fn follow_halt_words(&mut self, id: &str, now: u64) -> bool {
         let Some((pane, words, typed)) =
             self.missions
@@ -737,7 +797,15 @@ impl Runtime {
         if recorded || typed && self.turn_began_since(pane, at) {
             return self.halt_words_taken(id, key);
         }
-        if !typed || now.saturating_sub(at) < crate::delivery::typed::RECORD_WAIT_MS {
+        let turn = self
+            .delivery_observations
+            .get(pane)
+            .and_then(|observation| observation.projected);
+        if !typed
+            || turn.is_some_and(|turn| turn.phase == TurnPhase::Working)
+            || now.saturating_sub(at.max(turn.and_then(|turn| turn.rested_at_unix_ms).unwrap_or(0)))
+                < crate::delivery::typed::RECORD_WAIT_MS
+        {
             return false;
         }
         if let Some(HaltStage::Telling { words, typed }) = self
@@ -774,6 +842,17 @@ impl Runtime {
             .any(|began| began >= at)
     }
 
+    /// Whether the turn of the agent in `pane` that ran at `at` ended since
+    /// and began no other within `SETTLE_MS`, as one that takes a prompt it
+    /// had queued would: it took what was typed into it at `at`.
+    fn turn_ended_after(&self, pane: &str, at: u64, now: u64) -> bool {
+        self.delivery_observations
+            .get(pane)
+            .and_then(|observation| observation.projected)
+            .and_then(|turn| turn.rested_at_unix_ms)
+            .is_some_and(|rested| rested >= at && now.saturating_sub(rested) >= SETTLE_MS)
+    }
+
     /// The words did not reach the Conductor for `why`, with nothing typed:
     /// the box asks again, with them in it.
     pub(super) fn halt_words_failed(&mut self, id: &str, why: AnswerFailure) {
@@ -806,12 +885,13 @@ impl Runtime {
         halt.stage = HaltStage::Planning { since_unix_ms: now };
         halt.failed = None;
         self.letter_wakes.touch();
+        self.show_input_queue();
     }
 
     /// What the plan of mission `mission`, going on with words since
     /// `since`, waits on; none once the Conductor's turn that took them
     /// ended normally with nothing asked, when the rest go on.
-    fn halt_plan(&self, mission: &Mission, halt: &Halt, since: u64) -> Option<HaltPlan> {
+    fn halt_plan(&self, mission: &Mission, halt: &Halt, since: u64, now: u64) -> Option<HaltPlan> {
         if mission.end_asked_at_unix_ms.is_some() {
             return Some(HaltPlan::End);
         }
@@ -843,8 +923,11 @@ impl Runtime {
             TurnPhase::Working | TurnPhase::Unknown => return Some(HaltPlan::Conductor),
             TurnPhase::Resting | TurnPhase::Waiting => {}
         }
-        // The turn the words, or the answer to what it asked, began.
-        if !self.turn_began_since(&actor.pane_id, since) {
+        // The turn the words, or the answer to what it asked, began, or the
+        // one they came into.
+        if !self.turn_began_since(&actor.pane_id, since)
+            && !self.turn_ended_after(&actor.pane_id, since, now)
+        {
             return Some(HaltPlan::Conductor);
         }
         if let Some(refused) = &row.refused {
@@ -908,7 +991,7 @@ impl Runtime {
             return false;
         };
         if let HaltStage::Planning { since_unix_ms } = halt.stage
-            && self.halt_plan(mission, halt, since_unix_ms).is_none()
+            && self.halt_plan(mission, halt, since_unix_ms, now).is_none()
         {
             self.end_halt(id, now, true);
             return true;
@@ -1134,19 +1217,11 @@ impl Runtime {
         let line = super::heal_letters::go_on_line(self.interface_language());
         for (actor, registration) in go_on {
             // A kind no bell rings would read a cell only at its next
-            // prompt, so the line goes as the operator's own, whose press
-            // this is: their waiting line types it at the agent's rest.
+            // prompt, so the operator's waiting line types it at the agent's
+            // rest, before what waits there and past a pause of theirs.
             let typed = actor.desk_thread_on(self.node.as_str()).is_none()
                 && !crate::delivery::doorbell::bell_target(&actor.kind)
-                && self
-                    .queue_input(
-                        &actor.pane_id,
-                        line.to_owned(),
-                        Vec::new(),
-                        0,
-                        String::new(),
-                    )
-                    .is_ok();
+                && self.queue_go_on(&actor.pane_id, line.to_owned()).is_ok();
             if !typed {
                 self.owe_go_on(&actor, registration.as_deref(), now);
             }
@@ -1178,6 +1253,7 @@ impl Runtime {
         {
             self.compose_desk_threads();
         }
+        self.show_input_queue();
         self.request_republish();
     }
 
@@ -1226,7 +1302,7 @@ impl Runtime {
             }
             HaltStage::Planning { since_unix_ms } => HaltStageView::Planning {
                 waits_on: self
-                    .halt_plan(mission, halt, *since_unix_ms)
+                    .halt_plan(mission, halt, *since_unix_ms, super::memory::now_ms())
                     .unwrap_or(HaltPlan::Conductor),
             },
         };

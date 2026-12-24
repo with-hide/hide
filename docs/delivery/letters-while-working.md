@@ -139,9 +139,10 @@ Regression owners: `hide-core/src/runtime/tests/awaited_letters.rs`, `a_letter_o
 While the operator holds a whole mission stopped, no bell rings for its Conductor, its workers and checkers or an agent one of them started, `--now` and `--force` included, nor does a status ring, an answer to a decision, a brief typed again or the operator's own line that waits for a turn to end (`Hold::Halted`, `Runtime::line_clear`; [mission-halt.md](../ui-behavior/mission-halt.md)).
 The engine types a line of Hide's only with the answer of that one last look (`PromptBy::Letter`, `engine::Clear`), so no path can type one without asking it.
 The letter stays pending with its bells unspent and is judged again from when the mission goes on; nothing expires it meanwhile, though a `request` still waits for its answer no longer than its 24 hours.
-The brief of an agent whose start was under way when the operator stopped is not typed: the start answers `mission_stopped`, the agent rests, and the same command types the brief once the mission goes on.
+The brief of an agent whose start was under way when the operator stopped does not reach it: the start answers `mission_stopped`, and the same command goes on with it once the mission does.
+An agent that ran already rests with its brief not typed; one whose start would carry the brief as an argument is not started, and the pane made for it closes.
 The agent's prompt and tool hooks are handed no letter and no status cell, so a prompt the operator types to one of them moves that agent alone; `hide inbox` still reads.
-A letter or a cell does not wake one that sleeps, none of them is put to sleep, and `hide pane send` into its pane is refused `pane_mission_stopped`.
+A letter or a cell does not wake one that sleeps, none of them is put to sleep, and `hide pane send` into its pane is refused `pane_mission_stopped`, one that waited its turn behind another send included.
 When the mission goes on with the operator's words, those are typed into the Conductor first and its letters after them, and the other agents are let go once the turn that took the words ended normally with nothing asked.
 
 ### A confirmation that missed its hook

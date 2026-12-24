@@ -5651,6 +5651,25 @@ mod tests {
         assert_eq!(fake.calls_of("interrupt_agent").len(), 1);
     }
 
+    /// The open conversation says of its waiting line that it goes when the
+    /// mission the operator stopped goes on, from the stop to its end.
+    #[test]
+    fn a_waiting_line_says_it_waits_for_a_stopped_mission() {
+        let node = Arc::new(ScriptedNode::default());
+        let (mut runtime, _fake, _) = queued_runtime(&node);
+        moved(&mut runtime, &node, "idle", 2);
+        let halted = |runtime: &Runtime| thread(runtime).queue.unwrap().halted;
+        let agent = runtime.delivery_observations["w1:p1"].actor.clone();
+        runtime.stopped_mission_for_test(&agent);
+        assert!(runtime.mission_go_on_event("mission-9", 1, ""));
+        assert!(!halted(&runtime));
+        assert!(runtime.mission_halt_event("mission-9"));
+        assert!(halted(&runtime));
+        let key = runtime.missions.book.missions[0].halt.as_ref().unwrap().key;
+        assert!(runtime.mission_go_on_event("mission-9", key, ""));
+        assert!(!halted(&runtime));
+    }
+
     /// PRD desk-queue B1-B3, B29: words sent while the agent works are typed
     /// into nothing, wait in the pane's line in order, and go one at a time
     /// as the agent rests, as a letter's bell is typed; a letter's bell

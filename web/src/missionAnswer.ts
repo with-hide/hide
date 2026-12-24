@@ -91,6 +91,7 @@ export const HOLD_WORD: Record<MissionAnswerHold, MessageKey> = {
   typing: "mission.banner.hold.typing",
   recent: "mission.banner.hold.recent",
   approval: "mission.banner.hold.approval",
+  halted: "mission.banner.hold.halted",
   forced: "mission.banner.hold.forced",
   other: "mission.banner.waitingTurn",
 };

@@ -160,6 +160,7 @@ impl Hold {
             Self::Draft | Self::ComposerUnread => AnswerHold::Typing,
             Self::Quiet => AnswerHold::Recent,
             Self::Blocked | Self::AwaitingOperator => AnswerHold::Approval,
+            Self::Halted => AnswerHold::Halted,
             _ => AnswerHold::Other,
         }
     }
@@ -7149,6 +7150,7 @@ mod tests {
             (Hold::Quiet, AnswerHold::Recent),
             (Hold::Blocked, AnswerHold::Approval),
             (Hold::AwaitingOperator, AnswerHold::Approval),
+            (Hold::Halted, AnswerHold::Halted),
             (Hold::NotReady, AnswerHold::Other),
         ] {
             assert_eq!(hold.answer_hold(), shown, "{hold:?}");
@@ -7984,6 +7986,79 @@ mod tests {
                 input_of(&owner.lock().unwrap(), &spawn).attempts,
                 2,
                 "{kind}"
+            );
+        }
+    }
+
+    /// A brief is neither typed again nor given its Enter once the operator
+    /// stopped its agent's mission, before the composer is read or while it
+    /// is.
+    #[test]
+    fn a_brief_is_not_typed_again_to_an_agent_of_a_stopped_mission() {
+        use crate::delivery::typed::{RECORD_WAIT_MS, REREAD_WAIT_MS};
+        use crate::engine::fake::{FakeEngine, delivery_agent, reply};
+        use crate::runtime::typed_input::tests::{input_of, spawned_with};
+        const EMPTY: &str =
+            include_str!("../../../hide-agent-adapter/tests/fixtures/composer/codex-0-empty.ansi");
+        const T: u64 = 100_000;
+        for stopped_at in ["the start", "read_screen"] {
+            let (root, mut runtime, spawn) =
+                spawned_with("codex", "Node api: add the call.", false, T, false);
+            let agent = crate::runtime::delivery::tests::observed(&runtime, "child").actor;
+            let held: Arc<Mutex<std::sync::Weak<Mutex<Runtime>>>> = Arc::default();
+            let owner = Arc::clone(&held);
+            let stopped = agent.clone();
+            let fake = FakeEngine::start(move |method, _| {
+                if method == stopped_at
+                    && let Some(runtime) = owner.lock().unwrap().upgrade()
+                {
+                    runtime.lock().unwrap().stopped_mission_for_test(&stopped);
+                }
+                match method {
+                    "delivery_agent" => reply(delivery_agent(&json!({
+                        "pane_id": "child", "agent": "codex", "agent_status": "idle",
+                        "interactive_ready": true, "launch_pending": false,
+                    }))),
+                    "read_screen" => reply(crate::engine::PaneText {
+                        text: EMPTY.to_owned(),
+                        truncated: false,
+                    }),
+                    other => panic!("{stopped_at}: nothing is typed, got {other}"),
+                }
+            });
+            crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+            runtime.typed_input_work(T + RECORD_WAIT_MS);
+            runtime.take_session_rereads();
+            let work = runtime.typed_input_work(T + RECORD_WAIT_MS + REREAD_WAIT_MS);
+            let item = work.into_iter().next().expect("its composer is read");
+            let resubmit = item.resubmit.expect("its composer is read");
+            if stopped_at == "the start" {
+                runtime.stopped_mission_for_test(&agent);
+            }
+            let owner = Arc::new(Mutex::new(runtime));
+            *held.lock().unwrap() = Arc::downgrade(&owner);
+            let (_worker, client) = crate::delivery::worker::Worker::store(
+                Arc::downgrade(&owner),
+                crate::handle::ChangeNotifier::noop(),
+                root.path().join("delivery.sqlite3"),
+            )
+            .unwrap();
+            owner.lock().unwrap().install_delivery_client(client);
+            assert_eq!(
+                resubmit_brief(&owner, &spawn, &item.observation, &resubmit),
+                Err("mission_halted"),
+                "{stopped_at}"
+            );
+            assert_eq!(
+                fake.calls_of("read_screen").len(),
+                usize::from(stopped_at == "read_screen"),
+                "nothing is read for one stopped before"
+            );
+            // One stopped before spends none of the brief's typings.
+            assert_eq!(
+                input_of(&owner.lock().unwrap(), &spawn).attempts,
+                1 + u8::from(stopped_at == "read_screen"),
+                "{stopped_at}"
             );
         }
     }

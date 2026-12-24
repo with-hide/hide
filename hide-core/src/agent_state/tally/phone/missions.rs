@@ -232,6 +232,14 @@ pub struct PhoneAnswer {
     pub option: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// Why it waits, as the core says it; the frame carries only `held_as`.
+    #[serde(default, skip_serializing)]
+    pub hold: Option<String>,
+    /// `halted` for one that waits for the operator's stop of its mission:
+    /// a name of its own, since the 1.5.2 app has no words for that hold and
+    /// goes on reading a waiting answer that names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_as: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -1568,7 +1576,10 @@ fn phone_mission(
         status: mission.status,
         decision: mission.decision,
         question: mission.question,
-        answer: mission.answer,
+        answer: mission.answer.map(|answer| PhoneAnswer {
+            held_as: answer.hold.clone().filter(|hold| hold == "halted"),
+            ..answer
+        }),
         answer_failed: mission.answer_failed,
         decision_views: mission
             .decision_views
@@ -1761,6 +1772,23 @@ mod tests {
 
     fn projected(rest: &Value) -> PhoneMissions {
         PhoneMissions::project(rest, "local", &project(rest, "local"))
+    }
+
+    /// An answer that waits for the operator's stop crosses with that under a
+    /// name of its own, and any other wait as the 1.5.2 app reads it.
+    #[test]
+    fn an_answer_a_stop_holds_crosses_under_a_name_of_its_own() {
+        for (hold, held_as) in [("halted", json!("halted")), ("working", Value::Null)] {
+            let mut one = mission("m1", 10, "running", vec![node("a", json!({}))]);
+            one["answer"] =
+                json!({"key": 1, "text": "main", "option": 1, "state": "waiting", "hold": hold});
+            let wire = serde_json::to_value(projected(&rest(vec![one], json!({})))).unwrap();
+            let answer = &wire["items"][0]["answer"];
+            assert_eq!(
+                (&answer["state"], &answer["held_as"], &answer["hold"]),
+                (&json!("waiting"), &held_as, &Value::Null)
+            );
+        }
     }
 
     /// PRD bot-thread-conductor D-07, D-15, B4, B34: a mission a Hide Bot

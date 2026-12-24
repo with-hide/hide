@@ -805,14 +805,19 @@ pub(crate) fn send_brief(
 }
 
 /// The last look before a new agent's brief: one started for `caller`, whose
-/// mission the operator stopped since, rests without it.
-fn brief_clear(client: &Client, caller: Option<&Actor>) -> Result<crate::engine::Clear, String> {
+/// mission the operator stopped since, rests without it, or, with the brief
+/// an argument of its start, is not started (`started`).
+fn brief_clear(
+    client: &Client,
+    caller: Option<&Actor>,
+    started: bool,
+) -> Result<crate::engine::Clear, String> {
     let Some(caller) = caller else {
         // Started beside its caller, for no mission.
         return Ok(crate::engine::Clear::by_operator());
     };
     let runtime = client.runtime.upgrade().ok_or("spawn_unavailable")?;
-    lock(&runtime).brief_clear(caller)
+    lock(&runtime).brief_clear(caller, started)
 }
 
 /// The actor of `agent` on `device`; `on_node` when that device is the core's
@@ -2467,12 +2472,15 @@ fn spawn(
             let folder = reserved.path.as_deref().unwrap_or(repo);
             let check = || {
                 if let Some(bot) = bot_folder {
-                    bot.check()
+                    bot.check()?;
                 } else if unattended || opening.is_some() {
-                    folder_there(node.as_deref(), folder)
-                } else {
-                    Ok(())
+                    folder_there(node.as_deref(), folder)?;
                 }
+                if carried.is_some() {
+                    let caller = reserved.mode.responsibility(&parent_id).map(|_| actor);
+                    brief_clear(client, caller, false)?;
+                }
+                Ok(())
             };
             // The start owns its place before its agent can run: the wait
             // that owes its registration is written first, so whatever fails
@@ -2694,7 +2702,7 @@ fn spawn(
                 Ok(value) => {
                     reserved = serde_json::from_value(value).map_err(|_| "spawn_unavailable")?;
                     let caller = reserved.mode.responsibility(&parent_id).map(|_| actor);
-                    let sent = brief_clear(client, caller).and_then(|clear| {
+                    let sent = brief_clear(client, caller, true).and_then(|clear| {
                         send_brief(engine.as_ref(), &target, &reserved.id, &brief, clear)
                     });
                     match sent {
@@ -2709,21 +2717,6 @@ fn spawn(
                                     id: reserved.id.clone(),
                                 },
                             )?;
-                            // The agent runs on without its brief, watched
-                            // as one that never got ready (above); the same
-                            // command types it once the mission goes on.
-                            if super::split_refusal(&code).0 == "mission_stopped" {
-                                await_identity(
-                                    client,
-                                    authority,
-                                    actor,
-                                    &child_device,
-                                    pane,
-                                    name,
-                                    kind,
-                                    &reserved.id,
-                                )?;
-                            }
                             return Err(code);
                         }
                     }

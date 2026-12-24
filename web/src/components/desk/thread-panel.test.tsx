@@ -2480,6 +2480,15 @@ it.each(["", "keep these unsent words"])("recovers a lost stop completion after 
   expect(events[0]).toMatchObject({ kind: "thread_input", payload: { text: "send after checking the terminal" } });
 });
 
+it("says under the first waiting line that it goes when the stopped mission goes on", async () => {
+  const { container } = await mount();
+  const waiting = { state: "waiting" as const, lines: [line(1, "문서도 고쳐 줘"), line(2, "끝나면 PR 열어 줘")], max: 8, full: false, halted: true };
+  await act(async () => useShellStore.setState({ agents: [claudeRow], sessionThread: section({ queue: waiting }) }));
+  expect([...container.querySelectorAll("[data-queue-line]")].map((row) => row.querySelector("[data-queue-line-halted]")?.textContent)).toEqual(["Goes when the mission goes on", undefined]);
+  await act(async () => useShellStore.setState({ sessionThread: section({ queue: { ...waiting, halted: undefined } }) }));
+  expect(container.querySelector("[data-queue-line-halted]")).toBeNull();
+});
+
 it("offers 모두 지우기, 이어 보내기 and each line's 보내기 once paused, 보내기 waiting while the agent works, and 되돌리기 after a clear (B14-B17, B23)", async () => {
   const { actions, container } = await mount();
   const paused = { state: "paused" as const, lines: [line(1, "테스트도 같이 돌려 줘", { failure: "uncertain" as const }), line(2, "끝나면 PR 열어 줘")], max: 8, full: false };

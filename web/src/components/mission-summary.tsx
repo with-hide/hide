@@ -106,9 +106,8 @@ function OpenRows({ mission, onSelect }: { mission: Mission; onSelect: (key: str
   const going = [...held, ...working.map((node) => ({ node, words: null }))];
   // Under the operator's stop a step counts as stopped once its worker rests, until it goes on; one still at work stays in progress.
   const rests = (node: MissionNode) => nodeHalted(mission, node);
-  // The core counts a stopped mission's workers as they stand registered; under the stop only the ones not at rest work.
-  const moving = mission.halt ? mission.halt.moving.filter((agent) => !agent.conductor).length : null;
-  const resting = moving === 0;
+  // Under the stop the core counts the ones still at work; with none, and no one the box names, everyone rests.
+  const resting = mission.running === 0 && mission.halt?.moving.every((agent) => agent.conductor) === true;
   const groups = [
     { field: "working", name: "mission.summary.working", rows: going.filter(({ node }) => !rests(node)) },
     { field: "stopped", name: "mission.halt.summary", rows: going.filter(({ node }) => rests(node)) },
@@ -137,7 +136,7 @@ function OpenRows({ mission, onSelect }: { mission: Mission; onSelect: (key: str
       ) : null}
       {pulls.length > 0 ? <SummaryRow name={t("mission.field.pr")} field="pr"><Pulls mission={mission} nodes={pulls} /></SummaryRow> : null}
       <SummaryRow name={t("mission.summary.workers")} field="workers">
-        <span className="tabular-nums">{resting ? t("mission.halt.allResting") : t("mission.summary.running", { running: String(moving ?? mission.running), cap: String(mission.cap) })}</span>
+        <span className="tabular-nums">{resting ? t("mission.halt.allResting") : t("mission.summary.running", { running: String(mission.running), cap: String(mission.cap) })}</span>
       </SummaryRow>
     </>
   );

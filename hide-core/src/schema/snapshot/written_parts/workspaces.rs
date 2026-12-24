@@ -1526,6 +1526,7 @@ pub(super) fn input_queue_snapshot() -> InputQueueSnapshot {
         max: 1,
         full: true,
         stalled: true,
+        halted: true,
         cleared: Some(input_queue_cleared()),
     }
 }

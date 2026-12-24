@@ -597,7 +597,8 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
   }
   // `halted`: the running mission the operator stopped, everyone at rest and the box asking what to change; `halted-moving`: two of its
   // agents not at rest, each with why; `halted-telling`: the words waiting for the Conductor; `halted-planning`: the Conductor changing
-  // the plan with them, the others still at rest; `halted-question`: that turn ended on a question to the operator.
+  // the plan with them, the others still at rest; `halted-question`: that turn ended on a question to the operator;
+  // `halted-answer`: everyone at rest and an answer the operator gave meanwhile, which goes when the mission does.
   if (shown.startsWith("halted")) return halted(missionFixture("running", now), now, shown);
   // `delay`: the running mission held by a delay that ends in 40 minutes; `stall`: one of its nodes could start and was not, unsettled 31 minutes behind the safety net; `hold`: its Conductor holds one node back for nine hours.
   if (shown === "delay" || shown === "stall" || shown === "hold") return stalledOrHeld(missionFixture("running", now), now, shown);
@@ -767,8 +768,14 @@ function absentNet(mission: Mission): Mission["safety_net"] {
 /** The running mission under the operator's stop, as the core publishes it (`runtime/mission_halt.rs`): each node at work stopped with no cause, but one whose agent is not at rest. */
 function halted({ mission, rest }: { mission: Mission; rest: SnapshotRest }, now: number, shown: string): { mission: Mission; rest: SnapshotRest } {
   const since = now - 2 * MINUTE;
-  mission.decision = null;
-  mission.question = null;
+  if (shown === "halted-answer") {
+    mission.decision = "로그인 메일은 어디로 보낼까요?";
+    mission.question = { key: 8, why: null, options: ["SES", "Postmark"], recommend: null, node: null, asked_at_unix_ms: now - 6 * MINUTE };
+    mission.answer = { key: 8, text: "SES", option: 1, state: "waiting", hold: "halted" };
+  } else {
+    mission.decision = null;
+    mission.question = null;
+  }
   const moving: MissionHalt["moving"] = shown === "halted-moving" ? [
     { agent_id: "agent-1487", name: "reopen 고치기", pane_id: FIX_PANE, conductor: false, why: "device_disconnected" },
     { agent_id: "agent-screen", name: "API 쓰는 화면", pane_id: SCREEN_PANE, conductor: false, why: "unconfirmed" },
@@ -779,6 +786,7 @@ function halted({ mission, rest }: { mission: Mission; rest: SnapshotRest }, now
     : shown === "halted-question" ? { at: "planning", waits_on: "question" }
     : { at: "stopped" };
   mission.halt = { key: 9, since_unix_ms: since, stage, moving };
+  mission.running = moving.filter((agent) => agent.why !== "device_disconnected").length;
   const going = shown === "halted-moving" ? ["fix-1487", "screen"] : [];
   for (const one of mission.nodes) if (one.status === "working") one.work = going.includes(one.key) ? { state: "working" } : { state: "stopped", cause: null, since_unix_ms: since };
   return { mission, rest };

@@ -156,11 +156,18 @@ impl Runtime {
     /// The lines changed: saved, and the open thread's section redrawn.
     fn input_queue_changed(&mut self) -> bool {
         self.save_input_queue();
+        self.show_input_queue();
+        true
+    }
+
+    /// The open thread's section draws its pane's line as it stands now: the
+    /// line changed, or the stop that holds it began or ended.
+    pub(super) fn show_input_queue(&mut self) {
         let snapshot = self
             .session_thread_pane()
-            .and_then(|pane| self.input_queue.queues.snapshot(pane));
+            .map(str::to_owned)
+            .and_then(|pane| self.input_queue_snapshot(&pane));
         self.set_session_thread(|thread| thread.queue = snapshot);
-        true
     }
 
     /// What a screen draws of `pane`'s waiting words.
@@ -168,7 +175,14 @@ impl Runtime {
         &self,
         pane: &str,
     ) -> Option<crate::model::InputQueueSnapshot> {
-        self.input_queue.queues.snapshot(pane)
+        let mut snapshot = self.input_queue.queues.snapshot(pane)?;
+        snapshot.halted = snapshot.state == crate::model::InputQueueState::Waiting
+            && !snapshot.lines.is_empty()
+            && self
+                .delivery_observations
+                .get(pane)
+                .is_some_and(|observation| self.line_clear(&observation.actor).is_err());
+        Some(snapshot)
     }
 
     /// Every file a waiting line names, which hided's folder for waiting
@@ -293,6 +307,26 @@ impl Runtime {
         stage_id: String,
     ) -> Result<u64, &'static str> {
         self.queue_line(pane, text, paths, bytes, stage_id, false)
+    }
+
+    /// Holds Hide's `text` telling the agent in `pane` to go on after a stop
+    /// at the head of its line, past a pause of the operator's own lines
+    /// ([`Queues::push_go_on`]).
+    pub(super) fn queue_go_on(&mut self, pane: &str, text: String) -> Result<u64, &'static str> {
+        let observation = self.delivery_observations.get(pane).ok_or("pane_gone")?;
+        let kind = observation.actor.kind.clone();
+        let seq = observation.state_change_seq;
+        let id = self
+            .input_queue
+            .queues
+            .push_go_on(pane, &kind, text, seq, unix_milliseconds())?;
+        crate::diagnostic!(serde_json::json!({
+            "component": "input_queue", "kind": "input_queue.go_on_queued",
+            "pane_id": pane, "line_id": id,
+        }));
+        self.input_queue.seen.insert(pane.to_owned());
+        self.input_queue_changed();
+        Ok(id)
     }
 
     /// Puts a task start's first prompt, which the agent took no input for
@@ -689,6 +723,12 @@ impl Runtime {
             .panes
             .get(pane)
             .is_some_and(|queue| !queue.paused && !queue.lines.is_empty())
+    }
+
+    /// The operator's line in `pane` is paused, as their ■ leaves it.
+    #[cfg(test)]
+    pub(super) fn pause_input_queue_for_test(&mut self, pane: &str) -> bool {
+        self.input_queue.queues.pause(pane)
     }
 
     /// `▶ 이어 보내기` on `pane`'s line, for a stop that paused it.

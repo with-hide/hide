@@ -35,6 +35,7 @@ function mission(stop?: MissionHalt, conductor: Partial<Mission["conductor"]> = 
     ...blank, id: "mission-1", title: "Fix the bug", device_id: "mac", status: "running", started_at_unix_ms: SINCE - 60_000,
     conductor: { ...blank.conductor, pane_id: "p1", name: "conductor", present: true, takes_answers: true, ...conductor },
     nodes: [{ ...blankMissionNode(), key: "api", title: "Node api", status: "working", work: rests ? { state: "stopped", cause: null, since_unix_ms: SINCE } : { state: "working" } }],
+    running: stop ? stop.moving.filter((agent) => agent.why !== "device_disconnected").length : 1,
     ...(stop ? { halt: stop } : {}),
   };
 }
@@ -162,12 +163,25 @@ it("names each agent that is not at rest with why and tries them again on one pr
     expect(map.q("[data-mission-halt-agent]")?.textContent).toBe("API worker· its device isn't connected");
     expect(map.q("[data-mission-summary] [data-progress-cells]")?.getAttribute("data-progress-cells")).toBe("working");
     expect(map.q('[data-mission-summary-row="stopped"]')).toBeNull();
-    expect(map.q('[data-mission-summary-row="workers"]')?.textContent).toContain("1 working");
+    // Not at work as far as the core knows, and not at rest either.
+    expect(map.q('[data-mission-summary-row="workers"]')?.textContent).toContain("0 working");
     await map.press("[data-mission-halt-again]");
     expect(map.sent()).toEqual([["mission_halt", { mission: "mission-1" }]]);
     // No key ends work left in the background, so nothing is offered for it.
     await map.core(moving("background"));
+    expect(map.q('[data-mission-summary-row="workers"]')?.textContent).toContain("1 working");
     expect(map.q("[data-mission-halt-again]")).toBeNull();
+  } finally { await map.unmount(); }
+});
+
+it("says of an answer given meanwhile that it goes when the mission does, with nothing to press for it", async () => {
+  const map = await mount({
+    ...mission(halt()), decision: "Which mail service?", question: { key: 8, why: null, options: ["SES", "Postmark"], recommend: null, node: null, asked_at_unix_ms: SINCE },
+    answer: { key: 8, text: "SES", option: 1, state: "waiting", hold: "halted" },
+  });
+  try {
+    expect(map.q("[data-mission-banner-hold]")?.textContent).toBe("· Goes when the mission goes on");
+    expect(map.q("[data-mission-now]")).toBeNull();
   } finally { await map.unmount(); }
 });
 

@@ -45,12 +45,13 @@ export function PhoneQueueGroup({ queue, working, disabled }: { queue: InputQueu
           {paused && working && !folded ? <p className="px-md text-caption text-muted-foreground" data-phone-queue-later="true">{t("desk.queue.sendLater")}</p> : null}
           {folded ? null : (
             <ol className="flex max-h-(--size-desk-queue-list) min-w-0 flex-col overflow-y-auto pb-xs" data-phone-queue-lines={lines.length}>
-              {lines.map((line) => (
+              {lines.map((line, at) => (
                 <li key={line.id} className="flex min-w-0 items-center gap-xs pl-md pr-xs" data-phone-queue-line={line.id}>
                   <span className="flex min-w-0 flex-1 flex-col py-xxs">
                     <span className={cn("line-clamp-2 min-w-0 whitespace-pre-wrap break-words text-body", line.sending ? "text-muted-foreground" : "text-foreground")}>{line.text}</span>
                     {line.files.length > 0 ? <span className="truncate text-caption text-muted-foreground">{line.files.join(" · ")}</span> : null}
                     {line.failure ? <span className="text-caption text-warning" data-phone-queue-failure={line.failure}>{t(QUEUE_FAILURE[line.failure])}</span> : null}
+                    {queue.halted && at === 0 && !line.sending ? <span className="text-caption text-muted-foreground" data-phone-queue-halted="true">{t("mission.banner.hold.halted")}</span> : null}
                   </span>
                   {paused && !line.sending ? (
                     <Button variant="ghost" className="h-(--size-touch-target) px-sm text-body" disabled={disabled || working} onClick={() => sendQueue("send", line.id)} data-phone-queue-send={line.id}>{t("desk.queue.send")}</Button>

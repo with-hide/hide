@@ -760,6 +760,22 @@ it.each([
   }
 });
 
+// The answer's hold crosses under a name of its own (`held_as`), which the 1.5.2 app never reads.
+it("says of an answer given to a stopped mission that it goes when the mission does", async () => {
+  const answer = { key: 4, text: "Merge", option: 1, state: "waiting" as const, held_as: "halted" as const };
+  const { container, click, unmount } = await connect([deciding({ answer })]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-turn"]');
+    const map = container.querySelector('[data-phone-mission-map-toggle="map"]');
+    if (map) await click('[data-phone-mission-map-toggle="map"]');
+    await click("[data-phone-decision]");
+    expect(container.querySelector("[data-phone-answer-sent]")?.textContent).toContain("Goes when the mission goes on");
+  } finally {
+    await unmount();
+  }
+});
+
 it("keeps the written answer when it is refused, shows why in words, and sends it again as a new request", async () => {
   const { container, click, serve, answers, unmount } = await connect([deciding()]);
   try {

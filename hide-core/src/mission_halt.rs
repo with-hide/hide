@@ -122,21 +122,26 @@ pub(crate) fn start_refusal(halt: &Halt) -> String {
     crate::coordination::refusal("mission_stopped", when)
 }
 
-/// Why an agent started right before the stop rests without its brief, with
-/// what types it.
-pub(crate) fn brief_refusal(halt: &Halt) -> String {
+/// Why an agent whose start was under way at the stop has not its brief,
+/// with what gives it: one that runs already (`started`) rests without it,
+/// and one its start would carry it to was not started.
+pub(crate) fn brief_refusal(halt: &Halt, started: bool) -> String {
     let when = match halt.stage {
         HaltStage::Stopped => "once the operator presses go on",
         HaltStage::Telling { .. } | HaltStage::Planning { .. } => {
             "once you changed the plan and Hide tells you to go on"
         }
     };
-    crate::coordination::refusal(
-        "mission_stopped",
-        &format!(
+    let detail = if started {
+        format!(
             "the agent started and rests without its brief, since the operator stopped the mission; run the same command again {when}, and it types the brief"
-        ),
-    )
+        )
+    } else {
+        format!(
+            "no agent was started, since the operator stopped the mission; run the same command again {when}, and it starts the agent"
+        )
+    };
+    crate::coordination::refusal("mission_stopped", &detail)
 }
 
 /// One agent of a stopped mission.

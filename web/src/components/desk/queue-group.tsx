@@ -45,15 +45,17 @@ export const QUEUE_HEAD = {
  * (PRD desk-queue D-05, B1-B7, B14-B17, B30, B31): `대기 중 · n ⌃`, which folds, and each line's words, files and ✕;
  * once paused, `모두 지우기` and `▶ 이어 보내기` on its head and `보내기` on each line, which waits while the agent
  * works (`sendable` false). A waiting line whose last typed words opened no turn (`stalled`) offers `▶ 이어 보내기`
- * too, for the next to go. `모두 지우기` leaves `n개 지움 · 되돌리기` until `cleared` runs out, with why a `되돌리기`
+ * too, for the next to go. One the operator's stop of the agent's mission holds (`halted`) says so under its first
+ * line, as an answer it holds does. `모두 지우기` leaves `n개 지움 · 되돌리기` until `cleared` runs out, with why a `되돌리기`
  * could not bring them back. The lines and their state are the core's; every move is one `onAction`. `dimmed` draws a
  * line whose device is not connected (B25).
  */
-export function QueueGroup({ state, lines, cleared = null, stalled = false, sendable, dimmed = false, onAction }: {
+export function QueueGroup({ state, lines, cleared = null, stalled = false, halted = false, sendable, dimmed = false, onAction }: {
   state: QueueGroupState;
   lines: readonly QueueGroupLine[];
   cleared?: InputQueueCleared | null;
   stalled?: boolean;
+  halted?: boolean;
   sendable: boolean;
   dimmed?: boolean;
   onAction: (action: QueueAction, id?: number) => void;
@@ -99,7 +101,7 @@ export function QueueGroup({ state, lines, cleared = null, stalled = false, send
           </div>
           {folded ? <span className="pb-xxs" /> : (
             <ol className="flex max-h-(--size-desk-queue-list) min-w-0 flex-col overflow-y-auto px-xs pb-xs" data-queue-lines={lines.length}>
-              {lines.map((line) => <QueueLine key={line.id} line={line} paused={paused} sendable={sendable} onAction={onAction} />)}
+              {lines.map((line, at) => <QueueLine key={line.id} line={line} halted={halted && at === 0} paused={paused} sendable={sendable} onAction={onAction} />)}
             </ol>
           )}
         </>
@@ -108,7 +110,7 @@ export function QueueGroup({ state, lines, cleared = null, stalled = false, send
   );
 }
 
-function QueueLine({ line, paused, sendable, onAction }: { line: QueueGroupLine; paused: boolean; sendable: boolean; onAction: (action: QueueAction, id?: number) => void }) {
+function QueueLine({ line, halted, paused, sendable, onAction }: { line: QueueGroupLine; halted: boolean; paused: boolean; sendable: boolean; onAction: (action: QueueAction, id?: number) => void }) {
   const { t } = useInterfaceTranslation();
   return (
     <li className="flex min-w-0 items-start gap-xs rounded-md px-sm py-xxs" data-queue-line={line.id} data-queue-line-sending={line.sending ? "true" : undefined}>
@@ -116,6 +118,7 @@ function QueueLine({ line, paused, sendable, onAction }: { line: QueueGroupLine;
         <span className={cn("line-clamp-2 min-w-0 whitespace-pre-wrap break-words", line.sending ? "text-muted-foreground" : "text-foreground")} title={line.text}>{line.text}</span>
         {line.files.length > 0 ? <span className="truncate text-caption text-muted-foreground" data-queue-line-files={line.files.length}>{line.files.join(" · ")}</span> : null}
         {line.failure ? <span className="text-caption text-warning" data-queue-line-failure={line.failure}>{t(QUEUE_FAILURE[line.failure])}</span> : null}
+        {halted && !line.sending ? <span className="text-caption text-muted-foreground" data-queue-line-halted="true">{t("mission.banner.hold.halted")}</span> : null}
       </span>
       {paused && !line.sending ? (
         // A line goes only while the agent rests: one sent mid-turn would land in its work (B16).

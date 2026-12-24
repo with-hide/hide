@@ -23,7 +23,7 @@ import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { AgentUsage, LimitCell, UsagePreferences, DeskOutsidePlace, DeskThreadHeadFlags, DeskThreadHit, DeskThreadOpener, DeskThreadSpot, DeskThreadStart } from "../generated/hided-ws";
 import type { DeskStepKind, DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskDeviceBot, DeskLostWork, DeskMention, DeskMissionMention, DeskLimit, DeskNotice, DeskOption, DeskOptionKind, DeskReplyEnd, DeskReplyState, DeskSessionChip, ChangedFileStatus, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
-import type { AgentCopy, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
+import type { AgentCopy, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionAnswerHold, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -281,7 +281,7 @@ export type PhoneChecker = { kind: "review" | "verify"; agent: string; state: Mi
  */
 export type PhoneMissionNodeOnWire = Omit<PhoneMissionNode, "kind" | "attention"> & { kind: PhoneMissionNode["kind"] | "research" | "verify" | "external"; attention: (NonNullable<PhoneMissionNode["attention"]> & RaisedAs) | null };
 type NetOnWire = Omit<MissionSafetyNet, "nodes"> & { nodes: (MissionHeldNode & RaisedAs)[] };
-export type PhoneMissionOnWire = Omit<PhoneMission, "nodes" | "safety_net"> & { nodes: PhoneMissionNodeOnWire[]; safety_net?: NetOnWire | null };
+export type PhoneMissionOnWire = Omit<PhoneMission, "nodes" | "safety_net" | "answer"> & { nodes: PhoneMissionNodeOnWire[]; safety_net?: NetOnWire | null; answer: (Omit<MissionAnswer, "hold"> & { /** Why it waits, for a hold the 1.5.2 app has no words for. */ held_as?: MissionAnswerHold }) | null };
 /** A raise whose `reason` is the one the 1.5.2 app knows in place of a newer one, which `raised_as` names (`released_reason` in the core). */
 type RaisedAs = { raised_as?: MissionAttentionReason };
 
@@ -291,14 +291,20 @@ function ownReason<T extends { reason: string }>(raise: T & RaisedAs): T {
   return (own ? { ...rest, reason: own } : rest) as T;
 }
 
+/** An answer with the hold it crossed under its own name. */
+function ownHold({ held_as: hold, ...answer }: NonNullable<PhoneMissionOnWire["answer"]>): MissionAnswer {
+  return hold ? { ...answer, hold } : answer;
+}
+
 /**
  * The frame's missions with every step read as this bundle names it: an old kind name is a general step of that preset, and a
  * waiting step, which the frame still names `external` for a bundle from before waits (PRD core-wait D-18), is `wait`; and a
  * raise by its own reason (`ownReason`).
  */
 export function missionsOnWire(items: readonly PhoneMissionOnWire[]): PhoneMission[] {
-  return items.map(({ safety_net: net, ...mission }) => ({
+  return items.map(({ safety_net: net, answer, ...mission }) => ({
     ...mission,
+    answer: answer && ownHold(answer),
     ...(net !== undefined ? { safety_net: net && { ...net, nodes: net.nodes.map(ownReason) } } : {}),
     nodes: mission.nodes.map((sent) => {
       const node = { ...sent, attention: sent.attention && ownReason(sent.attention) };

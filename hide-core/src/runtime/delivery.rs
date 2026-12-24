@@ -2972,6 +2972,9 @@ impl Runtime {
                     }
                 } else if own {
                     self.note_prompt_submitted(&actor.pane_id);
+                    if let Some(digest) = prompt_digest {
+                        self.halt_words_prompted(&actor, digest);
+                    }
                 }
             } else if *point != hide_node_link::panes::PullPoint::Prompt {
                 return Err("session_mismatch".into());
@@ -6499,6 +6502,64 @@ pub(crate) mod tests {
             assert!(standing(&guard, actor).is_empty(), "{}", actor.pane_id);
         }
         assert!(guard.held_letters_noted().is_empty());
+        drop(guard);
+        drop(worker);
+    }
+
+    /// The Conductor's own prompt hook, run for the line with the operator's
+    /// words, says it has them; another session's or another prompt's does
+    /// not (hide-private docs/missions-stop.md).
+    #[test]
+    fn a_conductors_prompt_hook_takes_the_operators_words() {
+        use crate::mission_halt::HaltStage;
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, path) = fixture(root.path());
+        let (worker, client) =
+            Worker::store(Arc::downgrade(&runtime), ChangeNotifier::noop(), path).unwrap();
+        let mut guard = runtime.lock().unwrap();
+        guard.install_delivery_client(client);
+        let own = crate::engine::tokens::session_digest("hook-session");
+        let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+            {"id":"recipient","pane_id":"recipient","agent":"claude","agent_status":"working",
+             "state_change_seq":2,"lineage_session":own},
+        ]}))
+        .unwrap();
+        guard.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+        let conductor = guard.delivery_observations["recipient"].actor.clone();
+        guard.stopped_mission_for_test(&conductor);
+        guard.missions.book.missions[0].halt.as_mut().unwrap().stage =
+            serde_json::from_value(json!({"at": "telling", "typed": true,
+                "words": {"key": 1, "text": "Only the token table", "at_unix_ms": 5}}))
+            .unwrap();
+        let line = super::super::mission_halt::words_line(
+            "Only the token table",
+            guard.interface_language(),
+        );
+        let context = authority(&conductor).context;
+        for (prompt, session, taken) in [
+            ("Only the token table", "hook-session", false),
+            (line.as_str(), "another-session", false),
+            (line.as_str(), "hook-session", true),
+        ] {
+            drop(guard.prepare_delivery(
+                crate::node::TEST_NODE,
+                "recipient",
+                &context,
+                None,
+                Command::Pull {
+                    prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(prompt)),
+                    session: Some(session.into()),
+                    point: hide_node_link::panes::PullPoint::Prompt,
+                    bundle: true,
+                },
+            ));
+            let stage = &guard.missions.book.missions[0].halt.as_ref().unwrap().stage;
+            assert_eq!(
+                matches!(stage, HaltStage::Planning { since_unix_ms: 5 }),
+                taken,
+                "{prompt} of {session}"
+            );
+        }
         drop(guard);
         drop(worker);
     }

@@ -3023,7 +3023,7 @@ export type MissionAnswerState = "sending" | "waiting" | "unconfirmed";
  * `Forced` is the press of `지금 보내기`, until the doorbell types it or
  * finds text in the input and gives the earlier reason back.
  */
-export type MissionAnswerHold = ("working" | "typing" | "approval" | "other" | "forced") | "recent";
+export type MissionAnswerHold = ("working" | "typing" | "approval" | "other" | "forced") | "recent" | "halted";
 /**
  * Why the operator's last answer from the banner did not reach the
  * Conductor (B28, B39).
@@ -13459,6 +13459,11 @@ export interface InputQueue {
    * next waits for `▶ 이어 보내기` or the agent's next move.
    */
   stalled?: boolean;
+  /**
+   * The operator stopped its agent's mission, so the line waits until the
+   * mission goes on.
+   */
+  halted?: boolean;
   /**
    * What `모두 지우기` took, while `되돌리기` can bring it back.
    */
