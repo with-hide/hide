@@ -2641,7 +2641,7 @@ pub struct SidebarAgentSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revisit: Option<crate::agent_state::sessions::Revisit>,
     /// When the operator pinned this session to the top of its project
-    /// (issue 3587); pinned rows stand first, in the order they
+    /// (with-hide/hide#3587); pinned rows stand first, in the order they
     /// were pinned.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned_at_unix_ms: Option<u64>,
@@ -6329,7 +6329,7 @@ pub struct UiStateSnapshot {
     #[serde(default)]
     pub revisit_sessions: BTreeMap<String, crate::agent_state::sessions::RevisitMark>,
     /// The sessions the operator pinned to the top of their project, by
-    /// root pane, with when (issue 3587). A pane keeps its pin
+    /// root pane, with when (with-hide/hide#3587). A pane keeps its pin
     /// through sleep and wake and loses it when it closes.
     #[serde(default)]
     pub pinned_sessions: BTreeMap<String, u64>,

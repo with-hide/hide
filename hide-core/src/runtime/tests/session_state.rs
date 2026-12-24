@@ -1113,7 +1113,7 @@ fn pinned_at(runtime: &Runtime, pane: &str) -> Option<u64> {
         .and_then(|row| row.pinned_at_unix_ms)
 }
 
-/// issue 3587: Pin on a session's row lays the pin on the row and
+/// with-hide/hide#3587: Pin on a session's row lays the pin on the row and
 /// keeps it across a save; pinning twice keeps the first place, Unpin takes
 /// it off, and a pane that closes takes its pin with it.
 #[test]
@@ -1153,7 +1153,7 @@ fn a_pinned_session_keeps_its_pin_on_its_row_until_unpinned_or_its_pane_closes()
     assert!(runtime.snapshot.ui_state.pinned_sessions.is_empty());
 }
 
-/// issue 3587: the cap refuses the pin past it, says so, and takes
+/// with-hide/hide#3587: the cap refuses the pin past it, says so, and takes
 /// nothing from the pins there are.
 #[test]
 fn a_pin_past_the_cap_is_refused_and_the_earlier_pins_remain() {

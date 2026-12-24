@@ -1294,7 +1294,7 @@ mod tests {
         assert_eq!(loaded.records[&id].archived_at_unix_ms, 7);
     }
 
-    /// issue 3587: a session's pin and its place among the pins are
+    /// with-hide/hide#3587: a session's pin and its place among the pins are
     /// read back after a relaunch, and a store from before pins loads none.
     #[test]
     fn a_session_pin_survives_saving_and_reading_the_ui_state_back() {

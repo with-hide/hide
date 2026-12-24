@@ -453,7 +453,7 @@ pub(super) struct PaneTargetPayload {
     pub(super) pane_id: String,
 }
 
-/// Pin or Unpin on a session's row (issue 3587).
+/// Pin or Unpin on a session's row (with-hide/hide#3587).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SessionPinSetPayload {
