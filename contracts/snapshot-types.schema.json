@@ -22921,16 +22921,16 @@
             }
           ]
         },
+        "unsent": {
+          "type": "string",
+          "description": "The operator's words no turn took yet, which the box starts with."
+        },
         "moving": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/MissionHaltMoving"
           },
           "description": "The agents not at rest under the stop, each with why."
-        },
-        "unsent": {
-          "type": "string",
-          "description": "The operator's words no turn took yet, which the box starts with."
         }
       },
       "required": [

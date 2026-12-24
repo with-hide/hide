@@ -738,10 +738,11 @@ impl Runtime {
             .and_then(|observation| observation.projected)
             .and_then(|turn| turn.took_input_at_unix_ms)
             .into_iter()
-            .chain(
-                self.agent_row(pane)
-                    .and_then(|row| row.turn.rested_start_unix_ms),
-            )
+            .chain(self.agent_row(pane).into_iter().flat_map(|row| {
+                [row.turn.started_at_unix_ms, row.turn.rested_start_unix_ms]
+                    .into_iter()
+                    .flatten()
+            }))
             .any(|began| began >= at)
     }
 

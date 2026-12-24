@@ -15471,13 +15471,13 @@ export interface MissionHalt {
    */
   failed?: MissionAnswerFailure;
   /**
-   * The agents not at rest under the stop, each with why.
-   */
-  moving: MissionHaltMoving[];
-  /**
    * The operator's words no turn took yet, which the box starts with.
    */
   unsent?: string;
+  /**
+   * The agents not at rest under the stop, each with why.
+   */
+  moving: MissionHaltMoving[];
 }
 /**
  * One agent of a stopped mission that is not at rest.
