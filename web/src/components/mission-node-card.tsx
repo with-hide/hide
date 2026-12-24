@@ -108,7 +108,7 @@ export function MissionNodeCard({ node, accessory, tab, remote = false, ...card 
 
 /**
  * The small card's rows under its title: the one state that asks for a look, in its colour, and at the card's foot its worker's mark, its
- * pull request and `✓` once it is done, all in the smallest text, which the phone draws at 13.75 px. Work in progress, planned work and work left out are the card's border's to say, as on the desktop.
+ * pull request's number and `✓` once it is done, all in the smallest text, which the phone draws at 13.75 px. Work in progress, planned work and work left out are the card's border's to say, as on the desktop.
  */
 function SmallCardRows({ facts: { look, word, yours, failed, mergeDue, doing, waits, branch, agent } }: { facts: SmallCardFacts }) {
   const { t } = useInterfaceTranslation();
@@ -118,16 +118,13 @@ function SmallCardRows({ facts: { look, word, yours, failed, mergeDue, doing, wa
       : fails ? { text: t("mission.checker.fail"), tone: "text-mission-failed" }
         : doing ? { text: doing.text, tone: doing.stopped ? "text-mission-stopped" : "text-muted-foreground" } : null;
   const done = look === "done" && !state;
-  // On a mission that works in several repositories a number alone is two pull requests' (PRD mission-multi-repo D-18).
-  const repo = branch?.pr ? branch.repo : null;
   return (
     <>
       {state ? <span className={cn("min-w-0 line-clamp-2 text-micro font-semibold break-keep", state.tone)} data-node-state="true">{state.text}</span> : null}
-      {repo ? <span className="mt-auto min-w-0 truncate text-micro text-muted-foreground" data-line-repo="true">{repo}</span> : null}
       {agent || branch?.pr || done ? (
-        <span className={cn("flex min-w-0 items-center gap-xs text-micro text-muted-foreground", !repo && "mt-auto")} data-node-foot="true">
+        <span className="mt-auto flex min-w-0 items-center gap-xs text-micro text-muted-foreground" data-node-foot="true">
           {agent ? <span className="flex shrink-0" aria-hidden="true" data-node-worker-mark="true"><AgentMark kind={agent} /></span> : null}
-          {branch?.pr ? <span className="shrink-0" data-line-pr="true">{linePrLabel(branch.pr)}</span> : null}
+          {branch?.pr ? <span className="min-w-0 truncate" data-line-pr="true">{linePrLabel(branch.pr)}</span> : null}
           {done ? <CheckIcon aria-label={word} className="ml-auto size-(--size-icon) shrink-0 text-mission-done" data-node-done="true" /> : null}
         </span>
       ) : null}

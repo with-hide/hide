@@ -41,6 +41,8 @@ describe("a mission map's top-down flow", () => {
   it("starts every step that waits on nothing on the top row, and stands separate steps under each other only once they are more than fit", async () => {
     const tops = async (plan: number[][]) => [...(await onPhone(plan)).nodes.values()].map(({ y }) => y);
     expect((await tops([[], [], [1], [1], [1]])).slice(0, 2)).toEqual([0, 0]);
+    const mixed = [[], [], [], [], [], [], [5]];
+    expect((await tops(mixed))[5]).toBe(0);
     const alone = await onPhone([[], [], [], [], [], [], []]);
     expect([...alone.nodes.values()].map(({ x, y }) => [x, y])).toEqual([[0, 0], [108, 0], [216, 0], [0, 96], [108, 96], [216, 96], [0, 192]]);
   });

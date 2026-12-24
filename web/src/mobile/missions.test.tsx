@@ -1105,7 +1105,8 @@ it("names each step's repository on a mission that works in two, and keeps two r
     // The head names each repository's destination by its name, as the frame's table carries it.
     expect([...container.querySelectorAll<HTMLElement>("[data-mission-destination]")].map((tag) => [tag.dataset.missionDestinationRepo, tag.textContent])).toEqual([["fe-a", "fe-a→develop"], ["be-a", "be-a→main"], ["be-b", "be-b→develop"]]);
     await click('[data-phone-mission-map-toggle="steps"]');
-    expect(["api", "login"].map((key) => ["[data-line-repo]", "[data-line-pr]"].map((part) => container.querySelector(`[data-mission-node="${key}"] ${part}`)?.textContent))).toEqual([["be-a", "#12"], ["fe-a", "#12"]]);
+    // The small card has the number alone; its name says the repository.
+    expect(cardOf(container, "api").pr).toBe("#12");
     expect(cardOf(container, "api").name).toContain("Where it goes: be-a #12 → main");
     // Before GitHub names its base, its line goes to its own repository's destination.
     expect(cardOf(container, "login").name).toContain("Where it goes: fe-a #12 → develop");

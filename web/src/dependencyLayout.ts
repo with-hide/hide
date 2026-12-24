@@ -167,7 +167,7 @@ export async function placeGraph(elk: Pick<ELK, "layout">, nodes: readonly NodeB
     children: nodes.map((node) => ({ id: node.id, width: node.width, height: node.height })),
     edges: edges.filter((edge) => known.has(edge.from) && known.has(edge.to)).map((edge) => ({ id: `${edge.from}>${edge.to}`, sources: [edge.from], targets: [edge.to] })),
   });
-  const laid = across ? await layNarrow(elk, input, nodes, across, spacing.betweenNodes) : await elk.layout(input({}));
+  const laid = across ? await layNarrow(elk, input, nodes, edges, across, spacing.betweenNodes) : await elk.layout(input({}));
   const along = (child: ElkNode) => (flow === "down" ? child.y : child.x) ?? 0;
   const layers = [...new Set((laid.children ?? []).map(along))].sort((a, b) => a - b);
   const placed = new Map<string, PlacedNode>();
@@ -193,13 +193,17 @@ const NARROW = (gap: number) => ({ "elk.layered.nodePlacement.strategy": "SIMPLE
  * the layout takes that width as a share of the square the parts would fill, so their area is counted here, a pixel over so the last
  * card of a full row still fits. A layer that is itself wider stays wide.
  */
-async function layNarrow(elk: Pick<ELK, "layout">, input: (options: Record<string, string>) => ElkNode, nodes: readonly NodeBox[], across: number, gap: number): Promise<ElkNode> {
+async function layNarrow(elk: Pick<ELK, "layout">, input: (options: Record<string, string>) => ElkNode, nodes: readonly NodeBox[], edges: readonly GraphEdge[], across: number, gap: number): Promise<ElkNode> {
   const card = Math.max(0, ...nodes.map((node) => node.width));
   const joined = await elk.layout(input({ ...NARROW(gap), "elk.separateConnectedComponents": "false" }));
   const row = across * (card + gap) - gap;
   if ((joined.width ?? 0) < row + gap + card) return joined;
   const area = nodes.reduce((sum, node) => sum + node.width * node.height, 0);
-  const packed = await elk.layout(input({ ...NARROW(gap), "elk.aspectRatio": String((row + 1) / Math.sqrt(Math.max(1, area))), "elk.spacing.componentComponent": String(gap) }));
+  // The parts with the most lines come first, so no step others follow stands under a separate one as if it came after it.
+  const joinedTo = new Set(edges.flatMap((edge) => [edge.from, edge.to]));
+  const graph = input({ ...NARROW(gap), "elk.aspectRatio": String((row + 1) / Math.sqrt(Math.max(1, area))), "elk.spacing.componentComponent": String(gap) });
+  for (const child of graph.children ?? []) child.layoutOptions = { "elk.priority": joinedTo.has(child.id) ? "1" : "0" };
+  const packed = await elk.layout(graph);
   return (packed.width ?? 0) < (joined.width ?? 0) ? packed : joined;
 }
 

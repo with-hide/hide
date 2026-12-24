@@ -9,7 +9,7 @@ import { useInterfaceTranslation } from "./i18n/translator";
 import { cn } from "./lib/utils";
 import { clampMapZoom, mapFit, mapLayout, MAX_MAP_ZOOM, MIN_MAP_ZOOM, stepMapZoom } from "./missionMapZoom";
 import type { MissionMapFlow } from "./snapshot";
-import { anchoredScroll, wheelZoomFactor, type Point, type Size } from "./viewers/viewerZoom";
+import { anchoredScroll, GUTTER, wheelZoomFactor, type Point, type Size } from "./viewers/viewerZoom";
 
 // The box a mission's map is drawn in (with-hide/hide-private
 // docs/tasks-and-pr-list.md, A mission's map): it opens at 맞춤 and keeps fitting while the operator has not
@@ -40,6 +40,9 @@ type Measured = {
   below: number;
 };
 
+/** The least room beside the phone's map before it scrolls sideways: a map a few pixels wider than its gutters leave stays still. */
+const PHONE_SIDE = 4;
+
 /** The phone's map fills the box it is given and has no buttons. */
 const PHONE = { wide: true, page: null, flow: "down", onFlow: null } as const;
 
@@ -51,6 +54,7 @@ const PHONE = { wide: true, page: null, flow: "down", onFlow: null } as const;
 export function MissionMapCanvas(props: { children: ReactNode } & ({ size?: undefined; wide: boolean; page: HTMLElement | null; flow: MissionMapFlow; onFlow: (flow: MissionMapFlow) => void } | { size: "phone" })) {
   const phone = props.size === "phone";
   const { wide, page, flow, onFlow } = props.size === "phone" ? PHONE : props;
+  const side = phone ? PHONE_SIDE : GUTTER;
   const { t } = useInterfaceTranslation();
   const [box, boxRef] = useState<HTMLDivElement | null>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -86,7 +90,7 @@ export function MissionMapCanvas(props: { children: ReactNode } & ({ size?: unde
   const room = measured ? { width: measured.viewport.width, height: wide ? measured.viewport.height : measured.cap } : null;
   const fit = measured && room && !phone ? mapFit(measured.map, room, measured.below) : 1;
   const scale = chosen ?? fit;
-  const layout = measured ? mapLayout(measured.map, scale, measured.viewport, measured.below) : null;
+  const layout = measured ? mapLayout(measured.map, scale, measured.viewport, measured.below, side) : null;
   const height = !wide && layout && measured ? Math.min(layout.height + measured.bar, measured.cap) : null;
   const drawn = layout?.boxes[0];
 
@@ -102,8 +106,8 @@ export function MissionMapCanvas(props: { children: ReactNode } & ({ size?: unde
     // The phone's map is enlarged only: drawn smaller, its words would fall under the least size a phone shows.
     const next = phone ? Math.max(1, clampMapZoom(target)) : clampMapZoom(target);
     if (!box || !size || Math.abs(next - now) < SCALE_EPSILON) return;
-    const before = mapLayout(size.map, now, size.viewport, size.below);
-    const after = mapLayout(size.map, next, size.viewport, size.below);
+    const before = mapLayout(size.map, now, size.viewport, size.below, side);
+    const after = mapLayout(size.map, next, size.viewport, size.below, side);
     const view = { width: size.viewport.width, height: bounded ? size.viewport.height : Math.min(after.height, size.cap) };
     const at = pointer ?? { x: view.width / 2, y: Math.min(size.viewport.height, view.height) / 2 };
     const scroll = anchoredScroll(before, after, { x: box.scrollLeft, y: box.scrollTop }, at, view);
@@ -112,7 +116,7 @@ export function MissionMapCanvas(props: { children: ReactNode } & ({ size?: unde
     flushSync(() => setChosen(next));
     box.scrollLeft = scroll.x;
     box.scrollTop = scroll.y;
-  }, [box, phone]);
+  }, [box, phone, side]);
 
   const fitAgain = () => {
     flushSync(() => setChosen(null));
