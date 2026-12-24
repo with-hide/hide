@@ -587,6 +587,190 @@ fn a_line_rung_before_a_restart_never_rings_again() {
     );
 }
 
+/// What a start lists that no Hide before it rang rings once, whether its
+/// first list holds it or a later one: a line that waited for a place as the
+/// last one ended, and one that began to wait since. One answered while Hide
+/// was down does not, no line rings after another start, and where no one
+/// could be told everything is seeded.
+#[test]
+fn a_start_rings_only_what_no_hide_before_it_could() {
+    let at = Instant::now();
+    let now = crate::mobile::now_ms();
+    let (waited, stood, since_start) = (now - 60_000, now - 90_000, now + 60_000);
+    let before = list(&[
+        agent("w1:p1", true, waited),
+        agent("w1:p2", true, stood),
+        agent("w1:p3", true, waited),
+    ]);
+    let after = list(&[
+        agent("w1:p1", true, waited),
+        agent("w1:p2", true, stood),
+        agent("w1:p3", false, waited),
+        agent("w1:p4", true, since_start),
+    ]);
+    let rang = |notices: &mut Notifier| {
+        let rings = notices.observe(&after, at, now).rings;
+        assert!(rings.is_empty(), "after its moment");
+        let rings = notices.observe(&after, at + SETTLE, now).rings;
+        let rows = rings.into_iter().flat_map(|ring| ring.rows);
+        let mut rows: Vec<String> = rows.map(|row| row.pane_id).collect();
+        rows.sort();
+        rows
+    };
+    for (told, listed_late) in [(true, false), (true, true), (false, false)] {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path();
+        let mut last = Notifier::new(Rung::load(state));
+        last.observe(&list(&[agent("w1:p2", true, stood)]), at, now);
+        last.reach(false, at);
+        last.observe(&before, at, now);
+        if !told {
+            last.reset();
+        }
+        last.save().expect("a write owed").run();
+
+        let mut notices = Notifier::new(Rung::load(state));
+        assert_eq!(notices.told(), told);
+        if listed_late {
+            notices.observe(&list(&[]), at, now);
+        }
+        let expected: &[&str] = if told { &["w1:p1", "w1:p4"] } else { &[] };
+        assert_eq!(rang(&mut notices), expected, "listed late: {listed_late}");
+        notices.save().expect("a write owed").run();
+        let mut again = Notifier::new(Rung::load(state));
+        assert_eq!(rang(&mut again), Vec::<String>::new(), "never twice");
+    }
+}
+
+/// The time a line waits for a place is one time, whatever starts come in
+/// between: past it no place rings it, listed by the first pass or later.
+#[test]
+fn a_wait_for_a_place_goes_on_through_starts_and_does_not_begin_again() {
+    let at = Instant::now();
+    let now = crate::mobile::now_ms();
+    let ttl = VANISHED_TTL.as_millis() as u64;
+    let waiting = list(&[agent("w1:p1", true, now)]);
+    for (place_after, listed_late, rings) in [
+        (ttl - 60_000, false, 1),
+        (ttl - 60_000, true, 1),
+        (ttl + 60_000, false, 0),
+        (ttl + 60_000, true, 0),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path();
+        let mut notices = Notifier::new(Rung::load(state));
+        notices.observe(&list(&[]), at, now);
+        notices.reach(false, at);
+        notices.observe(&waiting, at, now);
+        // A start each three minutes, and none has a place.
+        for minutes in [3, 6, 9] {
+            notices.save().expect("a write owed").run();
+            notices = Notifier::new(Rung::load(state));
+            notices.reach(false, at);
+            notices.observe(&waiting, at, now + minutes * 60_000);
+        }
+        notices.save().expect("a write owed").run();
+
+        let mut last = Notifier::new(Rung::load(state));
+        let came = now + place_after;
+        if listed_late {
+            last.observe(&list(&[]), at, came);
+        }
+        last.observe(&waiting, at, came);
+        let pass = last.observe(&waiting, at + SETTLE, came);
+        assert_eq!(pass.rings.len(), rings, "{place_after}, late {listed_late}");
+        let pass = last.observe(&waiting, at + SETTLE * 3, came);
+        assert!(pass.rings.is_empty());
+    }
+}
+
+/// The time a line waits is the wall clock's, which a computer asleep does
+/// not stop: one that slept through it wakes to old news. A line that has a
+/// place has no such time, and rings however long the computer slept.
+#[test]
+fn a_wait_for_a_place_goes_on_while_the_computer_sleeps() {
+    let at = Instant::now();
+    let slept = MS + 8 * 60 * 60 * 1000;
+    let waiting = list(&[agent("w1:p1", true, 5)]);
+    for (had_place, rings) in [(false, 0), (true, 1)] {
+        let mut notices = notifier();
+        notices.observe(&list(&[]), at, MS);
+        notices.reach(had_place, at);
+        notices.observe(&waiting, at, MS);
+        notices.reach(true, at);
+        let pass = notices.observe(&waiting, at + SETTLE, slept);
+        assert_eq!(pass.rings.len(), rings, "had a place: {had_place}");
+        assert_eq!(notices.next_due(), None);
+    }
+    // Its place went while the computer slept: its time runs from when it
+    // entered. A clock set back in between gives it no more.
+    for (woke, later, rings) in [(slept, slept, 0), (MS - 9_000_000, MS - 8_000_000, 0)] {
+        let mut notices = notifier();
+        notices.observe(&list(&[]), at, MS);
+        notices.observe(&waiting, at, MS);
+        notices.reach(false, at);
+        notices.observe(&waiting, at, woke);
+        notices.reach(true, at);
+        let pass = notices.observe(&waiting, at + SETTLE, later);
+        assert_eq!(pass.rings.len(), rings, "woke at {woke}");
+    }
+}
+
+/// A line the list has not held yet since the last start waits on in the
+/// file, so a start after that one still knows it.
+#[test]
+fn a_wait_whose_line_a_start_never_listed_is_kept_for_the_next() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let at = Instant::now();
+    let now = crate::mobile::now_ms();
+    let waiting = list(&[agent("w1:p1", true, now - 60_000)]);
+    let mut notices = Notifier::new(Rung::load(state));
+    notices.observe(&list(&[]), at, now);
+    notices.reach(false, at);
+    notices.observe(&waiting, at, now);
+    notices.save().expect("a write owed").run();
+    let mut between = Notifier::new(Rung::load(state));
+    between.observe(&list(&[]), at, now);
+    between.save().expect("a write owed").run();
+
+    let mut last = Notifier::new(Rung::load(state));
+    last.observe(&waiting, at, now);
+    assert_eq!(last.observe(&waiting, at + SETTLE, now).rings.len(), 1);
+}
+
+/// The file says a line waits no longer before that line rings, so a Hide
+/// killed as it rings leaves nothing for the next one to ring again.
+#[test]
+fn a_line_that_waited_is_no_longer_said_to_wait_when_it_rings() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let at = Instant::now();
+    let now = crate::mobile::now_ms();
+    let waiting = list(&[agent("w1:p1", true, now)]);
+    let mut notices = Notifier::new(Rung::load(state));
+    notices.observe(&list(&[]), at, now);
+    notices.reach(false, at);
+    notices.observe(&waiting, at, now);
+    notices.save().expect("it waits").run();
+    notices.reach(true, at + SETTLE);
+    assert!(notices.observe(&waiting, at + SETTLE, now).rings.is_empty());
+    notices.save().expect("it waits no longer").run();
+    assert_eq!(
+        notices.observe(&waiting, at + SETTLE * 2, now).rings.len(),
+        1
+    );
+    drop(notices);
+
+    let mut killed = Notifier::new(Rung::load(state));
+    killed.observe(&waiting, at, now);
+    assert_eq!(
+        killed.observe(&waiting, at + SETTLE, now),
+        Pass::default(),
+        "rung before the kill"
+    );
+}
+
 /// The ledger is capped: past the cap the ask rung first that no line
 /// stands for is dropped first, a save keeps exactly the rest, and a later
 /// write is never replaced by an earlier one that finished after it.
@@ -607,9 +791,9 @@ fn the_rung_ledger_drops_the_oldest_finished_asks_at_its_cap() {
         "the oldest finished go"
     );
     assert!(rung.contains("ask-3") && rung.contains(&format!("ask-{}", RUNG_CAP + 1)));
-    let full = rung.save(Vec::new(), HashSet::new()).unwrap();
+    let full = rung.save(Vec::new(), HashSet::new(), None).unwrap();
     rung.extend(&["later".to_owned()]);
-    let later = rung.save(Vec::new(), HashSet::new()).unwrap();
+    let later = rung.save(Vec::new(), HashSet::new(), None).unwrap();
     later.run();
     full.run();
     let loaded = Rung::load(state);

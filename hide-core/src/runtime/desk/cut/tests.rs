@@ -14,7 +14,10 @@ use super::super::tests::{claude_options, opened_in, permission_with, send};
 use super::super::thread_call::tests::{call, started};
 use super::super::worker::Order;
 use crate::desk::AdapterId;
-use crate::model::{DeskApprovalState, DeskItem, DeskRunningWork, DeskThreadAsk, DeskThreadState};
+use crate::model::{
+    DeskAgentState, DeskApprovalState, DeskItem, DeskNotice, DeskRunningWork, DeskThreadAsk,
+    DeskThreadState,
+};
 use crate::runtime::Runtime;
 
 /// This machine's Hide over the files under `root`.
@@ -39,6 +42,12 @@ impl<'a> Hide<'a> {
         let root = self.root;
         drop((self.runtime, self.received));
         Self::start(root)
+    }
+
+    /// The look at the agents finds Claude's adapter `state`.
+    fn finds(&mut self, state: DeskAgentState) {
+        let look = vec![(AdapterId::CLAUDE, state, None)];
+        self.runtime.desk_report(Report::Availability(look));
     }
 
     fn says(&mut self, send: Value) -> Result<Value, String> {
@@ -648,4 +657,106 @@ fn a_bot_is_at_work_until_its_turn_and_what_it_left_running_end() {
     assert!(works(), "what it left running goes on");
     hide.report(1, running(json!([])));
     assert!(!works(), "its process rests in its seat");
+}
+
+/// A kill between a message's thread and the index leaves words the index
+/// knows nothing of, whose turn no agent was given: the person is asked about
+/// it, in a conversation at the start and in a thread once its words are
+/// read, and the same press sent again is told it stands there.
+#[test]
+fn a_message_killed_before_its_index_is_asked_about() {
+    for conversation in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let mut hide = Hide::start(root.path());
+        let place = |text: &str| match conversation {
+            true => json!({"bot": "hide", "source": "conversation", "text": text}),
+            false => json!({"text": text}),
+        };
+        let thread = hide.says(place("하나")).unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        let turn = hide.works();
+        hide.ends(&turn, "했어요.");
+        // A thread that owes its conversation no result has no work, so a
+        // start reads none of its words.
+        let kept = &mut hide.runtime.desk.threads;
+        kept.line_mut(thread).unwrap().reporting = false;
+        kept.changed(thread);
+        kept.test_saved();
+        let threads = hide_kit::layout::desk_threads_dir(&root.path().join("state"));
+        let indexes = ["index.json", "rooms.json"].map(|name| threads.join(name));
+        let before = indexes.each_ref().map(|index| std::fs::read(index).ok());
+        // Two messages of one millisecond are not told apart.
+        let written = crate::links::now_ms();
+        while crate::links::now_ms() == written {
+            std::thread::yield_now();
+        }
+
+        let mut send = place("둘");
+        send["intent"] = json!("k");
+        if !conversation {
+            send["thread"] = json!(thread);
+        }
+        hide.says(send.clone()).unwrap();
+        drop(hide);
+        for (index, before) in indexes.iter().zip(before) {
+            if let Some(before) = before {
+                std::fs::write(index, before).unwrap();
+            }
+        }
+
+        let mut hide = Hide::start(root.path());
+        assert_eq!(hide.asks().len(), usize::from(conversation), "at the start");
+        hide.says(send).unwrap();
+        assert_eq!(hide.asks().len(), 1, "conversation: {conversation}");
+        assert_eq!(hide.cards(thread).len(), 1);
+        assert!(hide.sent().is_empty(), "nothing goes by itself");
+        hide.press(thread, 0);
+        assert_eq!(hide.sent().len(), 1, "it goes once");
+    }
+}
+
+/// The first message fetches its agent's adapter, and a Hide that ends in the
+/// middle fetches it again at its next start: the thread says so in the one
+/// line it says it in without an end of Hide, and one after a fetch that
+/// failed is a line of its own.
+#[test]
+fn a_fetch_cut_with_hide_is_said_once_in_its_thread() {
+    let said = |hide: &mut Hide| {
+        let items = hide.items(1).into_iter();
+        items
+            .filter_map(|item| match item {
+                DeskItem::Notice { notice, .. } => Some(notice),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut hide = Hide::start(root.path());
+    hide.finds(DeskAgentState::NotFetched);
+    hide.says(json!({"text": "하나"})).unwrap();
+    assert_eq!(said(&mut hide), [DeskNotice::Preparing]);
+    drop(hide);
+
+    let (mut runtime, received) = super::super::tests::runtime(root.path());
+    runtime.install_desk_store(crate::desk::restore(&root.path().join("state")));
+    let mut hide = Hide {
+        root: root.path(),
+        runtime,
+        received,
+    };
+    hide.finds(DeskAgentState::NotFetched);
+    let fetches = hide.received.try_iter();
+    let fetches = fetches.filter(|order| matches!(order, Order::Install { .. }));
+    assert_eq!(fetches.count(), 1, "it is fetched again");
+    assert_eq!(said(&mut hide), [DeskNotice::Preparing]);
+
+    hide.finds(DeskAgentState::InstallFailed);
+    hide.says(json!({"thread": 1, "text": "둘"})).unwrap();
+    let failed = [
+        DeskNotice::Preparing,
+        DeskNotice::InstallFailed,
+        DeskNotice::Preparing,
+    ];
+    assert_eq!(said(&mut hide), failed);
 }

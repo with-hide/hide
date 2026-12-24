@@ -260,6 +260,13 @@ impl ThreadLine {
             | self.settle_away(body)
     }
 
+    /// [`Self::settle_start`] for a thread at rest, whose words a start does
+    /// not read: once they are read, only a turn that never reached the index
+    /// can be found in them.
+    pub(crate) fn settle_read(&mut self, body: &mut ThreadBody) -> bool {
+        self.turn.is_none() && self.settle_turn(body, false)
+    }
+
     /// What became of the turn a stop of Hide found under way, as the words
     /// `body` say: one whose message still waits never began, one whose
     /// reply stands there ended with it, one the operator stopped is over,
@@ -267,11 +274,13 @@ impl ThreadLine {
     /// way, and any other is cut. Whether the line or the words changed.
     fn settle_turn(&mut self, body: &mut ThreadBody, goes_on: bool) -> bool {
         // A stop came between the two files as it began: its message left
-        // the line in the words alone, and no agent has it.
+        // the line in the words alone, or came and left it with the index
+        // knowing nothing of it, and no agent has it.
         if self.turn.is_none()
             && self.asked.is_none()
-            && self.queued as usize > body.queued.len()
-            && let Some(message) = body.unanswered()
+            && let Some((message, at_ms)) = body.unanswered()
+            && (self.queued as usize > body.queued.len()
+                || self.last_at_ms < at_ms && body.began(message))
         {
             self.turn = Some(ThreadTurn {
                 message: Some(message),
@@ -372,15 +381,23 @@ impl ThreadBody {
         closed
     }
 
-    /// The last message, when nothing came of it: no reply and no notice of
-    /// why there is none. An automation's run tells its own end.
-    fn unanswered(&self) -> Option<u64> {
+    /// Whether message `message` began the last turn that began here.
+    fn began(&self, message: u64) -> bool {
+        let began = self.turn.as_ref().and_then(|turn| turn.message.as_ref());
+        began.is_some_and(|one| one.id == message)
+    }
+
+    /// The last message and when it came, when nothing came of it: no reply
+    /// and no notice of why there is none. An automation's run tells its own end.
+    fn unanswered(&self) -> Option<(u64, u64)> {
         self.conversation
             .items
             .iter()
             .rev()
             .find_map(|item| match item {
-                DeskItem::User { id, author, .. } => Some(author.run().is_none().then_some(*id)),
+                DeskItem::User {
+                    id, author, at_ms, ..
+                } => Some(author.run().is_none().then_some((*id, *at_ms))),
                 DeskItem::Reply { .. } | DeskItem::Notice { .. } => Some(None),
                 _ => None,
             })

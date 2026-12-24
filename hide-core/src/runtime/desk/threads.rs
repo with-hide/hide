@@ -532,8 +532,8 @@ impl Threads {
         }
         // The line's question and the body's answers settle as one
         // (`ThreadLine::settle_ask`), whatever a stop left between their
-        // writes.
-        let settled = line.settle_ask(&mut body);
+        // writes, and a turn whose index was never written is cut.
+        let settled = line.settle_ask(&mut body) | line.settle_read(&mut body);
         let number = body.number;
         self.bodies.insert(number, body);
         if settled {
