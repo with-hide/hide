@@ -529,6 +529,8 @@
   --motion-pane-arrive: 1.5;
   --motion-press-fade: 0.25;
   --opacity-pressed: 0.55;
+  --blur-bar: 18px;
+  --opacity-bar: 0.82;
   --motion-sheet: 0.44;
   --motion-subagent-orbit: 9;
   --size-overview-projects-min: 960px;

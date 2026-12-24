@@ -243,7 +243,7 @@
 }
 @keyframes sheet-drop {
   from {
-    transform: translateY(var(--sheet-pull, 0px));
+    transform: translateY(var(--sheet-pull, 0%));
   }
   to {
     transform: translateY(100%);

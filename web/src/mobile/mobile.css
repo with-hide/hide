@@ -28,6 +28,51 @@ html[data-phone-demo] .phone-safe-top {
   padding-top: 0;
 }
 
+/*
+ * A bar that stays while a list goes under it (`ScreenHead`): once the list is off its top (`data-scrolled`) what passes under shows
+ * blurred through it, over a line. Two layers, since a layer's own opacity would thin its blur too.
+ */
+.phone-bar::before,
+.phone-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0;
+  transition: opacity calc(var(--motion-press-fade) * 1s) var(--ease-glide);
+}
+
+.phone-bar::after {
+  background: var(--background);
+  border-bottom: thin solid var(--border);
+}
+
+.phone-bar[data-scrolled="true"]::before {
+  opacity: 1;
+  -webkit-backdrop-filter: blur(var(--blur-bar));
+  backdrop-filter: blur(var(--blur-bar));
+}
+
+.phone-bar[data-scrolled="true"]::after {
+  opacity: var(--opacity-bar);
+}
+
+.phone-bar-title {
+  transition: font-size calc(var(--motion-press-fade) * 1s) var(--ease-glide);
+}
+
+.phone-bar[data-scrolled="true"] .phone-bar-title {
+  font-size: var(--text-title);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-bar::before,
+  .phone-bar::after,
+  .phone-bar-title {
+    transition: none;
+  }
+}
+
 /* What stands at the foot of the screen keeps a little room under it, and the home bar's inset with it: a phone with none has no button on its edge. `--phone-foot` is a place's own room. */
 .phone-safe-bottom {
   padding-bottom: calc(var(--phone-foot, var(--spacing-sm)) + env(safe-area-inset-bottom));
@@ -84,7 +129,7 @@ html[data-phone-demo] .phone-safe-top {
  * rows, is never selected, and a long press on it shows no callout. Text a person may want to copy, a conversation, a terminal line or
  * what is written in a field, stays selectable.
  */
-html[data-app-host] :is(button, a, nav, label, summary, header, [role="button"], [role="tab"], [role="radio"], [data-phone-list], [data-slot="sheet-title"], [data-slot="row-overlay-button"] ~ *) {
+html[data-app-host] :is(button, a, nav, label, summary, header, [role="button"], [role="tab"], [role="radio"], [data-phone-list], [data-phone-section-head], [data-slot="sheet-title"], [data-slot="row-overlay-button"] ~ *) {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;

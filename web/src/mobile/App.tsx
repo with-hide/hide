@@ -44,15 +44,14 @@ import { TalkBots } from "../components/desk/bot-talk";
 export function App() {
   const demo = usePhone((s) => s.demo);
   useAppNotices(!demo);
-  // The bar sits over the screen the sample host draws, which scrolls beneath it as it does alone.
+  // Every screen stands in one box of its own rather than on the page, so a list bounces at its ends in the iOS app, whose page
+  // does not, and a demo's bar stays over it. A browser's toolbar no longer folds away for a list, as it never did for a conversation.
   return (
     <Shared>
-      {demo ? (
-        <div className="flex h-full flex-col">
-          <DemoBar />
-          <div className="min-h-0 flex-1 overflow-y-auto" data-phone-scroller=""><Screens /></div>
-        </div>
-      ) : <Screens />}
+      <div className="flex h-full flex-col">
+        {demo ? <DemoBar /> : null}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain" data-phone-scroller=""><Screens /></div>
+      </div>
     </Shared>
   );
 }

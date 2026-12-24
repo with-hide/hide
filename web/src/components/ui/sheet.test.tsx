@@ -26,7 +26,7 @@ function Picked({ onClose }: { onClose: () => void }) {
 }
 
 const sheet = () => document.querySelector<HTMLElement>("[data-slot=sheet-content]");
-const at = () => sheet()!.style.getPropertyValue("--sheet-pull");
+const at = () => Number.parseFloat(sheet()!.style.getPropertyValue("--sheet-pull"));
 
 /** One finger's way down the sheet: each step is where it is and when; `end` is how it leaves. */
 function finger(on: Element, steps: readonly { x?: number; y: number; at: number }[], end: "pointerup" | "pointercancel" = "pointerup") {
@@ -72,15 +72,15 @@ describe("a sheet from the phone's bottom", () => {
     const on = document.querySelector("[data-list]")!;
     await finger(on, [{ y: 60, at: 300 }, { y: 130, at: 900 }, { y: 130, at: 1200 }]);
     expect(closed).toHaveBeenCalledOnce();
-    expect(at()).toBe("130px");
+    expect(at()).toBe(130);
   });
 
   it("settles back when it is let go early, and when the browser takes the finger", async () => {
     const on = document.querySelector("[data-list]")!;
     await finger(on, [{ y: 40, at: 300 }, { y: 90, at: 900 }, { y: 90, at: 1200 }]);
-    expect([closed.mock.calls.length, at(), sheet()!.dataset.pulled]).toEqual([0, "0px", "rest"]);
+    expect([closed.mock.calls.length, at(), sheet()!.dataset.pulled]).toEqual([0, 0, "rest"]);
     await finger(on, [{ y: 300, at: 900 }], "pointercancel");
-    expect([closed.mock.calls.length, at()]).toEqual([0, "0px"]);
+    expect([closed.mock.calls.length, at()]).toEqual([0, 0]);
   });
 
   it("closes on a fling however short, and not on a tap whose finger slips", async () => {

@@ -77,7 +77,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
     whole: groups !== null && (!gatheredView || computers!.every((host) => host.room === activeRoom || presence[host.room]?.gathered || hostLine(presence[host.room]) !== "connecting")),
   });
   return (
-    <main ref={screen} className="flex min-h-full flex-col">
+    <main ref={screen} className="flex min-h-full flex-col" data-phone-list="agents">
       {/* The computer's name is the screen's title (Doop 01); on the hosted phone it opens the device sheet. */}
       <ScreenHead
         retrying={retrying}
