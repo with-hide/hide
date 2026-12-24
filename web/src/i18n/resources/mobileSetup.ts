@@ -4,7 +4,7 @@ export const mobileSetupEnglish = {
   "mobileSetup.relay.connecting": "Connecting…",
   "mobileSetup.relay.connected": "Connected · Hide relay (Tokyo)",
   "mobileSetup.relay.retrying": "Relay unreachable · Retrying",
-  "mobileSetup.relay.certificateUntrusted": "This computer doesn’t trust the relay’s certificate · Behind a company security program, ask your IT team",
+  "mobileSetup.relay.certificateUntrusted": "This computer doesn’t trust the relay’s certificate · On a company network, ask your IT team",
   "mobileSetup.relay.retry": "Retry now",
   "mobileSetup.relay.outdated": "This Hide is too old",
   "mobileSetup.relay.update": "Update",
