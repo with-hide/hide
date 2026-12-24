@@ -415,7 +415,7 @@ pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
             start if start.closes_pane_when_sleeping() => JourneyWake::SleepingSession,
             _ => JourneyWake::Pane,
         });
-        let title = cells.title.then(|| match row.definition.title_command {
+        let title = cells.title.then_some(match row.definition.title_command {
             Some(command) => JourneyTitle::Named(command),
             None => JourneyTitle::Automatic,
         });
