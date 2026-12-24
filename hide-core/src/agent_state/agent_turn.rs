@@ -714,12 +714,25 @@ fn hook_reports_waits(agent: &SessionAgentPayload) -> bool {
 fn session_wait(agent: &SessionAgentPayload) -> bool {
     !reports_nothing(agent)
         && record(agent).is_some_and(|record| record.awaiting_operator)
+        && !question_settled(agent)
         && (agent_activity(agent) != AgentActivity::Working
             || agent
                 .agent
                 .as_deref()
                 .and_then(hide_session::Agent::from_kind)
                 .is_some_and(hide_session::Agent::waits_while_working))
+}
+
+/// Whether what the session read holds open is a question the agent's screen
+/// settled ([`Hook::question_settled`]): the file goes on holding it, and it
+/// asks no one any more.
+fn question_settled(agent: &SessionAgentPayload) -> bool {
+    agent.hook.question_settled
+        && agent
+            .facts
+            .as_ref()
+            .and_then(|facts| facts.user_turn.as_ref())
+            .is_some_and(|turn| turn.kind == hide_session::turns::UserTurnKind::Question)
 }
 
 /// The agent's own native question, read from its session for the engine's
@@ -745,9 +758,7 @@ pub(crate) fn native_user_turn(
         .facts
         .as_ref()
         .and_then(|facts| facts.user_turn.clone())
-        .filter(|turn| {
-            turn.kind != hide_session::turns::UserTurnKind::Question || !agent.hook.question_settled
-        })
+        .filter(|_| !question_settled(agent))
         .or_else(|| {
             agent
                 .hook
