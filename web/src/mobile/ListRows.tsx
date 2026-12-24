@@ -32,7 +32,7 @@ import { OwnRows } from "./OwnRows";
 import { hostLink } from "./hosts";
 import { humanTurnText } from "../humanTurn";
 import { AgentLead, AgentTitle, DeviceTag, MissionRowChip, PhoneChip, PhoneHumanTurn, PlaceParts, useOpensBot } from "./parts";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../components/ui/sheet";
 import { TreeChipFace } from "../components/tree-chip";
 import { agentSince, agentWorking, GROUP_TITLE, keyTag, rowOpens, type AgentGroup, type GroupId, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
 import { foldKey, openFold, openThread, outOfReach, setChildrenOpen, usePhone } from "./store";
@@ -156,8 +156,8 @@ export function DetailChildrenChip({ agent }: { agent: PhoneAgent }) {
     <>
       <TreeChip agent={agent} open={open} onPress={opensChildren(agent) ? () => setOpen(true) : null} />
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="bottom" className="phone-safe-bottom max-h-full gap-md overflow-y-auto rounded-t-xl px-lg pt-lg pb-lg" data-phone-children-sheet={keyTag(agent)}>
-          <SheetTitle className="text-headline">{title}</SheetTitle>
+        <SheetContent side="bottom" data-phone-children-sheet={keyTag(agent)}>
+          <SheetHeader><SheetTitle>{title}</SheetTitle></SheetHeader>
           <SheetDescription className="sr-only">{agent.title}</SheetDescription>
           <ChildrenList agent={agent} rail={false} />
         </SheetContent>
@@ -279,7 +279,6 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
         aria-label={label}
         hover={false}
         data-phone-agent={`${agent.device_id}|${agent.pane_id}`}
-        className="active:bg-accent"
         // A `look` row opens on 볼 것; a question, an approval or any other row on the conversation as before (B11); a row the
         // computer laid a thread for (`rowOpens`, a Conductor a bot's thread handed off), that thread (operator 2026-12-10).
         onClick={() => (conductor && opens ? openThread(conductor.id, opens.thread) : openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation"))}
@@ -440,7 +439,7 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
     <RowButton
       aria-label={label}
       data-phone-agent={`${agent.device_id}|${agent.pane_id}`}
-      className={cn("rounded-none px-none py-none hover:bg-transparent active:bg-accent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}
+      className={cn("rounded-none px-none py-none hover:bg-transparent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}
       onClick={open}
     >
       <GatheredAgentFace agent={agent} links={links} elapsed={elapsed} turn={turn} computer={computer} here={item.here} />
@@ -483,7 +482,7 @@ function GatheredSleepingRow({ session, item, computer }: { session: PhoneSleepi
   return (
     <RowButton
       aria-label={[session.title, item.host.name, agentProductName(session.agent_kind), caption].join(", ")}
-      className="rounded-none px-none py-none hover:bg-transparent active:bg-accent"
+      className="rounded-none px-none py-none hover:bg-transparent"
       onClick={() => openAddress(hostLink(item.host, undefined, true))}
     >
       <SessionRowBody

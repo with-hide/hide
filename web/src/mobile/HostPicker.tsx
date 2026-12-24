@@ -1,8 +1,8 @@
 import { useId, useRef, useState } from "react";
-import { ChevronDownIcon, LaptopIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, LaptopIcon } from "lucide-react";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "../components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "../components/ui/sheet";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { outOfReach, quietRetry, usePhone } from "./store";
@@ -38,12 +38,9 @@ export function HostPicker({ name, activeRoom, defaultOpen = false }: { name: st
       {through > 0 ? <Badge aria-hidden="true" className="font-mono text-caption" data-phone-head-through={through}>+{through}</Badge> : null}
       <ChevronDownIcon aria-hidden="true" className="-ml-xs size-(--size-icon) shrink-0 text-muted-foreground" />
     </Button></SheetTrigger>
-    <SheetContent side="bottom" returnFocusTo={() => trigger.current} aria-describedby={undefined} className="phone-safe-bottom max-h-dvh overflow-y-auto rounded-t-xl px-lg">
-      <SheetHeader className="flex-row items-center justify-between px-sm py-sm">
-        <SheetTitle className="text-subhead font-semibold text-foreground">{t("mobile.relay.devices")}</SheetTitle>
-        <SheetClose asChild><Button variant="ghost" size="icon" className="size-(--size-touch-target)" aria-label={t("common.close")}><XIcon aria-hidden="true" /></Button></SheetClose>
-      </SheetHeader>
-      <div className="pb-lg">{open && active.demo ? <DemoHostPanel /> : open ? <HostList t={t} choose={(host) => { setOpen(false); openAddress(hostLink(host)); }} machines={active.devices} activeRoom={activeRoom ?? active.room} active={{ online: !outOfReach(active), lastSeen: null, needs: local?.needs_you, working: local?.working }} /> : null}</div>
+    <SheetContent side="bottom" returnFocusTo={() => trigger.current} aria-describedby={undefined}>
+      <SheetHeader><SheetTitle>{t("mobile.relay.devices")}</SheetTitle></SheetHeader>
+      {open && active.demo ? <DemoHostPanel /> : open ? <HostList t={t} choose={(host) => { setOpen(false); openAddress(hostLink(host)); }} machines={active.devices} activeRoom={activeRoom ?? active.room} active={{ online: !outOfReach(active), lastSeen: null, needs: local?.needs_you, working: local?.working }} /> : null}
     </SheetContent>
   </Sheet>;
 }

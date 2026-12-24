@@ -94,6 +94,13 @@ function cssValue(name, value) {
   return value;
 }
 
+/** A motion curve's four control numbers, in Tailwind's `ease-*` namespace. */
+function easing(name, value) {
+  if (!name.startsWith('--ease-')) throw new Error(`${name} is a curve; its name begins with --ease-`);
+  if (!Array.isArray(value) || value.length !== 4 || !value.every(Number.isFinite)) throw new Error(`${name} needs the four numbers of a cubic-bezier`);
+  return `cubic-bezier(${value.join(', ')})`;
+}
+
 export function generate(root = process.cwd()) {
   const tokens = readTokens(root);
   const smallControl = tokens['--size-control-sm'];
@@ -152,6 +159,8 @@ export function generate(root = process.cwd()) {
       light.push(`  ${name}: var(${token.value});`);
       dark.push(`  ${name}: var(${token.value});`);
       mapped.push(`  --color-${name.slice(2)}: var(${name});`);
+    } else if (token.type === 'easing') {
+      theme.push(`  ${name}: ${easing(name, token.value)};`);
     } else if (INTERFACE_TEXT.includes(name)) {
       theme.push(`  ${name}: calc(${plain(token)} * var(--interface-scale, 1));`);
     } else if (INTERFACE_LINES.includes(name)) {

@@ -117,7 +117,7 @@ export function BotAskRow({ ask, bot, missions, rest = false, computer, room, on
   const since = useElapsed(ask.since_unix_ms);
   return (
     <li className="relative" data-phone-bot-ask={ask.id} data-phone-bot-ask-rest={rest ? "true" : undefined}>
-      <RowOverlayButton aria-label={`${ask.title} · ${askBotLine(ask, bot, t)}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
+      <RowOverlayButton aria-label={`${ask.title} · ${askBotLine(ask, bot, t)}${computer ? `, ${computer}` : ""}`} hover={false} onClick={onOpen} />
       {/* The desktop's line of a bot (`SidebarDeskAskRow`), on its row part: the turn mark and the bot's face, the thread's
           title and time, what it asks, and in the gathered view the computer's letters; no line names the bot, whose face says it. */}
       <div className="pointer-events-none relative flex">
@@ -178,7 +178,7 @@ export function BotReadRow({ row, bot, work = false, computer, room, onMission, 
   const title = threadRowName(row);
   return (
     <li className="relative" {...{ [work ? "data-phone-bot-work" : "data-phone-bot-read"]: row.number }}>
-      <RowOverlayButton aria-label={[title, bot.name, work ? threadWorkWords(row, t) : reply, computer].filter(Boolean).join(", ")} hover={false} className="active:bg-accent" onClick={onOpen} />
+      <RowOverlayButton aria-label={[title, bot.name, work ? threadWorkWords(row, t) : reply, computer].filter(Boolean).join(", ")} hover={false} onClick={onOpen} />
       <div className="pointer-events-none relative flex">
         <SessionRowBody
           size="phone"

@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-18
-- Code: `hide-voice/`, `vendor/whisper-rs-sys/`, `hided/src/voice.rs`, `hided/src/voice/`, `hided/tests/it/voice.rs`, `hide-kit/src/https.rs`, `.github/workflows/voice-engine.yml`
+- Code: `hide-voice/`, `vendor/whisper-rs-sys/`, `hided/src/voice.rs`, `hided/src/voice/`, `hided/tests/it/voice.rs`, `hide-tls/src/https.rs`, `.github/workflows/voice-engine.yml`
 
 ## Context
 
@@ -31,7 +31,7 @@ The first use in each daemon reads the whole file again and checks its SHA-256, 
 A window may stop a download under way (`voice_model_download_cancel`): what arrived is kept for the next download to resume from, and the model reads `missing` once the download saw the stop, checked between its reads and while it waits for another daemon; a download asked for again before then goes on.
 One download runs at a time: within the daemon by the model's state, and across this account's daemons by `download.lock`, after which a daemon that waited finds the model in place.
 A daemon waits at most an hour for another daemon's download of the model before it reports the network.
-The HTTPS client is the one the device kit cache downloads with (`hide_kit::https::agent`): a wait for bytes longer than 30 seconds fails the download, however long a download that keeps arriving takes.
+The HTTPS client is the one the device kit cache downloads with (`hide_tls::https::download_agent`): a wait for bytes longer than 30 seconds fails the download, however long a download that keeps arriving takes.
 `HIDE_TEST_VOICE_MODEL` (`hided::env`, test-only) names an existing model file by its absolute path, which dictation then runs as it is: ready at once, never downloaded and never checked, so a runtime test or an isolated candidate dictates with a small model; it turns the SHA-256 pin off, so it is read only under a fixture HOME, as the build overrides are, a relative path or a missing file stops the daemon at start, and a daemon that uses one logs `voice.test_model` with its path.
 
 ### Phrases and the end of an utterance
