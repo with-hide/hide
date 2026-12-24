@@ -275,9 +275,12 @@ impl Runtime {
                     }
                     code.to_owned()
                 })?;
-                // A check too: what it answers may be a message taken before.
-                let saving = self.desk.threads.unsaved().into_iter().collect();
-                Ok((encode(serde_json::to_value(sent))?, !check, saving))
+                let saving = (!check).then(|| self.desk.threads.unsaved()).flatten();
+                Ok((
+                    encode(serde_json::to_value(sent))?,
+                    !check,
+                    saving.into_iter().collect(),
+                ))
             }
             DeskThreadCall::Read(read) => {
                 let page = self.desk_thread_page_prepared(&read, DESK_THREAD_PAGE_BYTES, window)?;
@@ -504,9 +507,8 @@ impl Runtime {
         if let Some(mut sent) = self.desk_sent_before(&send) {
             // Only a connection reads on from its message (`hide bot read
             // --after`) and a source send from its window; a window's
-            // post answers its thread alone. A check names it to hided,
-            // which then commits no files for it again.
-            if surface.is_some() && source.is_none() && !send.check {
+            // post answers its thread alone.
+            if surface.is_some() && source.is_none() {
                 sent.item = None;
             }
             return Ok(sent);
@@ -1812,13 +1814,16 @@ pub(super) mod tests {
             return crate::DeskThreadAnswer::finding(runtime.desk_threads_read(read)?).settle();
         }
         let loaded = runtime.load_for_call(runtime.desk_thread_call_target(&call));
+        let message = matches!(&call, crate::model::DeskThreadCall::Send(_));
         let answered =
             runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
         runtime.desk_thread_end_call(loaded);
         // As hided does, off the lock: the answer once its files are on disk.
         let ending = runtime.desk_take_sessions_end();
         answered.and_then(|(value, _, saving)| {
-            crate::DeskThreadAnswer::new(value, saving, ending).settle()
+            crate::DeskThreadAnswer::new(value, saving, ending)
+                .of_message(message)
+                .settle()
         })
     }
 

@@ -49,7 +49,7 @@ export type DeskBox = {
 const NO_DRAFT: DeskDraft = { text: "", mentions: [] };
 export const EMPTY_BOX: DeskBox = { draft: NO_DRAFT, quote: null, kept: [], caret: null, pending: null, refusal: null, next: null };
 
-/** What a new thread's line stands for: the words of its box, or those a press on its way took out of it. */
+/** The words not taken yet: the box's, or while it is empty those a press on its way took out of it. A new thread's line stands for them. */
 export const unsentDraft = (box: DeskBox): DeskDraft => (box.pending?.took && box.draft.text === "" ? box.pending.sent.draft : box.draft);
 
 /** The message a thread starts from: its item in a bot's conversation. */

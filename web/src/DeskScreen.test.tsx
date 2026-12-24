@@ -1790,6 +1790,21 @@ describe("Hide Bot's room", () => {
     expect(held(ROOM)?.draft.text).toBe("more\nlast");
   });
 
+  it("leaves the caret where it was in the words typed since when a refused post's words come back before them", async () => {
+    setBox(ROOM, { text: "first", mentions: [] });
+    await render(desk());
+    const box = () => document.body.querySelector<HTMLElement>("[data-desk-composer-input]")!;
+    const answer = holdSend();
+    await act(async () => box().focus());
+    await press("[data-desk-composer-send]");
+    await act(async () => box().focus());
+    await act(async () => setBox(ROOM, { text: "ab", mentions: [] }));
+    await act(async () => getSelection()!.collapse(box().firstChild, 1));
+    await answer({ ok: false, code: "desk_posts_full" });
+    expect(box().textContent).toBe("first\nab");
+    expect(getSelection()!.focusOffset).toBe("first\na".length);
+  });
+
   // threads' wire (letter-54584): a send refused after hided took its files
   // hands them back; the box holds them as kept ones and sends their paths
   // with the next send, whichever box it is.

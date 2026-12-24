@@ -56,17 +56,6 @@ it("sends a press whose answer was lost under the same keys, so the computer mak
   expect(calls[1]).toEqual(calls[0]);
 });
 
-it("sends a message the computer took and could not write again as the same one", () => {
-  setBotDraft(boxKey(TALK), { text: "Draft the notes" });
-  press(TALK);
-  answer({ ok: false, code: "desk_thread_unsaved" });
-  expect(usePhone.getState().botRefusal).toEqual({ box: boxKey(TALK), code: "desk_thread_unsaved" });
-  press(TALK);
-  expect(calls[1]).toEqual(calls[0]);
-  answer({ ok: true, value: { thread: 90 } });
-  expect(draftOf(boxKey(TALK))).toBeUndefined();
-});
-
 it("asks whether a new thread was made before it sends the edited words, which go on as a reply to the one that was", () => {
   setBotDraft(start, { text: "Draft the notes" });
   press(START);

@@ -619,9 +619,8 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       return pending.settle(frame.ok ? { ok: true } : { ok: false, code: frame.code ?? "failed" });
     case "send": {
       if (state.botSending?.requestId !== frame.request_id || pending.unanswered !== unansweredKey(pending.box)) return;
-      // Taken, or refused for a reason a new press would meet again: the next press is a new send. One the core took and could not
-      // write stands there, so a press again is that one.
-      if (frame.ok || !["in_flight", "uncertain", "desk_thread_unsaved"].includes(frame.code ?? "")) unanswered.delete(pending.unanswered);
+      // Taken, or refused for a reason a new press would meet again: the next press is a new send.
+      if (frame.ok || (frame.code !== "in_flight" && frame.code !== "uncertain")) unanswered.delete(pending.unanswered);
       if (!frame.ok) {
         patch({ botSending: null, botRefusal: { box: pending.box, code: frame.code ?? "failed" } });
         // The computer no longer holds a file the send named: every file goes up again, and the send waits for them.

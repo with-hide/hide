@@ -119,8 +119,7 @@ export function useTalkSend({ target, tray, agent, last = null, onSent }: { targ
       if (held.length) dropTrayFiles(key, taken.files);
       set(key, {
         ...(now.pending.took ? { draft: handedBack(now.draft, sent.draft), caret: null } : {}),
-        // One the core took and could not write stands there, so the same press again is that one.
-        pending: uncertain || answer.code === "desk_thread_unsaved" ? { sent, waiting: false } : null,
+        pending: uncertain ? { sent, waiting: false } : null,
         refusal: uncertain ? "uncertain" : answer.code,
         kept: held.length ? [...now.kept, ...held] : now.kept,
       });

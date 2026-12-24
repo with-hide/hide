@@ -764,10 +764,10 @@ fn a_message_killed_before_its_index_is_asked_about() {
     }
 }
 
-/// Hide does not say it took a message it could not write. The same message
-/// sent again under its key is that one, saved then, and goes once.
+/// A message whose write fails is with its bot all the same, so Hide says it
+/// was taken rather than have the person send it again, and it goes once.
 #[test]
-fn a_message_that_does_not_reach_the_disk_is_refused_and_is_the_same_one_sent_again() {
+fn a_message_that_does_not_reach_the_disk_is_taken_and_goes_once() {
     let root = tempfile::tempdir().unwrap();
     let mut hide = Hide::start(root.path());
     hide.runtime.desk.threads.test_saved();
@@ -779,21 +779,13 @@ fn a_message_that_does_not_reach_the_disk_is_refused_and_is_the_same_one_sent_ag
     // A folder that holds something stands where the index goes.
     std::fs::create_dir_all(index.join("kept")).unwrap();
     let send = json!({"bot": "hide", "start": "new", "text": "빌드 돌려 줘", "intent": "one"});
-    let unsaved = Err("desk_thread_unsaved".to_owned());
-    assert_eq!(hide.says(send.clone()), unsaved);
-    assert_eq!(hide.says(send.clone()), unsaved, "asked again");
+    assert_eq!(hide.says(send.clone()).unwrap()["thread"], 1);
+    assert_eq!(hide.says(send).unwrap()["thread"], 1, "the same press");
+    assert_eq!(hide.sent().len(), 1);
 
     std::fs::remove_dir_all(&index).unwrap();
-    let taken = hide.says(send).unwrap();
-    assert_eq!(taken["thread"], 1);
-    assert!(hide.runtime.desk.threads.line(2).is_none(), "one thread");
-    // hided's check of a reply sent again names it, so its files are not
-    // asked for again.
-    let mut reply = json!({"thread": 1, "text": "둘", "intent": "two"});
-    hide.says(reply.clone()).unwrap();
-    reply["check"] = json!(true);
-    assert!(hide.says(reply).unwrap()["item"].is_u64());
-    assert_eq!(hide.sent().len(), 1);
+    hide.says(json!({"thread": 1, "text": "둘", "intent": "two"}))
+        .unwrap();
     drop(hide);
     let hide = Hide::start(root.path());
     assert!(hide.runtime.desk.threads.line(1).is_some(), "it was saved");

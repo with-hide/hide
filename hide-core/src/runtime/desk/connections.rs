@@ -421,7 +421,9 @@ mod tests {
             from: from.map(str::to_owned),
         };
         let (value, _, saving) = runtime.desk_thread_talk(caller, send)?;
-        crate::DeskThreadAnswer::new(value, saving, None).settle()
+        crate::DeskThreadAnswer::new(value, saving, None)
+            .of_message(true)
+            .settle()
     }
 
     fn command(runtime: &mut Runtime, caller: &str, command: Value) -> Result<Value, String> {

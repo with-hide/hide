@@ -235,6 +235,9 @@ pub struct DeskThreadAnswer {
     /// find names, which the caller reads: the answer in place of `value`.
     finding: Option<FindThreads<serde_json::Value>>,
     saving: Vec<crate::latest_file::Written>,
+    /// A message's: its bot has it whatever its write comes to, so a failed
+    /// one is told to the log and the message is taken all the same.
+    message: bool,
     /// The sessions a delete's `세션도 끝내기` ends, run once its writes are
     /// on disk (with-hide/hide#3784).
     ending: Option<crate::runtime::SessionsEnd>,
@@ -250,8 +253,14 @@ impl DeskThreadAnswer {
             value,
             finding: None,
             saving,
+            message: false,
             ending,
         }
+    }
+
+    /// The answer of a message when `message` says so ([`Self::message`]).
+    pub(crate) fn of_message(self, message: bool) -> Self {
+        Self { message, ..self }
     }
 
     /// A command the owner thread could answer without waiting for files.
@@ -272,7 +281,7 @@ impl DeskThreadAnswer {
     /// Blocks until every write is on disk and every session the call ends
     /// answered, never on the owner thread, and answers the call's value;
     /// `desk_thread_unsaved` when a write failed or took past the disk wait,
-    /// which the same call asked again writes anew, and
+    /// a message's aside, which the same call asked again writes anew, and
     /// `desk_thread_sessions_not_ended` when a session did not end, which the
     /// same call asked again ends anew.
     pub fn settle(self) -> Result<serde_json::Value, String> {
@@ -283,7 +292,11 @@ impl DeskThreadAnswer {
             if let Err(reason) = written.wait(crate::latest_file::DISK_WAIT) {
                 crate::diagnostic!(serde_json::json!({
                     "component": "desk", "kind": "desk.thread_call_unsaved", "reason": reason,
+                    "message": self.message,
                 }));
+                if self.message {
+                    continue;
+                }
                 return Err("desk_thread_unsaved".into());
             }
         }
@@ -1259,6 +1272,7 @@ impl Core {
             return Ok(DeskThreadAnswer::finding(Box::new(read)));
         }
         let thread = lock_recover(&self.runtime).desk_thread_call_target(&call);
+        let message = matches!(&call, crate::model::DeskThreadCall::Send(_));
         let read = self.desk_thread_begin_call(thread);
         let (value, changed, saving) = {
             let mut runtime = lock_recover(&self.runtime);
@@ -1292,7 +1306,7 @@ impl Core {
             notify_change(self);
         }
         let (saving, ending) = saving;
-        Ok(DeskThreadAnswer::new(value, saving, ending))
+        Ok(DeskThreadAnswer::new(value, saving, ending).of_message(message))
     }
 
     /// `hide thread list|read` (D-05) and an outside connection's `hide bot
@@ -1350,7 +1364,7 @@ impl Core {
         if changed {
             notify_change(self);
         }
-        Ok(DeskThreadAnswer::new(value, saving, None))
+        Ok(DeskThreadAnswer::new(value, saving, None).of_message(true))
     }
 
     /// The thread a Desk seat caller runs in, the window its conversation

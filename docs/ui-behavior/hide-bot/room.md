@@ -92,7 +92,7 @@ If the draft changed, the window asks about the key with an empty message.
 An accepted key returns its thread without another send.
 Only a refusal for an empty message (`message_size`) lets the new press go under a fresh key.
 Any other failure keeps the first key and says the outcome is unknown.
-Emptying the start and leaving, or pressing `지우기`, lets the key go even if the answer is still due.
+Pressing `지우기`, or emptying the start after a lost answer and leaving, lets the key go; leaving while the press is on its way keeps it.
 A thread the computer took still appears in the conversation.
 The thread stands where the draft was written and any later edits follow it into the reply box (`sentStart` in `web/src/deskRoom.ts`).
 A thread waiting for a seat that is taken back with `취소` comes back as the message's unsent thread with its words and files, and one the bot opened goes.
@@ -109,10 +109,10 @@ A thread at work keeps its ■ in its dimmed box, which stops the turn and leave
 Each bot keeps which of its boxes was open, so coming back to the room, or to the bot, puts the cursor where it was (`boxes`); a thread pressed anywhere gives its box the keyboard, and `✕` gives it to the conversation's.
 A thread opened by a press, from any list, link, notice or Ctrl+Tab, already open or not, draws the pane's arrival ring once around itself, in a narrow room too, so it is not taken for the bot's conversation (`useArrivalRing`, [areas.md](../areas.md); operator decision 2026-12-22); the conversation, a press or typing inside the thread, a new reply, a thread that comes back with its room or its tab, and a thread brought under something else the press opens draw none.
 Every box keeps its words, quote, caret and kept files apart from every other while the window lives: the conversation's per bot, each thread's, each new thread's per message (`deskBoxes` in `web/src/ui.ts`, `web/src/deskBoxes.ts`), and its files in the tray of the same key (`deskComposer.ts`), whose files together are capped at eight messages' worth, the one left longest ago let go first, never one shown or one whose dashed line stands.
-A send takes the words out of its box as it is pressed, since the core answers only once the message is on disk ([ADR 0074](../../adr/0074-cut-turns.md)), so what is typed meanwhile is the next message; a refusal puts them back before what was typed since, and the files and the quote stay until the core took them.
+A send takes the words out of its box as it is pressed (`DeskBox.pending`, `took`), since the core answers only once the message is on disk ([ADR 0074](../../adr/0074-cut-turns.md)), so what is typed meanwhile is the next message; a refusal puts them back before what was typed since, and the files and the quote stay until the core took them.
 A press captures one message under one key in its box (`useTalkSend`), including its words with their chips, quote, chosen agent and files.
 A lost answer keeps the key across a trip to another room, and a changed conversation post, shortcut or reply gets a fresh key.
-After acceptance the window reads the box again, removing only the same draft revision, the same quote, the stored paths sent and the picked file ids sent (`sentParts.ts`).
+The words leave the box with the press; after acceptance the window reads the box again, removing only the same quote, the stored paths sent and the picked file ids sent (`sentParts.ts`).
 An upload lost before delivery can be staged again once from that press.
 A refusal stays with the sending box across a change of rooms, leaves the draft and changes only uploads still there that the computer has kept into stored files; it goes once the operator clears the words it kept, and a press while the window is not connected says so, never that a file was refused (`desk.send.not_connected`).
 Clearing the draft or reloading the window ends its ownership of the answer.

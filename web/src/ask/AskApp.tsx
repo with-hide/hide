@@ -187,6 +187,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // send); a new press, another target or Esc drops it.
   const [pending, setPending] = useState<Pressed | null>(null);
   const [sending, setSending] = useState(false);
+  // The words of a send on its way, which left the box with it.
+  const [going, setGoing] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   // What each message sent with a pick and no picture was about, by its item, which its bubble then says alone.
   const [named, setNamed] = useState<ReadonlyMap<number, string>>(NO_NAMES);
@@ -258,6 +260,11 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (pending && pending.pick !== pickKey) setPending(null);
   }, [pending, pickKey]);
 
+  /** Gives a refused send its words back in the box of its own conversation, before what was typed there since, as ■ does. */
+  const giveBack = (text: string) => {
+    const ui = useUiStore.getState();
+    ui.setDeskBox(boxKey, { draft: givenBack(ui.deskBoxes[boxKey]?.draft ?? EMPTY_BOX.draft, { text, mentions: [] }, "before") });
+  };
   /** Sends what was pressed; whether the core took it. */
   const go = async (pressed: Pressed, retried = false, from = { ...now.current }): Promise<boolean> => {
     setPending(null);
@@ -271,6 +278,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const staged = all.length > 0 ? stageDeskFiles(all) : { request_id: "", stages: [] };
     if (staged === null || "refused" in staged) {
       setSending(false);
+      setGoing("");
+      if (pressed.took) giveBack(pressed.text);
       setNotice(t("ask.refused", { reason: staged === null ? t("ask.connecting") : staged.refused }));
       return false;
     }
@@ -282,17 +291,21 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     // another pick), so nothing sends them a second time and what is typed until the answer comes is the next message's. A
     // spoken turn never was the box's words, and one that waited on its pick's read leaves words changed since.
     const took = pressed.took ?? (!pressed.spoken && (edits.current === pressed.edits || draft.trim() === pressed.text));
-    if (took && !retried) setDraft("");
+    if (took && !retried) {
+      setDraft("");
+      setGoing(pressed.text);
+    }
     const spoken = pressed.spoken === true && useShellStore.getState().desk?.spoken_posts === true;
     const answer = await callDeskThreads(askCall({ bot: DEFAULT_BOT, thread: pressed.thread, text: pressed.text, bundle, stages: staged.stages, kept: pressed.kept.map((file) => file.path), intent, open: pressed.open, pick: pressed.agent, spoken }));
     // Hided let its staging go (a restart): the same picture is staged again and goes with the same key, once.
     if (!answer.ok && answer.code === STAGE_LOST && all.length > 0 && !retried) return go({ ...pressed, took }, true, from);
     setSending(false);
+    setGoing("");
     const same = now.current.press === from.press && now.current.pick === from.pick;
     const shownStill = same && now.current.hid === from.hid;
     const untouched = edits.current === pressed.edits;
     if (!answer.ok) {
-      if (took) setDraft((words) => givenBack({ text: words, mentions: [] }, { text: pressed.text, mentions: [] }, "before").text);
+      if (took) giveBack(pressed.text);
       if (same || (untouched && now.current.press === from.press)) setNotice(deskSendRefusal(answer.code, pressed.agent?.agent ?? row?.agent ?? null, t));
       return false;
     }
@@ -462,7 +475,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const actions = useMemo(() => createActions((event) => dispatch.current?.(event)), [dispatch]);
   // Told only while the window is out and its bar shows what the conversation runs on now, which is what opens ahead:
   // another agent or profile opens at its message's own turn.
-  const typed = useDeskTyping({ thread: row?.number ?? 0 }, draft, actions.deskTyping, visible && row !== null && live && hotkeyPick.runs);
+  const typed = useDeskTyping({ thread: row?.number ?? 0 }, draft || going, actions.deskTyping, visible && row !== null && live && hotkeyPick.runs);
   // A link the conversation names goes to the default browser and a file to its default app, as ⌘-click sends them
   // from Hide's window: the small window has no Views to open them in, and Hide's window coming forward would cover what
   // the operator asked over (operator 2026-12-18).
