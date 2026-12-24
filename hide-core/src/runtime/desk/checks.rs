@@ -1,5 +1,5 @@
 //! What waits on the operator over a bot's main box (`확인할 것`,
-//! docs/ui-behavior/hide-bot/room.md): its main conversation's questions, its
+//! docs/ui-behavior/hide-bot/waiting.md): its main conversation's questions, its
 //! threads', a thread that stopped and an automation that stopped, in one
 //! list the desktop and the phone draw alike.
 //!

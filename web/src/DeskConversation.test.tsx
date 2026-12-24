@@ -1128,12 +1128,40 @@ describe("a bot's lasting conversation", () => {
     expect(input(CENTRE).textContent).toBe("쓰던 말");
     await press("[data-desk-check-dismiss]");
     expect(find("[data-answer-band]"), "a question put away is answered no more").toBeNull();
-    expect(events.filter((event) => event.kind === "desk_ask_fold").map((event) => event.payload)).toEqual([{ id: "desk:7:24", status: "dismissed" }]);
+    expect(events.filter((event) => event.kind === "desk_ask_fold").map((event) => event.payload)).toEqual([{ ids: ["desk:7:24"], status: "dismissed" }]);
     await waits(question(8, 25, "언제 낼까요?"));
     expect(find("[data-desk-check-away]")?.textContent).toContain("이슈로 남길까요?");
     expect(opened()).toBe("desk:8:25");
     await press("[data-desk-check-undo]");
-    expect(events.filter((event) => event.kind === "desk_ask_fold").at(-1)?.payload).toEqual({ id: "desk:7:24", status: "open" });
+    expect(events.filter((event) => event.kind === "desk_ask_fold").at(-1)?.payload).toEqual({ ids: ["desk:7:24"], status: "open" });
+  });
+
+  // Operator, 2026-12-24 (mockup `bot-checks-tidy`): a line is put away without opening it, and several in one press.
+  it("puts any line away where it stands, all of them in one press, and brings back what was put away in one press", async () => {
+    await open();
+    const [first, second, third] = [question(7, 24, "이슈로 남길까요?"), question(8, 25, "언제 낼까요?"), question(9, 26, "누가 쓸까요?")];
+    const approval: DeskCheck = { id: "desk:6:20", thread: 6, title: "정리", since_unix_ms: 20, folds: false, what: { kind: "approval", card: "command" } };
+    const folds = () => events.filter((event) => event.kind === "desk_ask_fold").map((event) => event.payload);
+    const dismissers = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-check-dismiss]")];
+    await waits(approval, first!, second!, third!);
+    expect(dismissers(), "the approval, which stands until answered, has none").toHaveLength(3);
+    await act(async () => dismissers()[1]!.click());
+    expect(folds()).toEqual([{ ids: ["desk:8:25"], status: "dismissed" }]);
+    await waits(approval, first!, third!);
+    expect([opened(), ...waiting()], "what was open stays open").toEqual(["desk:6:20", "desk:7:24", "desk:9:26"]);
+    expect(find("[data-desk-check-away]")?.textContent).toContain("언제 낼까요?");
+
+    await press("[data-desk-checks-dismiss-all]");
+    expect(folds().at(-1), "one event").toEqual({ ids: ["desk:7:24", "desk:9:26"], status: "dismissed" });
+    await waits(approval);
+    expect([opened(), ...waiting()]).toEqual(["desk:6:20"]);
+    expect(find("[data-desk-checks-dismiss-all]"), "one that can go has its × alone").toBeNull();
+    expect(find("[data-desk-check-away]")?.textContent).toContain("3개 치웠어요");
+    await press("[data-desk-check-undo]");
+    expect(folds().at(-1)).toEqual({ ids: ["desk:7:24", "desk:8:25", "desk:9:26"], status: "open" });
+    await waits(approval, first!, second!, third!);
+    expect(find("[data-desk-check-away]")).toBeNull();
+    expect(find("[data-desk-checks]")?.dataset.deskChecks).toBe("4");
   });
 
   it("answers a question in the operator's own words from the main box", async () => {
@@ -1161,7 +1189,8 @@ describe("a bot's lasting conversation", () => {
     talk.push(ask(3, "어느 요일이 좋아요?"), ask(4, who));
     await open();
     await waits(question(TALK, 3, "어느 요일이 좋아요?"), question(TALK, 4, who));
-    expect(find(`[data-desk-check-row='desk:${TALK}:4']`)?.textContent).toBe("누가 쓸까요?");
+    expect(find(`[data-desk-check-row='desk:${TALK}:4']`)?.getAttribute("aria-label")).toBe("누가 쓸까요?");
+    expect(find("[data-desk-check-words]")?.textContent).toBe("누가 쓸까요?");
     expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-ask-card='over']")][1]!.textContent).toMatch(/누가 쓸까요\?$/u);
     expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-ask-card]")].map((card) => card.dataset.deskAskCard)).toEqual(["over", "over"]);
     expect(find("[data-desk-checks]")?.textContent, "the conversation's number is Hide's own").not.toContain(`#${TALK}`);

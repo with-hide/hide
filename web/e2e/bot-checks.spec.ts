@@ -140,7 +140,7 @@ test("what threads ask stands over the main box and each answer given there reac
   }
 });
 
-test("each question is put away and back by itself, words the bot cannot place answer nothing, and the part folds", async ({ page }) => {
+test("a question is put away from its own line, all of them in one press, and back, words the bot cannot place answer nothing, and the part folds", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const held = await start(page, "bot-checks-fold");
@@ -158,15 +158,22 @@ test("each question is put away and back by itself, words the bot cannot place a
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
     for (const number of [day, place]) expect(await answered(held, number)).toEqual([null]);
 
-    await page.locator(`${CHECKS} [data-desk-check-dismiss]`).click();
+    const open = page.locator(`${CHECKS} [data-desk-check]`);
+    const away = page.locator(`${CHECKS} [data-desk-check-away]`);
+    const undo = page.locator(`${CHECKS} [data-desk-check-undo]`);
+    await page.locator(`${CHECKS} [data-desk-check-dismiss]`).last().click();
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
-    await page.locator(`${CHECKS} [data-desk-check-dismiss]`).click();
-    await expect(page.locator(`${CHECKS} [data-desk-check-away]`)).toHaveCount(2);
-    await screenshot(page, "checks-away");
-    await page.locator(`${CHECKS} [data-desk-check-undo]`).nth(1).click();
-    await expect(page.locator(`${CHECKS} [data-desk-check]`)).toHaveAttribute("data-desk-check", new RegExp(`^desk:${place}:`));
-    await page.locator(`${CHECKS} [data-desk-check-undo]`).click();
+    await expect(away).toContainText("어디가 좋아요?");
+    await expect(open, "put away without opening it").toHaveAttribute("data-desk-check", new RegExp(`^desk:${day}:`));
+    await undo.click();
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
+    await page.locator(`${CHECKS} [data-desk-checks-dismiss-all]`).click();
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "0");
+    await expect(away).toHaveAttribute("data-desk-check-away", "2");
+    await screenshot(page, "checks-away");
+    await undo.click();
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
+    await expect(open).toHaveAttribute("data-desk-check", new RegExp(`^desk:${day}:`));
 
     await page.locator("[data-desk-checks-head]").click();
     await expect(page.locator("[data-desk-checks-list]")).toHaveCount(0);
@@ -267,7 +274,7 @@ test("the phone shows the same questions on two lines, answers one in the thread
     await expect(part).toHaveAttribute("data-desk-checks", "3");
     const row = (number: number) => part.locator(`:is([data-desk-check-row^="desk:${number}:"], [data-desk-check^="desk:${number}:"])`);
     // The long question takes two lines, the stopped thread's words one.
-    const lines = async (number: number) => row(number).locator("span.line-clamp-2").evaluate((span) => Math.round(span.getBoundingClientRect().height / parseFloat(getComputedStyle(span).lineHeight)));
+    const lines = async (number: number) => part.locator("li", { has: phone.locator(`[data-desk-check-row^="desk:${number}:"]`) }).locator("[data-desk-check-words]").evaluate((span) => Math.round(span.getBoundingClientRect().height / parseFloat(getComputedStyle(span).lineHeight)));
     expect([await lines(release), await lines(broken)]).toEqual([2, 1]);
     await expect(phone.locator('[data-phone-bot-input="bot:hide"]')).toBeInViewport({ ratio: 1 });
     await screenshot(phone, "checks-phone-dark");
@@ -301,10 +308,15 @@ test("the phone shows the same questions on two lines, answers one in the thread
     await screenshot(phone, "checks-phone-long-light");
     await row(issue).tap();
 
-    await part.locator("[data-desk-check-dismiss]").tap();
+    await part.locator("[data-desk-check] [data-desk-check-dismiss]").tap();
     await expect(page.locator(CHECKS), "put away on the desktop too").toHaveAttribute("data-desk-checks", "2");
     await part.locator("[data-desk-check-undo]").tap();
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
+    await part.locator("[data-desk-checks-dismiss-all]").tap();
+    await expect(page.locator(CHECKS), "all of them, in one press").toHaveCount(0);
+    await part.locator("[data-desk-check-undo]").tap();
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "3");
+    await row(issue).tap();
 
     await part.locator('[data-desk-check-act="choice-1"]').tap();
     await expect(row(issue)).toHaveCount(0);
