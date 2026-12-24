@@ -1,0 +1,508 @@
+claude-code start asks default macos: claude
+claude-code start asks default windows: & claude
+claude-code start-with-prompt asks default macos: claude -- '-x @y'
+claude-code start-with-prompt asks default windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--' '-x @y'}else{Start-Process -FilePath claude -ArgumentList '-- "-x @y"' -NoNewWindow -Wait}
+claude-code resume asks default macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001
+claude-code resume asks default windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+claude-code fork asks default macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session
+claude-code fork asks default windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session'}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session' -NoNewWindow -Wait}
+claude-code start asks model macos: claude --model m-1
+claude-code start asks model windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--model' m-1}else{Start-Process -FilePath claude -ArgumentList '--model m-1' -NoNewWindow -Wait}
+claude-code start-with-prompt asks model macos: claude --model m-1 -- '-x @y'
+claude-code start-with-prompt asks model windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--model' m-1 '--' '-x @y'}else{Start-Process -FilePath claude -ArgumentList '--model m-1 -- "-x @y"' -NoNewWindow -Wait}
+claude-code resume asks model macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+claude-code resume asks model windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+claude-code fork asks model macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --model m-1
+claude-code fork asks model windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session' '--model' m-1}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --model m-1' -NoNewWindow -Wait}
+claude-code start asks effort macos: claude --effort high
+claude-code start asks effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--effort high' -NoNewWindow -Wait}
+claude-code start-with-prompt asks effort macos: claude --effort high -- '-x @y'
+claude-code start-with-prompt asks effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--effort' high '--' '-x @y'}else{Start-Process -FilePath claude -ArgumentList '--effort high -- "-x @y"' -NoNewWindow -Wait}
+claude-code resume asks effort macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --effort high
+claude-code resume asks effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --effort high' -NoNewWindow -Wait}
+claude-code fork asks effort macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --effort high
+claude-code fork asks effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session' '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --effort high' -NoNewWindow -Wait}
+claude-code start asks model+effort macos: claude --model m-1 --effort high
+claude-code start asks model+effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--model' m-1 '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--model m-1 --effort high' -NoNewWindow -Wait}
+claude-code start-with-prompt asks model+effort macos: claude --model m-1 --effort high -- '-x @y'
+claude-code start-with-prompt asks model+effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--model' m-1 '--effort' high '--' '-x @y'}else{Start-Process -FilePath claude -ArgumentList '--model m-1 --effort high -- "-x @y"' -NoNewWindow -Wait}
+claude-code resume asks model+effort macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1 --effort high
+claude-code resume asks model+effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1 '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1 --effort high' -NoNewWindow -Wait}
+claude-code fork asks model+effort macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --model m-1 --effort high
+claude-code fork asks model+effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session' '--model' m-1 '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --model m-1 --effort high' -NoNewWindow -Wait}
+claude-code start full default macos: claude --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}'
+claude-code start full default windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}'}else{Start-Process -FilePath claude -ArgumentList '--dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}"' -NoNewWindow -Wait}
+claude-code start-with-prompt full default macos: claude --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' -- '-x @y'
+claude-code start-with-prompt full default windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--' '-x @y'}else{Start-Process -FilePath claude -ArgumentList '--dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" -- "-x @y"' -NoNewWindow -Wait}
+claude-code resume full default macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}'
+claude-code resume full default windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}'}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}"' -NoNewWindow -Wait}
+claude-code fork full default macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}'
+claude-code fork full default windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session' '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}'}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}"' -NoNewWindow -Wait}
+claude-code start full model macos: claude --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --model m-1
+claude-code start full model windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--model' m-1}else{Start-Process -FilePath claude -ArgumentList '--dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --model m-1' -NoNewWindow -Wait}
+claude-code start-with-prompt full model macos: claude --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --model m-1 -- '-x @y'
+claude-code start-with-prompt full model windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--model' m-1 '--' '-x @y'}else{Start-Process -FilePath claude -ArgumentList '--dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --model m-1 -- "-x @y"' -NoNewWindow -Wait}
+claude-code resume full model macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --model m-1
+claude-code resume full model windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--model' m-1}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --model m-1' -NoNewWindow -Wait}
+claude-code fork full model macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --model m-1
+claude-code fork full model windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session' '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--model' m-1}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --model m-1' -NoNewWindow -Wait}
+claude-code start full effort macos: claude --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --effort high
+claude-code start full effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --effort high' -NoNewWindow -Wait}
+claude-code start-with-prompt full effort macos: claude --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --effort high -- '-x @y'
+claude-code start-with-prompt full effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--effort' high '--' '-x @y'}else{Start-Process -FilePath claude -ArgumentList '--dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --effort high -- "-x @y"' -NoNewWindow -Wait}
+claude-code resume full effort macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --effort high
+claude-code resume full effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --effort high' -NoNewWindow -Wait}
+claude-code fork full effort macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --effort high
+claude-code fork full effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session' '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --effort high' -NoNewWindow -Wait}
+claude-code start full model+effort macos: claude --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --model m-1 --effort high
+claude-code start full model+effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--model' m-1 '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --model m-1 --effort high' -NoNewWindow -Wait}
+claude-code start-with-prompt full model+effort macos: claude --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --model m-1 --effort high -- '-x @y'
+claude-code start-with-prompt full model+effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--model' m-1 '--effort' high '--' '-x @y'}else{Start-Process -FilePath claude -ArgumentList '--dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --model m-1 --effort high -- "-x @y"' -NoNewWindow -Wait}
+claude-code resume full model+effort macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --model m-1 --effort high
+claude-code resume full model+effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--model' m-1 '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --model m-1 --effort high' -NoNewWindow -Wait}
+claude-code fork full model+effort macos: claude --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}' --model m-1 --effort high
+claude-code fork full model+effort windows: if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session' '--dangerously-skip-permissions' '--settings' '{"skipDangerousModePermissionPrompt":true}' '--model' m-1 '--effort' high}else{Start-Process -FilePath claude -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --dangerously-skip-permissions --settings "{\"skipDangerousModePermissionPrompt\":true}" --model m-1 --effort high' -NoNewWindow -Wait}
+claude-code efforts: ["low", "medium", "high", "xhigh", "max"]
+claude-code full access options: Options([["--dangerously-skip-permissions"], ["--settings", "{\"skipDangerousModePermissionPrompt\":true}"]])
+claude-code ["--", "x"] carries a prompt: true
+claude-code ["-i", "x"] carries a prompt: false
+claude-code ["--prompt-interactive=x"] carries a prompt: false
+claude-code closes its pane when sleeping: false
+claude-code quit key: Some("ctrl+c")
+claude-code quit again: Some("Press Ctrl-C again to exit")
+claude-code sleeps without a session: false
+claude-code resume reports the session: true
+claude-code brief after session: false
+claude-code takes one paste, macos and windows: true true
+claude-code turn takes brief: false
+claude-code prompt hook records: true
+claude-code switch: Switch { model: Some("/model {model}"), effort: Some("/effort {effort}"), efforts: ["low", "medium", "high", "xhigh", "max"], model_resets_effort: false }
+claude-code wire name: "claude"
+claude-code engine kind: claude
+claude-code reads turns: true
+claude-code waits while working: false
+claude-code reads tool failures: true
+claude-code wake devices: true
+claude-code background ends: true
+claude-code knows background: true
+claude-code reports its session's path: false
+claude-code is jsonl: true
+claude-code needs a native proof: false
+claude-code proof reference: path
+codex start asks default macos: codex --no-daemon
+codex start asks default windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon'}else{Start-Process -FilePath codex -ArgumentList '--no-daemon' -NoNewWindow -Wait}
+codex start-with-prompt asks default macos: codex --no-daemon -- '-x @y'
+codex start-with-prompt asks default windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '--' '-x @y'}else{Start-Process -FilePath codex -ArgumentList '--no-daemon -- "-x @y"' -NoNewWindow -Wait}
+codex resume asks default macos: codex --no-daemon resume 3f2b1c00-0000-4000-8000-000000000001
+codex resume asks default windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' resume 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath codex -ArgumentList '--no-daemon resume 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+codex fork asks default macos: codex --no-daemon fork 3f2b1c00-0000-4000-8000-000000000001
+codex fork asks default windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' fork 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath codex -ArgumentList '--no-daemon fork 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+codex start asks model macos: codex --no-daemon --model m-1
+codex start asks model windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '--model' m-1}else{Start-Process -FilePath codex -ArgumentList '--no-daemon --model m-1' -NoNewWindow -Wait}
+codex start-with-prompt asks model macos: codex --no-daemon --model m-1 -- '-x @y'
+codex start-with-prompt asks model windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '--model' m-1 '--' '-x @y'}else{Start-Process -FilePath codex -ArgumentList '--no-daemon --model m-1 -- "-x @y"' -NoNewWindow -Wait}
+codex resume asks model macos: codex --no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+codex resume asks model windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' resume 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath codex -ArgumentList '--no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+codex fork asks model macos: codex --no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+codex fork asks model windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' fork 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath codex -ArgumentList '--no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+codex start asks effort macos: codex --no-daemon -c model_reasoning_effort=high
+codex start asks effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex start-with-prompt asks effort macos: codex --no-daemon -c model_reasoning_effort=high -- '-x @y'
+codex start-with-prompt asks effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '-c' model_reasoning_effort=high '--' '-x @y'}else{Start-Process -FilePath codex -ArgumentList '--no-daemon -c model_reasoning_effort=high -- "-x @y"' -NoNewWindow -Wait}
+codex resume asks effort macos: codex --no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 -c model_reasoning_effort=high
+codex resume asks effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' resume 3f2b1c00-0000-4000-8000-000000000001 '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex fork asks effort macos: codex --no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c model_reasoning_effort=high
+codex fork asks effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' fork 3f2b1c00-0000-4000-8000-000000000001 '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex start asks model+effort macos: codex --no-daemon --model m-1 -c model_reasoning_effort=high
+codex start asks model+effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '--model' m-1 '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon --model m-1 -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex start-with-prompt asks model+effort macos: codex --no-daemon --model m-1 -c model_reasoning_effort=high -- '-x @y'
+codex start-with-prompt asks model+effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '--model' m-1 '-c' model_reasoning_effort=high '--' '-x @y'}else{Start-Process -FilePath codex -ArgumentList '--no-daemon --model m-1 -c model_reasoning_effort=high -- "-x @y"' -NoNewWindow -Wait}
+codex resume asks model+effort macos: codex --no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1 -c model_reasoning_effort=high
+codex resume asks model+effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' resume 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1 '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1 -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex fork asks model+effort macos: codex --no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1 -c model_reasoning_effort=high
+codex fork asks model+effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' fork 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1 '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1 -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex start full default macos: codex --no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access
+codex start full default windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '-c' approval_policy=never '-c' sandbox_mode=danger-full-access}else{Start-Process -FilePath codex -ArgumentList '--no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access' -NoNewWindow -Wait}
+codex start-with-prompt full default macos: codex --no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access -- '-x @y'
+codex start-with-prompt full default windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '--' '-x @y'}else{Start-Process -FilePath codex -ArgumentList '--no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access -- "-x @y"' -NoNewWindow -Wait}
+codex resume full default macos: codex --no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access
+codex resume full default windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' resume 3f2b1c00-0000-4000-8000-000000000001 '-c' approval_policy=never '-c' sandbox_mode=danger-full-access}else{Start-Process -FilePath codex -ArgumentList '--no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access' -NoNewWindow -Wait}
+codex fork full default macos: codex --no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access
+codex fork full default windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' fork 3f2b1c00-0000-4000-8000-000000000001 '-c' approval_policy=never '-c' sandbox_mode=danger-full-access}else{Start-Process -FilePath codex -ArgumentList '--no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access' -NoNewWindow -Wait}
+codex start full model macos: codex --no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1
+codex start full model windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '--model' m-1}else{Start-Process -FilePath codex -ArgumentList '--no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1' -NoNewWindow -Wait}
+codex start-with-prompt full model macos: codex --no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -- '-x @y'
+codex start-with-prompt full model windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '--model' m-1 '--' '-x @y'}else{Start-Process -FilePath codex -ArgumentList '--no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -- "-x @y"' -NoNewWindow -Wait}
+codex resume full model macos: codex --no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1
+codex resume full model windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' resume 3f2b1c00-0000-4000-8000-000000000001 '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '--model' m-1}else{Start-Process -FilePath codex -ArgumentList '--no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1' -NoNewWindow -Wait}
+codex fork full model macos: codex --no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1
+codex fork full model windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' fork 3f2b1c00-0000-4000-8000-000000000001 '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '--model' m-1}else{Start-Process -FilePath codex -ArgumentList '--no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1' -NoNewWindow -Wait}
+codex start full effort macos: codex --no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access -c model_reasoning_effort=high
+codex start full effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex start-with-prompt full effort macos: codex --no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access -c model_reasoning_effort=high -- '-x @y'
+codex start-with-prompt full effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '-c' model_reasoning_effort=high '--' '-x @y'}else{Start-Process -FilePath codex -ArgumentList '--no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access -c model_reasoning_effort=high -- "-x @y"' -NoNewWindow -Wait}
+codex resume full effort macos: codex --no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access -c model_reasoning_effort=high
+codex resume full effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' resume 3f2b1c00-0000-4000-8000-000000000001 '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex fork full effort macos: codex --no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access -c model_reasoning_effort=high
+codex fork full effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' fork 3f2b1c00-0000-4000-8000-000000000001 '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex start full model+effort macos: codex --no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -c model_reasoning_effort=high
+codex start full model+effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '--model' m-1 '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex start-with-prompt full model+effort macos: codex --no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -c model_reasoning_effort=high -- '-x @y'
+codex start-with-prompt full model+effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '--model' m-1 '-c' model_reasoning_effort=high '--' '-x @y'}else{Start-Process -FilePath codex -ArgumentList '--no-daemon -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -c model_reasoning_effort=high -- "-x @y"' -NoNewWindow -Wait}
+codex resume full model+effort macos: codex --no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -c model_reasoning_effort=high
+codex resume full model+effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' resume 3f2b1c00-0000-4000-8000-000000000001 '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '--model' m-1 '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex fork full model+effort macos: codex --no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -c model_reasoning_effort=high
+codex fork full model+effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' fork 3f2b1c00-0000-4000-8000-000000000001 '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '--model' m-1 '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -c model_reasoning_effort=high' -NoNewWindow -Wait}
+codex efforts: ["minimal", "low", "medium", "high", "xhigh"]
+codex full access options: Options([["-c", "approval_policy=never", "-c", "sandbox_mode=danger-full-access"]])
+codex ["--", "x"] carries a prompt: true
+codex ["-i", "x"] carries a prompt: false
+codex ["--prompt-interactive=x"] carries a prompt: false
+codex closes its pane when sleeping: false
+codex quit key: Some("ctrl+c")
+codex quit again: Some("again to quit")
+codex sleeps without a session: false
+codex resume reports the session: true
+codex brief after session: false
+codex takes one paste, macos and windows: true true
+codex turn takes brief: false
+codex prompt hook records: true
+codex switch: Switch { model: Some("/model {model}"), effort: Some("/model --reasoning={effort}"), efforts: ["minimal", "low", "medium", "high", "xhigh"], model_resets_effort: true }
+codex wire name: "codex"
+codex engine kind: codex
+codex reads turns: true
+codex waits while working: false
+codex reads tool failures: true
+codex wake devices: false
+codex background ends: true
+codex knows background: false
+codex reports its session's path: false
+codex is jsonl: true
+codex needs a native proof: false
+codex proof reference: path
+grok start asks default macos: grok
+grok start asks default windows: & grok
+grok start-with-prompt asks default macos: grok -- '-x @y'
+grok start-with-prompt asks default windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--' '-x @y'}else{Start-Process -FilePath grok -ArgumentList '-- "-x @y"' -NoNewWindow -Wait}
+grok resume asks default macos: grok --resume 3f2b1c00-0000-4000-8000-000000000001
+grok resume asks default windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--resume' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath grok -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+grok fork asks default macos: grok --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session
+grok fork asks default windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session'}else{Start-Process -FilePath grok -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session' -NoNewWindow -Wait}
+grok start asks model macos: grok --model m-1
+grok start asks model windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--model' m-1}else{Start-Process -FilePath grok -ArgumentList '--model m-1' -NoNewWindow -Wait}
+grok start-with-prompt asks model macos: grok --model m-1 -- '-x @y'
+grok start-with-prompt asks model windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--model' m-1 '--' '-x @y'}else{Start-Process -FilePath grok -ArgumentList '--model m-1 -- "-x @y"' -NoNewWindow -Wait}
+grok resume asks model macos: grok --resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+grok resume asks model windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath grok -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+grok fork asks model macos: grok --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --model m-1
+grok fork asks model windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session' '--model' m-1}else{Start-Process -FilePath grok -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --model m-1' -NoNewWindow -Wait}
+grok start asks effort: refused, this agent takes no effort at launch
+grok start-with-prompt asks effort: refused, this agent takes no effort at launch
+grok resume asks effort: refused, this agent takes no effort at launch
+grok fork asks effort: refused, this agent takes no effort at launch
+grok start asks model+effort: refused, this agent takes no effort at launch
+grok start-with-prompt asks model+effort: refused, this agent takes no effort at launch
+grok resume asks model+effort: refused, this agent takes no effort at launch
+grok fork asks model+effort: refused, this agent takes no effort at launch
+grok start full default macos: grok --always-approve
+grok start full default windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--always-approve'}else{Start-Process -FilePath grok -ArgumentList '--always-approve' -NoNewWindow -Wait}
+grok start-with-prompt full default macos: grok --always-approve -- '-x @y'
+grok start-with-prompt full default windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--always-approve' '--' '-x @y'}else{Start-Process -FilePath grok -ArgumentList '--always-approve -- "-x @y"' -NoNewWindow -Wait}
+grok resume full default macos: grok --resume 3f2b1c00-0000-4000-8000-000000000001 --always-approve
+grok resume full default windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--always-approve'}else{Start-Process -FilePath grok -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --always-approve' -NoNewWindow -Wait}
+grok fork full default macos: grok --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --always-approve
+grok fork full default windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session' '--always-approve'}else{Start-Process -FilePath grok -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --always-approve' -NoNewWindow -Wait}
+grok start full model macos: grok --always-approve --model m-1
+grok start full model windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--always-approve' '--model' m-1}else{Start-Process -FilePath grok -ArgumentList '--always-approve --model m-1' -NoNewWindow -Wait}
+grok start-with-prompt full model macos: grok --always-approve --model m-1 -- '-x @y'
+grok start-with-prompt full model windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--always-approve' '--model' m-1 '--' '-x @y'}else{Start-Process -FilePath grok -ArgumentList '--always-approve --model m-1 -- "-x @y"' -NoNewWindow -Wait}
+grok resume full model macos: grok --resume 3f2b1c00-0000-4000-8000-000000000001 --always-approve --model m-1
+grok resume full model windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--always-approve' '--model' m-1}else{Start-Process -FilePath grok -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --always-approve --model m-1' -NoNewWindow -Wait}
+grok fork full model macos: grok --resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --always-approve --model m-1
+grok fork full model windows: if((Get-Command grok -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& grok '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--fork-session' '--always-approve' '--model' m-1}else{Start-Process -FilePath grok -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --fork-session --always-approve --model m-1' -NoNewWindow -Wait}
+grok start full effort: refused, this agent takes no effort at launch
+grok start-with-prompt full effort: refused, this agent takes no effort at launch
+grok resume full effort: refused, this agent takes no effort at launch
+grok fork full effort: refused, this agent takes no effort at launch
+grok start full model+effort: refused, this agent takes no effort at launch
+grok start-with-prompt full model+effort: refused, this agent takes no effort at launch
+grok resume full model+effort: refused, this agent takes no effort at launch
+grok fork full model+effort: refused, this agent takes no effort at launch
+grok efforts: []
+grok full access options: Options([["--always-approve"]])
+grok ["--", "x"] carries a prompt: true
+grok ["-i", "x"] carries a prompt: false
+grok ["--prompt-interactive=x"] carries a prompt: false
+grok closes its pane when sleeping: true
+grok quit key: None
+grok quit again: None
+grok sleeps without a session: false
+grok resume reports the session: true
+grok brief after session: false
+grok takes one paste, macos and windows: true false
+grok turn takes brief: false
+grok prompt hook records: true
+grok switch: Switch { model: Some("/model {model}"), effort: Some("/model {model} {effort}"), efforts: ["low", "medium", "high", "xhigh"], model_resets_effort: false }
+grok wire name: "grok"
+grok engine kind: grok
+grok reads turns: true
+grok waits while working: true
+grok reads tool failures: true
+grok wake devices: false
+grok background ends: true
+grok knows background: false
+grok reports its session's path: false
+grok is jsonl: true
+grok needs a native proof: true
+grok proof reference: path
+pi start asks default macos: pi
+pi start asks default windows: & pi
+pi start-with-prompt asks default macos: pi -- '-x @y'
+pi start-with-prompt asks default windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--' '-x @y'}else{Start-Process -FilePath pi -ArgumentList '-- "-x @y"' -NoNewWindow -Wait}
+pi resume asks default macos: pi --session 3f2b1c00-0000-4000-8000-000000000001
+pi resume asks default windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--session' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath pi -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+pi fork asks default macos: pi --fork 3f2b1c00-0000-4000-8000-000000000001
+pi fork asks default windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--fork' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath pi -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+pi start asks model macos: pi --model m-1
+pi start asks model windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--model' m-1}else{Start-Process -FilePath pi -ArgumentList '--model m-1' -NoNewWindow -Wait}
+pi start-with-prompt asks model macos: pi --model m-1 -- '-x @y'
+pi start-with-prompt asks model windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--model' m-1 '--' '-x @y'}else{Start-Process -FilePath pi -ArgumentList '--model m-1 -- "-x @y"' -NoNewWindow -Wait}
+pi resume asks model macos: pi --session 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+pi resume asks model windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--session' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath pi -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+pi fork asks model macos: pi --fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+pi fork asks model windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--fork' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath pi -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+pi start asks effort: refused, this agent takes no effort at launch
+pi start-with-prompt asks effort: refused, this agent takes no effort at launch
+pi resume asks effort: refused, this agent takes no effort at launch
+pi fork asks effort: refused, this agent takes no effort at launch
+pi start asks model+effort: refused, this agent takes no effort at launch
+pi start-with-prompt asks model+effort: refused, this agent takes no effort at launch
+pi resume asks model+effort: refused, this agent takes no effort at launch
+pi fork asks model+effort: refused, this agent takes no effort at launch
+pi start full default macos: pi
+pi start full default windows: & pi
+pi start-with-prompt full default macos: pi -- '-x @y'
+pi start-with-prompt full default windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--' '-x @y'}else{Start-Process -FilePath pi -ArgumentList '-- "-x @y"' -NoNewWindow -Wait}
+pi resume full default macos: pi --session 3f2b1c00-0000-4000-8000-000000000001
+pi resume full default windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--session' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath pi -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+pi fork full default macos: pi --fork 3f2b1c00-0000-4000-8000-000000000001
+pi fork full default windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--fork' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath pi -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+pi start full model macos: pi --model m-1
+pi start full model windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--model' m-1}else{Start-Process -FilePath pi -ArgumentList '--model m-1' -NoNewWindow -Wait}
+pi start-with-prompt full model macos: pi --model m-1 -- '-x @y'
+pi start-with-prompt full model windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--model' m-1 '--' '-x @y'}else{Start-Process -FilePath pi -ArgumentList '--model m-1 -- "-x @y"' -NoNewWindow -Wait}
+pi resume full model macos: pi --session 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+pi resume full model windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--session' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath pi -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+pi fork full model macos: pi --fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+pi fork full model windows: if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '--fork' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath pi -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+pi start full effort: refused, this agent takes no effort at launch
+pi start-with-prompt full effort: refused, this agent takes no effort at launch
+pi resume full effort: refused, this agent takes no effort at launch
+pi fork full effort: refused, this agent takes no effort at launch
+pi start full model+effort: refused, this agent takes no effort at launch
+pi start-with-prompt full model+effort: refused, this agent takes no effort at launch
+pi resume full model+effort: refused, this agent takes no effort at launch
+pi fork full model+effort: refused, this agent takes no effort at launch
+pi efforts: []
+pi full access options: NotAsked
+pi ["--", "x"] carries a prompt: true
+pi ["-i", "x"] carries a prompt: false
+pi ["--prompt-interactive=x"] carries a prompt: false
+pi closes its pane when sleeping: true
+pi quit key: None
+pi quit again: None
+pi sleeps without a session: false
+pi resume reports the session: true
+pi brief after session: false
+pi takes one paste, macos and windows: true true
+pi turn takes brief: false
+pi prompt hook records: false
+pi switch: Switch { model: Some("/model {model}"), effort: Some("/thinking {effort}"), efforts: ["off", "low", "medium", "high", "xhigh", "max"], model_resets_effort: false }
+pi wire name: "pi"
+pi engine kind: pi
+pi reads turns: true
+pi waits while working: false
+pi reads tool failures: true
+pi wake devices: false
+pi background ends: false
+pi knows background: false
+pi reports its session's path: true
+pi is jsonl: true
+pi needs a native proof: true
+pi proof reference: path
+omp start asks default macos: omp
+omp start asks default windows: & omp
+omp start-with-prompt asks default macos: omp -- '-x @y'
+omp start-with-prompt asks default windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--' '-x @y'}else{Start-Process -FilePath omp -ArgumentList '-- "-x @y"' -NoNewWindow -Wait}
+omp resume asks default macos: omp --resume 3f2b1c00-0000-4000-8000-000000000001
+omp resume asks default windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--resume' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath omp -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+omp fork asks default macos: omp --fork 3f2b1c00-0000-4000-8000-000000000001
+omp fork asks default windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--fork' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath omp -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+omp start asks model macos: omp --model m-1
+omp start asks model windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--model' m-1}else{Start-Process -FilePath omp -ArgumentList '--model m-1' -NoNewWindow -Wait}
+omp start-with-prompt asks model macos: omp --model m-1 -- '-x @y'
+omp start-with-prompt asks model windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--model' m-1 '--' '-x @y'}else{Start-Process -FilePath omp -ArgumentList '--model m-1 -- "-x @y"' -NoNewWindow -Wait}
+omp resume asks model macos: omp --resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+omp resume asks model windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath omp -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+omp fork asks model macos: omp --fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+omp fork asks model windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--fork' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath omp -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+omp start asks effort: refused, this agent takes no effort at launch
+omp start-with-prompt asks effort: refused, this agent takes no effort at launch
+omp resume asks effort: refused, this agent takes no effort at launch
+omp fork asks effort: refused, this agent takes no effort at launch
+omp start asks model+effort: refused, this agent takes no effort at launch
+omp start-with-prompt asks model+effort: refused, this agent takes no effort at launch
+omp resume asks model+effort: refused, this agent takes no effort at launch
+omp fork asks model+effort: refused, this agent takes no effort at launch
+omp start full default macos: omp --auto-approve
+omp start full default windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--auto-approve'}else{Start-Process -FilePath omp -ArgumentList '--auto-approve' -NoNewWindow -Wait}
+omp start-with-prompt full default macos: omp --auto-approve -- '-x @y'
+omp start-with-prompt full default windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--auto-approve' '--' '-x @y'}else{Start-Process -FilePath omp -ArgumentList '--auto-approve -- "-x @y"' -NoNewWindow -Wait}
+omp resume full default macos: omp --resume 3f2b1c00-0000-4000-8000-000000000001 --auto-approve
+omp resume full default windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--auto-approve'}else{Start-Process -FilePath omp -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --auto-approve' -NoNewWindow -Wait}
+omp fork full default macos: omp --fork 3f2b1c00-0000-4000-8000-000000000001 --auto-approve
+omp fork full default windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--fork' 3f2b1c00-0000-4000-8000-000000000001 '--auto-approve'}else{Start-Process -FilePath omp -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001 --auto-approve' -NoNewWindow -Wait}
+omp start full model macos: omp --auto-approve --model m-1
+omp start full model windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--auto-approve' '--model' m-1}else{Start-Process -FilePath omp -ArgumentList '--auto-approve --model m-1' -NoNewWindow -Wait}
+omp start-with-prompt full model macos: omp --auto-approve --model m-1 -- '-x @y'
+omp start-with-prompt full model windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--auto-approve' '--model' m-1 '--' '-x @y'}else{Start-Process -FilePath omp -ArgumentList '--auto-approve --model m-1 -- "-x @y"' -NoNewWindow -Wait}
+omp resume full model macos: omp --resume 3f2b1c00-0000-4000-8000-000000000001 --auto-approve --model m-1
+omp resume full model windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--auto-approve' '--model' m-1}else{Start-Process -FilePath omp -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --auto-approve --model m-1' -NoNewWindow -Wait}
+omp fork full model macos: omp --fork 3f2b1c00-0000-4000-8000-000000000001 --auto-approve --model m-1
+omp fork full model windows: if((Get-Command omp -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& omp '--fork' 3f2b1c00-0000-4000-8000-000000000001 '--auto-approve' '--model' m-1}else{Start-Process -FilePath omp -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001 --auto-approve --model m-1' -NoNewWindow -Wait}
+omp start full effort: refused, this agent takes no effort at launch
+omp start-with-prompt full effort: refused, this agent takes no effort at launch
+omp resume full effort: refused, this agent takes no effort at launch
+omp fork full effort: refused, this agent takes no effort at launch
+omp start full model+effort: refused, this agent takes no effort at launch
+omp start-with-prompt full model+effort: refused, this agent takes no effort at launch
+omp resume full model+effort: refused, this agent takes no effort at launch
+omp fork full model+effort: refused, this agent takes no effort at launch
+omp efforts: []
+omp full access options: Options([["--auto-approve"]])
+omp ["--", "x"] carries a prompt: true
+omp ["-i", "x"] carries a prompt: false
+omp ["--prompt-interactive=x"] carries a prompt: false
+omp closes its pane when sleeping: true
+omp quit key: None
+omp quit again: None
+omp sleeps without a session: false
+omp resume reports the session: true
+omp brief after session: true
+omp takes one paste, macos and windows: true true
+omp turn takes brief: true
+omp prompt hook records: false
+omp switch: Switch { model: None, effort: Some("/effort {effort}"), efforts: ["off", "auto", "low", "medium", "high", "xhigh", "max"], model_resets_effort: false }
+omp wire name: "omp"
+omp engine kind: omp
+omp reads turns: true
+omp waits while working: false
+omp reads tool failures: true
+omp wake devices: false
+omp background ends: true
+omp knows background: false
+omp reports its session's path: true
+omp is jsonl: true
+omp needs a native proof: true
+omp proof reference: path
+antigravity start asks default macos: agy
+antigravity start asks default windows: & agy
+antigravity start-with-prompt asks default macos: agy -i '-x @y'
+antigravity start-with-prompt asks default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '-i' '-x @y'}else{Start-Process -FilePath agy -ArgumentList '-i "-x @y"' -NoNewWindow -Wait}
+antigravity resume asks default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001
+antigravity resume asks default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+antigravity fork asks default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001
+antigravity fork asks default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+antigravity start asks model macos: agy --model m-1
+antigravity start asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--model' m-1}else{Start-Process -FilePath agy -ArgumentList '--model m-1' -NoNewWindow -Wait}
+antigravity start-with-prompt asks model macos: agy --model m-1 -i '-x @y'
+antigravity start-with-prompt asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--model' m-1 '-i' '-x @y'}else{Start-Process -FilePath agy -ArgumentList '--model m-1 -i "-x @y"' -NoNewWindow -Wait}
+antigravity resume asks model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+antigravity resume asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+antigravity fork asks model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+antigravity fork asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -Wait}
+antigravity start asks effort: refused, this agent takes no effort at launch
+antigravity start-with-prompt asks effort: refused, this agent takes no effort at launch
+antigravity resume asks effort: refused, this agent takes no effort at launch
+antigravity fork asks effort: refused, this agent takes no effort at launch
+antigravity start asks model+effort: refused, this agent takes no effort at launch
+antigravity start-with-prompt asks model+effort: refused, this agent takes no effort at launch
+antigravity resume asks model+effort: refused, this agent takes no effort at launch
+antigravity fork asks model+effort: refused, this agent takes no effort at launch
+antigravity start full default macos: agy --dangerously-skip-permissions
+antigravity start full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions'}else{Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions' -NoNewWindow -Wait}
+antigravity start-with-prompt full default macos: agy --dangerously-skip-permissions -i '-x @y'
+antigravity start-with-prompt full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions' '-i' '-x @y'}else{Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions -i "-x @y"' -NoNewWindow -Wait}
+antigravity resume full default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions
+antigravity resume full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions'}else{Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions' -NoNewWindow -Wait}
+antigravity fork full default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions
+antigravity fork full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions'}else{Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions' -NoNewWindow -Wait}
+antigravity start full model macos: agy --dangerously-skip-permissions --model m-1
+antigravity start full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions' '--model' m-1}else{Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions --model m-1' -NoNewWindow -Wait}
+antigravity start-with-prompt full model macos: agy --dangerously-skip-permissions --model m-1 -i '-x @y'
+antigravity start-with-prompt full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions' '--model' m-1 '-i' '-x @y'}else{Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions --model m-1 -i "-x @y"' -NoNewWindow -Wait}
+antigravity resume full model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1
+antigravity resume full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions' '--model' m-1}else{Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1' -NoNewWindow -Wait}
+antigravity fork full model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1
+antigravity fork full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions' '--model' m-1}else{Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1' -NoNewWindow -Wait}
+antigravity start full effort: refused, this agent takes no effort at launch
+antigravity start-with-prompt full effort: refused, this agent takes no effort at launch
+antigravity resume full effort: refused, this agent takes no effort at launch
+antigravity fork full effort: refused, this agent takes no effort at launch
+antigravity start full model+effort: refused, this agent takes no effort at launch
+antigravity start-with-prompt full model+effort: refused, this agent takes no effort at launch
+antigravity resume full model+effort: refused, this agent takes no effort at launch
+antigravity fork full model+effort: refused, this agent takes no effort at launch
+antigravity efforts: []
+antigravity full access options: Options([["--dangerously-skip-permissions"]])
+antigravity ["--", "x"] carries a prompt: true
+antigravity ["-i", "x"] carries a prompt: true
+antigravity ["--prompt-interactive=x"] carries a prompt: true
+antigravity closes its pane when sleeping: false
+antigravity quit key: Some("ctrl+c")
+antigravity quit again: Some("press ctrl+c again to exit")
+antigravity sleeps without a session: true
+antigravity resume reports the session: false
+antigravity brief after session: false
+antigravity takes one paste, macos and windows: true true
+antigravity turn takes brief: false
+antigravity prompt hook records: false
+antigravity switch: Switch { model: Some("/model {model}"), effort: Some("/effort {effort}"), efforts: ["low", "medium", "high", "xhigh", "max"], model_resets_effort: false }
+antigravity wire name: "antigravity"
+antigravity engine kind: agy
+antigravity reads turns: true
+antigravity waits while working: false
+antigravity reads tool failures: false
+antigravity wake devices: true
+antigravity background ends: true
+antigravity knows background: false
+antigravity reports its session's path: false
+antigravity is jsonl: true
+antigravity needs a native proof: true
+antigravity proof reference: id
+cursor wire name: "cursor"
+cursor engine kind: cursor
+cursor reads turns: false
+cursor waits while working: false
+cursor reads tool failures: false
+cursor wake devices: false
+cursor background ends: false
+cursor knows background: false
+cursor reports its session's path: false
+cursor is jsonl: false
+cursor needs a native proof: true
+cursor proof reference: path
+claude-code typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
+claude-code typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
+codex typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
+codex typed prompt, windows=true: [Paste([98, 114, 105, 101, 102]), Keys([Right])]
+grok typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
+grok typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
+pi typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
+pi typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
+omp typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
+omp typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
+antigravity typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
+antigravity typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
+copilot typed prompt, windows=false: [Bytes([27, 91, 73]), Paste([98, 114, 105, 101, 102])]
+copilot typed prompt, windows=true: [Bytes([27, 91, 73]), Paste([98, 114, 105, 101, 102])]
