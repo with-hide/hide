@@ -43,7 +43,7 @@ import { limitStands, limitWords } from "./deskLimit";
 import { threadTurnLine, type DeskItem, type DeskJob, type DeskMention, type DeskOutput, type DeskQueuedMessage, type DeskRecord } from "./desk";
 import { keptScroll } from "./conversationScroll";
 import { deskBoxSends } from "./deskBox";
-import { EMPTY_BOX, type DeskDraft } from "./deskBoxes";
+import { EMPTY_BOX, unsentDraft, type DeskDraft } from "./deskBoxes";
 import type { HIDE_FACE } from "./deskBots";
 import { pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { findsIn, takeKeyboard, takeSeek, enterBox, type TalkSide } from "./deskRoom";
@@ -229,8 +229,9 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, mentionP
   }, [takes, layers]);
   const mentions = useShellStore((s) => s.deskMentions);
   const commandSection = useShellStore((s) => s.deskCommands);
-  // Written in, the box opens the agent its next message goes to (mission-132), `준비 중` until it opened.
-  const typed = useDeskTyping(typing, draft.text, actions.deskTyping, dimmed === null);
+  // Written in, the box opens the agent its next message goes to (mission-132), `준비 중` until it opened. Words on their
+  // way to it count until the core took them, so it is not let go in front of them.
+  const typed = useDeskTyping(typing, unsentDraft(held).text, actions.deskTyping, dimmed === null);
   // The `/` and `@` menus, the same as a session's box has (`useComposerMenus`); a pick here is a chip in the draft.
   const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
     setDraft(next.draft);

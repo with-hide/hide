@@ -85,7 +85,9 @@ impl Runtime {
                 self.desk_apply_seat_report(seat, opened);
             }
             // Until the next process opens in the seat.
-            self.desk.seats.opened(seat).reopens = note.loads;
+            let held = self.desk.seats.opened(seat);
+            held.reopens = note.loads;
+            held.left = true;
             let node = self.own_node();
             self.order(Order::Seat(
                 seat,

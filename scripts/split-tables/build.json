@@ -92,11 +92,13 @@
         "desktop/resources/entitlements/",
         ".github/workflows/release-candidate.yml",
         "scripts/release-candidate.mjs",
-        "scripts/check-release-assets.mjs"
+        "scripts/check-release-assets.mjs",
+        "scripts/update-signature.mjs"
       ],
       "sections": [
         "Developer ID signing",
         "Unsigned release candidates",
+        "Update signatures",
         "Release asset gate"
       ]
     },

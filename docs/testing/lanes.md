@@ -173,9 +173,9 @@ The transition retains these explicit exceptions:
 | --- | --- | --- |
 | Desktop SSH specs on the own engine | Fixture prepared; existing private-SSH prerequisites still skip without that environment | Connect an isolated SSH CI lane |
 
-A run that plans every lane a pull request can plan starts at most 99 jobs.
+A run that plans every lane a pull request can plan starts at most 98 jobs.
 The organization's jobs at once are shared by every pull request ([Where the macOS runners went](runners-and-shards.md#where-the-macos-runners-went) names the limit), so what a common run holds at once matters more than what it starts, and two large common ones fit side by side with a merge queue group beside a core and a web change.
-`scripts/tests/test_ci_plan.py` works the most each holds from the workflows' `needs`: a web shell change 20 runners (12 before the lanes were split on 2026-12-23), a changed web spec at most 27, a core change 29 (17 before), a documentation change one.
+`scripts/tests/test_ci_plan.py` works the most each holds from the workflows' `needs`: a web shell change 19 runners (12 before the lanes were split on 2026-12-23), a changed web spec at most 26, a core change 28 (17 before), a documentation change one.
 A run holds that many only while its shards run, for about seven minutes, and the builds the shards no longer repeat pay for most of the extra setup.
 The package lane's six preparation and compile jobs (helper identity, two Linux device helpers, device bundles and the separate Windows and macOS compiles) are counted, and every suite runs once, on the core's own engine, since Herdr's lanes went with Herdr (PRD engine-bundle-4-herdr-removal D-2).
 `scripts/tests/test_ci_plan.py` counts them from the workflows:
@@ -188,7 +188,7 @@ The package lane's six preparation and compile jobs (helper identity, two Linux 
 | `rust workspace` | 8 | one build of the planned crates' tests, five shards that run them from its archive, the tests that need a prepared pane holder, and the lint beside the build ([The Rust lane's shards](runners-and-shards.md#the-rust-lanes-shards)) |
 | `windows e2e` | 5 | the `@platform` suite in three shards dealt by the Windows table, with the daemon and web shell builds in their own parallel jobs as on Linux: one job held all 88 tests and took 22.4 minutes at the median of 65 successful jobs, the longest of a run, while three shards plan 4.2 minutes of tests each; the reusable workflow starts no `plan` job, since a matrix picks its list by index |
 | `windows desktop` | 1 | the desktop `@platform` tests on Windows, the one job that starts the Electron app there in a pull request; it keeps the window it drew as the run's artifact |
-| `web e2e` (Linux) | 18 | the daemon's and the web shell's builds (`web-build`), made once for this lane and the repeat of changed specs, and sixteen shards dealt by recorded durations, the fewest that end inside 12 minutes of a run's start ([Balancing the e2e shards](runners-and-shards.md#balancing-the-e2e-shards)) |
+| `web e2e` (Linux) | 17 | the daemon's and the web shell's builds (`web-build`), made once for this lane and the repeat of changed specs, and fifteen shards dealt by recorded durations, the fewest that end inside 12 minutes of a run's start ([Balancing the e2e shards](runners-and-shards.md#balancing-the-e2e-shards)) |
 | `os contract` (Linux, Windows), `os contract (macOS)` | 3 | one job per system, the macOS leg planned only for its two crates and a macOS path |
 | `agy contract` (Windows) | 1 | agy's hook block, trust, conversations and Hide AI backend, and the real agy reading Hide's block, where the hook commands and install folder differ; `rust` runs the same tests on Linux and the nightly runs all three systems |
 | `omp SDK contract` (Linux, macOS, Windows) | 3 | both supported exact npm SDK versions on Bun 1.3.14, with synthetic stored login and localhost inference; the native SQLite, Bun runtime and package resolution need each system |

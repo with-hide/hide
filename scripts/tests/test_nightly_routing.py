@@ -69,7 +69,7 @@ def suites(lane):
     return Counter(found)
 
 
-WEB_LINUX = ("web-e2e.yml", "ubuntu-latest", "", 16, False)
+WEB_LINUX = ("web-e2e.yml", "ubuntu-latest", "", 15, False)
 # The Windows `@platform` suite is sharded by this system's own durations, in
 # `verify` and in the nightly's own call alike, and the macOS one by its own in
 # the nightly: on one shard each outgrew its step's 20-minute cap

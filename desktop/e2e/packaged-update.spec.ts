@@ -1,6 +1,7 @@
 // A real update of the installed app (PRD auto-update D-28, D-29, B16, B17):
 // version N, installed from its own installer, finds version N+1 on a local
-// feed, downloads it, and the operator presses Restart in the Help menu; the
+// feed, refuses it while its signature is not the feed key's, downloads it once
+// it is, and the operator presses Restart in the Help menu; the
 // installer of N+1 then replaces N while the engine's panes and the daemon keep
 // running. The package lane runs it on Windows and Linux (deb), where both
 // builds are made from one package with `desktop/scripts/installers.mjs`; a
@@ -20,11 +21,13 @@
 
 import { expect, type ElectronApplication } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { signatureName, signUpdateInfo } from "../../scripts/update-signature.mjs";
 import { openProject, splitPane, tabPanes, waitForPaneInput } from "../../web/e2e/daemon-actions";
 import { startEngine } from "../../web/e2e/engine-fixture";
 import { connectStateDir, useControl } from "../../web/e2e/hided-control.mjs";
@@ -69,6 +72,20 @@ async function serveFeed(dir: string): Promise<{ url: string; close: () => Promi
   const { port } = server.address() as AddressInfo;
   return { url: `http://127.0.0.1:${port}/`, close: () => new Promise((resolve) => server.close(() => resolve())) };
 }
+
+/** A throwaway key for the feed's update file: `sign` signs it as the publisher signs a release's, for an app told `publicKey`. */
+function feedSigner(dir: string): { publicKey: string; sign: () => void } {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const info = process.platform === "win32" ? "latest.yml" : "latest-linux.yml";
+  const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  return {
+    publicKey: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+    sign: () => fs.writeFileSync(path.join(dir, signatureName(info)), signUpdateInfo(info, fs.readFileSync(path.join(dir, info)), pem)),
+  };
+}
+
+/** The app's looks for an update and how each ended, as its host logged them. */
+const looks = (env: Record<string, string>) => hostLog(env).map((line) => String(line.event)).filter((event) => /^update\.(check|check_failed|found)$/.test(event));
 
 /**
  * A `pkexec` that asks no one: the runner's account may use sudo without a
@@ -160,6 +177,7 @@ test("the installed app updates to the next version and the panes and daemon kee
   const before = installedVersion();
   expect(before).not.toBe(next);
   const served = await serveFeed(path.resolve(feed!));
+  const signer = feedSigner(path.resolve(feed!));
   const engine = await startEngine();
   const run = isolate(engine, "update");
   const shim = process.platform === "linux" ? sudoShim() : null;
@@ -173,6 +191,8 @@ test("the installed app updates to the next version and the panes and daemon kee
     else run.env.HIDE_CLI_PATH = path.join(path.dirname(file), "resources", fixtureExecutable("hide"));
     delete run.env.HIDED_UI_DIR;
     run.env.HIDE_UPDATE_FEED_URL = served.url;
+    run.env.HIDE_UPDATE_FEED_KEY = signer.publicKey;
+    feedSigner(path.resolve(feed!)).sign(); // another key's, first
     if (shim) run.env.PATH = `${shim}${path.delimiter}${run.env.PATH ?? ""}`;
     if (process.platform === "win32") fs.mkdirSync(path.join(run.env.APPDATA!, "Microsoft", "Windows", "Start Menu", "Programs"), { recursive: true });
     ({ app } = await launch(run.env, { executablePath: file }));
@@ -213,7 +233,11 @@ test("the installed app updates to the next version and the panes and daemon kee
     };
     const panes = await panesNow();
 
-    // The first look comes 15 s after launch; then the download (B15), and the ↑ button, its card opened once and Help's dot.
+    // The first look comes 15 s after launch, and refuses the update another key signed before any of it is downloaded.
+    await expect.poll(() => looks(run.env), { message: "the first look refused the update", timeout: 60_000 }).toEqual(["update.check", "update.check_failed"]); // wait-ok: the app looks 15 s after it opens
+    signer.sign();
+    await page.evaluate(() => window.hideHost!.updates.check());
+    // Signed with the feed's key, it downloads (B15), and the ↑ button, its card opened once and Help's dot say so.
     const trigger = page.locator("[data-help-menu-trigger]");
     await expect(trigger.locator("[data-help-update-dot]")).toBeVisible({ timeout: 180_000 });
     await expect(trigger).toHaveAttribute("aria-label", /Update ready/);
@@ -225,7 +249,6 @@ test("the installed app updates to the next version and the panes and daemon kee
     const restart = page.locator(`[data-help-update="${next}"]`);
     await expect(restart).toHaveText("Restart now");
     await screenshot(page, "update-ready");
-    expect(hostLog(run.env).map((line) => line.event)).toEqual(expect.arrayContaining(["update.check", "update.found", "update.ready"]));
 
     const closed = app.waitForEvent("close", { timeout: 120_000 });
     const restarted = new Date().toISOString();

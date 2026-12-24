@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { createGitHubClient, prepareDraft, publishDraft } from "../release-draft.mjs";
 import { DEVICE_BUNDLE_FORMAT, DEVICE_KITS, deviceAsset, deviceKitFiles } from "../../desktop/scripts/device-helpers.mjs";
+import { signUpdateInfo } from "../update-signature.mjs";
 
 const tag = "v1.2.3";
 const rc = "v0.4.0-rc.1";
@@ -22,8 +23,12 @@ const updatesOf = (tag) => ({
 });
 const blockmapsOf = (tag) => [`hide-${tag}-macos-arm64.zip.blockmap`, `hide-${tag}-windows-x64-setup.exe.blockmap`];
 const names = namesOf(tag);
-/** Five installers and checksums, three update files, two blockmaps, every contract platform's kit and their manifest. */
-const ASSET_COUNT = 15 + Object.keys(DEVICE_KITS).length + 1;
+/** A throwaway update signing key, and its public half in place of the ones the apps hold. */
+const pair = generateKeyPairSync("ed25519");
+const signingKey = pair.privateKey.export({ format: "pem", type: "pkcs8" });
+const updateKeys = [pair.publicKey.export({ format: "der", type: "spki" }).toString("base64")];
+/** Five installers and checksums, three signed update files, two blockmaps, every contract platform's kit and their manifest. */
+const ASSET_COUNT = 18 + Object.keys(DEVICE_KITS).length + 1;
 const digest = (data) => `sha256:${createHash("sha256").update(data).digest("hex")}`;
 
 async function fixture(t, options = {}) {
@@ -44,6 +49,7 @@ async function fixture(t, options = {}) {
     const entries = updates.map((name) => ({ name, sha512: createHash("sha512").update(files.get(name)).digest("base64"), size: files.get(name).length }));
     const lines = [`version: ${tag.slice(1)}`, "files:", ...entries.flatMap((e) => [`  - url: ${e.name}`, `    sha512: ${e.sha512}`, `    size: ${e.size}`]), `path: ${entries[0].name}`, `sha512: ${entries[0].sha512}`, "releaseDate: '2026-10-16T00:00:00.000Z'"];
     files.set(info, Buffer.from(`${lines.join("\n")}\n`));
+    files.set(`${info}.sig`, Buffer.from(signUpdateInfo(info, files.get(info), signingKey)));
   }
   const platforms = {};
   for (const platform of Object.keys(DEVICE_KITS)) {
@@ -116,7 +122,7 @@ async function fixture(t, options = {}) {
   t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
   const base = `http://127.0.0.1:${server.address().port}`;
   const client = createGitHubClient({ repository: "example/project", writeToken: "fixture-write", fetchImpl: (url, opts) => fetch(`${base}${new URL(url).pathname}${new URL(url).search}`, opts) });
-  return { state, directory, files, run: () => prepareDraft({ tag, sha, directory, client }), publish: () => publishDraft({ tag, sha, directory, client }) };
+  return { state, directory, files, run: () => prepareDraft({ tag, sha, directory, client, updateKeys }), publish: (options = { updateKeys }) => publishDraft({ tag, sha, directory, client, ...options }) };
 }
 
 const draft = () => ({ id: 7, tag_name: tag, body: marker, draft: true, prerelease: false });
@@ -217,6 +223,13 @@ test("a moved tag, an incomplete package or differing remote bytes publish nothi
   assert.deepEqual(differing.state.publications, []);
 });
 
+test("a package signed with a key this source's apps do not hold writes nothing", async (t) => {
+  // Without a list, the keys are the ones this source ships, which this throwaway key is never one of.
+  const f = await fixture(t);
+  await assert.rejects(f.publish({}), /not signed with one of Hide's update keys/);
+  assert.deepEqual(f.state.requests, []);
+});
+
 test("an answer that is not the verified release, published, fails the run", async (t) => {
   const f = await fixture(t, { publishAnswer: { draft: true } });
   await assert.rejects(f.publish(), /not the verified release, published/);
@@ -233,7 +246,7 @@ test("an -rc tag drafts a pre-release with its own assets and publishes it, neve
     "hide-v0.4.0-rc.1-macos-arm64.dmg", "hide-v0.4.0-rc.1-macos-arm64.dmg.sha256",
     "hide-v0.4.0-rc.1-macos-arm64.zip", "hide-v0.4.0-rc.1-macos-arm64.zip.blockmap", "hide-v0.4.0-rc.1-macos-arm64.zip.sha256",
     "hide-v0.4.0-rc.1-windows-x64-setup.exe", "hide-v0.4.0-rc.1-windows-x64-setup.exe.blockmap", "hide-v0.4.0-rc.1-windows-x64-setup.exe.sha256",
-    "latest-linux.yml", "latest-mac.yml", "latest.yml",
+    "latest-linux.yml", "latest-mac.yml", "latest.yml", "latest-linux.yml.sig", "latest-mac.yml.sig", "latest.yml.sig",
     "device-bundles.json", ...Object.keys(DEVICE_KITS).map((platform) => deviceAsset(platform, "0.4.0-rc.1")),
   ].sort());
   assert.deepEqual(f.state.publications, [{ draft: false, make_latest: "false" }]);

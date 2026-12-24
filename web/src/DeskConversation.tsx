@@ -12,7 +12,7 @@ import type { MentionInputHandle } from "./components/desk/mention-input";
 import { ResultHead } from "./components/desk/result-head";
 import { ThreadLines, type ThreadLineActions } from "./components/desk/thread-lines";
 import { DeskFindBar } from "./Overlays";
-import { botBox, EMPTY_BOX, startBox, type ThreadStart } from "./deskBoxes";
+import { botBox, EMPTY_BOX, startBox, unsentDraft, type ThreadStart } from "./deskBoxes";
 import { deskChosenAgent, deskSendRefusal } from "./deskBox";
 import { letGoTrays, useTrayStarts } from "./deskComposer";
 import { examplePost, exampleProject } from "./deskExamples";
@@ -133,7 +133,7 @@ function useMessageLines({ botId, conversation, started, titles, items, head, ne
   const cards = useShellStore((s) => s.deskJobs?.jobs ?? NO_JOBS);
   const jobs = useMemo(() => Object.fromEntries(cards.map((job) => [job.id, job])), [cards]);
   // Which messages have a new thread written and not sent, as one string, so a key in its box redraws its line alone.
-  const written = useUiStore((s) => (conversation === null ? "" : Object.entries(s.deskBoxes).flatMap(([key, box]) => (key.startsWith(`start:${conversation}:`) && (box.draft.text.trim() !== "" || box.kept.length > 0) ? [key.slice(key.lastIndexOf(":") + 1)] : [])).join(" ")));
+  const written = useUiStore((s) => (conversation === null ? "" : Object.entries(s.deskBoxes).flatMap(([key, box]) => (key.startsWith(`start:${conversation}:`) && (unsentDraft(box).text.trim() !== "" || box.kept.length > 0) ? [key.slice(key.lastIndexOf(":") + 1)] : [])).join(" ")));
   const attached = useTrayStarts(conversation);
   const drafts = useMemo(() => new Set(`${written} ${attached}`.split(" ").filter(Boolean).map(Number)), [written, attached]);
   const arrived = useArrivals(conversation, started, items, head);
