@@ -1,10 +1,10 @@
 import { Dialog as SheetPrimitive } from "radix-ui";
-import { createContext, useContext, useEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import { LayerRoot, useLayerOpen, useLayerRootOpen, useReturnFocus } from "./layer";
 import { modalSurfaceClass, ModalSurface } from "./floating-surface";
-import { followPull } from "./sheet-pull";
+import { followPull, standsAt } from "./sheet-pull";
 
 // A panel that slides over one edge of the window (shadcn Sheet), on the same
 // Escape layers and focus return as Dialog. `side="bottom"` is the phone's, and
@@ -34,7 +34,7 @@ type SheetContentProps = ComponentProps<typeof SheetPrimitive.Content> & { side?
 const OVERLAY = "fixed inset-0 z-50 bg-scrim";
 const SURFACE = `fixed z-50 flex flex-col text-body text-popover-foreground outline-none ${modalSurfaceClass}`;
 
-function SheetContent({ className, children, side = "right", onCloseAutoFocus, returnFocusTo, ...props }: SheetContentProps) {
+function SheetContent({ className, children, side = "right", onCloseAutoFocus, onInteractOutside, returnFocusTo, style, ...props }: SheetContentProps) {
   const surface = useRef<HTMLDivElement>(null);
   const open = useLayerRootOpen();
   const returnFocus = useReturnFocus(open, returnFocusTo ? { target: returnFocusTo, within: () => surface.current } : undefined);
@@ -43,11 +43,18 @@ function SheetContent({ className, children, side = "right", onCloseAutoFocus, r
   // A sheet that is going keeps drawing what it held: its owner has often let go of that already.
   const held = useRef(children);
   if (open) held.current = children;
+  const from = useTurn(open, surface, overlay);
+  // When the sheet last opened: a press that began before it is the one that opened it, or one on what stands under a sheet on its way
+  // out, and never a press outside it.
+  const openedAt = useRef(0);
+  useLayoutEffect(() => {
+    if (open) openedAt.current = performance.now();
+  }, [open]);
   return (
     <ModalSurface>
       <FromBottom.Provider value={bottom}>
         <SheetPrimitive.Portal>
-          <SheetPrimitive.Overlay ref={overlay} data-slot="sheet-overlay" className={cn(OVERLAY, bottom && "sheet-dim")} />
+          <SheetPrimitive.Overlay ref={overlay} data-slot="sheet-overlay" className={cn(OVERLAY, bottom && "sheet-dim")} style={bottom ? from.dim : undefined} />
           <SheetPrimitive.Content
             ref={surface}
             data-slot="sheet-content"
@@ -64,7 +71,12 @@ function SheetContent({ className, children, side = "right", onCloseAutoFocus, r
               onCloseAutoFocus?.(event);
               if (!event.defaultPrevented) returnFocus(event);
             }}
+            onInteractOutside={(event) => {
+              onInteractOutside?.(event);
+              if (bottom && (!open || event.detail.originalEvent.timeStamp < openedAt.current)) event.preventDefault();
+            }}
             {...props}
+            style={bottom ? { ...style, ...from.sheet } : style}
           >
             {bottom ? <BottomSheet dim={overlay} className={className}>{held.current}</BottomSheet> : children}
           </SheetPrimitive.Content>
@@ -72,6 +84,31 @@ function SheetContent({ className, children, side = "right", onCloseAutoFocus, r
       </FromBottom.Provider>
     </ModalSurface>
   );
+}
+
+/**
+ * Where a sheet and its dim turn: a sheet closed as it comes up, or opened again as it goes, moves on from where it stands. Read on the
+ * render that turns it, while they still stand there, and handed to both keyframes (`index.css`, `.sheet-rise`). What a pull left on
+ * them goes as the sheet opens.
+ */
+function useTurn(open: boolean, surface: RefObject<HTMLElement | null>, overlay: RefObject<HTMLElement | null>) {
+  const was = useRef(false);
+  const from = useRef<{ sheet: CSSProperties; dim: CSSProperties }>({ sheet: {}, dim: {} });
+  if (open !== was.current) {
+    was.current = open;
+    const at = surface.current ? `${standsAt(surface.current)}px` : "100%";
+    const dim = overlay.current ? getComputedStyle(overlay.current).opacity : "0";
+    from.current = { sheet: { "--sheet-from": at } as CSSProperties, dim: { "--sheet-dim-from": dim } as CSSProperties };
+  }
+  useLayoutEffect(() => {
+    if (!open) return;
+    for (const one of [surface.current, overlay.current]) {
+      one?.removeAttribute("data-pulled");
+      one?.style.removeProperty("--sheet-pull");
+      one?.style.removeProperty("--sheet-dim");
+    }
+  }, [open, surface, overlay]);
+  return from.current;
 }
 
 /**

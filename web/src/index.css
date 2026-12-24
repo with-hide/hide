@@ -200,8 +200,10 @@
  * and goes down over --motion-sheet, the dim behind it with it, and under a
  * finger stands where the finger has it (`sheet-pull.ts` writes the two
  * values). It goes by a keyframe, since Radix keeps what closes only while an
- * animation runs, and from where the finger left it. A sheet on its way out
- * takes no press, so what is under it answers at once.
+ * animation runs. Both ways start from where the sheet stands (--sheet-from,
+ * `useTurn`), so one closed as it comes up, let go of by a finger or opened
+ * again as it goes never jumps. A sheet on its way out takes no press, so what
+ * is under it answers at once.
  */
 .sheet-rise[data-state="open"]:not([data-pulled]) {
   animation: sheet-rise calc(var(--motion-sheet) * 1s) var(--ease-glide);
@@ -233,17 +235,17 @@
 }
 @keyframes sheet-rise {
   from {
-    transform: translateY(100%);
+    transform: translateY(var(--sheet-from));
   }
 }
 @keyframes sheet-dim {
   from {
-    opacity: 0;
+    opacity: var(--sheet-dim-from);
   }
 }
 @keyframes sheet-drop {
   from {
-    transform: translateY(var(--sheet-pull, 0%));
+    transform: translateY(var(--sheet-from));
   }
   to {
     transform: translateY(100%);
@@ -251,7 +253,7 @@
 }
 @keyframes sheet-clear {
   from {
-    opacity: var(--sheet-dim, 1);
+    opacity: var(--sheet-dim-from);
   }
   to {
     opacity: 0;
