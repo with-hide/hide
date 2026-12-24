@@ -37,10 +37,10 @@ export function KeyChooser({ chosen, onChoose }: { chosen: string | null; onChoo
   };
   return (
     <Sheet open={chosen !== null} onOpenChange={(open) => { if (!open) onChoose(null); }}>
-      <SheetContent side="bottom" className="phone-safe-bottom max-h-dvh overflow-y-auto rounded-t-xl px-lg" data-phone-key-chooser={picked ?? ""} onOpenAutoFocus={(event) => event.preventDefault()}>
-        <SheetHeader className="flex-row items-center justify-between px-none py-sm">
-          <SheetTitle className="text-headline">{t("mobile.keys.title")}</SheetTitle>
-          <Button variant="text" size="inline" className="min-h-(--size-touch-target) text-body text-subtle-foreground" data-phone-keys-reset="true" onClick={() => chooseKeys(null)}>{t("mobile.keys.reset")}</Button>
+      <SheetContent side="bottom" data-phone-key-chooser={picked ?? ""} onOpenAutoFocus={(event) => event.preventDefault()}>
+        <SheetHeader>
+          <SheetTitle>{t("mobile.keys.title")}</SheetTitle>
+          <Button variant="text" size="inline" className="-my-sm min-h-(--size-touch-target) text-body" data-phone-keys-reset="true" onClick={() => chooseKeys(null)}>{t("mobile.keys.reset")}</Button>
         </SheetHeader>
         <SheetDescription className="sr-only">{t("mobile.keys.description")}</SheetDescription>
         <p className="pb-sm text-body text-muted-foreground">{t("mobile.keys.now")}</p>
@@ -58,7 +58,7 @@ export function KeyChooser({ chosen, onChoose }: { chosen: string | null; onChoo
           {inRows(OFFERED_KEYS.filter((key) => !keys.includes(key))).map((row) => <div key={row[0]} className={ROWS}><KeyRow>{row.map((key) => <Button key={key} variant="secondary" aria-label={keyName(key, t)} disabled={full} className={CELL} data-phone-offered-key={key} onClick={() => add(key)}><KeyFace name={key} /></Button>)}</KeyRow></div>)}
         </div>
         <p className={HEAD}>{t("mobile.keys.make")}</p>
-        <form className={cn(ROWS, "pb-lg")} onSubmit={(event) => { event.preventDefault(); if (made && !keys.includes(made) && !full) { add(made); setTyped(""); } }}>
+        <form className={ROWS} onSubmit={(event) => { event.preventDefault(); if (made && !keys.includes(made) && !full) { add(made); setTyped(""); } }}>
           <KeyRow>
           {MODIFIERS.map((one) => <Button key={one} type="button" variant={held.includes(one) ? "tint" : "secondary"} aria-label={keyName(one, t)} aria-pressed={held.includes(one)} className={CELL} data-phone-make-held={one} onClick={() => setHeld(held.includes(one) ? held.filter((kept) => kept !== one) : [...held, one])}><KeyFace name={one} /></Button>)}
           <Input size={1} value={typed} aria-label={t("mobile.keys.character")} autoCapitalize="none" autoComplete="off" autoCorrect="off" className="h-(--size-mobile-key) px-none text-center text-title" data-phone-make-key="true" onChange={(event) => { const key = typedKey(typed, event.target.value); setTyped(key?.length === 1 ? key.toUpperCase() : ""); }} />

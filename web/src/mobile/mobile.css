@@ -28,13 +28,9 @@ html[data-phone-demo] .phone-safe-top {
   padding-top: 0;
 }
 
+/* What stands at the foot of the screen keeps a little room under it, and the home bar's inset with it: a phone with none has no button on its edge. `--phone-foot` is a place's own room. */
 .phone-safe-bottom {
-  padding-bottom: env(safe-area-inset-bottom);
-}
-
-/* A bottom sheet as long as its list: it stops a finger's height under the top inset, so the dim above it is always there to press it closed. */
-.phone-sheet-list {
-  max-height: calc(100% - env(safe-area-inset-top) - var(--size-touch-target));
+  padding-bottom: calc(var(--phone-foot, var(--spacing-sm)) + env(safe-area-inset-bottom));
 }
 
 /*

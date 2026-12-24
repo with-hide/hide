@@ -196,6 +196,76 @@
 }
 
 /*
+ * A sheet from the phone's bottom (`components/ui/sheet.tsx`): it comes up
+ * and goes down over --motion-sheet, the dim behind it with it, and under a
+ * finger stands where the finger has it (`sheet-pull.ts` writes the two
+ * values). It goes by a keyframe, since Radix keeps what closes only while an
+ * animation runs, and from where the finger left it. A sheet on its way out
+ * takes no press, so what is under it answers at once.
+ */
+.sheet-rise[data-state="open"]:not([data-pulled]) {
+  animation: sheet-rise calc(var(--motion-sheet) * 1s) var(--ease-glide);
+}
+.sheet-dim[data-state="open"]:not([data-pulled]) {
+  animation: sheet-dim calc(var(--motion-sheet) * 1s) var(--ease-glide);
+}
+.sheet-rise[data-pulled] {
+  transform: translateY(var(--sheet-pull));
+}
+.sheet-rise[data-pulled="held"] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.sheet-dim[data-pulled] {
+  opacity: var(--sheet-dim);
+}
+.sheet-rise[data-pulled="rest"],
+.sheet-dim[data-pulled="rest"] {
+  transition: transform calc(var(--motion-sheet) * 1s) var(--ease-glide), opacity calc(var(--motion-sheet) * 1s) var(--ease-glide);
+}
+.sheet-rise[data-state="closed"] {
+  animation: sheet-drop calc(var(--motion-sheet) * 1s) var(--ease-glide) forwards;
+  pointer-events: none !important;
+}
+.sheet-dim[data-state="closed"] {
+  animation: sheet-clear calc(var(--motion-sheet) * 1s) var(--ease-glide) forwards;
+  pointer-events: none !important;
+}
+@keyframes sheet-rise {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes sheet-dim {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sheet-drop {
+  from {
+    transform: translateY(var(--sheet-pull, 0px));
+  }
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes sheet-clear {
+  from {
+    opacity: var(--sheet-dim, 1);
+  }
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet-rise[data-state],
+  .sheet-dim[data-state] {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/*
  * A status mark's one circle (`MarkCircle`, StatusMark, MissionNodeMark): a
  * change of state moves its colour and its fill over --motion-status-change
  * seconds, so a ring filling into a dot or a grey dot turning orange is seen
